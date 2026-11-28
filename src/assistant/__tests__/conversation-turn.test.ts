@@ -36,6 +36,7 @@ test('a turn: the question and the answer in the history, the rows stamped, the 
   const answer = c.rows().findLast((m) => m.role === 'assistant')!;
   expect(answer.content).toBe('Hi.');
   expect(typeof answer.duration).toBe('number');
+  expect(Math.abs(Number(answer.endedAt) - Date.now())).toBeLessThan(5000);
   expect(c.busy).toBe(false);
   expect(c.lastEnd).toMatchObject({ kind: 'turn', outcome: 'answer' });
   expect(seen).toEqual(['turn-start', 'turn-end:answer']);

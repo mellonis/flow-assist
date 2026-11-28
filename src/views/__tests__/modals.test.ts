@@ -3244,3 +3244,12 @@ test('chatMarkdownOptions leaves a prose role out when the palette does not name
   expect(chatMarkdownOptions({ mdCode: '#222222' }).proseColors).toEqual({ code: '#222222' });
   expect(chatMarkdownOptions({}).proseColors).toEqual({});
 });
+
+test('the quiet line says when the turn ended: the time today, the day and time on another day', () => {
+  const at = (y: number, mo: number, d: number, hh: number, mm: number) => new Date(y, mo, d, hh, mm).getTime();
+  const label = (endedAt: number, now: number) => chatRows([{ role: 'assistant', content: 'Done.', duration: 5000, endedAt }] as never, { ...groupOpts(), now }).find((r) => r.meta)!.endedLabel;
+  expect(label(at(2026, 10, 28, 9, 5), at(2026, 10, 28, 18, 0))).toBe('09:05');
+  expect(label(at(2026, 10, 27, 14, 32), at(2026, 10, 28, 18, 0))).toBe('27 Nov 14:32');
+  const none = chatRows([{ role: 'assistant', content: 'Done.', duration: 5000 }] as never, groupOpts()).find((r) => r.meta)!;
+  expect(none.endedLabel).toBeUndefined();
+});

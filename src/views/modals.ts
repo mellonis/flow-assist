@@ -190,6 +190,8 @@ interface ChatRow {
   // The first row of the round being written: a live mark in the gutter, never the
   // answer's `ƒ`.
   liveMark?: boolean;
+  // When the turn ended, said on its quiet line (`14:32`, or `27 Nov 14:32` on another day).
+  endedLabel?: string;
   // `label` is overloaded in the source: `true` marks the role-label row, or a
   // string is the reason/fold-header text (`reasoning`, `reasoning + tools`).
   label?: boolean | string;
@@ -791,6 +793,14 @@ export function nextFoldLevel(folds: FoldState, rows: readonly ChatRow[]): FoldS
   const records = lines.flatMap((r) => (r.record && shut(r) ? [r.fold!] : []));
   if (records.length) return { open: true, except: new Set([...folds.except, ...records]) };
   return { open: false, except: new Set() };
+}
+
+// The clock a turn ended at, local 24-hour: `14:32` on the day of `now`, `27 Nov 14:32`
+// on any other. `now` is passed in, so what "today" means is the caller's.
+function endedClock(ms: number, now: number): string {
+  const d = new Date(ms);
+  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return d.toDateString() === new Date(now).toDateString() ? hm : `${d.getDate()} ${d.toLocaleString('en', { month: 'short' })} ${hm}`;
 }
 
 // ─── A stretch of the work, folded to one line ───────────────────────────────
@@ -1453,7 +1463,8 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
     const stoppedBy = stopped && typeof m.stoppedBy === 'string' && m.stoppedBy ? m.stoppedBy : undefined;
     // A blank row above the quiet line, never a doubled one.
     if ((duration || stopped || tokens) && rows.length && !rows.at(-1)!.gap) rows.push({ gap: true });
-    if (duration || stopped || tokens) rows.push({ role, meta: true, duration, tokens, runs: [], stopped, ...(stoppedBy ? { stoppedBy } : {}) });
+    const endedAt = role === 'assistant' && Number(m.endedAt) > 0 ? Number(m.endedAt) : undefined;
+    if (duration || stopped || tokens) rows.push({ role, meta: true, duration, tokens, runs: [], stopped, ...(stoppedBy ? { stoppedBy } : {}), ...(endedAt ? { endedLabel: endedClock(endedAt, o.now) } : {}) });
     // One blank row between messages — not two after a block that ends in its own,
     // and none for a message that drew nothing at all (a round whose only text was
     // its `Next:` line).
@@ -1631,7 +1642,8 @@ function chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover = fal
           // (one terminal line per row) is wrong.
           runs.length ? h(Text, { dim: true, underline: lit, wrap: 'truncate' }, `${toolSummary(runs, Math.max(10, wrap - 30))}${row.open || !detailsKey ? '' : ` · ${detailsKey}`}`) : null,
           // What the turn cost the provider — the turn's, not the conversation's.
-          row.tokens ? h(Text, { dim: true }, `${row.duration || runs.length || row.stopped ? ' · ' : ''}${tokensBadge(row.tokens)}`) : null);
+          row.tokens ? h(Text, { dim: true }, `${row.duration || runs.length || row.stopped ? ' · ' : ''}${tokensBadge(row.tokens)}`) : null,
+          row.endedLabel ? h(Text, { dim: true }, ` · ${row.endedLabel}`) : null);
       }
       const ground = groundOf(row.role);
       const groundStyle = ground ? { width: '100%', backgroundColor: ground } : {};

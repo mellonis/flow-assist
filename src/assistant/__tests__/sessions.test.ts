@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
+import { chatRows } from '../../views/modals.js';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1114,4 +1115,15 @@ test('a session with a .sub and no journal moves its .sub only after the state f
     expect(fs.existsSync(path.join(fromHome, `${s.id}.sub`))).toBe(false);
     expect(loadSession(toHome, s.id)).not.toBeNull();
   }
+});
+
+test('a saved and reopened session keeps when each turn ended, and its quiet line shows it', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-ended-'));
+  const endedAt = new Date(2026, 10, 27, 14, 32).getTime();
+  const s = session({ messages: [{ role: 'user', content: 'q' }, { role: 'assistant', content: 'a', duration: 5000, endedAt }] });
+  saveSession(dir, s);
+  const back = loadSession(dir, s.id)!;
+  expect(back.messages[1]!.endedAt).toBe(endedAt);
+  const meta = chatRows(back.messages as never, { wrap: 60, folds: { open: false, except: new Set() }, viewLines: 20, notes: 'step', detailsKey: '^o', renderers: {}, now: new Date(2026, 10, 28, 18, 0).getTime(), palette: {} }).find((r) => r.meta)!;
+  expect(meta.endedLabel).toBe('27 Nov 14:32');
 });

@@ -735,7 +735,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       // above what the turn did after it. (An answer is always the turn's last
       // message: `onLiveCommit` puts it on a fresh one under a block.)
       if ((aborted || failed || roundLimit) && at >= 0 && at < next.length - 1) { next.push({ role: 'assistant', content: '' }); at = next.length - 1; }
-      if (at >= 0) next[at] = { ...next[at]!, duration: finalMs, ...(spent ? { tokens: spent } : {}), ...(cachedSpent ? { cached: cachedSpent } : {}), ...(aborted ? { stopped: true, ...(c.stopKey ? { stoppedBy: c.stopKey } : {}) } : {}), ...(roundLimit ? { roundLimit, ...(lastStep ? { roundLimitAt: lastStep } : {}), ...(limitTokens !== undefined ? { roundLimitTokens: limitTokens } : {}) } : {}), ...(loopedInfo ? { looped: loopedInfo.dropped } : {}) };
+      if (at >= 0) next[at] = { ...next[at]!, duration: finalMs, endedAt: Date.now(), ...(spent ? { tokens: spent } : {}), ...(cachedSpent ? { cached: cachedSpent } : {}), ...(aborted ? { stopped: true, ...(c.stopKey ? { stoppedBy: c.stopKey } : {}) } : {}), ...(roundLimit ? { roundLimit, ...(lastStep ? { roundLimitAt: lastStep } : {}), ...(limitTokens !== undefined ? { roundLimitTokens: limitTokens } : {}) } : {}), ...(loopedInfo ? { looped: loopedInfo.dropped } : {}) };
       return next;
     });
     // Empty answer: the model gave only reasoning but no final text — say so
