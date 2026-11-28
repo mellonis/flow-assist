@@ -582,11 +582,11 @@ past incident may motivate a rule; keep the rule, drop the incident.
   on an open tool trail does NOT follow it. A click (press + release on the
   same cell, no drag between, ~250 ms) opens the block under it, or closes an
   open block — and must not dismiss the reminder, close the log or answer a
-  y/n. A block taller than the conversation opens in the pager; a run of steps
-  always opens inline. Row ids (`foldId`) name a message by its place among
-  the messages that are DRAWN — not the message object (the chat replaces a
-  message whenever it changes) and not its raw index (the system prompt draws
-  nothing and is unshifted again with every question).
+  y/n. A block taller than the conversation opens in the pager. Row ids
+  (`foldId`) name a message by its place among the messages that are DRAWN —
+  not the message object (the chat replaces a message whenever it changes) and
+  not its raw index (the system prompt draws nothing and is unshifted again
+  with every question).
 - **Where the eye is left**: opening a block lands its first row under the
   pinned question; closing keeps the clicked block's first row where it was;
   a long answer stops at its first row once the rows would carry it past the
@@ -595,15 +595,16 @@ past incident may motivate a rule; keep the rule, drop the incident.
 - **A turn is drawn in the order it happened** (`step.ts`): one assistant
   message, its `parts` in the order they happened — never grouped by category
   (a category layout would move a round's text above every diff of the turn).
-  A round's text never moves: while it streams it is dim under a live mark;
-  the moment a tool-call fragment arrives it is a step, in its run. `step` (the
-  default) folds each run to ONE dim row; `open` draws every step in full. While a
-  question of its own waits, the run that led into it draws in full at full ink (a
-  display flag, not fold state — `folds.ts` untouched). The `Next:` token is never
-  drawn; its sentence is the step. The reasoning is a
-  block of its own, where the model thought it. Round bookkeeping lives
-  outside the state updaters. A round cut off keeps its text where it was
-  drawn. Under the answer only the quiet line stays: how long, what it cost
+  A round's text never moves and is never hidden by the turn's progress: while it
+  streams it is drawn in full, in the normal colour, under a live mark; the moment a
+  tool-call fragment arrives it is a step, where it stands. **A step's text is never
+  folded** — in both modes it is drawn in full, in the normal colour, where it was
+  said, then a blank row, then the calls it made: `step` (the default) folds each
+  step's calls to a line of their own (a fold id per step's calls, so a click opens
+  one), `open` draws them in full. The `Next:` token is never drawn; its sentence is
+  the step. The reasoning is a block of its own, where the model thought it. Round
+  bookkeeping lives outside the state updaters. A round cut off keeps its text where
+  it was drawn. Under the answer only the quiet line stays: how long, what it cost
   (`3.1k tok` from the provider's reported usage — never estimated).
 - **The tool trail is condensed and capped**: consecutive calls of the same
   tool that ended the same way are one line with a count; a failed call keeps

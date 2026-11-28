@@ -1,5 +1,5 @@
 // A turn in time order: what of a round's text is drawn, how steps gather into runs,
-// what a folded run's one row says, and how the notes mode is read.
+// and how the notes mode is read.
 import { expect, test } from 'bun:test';
 import {
   addCalls,
@@ -7,7 +7,6 @@ import {
   reasoningSummary,
   answerText,
   callRun,
-  runMarks,
   startsWithNext,
   summarizeArgs,
   endRound,
@@ -16,9 +15,7 @@ import {
   notesMode,
   notesSaid,
   readParts,
-  runRowText,
   shownText,
-  stepSummary,
   trailTone,
   turnSegments,
   type TurnPart,
@@ -109,34 +106,6 @@ test('a run and a stretch of calls keep their numbers as the turn grows — thei
   expect(ids(after).slice(0, ids(before).length)).toEqual(ids(before));
 });
 
-// ─── The row a folded run is ──────────────────────────────────────────────────
-test('the row says the newest step, by its last finished sentence or its first line', () => {
-  expect(stepSummary('I will read the file first. Now I am counting the lines.')).toBe('Now I am counting the lines.');
-  expect(stepSummary('Looking at the notebook')).toBe('Looking at the notebook');
-  expect(stepSummary('- Reading `src/cli.ts` now.')).toBe('Reading src/cli.ts now.');
-  expect(stepSummary('First I will look.\n\nThen I will count them.')).toBe('Then I will count them.');
-});
-
-test('a run of one has no count; a longer run says how many steps it holds', () => {
-  expect(runRowText(['I will look.'], 60)).toBe('▸ I will look.');
-  expect(runRowText(['I will look.', 'Now the tests.'], 60)).toBe('▸ Now the tests.  (2 steps)');
-});
-
-test('the row is one terminal row, and the count always fits', () => {
-  const row = runRowText(['a', 'a very long sentence about everything that was looked at.'], 30);
-  expect(Array.from(row).length).toBeLessThanOrEqual(30);
-  expect(row.endsWith('(2 steps)')).toBe(true);
-  expect(row).toContain('…');
-});
-
-// A ZWJ sequence is one grapheme cluster, two cells wide — what the grid draws.
-// Summed per code point it reads as six.
-const FAMILY = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
-
-test('a folded run with a ZWJ sequence in its step is not cut early', () => {
-  expect(runRowText([`${FAMILY} found it`], 13)).toBe(`▸ ${FAMILY} found it`);
-});
-
 // ─── Parts as a session gave them ─────────────────────────────────────────────
 test('a malformed part is dropped, never drawn and never thrown on', () => {
   expect(readParts('garbage')).toEqual([]);
@@ -162,7 +131,7 @@ test('/notes takes step or open, and says what it did', () => {
   expect(notesCommand('open')).toBe('open');
   expect(notesCommand('fold')).toBe(null);
   expect(notesCommand('hidden')).toBe(null);
-  expect(notesSaid('step')).toContain('one dim line');
+  expect(notesSaid('step')).toContain('every step in full');
   expect(notesSaid('open')).toContain('in full');
 });
 
@@ -183,18 +152,6 @@ test('a round that began with its plan is a step even when cut off before its ca
   expect(startsWithNext('\n**Next:** read')).toBe(true);
   expect(startsWithNext('There are three.\nNext: more')).toBe(false);
   expect(startsWithNext('')).toBe(false);
-});
-
-test('a folded run is marked when a call failed, or a write showed no diff', () => {
-  const c = (n: number, ...runs: { name: string; outcome: string; write?: boolean }[]) => ({ n, runs });
-  expect(runMarks([c(0, { name: 'a', outcome: 'ok' })], false)).toEqual({ failed: false, wrote: false });
-  expect(runMarks([null, c(0, { name: 'a', outcome: 'declined' })], false).failed).toBe(true);
-  expect(runMarks([c(0, { name: 'a', outcome: 'error' })], false).failed).toBe(true);
-  // The last step's write followed by its diff: no mark. Without one, or an earlier
-  // step's (its diff would have ended the run): marked.
-  expect(runMarks([c(0, { name: 'w', outcome: 'applied', write: true })], true).wrote).toBe(false);
-  expect(runMarks([c(0, { name: 'w', outcome: 'applied', write: true })], false).wrote).toBe(true);
-  expect(runMarks([c(0, { name: 'w', outcome: 'applied', write: true }), c(1, { name: 'a', outcome: 'ok' })], true).wrote).toBe(true);
 });
 
 test('the trail\'s tone is red for a failure nobody recovered from, yellow for one that was, and ok otherwise', () => {

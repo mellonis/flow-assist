@@ -56,9 +56,9 @@ test('each reasoning block of a message has its own id', () => {
 });
 
 test('the blocks of one message are told apart, and so are two messages', () => {
-  const ids = [foldId(0, 'thinking'), foldId(0, 'steps'), foldId(0, 'steps', 1), foldId(0, 'tools'), foldId(0, 'calls'), foldId(0, 'view'), foldId(0, 'view', 1), foldId(1, 'steps')];
-  // A run keeps its number as the turn grows: an id never names another run later.
-  expect(foldId(3, 'steps', 2)).toBe('3:steps:2');
+  const ids = [foldId(0, 'thinking'), foldId(0, 'reasoning'), foldId(0, 'reasoning', 1), foldId(0, 'tools'), foldId(0, 'calls'), foldId(0, 'view'), foldId(0, 'view', 1), foldId(1, 'tools')];
+  // A stretch keeps its number as the turn grows: an id never names another one later.
+  expect(foldId(3, 'tools', 2)).toBe('3:tools:2');
   expect(new Set(ids).size).toBe(ids.length);
 });
 
@@ -69,9 +69,8 @@ test('the state a click makes is a new object — the chat never mutates what it
   expect(isOpen(s, a)).toBe(false);
 });
 
-test('a block a click opens may go to the pager — a run of steps, the retired group id and a trail\'s earlier calls may not', () => {
+test('a block a click opens may go to the pager — the retired group id and a trail\'s earlier calls may not', () => {
   for (const kind of ['view', 'tools', 'thinking', 'reasoning', 'summary'] as const) expect(pageable(foldId(3, kind, 1))).toBe(true);
-  expect(pageable(foldId(3, 'steps', 1))).toBe(false);
   expect(pageable(foldId(3, 'group'))).toBe(false);
   expect(pageable(foldId(3, 'calls', 1))).toBe(false);
   for (const id of ['x', '3', '', '3:']) expect(pageable(id)).toBe(false);

@@ -169,7 +169,7 @@ test('^o opens every block inline, the tall block included — the pager is for 
 
 test('a stretch that opens on a step run still pages its tall command record', async () => {
   const model = new ScriptedModel();
-  // The stretch begins with a run of steps (its head names `steps`), and a 300-line
+  // The stretch begins with a step's calls (its head names `tools`), and a 300-line
   // command's console lands inside it: the record's OWN kind decides the pager, not the
   // first member's.
   model.script(
@@ -485,9 +485,9 @@ test('an answer arriving while the pager is up over a list scrolled up: Esc give
 });
 
 // Steps are the conversation's own flow — read beside what came before and after them —
-// so a run of them opens where it is, however tall; the pager stays for a command's
+// so a step is drawn in full where it is, however tall; the pager stays for a command's
 // output, a trail, the reasoning and a summary.
-test('a run of steps taller than the conversation opens inline on a click, never in the pager', async () => {
+test('a step taller than the conversation is drawn in full where it is, and a click on it opens no pager', async () => {
   const STEP = ['Next: look at the whole tree first.', ...Array.from({ length: 30 }, (_, i) => `Step detail ${i + 1}.`)].join('\n\n');
   const model = new ScriptedModel();
   model.script([{ text: STEP }, { tool: 'datetime', args: {} }], [{ text: 'All looked at.' }]);
@@ -497,22 +497,16 @@ test('a run of steps taller than the conversation opens inline on a click, never
   await ui.press('return');
   await settleUntil(() => ui.backend.lastFrame.includes('All looked at.'));
   await settle(8);
-  expect(ui.backend.lastFrame).not.toContain('Step detail 1.');
-  // The stretch first; the run of steps is a narration block inside it, and it opens
-  // where it is, however tall.
-  await click(ui, rowOf(ui, '+ 1 tool'));
-  await click(ui, rowOf(ui, '▸ Step detail'));
+  // The step's last lines stand above the fold of its call, in the conversation.
+  expect(ui.backend.lastFrame).toContain('Step detail 30.');
+  expect(rowOf(ui, 'Step detail 30.')).toBeLessThan(rowOf(ui, '+ 1 tool'));
+  // A click on it opens nothing: it is not a fold.
+  await click(ui, rowOf(ui, 'Step detail 29.'));
   expect(pagerUp(ui)).toBe(false);
-  // Opened in the conversation at its first row, one below the row the pinned question
-  // covers (as for any block opened there): what is read first is the step's own lead
-  // sentence (the `Next:` token stripped), not a line further down.
+  expect(ui.backend.lastFrame).toContain('Step detail 29.');
+  // Scrolled up, its first line is there too, token-less.
+  for (let i = 0; i < 30 && !ui.backend.lastFrame.includes('look at the whole tree first.'); i++) await ui.press('pageup');
   expect(ui.backend.lastFrame).toContain('look at the whole tree first.');
-  expect(ui.backend.lastFrame).toContain('Step detail 1.');
-  expect(ui.backend.lastFrame).toContain('› look around');
-  expect(ui.backend.lastFrame).not.toContain('All looked at.');
-  // A click on it folds it again, in the conversation.
-  await click(ui, rowOf(ui, 'Step detail 2.'));
-  expect(pagerUp(ui)).toBe(false);
-  expect(ui.backend.lastFrame).not.toContain('Step detail 2.');
+  expect(ui.backend.lastFrame).not.toContain('Next:');
   ui.app.unmount();
 });

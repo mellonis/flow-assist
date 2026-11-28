@@ -1,6 +1,7 @@
-// A turn drawn in TIME ORDER. A round's text stays where it was drawn; the one that
-// turns out to carry a tool call is a step — in `step` it folds into its run's one row,
-// in `open` it keeps its rows in the normal colour — and the final round is the answer.
+// A turn drawn in TIME ORDER. A round's text stays where it was drawn, in full and in
+// the normal colour; the one that turns out to carry a tool call is a step — in `step`
+// its calls fold to one line under it, in `open` they are a trail line — and the final
+// round is the answer.
 // Nothing a round drew ever moves above a later part of the turn: jumping it into
 // a "kept" slot above EVERY diff of the turn would leave the screen with a tall diff.
 // Driven through the real chat on the scripted model — one model round per scripted
@@ -108,45 +109,46 @@ test('open: every round stays exactly where it was drawn, the text under the dif
   ui.app.unmount();
 });
 
-test('step: a run folds into ONE row where it began — under the diff it followed, and nothing above it moves', async () => {
+test("step: a step's text stays in full where it was drawn, and only its calls fold", async () => {
   const model = new ScriptedModel();
   const ui = await ask(model, TURN);
-  // Round 1 streams in full, dim, with a live mark and no `ƒ`.
+  // Round 1 streams in full, at full ink, with a live mark and no `ƒ`.
   const first = rowOf(ui, 'I will change b to 42.');
   expect(first).toBeGreaterThan(-1);
-  expect(cellOn(ui, 'I will change b').dim).toBe(true);
+  expect(cellOn(ui, 'I will change b').dim).toBeFalsy();
   expect(answerMarks(ui)).toBe(0);
   model.release();
   await settle(20);
-  // It carried a call: the stretch stands for it on the same row, and its run is one
-  // line with no count — only a run of several steps says how many.
-  expect(rowOf(ui, '+ 1 tool')).toBe(first);
-  await click(ui, first);
-  const oneStep = rows(ui)[rowOf(ui, '▸ I will change b to 42.')] ?? '';
-  expect(oneStep).toContain('▸ I will change b to 42.');
-  expect(oneStep).not.toContain('step');
+  // It carried a call: the text stays on its row at full ink, and under it, past one
+  // blank row, its call folds to one line.
+  expect(rowOf(ui, 'I will change b to 42.')).toBe(first);
+  expect(cellOn(ui, 'I will change b').dim).toBeFalsy();
+  expect(rowOf(ui, '+ 1 tool')).toBe(first + 2);
+  expect(rows(ui)[first + 1]).toMatch(/^\s*│\s*│?\s*$/);
   const diff = rowOf(ui, '✎ clone/app.ts');
-  expect(diff).toBeGreaterThan(first);
+  expect(diff).toBeGreaterThan(first + 2);
   const second = rowOf(ui, 'Let me check the rest');
   expect(second).toBeGreaterThan(diff);
   model.release();
   await settle(20);
-  // Two steps with nothing between them are one run: the stretch stands where the run
-  // began, and opened, the run's own row says the newest step and how many there are.
-  const run = rowOf(ui, '+ 2 tools');
-  expect(run).toBe(second);
-  await click(ui, run);
-  expect(rows(ui)[run]).toContain('▾ + 2 tools');
-  expect(rowOf(ui, '▸ All clear, nothing else uses b.  (2 steps)')).toBe(run + 1);
-  expect(ui.backend.lastFrame).not.toContain('Let me check the rest');
-  // Nothing above it moved.
-  expect(rowOf(ui, '+ 1 tool')).toBe(first);
+  // Two steps with nothing between them: both texts in full, each with its own fold.
+  const third = rowOf(ui, 'All clear, nothing else uses b.');
+  expect(third).toBeGreaterThan(second);
+  expect(cellOn(ui, 'Let me check the rest').dim).toBeFalsy();
+  const folds = () => rows(ui).map((r, i) => (r.includes('+ 1 tool') ? i : -1)).filter((i) => i >= 0);
+  expect(folds()).toEqual([first + 2, second + 2, third + 2]);
+  // Nothing above moved.
+  expect(rowOf(ui, 'I will change b to 42.')).toBe(first);
   expect(rowOf(ui, '✎ clone/app.ts')).toBe(diff);
+  // A click opens the second step's calls alone.
+  await click(ui, second + 2);
+  expect(rows(ui)[second + 2]).toContain('▾ + 1 tool');
+  expect(times(ui.backend.lastFrame, '▸ + 1 tool')).toBe(2);
   model.release();
   await settle(20);
-  // The stretch opened a moment ago stays open, the run's row with it.
-  expect(rowOf(ui, '▸ All clear, nothing else uses b.  (2 steps)')).toBe(run + 1);
-  expect(rowOf(ui, 'Done: b is now 42.')).toBeGreaterThan(run);
+  // The fold opened a moment ago stays open as the answer arrives under it.
+  expect(rows(ui)[second + 2]).toContain('▾ + 1 tool');
+  expect(rowOf(ui, 'Done: b is now 42.')).toBeGreaterThan(third);
   expect(cellOn(ui, 'Done: b is now').dim).toBeFalsy();
   ui.app.unmount();
 });
@@ -161,10 +163,11 @@ test('the answer gets its ƒ only once its round has ended — never a round tha
   expect(answerMarks(ui)).toBe(0);
   model.release();
   await settle(20);
-  // The final round, mid-stream: still not known to be the answer.
+  // The final round, mid-stream: still not known to be the answer, and already at the
+  // normal ink — what it draws now is what stays.
   expect(ui.backend.lastFrame).toContain('Done: b is now');
   expect(answerMarks(ui)).toBe(0);
-  expect(cellOn(ui, 'Done: b is now').dim).toBe(true);
+  expect(cellOn(ui, 'Done: b is now').dim).toBeFalsy();
   const y = rowOf(ui, 'Done: b is now');
   model.release();
   await settle(20);
@@ -184,16 +187,16 @@ test('a round whose text and tool call arrive in ONE chunk keeps its text — an
   // Which rounds survive must not depend on how the network cuts the stream: read
   // before its own state update has run, a round would be lost, and the NEXT one
   // taken for the step it had been.
-  expect(ui.backend.lastFrame).toContain('▸ + 1 tool');
-  await click(ui, rowOf(ui, '▸ + 1 tool'));
-  expect(ui.backend.lastFrame).toContain('▸ I will look in the notebook now.');
-  expect(rowOf(ui, 'Three entries.')).toBeGreaterThan(rowOf(ui, 'I will look in the notebook now.'));
+  const step = rowOf(ui, 'I will look in the notebook now.');
+  expect(step).toBeGreaterThan(-1);
+  expect(rowOf(ui, '▸ + 1 tool')).toBeGreaterThan(step);
+  expect(rowOf(ui, 'Three entries.')).toBeGreaterThan(rowOf(ui, '▸ + 1 tool'));
   expect(rows(ui)[rowOf(ui, 'Three entries.')]).toMatch(/│ ƒ Three entries\./);
   expect(cellOn(ui, 'Three entries.').dim).toBeFalsy();
   ui.app.unmount();
 });
 
-test('a Next: line is its step without the token — streaming, folded, opened and in open', async () => {
+test('a Next: line is its step without the token — streaming, drawn, opened and in open', async () => {
   const model = new ScriptedModel();
   const ui = await ask(model, [
     [{ text: 'Next: read app.ts' }, { hold: true }, { tool: 'datetime', args: {} }],
@@ -208,11 +211,9 @@ test('a Next: line is its step without the token — streaming, folded, opened a
   model.release();
   await settle(20);
   seen.push(ui.backend.lastFrame);
-  // Opened, the run's row says the newest step; opened further, both are there,
-  // token-less.
-  expect(ui.backend.lastFrame).toContain('+ 2 tools');
-  await click(ui, rowOf(ui, '+ 2 tools'));
-  expect(ui.backend.lastFrame).toContain('▸ The notebook has a header.  (2 steps)');
+  // Both steps in full, token-less, each with its call folded under it.
+  for (const s of ['read app.ts', 'count the entries', 'The notebook has a header.']) expect(ui.backend.lastFrame).toContain(s);
+  expect(times(ui.backend.lastFrame, '+ 1 tool')).toBe(2);
   ui.backend.press({ name: 'o', ctrl: true });
   await settle(6);
   seen.push(ui.backend.lastFrame);
@@ -229,12 +230,12 @@ test('a Next: line is its step without the token — streaming, folded, opened a
   ui.app.unmount();
 });
 
-test('a step that is only its Next: line folds to that sentence', async () => {
+test('a step that is only its Next: line is drawn as that sentence', async () => {
   const model = new ScriptedModel();
   const ui = await ask(model, [[{ text: 'Next: read app.ts' }, { tool: 'datetime', args: {} }], [{ text: 'Read.' }]]);
-  expect(ui.backend.lastFrame).toContain('▸ + 1 tool');
-  await click(ui, rowOf(ui, '▸ + 1 tool'));
-  expect(ui.backend.lastFrame).toContain('▸ read app.ts');
+  const step = rowOf(ui, 'read app.ts');
+  expect(step).toBeGreaterThan(-1);
+  expect(rowOf(ui, '▸ + 1 tool')).toBeGreaterThan(step);
   expect(ui.backend.lastFrame).not.toContain('Next:');
   ui.app.unmount();
 });
@@ -246,7 +247,7 @@ test('the answer is drawn as the model wrote it — its own Next: line included'
   ui.app.unmount();
 });
 
-// ─── Runs fold on their own ──────────────────────────────────────────────────
+// ─── Each step's calls fold on their own ──────────────────────────────────────────────────
 const TWO_RUNS: Turn[] = [
   [{ text: 'First I read it.' }, { tool: 'datetime', args: {} }],
   [{ text: 'Now I change it.' }, { tool: 'edit_app', args: { b: 42 } }],
@@ -255,57 +256,52 @@ const TWO_RUNS: Turn[] = [
   [{ text: 'Done.' }],
 ];
 
-test('two runs split by a diff fold on their own: a click opens one, ^o opens both, and back', async () => {
+test("each step's calls fold on their own: a click opens one, ^o opens all, and back", async () => {
   const model = new ScriptedModel();
   const ui = await ask(model, TWO_RUNS);
-  const stretches = rows(ui).map((r, i) => (r.includes('+ 2 tools') ? i : -1)).filter((i) => i >= 0);
-  expect(stretches).toHaveLength(2);
-  const [one, two] = stretches;
+  const steps = ['First I read it.', 'Now I change it.', 'Now I read it again.', 'Then the tests.'];
+  const ys = steps.map((t) => rowOf(ui, t));
+  for (const t of steps) expect(cellOn(ui, t).dim).toBeFalsy();
+  const folds = () => rows(ui).map((r, i) => (r.includes('+ 1 tool') ? i : -1)).filter((i) => i >= 0);
+  // A fold under each step, past one blank row; the diffs where the writes made them.
+  expect(folds()).toEqual(ys.map((y) => y + 2));
   const diff = rowOf(ui, '✎ clone/app.ts');
-  expect(one).toBeGreaterThan(-1);
-  expect(two).toBeGreaterThan(one!);
-  expect(diff).toBeGreaterThan(one!);
-  expect(diff).toBeLessThan(two!);
-  expect(rowOf(ui, '✎ clone/app.test.ts')).toBeGreaterThan(two!);
+  expect(diff).toBeGreaterThan(ys[1]!);
+  expect(diff).toBeLessThan(ys[2]!);
+  expect(rowOf(ui, '✎ clone/app.test.ts')).toBeGreaterThan(ys[3]!);
 
-  // A click on the second stretch opens its run's row alone, in place; a click on that
-  // row opens its steps in full, dim.
-  await click(ui, two!);
-  expect(ui.backend.lastFrame).toContain('▸ Then the tests.  (2 steps)');
-  expect(ui.backend.lastFrame).not.toContain('First I read it.');
-  await click(ui, rowOf(ui, '▸ Then the tests.  (2 steps)'));
-  expect(ui.backend.lastFrame).not.toContain('First I read it.');
-  expect(rowOf(ui, 'Now I read it again.')).toBeGreaterThan(diff);
-  expect(rowOf(ui, 'Then the tests.')).toBeGreaterThan(rowOf(ui, 'Now I read it again.'));
-  expect(cellOn(ui, 'Now I read it again.').dim).toBe(true);
-  // A click on any of its rows folds it back.
-  await click(ui, rowOf(ui, 'Now I read it again.'));
-  expect(rows(ui)[rowOf(ui, 'Then the tests.')]).toContain('(2 steps)');
-  expect(ui.backend.lastFrame).not.toContain('Now I read it again.');
+  // A click on the third step's fold opens it alone, in place; another folds it back.
+  await click(ui, ys[2]! + 2);
+  expect(rows(ui)[ys[2]! + 2]).toContain('▾ + 1 tool');
+  expect(times(ui.backend.lastFrame, '▾ + 1 tool')).toBe(1);
+  expect(rows(ui)[ys[2]! + 3]).toContain('⌁ datetime · ok');
+  await click(ui, ys[2]! + 2);
+  expect(times(ui.backend.lastFrame, '▾ + 1 tool')).toBe(0);
+  expect(ui.backend.lastFrame).not.toContain('⌁ datetime · ok');
 
-  // ^o: every run at once, each where it happened.
+  // ^o: every fold at once, each where it happened; the texts stay where they are.
   ui.backend.press({ name: 'o', ctrl: true });
   await settle(6);
-  const frame = ui.backend.lastFrame;
-  expect(frame).not.toContain('(2 steps)');
-  for (const s of ['First I read it.', 'Now I change it.', 'Now I read it again.', 'Then the tests.']) expect(frame).toContain(s);
+  expect(times(ui.backend.lastFrame, '▾ + 1 tool')).toBe(4);
+  expect(times(ui.backend.lastFrame, '⌁ datetime · ok')).toBe(2);
+  expect(rowOf(ui, 'First I read it.')).toBe(ys[0]);
   expect(rowOf(ui, 'Now I change it.')).toBeLessThan(rowOf(ui, '✎ clone/app.ts'));
   expect(rowOf(ui, 'Now I read it again.')).toBeGreaterThan(rowOf(ui, '✎ clone/app.ts'));
-  // …and again: every stretch folded.
+  // …and on to the records' bodies, then every fold folded again.
   ui.backend.press({ name: 'o', ctrl: true });
   await settle(6);
-  expect(times(ui.backend.lastFrame, '+ 2 tools')).toBe(2);
+  ui.backend.press({ name: 'o', ctrl: true });
+  await settle(6);
+  expect(times(ui.backend.lastFrame, '▸ + 1 tool')).toBe(4);
+  expect(folds()).toEqual(ys.map((y) => y + 2));
   ui.app.unmount();
 });
 
-test('a drag copies the answer, never a run\'s row', async () => {
+test("a drag copies what the model said, never a fold's line", async () => {
   const model = new ScriptedModel();
   const ui = await ask(model, TWO_RUNS);
-  // The last run's own row is visible once its stretch is opened — the drag starts on
-  // that row, so the assertion below is about a row really on screen.
-  const last = rows(ui).map((r, i) => (r.includes('+ 2 tools') ? i : -1)).filter((i) => i >= 0).at(-1)!;
-  await click(ui, last);
-  const from = rowOf(ui, '▸ Then the tests.  (2 steps)');
+  // The drag starts on the last step's text and runs over its fold's line to the answer.
+  const from = rowOf(ui, 'Then the tests.');
   expect(from).toBeGreaterThan(-1);
   const to = rowOf(ui, 'Done.');
   ui.backend.mouse('down', 2, from);
@@ -313,14 +309,15 @@ test('a drag copies the answer, never a run\'s row', async () => {
   ui.backend.mouse('up', 90, to);
   await settle(4);
   const [text] = ui.backend.clipboard;
+  expect(text).toContain('Then the tests.');
   expect(text).toContain('Done.');
-  expect(text).not.toContain('Then the tests.');
+  expect(text).not.toContain('+ 1 tool');
   ui.app.unmount();
 });
 
 // ─── Calls, where they were made ─────────────────────────────────────────────
-// A step's own calls are in its run; calls no step made (a round that wrote nothing)
-// are a trail line of their own, where they happened — between the runs.
+// A step's own calls fold under it; calls no step made (a round that wrote nothing) are
+// a trail of their own, where they happened — in the fold of the work before them.
 const WITH_READS: Turn[] = [
   [{ text: 'First I look.' }, { tool: 'datetime', args: {} }],
   [{ text: 'Then I look again.' }, { tool: 'datetime', args: {} }],
@@ -329,19 +326,20 @@ const WITH_READS: Turn[] = [
   [{ text: 'Done.' }],
 ];
 
-test('calls no step made stand between the runs, in order; a click opens one, ^o all', async () => {
+test('calls no step made stand where they were made; a click opens one, ^o all', async () => {
   const model = new ScriptedModel();
   const ui = await ask(model, WITH_READS);
-  // One stretch holds the runs and the calls no step made, in the order they happened.
-  expect(rowOf(ui, '+ 5 tools')).toBeGreaterThan(-1);
-  await click(ui, rowOf(ui, '+ 5 tools'));
-  const run = rowOf(ui, '▸ Then I look again.  (2 steps)');
+  // The calls of the second step and the calls no step made after it are one stretch,
+  // between the second step's text and the third's.
+  const stretch = rowOf(ui, '+ 3 tools');
+  expect(stretch).toBeGreaterThan(rowOf(ui, 'Then I look again.'));
+  expect(stretch).toBeLessThan(rowOf(ui, 'Now I change it.'));
+  expect(times(ui.backend.lastFrame, '+ 1 tool')).toBe(2);
+  await click(ui, stretch);
   const reads = rows(ui).findIndex((r) => r.includes('⌁ config_schema · ok'));
-  const change = rowOf(ui, '▸ Now I change it.');
-  expect(run).toBeGreaterThan(-1);
-  expect(reads).toBeGreaterThan(run);
-  expect(change).toBeGreaterThan(reads);
-  expect(rowOf(ui, '✎ clone/app.ts')).toBeGreaterThan(change);
+  expect(reads).toBeGreaterThan(rows(ui).findIndex((r) => r.includes('⌁ datetime · ok')));
+  expect(reads).toBeLessThan(rowOf(ui, 'Now I change it.'));
+  expect(rowOf(ui, '✎ clone/app.ts')).toBeGreaterThan(rowOf(ui, 'Now I change it.'));
   expect(rowOf(ui, 'Done.')).toBeGreaterThan(rowOf(ui, '✎ clone/app.ts'));
   // The trail sits where the call was made, never under the answer.
   expect(times(ui.backend.lastFrame, '⌁ config_schema · ok')).toBe(2);
@@ -350,11 +348,10 @@ test('calls no step made stand between the runs, in order; a click opens one, ^o
   // other body out.
   await click(ui, reads);
   expect(times(ui.backend.lastFrame, '→ ok')).toBe(1);
-  expect(ui.backend.lastFrame).toContain('(2 steps)');
   await click(ui, rowOf(ui, '⌁ config_schema · ok'));
   expect(ui.backend.lastFrame).not.toMatch(/→ ok/);
 
-  // ^o: every record's line, then every record's body — the runs' own calls included.
+  // ^o: every record's line, then every record's body — the steps' own calls included.
   ui.backend.press({ name: 'o', ctrl: true });
   await settle(6);
   const all = ui.backend.lastFrame;
@@ -369,23 +366,24 @@ test('calls no step made stand between the runs, in order; a click opens one, ^o
 });
 
 // ─── The mode ─────────────────────────────────────────────────────────────────
-test('/notes open draws every step in the normal colour; step dims them when opened', async () => {
+test('/notes open and step both draw every step in the normal colour', async () => {
   const model = new ScriptedModel();
   const ui = await ask(model, TWO_RUNS);
   await ui.type('/notes open');
   await ui.press('return');
   await settle(6);
-  expect(ui.backend.lastFrame).not.toContain('(2 steps)');
+  expect(ui.backend.lastFrame).not.toContain('+ 1 tool');
   expect(cellOn(ui, 'First I read it.').dim).toBeFalsy();
-  // A mode is not a fold: nothing there is clickable, a click folds nothing.
+  // A step's text is not a fold: a click on it folds nothing.
   await click(ui, rowOf(ui, 'First I read it.'));
   expect(ui.backend.lastFrame).toContain('First I read it.');
   await ui.type('/notes step');
   await ui.press('return');
   await settle(6);
-  ui.backend.press({ name: 'o', ctrl: true });
-  await settle(6);
-  expect(cellOn(ui, 'First I read it.').dim).toBe(true);
+  expect(ui.backend.lastFrame).toContain('+ 1 tool');
+  expect(cellOn(ui, 'First I read it.').dim).toBeFalsy();
+  await click(ui, rowOf(ui, 'First I read it.'));
+  expect(ui.backend.lastFrame).toContain('First I read it.');
   await ui.type('/notes fold');
   await ui.press('return');
   await settle(6);
@@ -397,16 +395,16 @@ test('a config that still says fold or hidden reads as step; /clear comes back t
   for (const old of ['fold', 'hidden']) {
     const model = new ScriptedModel();
     const ui = await ask(model, TWO_RUNS, { plugins: { assistant: { notes: old } } });
-    expect(ui.backend.lastFrame).toContain('▸ + 2 tools');
+    expect(ui.backend.lastFrame).toContain('▸ + 1 tool');
     ui.app.unmount();
   }
   const model = new ScriptedModel();
   const ui = await ask(model, TWO_RUNS, { plugins: { assistant: { notes: 'open' } } });
-  expect(ui.backend.lastFrame).not.toContain('(2 steps)');
+  expect(ui.backend.lastFrame).not.toContain('+ 1 tool');
   await ui.type('/notes step');
   await ui.press('return');
   await settle(6);
-  expect(ui.backend.lastFrame).toContain('+ 2 tools');
+  expect(ui.backend.lastFrame).toContain('+ 1 tool');
   await ui.type('/clear');
   await ui.press('return');
   await settle(10);
@@ -416,18 +414,17 @@ test('a config that still says fold or hidden reads as step; /clear comes back t
   await settle(30);
   // Back to what the config asks for — the mode was this conversation's.
   expect(ui.backend.lastFrame).toContain('Then the tests.');
-  expect(ui.backend.lastFrame).not.toContain('(2 steps)');
-  expect(ui.backend.lastFrame).not.toContain('+ 2 tools');
+  expect(ui.backend.lastFrame).not.toContain('+ 1 tool');
   // /resume opens another conversation, and it brings the config's answer with it.
   await ui.type('/notes step');
   await ui.press('return');
   await settle(6);
-  expect(ui.backend.lastFrame).toContain('+ 2 tools');
+  expect(ui.backend.lastFrame).toContain('+ 1 tool');
   await ui.type('/resume 2');
   await ui.press('return');
   await settle(10);
   expect(ui.backend.lastFrame).toContain('Then the tests.');
-  expect(ui.backend.lastFrame).not.toContain('(2 steps)');
+  expect(ui.backend.lastFrame).not.toContain('+ 1 tool');
   ui.app.unmount();
 });
 
@@ -455,7 +452,8 @@ test('Esc on a round that began with its Next: plan keeps it as a step — the t
   expect(y).toBeGreaterThan(-1);
   await ui.press('escape');
   await settleUntil(() => ui.backend.lastFrame.includes('stopped (Esc)'));
-  expect(rows(ui)[y]).toContain('▸ read the file.');
+  // The same row, the same text — a step's, not the answer's `ƒ`.
+  expect(rows(ui)[y]).toContain('read the file.');
   expect(ui.backend.lastFrame).not.toContain('Next');
   expect(answerMarks(ui)).toBe(0);
   ui.app.unmount();
@@ -492,7 +490,8 @@ test('Esc on a round known to carry a call keeps it as a step', async () => {
   expect(y).toBeGreaterThan(-1);
   await ui.press('escape');
   await settleUntil(() => ui.backend.lastFrame.includes('stopped (Esc)'));
-  expect(rows(ui)[y]).toContain('▸ Now I count them.');
+  // The same row, the same text — a step's, not the answer's `ƒ`.
+  expect(rows(ui)[y]).toContain('Now I count them.');
   expect(answerMarks(ui)).toBe(0);
   ui.app.unmount();
 });
@@ -558,7 +557,7 @@ test('a session saved before the time order still renders — and a malformed me
   await settle(6);
   // Converted to parts in the old order: the text, then the changes; the step line,
   // the `Next:` and the change that was not one are gone.
-  const text = rowOf(ui, '▸ I looked at the old file.');
+  const text = rowOf(ui, 'I looked at the old file.');
   expect(text).toBeGreaterThan(-1);
   expect(rowOf(ui, '✎ clone/old.ts')).toBeGreaterThan(text);
   // The trail that was drawn under the answer is one stretch's line just before it —
@@ -571,13 +570,15 @@ test('a session saved before the time order still renders — and a malformed me
   expect(ui.backend.lastFrame).not.toContain('Next:');
   expect(ui.backend.lastFrame).toContain('Second answer.');
   const third = rowOf(ui, 'third question');
-  const step3 = rows(ui).findIndex((r, i) => i > third && r.includes('+ 1 read'));
-  expect(step3).toBeGreaterThan(third);
+  const run3 = rowOf(ui, 'Third step.');
+  expect(run3).toBeGreaterThan(third);
+  const step3 = rows(ui).findIndex((r, i) => i > run3 && r.includes('+ 1 read'));
+  expect(step3).toBeGreaterThan(run3);
   await click(ui, step3);
-  const run3 = rowOf(ui, '▸ Third step.');
+  // Opening a block may scroll it into view: the rows are read again.
   const trail3 = rowOf(ui, '⌁ list_dir · ok');
-  expect(run3).toBeGreaterThan(-1);
-  expect(trail3).toBeGreaterThan(run3);
+  expect(trail3).toBeGreaterThan(rowOf(ui, '▾ + 1 read'));
+  expect(rowOf(ui, '▾ + 1 read')).toBeGreaterThan(rowOf(ui, 'Third step.'));
   expect(rowOf(ui, 'Third answer.')).toBeGreaterThan(trail3);
   expect(ui.backend.lastFrame).not.toContain('run_command');
   ui.app.unmount();

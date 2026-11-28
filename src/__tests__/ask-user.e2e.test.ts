@@ -110,7 +110,7 @@ test.each([[110, 40, 'window'], [100, 22, 'window'], [100, 22, 'panel']] as cons
   handle.unmount();
 });
 
-test('the narration that led into the question reads in full while it waits, and folds once answered', async () => {
+test('the narration that led into the question reads in full while it waits, and stays so once answered', async () => {
   const model = new ScriptedModel();
   model.script(
     [{ text: 'Checking the branch shape first.', tool: 'ask_user', args: { questions: [{ question: 'Which branch?', options: [{ label: 'master' }, { label: 'develop' }] }] } }],
@@ -122,16 +122,18 @@ test('the narration that led into the question reads in full while it waits, and
   await ui.press('return');
   await settleUi(15);
 
-  // The step that led into the ask is drawn unfolded and at full ink: the context the
+  // The step that led into the ask is drawn in full and at full ink: the context the
   // question is read against, not one dim chrome row.
   expect(ui.backend.lastFrame).toContain('Checking the branch shape first.');
   expect(ui.backend.lastFrame).not.toContain('▸ Checking the branch shape first.');
   expect(styleAt(ui.backend, 'Checking the branch shape first.').dim).toBeFalsy();
 
-  // Answered, it folds where it stands, with the turn's own display again.
+  // Answered, it stays where it stands, as every step does: nothing it drew is hidden.
   ui.backend.press({ name: 'return' });
   await settleUi(20);
-  expect(ui.backend.lastFrame).toContain('▸ Checking the branch shape first.');
+  expect(ui.backend.lastFrame).toContain('Checking the branch shape first.');
+  expect(ui.backend.lastFrame).not.toContain('▸ Checking the branch shape first.');
+  expect(styleAt(ui.backend, 'Checking the branch shape first.').dim).toBeFalsy();
   ui.app.unmount();
 });
 

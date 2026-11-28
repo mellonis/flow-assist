@@ -17,17 +17,16 @@
 //   - **Steps come in runs.** Consecutive steps — each with the calls it made — are
 //     one RUN; anything else visible — calls no step made, a ✎ change, a command's
 //     block (a message of its own) — ends it (`turnSegments`).
-//   - **`step` mode (the default) folds each run to ONE dim row** at its own place:
-//     the newest step of the run, and how many there are (`runRowText`). A click
-//     opens that run alone, `^o` every run; opened, each step is drawn in full, dim,
-//     where it happened, with the calls it made under it.
-//   - **`open` mode draws every step in full, in the normal colour** — steps do not
-//     fold; each step's calls are a trail line of their own under it.
+//   - **A step's text is never folded.** In both modes each step is drawn in full, in
+//     the normal colour, where it happened; a blank row, then the calls it made.
+//   - **`step` mode (the default) folds the work between the texts**: each step's
+//     calls are a stretch of their own, one line that a click or `^o` opens.
+//   - **`open` mode draws the work in full too** — each step's calls are a trail line
+//     of their own under it.
 //   - **The `Next:` token is never drawn** (`shownText`). The prompt asks for one
 //     line starting `Next:` before a tool call — the sentence after it is the step,
 //     the token is protocol. The answer is drawn exactly as written (`answerText`).
 
-import { cellWidth, cutStep } from '../cells.js';
 import type { ChangeView } from './diff.js';
 import { imageMark, isImageMark, type ImageMark } from './tool-images.js';
 
@@ -56,7 +55,7 @@ export function notesCommand(arg: string): NotesMode | 'say' | null {
 // The sentence said when the mode changes, and by the bare `/notes`.
 export function notesSaid(mode: NotesMode): string {
   if (mode === 'open') return 'notes: open — every step in full, where it happened';
-  return 'notes: step — each run of steps folds to one dim line where it happened';
+  return 'notes: step — every step in full, the work between steps folded to one line';
 }
 
 // A reasoning summary that starts with a bolded title block — "**Checking the
@@ -286,56 +285,7 @@ export function turnSegments(parts: readonly TurnPart[]): TurnSegment[] {
   return out;
 }
 
-// ─── The row a folded run is ──────────────────────────────────────────────────
-// A sentence ends in `.`, `!` or `?`, possibly inside a closing quote or bracket.
-const ENDS_SENTENCE = /[.!?]["'”’)\]]*$/;
-
-// The last COMPLETE sentence of one line, or '' while it is still being written.
-function lastSentenceOf(line: string): string {
-  const parts = line.split(/(?<=[.!?]["'”’)\]]*)\s+/);
-  for (let i = parts.length - 1; i >= 0; i--) {
-    const part = parts[i]!.trim();
-    if (part && ENDS_SENTENCE.test(part)) return part;
-  }
-  return '';
-}
-
-// What a step says in one line: its last finished sentence, or — when it finished
-// none — its first line. The input is a step as drawn (`shownText`).
-export function stepSummary(text: string): string {
-  const lines = String(text ?? '').split('\n').map(tidy).filter(Boolean);
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const sentence = lastSentenceOf(lines[i]!);
-    if (sentence) return sentence;
-  }
-  return lines[0] ?? '';
-}
-
-// The folded run's row: `▸ ` + the newest step + how many steps the run holds — no
-// count for a run of one. Exactly one terminal row: the summary is cut so the count
-// always fits. `room` is the width left once the row's marks (drawn beside it) are
-// taken off.
-export function runRowText(steps: readonly string[], width: number): string {
-  const count = steps.length > 1 ? `  (${steps.length} steps)` : '';
-  const head = '▸ ';
-  const room = Math.max(1, width - cellWidth(head) - cellWidth(count));
-  return cutStep(`${head}${cutStep(stepSummary(steps.at(-1) ?? ''), room)}${count}`, width);
-}
-
-// The marks a folded run carries, so what happened inside it is seen without a click:
-// `✗` — one of its calls failed or was declined; `✎` — a write ran and reported no
-// diff (a write that did is followed by its ✎ block).
-export interface RunMarks { failed: boolean; wrote: boolean }
-export function runMarks(calls: readonly (StepCalls | null)[], diffAfter: boolean): RunMarks {
-  const all = calls.flatMap((c) => c?.runs ?? []);
-  const failed = all.some((r) => r.outcome === 'error' || r.outcome === 'declined');
-  // A write reports its diff right after its step's calls — which ends the run — so
-  // only the last step's write can have one.
-  const wrote = calls.some((c, i) => (c?.runs ?? []).some((r) => r.write && r.outcome === 'applied') && !(i === calls.length - 1 && diffAfter));
-  return { failed, wrote };
-}
-
-// The trail's colour, and a step's folded summary by the same rule (`src/views/
+// The trail's colour, and a group line's marks by the same rule (`src/views/
 // modals.ts` draws both): red when a call failed and the SAME tool was never called
 // successfully after it — a failure nobody recovered from, the trail's last call
 // failing included, since nothing came after it to recover; yellow when every failure

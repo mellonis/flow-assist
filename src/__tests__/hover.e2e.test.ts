@@ -1,7 +1,7 @@
 // Hover: with `ui.mouse` on and `ui.hover` (on by default), the backend reports the
 // pointer moving, and what a click acts on is underlined while the pointer is over it —
 // flowtty's own look for its components, so the host's rows and a plugin's pickers read
-// the same. The chat's fold lines (the tool trail, a folded run of steps, a command's
+// the same. The chat's fold lines (the tool trail, a stretch of the work, a command's
 // block, the thinking header), the session picker's rows and a command panel's rows.
 // Nothing else changes, and a move is never a key: it redraws nothing but the row it
 // enters and the row it leaves.
@@ -125,7 +125,7 @@ test('a command block\'s line is a fold line too; the pager\'s rows, which fold 
   ui.app.unmount();
 });
 
-test('the thinking header and a folded run of steps are fold lines', async () => {
+test("the thinking header and the fold of a step's calls are fold lines; the step's text is not", async () => {
   const model = new ScriptedModel();
   model.script(
     [{ thinking: 'The date first.', signature: 's' }, { text: 'Next: check the clock.' }, { tool: 'datetime', args: {} }],
@@ -138,18 +138,24 @@ test('the thinking header and a folded run of steps are fold lines', async () =>
   await settleUntil(() => ui.backend.lastFrame.includes('It is Tuesday.'));
   await settle(6);
   // The thought is a record under the stretch: one click on the summary opens it, and
-  // then both the record's own line and the narration inside are fold lines. The
-  // record's label starts past its marker, which is the cell the underline skips.
+  // then the record's own line is a fold line, and so is the fold of the step's call.
+  // The record's label starts past its marker, which is the cell the underline skips.
   const summary = at(ui, '+ 1 thought');
   ui.backend.mouse('down', summary.x, summary.y);
   ui.backend.mouse('up', summary.x, summary.y);
   await settle(6);
   const record = at(ui, '▸ thought');
-  for (const p of [{ x: record.x + 2, y: record.y }, at(ui, 'check the clock')]) {
+  const calls = at(ui, '▸ + 1 tool');
+  for (const p of [{ x: record.x + 2, y: record.y }, { x: calls.x + 2, y: calls.y }]) {
     expect(style(ui, p).underline).toBeFalsy();
     await move(ui, p);
     expect(style(ui, p).underline).toBe(true);
   }
+  // The step's text is what the model said, never a fold: the pointer over it marks
+  // nothing.
+  const step = at(ui, 'check the clock');
+  await move(ui, step);
+  expect(style(ui, step).underline).toBeFalsy();
   ui.app.unmount();
 });
 

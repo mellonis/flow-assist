@@ -1430,18 +1430,18 @@ test('a tool-trail line that fits by clusters is not cut', () => {
   expect(rows).toContain(line);
 });
 
-test('a folded run with a failed call keeps its marks and a ZWJ step uncut', () => {
+test("a step with a failed call keeps a ZWJ text uncut, and the fold of its calls carries the ✗", () => {
   const msg = {
     role: 'assistant', content: 'Done.',
     parts: [{ kind: 'text', text: `${FAMILY} looked` }, { kind: 'tools', runs: [{ name: 'search', outcome: 'error', detail: 'no' }] }],
   };
-  const text = `▸ ${FAMILY} looked`;
-  // The row is laid out in `wrap` less the two-cell gutter: exactly the row and its mark.
-  const wrap = 2 + stringWidth(text) + stringWidth(' ✗');
-  // The stretch the run is in opened: the run's own one-line row is behind the group's.
-  const rows = chatRows([msg] as never, { wrap, folds: { open: false, except: new Set(['group:0:steps:0']) }, viewLines: 20, notes: 'step', detailsKey: '^o', renderers: {}, now: 0, palette: {} }).map(rowText);
-  const row = rows.find((r) => r.startsWith('▸'));
-  expect(row).toBe(`${text} ✗`);
+  const text = `${FAMILY} looked`;
+  // The row is laid out in `wrap` less the two-cell gutter: exactly the step's text.
+  const wrap = 2 + stringWidth(text);
+  const rows = chatRows([msg] as never, { wrap, folds: { open: false, except: new Set() }, viewLines: 20, notes: 'step', detailsKey: '^o', renderers: {}, now: 0, palette: {} });
+  expect(rows.map(rowText)).toContain(text);
+  const group = rows.find((r) => r.group);
+  expect((group?.spans ?? []).some((sp) => String(sp.text).includes('✗'))).toBe(true);
 });
 
 test("a group line's ✗ carries the trail's tone: warn when the same tool recovered, error when it did not", () => {
@@ -1456,6 +1456,79 @@ test("a group line's ✗ carries the trail's tone: warn when the same tool recov
   expect(markOf([{ name: 'a', outcome: 'error' }, { name: 'a', outcome: 'ok' }])).toBe('warn');
   // Tool a failed and never ran again — the error tone stands.
   expect(markOf([{ name: 'a', outcome: 'error' }, { name: 'b', outcome: 'ok' }])).toBe('error');
+});
+
+// ─── A step's text is never folded ────────────────────────────────────────────
+// What the model says between actions is drawn in full, in the normal colour, where it
+// said it; only the work between texts folds. The round being written is drawn the
+// same way from its first token, so nothing it drew is hidden once it turns out a step.
+const stepOpts = (folds: { open: boolean; except: Set<string> } = { open: false, except: new Set() }): RowOpts => ({
+  wrap: 60, folds, viewLines: 20, notes: 'step', detailsKey: '^o', renderers: {}, now: 0, palette: {},
+});
+const twoSteps = {
+  role: 'assistant', content: 'Done.',
+  parts: [
+    { kind: 'text', text: 'I will look at the log.' },
+    { kind: 'tools', runs: [{ name: 'read_file', outcome: 'ok' }] },
+    { kind: 'text', text: 'Now the tests.' },
+    { kind: 'tools', runs: [{ name: 'git_status', outcome: 'ok' }] },
+  ],
+};
+
+test("in step notes a run of two steps draws both texts in full, at full ink and outside any fold", () => {
+  const rows = chatRows([twoSteps] as never, stepOpts());
+  for (const text of ['I will look at the log.', 'Now the tests.']) {
+    const row = rows.find((r) => rowText(r) === text);
+    expect(row).toBeDefined();
+    expect(row!.quiet).not.toBe(true);
+    expect(row!.fold).toBeUndefined();
+  }
+  // No folded run row stands for them.
+  expect(rows.some((r) => rowText(r).startsWith('▸'))).toBe(false);
+  // Under each step its calls fold to a line of their own: two stretches, one each.
+  expect(rows.map(rowText).filter((t) => t.startsWith('+ '))).toEqual(['+ 1 read', '+ 1 tool']);
+});
+
+test("a blank row stands between a step's text and the fold of its calls, and never two in a row", () => {
+  const rows = chatRows([twoSteps] as never, stepOpts());
+  for (const text of ['I will look at the log.', 'Now the tests.']) {
+    const at = rows.findIndex((r) => rowText(r) === text);
+    expect(rows[at + 1]?.gap).toBe(true);
+    expect(rows[at + 2]?.group).toBeDefined();
+  }
+  // A round that wrote nothing before its calls draws no step, and no gap of its own.
+  const silent = { ...twoSteps, parts: [...twoSteps.parts, { kind: 'text', text: '' }, { kind: 'tools', runs: [{ name: 'ask_user', outcome: 'ok' }] }] };
+  for (const list of [rows, chatRows([silent] as never, stepOpts())]) {
+    list.forEach((r, i) => { if (i) expect(r.gap && list[i - 1]!.gap).toBeFalsy(); });
+  }
+});
+
+test("each step's calls are a fold of their own: a click opens one and leaves the other folded", () => {
+  const rows = chatRows([twoSteps] as never, stepOpts());
+  const ids = rows.filter((r) => r.group).map((r) => r.group!.id);
+  expect(ids).toHaveLength(2);
+  expect(new Set(ids).size).toBe(2);
+  const opened = chatRows([twoSteps] as never, stepOpts({ open: false, except: new Set([ids[0]!]) }));
+  expect(opened.filter((r) => r.group).map((r) => r.open)).toEqual([true, false]);
+  expect(opened.filter((r) => r.record).map(rowText)).toEqual(['⌁ read_file · ok']);
+});
+
+test('the round being written is drawn in full at full ink, and the same rows stay once it is a step', () => {
+  const live = { role: 'assistant', content: '', live: 'Checking the branch first.', parts: [] };
+  const rows = chatRows([live] as never, stepOpts());
+  const row = rows.find((r) => rowText(r) === 'Checking the branch first.');
+  expect(row?.liveMark).toBe(true);
+  expect(row?.quiet).not.toBe(true);
+  // A tool-call fragment arrived: the round is a step where it stands, the same text.
+  const step = { ...live, liveQuiet: true };
+  const asStep = chatRows([step] as never, stepOpts()).find((r) => rowText(r) === 'Checking the branch first.');
+  expect(asStep?.quiet).not.toBe(true);
+  expect(asStep?.fold).toBeUndefined();
+  // And once the round ended with its call: still the same row.
+  const done = { role: 'assistant', content: '', parts: [{ kind: 'text', text: 'Checking the branch first.' }, { kind: 'tools', runs: [{ name: 'git_status', outcome: 'ok' }] }] };
+  const after = chatRows([done] as never, stepOpts()).find((r) => rowText(r) === 'Checking the branch first.');
+  expect(after?.quiet).not.toBe(true);
+  expect(after?.fold).toBeUndefined();
 });
 
 test("the question's own-words field takes a line break, and the hint names the key", async () => {
@@ -1474,11 +1547,10 @@ test("the question's own-words field takes a line break, and the hint names the 
   handle.unmount();
 });
 
-// ─── The lead-in above a pending question (ticket 5) ─────────────────────────
+// ─── The lead-in above a pending question ────────────────────────────────────
 // The narration that led into an `ask_user` call is the context the question is read
-// against, so while the question waits its last run draws unfolded and at full ink. A
-// display condition only: the fold state is untouched, and the moment the question is
-// answered the run folds again with the turn's older runs.
+// against. Every step's text is drawn in full at full ink, so it stands above the
+// question as it stands everywhere else: nothing about the rows changes while it waits.
 const LEAD_PARTS = [
   { kind: 'text', text: 'Read the log first.' },
   { kind: 'tools', runs: [{ name: 'read_file', outcome: 'ok' }] },
@@ -1489,9 +1561,9 @@ const LEAD_PARTS = [
   { kind: 'tools', runs: [{ name: 'ask_user', outcome: 'ok' }] },
 ];
 const leadMsg = { role: 'assistant', content: '', parts: LEAD_PARTS };
-const leadOpts = (askPending?: boolean): RowOpts => ({
+const leadOpts = (): RowOpts => ({
   wrap: 60, folds: { open: false, except: new Set() }, viewLines: 20, notes: 'step', detailsKey: '^o',
-  renderers: {}, now: 0, palette: {}, ...(askPending ? { askPending } : {}),
+  renderers: {}, now: 0, palette: {},
 });
 // The chat drawn at 120×30, with the ink each of its rows is drawn at.
 const chatFrame = async (extra: Record<string, unknown>) => {
@@ -1506,58 +1578,30 @@ const chatFrame = async (extra: Record<string, unknown>) => {
   handle.unmount();
   return { lines, dimAt };
 };
-// The same frame with the question in the field's place — what the rows are read against
-// while the question waits.
-const leadFrame = (extra: Record<string, unknown>) => chatFrame({
-  messages: [leadMsg],
-  pendingQuestion: askStart([{ question: 'Which branch?', options: [{ label: 'master' }, { label: 'develop' }] }]),
-  ...extra,
-});
 
-test('the run before a pending question draws open and lit', async () => {
-  // Folded: the whole stretch — both runs and the thought between them — is one line.
-  const folded = chatRows([leadMsg] as never, leadOpts());
-  expect(folded.map(rowText).filter(Boolean)).toEqual(['+ 1 thought, 1 read, 1 tool']);
-  expect(folded.some((r) => r.reason)).toBe(false);
-
-  // The question waits: the last run — the one the ask follows — draws each step in
-  // full at full ink, and keeps its fold id so a click still folds it, when the run is
-  // not lit. The older run and the thought keep their folded look: a group of their own.
-  const lit = chatRows([leadMsg] as never, leadOpts(true));
-  const litText = lit.map(rowText);
-  expect(litText).toContain('The branch is unclear.');
-  const lead = lit.find((r) => rowText(r) === 'The branch is unclear.');
-  expect(lead?.quiet).not.toBe(true);
-  expect(lead?.step).not.toBe(true);
-  expect(lead?.fold).toBe('0:steps:1');
-  expect(litText.filter((t) => t.startsWith('+ '))).toEqual(['+ 1 thought, 1 read', '+ 1 tool']);
-  expect(lit.some((r) => r.reason)).toBe(false);
-
-  // On the screen, one question or a wizard alike: the block in the field's place says
-  // nothing about the rows — `pendingQuestion` alone leaves them folded, and only the
-  // transcript's own flag lights the run. Lit, the run's rows are at full ink and the
-  // group beside them is dim.
-  const waiting = await leadFrame({});
-  expect(waiting.dimAt('+ 1 thought, 1 read, 1 tool')).toBe(true);
-  const litFrame = await leadFrame({ askPending: true });
-  expect(litFrame.dimAt('The branch is unclear.')).toBe(false);
-  expect(litFrame.dimAt('+ 1 thought, 1 read')).toBe(true);
-});
-
-test('the lead-in lights under a message drawn after it, and nowhere else', () => {
-  // A view or a note lands below the turn's narration (a command's block, /compact's
-  // line); the question is still read against the narration above it.
+test('the steps before a pending question stand in full at full ink, and the work between them folds', async () => {
+  const rows = chatRows([leadMsg] as never, leadOpts());
+  const text = rows.map(rowText);
+  for (const step of ['Read the log first.', 'The branch is unclear.']) {
+    const row = rows.find((r) => rowText(r) === step);
+    expect(row?.quiet).not.toBe(true);
+    expect(row?.fold).toBeUndefined();
+  }
+  // The work between the texts folds: the first step's call and the thought after it,
+  // then the ask the last round made.
+  expect(text.filter((t) => t.startsWith('+ '))).toEqual(['+ 1 thought, 1 read', '+ 1 tool']);
+  expect(rows.some((r) => r.reason)).toBe(false);
+  // On the screen with the question in the field's place: the step is at full ink, the
+  // folds beside it dim.
+  const { dimAt } = await chatFrame({
+    messages: [leadMsg],
+    pendingQuestion: askStart([{ question: 'Which branch?', options: [{ label: 'master' }, { label: 'develop' }] }]),
+  });
+  expect(dimAt('The branch is unclear.')).toBe(false);
+  expect(dimAt('+ 1 thought, 1 read')).toBe(true);
+  // A view or a note drawn under the turn changes none of it.
   const note = { role: 'note', content: 'compacted', summary: 'kept 12 messages' };
-  const lit = chatRows([leadMsg, note] as never, leadOpts(true)).map(rowText);
-  expect(lit).toContain('The branch is unclear.');
-  expect(lit).toContain('+ 1 thought, 1 read');
-  // Without the flag, the same list folds it again: one stretch, one line.
-  const folded = chatRows([leadMsg, note] as never, leadOpts()).map(rowText);
-  expect(folded).toContain('+ 1 thought, 1 read, 1 tool');
-  // And an older turn is never the one lit: only the newest assistant message is.
-  const older = { role: 'assistant', content: 'Done.' };
-  const both = chatRows([leadMsg, older] as never, leadOpts(true)).map(rowText);
-  expect(both).toContain('+ 1 thought, 1 read, 1 tool');
+  expect(chatRows([leadMsg, note] as never, leadOpts()).map(rowText)).toEqual(expect.arrayContaining(['The branch is unclear.', '+ 1 thought, 1 read']));
 });
 
 // ─── The answer to a message steered in mid-turn ─────────────────────────────
@@ -1591,11 +1635,12 @@ test('a message steered in mid-turn gets the answer mark on the last text before
   expect(dimAt('Ответ на вопрос.')).toBe(false);
   // One mark per steer — not a second one on any other row.
   expect(gutterArrows(lines)).toHaveLength(1);
-  // The narration before it answers nothing and keeps neither the mark nor the ink: it
-  // is a dim row of the stretch, folded into the group's line with the calls — the
-  // call before the narration and the one after it both counted there.
-  expect(lines.some((l) => l.includes('Смотрю.'))).toBe(false);
-  expect(lines.some((l) => l.includes('+ 2 reads'))).toBe(true);
+  // The narration before it answers nothing and keeps no mark: it is a step drawn in
+  // full like any other, and the calls on either side of it fold on their own.
+  const before = lines.find((l) => l.includes('Смотрю.')) ?? '';
+  expect(before).not.toContain('→');
+  expect(dimAt('Смотрю.')).toBe(false);
+  expect(lines.filter((l) => l.includes('+ 1 read'))).toHaveLength(2);
   // The turn's own answer keeps the one `ƒ`.
   const settled = lines.find((l) => l.includes('Итог')) ?? '';
   expect(settled).toMatch(/ƒ Итог/);
@@ -1804,15 +1849,13 @@ test("a group's counts never change with a fold state inside it", () => {
       { kind: 'tools', runs: [{ name: 'read_file', outcome: 'ok' }, { name: 'read_file', outcome: 'ok' }] },
     ],
   };
-  const label = (except: string[] = []) => {
-    const rows = chatRows([msg] as never, groupOpts({ open: false, except: new Set(except) }));
-    return rowText(rows.find((r) => r.group)!);
-  };
-  // Folded, then with the run's own fold opened (its calls are rows of their own now),
-  // then with the group opened over that open run: one summary, the same counts.
-  expect(label()).toBe('+ 1 thought, 2 reads');
-  expect(label(['0:steps:0'])).toBe('+ 1 thought, 2 reads');
-  expect(label(['group:0:reasoning:0', '0:steps:0'])).toBe('+ 1 thought, 2 reads');
+  const labels = (except: string[] = []) => chatRows([msg] as never, groupOpts({ open: false, except: new Set(except) })).filter((r) => r.group).map(rowText);
+  // Folded, then with the calls' own fold opened, then with the group opened over it:
+  // the same summaries, the same counts. The thought and the step's calls are two
+  // stretches: the step's text stands between them.
+  expect(labels()).toEqual(['+ 1 thought', '+ 2 reads']);
+  expect(labels(['0:tools:0'])).toEqual(['+ 1 thought', '+ 2 reads']);
+  expect(labels(['group:0:tools:0', '0:tools:0'])).toEqual(['+ 1 thought', '+ 2 reads']);
 });
 
 test('a group counts a run_command as a command, and a finished console block with its time', () => {

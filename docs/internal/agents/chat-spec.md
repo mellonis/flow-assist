@@ -639,9 +639,8 @@ there is no `/fullscreen`.
   folds to ONE line per stretch: consecutive dim rows — calls, thoughts, a command's
   block — counted by kind and opened into one line per record, each of those opening to
   its own body (`groupedRows` / `recordRows`, `src/views/modals.ts`; `docs/usage.md` says
-  how the line reads). A run of steps contributes its calls but not its own text, which is
-  neither counted nor a record; a stretch of narration alone counts nothing and stays as
-  it is. The model, so that a click and the key cannot disagree:
+  how the line reads). A step contributes its calls but not its own text, which is drawn
+  in full and ends the stretch before it. The model, so that a click and the key cannot disagree:
   - **ONE global state** — everything folded (where a conversation starts) or
     everything open — plus the blocks a CLICK has made an exception of. A click
     toggles that block alone: opening one command's output must not become a sticky
@@ -793,27 +792,31 @@ there is no `/fullscreen`.
   ends) and each change a write reported — then `live` (the round being written) and
   `content` (the answer):
   ```
-    ▸ I will change b to 42.
+    I will change b to 42.
+
+    ▸ + 1 tool
     ✎ clone/app.ts · +1 −1
     (diff)
-    ▸ All clear, nothing else uses b.  (2 steps)
-    ▸ 2 tools: datetime ×2 · ^o
-    ▸ Now the test.
-    ✎ clone/app.test.ts · +1 −1
-    (diff)
+    Let me check the rest of the file.
+
+    ▸ + 1 tool
+    All clear, nothing else uses b.
+
+    ▸ + 1 tool
   ƒ Done: b is now 42.
   ```
-  - **A round's text never moves.** While it streams nobody knows what it is, so it is
-    drawn in full, DIM, with a live mark (the spinner) in the gutter — never the
-    answer's `ƒ`. The moment a tool-call fragment arrives (`onRoundKind` — `agentChat`
-    reports it on the first fragment, long before the round ends) it is a step, and it
-    joins its run where it stands. A round that ends with no call is the answer: the
+  - **A round's text never moves, and nothing it drew is hidden by the turn's
+    progress.** While it streams nobody knows what it is, so it is drawn in full, in the
+    normal colour, with a live mark (the spinner) in the gutter — never the answer's
+    `ƒ`. The moment a tool-call fragment arrives (`onRoundKind` — `agentChat` reports it
+    on the first fragment, long before the round ends) it is a step, and it stays where
+    it stands, the same rows. A round that ends with no call is the answer: the
     same rows, now under `ƒ` and in the normal colour — drawn exactly as the model
     wrote it (`answerText`), so a `Next:` it held reflows by a word there and nowhere
     else.
   - **Steps come in runs, and calls stand where they were made.** A step's own calls
-    — the calls of its round, right after it — are the step's: they sit inside its run
-    (opened, a line per call under the step) and do not end it, or no two steps could
+    — the calls of its round, right after it — are the step's: they sit under it, past
+    one blank row, and do not end its run, or no two steps could
     ever share a run. Calls no step made (a round that wrote nothing, calls after a
     change) are a trail of their own — `▸ 2 tools: read_file ×2`, opened to a line per
     call — and end a run like a ✎ change or a command's block (a message of its own)
@@ -827,26 +830,22 @@ there is no `/fullscreen`.
     rather than on the message above. A call still running at Esc finishes before the
     turn ends (`agentChat` awaits it), so its trail line, its ✎ mark or its diff lands
     above the label.
-  - **`step` (the default) folds each run to ONE dim row** at the place the run began:
-    `▸ ` + the newest step (its last finished sentence, else its first line) and, for
-    more than one, `(N steps)` — no count for a run of one (`runRowText`). The row is
-    chrome (`selectable: false`) and exactly one terminal row, the summary cut so the
-    count always fits. When a new step joins a run the row stays where it is and only
-    says more; the step's own streaming rows go into it. Each run is a fold of its own,
-    `foldId(at, 'steps', n)` — `n` is the run's number within its message, which never
-    changes as the turn grows because parts are only appended. A click opens that run
-    alone: every step in full, dim, where it happened (a click on any of its rows
-    folds it again); `^o` opens and closes every run with everything else. A folded
-    run carries marks after its text so what happened inside is seen without a click:
-    `✗` when one of its calls failed or was declined, `✎` when a write ran and showed
-    no diff — both in the run's TONE (`trailTone`, pure, `src/assistant/step.ts`): red
+  - **A step's text is never folded.** In `step` (the default) and in `open` alike each
+    step is drawn in full, in the normal colour, where it was said — it is what the
+    model is saying, and dim ink would read it as unimportant. Only the work between
+    the texts folds: in `step` each step's calls are a fold of their own,
+    `foldId(at, 'tools', n)` like any trail, so they join the stretch they stand in
+    (`groupedRows`) and a step's text ends the stretch before it; a click on one opens
+    that one alone. The stretch's line carries the marks of what happened inside it:
+    `✗` when a call failed or was declined, `✎` when a write ran and showed no diff —
+    both in the TONE (`trailTone`, pure, `src/assistant/step.ts`): red
     when a failed call was never followed by a later, successful call (`ok`/`applied`)
     of the SAME tool — a failure nobody recovered from — yellow when it was, the normal
     colour when nothing failed. A write never moves the tone, only adds its own `✎`, in
-    whichever colour that is — it no longer turns the row yellow on its own. An open
+    whichever colour that is. An open
     trail's own header (`▾ N tools:`) takes its colour the same way, over every call it
     holds; the rows' cache key changes through the message's own identity (below), the
-    tone is never baked into it. The summary is cut to leave the marks room. Every cut
+    tone is never baked into it. Every cut
     in the chat's chrome counts cells per
     grapheme cluster, as the grid draws them — `cutStep` / `cellWidth` in
     `src/cells.ts`, on @flowtty/core's `stringWidth` / `fitClusters`, never a
@@ -860,28 +859,16 @@ there is no `/fullscreen`.
     are measured the same way. A trail is
     numbered the same way (`foldId(at, 'tools', n)`, its cap `calls` with the same
     `n`), a step's own calls included, so an id means the same in both modes.
-  - **A waiting question lights the run that led into it.** While a conversation's OWN
-    question is pending (`conv.question` — one question or a wizard, whatever the block's
-    shape), the newest assistant message's LAST run, the narration the `ask_user` call
-    follows, draws unfolded and at full ink: its steps in full and no `quiet`, so the
-    question is read against what brought it on. The turn's older runs, its reasoning
-    blocks and its ✎ diffs keep the look they had. The flag is `RowOpts.askPending`, whose
-    source is `conv.question` and never the field place's block — a child's ask drawn
-    there is not this conversation's, and the child's narration lives in the child's own
-    rows (a watched child's rows carry their own flag, from the watched conversation) —
-    and it is dropped the moment the question is answered. It is DISPLAY only, not fold
-    state: `folds.ts` is untouched and the run keeps its `foldId`, so a click or `^o`
-    still decides the folds. Only the
-    newest assistant message may draw this way — a view's or a note's message drawn under
-    the turn is furniture, not the end of the turn — and the bit is in the `rowCache` key
-    for that message alone, so the rest of the conversation keeps its cached rows.
-  - **`open` draws every step in full, in the normal colour** — steps do not fold, and
-    each step's calls are a trail line under it. The mode is the CONVERSATION's: `plugins.assistant.notes` says where
+  - **A waiting question finds its lead-in drawn already.** The narration the
+    `ask_user` call follows is a step like any other — in full, at full ink — so the
+    question is read against what brought it on without any flag of its own.
+  - **`open` draws every step in full, in the normal colour, and its work too** — each
+    step's calls are a trail line under it. The mode is the CONVERSATION's: `plugins.assistant.notes` says where
     a conversation starts, `/notes [step|open]` moves it, nothing is saved, and
     `/clear` and `/resume` come back to the config's answer. The
     modes `fold` and `hidden` were dropped; a config file that still says either reads
     as `step` (`notesMode`), and `/notes fold` is refused. The mode is in the
-    `rowCache` key, and so is every run's open bit.
+    `rowCache` key.
   - **The `Next:` token is never drawn; its sentence is the step.** A model that keeps
     to the prompt writes exactly one `Next: …` line before each call, so hiding the
     line left every step empty. A line starting `Next:` (any case, any markup) is drawn
@@ -1024,8 +1011,7 @@ there is no `/fullscreen`.
     the rows it marks are the chat's dim chrome, and brightening them would read as the
     answer's text, while an underline is a look nothing else in the chat uses on its
     own. Which rows: a chat row with `foldLine` (set where the rows are built — a folded
-    block's one row, the `▸ N tools` trail head, a folded run of steps and a group's
-    head, a thought's header, a command block's first row and its `… N lines cut`
+    block's one row, the `▸ N tools` trail head, a group's head, a thought's header, a command block's first row and its `… N lines cut`
     row, `… N earlier calls`, the `/compact` summary's row); the body of an open block
     closes it on a click but never changes under the pointer. A fold line with hover on
     is drawn by `FoldLine` (`views/modals.ts`), its own component with flowtty's

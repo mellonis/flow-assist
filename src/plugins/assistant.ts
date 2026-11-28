@@ -782,10 +782,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             now: Date.now(),
             palette: ((host.config.theme as { chat?: Record<string, string | undefined> } | undefined)?.chat ?? {}),
             onViewFail,
-            // A question waits: the run that led into it is drawn unfolded and lit
-            // (a display flag — the folds are not touched). `conv.question` is the
-            // live value, as it is for the field-place block.
-            askPending: !!convRef.current?.question,
           });
           // Put a row at the top of the conversation, once the rows have changed —
           // under the pin (`pin: true`) so an opened block's own first row is never
@@ -3319,7 +3315,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // One level at a time, as in the conversation: the child's stretches, then
                 // their records' bodies, then it all folds back.
                 else if (isKey(host.keys.details ?? [], key)) {
-                  const rows = watchSnap ? chatRows(watchSnap.messages as Parameters<typeof chatRows>[0], { ...rowOpts(watchFoldsRef.current), askPending: !!watched?.question }) : [];
+                  const rows = watchSnap ? chatRows(watchSnap.messages as Parameters<typeof chatRows>[0], rowOpts(watchFoldsRef.current)) : [];
                   setWatchFolds(nextFoldLevel(watchFoldsRef.current, rows));
                   host.notify();
                 }
@@ -3825,10 +3821,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // Read while the node lives: a task that ends hands its children up, and a child's
             // labels from the session change with it.
             path: watching.ended === null ? watchPath(watching.node) : watching.path,
-            // The rows are the watched conversation's own, and so is the flag: the
-            // session's pending question is never the watched child's lead-in (a
-            // question of the session's ends the watch anyway).
-            rows: chatRows(watchSnap.messages as Parameters<typeof chatRows>[0], { ...rowOpts(watchFolds), askPending: !!watched?.question }),
+            rows: chatRows(watchSnap.messages as Parameters<typeof chatRows>[0], rowOpts(watchFolds)),
             state: watchState(watchedNode, watching.ended),
             ended: watching.ended !== null,
             ask: watching.ask ? stopQuestion({ label: watching.node.label, below: watchedNode?.below ?? 0 }) : null,
@@ -3893,10 +3886,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 : `⏸ ${tooSmall(shownChild)}`)
               : null,
             pendingQuestion: ownHeldNow ? null : pendingQuestion ?? (!watching && shownChild?.kind === 'ask' && shownShape === 'block' && !childHeld ? shownChild.request.state : null),
-            // The transcript's lead-in is lit for ITS conversation's own question only —
-            // the same value `rowOpts` reads, never the field place's block (which may be
-            // a child's ask): a child's narration lives in the child's rows.
-            askPending: !!convRef.current?.question,
             picker,
             // A plugin command's panel: its rows as the plugin gives them now, its keys
             // with their caps.
@@ -3994,7 +3983,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             turnTokens,
             // How many lines a block a CLICK opens shows; `^o` opens it in full.
             viewLines: Number((host.config.plugins as Record<string, { runOutputLines?: unknown }> | undefined)?.assistant?.runOutputLines) || VIEW_CAPS.folded,
-            // How the steps between tool calls are drawn — each run folded by default.
+            // How the work between the steps is drawn — folded by default; a step is always in full.
             notes,
             // Every renderer the chat can draw a view with (the host's own `console`
             // plus each plugin's, collected at boot — src/loader/registry.ts). The

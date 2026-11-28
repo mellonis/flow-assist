@@ -19,7 +19,7 @@ import { autoBadge, type AutoMode } from '../assistant/auto.js';
 import { VERBS } from '../assistant/verbs.js';
 import { todoMarker } from '../assistant/plan.js';
 import { cellWidth, cutLeft, cutStep, headClusters } from '../cells.js';
-import { answerText, readParts, reasoningSummary, runMarks, runRowText, shownText, trailTone, turnSegments, type NotesMode, type TrailTone } from '../assistant/step.js';
+import { answerText, readParts, reasoningSummary, shownText, trailTone, turnSegments, type NotesMode, type TrailTone } from '../assistant/step.js';
 import { isClicked, isOpen, isRecordId, foldId, openInFull, toggleFold, type FoldState } from '../assistant/folds.js';
 import { imageTokenRanges, splitTokens } from '../assistant/images.js';
 import { markText, type ImageMark } from '../assistant/tool-images.js';
@@ -221,11 +221,8 @@ interface ChatRow {
   reasonHeader?: boolean;
   open?: boolean;
   reason?: boolean;
-  // The one dim row a folded run of steps is: its newest step and how many there
-  // are. Chrome: never copied by a drag, and cut to one row rather than wrapped.
-  step?: boolean;
   // The stretch of the work this row stands for, folded to one line where it began:
-  // consecutive dim rows — a run of steps, a thought, a trail of calls, a console
+  // consecutive dim rows — a thought, a step's calls, a trail of calls, a console
   // block. `id` is the fold id the line is opened by, `counts` what is inside it by
   // kind, `durationMs` how long its commands took, `marks` the worst state it holds,
   // and `busy` whether anything inside still runs — its label is then the wording of
@@ -654,14 +651,6 @@ export interface RowOpts {
   now: number;
   palette: Record<string, string | undefined>;
   onViewFail?: (kind: string, why: string) => void;
-  // This conversation's own question waits for an answer (`conv.question`): the last
-  // run of its newest assistant message — the narration the `ask_user` call follows —
-  // draws unfolded and at full ink, so the question is read against what led into it.
-  // A display condition, not fold state (`src/assistant/folds.ts` is not touched): the
-  // run keeps its fold id, and the moment the question is answered the rows are built
-  // again without the flag. A question a child of this conversation waits on is not
-  // this: its narration lives in the child's own rows.
-  askPending?: boolean;
 }
 
 // The step that answers a message steered in mid-turn, as the row builder finds it:
@@ -704,11 +693,9 @@ function steerAnswers(drawn: readonly ChatMsg[]): Map<number, SteerAnswer> {
   return out;
 }
 
-// `last` is the list's last message (its trailing gap); `lead` says this is the newest
-// ASSISTANT message — the only one a waiting question may light, however much furniture
-// (a view, a note) was drawn under it. `steer` is the step that answers a message
-// steered in mid-turn, when this message holds it (`steerAnswers`).
-function messageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, lead = false, steer?: SteerAnswer): ChatRow[] {
+// `last` is the list's last message (its trailing gap). `steer` is the step that answers
+// a message steered in mid-turn, when this message holds it (`steerAnswers`).
+function messageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, steer?: SteerAnswer): ChatRow[] {
   const views = (Array.isArray(m.views) ? m.views : []) as ViewRecord[];
   // A live view's seconds are part of its rows: without them in the key a cached
   // `12 s` stands still through a silent `sleep 30`. A finished view's time is in
@@ -717,15 +704,14 @@ function messageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, lead = f
   // Everything the rows depend on is in the key — which of this message's blocks are
   // open as much as the width, and how the narration is drawn — or a message would
   // keep the rows it was first laid out with, and a click would move nothing.
-  // A run of steps and a stretch of calls are numbered within their message, and a
-  // message may hold several — bits for each, up to the number it could hold (one per
-  // part, and the live round).
+  // A thought and a stretch of calls are numbered within their message, and a message
+  // may hold several — bits for each, up to the number it could hold (one per part, and
+  // the live round).
   const blocks = Array.from({ length: (Array.isArray(m.parts) ? m.parts.length : 0) + 1 }, (_b, n) => n);
   const open = [
     isOpen(o.folds, foldId(at, 'thinking')) ? 1 : 0,
     isOpen(o.folds, foldId(at, 'summary')) ? 1 : 0,
     ...blocks.map((n) => (isOpen(o.folds, foldId(at, 'reasoning', n)) ? 1 : 0)),
-    ...blocks.map((n) => (isOpen(o.folds, foldId(at, 'steps', n)) ? 1 : 0)),
     ...blocks.map((n) => (isOpen(o.folds, foldId(at, 'tools', n)) ? 1 : 0)),
     ...blocks.map((n) => (isClicked(o.folds, foldId(at, 'calls', n)) ? 1 : 0)),
     ...views.map((_v, vi) => (isOpen(o.folds, foldId(at, 'view', vi)) ? 1 : 0)),
@@ -741,16 +727,14 @@ function messageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, lead = f
   // `viewRevision()`: a renderer's late answer (views.ts) — a done view's rows are
   // otherwise laid out once, and its placeholder would stay. Only a message that has
   // views reads it: every other message would gain a cache entry per late answer.
-  // `askPending`: only the message a waiting question is read against gains a new entry
-  // — a flag that is off for everything but one message must not invalidate the whole
-  // conversation's cache. The same for a steer's answer, which moves when the person's
-  // next message settles the stretch it is in. A stretch's summary is not in the key:
-  // it is drawn over these rows, and it changes none of them.
-  const key = `${o.wrap}:${open}:${o.folds.open ? 1 : 0}:${views.length ? viewRevision() : ''}:${last ? 1 : 0}:${o.viewLines}:${o.notes}:${o.detailsKey}:${at}:${clock}:${o.askPending && lead ? 1 : 0}:${steer ? `${steer.seg}.${steer.step}` : ''}:${Object.values(o.palette).join(',')}`;
+  // A steer's answer: only the message that holds it gains a new entry, when the
+  // person's next message settles the stretch it is in. A stretch's summary is not in
+  // the key: it is drawn over these rows, and it changes none of them.
+  const key = `${o.wrap}:${open}:${o.folds.open ? 1 : 0}:${views.length ? viewRevision() : ''}:${last ? 1 : 0}:${o.viewLines}:${o.notes}:${o.detailsKey}:${at}:${clock}:${steer ? `${steer.seg}.${steer.step}` : ''}:${Object.values(o.palette).join(',')}`;
   let byKey = rowCache.get(m);
   if (!byKey) rowCache.set(m, (byKey = new Map()));
   let rows = byKey.get(key);
-  if (!rows) byKey.set(key, (rows = buildMessageRows(m, at, last, lead, o, steer)));
+  if (!rows) byKey.set(key, (rows = buildMessageRows(m, at, last, o, steer)));
   return rows;
 }
 
@@ -761,15 +745,11 @@ function messageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, lead = f
 // the messages on its own, which is what keeps grouping decided in exactly one place.
 function rowsPerDrawn(messages: ChatMsg[], o: RowOpts): ChatRow[][] {
   const drawn = messages.filter((m) => m.role !== 'system');
-  // The newest assistant message: the one a waiting question lights. It is not the last
-  // DRAWN message — a tool's view or a note lands below a turn's narration, and the
-  // question is still read against the narration that led into it.
-  const lastAssistant = drawn.reduce((n, m, i) => (m.role === 'assistant' ? i : n), -1);
   const steerAt = steerAnswers(drawn);
   // One message's rows, laid out with the fold state asked for: the rows a record's body
   // opens to are the rows the block itself has when it is open.
   const layout = (at: number, folds: FoldState): ChatRow[] =>
-    messageRows(drawn[at]!, at, at === drawn.length - 1, { ...o, folds }, at === lastAssistant, steerAt.get(at));
+    messageRows(drawn[at]!, at, at === drawn.length - 1, { ...o, folds }, steerAt.get(at));
   // The rounds a stretch of commands took in (`viewGroups`) say nothing but the plan of
   // the next command — a `Next:` line the command itself carries out — so they draw no
   // rows at all. The stretch's head (`ƒ Ran N commands · ✓ 34s`) is not drawn either:
@@ -814,12 +794,12 @@ export function nextFoldLevel(folds: FoldState, rows: readonly ChatRow[]): FoldS
 }
 
 // ─── A stretch of the work, folded to one line ───────────────────────────────
-// Consecutive dim rows — a folded run of steps, a thought, a trail of calls, a console
-// block's rows, the gaps between them — are ONE collapsible line: what it counted by
-// kind, how long its commands took, and the worst state it holds. This is how opencode
+// Consecutive dim rows — a thought, a step's calls, a trail of calls, a console block's
+// rows, the gaps between them — are ONE collapsible line: what it counted by kind, how
+// long its commands took, and the worst state it holds. This is how opencode
 // reads a stretch (`activity-summary.ts`), and it is what the chat does in `step` notes:
-// `open` draws everything in full and folds nothing, as it already does for a run of
-// steps.
+// `open` draws everything in full and folds nothing. A step's text is never a member: it
+// is drawn in full and ends the stretch before it.
 //
 // The summary is a fold of its own standing where its stretch begins, so the existing
 // click path and the fold key open it — and what it opens to is the levelled list of
@@ -836,10 +816,10 @@ function toolKind(run: { name: string; write?: boolean }): GroupKind {
 }
 
 // Whether a row belongs to the work a group covers — the dim rows, and the folds that
-// stand for them. Anything else ends the stretch before it: the person's own `› `, the
-// answer's `ƒ`, a steer's `→ `, a background result's `◆ `, a `✎` change title with the
-// hunks under it — and a `hostAsk` row, which is drawn dim and is still the person's
-// side. A gap is not a row of its own here: it joins the stretch it sits in.
+// stand for them. Anything else ends the stretch before it: a step's text, the person's
+// own `› `, the answer's `ƒ`, a steer's `→ `, a background result's `◆ `, a `✎` change
+// title with the hunks under it — and a `hostAsk` row, which is drawn dim and is still
+// the person's side. A gap is not a row of its own here: it joins the stretch it sits in.
 function groupableRow(r: ChatRow): boolean {
   if (r.gap) return true;
   // The person's side, and the host speaking: never inside a fold.
@@ -847,14 +827,9 @@ function groupableRow(r: ChatRow): boolean {
   // A console block is the work: one line folded, several opened. A view that is not a
   // command is the host's own block and stands on its own (`plainGutter`).
   if (r.role === 'view') return !r.plainGutter;
-  if (r.step) return true;                      // a folded run of steps
   if (r.reasonHeader || r.reason) return true;  // a thought, and its body
   if (r.toolRun) return true;                   // a call line inside an open trail
-  if (r.meta) return (r.runs ?? []).length > 0; // a trail's own head
-  // Dim narration belongs to the stretch — the steps of a run, which carry its fold id.
-  // The round being written does not: it is what the person is reading arrive right
-  // now, and a fold over it would take the answer away as it is typed.
-  return r.quiet === true && r.fold !== undefined;
+  return r.meta === true && (r.runs ?? []).length > 0; // a trail's own head
 }
 
 // The stretches a group covers: each a maximal run of groupable rows. A gap carries the
@@ -874,8 +849,8 @@ function splitGroups(rows: readonly ChatRow[]): { start: number; members: ChatRo
 
 // What a stretch holds, by kind: a thought once per thought (its header — its body rows
 // are that thought), a console block once per block, and a call by its tool. The runs
-// come off the row that stands for them: a folded run of steps carries its calls, and
-// an open trail's head its whole stretch, so a call is never counted twice.
+// come off the row that stands for them: a step's call lines carry their calls, and an
+// open trail's head its whole stretch, so a call is never counted twice.
 function groupCounts(members: readonly ChatRow[]): GroupCounts {
   const counts: GroupCounts = { command: 0, edit: 0, thought: 0, read: 0, tool: 0 };
   for (const r of members) {
@@ -1134,7 +1109,7 @@ function groupedRows(per: ChatRow[][], drawn: readonly ChatMsg[], o: RowOpts, la
     const durationMs = groupDuration(covered, drawn, o.now);
     const { marks, tone } = groupMarks(members, flat.slice(end).find((r) => !r.row.gap)?.row);
     placed.push({ at: first.at, row: {
-      role: first.row.role, step: true, fold: id, foldLine: true, open,
+      role: first.row.role, fold: id, foldLine: true, open,
       group: { id, counts, ...(durationMs ? { durationMs } : {}), ...(running ? { busy: true } : {}), marks },
       spans: [
         { text: groupLabel(counts, durationMs, running), dim: true },
@@ -1174,10 +1149,9 @@ function recordBlockRows(messages: ChatMsg[], o: RowOpts, id: string): ChatRow[]
   if (!Number.isInteger(from) || from < 0 || from >= drawn.length) return [];
   const folds = openInFull(o.folds, id);
   const groupId = id.slice(0, id.lastIndexOf(':'));
-  const lastAssistant = drawn.reduce((n, m, i) => (m.role === 'assistant' ? i : n), -1);
   const steerAt = steerAnswers(drawn);
   const layout = (at: number, f: FoldState): ChatRow[] =>
-    messageRows(drawn[at]!, at, at === drawn.length - 1, { ...o, folds: f }, at === lastAssistant, steerAt.get(at));
+    messageRows(drawn[at]!, at, at === drawn.length - 1, { ...o, folds: f }, steerAt.get(at));
   // The window the stretch has taken in so far, by message index; the rest stays holes.
   const per: ChatRow[][] = new Array(drawn.length);
   for (let to = from; to < drawn.length; to++) {
@@ -1240,7 +1214,7 @@ export function anchorRow(messages: ChatMsg[], o: RowOpts, anchor: { at: number;
   return seen;
 }
 
-function buildMessageRows(m: ChatMsg, at: number, last: boolean, lead: boolean, o: RowOpts, steer?: SteerAnswer): ChatRow[] {
+function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, steer?: SteerAnswer): ChatRow[] {
   const { wrap, folds, viewLines, notes, detailsKey } = o;
   const rows: ChatRow[] = [];
   const inner = Math.max(10, wrap - GUTTER);
@@ -1295,8 +1269,9 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, lead: boolean, 
       // A turn in TIME ORDER (src/assistant/step.ts): its reasoning, then its parts as
       // they happened — the text of each round that went on to call a tool (a step)
       // and each change a write reported — then the round being written now, then the
-      // answer. Nothing a round drew ever moves: a step dims where it stands, or folds
-      // into the row of its run, and the answer is only ever added to.
+      // answer. Nothing a round drew ever moves or is hidden: a step stays in full where
+      // it was drawn, only the work between steps folds, and the answer is only ever
+      // added to.
       const row = (line: Line, extra: Partial<ChatRow> = {}): ChatRow => ({ role, spans: line.spans, continues: line.continues, chrome: line.chrome, frame: line.frame, ...extra });
       const live = shownText(String(m.live ?? ''));
       // A round known to carry a tool call is a step already, streaming or not: it
@@ -1336,21 +1311,8 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, lead: boolean, 
         }
       };
       const segs = turnSegments(parts);
-      // The run a waiting question is read against: the last one of the turn's parts,
-      // which the `ask_user` call follows and lands in (the call itself is not a part
-      // of the turn — the question's block is). `lead` is the newest assistant message
-      // of the conversation whose question it is.
-      const leadRun = o.askPending === true && lead ? segs.reduce((n, s, i) => (s.kind === 'run' ? i : n), -1) : -1;
       // The run that answers a message steered in mid-turn, when this message holds it.
       const steerRun = steer?.seg ?? -1;
-      // The one fact the two paths share: a run's text is the person's to read at full
-      // ink. Every step of the run that led into a waiting question qualifies, and so does
-      // the last step written before a steered-in message's answer — the narration ahead
-      // of it keeps its dim row.
-      const forPerson = (run: number, step: number): boolean => run === leadRun || (run === steerRun && step === steer?.step);
-      // A run with a step the person reads is drawn unfolded, and a click on it folds
-      // nothing: the run stays unfolded whatever the fold state says while it is lit.
-      const litRun = (run: number): boolean => run === leadRun || run === steerRun;
       for (const [si, seg] of segs.entries()) {
         if (seg.kind === 'reasoning') {
           // Each thought is its own block where the model wrote it: folded in `step`,
@@ -1383,62 +1345,38 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, lead: boolean, 
           rows.push({ gap: true });
           continue;
         }
-        const id = foldId(at, 'steps', seg.n);
-        if (notes === 'step' && !isOpen(folds, id) && !litRun(si)) {
-          // The run folded: ONE dim row where it began, saying the newest step and
-          // how many there are. Chrome — the host's account of what was said. Its
-          // marks say what happened inside without a click: `✗` a call failed or was
-          // declined, `✎` a write ran that showed no diff — both in the run's tone
-          // (`trailTone`, the same rule the trail's own header uses).
-          const runs = seg.calls.flatMap((c) => c?.runs ?? []);
-          const tone = trailTone(runs);
-          const wrote = runMarks(seg.calls, segs[si + 1]?.kind === 'change').wrote;
-          const markSpans: Span[] = [
-            ...(tone !== 'ok' ? [{ text: ' ✗', mark: tone }] : []),
-            ...(wrote ? [{ text: ' ✎', mark: tone }] : []),
-          ];
-          const markWidth = markSpans.reduce((w, sp) => w + cellWidth(sp.text), 0);
-          // Its calls ride on the row: they are what a group counts by kind, and
-          // nothing draws them while the run is folded.
-          rows.push({ role, step: true, fold: id, foldLine: true, runs, spans: [{ text: runRowText(seg.steps, Math.max(4, inner - markWidth)) }, ...markSpans] });
-        } else {
-          // Every step in full, where it happened: dim in `step` (a click on any of
-          // its rows folds the run again, when the run is not lit), the normal colour in
-          // `open` — and the normal
-          // colour for the step the person reads: the run that led into a waiting
-          // question, and the step that answers a message steered in mid-turn. Under
-          // each, the calls it made: in `step` a line per call, part of the run; in
-          // `open` the trail line the calls have anywhere else.
-          seg.steps.forEach((text, step) => {
-            if (step) rows.push({ gap: true, ...(notes === 'step' ? { fold: id } : {}) });
-            const lit = forPerson(si, step);
-            // The mark lands on the step's first row only: its other rows are the
-            // answer's own text.
-            const steerAnswer = si === steerRun && step === steer?.step;
-            mdLines(text, inner, o.palette).forEach((line, li) => rows.push(row(line, {
-              ...(notes === 'step' ? { fold: id, ...(lit ? {} : { quiet: true }) } : {}),
-              ...(steerAnswer && li === 0 ? { steerAnswer: true } : {}),
-            })));
-            const calls = seg.calls[step];
-            if (!calls) return;
-            if (notes === 'step') {
-              for (const { run, n } of condenseRuns(calls.runs)) {
-                // The calls ride on their rows here too: with the run's own fold open,
-                // these rows are the only place a group can count them, and the summary
-                // must not change its counts with any fold state.
-                const runs = Array.from({ length: n }, () => run);
-                rows.push({ role, toolRun: true, fold: id, runs, spans: [toolRunText(run, inner, n)] });
-                for (const mark of imageMarkRows(run, inner)) rows.push({ role, toolRun: true, fold: id, spans: [mark] });
-              }
-            } else trail(calls.n, calls.runs);
-          });
-        }
+        // Every step in full, where it happened, in the normal colour and outside any
+        // fold: it is what the model said, read where it said it. A blank row, then the
+        // calls it went on to make — in `step` a line per call, numbered as a trail is
+        // (`foldId(at, 'tools', n)`), so each step's calls are a stretch of their own
+        // that folds to one line (`groupedRows`); in `open` the trail line the calls
+        // have anywhere else. The step that answers a message steered in mid-turn
+        // carries the answer's mark on its first row.
+        seg.steps.forEach((text, step) => {
+          if (step) rows.push({ gap: true });
+          const steerAnswer = si === steerRun && step === steer?.step;
+          mdLines(text, inner, o.palette).forEach((line, li) => rows.push(row(line, steerAnswer && li === 0 ? { steerAnswer: true } : {})));
+          const calls = seg.calls[step];
+          if (!calls) return;
+          rows.push({ gap: true });
+          if (notes === 'step') {
+            const toolsId = foldId(at, 'tools', calls.n);
+            for (const { run, n } of condenseRuns(calls.runs)) {
+              // The calls ride on their rows: they are what a group counts by kind.
+              const runs = Array.from({ length: n }, () => run);
+              rows.push({ role, toolRun: true, fold: toolsId, runs, spans: [toolRunText(run, inner, n)] });
+              for (const mark of imageMarkRows(run, inner)) rows.push({ role, toolRun: true, fold: toolsId, spans: [mark] });
+            }
+          } else trail(calls.n, calls.runs);
+        });
         rows.push({ gap: true });
       }
-      // The round being written, while nobody knows yet what it is: in full, dim, a
-      // live mark in the gutter and never the answer's `ƒ` — a round that turns out
-      // to carry a tool call must not have been drawn as the answer.
-      if (live && !liveStep) mdLines(live, inner, o.palette).forEach((line, li) => rows.push(row(line, { quiet: true, ...(li === 0 ? { liveMark: true } : {}) })));
+      // The round being written, while nobody knows yet what it is: in full and in the
+      // normal colour from its first token, a live mark in the gutter and never the
+      // answer's `ƒ` — a round that turns out to carry a tool call must not have been
+      // drawn as the answer, and whether it is a step or the answer, nothing it drew
+      // is hidden again.
+      if (live && !liveStep) mdLines(live, inner, o.palette).forEach((line, li) => rows.push(row(line, li === 0 ? { liveMark: true } : {})));
       // A turn that ran out of rounds says so where the answer would be: a dim line
       // under the field would instead be hidden by a wall of grey tool lines.
       const answer = answerText(String(m.content ?? ''));
@@ -1610,7 +1548,7 @@ function chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover = fal
       // A stretch of the work, folded to one line: the fold marker its own state says,
       // what it counted, how long its commands took and the worst state inside it — or,
       // while one of its commands still runs, a spinner in the marker's place and the
-      // wording of what runs. Chrome, like a folded run's row: a drag copies what the
+      // wording of what runs. Chrome, like the `N tools` line: a drag copies what the
       // model SAID, never the host's account of the work.
       if (row.group) return h(Box, { key, ...hp, flexDirection: 'row', flexShrink: 0, selectable: false },
         h(Text, null, ' '.repeat(GUTTER)),
@@ -1648,18 +1586,6 @@ function chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover = fal
           h(Text, null, ' '.repeat(GUTTER)), ...parts);
       }
       if (row.reasonHeader) return h(Text, { key, ...hp, dim: true, underline: lit, color: m.thought, selectable: false, wrap: 'truncate' }, `${' '.repeat(GUTTER)}${row.open ? '▾' : '▸'} ${row.label}`);
-      // A folded run of steps. Chrome, like the `N tools` line and the gutter: a drag
-      // across the answer returns what the model SAID, never the host's one-line
-      // account of it. It is cut to the width above, and truncated here as well so
-      // that it can never take a second row — the whole conversation is laid out one
-      // terminal line per row.
-      if (row.step) return h(Box, { key, ...hp, flexDirection: 'row', flexShrink: 0, selectable: false },
-        h(Text, null, ' '.repeat(GUTTER)),
-        h(Box, { flexDirection: 'row', flexShrink: 1, overflow: 'hidden' },
-          (row.spans || []).map((s, j) => h(Text, {
-            key: j, wrap: 'truncate', underline: lit,
-            ...(s.mark === 'error' ? { color: errorColor } : s.mark === 'warn' ? { color: m.warn } : s.mark === 'ok' ? { dim: true, color: m.ok } : { dim: true }),
-          }, String(s.text ?? '')))));
       if (row.reason) return h(Box, { key, flexDirection: 'row', flexShrink: 0, ...frameRow(row) },
         gutter(row),
         content(row, (s, j) => h(Text, { key: j, dim: true, bold: s.bold, underline: s.underline, color: s.color, backgroundColor: s.background, selectable: j < (row.chrome ?? 0) ? false : undefined }, String(s.text ?? ''))));
@@ -1926,7 +1852,7 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
     () => chatRows(messages, { ...rowOpts, renderers, onViewFail: (kind, why) => onViewFailRef.current?.(kind, why) }),
     // The palette by its values: the theme object is updated in place. A renderer's
     // late answer bumps `viewRevision()` (views.ts) and changes nothing else.
-    [messages, wrap, rowOpts.folds, viewLines, notes, rowOpts.detailsKey, rowOpts.askPending, renderers, liveSeconds, rowPaletteKey, viewRevision()],
+    [messages, wrap, rowOpts.folds, viewLines, notes, rowOpts.detailsKey, renderers, liveSeconds, rowPaletteKey, viewRevision()],
   );
   let lastUserKey = -1;
   for (let i = 0; i < rows.length; i++) if (rows[i]!.role === 'user' && rows[i]!.first) lastUserKey = i;
@@ -1948,7 +1874,7 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
     for (let i = rows.length - 1; i >= 0; i--) {
       const r = rows[i]!;
       if ((r.role === 'user' || r.role === 'shell' || r.role === 'bg') && r.first) break;
-      if (r.liveMark || (r.role === 'assistant' && r.first && !r.step && !r.limit)) { answerRow.current = i; break; }
+      if (r.liveMark || (r.role === 'assistant' && r.first && !r.limit)) { answerRow.current = i; break; }
     }
   }
   let lastUserText = '';
@@ -2102,7 +2028,7 @@ export function pagerTitle(rows: readonly ChatRow[], id: string): string {
   // A thought names itself: the header's own label (`thought`, `thinking`, or the
   // title it carries), so the pager reads as the row that opened it.
   if (kind === 'thinking' || kind === 'reasoning') return String(rows[0]?.label ?? '').trim() || 'thinking';
-  return kind === 'summary' ? 'summary' : 'steps';
+  return kind === 'summary' ? 'summary' : 'output';
 }
 
 // ─── Chat modal (pure render) ──────────────────────────────────────────────────
@@ -2275,7 +2201,6 @@ export function renderChatModal({
   pendingConfirm = null,
   askNotice = null,
   pendingQuestion = null,
-  askPending = false,
   queued = [],
   queueWaits = null,
   elapsed = 0,
@@ -2385,11 +2310,6 @@ export function renderChatModal({
   // take (ask-children-spec.md (subagent y/n)). It is a row of the field's place.
   askNotice?: string | null;
   pendingQuestion?: AskState | null;
-  // This conversation's own question waits (`conv.question`): the newest assistant
-  // message's last run draws unfolded and lit (`RowOpts.askPending`). Not
-  // `pendingQuestion` — that also carries a child's ask block, and the child's
-  // narration lives in the child's rows, never in this transcript's.
-  askPending?: boolean;
   // Messages sent while an answer was coming; they go out, in order, when the turn ends
   // (a stopped or failed turn puts them back into the field). ↑ on an empty field takes
   // the LAST one back, so the last one is what the line shows.
@@ -2413,8 +2333,8 @@ export function renderChatModal({
   // `^o` (the global fold key) opens every block in full, past this cap.
   viewLines?: number;
   // How the text written between tool calls is drawn (`plugins.assistant.notes`,
-  // `/notes` for the conversation): each run of steps folded to one row, or every
-  // step in full (src/assistant/step.ts).
+  // `/notes` for the conversation): every step in full with the work between steps
+  // folded, or everything in full (src/assistant/step.ts).
   notes?: NotesMode;
   // Every renderer the chat can draw a view with — the host's own `console` by
   // default, and each plugin's, qualified by its name (services.viewRenderers).
@@ -2579,7 +2499,7 @@ export function renderChatModal({
     // Under the pager the conversation is not drawn and hears no key: PgUp/PgDn and the
     // wheel are the pager's, and the conversation stays where it was left. With `/diff`
     // drawn they are the panel's body's.
-    h(ChatMessages, { messages, rowOpts: { wrap: chatHalf, folds, viewLines, notes, detailsKey, renderers: viewRenderers, now, palette: m, onViewFail, askPending }, palette: m, errorColor: theme?.base?.danger, onViewport, scrollTo, keysActive: focused && !pager && !watch && !diffShown, wheel, toEnd, hidden: !!pager || !!watch, streaming, hover }),
+    h(ChatMessages, { messages, rowOpts: { wrap: chatHalf, folds, viewLines, notes, detailsKey, renderers: viewRenderers, now, palette: m, onViewFail }, palette: m, errorColor: theme?.base?.danger, onViewport, scrollTo, keysActive: focused && !pager && !watch && !diffShown, wheel, toEnd, hidden: !!pager || !!watch, streaming, hover }),
     // The pager, in the conversation's place: the block's rows at the conversation's
     // width, with a scroll of their own.
     pager

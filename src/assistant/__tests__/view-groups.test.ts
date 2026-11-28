@@ -103,7 +103,7 @@ test('toggleGroup closes a group that reads open only via the global ^o state', 
 
 test('toggleGroup never touches another block\'s exception', () => {
   const g = { head: 2, members: [2, 4], hidden: [1, 3] };
-  const withOther = toggleFold(toggleFold(allFolded(), foldId(2, 'view', 0)), foldId(9, 'steps', 0));
+  const withOther = toggleFold(toggleFold(allFolded(), foldId(2, 'view', 0)), foldId(9, 'tools', 0));
   const closed = toggleGroup(withOther, g);
-  expect(isClicked(closed, foldId(9, 'steps', 0))).toBe(true);
+  expect(isClicked(closed, foldId(9, 'tools', 0))).toBe(true);
 });

@@ -74,15 +74,13 @@ export function clickedOpen(state: FoldState, id: string): boolean {
 }
 
 // The blocks a click may open in the chat's pager rather than into the conversation,
-// when the block is taller than the rows the conversation has for it. A run of steps is
-// part of the conversation's flow, read beside what came before and after it, so it
-// always opens where it is, however tall. A stretch's summary opens into records, one
-// line each, and the earlier calls of a trail belong to a trail that already fitted, so
+// when the block is taller than the rows the conversation has for it. A stretch's
+// summary opens into records, one line each, and the earlier calls of a trail belong to a trail that already fitted, so
 // both always open where they are too.
 const PAGEABLE: ReadonlySet<string> = new Set(['view', 'tools', 'thinking', 'reasoning', 'summary']);
 // A record's own kind decides whether it may page — the id names the STRETCH's first
-// member, which says nothing about the record under it (a step run can open a stretch
-// with a tall console block inside it). Height still decides in the end: a one-line
+// member, which says nothing about the record under it (a step's calls can open a
+// stretch with a tall console block inside it). Height still decides in the end: a one-line
 // record's body is measured and opens inline.
 const PAGEABLE_RECORD: ReadonlySet<string> = new Set(['thought', 'tool', 'console']);
 export function pageable(id: string, recordKind?: string): boolean {
@@ -111,15 +109,15 @@ export function openInFull(state: FoldState, id: string): FoldState {
   return next;
 }
 
-// The blocks a message can have. `thinking` is its reasoning, `steps` one run of the
-// text it wrote between tool calls (src/assistant/step.ts — a message can hold
-// several runs, `n` says which), `tools` one stretch of the calls it made, behind its
-// one-line summary (numbered the same way), `calls` the earlier calls that stretch's
+// The blocks a message can have. `thinking` is its reasoning, `reasoning` one thought
+// of it where the model thought it (a message can hold several, `n` says which),
+// `tools` one stretch of the calls it made — a step's own calls included
+// (src/assistant/step.ts) — behind its one-line summary (numbered the same way), `calls` the earlier calls that stretch's
 // open trail caps away (numbered with it), `view` a command's output
 // capped to its last lines, `group` the withdrawn `ƒ Ran N commands` head's own fold id
 // (src/assistant/view-groups.ts), which no drawn row carries any more, `summary` what
 // /compact's note holds under its one separator row.
-export type FoldKind = 'thinking' | 'reasoning' | 'steps' | 'tools' | 'calls' | 'view' | 'group' | 'summary';
+export type FoldKind = 'thinking' | 'reasoning' | 'tools' | 'calls' | 'view' | 'group' | 'summary';
 
 // A block's id. It names the message by its place in the conversation rather than by
 // its object: the chat REPLACES a message whenever it changes (that is what makes the
@@ -127,9 +125,9 @@ export type FoldKind = 'thinking' | 'reasoning' | 'steps' | 'tools' | 'calls' | 
 // arrives. The place is counted over the messages that are DRAWN — the system prompt is
 // not one of them, and it is unshifted onto the list again with every question, which
 // would otherwise move every id by one. A kind a message can hold several of (`view`,
-// `steps`, `tools`, `calls`) adds which one; the count only grows as a turn goes on,
+// `reasoning`, `tools`, `calls`) adds which one; the count only grows as a turn goes on,
 // so it never moves.
-const NUMBERED: ReadonlySet<FoldKind> = new Set(['view', 'reasoning', 'steps', 'tools', 'calls']);
+const NUMBERED: ReadonlySet<FoldKind> = new Set(['view', 'reasoning', 'tools', 'calls']);
 export function foldId(index: number, kind: FoldKind, n = 0): string {
   return NUMBERED.has(kind) ? `${index}:${kind}:${n}` : `${index}:${kind}`;
 }
