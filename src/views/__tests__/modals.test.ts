@@ -1589,7 +1589,7 @@ test('the steps before a pending question stand in full at full ink, and the wor
   }
   // The work between the texts folds: the first step's call and the thought after it,
   // then the ask the last round made.
-  expect(text.filter((t) => t.startsWith('+ '))).toEqual(['+ 1 thought, 1 read', '+ 1 tool']);
+  expect(text.filter((t) => t.startsWith('+ '))).toEqual(['+ 1 read', '+ 1 thought', '+ 1 tool']);
   expect(rows.some((r) => r.reason)).toBe(false);
   // On the screen with the question in the field's place: the step is at full ink, the
   // folds beside it dim.
@@ -1598,10 +1598,10 @@ test('the steps before a pending question stand in full at full ink, and the wor
     pendingQuestion: askStart([{ question: 'Which branch?', options: [{ label: 'master' }, { label: 'develop' }] }]),
   });
   expect(dimAt('The branch is unclear.')).toBe(false);
-  expect(dimAt('+ 1 thought, 1 read')).toBe(true);
+  expect(dimAt('+ 1 thought')).toBe(true);
   // A view or a note drawn under the turn changes none of it.
   const note = { role: 'note', content: 'compacted', summary: 'kept 12 messages' };
-  expect(chatRows([leadMsg, note] as never, leadOpts()).map(rowText)).toEqual(expect.arrayContaining(['The branch is unclear.', '+ 1 thought, 1 read']));
+  expect(chatRows([leadMsg, note] as never, leadOpts()).map(rowText)).toEqual(expect.arrayContaining(['The branch is unclear.', '+ 1 thought']));
 });
 
 // ─── The answer to a message steered in mid-turn ─────────────────────────────
@@ -1731,22 +1731,22 @@ test('a stretch of dim rows collapses to one line counting its tools and thought
   const rows = chatRows([msg] as never, groupOpts());
   // One line where the stretch began — opencode's kind order, thought before tool.
   const summary = rows.find((r) => r.group);
-  expect(rowText(summary!)).toBe('+ 2 thoughts, 3 tools');
+  expect(rowText(summary!)).toBe('+ 1 thought, 2 tools');
   // Its members are folded away: no trail's head, no thought's header.
   expect(rows.some((r) => r.meta || r.reasonHeader)).toBe(false);
   const folded = await chatFrame({ messages: [msg] });
-  expect(folded.lines.some((l) => l.includes('▸ + 2 thoughts, 3 tools'))).toBe(true);
+  expect(folded.lines.some((l) => l.includes('▸ + 1 thought, 2 tools'))).toBe(true);
   // A click opens it: the same line, now `▾`, over its records — one line per thought
   // and one per call, each opening to its own body.
   const opened = chatRows([msg] as never, groupOpts({ open: false, except: new Set(['group:0:reasoning:0']) }));
-  expect(rowText(opened.find((r) => r.group)!)).toBe('+ 2 thoughts, 3 tools');
-  expect(opened.filter((r) => r.record?.kind === 'thought').map(rowText)).toEqual(['thought', 'thought']);
-  expect(opened.filter((r) => r.record?.kind === 'tool').map(rowText)).toEqual(['⌁ git_status · ok', '⌁ git_diff · ok', '⌁ git_log · ok']);
+  expect(rowText(opened.find((r) => r.group)!)).toBe('+ 1 thought, 2 tools');
+  expect(opened.filter((r) => r.record?.kind === 'thought').map(rowText)).toEqual(['thought']);
+  expect(opened.filter((r) => r.record?.kind === 'tool').map(rowText)).toEqual(['⌁ git_status · ok', '⌁ git_diff · ok']);
   // The trail heads and the thought headers the records replaced are gone; their bodies
   // are drawn only when a record is opened.
   expect(opened.some((r) => r.meta || r.reasonHeader)).toBe(false);
   const shown = await chatFrame({ messages: [msg], folds: { open: false, except: new Set(['group:0:reasoning:0']) } });
-  expect(shown.lines.some((l) => l.includes('▾ + 2 thoughts, 3 tools'))).toBe(true);
+  expect(shown.lines.some((l) => l.includes('▾ + 1 thought, 2 tools'))).toBe(true);
 });
 
 test('a bright row ends the group that precedes it and the next dim row starts a new one', () => {
@@ -1838,6 +1838,54 @@ test('a group with a live item shows a busy line with a spinner while it runs', 
   expect(backend.lastFrame).toContain('щас гляну');
   expect(backend.lastFrame).not.toContain('⠋ +');
   handle.unmount();
+});
+
+test('a thought starts a stretch of its own: two thoughts with calls between are two group lines', () => {
+  const msg = {
+    role: 'assistant', content: 'Done.',
+    parts: [
+      { kind: 'reasoning', text: 'Read the log first.' },
+      { kind: 'tools', runs: [{ name: 'git_status', outcome: 'ok' }] },
+      { kind: 'reasoning', text: 'The branch is unclear.' },
+      { kind: 'tools', runs: [{ name: 'git_log', outcome: 'ok' }] },
+    ],
+  };
+  expect(chatRows([msg] as never, groupOpts()).filter((r) => r.group).map(rowText)).toEqual(['+ 1 thought, 1 tool', '+ 1 thought, 1 tool']);
+});
+
+test("a step's text ends a stretch: the calls before and after it are two group lines", () => {
+  const msg = {
+    role: 'assistant', content: 'Done.',
+    parts: [
+      { kind: 'tools', runs: [{ name: 'git_status', outcome: 'ok' }] },
+      { kind: 'text', text: 'Now the log.' },
+      { kind: 'tools', runs: [{ name: 'git_log', outcome: 'ok' }] },
+    ],
+  };
+  expect(chatRows([msg] as never, groupOpts()).filter((r) => r.group).map(rowText)).toHaveLength(2);
+});
+
+test('an open group has a blank row between consecutive records, and none before the first or after the last', () => {
+  const msg = {
+    role: 'assistant', content: 'Done.',
+    parts: [{ kind: 'tools', runs: [{ name: 'git_status', outcome: 'ok' }, { name: 'git_diff', outcome: 'ok' }, { name: 'git_log', outcome: 'ok' }] }],
+  };
+  const g = chatRows([msg] as never, groupOpts()).find((r) => r.group)!;
+  const rows = chatRows([msg] as never, groupOpts({ open: false, except: new Set([g.group!.id]) }));
+  const at = rows.findIndex((r) => r.group);
+  expect(rows.slice(at + 1, at + 6).map((r) => (r.gap ? '' : rowText(r)))).toEqual(['⌁ git_status · ok', '', '⌁ git_diff · ok', '', '⌁ git_log · ok']);
+});
+
+test('a blank row stands above the quiet line, never two', () => {
+  const kinds = (content: string) => chatRows([{ role: 'assistant', content, duration: 5000 }] as never, groupOpts()).map((r) => (r.meta ? 'meta' : r.gap ? 'gap' : 'row'));
+  const k = kinds('Done.');
+  expect(k.slice(-2)).toEqual(['gap', 'meta']);
+  expect(k.slice(-3, -1)).not.toEqual(['gap', 'gap']);
+  const work = { role: 'assistant', content: 'Done.', duration: 5000, parts: [{ kind: 'tools', runs: [{ name: 'git_status', outcome: 'ok' }] }] };
+  const w = chatRows([work] as never, groupOpts()).map((r) => (r.meta ? 'meta' : r.gap ? 'gap' : 'row'));
+  expect(w.filter((x, i) => x === 'gap' && w[i + 1] === 'gap')).toEqual([]);
+  expect(w.at(-1)).toBe('meta');
+  expect(w.at(-2)).toBe('gap');
 });
 
 test("a group's counts never change with a fold state inside it", () => {

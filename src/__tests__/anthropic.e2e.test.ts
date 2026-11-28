@@ -135,7 +135,8 @@ test('thinking lands in the thinking fold, and its block goes back unchanged —
   // The reasoning is folded under the answer: the stretch is one line, and the details
   // key opens it one level — a record line per thought, the text still shut.
   expect(ui.backend.lastFrame).toContain('It is noon.');
-  expect(ui.backend.lastFrame).toMatch(/▸ \+ 2 thoughts, 1 tool/);
+  expect(ui.backend.lastFrame).toMatch(/▸ \+ 1 thought, 1 tool/);
+  expect(ui.backend.lastFrame).toMatch(/▸ \+ 1 thought\b(?!,)/);
   expect(ui.backend.lastFrame).not.toContain('The clock tool will know.');
   ui.backend.press({ name: 'o', ctrl: true });
   await settle();
@@ -210,9 +211,10 @@ test('each round keeps its own thinking block, in the order it happened', async 
   await ask(ui, 'what time is it?');
   await settleUntil(() => model.requests.length === 2);
   await settle(10);
-  // The stretch counts both thoughts on its one line; the details key opens it to a
-  // record per thought, and one press more to the text of each.
-  expect(ui.backend.lastFrame).toMatch(/▸ \+ 2 thoughts, 1 tool/);
+  // Each thought starts a stretch of its own, one line each; the details key opens
+  // them to a record per thought, and one press more to the text of each.
+  expect(ui.backend.lastFrame).toMatch(/▸ \+ 1 thought, 1 tool/);
+  expect(ui.backend.lastFrame).toMatch(/▸ \+ 1 thought\b(?!,)/);
   ui.backend.press({ name: 'o', ctrl: true });
   await settle();
   expect((ui.backend.lastFrame.match(/▸ thought/g) ?? []).length).toBe(2);

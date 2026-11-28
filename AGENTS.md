@@ -601,7 +601,10 @@ past incident may motivate a rule; keep the rule, drop the incident.
   folded** — in both modes it is drawn in full, in the normal colour, where it was
   said, then a blank row, then the calls it made: `step` (the default) folds each
   step's calls to a line of their own (a fold id per step's calls, so a click opens
-  one), `open` draws them in full. The `Next:` token is never drawn; its sentence is
+  one), `open` draws them in full. The work folds between boundaries: a thought
+  starts a stretch of its own and a step's text ends one, so each stretch is one
+  group line; an open group has a blank row between its records, and a blank row
+  stands above the quiet line when the message drew anything. The `Next:` token is never drawn; its sentence is
   the step. The reasoning is a block of its own, where the model thought it. Round
   bookkeeping lives outside the state updaters. A round cut off keeps its text where
   it was drawn. Under the answer only the quiet line stays: how long, what it cost

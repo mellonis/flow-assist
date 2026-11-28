@@ -841,6 +841,8 @@ function splitGroups(rows: readonly ChatRow[]): { start: number; members: ChatRo
   rows.forEach((r, i) => {
     if (!groupableRow(r)) { cur = null; return; }
     if (r.gap) return;
+    // A thought starts a stretch of its own: the work folds between thoughts.
+    if (r.reasonHeader) cur = null;
     if (!cur) found.push((cur = { start: i, end: i }));
     else cur.end = i;
   });
@@ -1063,6 +1065,8 @@ function recordRows(covered: readonly { at: number; row: ChatRow }[], groupId: s
     }
     for (let j = 0; j < recs.length; j++) {
       const rec = recs[j]!;
+      // Air between the records of an open group.
+      if (n > 0) out.push({ at, row: { gap: true } });
       const id = `${groupId}:${++n}`;
       const open = isClicked(o.folds, id);
       const head = rec.kind === 'console' ? consoleHead(row, at) : row;
@@ -1435,6 +1439,8 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
     // stopped, what it cost. The calls are in the turn, where they were made.
     const stopped = role === 'assistant' && m.stopped === true;
     const stoppedBy = stopped && typeof m.stoppedBy === 'string' && m.stoppedBy ? m.stoppedBy : undefined;
+    // A blank row above the quiet line, never a doubled one.
+    if ((duration || stopped || tokens) && rows.length && !rows.at(-1)!.gap) rows.push({ gap: true });
     if (duration || stopped || tokens) rows.push({ role, meta: true, duration, tokens, runs: [], stopped, ...(stoppedBy ? { stoppedBy } : {}) });
     // One blank row between messages — not two after a block that ends in its own,
     // and none for a message that drew nothing at all (a round whose only text was

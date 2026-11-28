@@ -55,7 +55,7 @@ test('consecutive calls of one tool are one record each in the expanded stretch'
   // A record opens to its own body, and the others stay one line each.
   await click(at('⌁ datetime · ok'));
   expect(rowsMatching(ui, /→ ok/)).toHaveLength(1);
-  expect(rowsMatching(ui, /▸ ⌁ datetime · ok/).length).toBeGreaterThan(12);
+  expect(rowsMatching(ui, /▸ ⌁ datetime · ok/).length).toBeGreaterThan(6);
   ui.app.unmount();
 }, 30_000);
 

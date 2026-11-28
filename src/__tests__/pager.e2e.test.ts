@@ -311,8 +311,8 @@ test('a turn of dozens of calls opens into one record per call, many at once', a
   await click(ui, rowOf(ui, '+ 36 tools'));
   expect(pagerUp(ui)).toBe(false);
   const records = () => ui.backend.lastFrame.split('\n').filter((r) => /▸ ⌁ (datetime|config_schema) · ok/.test(r));
-  // More than a dozen records are on screen at once; the rest are below the fold.
-  expect(records().length).toBeGreaterThan(12);
+  // Several records are on screen at once, a blank row between each; the rest are below the fold.
+  expect(records().length).toBeGreaterThan(6);
   expect(ui.backend.lastFrame).not.toContain('earlier calls');
   expect(ui.backend.lastFrame).not.toMatch(/▸ .*×\d/);
   // A single call's line opens inline, one level down: it is a record, not a block.
