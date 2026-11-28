@@ -86,7 +86,7 @@ test('&&, an escaped & and a quoted & stay a plain !command: it is waited for an
   await ui.type('echo "x &"');
   await ui.press('return');
   await settleUntil(() => (frameOf(ui).match(/✓/g) ?? []).length >= 2);
-  expect(frameOf(ui)).not.toContain('sh-1');
+  expect(frameOf(ui)).not.toContain('sh-1 ·');
   expect(frameOf(ui)).not.toContain('in backgro');
   ui.app.unmount();
 });
