@@ -3322,3 +3322,13 @@ test('a bg message that is not a job end draws as before; the pager takes a job 
   expect(pageable('0:job')).toBe(true);
   expect(pagerTitle(chatRows([{ role: 'bg', content: bgOk }] as never, groupOpts({ open: false, except: new Set(['0:job']) })), '0:job')).toBe('sh-1 · make test — exited 0 after 41s');
 });
+
+test('a job end counts all the lines the job printed, not the tail the text carries', () => {
+  const tail = Array.from({ length: 20 }, (_, i) => `l${i}`);
+  const draw = (msg: object) => drawnText(chatRows([msg] as never, groupOpts()).filter((r) => !r.gap));
+  const head = 'sh-1 · make — exited 0 after 41s';
+  expect(draw({ role: 'bg', content: jobEnd(head, tail), jobLines: 41 })).toEqual([`${head} · 41 lines`]);
+  expect(draw({ role: 'bg', content: jobEnd(head, tail) })).toEqual([`${head} · 20+ lines`]);
+  expect(draw({ role: 'bg', content: jobEnd(head, tail.slice(0, 5)) })).toEqual([`${head} · 5 lines`]);
+  expect(draw({ role: 'bg', content: jobEnd(head, ['x']), jobLines: 1 })).toEqual([`${head} · 1 line`]);
+});

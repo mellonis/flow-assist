@@ -25,6 +25,8 @@ export interface ChatMsg {
   // The turn so far in the order it happened: the steps (the text of each round that
   // went on to call a tool) and the changes its writes reported. Display only.
   parts?: TurnPart[];
+  // A background job's end: all the lines it printed (the text holds the last twenty).
+  jobLines?: number;
   duration?: number;
   stopped?: boolean;
   // A block a tool asked the host to draw (role 'view') — a command's output so far.
@@ -143,6 +145,7 @@ export interface SendOptions {
   fromInbox?: boolean;           // the inbox's follow-up turn (`ai.backgroundFollowUp`, on unless set false): role `bg`, never in ↑/↓, the field and its history walk left alone
   skill?: { id: string; source: string; path: string; hash: string; framed: string }; // the person's `/skill`: the message goes to the model as `framed` (the body, then the person's text); the screen row and the journal keep the line as typed, and a `skill-load` line records which content it was
   preloaded?: readonly string[]; // an agent's first message: the ids of the skills its text carries, marked on the message for the compaction line
+  jobLines?: number;             // with `fromInbox`: how many lines the job printed, for the row
   framed?: string;               // with `fromInbox`: the item as the model reads it (`frameItem`); the screen row and the journal keep the plain text
   steered?: boolean;             // a queued message going out as its own turn after the turn it was written during: the model reads it framed (`frameSteered`, previous-turn variant); the screen row and the journal keep the line as typed
 }
@@ -301,7 +304,8 @@ export interface InboxItem {
   quiet: boolean;
   askId?: string;
   wake?: boolean;
-  job?: { id: string; command: string };
+  // A job's end carries its total line count: the chat row says it, the text holds only the tail.
+  job?: { id: string; command: string; lines?: number };
 }
 // Tool names a run a tool starts through the host's model service is never offered: a nested
 // run has no parent to ask and no child to answer.

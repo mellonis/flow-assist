@@ -223,7 +223,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   for (const note of notes) added.push({ role: 'note', content: note });
   // On screen the message is its text, with the numbers of the images sent, so
   // their tokens are drawn as attachments.
-  added.push({ role: opts.fromInbox ? 'bg' : 'user', content: q, ...(images.length ? { images: images.map((r) => r.n) } : {}), ...(opts.hostAsk ? { hostAsk: true } : {}) });
+  added.push({ role: opts.fromInbox ? 'bg' : 'user', content: q, ...(images.length ? { images: images.map((r) => r.n) } : {}), ...(opts.hostAsk ? { hostAsk: true } : {}), ...(opts.fromInbox && opts.jobLines != null ? { jobLines: opts.jobLines } : {}) });
   // The question joins the model's history now, so a failed or cancelled
   // turn still leaves it on record; the turn's transcript follows on success.
   c.api = [...c.api, opts.fromInbox ? { ...asked, role: 'bg' } : asked];

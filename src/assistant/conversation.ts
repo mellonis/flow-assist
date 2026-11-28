@@ -1035,7 +1035,7 @@ export class Conversation {
     const quiet = killedBy !== null && killedBy !== 'signal';
     to.deliver({
       kind: 'result', from: { key: job.id, label: job.id, what: 'shell' }, text: jobEndText(job), quiet,
-      wake: job.by === 'model' && (to.kind === 'session' || to.staying), job: { id: job.id, command: job.command },
+      wake: job.by === 'model' && (to.kind === 'session' || to.staying), job: { id: job.id, command: job.command, lines: job.lines },
     });
   }
   // The last twenty jobs that ended here, oldest first.
@@ -1619,8 +1619,8 @@ export class Conversation {
   // draws it as the follow-up turn's message. Returns what it took.
   // The screen and the journal keep an item's plain text; the model's history keeps it
   // framed (`frameItem`).
-  landInbox(keepLast = false): Array<{ text: string; framed: string }> {
-    const taken = this.inbox.map((i) => ({ text: i.text, framed: frameItem(i, i.nonce) }));
+  landInbox(keepLast = false): Array<{ text: string; framed: string; jobLines?: number }> {
+    const taken = this.inbox.map((i) => ({ text: i.text, framed: frameItem(i, i.nonce), ...(i.job?.lines != null ? { jobLines: i.job.lines } : {}) }));
     const items = taken.map((i) => i.text);
     if (!items.length) return [];
     for (const i of this.inbox) if (i.kind === 'question' && i.askId && openAsks.has(i.askId)) this.readAsks.push(i.askId);
@@ -1633,7 +1633,7 @@ export class Conversation {
     const rows = keepLast ? taken.slice(0, -1) : taken;
     if (rows.length) {
       for (const q of rows) this.journal({ t: 'row', role: 'bg', text: q.text });
-      this.setRows((cur) => [...cur, ...rows.map((q): ChatMsg => ({ role: 'bg', content: q.text }))]);
+      this.setRows((cur) => [...cur, ...rows.map((q): ChatMsg => ({ role: 'bg', content: q.text, ...(q.jobLines != null ? { jobLines: q.jobLines } : {}) }))]);
       this.api = [...this.api, ...rows.map((q): ChatMessage => ({ role: 'bg', content: q.framed }))];
       // A result is read like an answer: `done` in the picker until a chat shows it.
       const at = new Date().toISOString();
@@ -1743,7 +1743,7 @@ export class Conversation {
     if (!turn) { this.landInbox(); this.settleReadAsks(); return false; }
     const readResult = this.inbox.some(readsChildResult);
     const last = this.landInbox(true).at(-1)!;
-    const options: SendOptions = { fromInbox: true, framed: last.framed };
+    const options: SendOptions = { fromInbox: true, framed: last.framed, ...(last.jobLines != null ? { jobLines: last.jobLines } : {}) };
     if (this.staying && this.resume) {
       this.idleNow = false;
       this.parent?.treeChanged(this.parent);

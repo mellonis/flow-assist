@@ -17,6 +17,7 @@
 import { askRows, askSubmitRows, askTabs, type AskRow, type AskState, type AskSubmitRow, type AskTab } from '../assistant/ask.js';
 import { autoBadge, type AutoMode } from '../assistant/auto.js';
 import { VERBS } from '../assistant/verbs.js';
+import { END_LINES } from '../assistant/job-text.js';
 import { todoMarker } from '../assistant/plan.js';
 import { cellWidth, cutLeft, cutStep, headClusters } from '../cells.js';
 import { answerText, readParts, reasoningSummary, shownText, trailTone, turnSegments, type NotesMode, type TrailTone } from '../assistant/step.js';
@@ -1455,10 +1456,10 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
       // A background shell's end (`jobEndText`) is one line, its head and how many lines of
       // output it holds; the output shows under it once the fold is open. A job that did
       // not exit 0 takes the error tone on that line.
-      const job = role === 'bg' ? jobEndParts(text) : null;
+      const job = role === 'bg' ? jobEndParts(text, Number.isFinite(Number(m.jobLines)) && m.jobLines != null ? Number(m.jobLines) : undefined) : null;
       const jobId = foldId(at, 'job');
       if (job && !isOpen(folds, jobId)) {
-        rows.push({ role, first: true, fold: jobId, foldLine: true, spans: [{ text: cutStep(`${job.head} · ${job.lines} ${job.lines === 1 ? 'line' : 'lines'}`, Math.max(10, inner)), ...(job.failed ? { mark: 'error' } : {}) }] });
+        rows.push({ role, first: true, fold: jobId, foldLine: true, spans: [{ text: cutStep(`${job.head} · ${job.lines} ${job.lines === '1' ? 'line' : 'lines'}`, Math.max(10, inner)), ...(job.failed ? { mark: 'error' } : {}) }] });
       } else if (job) {
         // Opened: the head on its own row (the line a click closes), the output under it.
         const body = text.slice(text.indexOf('\n') + 1);
@@ -2063,14 +2064,16 @@ export interface WatchView {
 // after 41s`), then `(no output)` or `last N lines:` and a fence around them. The head,
 // how many output lines the text holds, and whether the job did not exit 0 (a non-zero
 // code, a kill, a program that would not start). Null for any other background text.
-export function jobEndParts(text: string): { head: string; lines: number; failed: boolean } | null {
+export function jobEndParts(text: string, total?: number): { head: string; lines: string; failed: boolean } | null {
   if (!/^sh-\d+ · /.test(text)) return null;
   const [head = '', ...rest] = text.split('\n');
   const how = /^.* — (exited(?: (\d+))?|killed \(|could not start: )/.exec(head);
   if (!how) return null;
   const body = rest[0]?.startsWith('last ') ? rest.slice(1) : [];
   const out = body.length >= 2 && body[0]!.startsWith('```') && body.at(-1)!.startsWith('```') ? body.slice(1, -1) : [];
-  return { head, lines: out.length, failed: how[1] !== 'exited 0' };
+  // The job's own total when the message carries it; else the tail's count, `20+` at the cap.
+  const lines = total != null ? String(total) : out.length >= END_LINES ? `${out.length}+` : String(out.length);
+  return { head, lines, failed: how[1] !== 'exited 0' };
 }
 
 // What the pager's title says: a command's own line, else what the block is.
