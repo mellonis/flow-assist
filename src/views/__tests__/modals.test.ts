@@ -3332,3 +3332,39 @@ test('a job end counts all the lines the job printed, not the tail the text carr
   expect(draw({ role: 'bg', content: jobEnd(head, tail.slice(0, 5)) })).toEqual([`${head} · 5 lines`]);
   expect(draw({ role: 'bg', content: jobEnd(head, ['x']), jobLines: 1 })).toEqual([`${head} · 1 line`]);
 });
+
+test('a click opens a job end the chat already drew: the same message object, folded and then opened', () => {
+  const msg = { role: 'bg', content: bgOk };
+  expect(chatRows([msg] as never, groupOpts()).filter((r) => !r.gap)).toHaveLength(1);
+  const opened = chatRows([msg] as never, groupOpts({ open: false, except: new Set(['0:job']) })).filter((r) => !r.gap);
+  expect(drawnText(opened).join('\n')).toMatch(/│ a\n│ b\n│ c/);
+});
+
+test('a job end on a narrow chat cuts its head, never its line count', () => {
+  const head = `sh-1 · ${'make test-all '.repeat(6).trim()} — exited 0 after 41s`;
+  const rows = chatRows([{ role: 'bg', content: jobEnd(head, ['x']), jobLines: 41 }] as never, { ...groupOpts(), wrap: 40 }).filter((r) => !r.gap);
+  expect(rows).toHaveLength(1);
+  const [text] = drawnText(rows);
+  expect(text!.endsWith('· 41 lines')).toBe(true);
+  expect(text!.startsWith('sh-1 · make')).toBe(true);
+  expect(cellWidth(text!)).toBeLessThanOrEqual(40);
+});
+
+test('the quiet line of a message the chat already drew gains the day once midnight has passed', () => {
+  const endedAt = new Date(2026, 10, 28, 14, 32).getTime();
+  const msg = { role: 'assistant', content: 'Done.', duration: 5000, endedAt };
+  const label = (now: number) => chatRows([msg] as never, { ...groupOpts(), now }).find((r) => r.meta)!.endedLabel;
+  expect(label(endedAt + 60_000)).toBe('14:32');
+  expect(label(endedAt + 2 * 86_400_000)).toBe('28 Nov 14:32');
+});
+
+test('a stretch keeps its group id, and stays open, as later parts of the turn arrive', () => {
+  const first = { role: 'assistant', content: '', parts: [{ kind: 'text', text: 'Look at the tree.' }, { kind: 'tools', runs: [{ name: 'git_status', outcome: 'ok' }] }] };
+  const later = { ...first, parts: [...first.parts, { kind: 'reasoning', text: 'The branch is unclear.' }, { kind: 'text', text: 'Now the log.' }, { kind: 'tools', runs: [{ name: 'git_log', outcome: 'ok' }] }] };
+  const id = chatRows([first] as never, groupOpts()).find((r) => r.group)!.group!.id;
+  expect(chatRows([later] as never, groupOpts()).find((r) => r.group)!.group!.id).toBe(id);
+  const open = groupOpts({ open: false, except: new Set([id]) });
+  const rows = chatRows([later] as never, open);
+  const at = rows.findIndex((r) => r.group?.id === id);
+  expect(rows.slice(at + 1).some((r) => rowText(r) === '⌁ git_status · ok')).toBe(true);
+});

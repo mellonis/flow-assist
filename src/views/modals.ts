@@ -718,6 +718,7 @@ function messageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, steer?: 
     ...blocks.map((n) => (isOpen(o.folds, foldId(at, 'tools', n)) ? 1 : 0)),
     ...blocks.map((n) => (isClicked(o.folds, foldId(at, 'calls', n)) ? 1 : 0)),
     ...views.map((_v, vi) => (isOpen(o.folds, foldId(at, 'view', vi)) ? 1 : 0)),
+    isOpen(o.folds, foldId(at, 'job')) ? 1 : 0,
   ].join('');
   // The global fold flag on its own: a view open because it was CLICKED and a view
   // open because EVERYTHING is (`^o`) both read `isOpen` as open, but the two draw
@@ -733,7 +734,9 @@ function messageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, steer?: 
   // A steer's answer: only the message that holds it gains a new entry, when the
   // person's next message settles the stretch it is in. A stretch's summary is not in
   // the key: it is drawn over these rows, and it changes none of them.
-  const key = `${o.wrap}:${open}:${o.folds.open ? 1 : 0}:${views.length ? viewRevision() : ''}:${last ? 1 : 0}:${o.viewLines}:${o.notes}:${o.detailsKey}:${at}:${clock}:${steer ? `${steer.seg}.${steer.step}` : ''}:${Object.values(o.palette).join(',')}`;
+  // The day: the quiet line's end time gains its day once midnight has passed, and the
+  // same message drawn on the next day must not keep the label it was cached with.
+  const key = `${new Date(o.now).toDateString()}:${o.wrap}:${open}:${o.folds.open ? 1 : 0}:${views.length ? viewRevision() : ''}:${last ? 1 : 0}:${o.viewLines}:${o.notes}:${o.detailsKey}:${at}:${clock}:${steer ? `${steer.seg}.${steer.step}` : ''}:${Object.values(o.palette).join(',')}`;
   let byKey = rowCache.get(m);
   if (!byKey) rowCache.set(m, (byKey = new Map()));
   let rows = byKey.get(key);
@@ -1459,7 +1462,9 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
       const job = role === 'bg' ? jobEndParts(text, Number.isFinite(Number(m.jobLines)) && m.jobLines != null ? Number(m.jobLines) : undefined) : null;
       const jobId = foldId(at, 'job');
       if (job && !isOpen(folds, jobId)) {
-        rows.push({ role, first: true, fold: jobId, foldLine: true, spans: [{ text: cutStep(`${job.head} · ${job.lines} ${job.lines === '1' ? 'line' : 'lines'}`, Math.max(10, inner)), ...(job.failed ? { mark: 'error' } : {}) }] });
+        // A narrow row cuts the head, never the count.
+        const count = ` · ${job.lines} ${job.lines === '1' ? 'line' : 'lines'}`;
+        rows.push({ role, first: true, fold: jobId, foldLine: true, spans: [{ text: `${cutStep(job.head, Math.max(1, inner - cellWidth(count)))}${count}`, ...(job.failed ? { mark: 'error' } : {}) }] });
       } else if (job) {
         // Opened: the head on its own row (the line a click closes), the output under it.
         const body = text.slice(text.indexOf('\n') + 1);

@@ -188,7 +188,8 @@ there is no `/fullscreen`.
     (`views: []`) — removing it would move the fold id of every message after it. A
     live view's whole seconds are part of the row cache's key (`chatRows`' `RowOpts.now`,
     read once per render), or a cached `12 s` would stand still through a silent
-    `sleep 30`. Live updates never call `persist()` — only the turn ending, or the
+    `sleep 30`. So is the day of `now`, or a quiet line cached before midnight would
+    keep its end time without the day after it. Live updates never call `persist()` — only the turn ending, or the
     `!command` runner's own `finally`, does.
   - **A view's `callId` is `${turnKey}.${callSeq}#${n}`** (`src/assistant/agent.ts`) —
     `turnKey` a random id made once per `agentChat` CALL (one per model turn),
