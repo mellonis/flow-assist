@@ -77,7 +77,7 @@ export function clickedOpen(state: FoldState, id: string): boolean {
 // when the block is taller than the rows the conversation has for it. A stretch's
 // summary opens into records, one line each, and the earlier calls of a trail belong to a trail that already fitted, so
 // both always open where they are too.
-const PAGEABLE: ReadonlySet<string> = new Set(['view', 'tools', 'thinking', 'reasoning', 'summary']);
+const PAGEABLE: ReadonlySet<string> = new Set(['view', 'tools', 'thinking', 'reasoning', 'summary', 'job']);
 // A record's own kind decides whether it may page — the id names the STRETCH's first
 // member, which says nothing about the record under it (a step's calls can open a
 // stretch with a tall console block inside it). Height still decides in the end: a one-line
@@ -116,8 +116,9 @@ export function openInFull(state: FoldState, id: string): FoldState {
 // open trail caps away (numbered with it), `view` a command's output
 // capped to its last lines, `group` the withdrawn `ƒ Ran N commands` head's own fold id
 // (src/assistant/view-groups.ts), which no drawn row carries any more, `summary` what
-// /compact's note holds under its one separator row.
-export type FoldKind = 'thinking' | 'reasoning' | 'tools' | 'calls' | 'view' | 'group' | 'summary';
+// /compact's note holds under its one separator row, `job` the output a background
+// shell's end carries under its one line.
+export type FoldKind = 'thinking' | 'reasoning' | 'tools' | 'calls' | 'view' | 'group' | 'summary' | 'job';
 
 // A block's id. It names the message by its place in the conversation rather than by
 // its object: the chat REPLACES a message whenever it changes (that is what makes the

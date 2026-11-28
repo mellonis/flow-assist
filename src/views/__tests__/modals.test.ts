@@ -4,7 +4,8 @@ import { render, stringWidth } from '@flowtty/react';
 import { TestBackend } from '@flowtty/core/testing';
 import { buildModels, resolveAppTheme } from '../../playback/theme.js';
 import { CHAT_KEYS } from '../../playback/palette-defaults.js';
-import { chatMarkdownOptions, chatRows, condenseRuns, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelBody, diffPanelFileKeys, diffPanelItems, helpEntries, toolSummary, inputVisualRows, mdLines, chatRoom, nextFoldLevel, pagerTitle, pendingChatRows, renderChatModal, renderCommandPanel, renderDiffPanel, renderHelp, renderLogModal, renderReminder, typedLines, type CommandPanelView, type DiffCursor, type RowOpts } from '../modals.js';
+import { pageable } from '../../assistant/folds.js';
+import { blockRows, chatMarkdownOptions, chatRows, condenseRuns, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelBody, diffPanelFileKeys, diffPanelItems, helpEntries, toolSummary, inputVisualRows, mdLines, chatRoom, nextFoldLevel, pagerTitle, pendingChatRows, renderChatModal, renderCommandPanel, renderDiffPanel, renderHelp, renderLogModal, renderReminder, typedLines, type CommandPanelView, type DiffCursor, type RowOpts } from '../modals.js';
 import { renderConsole } from '../../assistant/console-view.js';
 import { changeView, unifiedDiff, CHANGE_DIFF_MAX_BYTES, CHANGE_DRAW_MAX_LINES, fileDiffCounts, type ChangeView } from '../../assistant/diff.js';
 import { diffFileKey, type DiffSection, type FileDiff } from '../../assistant/working-tree.js';
@@ -3277,4 +3278,47 @@ test('the quiet line keeps its end time on one row, whatever the tools and token
     expect(quiet[0]).toContain('· 27 Jan 14:32');
     handle.unmount();
   }
+});
+
+// A background shell's end is one line until it is opened: its head and how many output
+// lines it holds; the output shows under it once the fold is open.
+const jobEnd = (head: string, lines: string[]) => `${head}\nlast ${lines.length} lines:\n\`\`\`console\n${lines.join('\n')}\n\`\`\``;
+const bgOk = jobEnd('sh-1 · make test — exited 0 after 41s', ['a', 'b', 'c']);
+const drawnText = (rows: ReturnType<typeof chatRows>) => rows.map((r) => (r.spans ?? []).map((sp) => String(sp.text ?? '')).join(''));
+
+test('a job end draws as one row with its head and line count, folded under a job fold id', () => {
+  const rows = chatRows([{ role: 'bg', content: bgOk }] as never, groupOpts()).filter((r) => !r.gap);
+  expect(drawnText(rows)).toEqual(['sh-1 · make test — exited 0 after 41s · 3 lines']);
+  expect(rows[0]!.fold).toBe('0:job');
+  expect(rows[0]!.foldLine).toBe(true);
+  expect(rows[0]!.first).toBe(true);
+  expect(rows[0]!.spans!.some((s) => s.mark === 'error')).toBe(false);
+});
+
+test('an opened job end shows its head and output, every row under the same fold', () => {
+  const rows = chatRows([{ role: 'bg', content: bgOk }] as never, groupOpts({ open: false, except: new Set(['0:job']) })).filter((r) => !r.gap);
+  const text = drawnText(rows).join('\n');
+  expect(text).toContain('sh-1 · make test — exited 0 after 41s');
+  expect(text).toMatch(/│ a\n│ b\n│ c/);
+  expect(text).not.toContain('· 3 lines');
+  expect(rows.every((r) => r.fold === '0:job')).toBe(true);
+  expect(rows[0]!.foldLine).toBe(true);
+  expect(blockRows([{ role: 'bg', content: bgOk }] as never, groupOpts({ open: false, except: new Set(['0:job']) }), '0:job').length).toBe(rows.length);
+});
+
+test('a failed job end takes the error tone on its row; an output-less one counts no lines', () => {
+  for (const head of ['sh-2 · x — exited 1 after 1s', 'sh-2 · x — killed (person) after 1s', 'sh-2 · x — could not start: ENOENT after 0ms']) {
+    const [row] = chatRows([{ role: 'bg', content: jobEnd(head, ['boom']) }] as never, groupOpts()).filter((r) => !r.gap);
+    expect(row!.spans!.some((s) => s.mark === 'error')).toBe(true);
+  }
+  const [none] = chatRows([{ role: 'bg', content: 'sh-3 · true — exited 0 after 1s\n(no output)' }] as never, groupOpts()).filter((r) => !r.gap);
+  expect(drawnText([none!])).toEqual(['sh-3 · true — exited 0 after 1s · 0 lines']);
+});
+
+test('a bg message that is not a job end draws as before; the pager takes a job fold', () => {
+  const rows = chatRows([{ role: 'bg', content: 'hello world finished:\nhello world' }] as never, groupOpts()).filter((r) => !r.gap);
+  expect(drawnText(rows)).toEqual(['hello world finished: hello world']);
+  expect(rows[0]!.fold).toBeUndefined();
+  expect(pageable('0:job')).toBe(true);
+  expect(pagerTitle(chatRows([{ role: 'bg', content: bgOk }] as never, groupOpts({ open: false, except: new Set(['0:job']) })), '0:job')).toBe('sh-1 · make test — exited 0 after 41s');
 });

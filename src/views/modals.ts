@@ -1452,7 +1452,21 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
       // `!!command`) is theirs in the conversation but not their words: it steps back,
       // dim, gutter and all.
       const hostAsk = role === 'user' && m.hostAsk === true;
-      (role === 'user' ? typedLines(text, inner, images) : mdLines(text, inner, o.palette)).forEach((line, li) => rows.push({ role, spans: line.spans, first: li === 0, continues: line.continues, chrome: line.chrome, frame: line.frame, ...(hostAsk ? { quiet: true } : {}) }));
+      // A background shell's end (`jobEndText`) is one line, its head and how many lines of
+      // output it holds; the output shows under it once the fold is open. A job that did
+      // not exit 0 takes the error tone on that line.
+      const job = role === 'bg' ? jobEndParts(text) : null;
+      const jobId = foldId(at, 'job');
+      if (job && !isOpen(folds, jobId)) {
+        rows.push({ role, first: true, fold: jobId, foldLine: true, spans: [{ text: cutStep(`${job.head} · ${job.lines} ${job.lines === 1 ? 'line' : 'lines'}`, Math.max(10, inner)), ...(job.failed ? { mark: 'error' } : {}) }] });
+      } else if (job) {
+        // Opened: the head on its own row (the line a click closes), the output under it.
+        const body = text.slice(text.indexOf('\n') + 1);
+        [...mdLines(job.head, inner, o.palette).map((l) => ({ ...l, head: true })), ...mdLines(body, inner, o.palette).map((l) => ({ ...l, head: false }))].forEach((line, li) => rows.push({
+          role, spans: job.failed && line.head ? line.spans.map((s) => ({ ...s, mark: 'error' })) : line.spans, first: li === 0, continues: line.continues, chrome: line.chrome, frame: line.frame,
+          fold: jobId, ...(li === 0 ? { foldLine: true } : {}),
+        }));
+      } else (role === 'user' ? typedLines(text, inner, images) : mdLines(text, inner, o.palette)).forEach((line, li) => rows.push({ role, spans: line.spans, first: li === 0, continues: line.continues, chrome: line.chrome, frame: line.frame, ...(hostAsk ? { quiet: true } : {}) }));
     }
     const duration = role === 'assistant' && Number(m.duration) >= 1000 ? m.duration : undefined;
     // What the turn cost, where it is read after the fact — the status line said it
@@ -1662,7 +1676,7 @@ function chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover = fal
             dim: s.dim || row.role === 'note' || row.quiet === true,
             // Lit, the text is underlined and a code block's bar (chrome) is not.
             underline: s.underline || (lit && j >= (row.chrome ?? 0)),
-            color: s.token || s.accent ? m.accent : s.color ?? ink,
+            color: s.token || s.accent ? m.accent : s.color ?? (s.mark === 'error' ? errorColor : ink),
             // A diff row's band, from the palette the row was laid out with. It wins
             // over the ground of the message it sits in: a change reads the same in a
             // background result's bubble as on the assistant's own rows.
@@ -2045,6 +2059,20 @@ export interface WatchView {
   toEnd?: { current: (() => void) | null };
 }
 
+// A background shell's end as `jobEndText` writes it: the head (`sh-1 · <command> — exited 0
+// after 41s`), then `(no output)` or `last N lines:` and a fence around them. The head,
+// how many output lines the text holds, and whether the job did not exit 0 (a non-zero
+// code, a kill, a program that would not start). Null for any other background text.
+export function jobEndParts(text: string): { head: string; lines: number; failed: boolean } | null {
+  if (!/^sh-\d+ · /.test(text)) return null;
+  const [head = '', ...rest] = text.split('\n');
+  const how = /^.* — (exited(?: (\d+))?|killed \(|could not start: )/.exec(head);
+  if (!how) return null;
+  const body = rest[0]?.startsWith('last ') ? rest.slice(1) : [];
+  const out = body.length >= 2 && body[0]!.startsWith('```') && body.at(-1)!.startsWith('```') ? body.slice(1, -1) : [];
+  return { head, lines: out.length, failed: how[1] !== 'exited 0' };
+}
+
 // What the pager's title says: a command's own line, else what the block is.
 export function pagerTitle(rows: readonly ChatRow[], id: string): string {
   // A record of a levelled stretch names itself: the kind of block its line stands for.
@@ -2059,6 +2087,7 @@ export function pagerTitle(rows: readonly ChatRow[], id: string): string {
   // A thought names itself: the header's own label (`thought`, `thinking`, or the
   // title it carries), so the pager reads as the row that opened it.
   if (kind === 'thinking' || kind === 'reasoning') return String(rows[0]?.label ?? '').trim() || 'thinking';
+  if (kind === 'job') return (rows[0]?.spans ?? []).map((sp) => String(sp.text ?? '')).join('').trim() || 'output';
   return kind === 'summary' ? 'summary' : 'output';
 }
 
