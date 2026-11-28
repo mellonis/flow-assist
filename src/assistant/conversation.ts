@@ -1592,8 +1592,9 @@ export class Conversation {
   // ── what waits: the inbox
   // The inbox: what reaches the chat from outside the conversation — a background
   // task's result — and is not the person's. It is a queue of its own, apart from
-  // the person's (`queue`): it never enters a running turn and is taken only
-  // when one ends (`takeInbox`). A short interval retries while something
+  // the person's (`queue`): it never enters a running turn — but for the end of a
+  // shell the model started, which the turn's next request takes (`takeShellEnds`) —
+  // and is taken when one ends (`takeInbox`). A short interval retries while something
   // holds it (a y/n, a question) and clears itself once the inbox is empty.
   // A channel to put a message into this conversation from OUTSIDE: a child's result
   // (`startChild`'s `run()`), and a plugin's through `services.postToChat`, which the
@@ -1611,7 +1612,8 @@ export class Conversation {
   }
   clearInbox(): void { if (this.inboxTimer) { clearInterval(this.inboxTimer); this.inboxTimer = null; } }
   // ── Two queues meet at a turn's end: the person's (`queue`, delivered at
-  // the next round boundary) and the inbox (`inbox`, never inside a turn).
+  // the next round boundary) and the inbox (`inbox`, never inside a turn but for the
+  // ends of the model's own shells, `takeShellEnds`).
   // Every item waiting in the inbox lands at once, each as its own row — on
   // screen, in the model's history (role 'bg', its `<label> finished:` line
   // saying what it is), in the journal — and, with the chat closed, in the
@@ -1648,6 +1650,25 @@ export class Conversation {
     // A child's own `notify` is empty: the host hears of its new rows through the tree.
     if (this.parent) this.treeChanged(this.parent);
     return taken;
+  }
+  // The one part of the inbox a running turn takes: the ends of the background shells the
+  // model started (`wake`), for its next request, in the order they ended. The request
+  // that carries them reads them, so their rows leave the tree now; what is left waits for
+  // the turn's end. The caller draws and journals them where the model reads them.
+  takeShellEnds(): Array<InboxItem & { nonce: string }> {
+    const ready = this.inbox.filter((i) => i.kind === 'result' && i.from.what === 'shell' && i.wake === true);
+    if (!ready.length) return [];
+    this.inbox = this.inbox.filter((i) => !ready.includes(i));
+    if (!this.inbox.length) this.clearInbox();
+    let read = false;
+    for (const i of ready) {
+      const id = i.job?.id ?? i.from.key;
+      // The end was toasted already; no wake toast follows it.
+      this.toastedEnd.delete(id);
+      if (this.unreadJobs.delete(id)) read = true;
+    }
+    if (read) this.treeChanged(this);
+    return ready;
   }
   // A y/n or a question waiting for the person holds the inbox (it lands once
   // answered); so does a running turn, a `!command` or a slash command, and a

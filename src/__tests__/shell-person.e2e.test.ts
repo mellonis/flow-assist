@@ -540,3 +540,33 @@ test('the picker\'s delete refusal of a session kept open for a running shell na
   expect(frameOf(ui).replace(/[│\s]+/g, ' ')).toContain('its turn, its children and its background shells have ended');
   ui.app.unmount();
 }, 30_000);
+
+test('the end of a shell the model started while its turn runs is read at its next step: one `◆` row above the answer, no turn after', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-person-sh-')));
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'run_command', args: { command: 'sleep 3; echo built', background: true } }],
+    [{ tool: 'datetime', args: {} }, { hold: true }],
+    [{ text: 'Built, I read it.' }],
+    [{ text: 'should not be asked' }],
+  );
+  const ui = await bootApp(model, 130, 34, undefined, { shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all' } }, { toastMs: 10_000 });
+  await ui.press('F');
+  await ask(ui, 'build it');
+  await settleUntil(() => frameOf(ui).includes('Confirm write: run_command'));
+  await ui.press('y');
+  await settleUntil(() => model.held, 10_000);
+  await settleUntil(() => frameOf(ui).includes('sh-1 exited 0'), 10_000);
+  model.release();
+  await settleUntil(() => frameOf(ui).includes('Built, I read it.'), 10_000);
+  await wait(800);
+  await settle(3);
+  expect(model.requests).toHaveLength(3);
+  const rows = rowsOf(ui);
+  const end = rows.findIndex((r) => r.includes('◆ sh-1 · sleep 3; echo built — exited 0'));
+  expect(end).toBeGreaterThanOrEqual(0);
+  expect(rows.filter((r) => r.includes('◆ sh-1 ·'))).toHaveLength(1);
+  expect(rows.findIndex((r) => r.includes('Built, I read it.'))).toBeGreaterThan(end);
+  expect(frameOf(ui)).not.toContain('should not be asked');
+  ui.app.unmount();
+}, 30_000);

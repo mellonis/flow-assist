@@ -318,7 +318,7 @@ test('the description says when to use background and when not', () => {
   expect(d).toContain('returns after 2 s with an id (sh-N)');
   expect(d).toContain('shell_output');
   expect(d).toContain('shell_kill');
-  expect(d).toContain('usually starts your next turn when you are idle (unless the person turned that off with ai.backgroundFollowUp)');
+  expect(d).toContain('while your turn still runs, it reaches you at your next step; it usually starts your next turn when you are idle (unless the person turned that off with ai.backgroundFollowUp)');
   expect(d).toContain('In the main chat, and in a subagent the person started, the end comes to you by itself');
   expect(d).toContain('do not call shell_output in a loop to wait for it');
   expect(d).toContain('Running as a task, or as a subagent the model started, nothing wakes you and your shells end with your run: run a command whose result you need in the foreground');

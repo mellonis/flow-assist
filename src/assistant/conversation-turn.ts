@@ -28,7 +28,7 @@ import { SKILL_TOOL } from './skill-file.js';
 import { maxAutoOf } from './agent-start.js';
 import { RESTART_NOTE, type ConfigChange } from '../config/load.js';
 import { keyGlyph } from '../playback/keys.js';
-import { answerAt, frameSteered, type ChatMsg, type ChildSpec, type ConversationKind, type SendOptions } from './conversation-types.js';
+import { answerAt, frameItem, frameSteered, type ChatMsg, type ChildSpec, type ConversationKind, type SendOptions } from './conversation-types.js';
 import type { Conversation } from './conversation.js';
 
 // A plain object holding every enumerable service, inherited ones included.
@@ -359,6 +359,16 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
             // The model reads each framed as steered in; the row and the journal keep it as typed.
             delivered.push(...now.map((m): ChatMessage => ({ role: 'user', content: frameSteered(m.text, false) })));
             c.setRows((cur) => [...cur, ...now.map((m): ChatMsg => ({ role: 'user', content: m.text, midTurn: true }))]);
+            c.deps.notify();
+          }
+          // Then the end of a background shell the model started, which ended since the
+          // last request: it reaches the model now, framed as data (`frameItem`), and is
+          // not landed again at the turn's end. Its `◆` row stands where the model read it.
+          const ends = c.takeShellEnds();
+          if (ends.length) {
+            for (const it of ends) c.journalTo(journalId, { t: 'row', role: 'bg', text: it.text });
+            delivered.push(...ends.map((it): ChatMessage => ({ role: 'user', content: frameItem(it, it.nonce) })));
+            c.setRows((cur) => [...cur, ...ends.map((it): ChatMsg => ({ role: 'bg', content: it.text, ...(it.job?.lines != null ? { jobLines: it.job.lines } : {}) }))]);
             c.deps.notify();
           }
         }

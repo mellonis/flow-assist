@@ -1121,7 +1121,10 @@ shells too; a task's commands wait for your yes like the chat's do, and a task s
 **When one ends** the assistant gets its end — exit code, duration and the last 20 lines — as
 data, to the conversation that started it, in its next turn. You see a toast
 (`sh-3 exited 1 after 4m`) and its row in the work strip and `/agents`. A shell you stopped
-yourself, or the assistant stopped, ends quiet. The end of a shell the assistant started can also start a turn of its own,
+yourself, or the assistant stopped, ends quiet. The end of a shell the assistant started, while
+its turn still runs, reaches it at its next step (its `◆` row stands where the assistant read
+it); one you started with `&` waits for the turn's end. When the conversation is idle, the end
+of a shell the assistant started can also start a turn of its own,
 so it reports without waiting for you. It does that only when
 
 - the conversation is idle, no question or y/n is drawn, no message of yours is queued, and it is

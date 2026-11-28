@@ -705,7 +705,11 @@ past incident may motivate a rule; keep the rule, drop the incident.
   `config set ai.images.enabled false`.
 - **Two queues: the person's and the inbox.** The inbox holds what reaches
   the chat from outside — a background result, a plugin's `postToChat` — and
-  **never enters a running turn**; at a turn's end (or at once when idle) every
+  **never enters a running turn**, with one exception: the end of a background
+  shell the model started (`wake`) reaches it at the next request boundary,
+  framed as data exactly as a queued message is, its `◆` row where the model
+  read it, never landed again (`takeShellEnds`); a shell the person started
+  waits like the rest. At a turn's end (or at once when idle) every
   waiting item lands at once, each as a `◆` row and framed as DATA for the
   model (`<child-result n=NONCE>`, `<plugin-message …>`; a nonce new per
   landing). The person's queued messages go first and the first carries the

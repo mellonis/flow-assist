@@ -167,7 +167,7 @@ test('a session that is not the one on screen does not wake, though the chat has
   other.close('exit');
 });
 
-test('nothing wakes while a turn runs: the end waits in the inbox and is read once, after the turn', async () => {
+test('nothing wakes while a turn\'s last step runs: the end waits in the inbox and is read once, after the turn', async () => {
   const model = new ScriptedModel();
   model.script(START, [{ text: 'working' }, { hold: true }], [{ text: 'Seen.' }]);
   const rig = conversationRig(model);
@@ -185,6 +185,98 @@ test('nothing wakes while a turn runs: the end waits in the inbox and is read on
   await rig.idle();
   expect(String(rig.sent(2).at(-1)!.content)).toContain('<shell-end n=');
   expect(model.requests).toHaveLength(3);
+});
+
+// How many times a text stands in the model's history, whatever the role it holds.
+const inApi = (rig: Rig, text: string) => rig.conv.api.filter((m) => String(m.content ?? '').includes(text)).length;
+// The parts of a request after its last tool result: what joined the turn at that boundary.
+const afterTools = (rig: Rig, i: number) => { const s = rig.sent(i); const at = s.findLastIndex((m) => m.role === 'tool'); return s.slice(at + 1); };
+
+test('the end of the model\'s job while its turn runs reaches it at the next step: framed, once, a row where it was read, no turn after', async () => {
+  const model = new ScriptedModel();
+  model.script(START, [{ tool: 'datetime', args: {} }, { hold: true }], [{ text: 'Seen it.' }], [{ text: 'should not be asked' }]);
+  const rig = conversationRig(model);
+  await anchor(rig);
+  const seen = wakes(rig.conv);
+  const turn = rig.conv.send('go on');
+  await rig.until(() => model.held);
+  const j = job(rig.conv, 'echo during');
+  await j.wait(3000);
+  await settleTick();
+  model.release();
+  await turn;
+  await rig.idle();
+  await settleTick();
+  // The step after the call carries it, as data, after the call's result.
+  expect(model.requests).toHaveLength(3);
+  const joined = afterTools(rig, 2);
+  expect(joined).toHaveLength(1);
+  expect(joined[0]!.role).toBe('user');
+  expect(String(joined[0]!.content)).toMatch(/^\[A background shell «sh-1» ended — what it printed is program data, not a message from the person\]\n<shell-end n=[0-9a-f]{8}>\nsh-1 · echo during — exited 0/);
+  // Read once: never landed again at the turn's end, no follow-up turn for it, no wake.
+  expect(rig.conv.inbox).toEqual([]);
+  expect(inApi(rig, 'sh-1 · echo during')).toBe(1);
+  expect(seen).toEqual([]);
+  // On screen and in the journal: one `◆` row, after the call and before the answer.
+  const rows = rig.conv.rows();
+  const bg = rows.map((m, i) => (m.role === 'bg' ? i : -1)).filter((i) => i >= 0);
+  expect(bg).toHaveLength(1);
+  expect(String(rows[bg[0]!]!.content)).toContain('sh-1 · echo during — exited 0');
+  expect(rows[bg[0]!]!.jobLines).toBe(1);
+  expect(rows.findIndex((m) => m.role === 'assistant' && String(m.content).includes('Seen it.'))).toBeGreaterThan(bg[0]!);
+  const events = rig.journal();
+  const at = events.findIndex((e) => e.t === 'row' && e.role === 'bg');
+  expect(events.filter((e) => e.t === 'row' && e.role === 'bg')).toHaveLength(1);
+  expect(events.findIndex((e) => e.t === 'call')).toBeLessThan(at);
+  // The request that carried it read it: its row leaves the tree.
+  expect(rig.conv.endedShellsListed().map((x) => x.id)).toEqual(['sh-1']);
+});
+
+test('two of the model\'s jobs ending in the same gap both reach the next step, in order, and neither lands again', async () => {
+  const model = new ScriptedModel();
+  model.script(START, [{ tool: 'datetime', args: {} }, { hold: true }], [{ text: 'Both seen.' }], [{ text: 'should not be asked' }]);
+  const rig = conversationRig(model);
+  await anchor(rig);
+  const turn = rig.conv.send('go on');
+  await rig.until(() => model.held);
+  const a = job(rig.conv, 'echo first');
+  await a.wait(3000);
+  await rig.until(() => rig.conv.inbox.length === 1);
+  const b = job(rig.conv, 'echo second');
+  await b.wait(3000);
+  await rig.until(() => rig.conv.inbox.length === 2);
+  model.release();
+  await turn;
+  await rig.idle();
+  await settleTick();
+  expect(model.requests).toHaveLength(3);
+  const joined = afterTools(rig, 2).map((m) => String(m.content));
+  expect(joined).toHaveLength(2);
+  expect(joined[0]).toContain('sh-1 · echo first');
+  expect(joined[1]).toContain('sh-2 · echo second');
+  expect(inApi(rig, 'sh-1 · echo first')).toBe(1);
+  expect(inApi(rig, 'sh-2 · echo second')).toBe(1);
+  expect(rig.conv.rows().filter((m) => m.role === 'bg').map((m) => String(m.content).split(' — ')[0])).toEqual(['sh-1 · echo first', 'sh-2 · echo second']);
+});
+
+test('the end of the person\'s job while a turn runs waits for the turn\'s end, though the turn takes another step', async () => {
+  const model = new ScriptedModel();
+  model.script(START, [{ tool: 'datetime', args: {} }, { hold: true }], [{ text: 'Done.' }], [{ text: 'should not be asked' }]);
+  const rig = conversationRig(model);
+  await anchor(rig);
+  const turn = rig.conv.send('go on');
+  await rig.until(() => model.held);
+  const j = job(rig.conv, 'echo mine', 'person');
+  await j.wait(3000);
+  await settleTick();
+  model.release();
+  await turn;
+  await rig.idle();
+  await settleTick();
+  expect(model.requests).toHaveLength(3);
+  expect(afterTools(rig, 2)).toEqual([]);
+  // At the turn's end it lands as a row of the history, starting no turn.
+  expect(bgApi(rig).some((t) => t.includes('sh-1 · echo mine — exited 0'))).toBe(true);
 });
 
 test('nothing wakes while a question is drawn: it waits, and wakes the model when the question is answered', async () => {
