@@ -540,7 +540,10 @@ past incident may motivate a rule; keep the rule, drop the incident.
 
 - Who speaks is said by a **gutter marker and a ground**, not a label:
   `›` the person, `ƒ` the assistant (also signing the frame), `◆` a background
-  result, `!`/`‼` a command. A kept question and the answer it got share a ground of
+  result, `!`/`‼` a command. A background shell's end is ONE folded line, its head and
+  the total count of lines it printed (`· 41 lines`, cut from the head on a narrow
+  chat, never from the count); its output is never on screen by default — a click or
+  the pager opens it. A kept question and the answer it got share a ground of
   their own (`askBg` in `askInk`; a dismissed answer's ink is dim). A marker is ONE
   narrow-width code point (a wide glyph shifts the row in a terminal that draws it two
   cells wide). Colours come from `theme.chat`.
@@ -586,7 +589,8 @@ past incident may motivate a rule; keep the rule, drop the incident.
   (`foldId`) name a message by its place among the messages that are DRAWN —
   not the message object (the chat replaces a message whenever it changes) and
   not its raw index (the system prompt draws nothing and is unshifted again
-  with every question).
+  with every question). Where the work of a turn folds — the boundaries between its
+  stretches — is said under "A turn is drawn in the order it happened" below.
 - **Where the eye is left**: opening a block lands its first row under the
   pinned question; closing keeps the clicked block's first row where it was;
   a long answer stops at its first row once the rows would carry it past the
@@ -604,11 +608,13 @@ past incident may motivate a rule; keep the rule, drop the incident.
   one), `open` draws them in full. The work folds between boundaries: a thought
   starts a stretch of its own and a step's text ends one, so each stretch is one
   group line; an open group has a blank row between its records, and a blank row
-  stands above the quiet line when the message drew anything. The `Next:` token is never drawn; its sentence is
-  the step. The reasoning is a block of its own, where the model thought it. Round
-  bookkeeping lives outside the state updaters. A round cut off keeps its text where
-  it was drawn. Under the answer only the quiet line stays: how long, what it cost
-  (`3.1k tok` from the provider's reported usage — never estimated).
+  stands above the quiet line when the message drew anything. The `Next:` token is
+  never drawn; its sentence is the step. The reasoning is a block of its own, where
+  the model thought it. Round bookkeeping lives outside the state updaters. A round
+  cut off keeps its text where it was drawn. Under the answer only the quiet line
+  stays: how long, what it cost (`3.1k tok` from the provider's reported usage —
+  never estimated), and when the turn ended (`14:32` today, `27 Nov 14:32` another
+  day — `endedAt` beside `duration`, so a reopened session says it too).
 - **The tool trail is condensed and capped**: consecutive calls of the same
   tool that ended the same way are one line with a count; a failed call keeps
   a line of its own with its reason. A trail's tone is red when a failure was
@@ -708,9 +714,11 @@ past incident may motivate a rule; keep the rule, drop the incident.
   **never enters a running turn**, with one exception: the end of a background
   shell the model started (`wake`) reaches it at the next request boundary,
   framed as data exactly as a queued message is, its `◆` row where the model
-  read it, never landed again (`takeShellEnds`); a shell the person started
-  waits like the rest. At a turn's end (or at once when idle) every
-  waiting item lands at once, each as a `◆` row and framed as DATA for the
+  read it, never landed again (`takeShellEnds`); a quiet end (a kill the person or
+  the model asked for) and a shell the person started wait for the turn's end like
+  the rest. At a turn's end (or at once when idle) every
+  waiting item lands at once, each as a `◆` row (a shell's end one folded line with
+  its line count, its output never on screen by default) and framed as DATA for the
   model (`<child-result n=NONCE>`, `<plugin-message …>`; a nonce new per
   landing). The person's queued messages go first and the first carries the
   landed items; otherwise ONE follow-up turn for all of them
