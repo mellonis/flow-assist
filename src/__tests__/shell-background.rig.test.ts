@@ -232,6 +232,28 @@ test('the end of the model\'s job while its turn runs reaches it at the next ste
   expect(rig.conv.endedShellsListed().map((x) => x.id)).toEqual(['sh-1']);
 });
 
+test('the end of a job the model killed itself is quiet: no step of the turn reads it, it lands as a row at the turn\'s end', async () => {
+  const model = new ScriptedModel();
+  model.script(START, [{ tool: 'shell_kill', args: { id: 'sh-1' } }], [{ tool: 'datetime', args: {} }, { hold: true }], [{ text: 'Stopped.' }], [{ text: 'should not be asked' }]);
+  const rig = conversationRig(model);
+  await anchor(rig);
+  const j = job(rig.conv, 'sleep 30');
+  const turn = rig.conv.send('stop it');
+  await rig.until(() => rig.pending() !== null);
+  rig.answerNext(true);
+  await rig.until(() => model.held);
+  await j.wait(5000);
+  await settleTick();
+  model.release();
+  await turn;
+  await rig.idle();
+  await settleTick();
+  expect(model.requests).toHaveLength(4);
+  for (const i of [2, 3]) expect(rig.sent(i).some((m) => String(m.content ?? '').includes('«sh-1» ended'))).toBe(false);
+  expect(rig.conv.inbox).toEqual([]);
+  expect(bgApi(rig).filter((t) => t.includes('sh-1 · sleep 30 — killed (model)'))).toHaveLength(1);
+});
+
 test('two of the model\'s jobs ending in the same gap both reach the next step, in order, and neither lands again', async () => {
   const model = new ScriptedModel();
   model.script(START, [{ tool: 'datetime', args: {} }, { hold: true }], [{ text: 'Both seen.' }], [{ text: 'should not be asked' }]);
