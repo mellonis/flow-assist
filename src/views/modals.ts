@@ -1301,7 +1301,7 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
         const id = foldId(at, 'thinking');
         const foldable = notes !== 'open';
         const opened = !foldable || isOpen(folds, id);
-        rows.push({ role, reasonHeader: true, open: opened, label: thoughtDone(m, last, false) ? 'thought' : 'thinking…', ...(foldable ? { fold: id, foldLine: true } : {}) });
+        rows.push({ role, reasonHeader: true, open: opened, label: thoughtDone(m, last, parts.length > 0) ? 'thought' : 'thinking…', ...(foldable ? { fold: id, foldLine: true } : {}) });
         if (opened) for (const line of mdLines(reasoning, inner, o.palette)) rows.push(row(line, { reason: true, ...(foldable ? { fold: id } : {}) }));
         rows.push({ gap: true });
       }

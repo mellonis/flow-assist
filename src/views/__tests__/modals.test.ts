@@ -2094,6 +2094,9 @@ test('a thought says thinking… while it is being written and thought once done
   expect(live({ role: 'assistant', content: '', reasoning: 'hm' })).toEqual(['thinking…']);
   expect(live({ role: 'assistant', content: 'x', reasoning: 'hm', duration: 900 })).toEqual(['thought']);
   expect(live({ role: 'assistant', content: '', parts: [{ kind: 'reasoning', text: 'hm' }] })).toEqual(['thinking…']);
+  // Anything after a single-field thought, in the same message, means it is done.
+  expect(live({ role: 'assistant', content: '', reasoning: 'hm', parts: [{ kind: 'tools', runs: [{ name: 'read_file', outcome: 'ok' }] }] })).toEqual(['thought']);
+  expect(live({ role: 'assistant', content: '', reasoning: 'hm', parts: [{ kind: 'text', text: 'on it' }] })).toEqual(['thought']);
   // A message the turn has moved on from is done, whichever way its thought was sent.
   const older = chatRows([{ role: 'assistant', content: '', reasoning: 'hm' }, { role: 'user', content: 'next' }] as never, { ...recordOpts(), notes: 'open' } as never);
   expect(older.filter((r) => r.reasonHeader).map((r) => r.label)).toEqual(['thought']);
