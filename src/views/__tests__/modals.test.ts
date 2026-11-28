@@ -12,7 +12,7 @@ import { lastTurnChanges } from '../../assistant/turn-diff.js';
 import { askKey, askStart, type AskState } from '../../assistant/ask.js';
 import { keyGlyph } from '../../playback/keys.js';
 import { bumpViewRevision } from '../../assistant/views.js';
-import { cutLeft, headClusters } from '../../cells.js';
+import { cellWidth, cutLeft, headClusters } from '../../cells.js';
 import { pickerStart } from '../../assistant/session-picker.js';
 import type { SessionRow } from '../../assistant/sessions.js';
 import type { ChatMsg } from '../../assistant/conversation-types.js';
@@ -2055,6 +2055,46 @@ test('a record expands to its own body and collapses again', async () => {
   expect(atLevel2.map(rowText)).toContain('The log is long.');
   expect(atLevel2.map(rowText)).toContain('→ ok');
   expect(nextFoldLevel(level2, atLevel2).open).toBe(false);
+});
+
+// A call's record shows what the call answered: `→ <outcome>`, then the result's first
+// lines, one terminal row each, the `OK: ` tag dropped, `… +N lines` for the rest.
+const resultRows = (detail: string, wrap = 80) => {
+  const msg = { role: 'assistant', content: '', parts: [{ kind: 'tools', runs: [{ name: 'read_file', outcome: 'ok', detail }] }] };
+  const id = `${RECORD_GROUP.replace('reasoning', 'tools')}:1`;
+  const opts = { ...recordOpts(), wrap, folds: { open: false, except: new Set(['group:0:tools:0', id]) } };
+  const text = chatRows([msg] as never, opts as never).map(rowText);
+  const at = text.indexOf('→ ok');
+  return at < 0 ? text : text.slice(at).filter((t) => t !== '');
+};
+
+test('a call record shows the first eight result lines and says how many more', () => {
+  const lines = Array.from({ length: 11 }, (_, i) => `line ${i + 1}`);
+  expect(resultRows(`OK: ${lines.join('\n')}`).slice(0, 10)).toEqual([
+    '→ ok', ...lines.slice(0, 8).map((l) => `  ${l}`), '  … +3 lines',
+  ]);
+});
+
+test('a call record with a short or empty result has no more-lines row', () => {
+  expect(resultRows('OK: edited')).toEqual(['→ ok', '  edited']);
+  expect(resultRows('')).toEqual(['→ ok']);
+  expect(resultRows('a\n\nb\n')).toEqual(['→ ok', '  a', '  b']);
+  const eight = Array.from({ length: 8 }, (_, i) => `l${i}`).join('\n');
+  expect(resultRows(eight).some((t) => t.includes('…'))).toBe(false);
+});
+
+test('each result row is one terminal row, cut to the width', () => {
+  const rows = resultRows(`OK: ${'x'.repeat(200)}`, 40);
+  expect(rows).toHaveLength(2);
+  expect(cellWidth(rows[1]!)).toBeLessThanOrEqual(40);
+});
+
+test('a thought says thinking… while it is being written and thought once done', () => {
+  const live = (m: object) => chatRows([m] as never, { ...recordOpts(), notes: 'open' } as never).filter((r) => r.reasonHeader).map((r) => r.label);
+  expect(live({ role: 'assistant', content: '', reasoning: 'hm' })).toEqual(['thinking…']);
+  expect(live({ role: 'assistant', content: 'x', reasoning: 'hm', duration: 900 })).toEqual(['thought']);
+  expect(live({ role: 'assistant', content: '', parts: [{ kind: 'reasoning', text: 'hm' }] })).toEqual(['thinking…']);
+  expect(live({ role: 'assistant', content: '', duration: 5, parts: [{ kind: 'reasoning', text: 'hm' }] })).toEqual(['thought']);
 });
 
 // A command is read by the command it ran — `⌁ run_command · ok` would hide the one fact

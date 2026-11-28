@@ -1001,6 +1001,9 @@ function recordLine(kind: RecordKind, run: ToolRun | undefined, head: ChatRow, i
   };
 }
 
+// How many of a call's result lines its record shows.
+const RESULT_ROWS = 8;
+
 // What a record opens to. A thought and a console block open to the rows the message was
 // laid out with for them — laid out here with the block's own fold open, so the body is
 // there whether or not the person had opened that block before. A call opens to what it
@@ -1011,10 +1014,12 @@ function recordBody(kind: RecordKind, run: ToolRun | undefined, head: ChatRow, i
     const rows: ChatRow[] = [];
     const args = run?.args && typeof run.args === 'object' ? JSON.stringify(run.args) : '';
     if (args && args !== '{}') rows.push({ role: head.role, fold: id, spans: [{ text: cutStep(`args: ${args}`, room), dim: true }] });
-    // One terminal row: a detail that came with line breaks is read as one line.
-    const detailText = String(run?.detail ?? '').replace(/\s*\n+\s*/g, ' · ');
-    const detail = detailText ? ` — ${headClusters(detailText, room)}` : '';
-    rows.push({ role: head.role, fold: id, spans: [{ text: cutStep(`→ ${run?.outcome ?? 'ok'}${detail}`, room), dim: true }] });
+    // The result as the model got it: its first lines, one terminal row each, the
+    // `OK: ` tag dropped. An empty result is the `→ <outcome>` line alone.
+    const resultLines = String(run?.detail ?? '').replace(/^OK:\s*/, '').split('\n').filter((l) => l.trim());
+    rows.push({ role: head.role, fold: id, spans: [{ text: cutStep(`→ ${run?.outcome ?? 'ok'}`, room), dim: true }] });
+    for (const l of resultLines.slice(0, RESULT_ROWS)) rows.push({ role: head.role, fold: id, spans: [{ text: cutStep(`  ${l}`, room), dim: true }] });
+    if (resultLines.length > RESULT_ROWS) rows.push({ role: head.role, fold: id, spans: [{ text: `  … +${resultLines.length - RESULT_ROWS} lines`, dim: true }] });
     for (const mark of imageMarkRows(run ?? { name: '', outcome: '' }, o.wrap)) rows.push({ role: head.role, fold: id, spans: [mark] });
     return rows;
   }
@@ -1289,7 +1294,7 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
         const id = foldId(at, 'thinking');
         const foldable = notes !== 'open';
         const opened = !foldable || isOpen(folds, id);
-        rows.push({ role, reasonHeader: true, open: opened, label: 'thinking', ...(foldable ? { fold: id, foldLine: true } : {}) });
+        rows.push({ role, reasonHeader: true, open: opened, label: m.duration != null ? 'thought' : 'thinking…', ...(foldable ? { fold: id, foldLine: true } : {}) });
         if (opened) for (const line of mdLines(reasoning, inner, o.palette)) rows.push(row(line, { reason: true, ...(foldable ? { fold: id } : {}) }));
         rows.push({ gap: true });
       }
@@ -1329,7 +1334,7 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
           const opened = !foldable || isOpen(folds, id);
           const done = m.duration != null || !!m.live || si < segs.length - 1 || !last;
           const summary = reasoningSummary(seg.text);
-          const label = `${done ? 'thought' : 'thinking'}${summary.title ? `: ${summary.title}` : ''}`;
+          const label = `${done ? 'thought' : 'thinking…'}${summary.title ? `: ${summary.title}` : ''}`;
           rows.push({ role, reasonHeader: true, open: opened, label, ...(foldable ? { fold: id, foldLine: true } : {}) });
           if (opened) for (const line of mdLines(summary.body, inner, o.palette)) rows.push(row(line, { reason: true, ...(foldable ? { fold: id } : {}) }));
           rows.push({ gap: true });

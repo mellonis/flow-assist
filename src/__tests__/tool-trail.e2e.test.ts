@@ -77,7 +77,8 @@ test('the key opens every record\'s body one level at a time, a stretch of many 
   // The second opens every record's body, one level down — its result under its line.
   ui.backend.press({ name: 'o', ctrl: true });
   await settle(8);
-  expect(rowsMatching(ui, /→ ok/).length).toBeGreaterThan(12);
+  // Each body carries its result lines now, so fewer fit the screen.
+  expect(rowsMatching(ui, /→ ok/).length).toBeGreaterThan(3);
   ui.app.unmount();
 }, 30_000);
 
@@ -122,8 +123,8 @@ test('a condensed group of failures still says why it failed', async () => {
   expect(rowsMatching(ui, /▸ ⌁ no_such_tool · error/)).toHaveLength(3);
   ui.backend.press({ name: 'o', ctrl: true });
   await settle(8);
-  const line = rowsMatching(ui, /→ error/)[0] ?? '';
-  expect(line).toMatch(/— .*Unknown tool/i);
+  expect(rowsMatching(ui, /→ error/).length).toBeGreaterThan(0);
+  expect(rowsMatching(ui, /Unknown tool/i).length).toBeGreaterThan(0);
   ui.app.unmount();
 });
 

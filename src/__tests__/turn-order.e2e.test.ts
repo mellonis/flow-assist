@@ -360,8 +360,9 @@ test('calls no step made stand where they were made; a click opens one, ^o all',
   expect(rowOf(ui, '⌁ edit_app · ok')).toBeLessThan(rowOf(ui, '✎ clone/app.ts'));
   ui.backend.press({ name: 'o', ctrl: true });
   await settle(6);
-  expect(times(ui.backend.lastFrame, '→ ok')).toBe(5);
-  expect(ui.backend.lastFrame).toContain('→ ok — edited');
+  // Each body now carries its result lines, so the oldest one has scrolled off.
+  expect(times(ui.backend.lastFrame, '→ ok')).toBe(4);
+  expect(ui.backend.lastFrame).toContain('edited');
   ui.app.unmount();
 });
 
