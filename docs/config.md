@@ -227,4 +227,10 @@ change from the ticket to the merge request (docs/usage.md, "Skills"). A config 
 still sets the roots as `fs.roots` works for one more
 release, and the log (`L`) says where to move it.
 
+The chat's own `plugins.assistant.mode` (`panel`, `window` or `full`) is where it opens,
+and it is what `/mode` saves: `/mode window` moves the chat now and writes the key to
+`config.local.json`, so the next start opens the same way (it is read at start, which is
+why `config set` of it says it waits for the next start). A mistyped `/mode` and a bare
+`/mode` save nothing.
+
 Writing one: [plugins.md](plugins.md).

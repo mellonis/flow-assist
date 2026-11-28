@@ -2296,7 +2296,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               }
               case 'mode': {
                 // For the person; nothing is sent. `/mode panel|window|full` moves the
-                // chat for the session and gives it the keyboard; `/mode` alone says
+                // chat now, gives it the keyboard and remembers the choice; `/mode` alone says
                 // where it is — in the chat, as a note (display only, like /memory's
                 // list): a toast is drawn under a chat that covers the whole terminal.
                 const v = arg.trim().toLowerCase();
@@ -2309,6 +2309,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   return;
                 }
                 setMode(v as ChatMode);
+                // The layout is remembered: saved the way `config set plugins.assistant.mode`
+                // saves it (config.local.json), so the next start opens in it. The move
+                // above is the session's either way; a write that fails says so.
+                const saved = (host.services as Pick<HostServices, 'setConfig'>).setConfig('plugins.assistant.mode', v);
+                if (!saved.ok) setError(`the chat moved, but the layout was not saved — ${saved.error}`);
                 return;
               }
               case 'model': {

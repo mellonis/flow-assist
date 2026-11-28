@@ -9,6 +9,10 @@ import { TestBackend } from '@flowtty/core/testing';
 import { ScriptedModel, bootApp, settle, settleUntil } from './helpers/scripted';
 import { chatRows, chatWrapWidth, type RowOpts } from '../views/modals';
 import { cellWidth } from '../cells';
+import fs from 'node:fs';
+import path from 'node:path';
+import { hostStateDir, loadConfig } from '../config/load';
+import { chatModeOf } from '../runtime/panel-layout';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -294,6 +298,39 @@ test('/mode window gives the window, /mode full the whole terminal — and a tur
   expect(chatFrame(ui)).toEqual({ top: 12, bottom: 23, left: 0, width: W });
   await command(ui, '/mode sideways');
   expect(ui.backend.lastFrame).toContain('/mode takes panel, window, full');
+  ui.app.unmount();
+});
+
+// `/mode <word>` moves the chat now and saves the word as `config set` would — to
+// config.local.json — so the next start opens in it. A typo and the bare command save nothing.
+const savedMode = (): unknown => {
+  const file = path.join(hostStateDir(), 'config.local.json');
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).plugins?.assistant?.mode : undefined;
+};
+
+test('/mode window saves plugins.assistant.mode, and a new start reads it back', async () => {
+  const ui = await bootApp(new ScriptedModel(), 80, 24, undefined, {}, { chatMode: null });
+  await ui.press('F');
+  await command(ui, '/mode panel');
+  expect(savedMode()).toBe('panel');
+  await command(ui, '/mode window');
+  expect(savedMode()).toBe('window');
+  // The round trip: a host that starts after it loads the saved layer.
+  expect(chatModeOf((loadConfig().plugins as { assistant?: Record<string, unknown> } | undefined)?.assistant)).toBe('window');
+  await command(ui, '/mode full');
+  expect(savedMode()).toBe('full');
+  ui.app.unmount();
+});
+
+test('a /mode typo and a bare /mode save nothing', async () => {
+  const ui = await bootApp(new ScriptedModel(), 80, 24, undefined, {}, { chatMode: null });
+  await ui.press('F');
+  await command(ui, '/mode panel');
+  expect(savedMode()).toBe('panel');
+  await command(ui, '/mode windw');
+  expect(ui.backend.lastFrame).toContain('/mode takes panel, window, full');
+  await command(ui, '/mode');
+  expect(savedMode()).toBe('panel');
   ui.app.unmount();
 });
 
