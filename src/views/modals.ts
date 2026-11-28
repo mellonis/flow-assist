@@ -1016,7 +1016,7 @@ function recordBody(kind: RecordKind, run: ToolRun | undefined, head: ChatRow, i
     if (args && args !== '{}') rows.push({ role: head.role, fold: id, spans: [{ text: cutStep(`args: ${args}`, room), dim: true }] });
     // The result as the model got it: its first lines, one terminal row each, the
     // `OK: ` tag dropped. An empty result is the `→ <outcome>` line alone.
-    const resultLines = String(run?.detail ?? '').replace(/^OK:\s*/, '').split('\n').filter((l) => l.trim());
+    const resultLines = String(run?.detail ?? '').replace(/^OK:\s*/, '').split(/\r?\n/).filter((l) => l.trim());
     rows.push({ role: head.role, fold: id, spans: [{ text: cutStep(`→ ${run?.outcome ?? 'ok'}`, room), dim: true }] });
     for (const l of resultLines.slice(0, RESULT_ROWS)) rows.push({ role: head.role, fold: id, spans: [{ text: cutStep(`  ${l}`, room), dim: true }] });
     if (resultLines.length > RESULT_ROWS) rows.push({ role: head.role, fold: id, spans: [{ text: `  … +${resultLines.length - RESULT_ROWS} lines`, dim: true }] });
@@ -1223,6 +1223,13 @@ export function anchorRow(messages: ChatMsg[], o: RowOpts, anchor: { at: number;
   return seen;
 }
 
+// A thought is done once the turn has moved on from it: the turn ended, text is being
+// written after it, a later part follows it, or another message does. Whichever way the
+// thought was sent, one rule.
+function thoughtDone(m: ChatMsg, last: boolean, followed: boolean): boolean {
+  return m.duration != null || !!m.live || followed || !last;
+}
+
 function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, steer?: SteerAnswer): ChatRow[] {
   const { wrap, folds, viewLines, notes, detailsKey } = o;
   const rows: ChatRow[] = [];
@@ -1294,7 +1301,7 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
         const id = foldId(at, 'thinking');
         const foldable = notes !== 'open';
         const opened = !foldable || isOpen(folds, id);
-        rows.push({ role, reasonHeader: true, open: opened, label: m.duration != null ? 'thought' : 'thinking…', ...(foldable ? { fold: id, foldLine: true } : {}) });
+        rows.push({ role, reasonHeader: true, open: opened, label: thoughtDone(m, last, false) ? 'thought' : 'thinking…', ...(foldable ? { fold: id, foldLine: true } : {}) });
         if (opened) for (const line of mdLines(reasoning, inner, o.palette)) rows.push(row(line, { reason: true, ...(foldable ? { fold: id } : {}) }));
         rows.push({ gap: true });
       }
@@ -1332,7 +1339,7 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
           const id = foldId(at, 'reasoning', seg.n);
           const foldable = notes !== 'open';
           const opened = !foldable || isOpen(folds, id);
-          const done = m.duration != null || !!m.live || si < segs.length - 1 || !last;
+          const done = thoughtDone(m, last, si < segs.length - 1);
           const summary = reasoningSummary(seg.text);
           const label = `${done ? 'thought' : 'thinking…'}${summary.title ? `: ${summary.title}` : ''}`;
           rows.push({ role, reasonHeader: true, open: opened, label, ...(foldable ? { fold: id, foldLine: true } : {}) });
