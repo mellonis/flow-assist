@@ -707,8 +707,8 @@ fails, saying which and what to run, and nothing starts. The bodies together, fr
 
 ## Clicks, folds and the pager
 
-**Click what you want to read.** Everything the chat folds — a turn's tool calls, what
-it said between them, a command's capped output — opens where you click it: on its fold line to
+**Click what you want to read.** Everything the chat folds — a turn's tool calls and thoughts,
+a background shell's output, a command's capped output — opens where you click it: on its fold line to
 open it, anywhere inside it to close it again. A block opens at its first row, so a
 long one starts where it starts; a drag is still a selection and never folds anything.
 A fold line is underlined while the pointer is over it, and so is a row of the session
@@ -716,8 +716,8 @@ picker or of a command's panel like `/mcp`, where a click puts the cursor (⏎ s
 opens); nothing else changes under the pointer. `config set ui.hover false` keeps the
 mouse and drops the motion reports, for a terminal or a slow link that feels them.
 A block taller than the conversation's window — a build's output, a turn of dozens of
-calls — opens in a pager instead (what the assistant said between its tool calls always
-opens where it is, however long): that block alone in the conversation's place inside the chat's frame, with its own scroll
+calls — opens in a pager instead (what the assistant said between its tool calls is
+never folded, however long): that block alone in the conversation's place inside the chat's frame, with its own scroll
 (PgUp/PgDn, the wheel) and a drag to copy from it; Esc brings the conversation back
 where you left it, the block still folded.
 `^o` is the same thing for the whole screen: with anything folded it opens the next
@@ -728,37 +728,42 @@ works too).
 ## How a turn reads, and `/notes`
 
 A turn reads in the order it happened: what the assistant said, the diff of the
-file it changed, what it said next, the answer. A round being written stays dim, with a
-spinner beside it, until it is known to be the answer, which then gets the `ƒ`. The work
-between two of your own rows or two answers — tool calls, a command's block, and what the
-assistant said on the way — is one quiet line where that stretch began, folded away with
-everything in it: `▸ + 3 commands, 2 thoughts, 1 read · 12s`. The line counts what is
-inside by kind (a `run_command` and a command's block are `commands`, a thought is
-`thoughts`, `read_file` and `list_dir` are `reads`, a write that is not a command is an
-`edit`, the rest `tools`), carries `✗` for a failure, `✎` for a write that showed no diff
-and `‼` for a command that asked you something, and says `Running command…` while one of
-them still runs. `· 12s` is what the commands took, summed — never the stretch's own
-wall-clock time. What the assistant said on the way is not counted, and is folded away
-with the rest while the stretch is closed: opened, it reads dim where it was written. A
-click opens the stretch one level — a line per thought, call and command
-(`▸ thought: Now the tests.`, `▸ ⌁ read_file · ok`,
-`▸ ! bun test · ✓ 4s`) — and a click on one of those opens its own body: the thought's
-text, the call's arguments and result, the command's output. `^o` opens the stretches
-first, their records a line each, then every record's own body, and folds it all back on
-the press after that. A bright row ends the stretch before it: your `›`, the answer's
-`ƒ`, a steer's `→`, a background result's `◆`, a change's `✎` title — nothing of yours,
-and nothing waiting on you, is ever hidden inside a fold.
-`/notes open` leaves every step on screen in the normal colour — for the current
-conversation; `/notes step` goes back. To have it that way from the start:
-`config set plugins.assistant.notes open`.
+file it changed, what it said next, the answer. Every text the assistant writes is drawn
+in full, in the normal colour, where it was written, from its first token — a step's text
+is never dim and never folded. A round being written has a spinner beside it until it is
+known to be the answer, which then gets the `ƒ`; a step before it keeps its place and its
+ink. What folds is the work between the texts: each step's tool calls, a command's block
+and a thought are one quiet line where that stretch began, folded away with everything in
+it: `▸ + 3 commands, 1 read · 12s`. A thought starts a stretch of its own, so the work
+folds between thoughts and step texts. The line counts what is inside by kind (a
+`run_command` and a command's block are `commands`, a thought is a `thought`, `read_file`
+and `list_dir` are `reads`, a write that is not a command is an `edit`, the rest `tools`),
+carries `✗` for a failure, `✎` for a write that showed no diff and `‼` for a command that
+asked you something, and says `Running command…` while one of them still runs. `· 12s` is
+what the commands took, summed — never the stretch's own wall-clock time. A thought reads
+`thinking…` while it is being written and `thought` once the turn has moved on from it.
+A click opens the stretch one level — a line per thought, call and command
+(`▸ thought: Now the tests.`, `▸ ⌁ read_file · ok`, `▸ ! bun test · ✓ 4s`) — with a blank
+row between the records, and a click on one of those opens its own body: the thought's
+text, the call's arguments and result, the command's output. A call's result shows its
+first 8 lines and `… +N lines` for the rest (the pager has the whole). `^o` opens the
+stretches first, their records a line each, then every record's own body, and folds it
+all back on the press after that. A bright row ends the stretch before it: a step's text,
+your `›`, the answer's `ƒ`, a steer's `→`, a background result's `◆`, a change's `✎` title
+— nothing of yours, and nothing waiting on you, is ever hidden inside a fold.
+When a turn ends, its quiet line (how long it took, the tools, the tokens) ends with the
+time it ended, `14:32`, or `27 Nov 14:32` when that was another day; a blank row stands
+above it.
+`/notes open` leaves the work between the texts on screen too, a trail line for each
+step's calls — for the current conversation; `/notes step` goes back. To have it that way
+from the start: `config set plugins.assistant.notes open`.
 
 **A message you steered in mid-turn is answered under `→`.** The last thing the
 assistant says after it picked your queued message up, and before its own answer or your
-next message, is the answer to it: that text draws at full ink, marked `→` in the gutter
-under the `›` of the message it answers, and whatever it said on the way stays dim. It is
-one mark per message, on the last text the assistant wrote after picking your message up
-and before the turn settled; when the turn's own answer is the only text there is, `ƒ`
-alone marks it.
+next message, is the answer to it: that text is marked `→` in the gutter under the `›` of
+the message it answers. It is one mark per message, on the last text the assistant wrote
+after picking your message up and before the turn settled; when the turn's own answer is
+the only text there is, `ƒ` alone marks it.
 
 **A question the assistant asked you stays where it was asked.** Once you have answered
 it — an option picked, your own words typed, or a dismissal — the block remains in the
@@ -1119,7 +1124,7 @@ characters of output, as a ring: the oldest text goes first. A subagent you star
 shells too; a task's commands wait for your yes like the chat's do, and a task started
 `writes: 'deny'` starts none.
 
-**When one ends** the assistant gets its end — exit code, duration and the last 20 lines — as
+**When one ends** the chat shows one `◆` row with its line count (`sh-3 · bun run dev — exited 0 after 4m · 312 lines`); a click opens the output under it (the last 20 lines the assistant is given), or in the pager when it is taller than the conversation's window, and a job that did not exit 0 is drawn in the error tone. The assistant gets its end — exit code, duration and the last 20 lines — as
 data, to the conversation that started it, in its next turn. You see a toast
 (`sh-3 exited 1 after 4m`) and its row in the work strip and `/agents`. A shell you stopped
 yourself, or the assistant stopped, ends quiet. The end of a shell the assistant started, while
