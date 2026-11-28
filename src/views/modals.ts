@@ -799,8 +799,9 @@ export function nextFoldLevel(folds: FoldState, rows: readonly ChatRow[]): FoldS
 // on any other. `now` is passed in, so what "today" means is the caller's.
 function endedClock(ms: number, now: number): string {
   const d = new Date(ms);
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  return d.toDateString() === new Date(now).toDateString() ? hm : `${d.getDate()} ${d.toLocaleString('en', { month: 'short' })} ${hm}`;
+  return d.toDateString() === new Date(now).toDateString() ? hm : `${d.getDate()} ${MONTHS[d.getMonth()]} ${hm}`;
 }
 
 // ─── A stretch of the work, folded to one line ───────────────────────────────
@@ -1640,7 +1641,7 @@ function chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover = fal
           // The summary is a row like any other: cut it to what is left of the width,
           // or a turn of fifty tools takes a second line and the list's arithmetic
           // (one terminal line per row) is wrong.
-          runs.length ? h(Text, { dim: true, underline: lit, wrap: 'truncate' }, `${toolSummary(runs, Math.max(10, wrap - 30))}${row.open || !detailsKey ? '' : ` · ${detailsKey}`}`) : null,
+          runs.length ? h(Text, { dim: true, underline: lit, wrap: 'truncate' }, `${toolSummary(runs, Math.max(10, wrap - 30 - (row.endedLabel ? row.endedLabel.length + 3 : 0)))}${row.open || !detailsKey ? '' : ` · ${detailsKey}`}`) : null,
           // What the turn cost the provider — the turn's, not the conversation's.
           row.tokens ? h(Text, { dim: true }, `${row.duration || runs.length || row.stopped ? ' · ' : ''}${tokensBadge(row.tokens)}`) : null,
           row.endedLabel ? h(Text, { dim: true }, ` · ${row.endedLabel}`) : null);
@@ -1882,7 +1883,7 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
     () => chatRows(messages, { ...rowOpts, renderers, onViewFail: (kind, why) => onViewFailRef.current?.(kind, why) }),
     // The palette by its values: the theme object is updated in place. A renderer's
     // late answer bumps `viewRevision()` (views.ts) and changes nothing else.
-    [messages, wrap, rowOpts.folds, viewLines, notes, rowOpts.detailsKey, renderers, liveSeconds, rowPaletteKey, viewRevision()],
+    [messages, wrap, rowOpts.folds, viewLines, notes, rowOpts.detailsKey, renderers, liveSeconds, rowPaletteKey, new Date(rowOpts.now).toDateString(), viewRevision()],
   );
   let lastUserKey = -1;
   for (let i = 0; i < rows.length; i++) if (rows[i]!.role === 'user' && rows[i]!.first) lastUserKey = i;

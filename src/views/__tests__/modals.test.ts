@@ -3253,3 +3253,28 @@ test('the quiet line says when the turn ended: the time today, the day and time 
   const none = chatRows([{ role: 'assistant', content: 'Done.', duration: 5000 }] as never, groupOpts()).find((r) => r.meta)!;
   expect(none.endedLabel).toBeUndefined();
 });
+
+test('the quiet line keeps its end time on one row, whatever the tools and tokens before it', async () => {
+  const names = ['read_file', 'edit_file', 'run_command', 'search_code', 'list_dir', 'git_status', 'git_diff', 'web_fetch'];
+  const runs = names.flatMap((name) => [{ name, outcome: 'ok' }, { name, outcome: 'ok' }]);
+  const endedAt = new Date(2000, 0, 27, 14, 32).getTime();
+  for (const width of [60, 80, 100]) {
+    const backend = new TestBackend(width, 24);
+    const handle = await render(
+      h(renderChatModal, {
+        ...baseChat, width, now: new Date(2026, 10, 28, 18, 0).getTime(),
+        messages: [
+          { role: 'user', content: 'go' },
+          { role: 'assistant', content: 'Done.', duration: 3_725_000, tokens: 123456, endedAt, parts: [{ kind: 'tools', runs }] },
+        ],
+      } as never),
+      backend,
+    );
+    const lines = backend.lastFrame.split('\n');
+    const quiet = lines.filter((l) => l.includes('14:32'));
+    expect(quiet.length).toBe(1);
+    expect(quiet[0]).toContain('1h');
+    expect(quiet[0]).toContain('· 27 Jan 14:32');
+    handle.unmount();
+  }
+});
