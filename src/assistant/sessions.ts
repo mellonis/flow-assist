@@ -78,6 +78,7 @@ export interface Session {
   api: Record<string, unknown>[];      // the model's history
   summary: string;
   model?: string;                       // the model id this session runs; absent — ai.model
+  effort?: string;                      // the thinking level it names (../thinking.ts); absent — the model's own
   // `id` is `t3`, or a number in an older file, which `Plan.load` reads as `t3`.
   plan: { id: number | string; text: string; status: string }[];
   usage: TokenUsage | null;
@@ -448,6 +449,9 @@ export function loadSession(dir: string, id: string): Session | null {
       // field's absence.
       autoMode: s.autoMode === 'reads' || s.autoMode === 'all' ? s.autoMode : undefined,
       model: typeof s.model === 'string' && s.model.trim() ? s.model.trim() : undefined,
+      // The thinking level a saved session named; anything else — an older file's
+      // absence included — reads as undefined, the model's own.
+      effort: typeof s.effort === 'string' && s.effort.trim() ? s.effort.trim() : undefined,
       project: projectRead(s.project),
       answeredAt: typeof s.answeredAt === 'string' ? s.answeredAt : '',
       seenAt: typeof s.seenAt === 'string' ? s.seenAt : '',

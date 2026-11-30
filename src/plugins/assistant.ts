@@ -88,6 +88,7 @@ import { parseAgentArgs } from '../assistant/agent-args.js';
 import { absentGroupsNote, agentAutoMode, askBlockedBy, agentRef, agentToolGroups, maxAutoOf } from '../assistant/agent-start.js';
 import { fillPrompt } from '../assistant/agent-file.js';
 import { modelChoice, modelRows, roleStart } from '../assistant/model-roles.js';
+import { EFFORT_LEVELS } from '../assistant/thinking.js';
 import { preloadNote, preloadSkills, withPreload } from '../assistant/agent-skills.js';
 import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordSkillLoad, skillChanged, skillTrusted, trustedSkillsNow } from '../assistant/agent-trust.js';
 import { findSkills, resolveSkill, type FoundSkill } from '../assistant/skill-find.js';
@@ -135,6 +136,7 @@ const CHAT_COMMAND_DEFS: ChatCommand[] = [
   { name: 'notes', description: 'how the steps between tool calls are drawn', values: NOTES_MODES },
   { name: 'mode', description: 'the chat\'s layout', values: CHAT_MODES },
   { name: 'model', description: 'the model this conversation runs' },
+  { name: 'effort', description: 'the thinking effort this conversation sends' },
   { name: 'log', description: 'share the tail of the host log' },
   { name: 'exit', description: 'close the chat' },
 ];
@@ -151,6 +153,25 @@ export function logShareMessage(lines: readonly string[], arg = ''): string | nu
   const tail = lines.slice(-n);
   if (!tail.length) return null;
   return `Host log, last ${tail.length} line${tail.length === 1 ? '' : 's'}:\n\`\`\`\n${tail.join('\n')}\n\`\`\``;
+}
+
+// The word that takes a session back to the model's own thinking effort. Reserved: no
+// level of any shape names it (`EFFORT_LEVELS`).
+const EFFORT_RESET = 'default';
+// What a model that declares no thinking shape answers: its request carries no thinking
+// field whatever the level (src/assistant/thinking.ts), so there is nothing to set.
+const NO_THINKING_SHAPE = 'effort: this model declares no thinking shape — no thinking field is sent';
+
+// The levels `/effort` may set for a model: `EFFORT_LEVELS` of the shape its `ai.models`
+// entry declares (src/assistant/thinking.ts) — the shape's own vocabulary, never what
+// `thinkingOf` would make of a word (a toggle model maps every level but `off` to on).
+// A model that declares no shape can say none: null.
+function effortChoices(ai: unknown, model: string | undefined): readonly string[] | null {
+  const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
+  const models = (a.models && typeof a.models === 'object' ? a.models : {}) as Record<string, unknown>;
+  const entry = models[(model ?? '').trim()];
+  const shape = entry && typeof entry === 'object' ? (entry as { reasoning?: unknown }).reasoning : undefined;
+  return shape === 'effort' || shape === 'toggle' ? EFFORT_LEVELS[shape] : null;
 }
 
 // What ⏎ on the empty field sends after a turn stopped at a turn limit
@@ -2351,6 +2372,47 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                       detail: r.window ? short(r.window) : undefined,
                       tone: r.model === (conv.model ?? null) ? 'ok' : undefined,
                     })),
+                    keys: [{ key: 'return', label: 'use', run: (id) => { if (id !== null && set(id)) setPanel(null); return undefined; } }],
+                  });
+                  host.notify();
+                  return;
+                }
+                set(name);
+                return;
+              }
+              case 'effort': {
+                // The thinking effort this session's requests ask for, over the model's
+                // own `effort` default (src/assistant/thinking.ts). The vocabulary is the
+                // shape's own (`effortChoices`/`EFFORT_LEVELS`) — a level the shape cannot
+                // say is refused whatever `thinkingOf` would make of it — and `default`
+                // puts the model's own back. `/effort <level>` takes one; the bare command
+                // opens the panel over the conversation's place. Both go through ONE set
+                // path (`set`), so the note, the save and the field are the same.
+                const ai = conv.deps.config().ai;
+                const levels = effortChoices(ai, conv.effectiveModel());
+                const set = (asked: string): boolean => {
+                  const key = asked.trim().toLowerCase();
+                  if (key !== EFFORT_RESET && !levels?.includes(key)) {
+                    // A typo leaves the line as typed, as /auto, /notes and /mode do.
+                    setError(levels ? `/effort takes ${levels.join(', ')} or default (the model's own)` : NO_THINKING_SHAPE);
+                    return false;
+                  }
+                  setField('');
+                  conv.effort = key === EFFORT_RESET ? undefined : key; // `default` — back to the model's own
+                  conv.save();
+                  conv.pushNote('effort: ' + key);
+                  host.notify();
+                  return true;
+                };
+                const name = arg.trim();
+                if (!name) {
+                  setField('');
+                  // A model that declares no shape sends no thinking field at all: one
+                  // note instead of a panel with nothing in it.
+                  if (!levels) { conv.pushNote(NO_THINKING_SHAPE); host.notify(); return; }
+                  openPanel({
+                    title: 'Effort',
+                    rows: () => levels.map((level) => ({ id: level, text: level })),
                     keys: [{ key: 'return', label: 'use', run: (id) => { if (id !== null && set(id)) setPanel(null); return undefined; } }],
                   });
                   host.notify();

@@ -187,6 +187,12 @@ export class Conversation {
   // The model this conversation's requests carry: its own (a child's role, resolved at
   // the start) or `ai.model`; undefined is the provider's own default.
   model: string | undefined = undefined;
+  // The thinking effort this conversation's requests ask for, over the model's own
+  // `effort` default (./thinking.ts): `thinkingOverride`'s answer. `/effort` sets it and
+  // its `default` clears it back to the model's own; undefined is the model's own. Saved
+  // with the session beside `model`, and a fresh conversation (/clear, /new) carries
+  // neither.
+  effort: string | undefined = undefined;
   // The agent file a child was started from (its journal start lines carry it), and the
   // tool groups it may use besides the core group (null: every group).
   agent: AgentRef | null = null;
@@ -1893,7 +1899,7 @@ export class Conversation {
   // (./thinking.ts): the third argument of the request's `thinkingOf` resolution. A
   // conversation that keeps none answers undefined and the model's own default runs; a
   // child keeps its parent's (startChild).
-  thinkingOverride(): string | undefined { return undefined; }
+  thinkingOverride(): string | undefined { return this.effort; }
   // The model a request of this conversation carries — its own, else `ai.model`.
   effectiveModel(): string | undefined { return this.model ?? baseModel(this.deps.config().ai); }
   contextWindow(): number { return modelWindow(this.deps.config().ai, this.effectiveModel()); }
