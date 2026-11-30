@@ -29,6 +29,13 @@ test('an unnamed level sends nothing', () => {
   expect(thinkingOf({ models: { m: { reasoning: 'toggle' } } }, 'm', undefined)).toBeUndefined();
 });
 
+test('an effort level outside its vocabulary sends nothing', () => {
+  // `off` is the toggle's word: a level kept from another shape must never become
+  // `reasoning_effort`, and a word no vocabulary names is not a guess either.
+  expect(thinkingOf({ models: { m: { reasoning: 'effort', effort: 'off' } } }, 'm', undefined)).toBeUndefined();
+  expect(thinkingOf({ models: { m: { reasoning: 'effort' } } }, 'm', 'slow')).toBeUndefined();
+});
+
 test('the wire body names exactly one field per shape', () => {
   expect(thinkingBody({ shape: 'toggle', on: false })).toEqual({ chat_template_kwargs: { enable_thinking: false } });
   expect(thinkingBody({ shape: 'effort', level: 'high' })).toEqual({ reasoning_effort: 'high' });

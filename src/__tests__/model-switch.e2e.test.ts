@@ -380,3 +380,34 @@ test('/model <name> typed takes the effort default silently, one note', async ()
   expect(model.requests).toHaveLength(0);
   ui.app.unmount();
 });
+
+// The second step follows the model's declared SHAPE, not a default level: a shape
+// model that names no level is exactly when the question matters. The reset's row says
+// what picking it sends — no level is named anywhere, so no thinking field — and is the
+// one marked (the model pick reset the session to the model's own).
+test('a shape model with no default level is asked for its effort too', async () => {
+  const model = new ScriptedModel();
+  const ai = { ...AI, models: { ...AI.models, 'shape-model': { reasoning: 'toggle', contextWindow: 150_000 } } };
+  const ui = await bootApp(model, 110, 30, undefined, { ai });
+  await ui.press('F');
+  await settle();
+  await command(ui, '/model');
+  await settleUntil(() => ui.backend.lastFrame.includes('Flow Assist · Model'));
+  for (let i = 0; i < 6; i++) await press(ui, { name: 'down' }); // …down to shape-model
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('Flow Assist · Effort'));
+  expect(panelPairs(ui)).toEqual([
+    ['default (the model\'s own)', 'no thinking field'],
+    ['off', 'enable_thinking: false'],
+    ['on', 'enable_thinking: true'],
+  ]);
+  expect(detailFg(ui, 'default (the model\'s own)', 'no thinking field')).toBe(hostColour('dark', 'chat', 'ok'));
+  await ui.press('return'); // the reset row — the model's own
+  await noteOnce(ui, 'effort: default');
+  expect(said(ui, 'model: shape-model')).toBe(1);
+  // No level is named anywhere, so the mark names the model alone — no `·`.
+  const title = ui.backend.lastFrame.split('\n').find((l) => l.includes('ƒ Flow Assist'));
+  expect(title).toContain('ƒ Flow Assist (shape-model)');
+  expect(title).not.toContain('·');
+  ui.app.unmount();
+});

@@ -9,15 +9,18 @@
 //
 // The level of one request is the session's own override, else the `effort` default of
 // the model's own entry. A toggle model maps every level but 'off' to on — a vocabulary
-// richer than off|on degrades to on. An effort model passes the level verbatim. A level
-// named nowhere — no override and no default — sends nothing whatever the shape: the
-// provider's own default speaks.
+// richer than off|on degrades to on. An effort model passes a level of its own
+// vocabulary (low/medium/high) verbatim; a word outside it — `off` is the toggle's word —
+// resolves to nothing rather than rides the wire as a field the provider refuses. A
+// level named nowhere — no override and no default — sends nothing whatever the shape:
+// the provider's own default speaks.
 
 export type ThinkingShape = 'effort' | 'toggle';
 
 // Resolved for one request: shape from ai.models[model].reasoning; level from the
 // session's override, else ai.models[model].effort. No shape → undefined (nothing sent).
-// No level named → undefined too, whatever the shape.
+// No level named → undefined too, whatever the shape; an effort level outside
+// `EFFORT_LEVELS.effort` likewise.
 export type Thinking = { shape: 'effort'; level: string } | { shape: 'toggle'; on: boolean } | undefined;
 
 // The levels a picker may offer for a shape: ['off','on'] for toggle, ['low','medium','high'] for effort.
@@ -41,7 +44,10 @@ export function thinkingOf(ai: unknown, model: string | undefined, override: str
   // A level named nowhere sends nothing, whatever the shape: only fields the config
   // declares for the model are ever added to a request.
   if (!level) return undefined;
-  return shape === 'toggle' ? { shape: 'toggle', on: level !== 'off' } : { shape: 'effort', level };
+  if (shape === 'toggle') return { shape: 'toggle', on: level !== 'off' };
+  // The effort vocabulary is the guard's own: a level outside it sends nothing rather
+  // than a word the provider refuses.
+  return EFFORT_LEVELS.effort.includes(level) ? { shape: 'effort', level } : undefined;
 }
 
 // The request fragment: {} | { reasoning_effort: level } | { chat_template_kwargs: { enable_thinking: on } }.

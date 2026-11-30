@@ -2400,21 +2400,25 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   host.notify();
                   return true;
                 };
-                // The picker's second question, on a model whose thinkingOf resolves a
+                // The picker's second question, on a model that declares a thinking
                 // shape: the model's own vocabulary (`effortChoices`/`EFFORT_LEVELS`) plus
                 // the reset, with the row the session runs marked — the model pick just
                 // reset the level to the model's own, so the reset is it. A pick goes
-                // through `/effort`'s one set path.
+                // through `/effort`'s one set path. The gate is the declared shape, not a
+                // level being named: a shape model that names no level is exactly when
+                // the question matters.
                 const question = (): PanelSpec | null => {
                   const model = conv.effectiveModel();
-                  if (!thinkingOf(ai, model, conv.effort)) return null;
-                  const levels = effortChoices(ai, model) ?? [];
+                  const levels = effortChoices(ai, model);
+                  if (!levels) return null;
                   return {
                     title: 'Effort',
                     rows: (): PanelRow[] => {
                       const at = conv.effort ?? EFFORT_RESET;
                       return [
-                        { id: EFFORT_RESET, text: `${EFFORT_RESET} (the model's own)`, detail: effortField(ai, model, undefined), tone: at === EFFORT_RESET ? 'ok' : undefined },
+                        // A default on a model that names no level sends no thinking
+                        // field at all — the row says so, and keeps the mark visible.
+                        { id: EFFORT_RESET, text: `${EFFORT_RESET} (the model's own)`, detail: effortField(ai, model, undefined) ?? 'no thinking field', tone: at === EFFORT_RESET ? 'ok' : undefined },
                         ...levels.map((level): PanelRow => ({ id: level, text: level, detail: effortField(ai, model, level), tone: at === level ? 'ok' : undefined })),
                       ];
                     },
