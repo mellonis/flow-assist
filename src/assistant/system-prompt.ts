@@ -35,6 +35,18 @@ export function failedTurn(message: unknown): string {
   const why = String(message ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
   return `(This turn failed before I could finish${why ? `: ${why}` : ''}.)`;
 }
+// What the model is told when its reply was cut out of its answer budget — the
+// reasoning spent the budget and the truncation answered nothing. Appended as its own
+// earlier turn (`budgetNudge`) before the host asks once more; `budgetTurn` closes the
+// turn in the model's history when that reply was cut the same way, in failedTurn's
+// place — there is no third request. Both speak in the model's own voice, about itself
+// being cut, as `loopTurn` does.
+export function budgetNudge(attempt: number): string {
+  return `(My reply was cut at the answer budget before the first word: I was mid-thought. Say now, briefly, what I was about to do and what I need next. This is attempt ${attempt}.)`;
+}
+export function budgetTurn(attempts: number): string {
+  return `(My reply was cut at the answer budget and no answer was kept after ${attempts} attempts. The work is unfinished.)`;
+}
 
 // The «cheap» synchronous base: a directive about the reply (language/
 // brevity), who it is answering, a write-language directive. No network — it

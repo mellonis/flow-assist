@@ -187,6 +187,12 @@ export class Conversation {
   // The model this conversation's requests carry: its own (a child's role, resolved at
   // the start) or `ai.model`; undefined is the provider's own default.
   model: string | undefined = undefined;
+  // The thinking effort this conversation's requests ask for, over the model's own
+  // `effort` default (./thinking.ts): `thinkingOverride`'s answer. `/effort` sets it and
+  // its `default` clears it back to the model's own; undefined is the model's own. Saved
+  // with the session beside `model`, and a fresh conversation (/clear, /new) carries
+  // neither.
+  effort: string | undefined = undefined;
   // The agent file a child was started from (its journal start lines carry it), and the
   // tool groups it may use besides the core group (null: every group).
   agent: AgentRef | null = null;
@@ -1224,6 +1230,9 @@ export class Conversation {
     // A child without a role of its own runs its parent's model, materialised here so a
     // task started by a subagent runs what that subagent runs.
     child.model = spec.model ?? this.effectiveModel();
+    // It asks for the thinking level its parent runs (./thinking.ts), read from the
+    // parent on every request under the child's own model.
+    child.thinkingOverride = () => this.thinkingOverride();
     // A child that may write starts in the auto mode of the conversation that started
     // it (never saved — a child keeps no state file). A `deny` child starts at `ask`.
     if (writes !== 'deny') child.setAutoMode(this.autoMode, false);
@@ -1886,6 +1895,11 @@ export class Conversation {
     const history = apiHistory(this.api);
     return recallLimits(this.deps.config().ai).enabled ? applyRecall(history, this.recallItems(), this.recall.stubbed) : history;
   }
+  // The session's own thinking level, over the model's own `effort` default
+  // (./thinking.ts): the third argument of the request's `thinkingOf` resolution. A
+  // conversation that keeps none answers undefined and the model's own default runs; a
+  // child keeps its parent's (startChild).
+  thinkingOverride(): string | undefined { return this.effort; }
   // The model a request of this conversation carries — its own, else `ai.model`.
   effectiveModel(): string | undefined { return this.model ?? baseModel(this.deps.config().ai); }
   contextWindow(): number { return modelWindow(this.deps.config().ai, this.effectiveModel()); }

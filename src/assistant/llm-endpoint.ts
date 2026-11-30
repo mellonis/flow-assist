@@ -77,12 +77,22 @@ export function answerCeiling(ai: unknown, opts: { model?: string; inputTokens?:
 // schema has always taken any string as `ai.provider`, so an older config may hold a
 // value this host does not know, and it still works as the OpenAI-compatible API it
 // always meant. `thinkingParams` (./anthropic.ts) is the rule the budget note describes.
+// A model's `ai.models.<id>.reasoning` value this host does not know is said the same
+// way: the request goes out with no thinking field, never a guessed one (./thinking.ts).
 export function llmConfigNotes(ai: unknown): string[] {
   const notes: string[] = [];
   const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
   const p = typeof a.provider === 'string' ? a.provider.trim().toLowerCase() : '';
   if (p && p !== 'anthropic' && p !== 'openai') {
     notes.push(`ai.provider "${String(a.provider)}" is not one this host knows — read as an OpenAI-compatible API; the other one is "anthropic"`);
+  }
+  const models = (a.models && typeof a.models === 'object' ? a.models : {}) as Record<string, unknown>;
+  for (const [id, raw] of Object.entries(models)) {
+    const entry = raw as { reasoning?: unknown } | null | undefined;
+    const shape = entry && typeof entry === 'object' ? entry.reasoning : undefined;
+    if (shape !== undefined && shape !== 'effort' && shape !== 'toggle') {
+      notes.push(`ai.models.${id}.reasoning "${String(shape)}" is not one this host knows — the request goes out with no thinking field; the two are "effort" and "toggle"`);
+    }
   }
   const o = llmOpts(ai, {});
   const budget = o.thinking?.budgetTokens;

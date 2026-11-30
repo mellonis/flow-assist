@@ -2,8 +2,10 @@
 // the reset, the roles and the catalogue's ids — never written back to the config. It is
 // fixed for a turn in flight (the model reaches a request once per turn), saved with the
 // session, and said in the chat as one note row. `/model` alone opens a panel over the
-// conversation's place, with the row the session runs marked; the frame's title names the
-// model after the chat's own name.
+// conversation's place, with the row the session runs marked; on a model that declares a
+// thinking shape the picker asks for the effort after the model pick, while a name typed
+// in one line takes the model's own silently. The frame's title names the model after
+// the chat's own name.
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -18,6 +20,7 @@ const realFetch = nativeFetch;
 afterEach(() => { globalThis.fetch = realFetch; resetSessionConfig(); });
 
 // A config the chooser has something to name: a base model, two roles and a catalogue.
+// `think-model` declares a thinking shape, so the picker has a second step for it.
 const AI = {
   baseUrl: 'http://scripted.model',
   toolLoading: 'all',
@@ -28,6 +31,7 @@ const AI = {
     'small-model': { contextWindow: 256_000 },
     'big-model': { contextWindow: 512_000 },
     'other-model': { contextWindow: 128_000 },
+    'think-model': { reasoning: 'effort', effort: 'medium', contextWindow: 200_000 },
   },
   roles: { fast: 'small-model', deep: 'big-model' },
 };
@@ -85,6 +89,23 @@ const rowAt = (ui: UI, text: string) => panelRows(ui).findIndex((l) => l.include
 const detailFg = (ui: UI, row: string, detail: string) => {
   const y = rowAt(ui, row);
   return (ui.backend.lastBuffer!.get(panelRows(ui)[y]!.indexOf(detail), y).style as { fg?: string }).fg;
+};
+// The panel's rows as the frame draws them, one per row: the text and its detail split
+// on the column's gap. Each list row carries a two-cell mark (`› ` under the cursor)
+// just inside its `│` border; the hint below the list does not, and is not a row. The
+// rows are read between the panel window's own borders.
+const panelPairs = (ui: UI): Array<[string, string | null]> => {
+  const lines = panelRows(ui);
+  const top = lines.findIndex((l) => l.includes('╭'));
+  const end = lines.findIndex((l, i) => i > top && l.includes('╰'));
+  return lines
+    .slice(top + 1, end < 0 ? undefined : end)
+    .map((l) => (l.split('│').length >= 3 ? l.slice(l.indexOf('│') + 1, l.lastIndexOf('│')) : ''))
+    .filter((inner) => (inner.slice(1).startsWith('› ') || inner.slice(1).startsWith('  ')) && inner.slice(3).trim() !== '')
+    .map((inner) => {
+      const parts = inner.slice(3).trim().split(/\s{2,}/);
+      return [parts[0]!, parts.length > 1 ? parts.slice(1).join('  ') : null] as [string, string | null];
+    });
 };
 
 test('/model deep names a role, says it once, and the next request carries its model', async () => {
@@ -304,5 +325,89 @@ test('a switch while an answer streams leaves the running turn on its model, the
   await settleUntil(() => ui.backend.lastFrame.includes('Started and finished.'));
   await ask(model, ui, 'again');
   expect(model.requests.at(-1)?.model).toBe('big-model');
+  ui.app.unmount();
+});
+
+// The picker asks the second question on a shape model: after the model pick opens THE
+// LEVEL PANEL — the shape's own levels plus the reset — with the row the session runs
+// marked (the pick just reset the level to the model's own, so the default is it). Each
+// pick goes through `/effort`'s one set path, and the title carries the level the
+// session ends on.
+test('the model picker follows the model pick with the effort panel, and both notes land', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'one' }]);
+  const ui = await boot(model);
+  await openModelPanel(ui);
+  await press(ui, { name: 'down' }); // fast → small-model
+  await press(ui, { name: 'down' }); // deep → big-model
+  await press(ui, { name: 'down' }); // default-model (an id no role names)
+  await press(ui, { name: 'down' }); // other-model
+  await press(ui, { name: 'down' }); // think-model
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('Flow Assist · Effort'));
+  // The rows, pinned one by one — a row the panel adds is a failure here.
+  expect(panelPairs(ui)).toEqual([
+    ['default (the model\'s own)', 'reasoning_effort: medium'],
+    ['low', 'reasoning_effort: low'],
+    ['medium', 'reasoning_effort: medium'],
+    ['high', 'reasoning_effort: high'],
+  ]);
+  // The mark is the choice the session runs — `default`, as the model pick reset it.
+  expect(detailFg(ui, 'default (the model\'s own)', 'reasoning_effort: medium')).toBe(hostColour('dark', 'chat', 'ok'));
+  expect(detailFg(ui, 'low', 'reasoning_effort: low')).not.toBe(hostColour('dark', 'chat', 'ok'));
+  await press(ui, { name: 'down' }); // low
+  await ui.press('return');
+  await noteOnce(ui, 'model: think-model');
+  await noteOnce(ui, 'effort: low');
+  expect(said(ui, 'model: think-model')).toBe(1);
+  expect(said(ui, 'effort: low')).toBe(1);
+  expect(ui.backend.lastFrame).not.toContain('Flow Assist · Effort');
+  expect(ui.backend.lastFrame).toContain('ƒ Flow Assist (think-model · low)');
+  expect(model.requests).toHaveLength(0); // a pick sends nothing
+  ui.app.unmount();
+});
+
+// `/model <name>` in one line skips the picker and takes the model's own effort
+// silently — one note, no `effort:` row — and the title still names what is sent.
+test('/model <name> typed takes the effort default silently, one note', async () => {
+  const model = new ScriptedModel();
+  const ui = await boot(model);
+  await command(ui, '/model think-model');
+  await noteOnce(ui, 'model: think-model');
+  expect(said(ui, 'effort: ')).toBe(0);
+  expect(ui.backend.lastFrame).not.toContain('Flow Assist · Effort');
+  expect(ui.backend.lastFrame).toContain('ƒ Flow Assist (think-model · medium)');
+  expect(model.requests).toHaveLength(0);
+  ui.app.unmount();
+});
+
+// The second step follows the model's declared SHAPE, not a default level: a shape
+// model that names no level is exactly when the question matters. The reset's row says
+// what picking it sends — no level is named anywhere, so no thinking field — and is the
+// one marked (the model pick reset the session to the model's own).
+test('a shape model with no default level is asked for its effort too', async () => {
+  const model = new ScriptedModel();
+  const ai = { ...AI, models: { ...AI.models, 'shape-model': { reasoning: 'toggle', contextWindow: 150_000 } } };
+  const ui = await bootApp(model, 110, 30, undefined, { ai });
+  await ui.press('F');
+  await settle();
+  await command(ui, '/model');
+  await settleUntil(() => ui.backend.lastFrame.includes('Flow Assist · Model'));
+  for (let i = 0; i < 6; i++) await press(ui, { name: 'down' }); // …down to shape-model
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('Flow Assist · Effort'));
+  expect(panelPairs(ui)).toEqual([
+    ['default (the model\'s own)', 'no thinking field'],
+    ['off', 'enable_thinking: false'],
+    ['on', 'enable_thinking: true'],
+  ]);
+  expect(detailFg(ui, 'default (the model\'s own)', 'no thinking field')).toBe(hostColour('dark', 'chat', 'ok'));
+  await ui.press('return'); // the reset row — the model's own
+  await noteOnce(ui, 'effort: default');
+  expect(said(ui, 'model: shape-model')).toBe(1);
+  // No level is named anywhere, so the mark names the model alone — no `·`.
+  const title = ui.backend.lastFrame.split('\n').find((l) => l.includes('ƒ Flow Assist'));
+  expect(title).toContain('ƒ Flow Assist (shape-model)');
+  expect(title).not.toContain('·');
   ui.app.unmount();
 });
