@@ -88,7 +88,7 @@ import { parseAgentArgs } from '../assistant/agent-args.js';
 import { absentGroupsNote, agentAutoMode, askBlockedBy, agentRef, agentToolGroups, maxAutoOf } from '../assistant/agent-start.js';
 import { fillPrompt } from '../assistant/agent-file.js';
 import { modelChoice, modelRows, roleStart } from '../assistant/model-roles.js';
-import { EFFORT_LEVELS } from '../assistant/thinking.js';
+import { EFFORT_LEVELS, thinkingBody, thinkingOf } from '../assistant/thinking.js';
 import { preloadNote, preloadSkills, withPreload } from '../assistant/agent-skills.js';
 import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordSkillLoad, skillChanged, skillTrusted, trustedSkillsNow } from '../assistant/agent-trust.js';
 import { findSkills, resolveSkill, type FoundSkill } from '../assistant/skill-find.js';
@@ -172,6 +172,27 @@ function effortChoices(ai: unknown, model: string | undefined): readonly string[
   const entry = models[(model ?? '').trim()];
   const shape = entry && typeof entry === 'object' ? (entry as { reasoning?: unknown }).reasoning : undefined;
   return shape === 'effort' || shape === 'toggle' ? EFFORT_LEVELS[shape] : null;
+}
+
+// The mark the frame's title carries for the model: the id the conversation runs, with
+// the thinking level beside it (`model · level`) while one is named — the word
+// `thinkingOf` resolves (`on`/`off` where the shape is a toggle, a level's own word
+// where it is an effort). A model that declares no shape, or names no level, marks the
+// model alone.
+function modelMark(ai: unknown, model: string | undefined, effort: string | undefined): string | undefined {
+  const t = thinkingOf(ai, model, effort);
+  const word = !t ? undefined : t.shape === 'toggle' ? (t.on ? 'on' : 'off') : t.level;
+  return model ? (word ? `${model} · ${word}` : model) : model;
+}
+
+// The request field a thinking level sends, said beside the row that names it
+// (src/assistant/thinking.ts's one field per shape). `level` none is the model's own
+// default; a level named nowhere sends no field, and says no detail.
+function effortField(ai: unknown, model: string | undefined, level: string | undefined): string | undefined {
+  const body = thinkingBody(thinkingOf(ai, model, level));
+  if ('reasoning_effort' in body) return `reasoning_effort: ${String(body.reasoning_effort)}`;
+  const kwargs = body.chat_template_kwargs as { enable_thinking?: unknown } | undefined;
+  return kwargs && 'enable_thinking' in kwargs ? `enable_thinking: ${String(kwargs.enable_thinking)}` : undefined;
 }
 
 // What ⏎ on the empty field sends after a turn stopped at a turn limit
@@ -2285,6 +2306,26 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             } catch (e) { fail(e); }
             host.notify();
           };
+          // The one set path of `/effort` and of the picker's level panel: the vocabulary
+          // is the current model's own (`effortChoices`/`EFFORT_LEVELS`), `default` puts
+          // the model's own back. A level the shape cannot say is refused whatever
+          // `thinkingOf` would make of it, and the line is left as typed.
+          const setEffort = (asked: string): boolean => {
+            const ai = conv.deps.config().ai;
+            const key = asked.trim().toLowerCase();
+            const levels = effortChoices(ai, conv.effectiveModel());
+            if (key !== EFFORT_RESET && !levels?.includes(key)) {
+              // A typo leaves the line as typed, as /auto, /notes and /mode do.
+              setError(levels ? `/effort takes ${levels.join(', ')} or default (the model's own)` : NO_THINKING_SHAPE);
+              return false;
+            }
+            setField('');
+            conv.effort = key === EFFORT_RESET ? undefined : key; // `default` — back to the model's own
+            conv.save();
+            conv.pushNote('effort: ' + key);
+            host.notify();
+            return true;
+          };
           const runChatCommand = (cmd: string) => {
             const [name, ...rest] = cmd.split(/\s+/);
             const arg = rest.join(' ');
@@ -2342,7 +2383,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // choice is the session's and is saved with it, never written back to the
                 // config. `/model <name>` takes one, the bare command opens the panel; both
                 // go through ONE set path (`set`), so the note, the save and the field are
-                // the same.
+                // the same. A switch drops the session's own thinking level as well: it
+                // named a level of the OLD model's shape, and a new model may speak
+                // another one — so the request asks the new model's own default.
                 const ai = conv.deps.config().ai;
                 const set = (asked: string): boolean => {
                   const got = modelChoice(ai, asked);
@@ -2350,11 +2393,33 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   if ('error' in got) { setError(got.error); return false; }
                   setField('');
                   conv.model = got.model ?? undefined; // `null` — back to ai.model
+                  conv.effort = undefined;
                   conv.save();
                   const row = modelRows(ai).find((r) => r.name === asked.trim());
                   conv.pushNote(`model: ${row?.label ?? asked.trim()}`);
                   host.notify();
                   return true;
+                };
+                // The picker's second question, on a model whose thinkingOf resolves a
+                // shape: the model's own vocabulary (`effortChoices`/`EFFORT_LEVELS`) plus
+                // the reset, with the row the session runs marked — the model pick just
+                // reset the level to the model's own, so the reset is it. A pick goes
+                // through `/effort`'s one set path.
+                const question = (): PanelSpec | null => {
+                  const model = conv.effectiveModel();
+                  if (!thinkingOf(ai, model, conv.effort)) return null;
+                  const levels = effortChoices(ai, model) ?? [];
+                  return {
+                    title: 'Effort',
+                    rows: (): PanelRow[] => {
+                      const at = conv.effort ?? EFFORT_RESET;
+                      return [
+                        { id: EFFORT_RESET, text: `${EFFORT_RESET} (the model's own)`, detail: effortField(ai, model, undefined), tone: at === EFFORT_RESET ? 'ok' : undefined },
+                        ...levels.map((level): PanelRow => ({ id: level, text: level, detail: effortField(ai, model, level), tone: at === level ? 'ok' : undefined })),
+                      ];
+                    },
+                    keys: [{ key: 'return', label: 'use', run: (id) => { if (id !== null && setEffort(id)) setPanel(null); return undefined; } }],
+                  };
                 };
                 const name = arg.trim();
                 if (!name) {
@@ -2372,7 +2437,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                       detail: r.window ? short(r.window) : undefined,
                       tone: r.model === (conv.model ?? null) ? 'ok' : undefined,
                     })),
-                    keys: [{ key: 'return', label: 'use', run: (id) => { if (id !== null && set(id)) setPanel(null); return undefined; } }],
+                    keys: [{ key: 'return', label: 'use', run: (id) => {
+                      if (id === null || !set(id)) return undefined;
+                      // The picker asks for the effort next — over this panel, Esc back
+                      // to it. A switch that skips the picker takes the model's own
+                      // silently, and closes here.
+                      const next = question();
+                      if (next) return next;
+                      setPanel(null);
+                      return undefined;
+                    } }],
                   });
                   host.notify();
                   return;
@@ -2383,27 +2457,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               case 'effort': {
                 // The thinking effort this session's requests ask for, over the model's
                 // own `effort` default (src/assistant/thinking.ts). The vocabulary is the
-                // shape's own (`effortChoices`/`EFFORT_LEVELS`) — a level the shape cannot
-                // say is refused whatever `thinkingOf` would make of it — and `default`
-                // puts the model's own back. `/effort <level>` takes one; the bare command
-                // opens the panel over the conversation's place. Both go through ONE set
-                // path (`set`), so the note, the save and the field are the same.
+                // shape's own (`effortChoices`/`EFFORT_LEVELS`) and both paths go through
+                // ONE set path (`setEffort`), so the note, the save and the field are the
+                // same. `/effort <level>` takes one; the bare command opens the panel over
+                // the conversation's place.
                 const ai = conv.deps.config().ai;
                 const levels = effortChoices(ai, conv.effectiveModel());
-                const set = (asked: string): boolean => {
-                  const key = asked.trim().toLowerCase();
-                  if (key !== EFFORT_RESET && !levels?.includes(key)) {
-                    // A typo leaves the line as typed, as /auto, /notes and /mode do.
-                    setError(levels ? `/effort takes ${levels.join(', ')} or default (the model's own)` : NO_THINKING_SHAPE);
-                    return false;
-                  }
-                  setField('');
-                  conv.effort = key === EFFORT_RESET ? undefined : key; // `default` — back to the model's own
-                  conv.save();
-                  conv.pushNote('effort: ' + key);
-                  host.notify();
-                  return true;
-                };
                 const name = arg.trim();
                 if (!name) {
                   setField('');
@@ -2413,12 +2472,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   openPanel({
                     title: 'Effort',
                     rows: () => levels.map((level) => ({ id: level, text: level })),
-                    keys: [{ key: 'return', label: 'use', run: (id) => { if (id !== null && set(id)) setPanel(null); return undefined; } }],
+                    keys: [{ key: 'return', label: 'use', run: (id) => { if (id !== null && setEffort(id)) setPanel(null); return undefined; } }],
                   });
                   host.notify();
                   return;
                 }
-                set(name);
+                setEffort(name);
                 return;
               }
               case 'log': {
@@ -4041,9 +4100,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             queueWaits: queued.length && conv.inTurn ? conv.queueWait(queued, queued.length - 1) : null,
             // The title names what is on screen — the items' labels.
             subject: contextTitle(screen),
-            // The model this conversation runs, after the chat's own name; the subject —
-            // or the watch's path, or the pager's block — follows it after ` · `.
-            model: conv.effectiveModel(),
+            // The model this conversation runs, after the chat's own name, with the
+            // thinking level it sends beside it; the subject — or the watch's path, or
+            // the pager's block — follows it after ` · `.
+            model: modelMark(conv.deps.config().ai, conv.effectiveModel(), conv.effort),
             elapsed: elapsedMs, emptyNotice, toolCount, completion, continueOffer,
             // What the turn has cost so far, as the provider reported it (0 — nothing
             // reported, and nothing is drawn).

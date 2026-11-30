@@ -3,7 +3,10 @@
 // note row, and sent as the one field the model's declared shape speaks. The vocabulary
 // is the shape's own (`EFFORT_LEVELS`): a level the shape cannot say is refused, the
 // line left as typed. `/effort` alone opens a panel over the conversation's place; a
-// model that declares no shape carries no thinking field and gets one note instead.
+// model that declares no shape carries no thinking field and gets one note instead. A
+// `/model` switch drops the session's own level to the model's own — a level named on
+// the old model's shape may be one the new one cannot say — and the frame's title names
+// the level beside the model while one is named.
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -157,6 +160,56 @@ test('an effort-shape model names low/medium/high, and a level of them goes out 
   await ask(model, ui, 'do you think?');
   const req = model.requests.at(-1)!;
   expect(req.reasoning_effort).toBe('low');
+  expect('chat_template_kwargs' in req).toBe(false);
+  ui.app.unmount();
+});
+
+// The frame's title names the level beside the model the conversation runs — the word
+// `thinkingOf` resolves (`on` here: the model's own `high` maps to on for the toggle
+// shape) — while the model declares a shape. A shapeless model names none: the name
+// alone, with no `·` in it at all.
+test("the title names the level beside the model, and a shapeless model names none", async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'one' }]);
+  const ui = await boot(model);
+  expect(ui.backend.lastFrame).toContain('ƒ Flow Assist (toggle-model · on)');
+  await command(ui, '/effort off');
+  await noteOnce(ui, 'effort: off');
+  expect(ui.backend.lastFrame).toContain('ƒ Flow Assist (toggle-model · off)');
+  await command(ui, '/effort default');
+  await noteOnce(ui, 'effort: default');
+  expect(ui.backend.lastFrame).toContain('ƒ Flow Assist (toggle-model · on)');
+  ui.app.unmount();
+  const plain = await boot(new ScriptedModel(), { ai: { ...AI, model: 'plain-model', models: { ...AI.models } } });
+  const titled = plain.backend.lastFrame.split('\n').filter((l) => l.includes('ƒ Flow Assist'));
+  expect(titled).toHaveLength(1);
+  expect(titled[0]).toContain('ƒ Flow Assist (plain-model)');
+  expect(titled[0]).not.toContain('·');
+  plain.app.unmount();
+});
+
+// A `/model` switch drops the session's own level to the model's own: a level kept
+// across shapes would reach the wire as a word the new shape cannot say (`off` as
+// `reasoning_effort`, a provider-400). The switch says nothing about the level — no
+// `effort:` row — and the request carries the new model's own default.
+test("a /model switch drops the session's own effort to the new model's own", async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'one' }], [{ text: 'two' }]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-effort-e2e-'));
+  const ai = { ...AI, models: { ...AI.models, 'effort-model': { reasoning: 'effort', effort: 'high', contextWindow: 300_000 } } };
+  const ui = await boot(model, { sessions: dir, ai });
+  await ask(model, ui, 'first'); // a session is saved once somebody has spoken
+  await command(ui, '/effort off');
+  await noteOnce(ui, 'effort: off');
+  expect((await stateFile(dir)).read().effort).toBe('off');
+  await command(ui, '/model effort-model');
+  await noteOnce(ui, 'model: effort-model');
+  expect(said(ui, 'effort: ')).toBe(1); // the one note from before — the switch adds none
+  expect(Object.hasOwn((await stateFile(dir)).read(), 'effort')).toBe(false);
+  expect(ui.backend.lastFrame).toContain('ƒ Flow Assist (effort-model · high)');
+  await ask(model, ui, 'second');
+  const req = model.requests.at(-1)!;
+  expect(req.reasoning_effort).toBe('high'); // the new model's own, never the stale 'off'
   expect('chat_template_kwargs' in req).toBe(false);
   ui.app.unmount();
 });
