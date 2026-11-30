@@ -26,6 +26,7 @@ import { IMAGE_DEFAULTS, contentText, type ContentPart, type ImageLimits, type I
 import { acceptToolImages, imageMark, imageStoreDir, toolImageResult, type ImageMark } from './tool-images.js';
 import { failedRequest, reach, readChunk, withRetry, type RetryOpts } from './llm-retry.js';
 import { ceilingMemory, rememberCeilingRefusal, retryFields, sendWithRefusals, OPENAI_CEILING_STEPS, type WireFields } from './wire-fields.js';
+import { thinkingBody, type Thinking } from './thinking.js';
 import { ANTHROPIC_CONTENT, REQUEST_TAIL, anthropicChatRound, anthropicCompact, summaryHistory } from './anthropic.js';
 import { compactionInstruction, retryNote, summaryProblem } from './compaction.js';
 import { hasToolMarkup, markupToolNames, stripToolMarkup } from './tool-markup.js';
@@ -482,6 +483,17 @@ function ceilingFieldOf(fields: WireFields, asked: number | undefined): Record<s
   return { [fields.ceilingField === 'max_completion_tokens' ? 'max_completion_tokens' : 'max_tokens']: value };
 }
 
+// The thinking field one request carries, as `./thinking.ts` resolved it: one declared
+// field (`reasoning_effort`, or `chat_template_kwargs.enable_thinking`), never both, and
+// nothing at all when no shape was declared. The `thinking` options key is shared with
+// the Anthropic wire's own budget (`./llm-endpoint.ts` `ThinkingConfig`): a value
+// without a declared shape is not this resolution and sends nothing — a field the config
+// never declared is never guessed.
+function thinkingFieldOf(t: unknown): Record<string, unknown> {
+  const shape = (t as { shape?: unknown } | null | undefined)?.shape;
+  return shape === 'effort' || shape === 'toggle' ? thinkingBody(t as Thinking) : {};
+}
+
 // The OpenAI-compatible round, repeated while it fails for a reason that passes and has
 // given nothing to its callbacks (./llm-retry.ts).
 type RoundOpts = {
@@ -490,6 +502,9 @@ type RoundOpts = {
   token?: string;
   tokenEnv?: string;
   maxTokens?: number;
+  // The thinking effort this request asks for (`./thinking.ts`), with the shape the
+  // model declared; `undefined` sends no thinking field at all.
+  thinking?: Thinking;
   tools?: ToolDef[];
   onDelta?: (d: string) => void;
   onReasoning?: (d: string) => void;
@@ -512,6 +527,7 @@ async function openAiRound(
     token,
     tools,
     maxTokens,
+    thinking,
     onDelta = () => {},
     onReasoning = () => {},
     onToolCalls = () => {},
@@ -535,7 +551,7 @@ async function openAiRound(
       method: 'POST',
       signal,
       headers: LLM_HEADERS(token as string),
-      body: JSON.stringify({ model, messages: openAiMessages(messages), stream: true, ...ceilingFieldOf(fields, maxTokens), ...(fields.usage ? { stream_options: { include_usage: true } } : {}), ...(tools?.length ? { tools } : {}) }),
+      body: JSON.stringify({ model, messages: openAiMessages(messages), stream: true, ...thinkingFieldOf(thinking), ...ceilingFieldOf(fields, maxTokens), ...(fields.usage ? { stream_options: { include_usage: true } } : {}), ...(tools?.length ? { tools } : {}) }),
     };
     return reach(() => fetch(url, init), signal);
   };

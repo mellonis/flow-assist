@@ -11,6 +11,7 @@ import { estimateTokens, short as shortTokens } from './context-meter.js';
 import { imagesInText, isImageRefusal, wireMessages, type ImageRef } from './images.js';
 import { callEndEvent, callStartEvent, outputJournal } from './journal.js';
 import { answerCeiling, llmOpts, withModel } from './llm-endpoint.js';
+import { thinkingOf } from './thinking.js';
 import { retryClock, retryLabel, type RetryInfo } from './llm-retry.js';
 import { pushHistory } from './prompt-history.js';
 import { decideBatch, recallLimits, type RecallSource } from './recall.js';
@@ -333,8 +334,14 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // call's row, the turn's end) or the text would land out of order or not at all.
   const flushStream = (): void => { paintStream.flush(); };
   try {
+    const llm = withModel(llmOpts(ai), c.model);
     const chatResult = await c.deps.chatLLM(wire, {
-      ...withModel(llmOpts(ai), c.model),
+      ...llm,
+      // The thinking effort this request is asked for (./thinking.ts): the session's
+      // own level over the model's own default, under the shape the model declared.
+      // It is the OpenAI round's own field — what `llmOpts` carries under `thinking`
+      // (`ai.thinking`, the budget) is the Anthropic round's and is left as it is.
+      ...(llm.provider === 'openai' ? { thinking: thinkingOf(ai, c.effectiveModel(), c.thinkingOverride()) } : {}),
       // The ceiling this answer may take, over the one `llmOpts` resolved without a
       // model or a measurement to go on.
       maxTokens: answerCeilingFor(c, ai),
