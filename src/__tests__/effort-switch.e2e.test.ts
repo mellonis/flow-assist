@@ -213,3 +213,57 @@ test("a /model switch drops the session's own effort to the new model's own", as
   expect('chat_template_kwargs' in req).toBe(false);
   ui.app.unmount();
 });
+
+// The headline promise — the effort lives with the session — is the ROUND TRIP: the
+// saver writes the level, and the reader (`applySession`) feeds it back to the wire when
+// the session is reopened. The second half pins the reader for a file an older host
+// wrote: no `effort` key at all loads, and a level named nowhere — no session key and no
+// model default — sends no thinking field.
+test('an effort saved with the session feeds the wire when the session is reopened', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-effort-e2e-'));
+  const model = new ScriptedModel();
+  model.script([{ text: 'first' }], [{ text: 'second' }]);
+  const ui = await boot(model, { sessions: dir });
+  await ask(model, ui, 'first');
+  await command(ui, '/effort off');
+  await noteOnce(ui, 'effort: off');
+  expect((await stateFile(dir)).read().effort).toBe('off');
+  await command(ui, '/clear');
+  await command(ui, '/resume 1');
+  await settle(10);
+  await ask(model, ui, 'second');
+  const req = model.requests.at(-1)!;
+  expect(req.chat_template_kwargs).toEqual({ enable_thinking: false });
+  expect('reasoning_effort' in req).toBe(false);
+  ui.app.unmount();
+});
+
+test("an old session file without the `effort` key loads and sends no thinking field", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-effort-e2e-'));
+  const model = new ScriptedModel();
+  model.script([{ text: 'first' }], [{ text: 'second' }]);
+  // A toggle model that names NO level of its own: the session's key is the only one
+  // that could ever name one.
+  const ai = { ...AI, models: { 'toggle-model': { reasoning: 'toggle', contextWindow: 300_000 } } };
+  const ui = await boot(model, { sessions: dir, ai });
+  await ask(model, ui, 'first');
+  await command(ui, '/effort off');
+  await noteOnce(ui, 'effort: off');
+  expect((await stateFile(dir)).read().effort).toBe('off');
+  await command(ui, '/clear'); // the conversation retires — nothing re-saves the file
+  await settle(10);
+  // The file as an older host left it: the feature's key is not in it at all.
+  const names = sessionFiles(dir);
+  expect(names).toHaveLength(1); // no fork of the save above — the file is what it is
+  const file = path.join(dir, names[0]!);
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+  delete saved.effort;
+  fs.writeFileSync(file, JSON.stringify(saved));
+  await command(ui, '/resume 1');
+  await settle(10);
+  await ask(model, ui, 'second');
+  const req = model.requests.at(-1)!;
+  expect('chat_template_kwargs' in req).toBe(false);
+  expect('reasoning_effort' in req).toBe(false);
+  ui.app.unmount();
+});
