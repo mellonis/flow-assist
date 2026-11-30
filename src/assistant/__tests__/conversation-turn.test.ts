@@ -291,3 +291,31 @@ test('the frame note says an answer to a child\'s question is given in the turn 
   expect(FRAME_NOTE).toContain('in the turn that reads it');
   expect(FRAME_NOTE).toContain('ask_user');
 });
+
+// The stream is held to one redraw per window (src/assistant/coalesce.ts). What is
+// pinned: a burst of deltas costs one redraw, and NO character is lost — the round's
+// commit flushes what the window still held before it says what the round was.
+test('a burst of streamed deltas is one redraw, and the round keeps every character', async () => {
+  const parts = ['Hel', 'lo, ', 'wor', 'ld.'];
+  const c = new Conversation(fakeDeps({
+    chatLLM: (async (_: unknown, o: Record<string, any>) => {
+      for (const part of parts) o.onLive?.(part);
+      o.onLiveCommit?.('Hello, world.', true);
+      return { content: 'Hello, world.', transcript: [{ role: 'assistant', content: 'Hello, world.' }] };
+    }) as never,
+  }));
+  // How many live texts the chat was told to draw, counted where they are drawn: four
+  // deltas inside one window must cost fewer than four.
+  const setRows = c.setRows.bind(c);
+  const drawn: string[] = [];
+  c.setRows = (next: Parameters<typeof setRows>[0]) => {
+    setRows(next);
+    const last = c.rows().findLast((m) => m.role === 'assistant');
+    if (last?.live && last.live !== drawn.at(-1)) drawn.push(last.live);
+  };
+  await c.send('hi');
+  const answer = c.rows().findLast((m) => m.role === 'assistant')!;
+  expect(answer.content).toBe('Hello, world.');   // no character left in the buffer
+  expect(answer.live ?? '').toBe('');             // and the row is no longer provisional
+  expect(drawn.length).toBeLessThan(parts.length);
+});
