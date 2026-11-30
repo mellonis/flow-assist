@@ -151,6 +151,20 @@ flow-assist config set ai.models.big-model '{"contextWindow":512000}'
   model whose output cap is smaller than the derived ceiling, and the provider is not
   asked for more than it takes. Set both in one call:
   `flow-assist config set ai.models.big-model '{"contextWindow":512000,"maxTokens":16000}'`.
+- **`ai.models.<id>.reasoning`** says how that model is asked to think — the shape of the
+  one field the wire carries. The shape is declared because a gateway ignores a field it
+  does not know without a word, and a guessed key would be silence itself: `effort` sends
+  one `reasoning_effort` field with a level of `low`, `medium` or `high`; `toggle` sends
+  `chat_template_kwargs.enable_thinking` — on for any level but `off` — for the
+  vLLM/Qwen3 family where thinking is switched. Unset — and on a value this host does not
+  know, said once in the log — the request carries no thinking field at all:
+  `flow-assist config set ai.models.thinker '{"reasoning":"effort","effort":"high"}'`.
+- **`ai.models.<id>.effort`** is the level that model runs unless the session carries one
+  of its own. An `effort` model sends the level as written; a `toggle` model turns
+  thinking on for every level but `off`, which turns it off. No level named anywhere — no
+  default here and no session level — and the request carries no thinking field at all,
+  whatever the shape: the provider's own default speaks. The levels a picker offers are
+  what the shape can say — `off`/`on` for `toggle`, `low`/`medium`/`high` for `effort`.
 - **A model id with a dot** cannot be a key path — every config key is a dot path, so
   `config set ai.models.big-model.v2.contextWindow 512000` reads `big-model` and `v2` as
   two keys and is refused (`unknown key`). Set the whole catalogue in one call instead:
