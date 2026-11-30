@@ -8,7 +8,8 @@
 // stream until `release()` — which is how a test acts, or a frame is taken, "while the
 // answer is still coming". A `thinking` step is the model's reasoning (with the
 // signature a thinking block carries on the Anthropic wire); an `error` step ends the
-// stream with the provider's error event.
+// stream with the provider's error event. A `finish` step names the round's finish
+// reason ('length' for a round cut at the output cap) instead of the default one.
 //
 // Two wires: `wire = 'openai'` (the default) serves OpenAI-compatible chat-completion
 // chunks; `wire = 'anthropic'` serves Anthropic's Messages API SSE and, like the real
@@ -40,7 +41,7 @@ import { setSecretsEnv } from '../../assistant/secrets.ts';
 
 export type Step =
   | { text: string } | { tool: string; args: unknown } | { text: string; tool: string; args: unknown } | { hold: true }
-  | { thinking: string; signature: string } | { error: { type: string; message: string } };
+  | { thinking: string; signature: string } | { error: { type: string; message: string } } | { finish: string };
 export type Turn = Step[];
 
 // A request as the scripted model recorded it: the body the host sent.
@@ -131,6 +132,9 @@ export class ScriptedModel {
           self.gate?.();
         });
         let calls = 0;
+        // A `finish` step names the round's finish reason (a round cut at the output
+        // cap is 'length'), over the default (tool_calls with calls, else stop).
+        let finish = '';
         // From a text-and-call step on, events are held back and go out in ONE
         // network chunk — up to the next hold, the end of the round included — as a
         // provider's last packet may carry all of it.
@@ -140,6 +144,7 @@ export class ScriptedModel {
         for (const step of turn) {
           if (stopped) return;
           if ('hold' in step) { flushBatch(); await new Promise<void>((r) => { self.gate = r; }); }
+          else if ('finish' in step) finish = step.finish;
           else if ('thinking' in step) emit({ choices: [{ delta: { reasoning_content: step.thinking }, finish_reason: null }] });
           else if ('error' in step) continue;
           else if ('text' in step && 'tool' in step) { batch ??= ''; emit({ choices: [{ delta: { content: step.text, tool_calls: [{ index: calls, id: `call_${calls++}`, function: { name: step.tool, arguments: JSON.stringify(step.args) } }] }, finish_reason: null }] }); }
@@ -147,7 +152,7 @@ export class ScriptedModel {
           else emit({ choices: [{ delta: { tool_calls: [{ index: calls, id: `call_${calls++}`, function: { name: step.tool, arguments: JSON.stringify(step.args) } }] }, finish_reason: null }] });
         }
         if (stopped) return;
-        emit({ choices: [{ delta: {}, finish_reason: calls ? 'tool_calls' : 'stop' }] });
+        emit({ choices: [{ delta: {}, finish_reason: finish || (calls ? 'tool_calls' : 'stop') }] });
         if (self.usage) emit({ choices: [], usage: self.usage });
         if (batch === null) c.enqueue(enc.encode('data: [DONE]\n\n'));
         else { batch += 'data: [DONE]\n\n'; flushBatch(); }
@@ -191,6 +196,8 @@ export class ScriptedModel {
         emit({ type: 'ping' });
         let index = 0;
         let calls = 0;
+        // A `finish` step names the round's stop reason, over the default.
+        let finish = '';
         let open = false;
         const close = () => { if (open) { emit({ type: 'content_block_stop', index: index++ }); open = false; } };
         const text = (t: string) => {
@@ -209,6 +216,7 @@ export class ScriptedModel {
         for (const step of turn) {
           if (stopped) return;
           if ('hold' in step) { flushBatch(); await new Promise<void>((r) => { self.gate = r; }); }
+          else if ('finish' in step) finish = step.finish;
           else if ('error' in step) {
             flushBatch();
             emit({ type: 'error', error: step.error });
@@ -226,7 +234,7 @@ export class ScriptedModel {
         }
         if (stopped) return;
         close();
-        emit({ type: 'message_delta', delta: { stop_reason: calls ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: u.output_tokens } });
+        emit({ type: 'message_delta', delta: { stop_reason: finish || (calls ? 'tool_use' : 'end_turn'), stop_sequence: null }, usage: { output_tokens: u.output_tokens } });
         emit({ type: 'message_stop' });
         flushBatch();
         c.close();
