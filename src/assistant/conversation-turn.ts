@@ -294,6 +294,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // calls, non-empty reasoning: the answer budget was spent on thinking and the
   // truncation answered nothing (the empty-answer guard, after the round chain).
   let budgetCut = false;
+  // Every tool call the turn completed, across the two runs the guard may make: what
+  // the plugins' reload (`afterWrite`) decides on, however the turn ends afterwards.
+  let runs: unknown[] = [];
   // The loop ran out of rounds with no answer. It is said where the answer
   // would be, in the warn colour, and it replaces the dim line under the
   // field that a wall of grey tool lines would otherwise hide.
@@ -705,6 +708,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       },
     };
     let chatResult = await c.deps.chatLLM(wire, turnOpts);
+    runs = (chatResult as { toolRuns?: unknown[] } | undefined)?.toolRuns ?? [];
     // ── the empty-answer guard ── A final round that kept only reasoning — empty
     // content, zero tool calls, non-empty reasoning, whatever the finish reason — is a
     // truncation, not an answer: the reasoning spent the answer budget and the
@@ -718,18 +722,23 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     // some other way: that is the plain empty answer's own case. What a compaction sends
     // keeps its own thinking budget: the guard acts on the chat rounds only.
     let guardTail: ChatMessage[] | null = null;
-    let extraRuns: unknown[] = [];
     if (budgetCut && !chatResult.looped) {
       c.deps.pushLog('[budget] nudge');
       const first = chatResult as { transcript?: ChatMessage[]; toolRuns?: unknown[] };
       const forced = thinkingNow && thinkingNow.shape === 'toggle' ? { shape: 'toggle' as const, on: false } : thinkingNow;
       const nudge: ChatMessage = { role: 'assistant', content: budgetNudge(1) };
+      // The cut call's rounds and the nudge join the MODEL's history at once — before
+      // the retry is issued. A retry that throws must leave the calls that already ran
+      // (an applied write among them) and the guard's own voice in the history the
+      // closing line is read after, and a `beforeRequest` that folds the history in two
+      // must fold them too. (A mid-turn append to `c.api` is what the round boundary
+      // itself already does.)
+      c.api = [...c.api, ...(first.transcript ?? []), nudge];
       budgetCut = false; // the retry's own final round is judged the same way
-      // What the retry sees: what the turn has sent so far (a mid-turn compaction
-      // included), the rounds of the cut call, and the nudge as the model's own
-      // message after all of it.
+      // What the retry sees: everything the turn has kept so far — `c.sentHistory()`
+      // now ends with the nudge — with a fresh system prompt over it.
       const retried = await c.deps.chatLLM(
-        wireMessages([...(sys ? [{ role: 'system', content: sys } as ChatMessage] : []), ...c.sentHistory(), ...(first.transcript ?? []), nudge], (ref) => c.resolveImage(ref, [])),
+        wireMessages([...(sys ? [{ role: 'system', content: sys } as ChatMessage] : []), ...c.sentHistory()], (ref) => c.resolveImage(ref, [])),
         {
           ...turnOpts,
           ...(llm.provider === 'openai' ? { thinking: forced } : {}),
@@ -737,9 +746,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
           maxRounds: 1, // exactly one round: a cut again ends the turn, never another ask
         },
       );
-      const second = retried as { transcript?: ChatMessage[]; toolRuns?: unknown[] };
-      extraRuns = [...(first.toolRuns ?? []), ...(second.toolRuns ?? [])];
-      guardTail = [...(first.transcript ?? []), nudge, ...(second.transcript ?? [])];
+      runs = [...runs, ...(((retried as { toolRuns?: unknown[] }).toolRuns) ?? [])];
+      // Only the retry's own rounds are still to be added below.
+      guardTail = (retried as { transcript?: ChatMessage[] }).transcript ?? [];
       // The bookkeeping below follows the retry's result, whichever way it ended.
       chatResult = retried;
       if (budgetCut && !chatResult.looped) {
@@ -784,9 +793,6 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       ...(loopedInfo ? [{ role: 'assistant', content: loopTurn(loopedInfo.dropped, c.content.trim() !== '') } as ChatMessage] : []),
     ];
     if (roundLimit || loopedInfo) c.setContinueOffer(true);
-    // The calls are already in the turn, where they were made (`onToolRun`). With the
-    // guard's retry the turn spans two runs: the calls of both.
-    const runs = guardTail ? extraRuns : ((chatResult as { toolRuns?: unknown[] } | undefined)?.toolRuns ?? []);
     // After a real write the plugins reload what they show — otherwise an open
     // document keeps the text from before the write. It does not close the chat.
     if (runs.some(r => (r as { write?: boolean; outcome?: string }).write && (r as { outcome?: string }).outcome === 'applied')) {
@@ -825,6 +831,11 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       ...transcriptSoFar(e),
       { role: 'assistant', content: aborted ? STOPPED_TURN : failedTurn((e as Error)?.message) },
     ];
+    // A write that completed before the failure still holds: the plugins reload what
+    // they show even now — an open document must not keep the text from before it.
+    if (runs.some(r => (r as { write?: boolean; outcome?: string }).write && (r as { outcome?: string }).outcome === 'applied')) {
+      c.deps.afterWrite();
+    }
   } finally {
     // The TURN's seconds — what the answer's quiet line keeps. The status
     // line's own number was the last running thing's and is gone with it.

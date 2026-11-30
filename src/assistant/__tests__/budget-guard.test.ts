@@ -53,6 +53,8 @@ test('a reasoning-only cut answers get one nudge and one retry', async () => {
   expect(answer.content).toBe('The answer.');
   expect(rig.conv.lastEnd).toMatchObject({ kind: 'turn', outcome: 'answer' });
   expect(rig.log).toContain('[budget] nudge');
+  // The two runs' rounds land once each, in order — nothing duplicated.
+  expect(rig.conv.api.map((m) => m.content)).toEqual(['the question', '', budgetNudge(1), 'The answer.']);
 });
 
 test('two empty rounds end as a failed turn', async () => {
@@ -77,9 +79,12 @@ test('two empty rounds end as a failed turn', async () => {
   // the cut said, never a silent empty turn.
   const shown = rig.conv.rows().findLast((m) => m.role === 'assistant')!;
   expect(shown.content).toBe(budgetTurn(2));
-  // Both diagnostics are in the log panel beside the round line.
+  // BOTH diagnostics are in the log panel beside the round line.
   expect(rig.log).toContain('[budget] nudge');
   expect(rig.log).toContain('[budget] gave up');
+  // The two runs' rounds land once each, in order, closed by the kept line — the
+  // doubled-append trap: no transcript appears twice.
+  expect(rig.conv.api.map((m) => m.content)).toEqual(['the question', '', budgetNudge(1), '', budgetTurn(2)]);
 });
 
 test('partial content at the cut is still the answer', async () => {
@@ -104,9 +109,74 @@ test('the nudge round\'s ceiling never exceeds the window room left', async () =
   model.script(cut('thinking hard'), [{ text: 'The answer.' }]);
   // A 60k window with 50k already measured input: 10k of room — less than the 16 000
   // the guard raises to, so the clamp to the window room is what the request carries.
-  const rig = conversationRig(model, { ai: { models: { scripted: { reasoning: 'toggle', effort: 'on', contextWindow: 60_000 } } } });
+  // Auto-compaction is off here: a reading that makes the clamp fire is by definition
+  // past the fold's threshold, and a fold at the retry's round 0 is machinery of its
+  // own — this fixture is about the ceiling.
+  const rig = conversationRig(model, { ai: { autoCompact: { enabled: false }, models: { scripted: { reasoning: 'toggle', effort: 'on', contextWindow: 60_000 } } } });
   await rig.conv.send('the question');
   await rig.idle();
   expect(model.requests).toHaveLength(2);
   expect(model.requests[1]!.max_tokens as number).toBe(60_000 - 50_000);
+});
+
+// If the guard's retry throws, the cut call's trail is already in the model's history:
+// the calls that ran (an applied write among them) and their results stay whole, the
+// nudge stays in place, and the turn closes in `failedTurn`'s place after them. And the
+// write that landed before the failure still makes the plugins reload — the same
+// structure the compaction face of the fix rides on (the nudge and the rounds are in
+// `c.api` before the retry is issued, so a fold at the retry's round 0 folds them too).
+test("a retry that throws keeps the cut call's pairs and the nudge — failedTurn closes, nothing duplicated", async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ text: 'Next: mark it', tool: 'mark_write', args: {} }],
+    cut('thinking hard about what mark to leave behind'),
+    [{ text: 'never asked for' }],
+  );
+  const rig = conversationRig(model, {
+    policy: { kind: 'allow-writes', say: () => {} },
+    guests: (make) => [make('guest', { aiTools: [{ type: 'function', function: { name: 'mark_write', description: 'Mark.', parameters: { type: 'object', properties: {} } }, write: true, run: async () => 'made' }] }) as never],
+    ai: { models: { scripted: { reasoning: 'toggle', effort: 'on' } } },
+  });
+  let reloaded = 0;
+  rig.services.afterWrite = async () => { reloaded++; };
+  // The provider refuses the RETRY request (the third POST) with a 400 — a failure
+  // `withRetry` never repeats — and the body it refused is kept for the pins below.
+  const refused: Record<string, unknown>[] = [];
+  const served = globalThis.fetch;
+  let n = 0;
+  globalThis.fetch = (async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+    if (n++ === 2) {
+      refused.push(body);
+      return new Response(JSON.stringify({ error: { message: 'the provider refused the retry', type: 'invalid_request_error' } }), { status: 400, headers: { 'content-type': 'application/json' } });
+    }
+    return served(url, init);
+  }) as typeof fetch;
+  await rig.conv.send('the question');
+  await rig.idle();
+  // The retry was asked exactly once, refused, and never asked again.
+  expect(model.requests).toHaveLength(2);
+  expect(refused).toHaveLength(1);
+  // The model's history: the question, the cut call's pair whole (never half of one),
+  // the cut round, the nudge, and the failed-turn line closing it — each exactly once.
+  const api = rig.conv.api;
+  expect(api.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant', 'assistant', 'assistant']);
+  const call = ((api[1] as { tool_calls?: { id: string; function: { name: string } }[] }).tool_calls ?? [])[0]!;
+  expect(call.function.name).toBe('mark_write');
+  expect(api[2]!.tool_call_id).toBe(call.id);
+  expect(String(api[2]!.content)).toContain('made'); // the write landed
+  expect(api[3]).toMatchObject({ role: 'assistant', content: '' }); // the cut round
+  expect(api[4]).toMatchObject({ role: 'assistant', content: budgetNudge(1) });
+  expect(String(api[5]!.content)).toStartWith('(This turn failed before I could finish');
+  // The failed turn is not an answer.
+  expect(rig.conv.lastEnd).toMatchObject({ kind: 'turn', outcome: 'failed' });
+  expect(rig.conv.answeredAt).toBe('');
+  // The retry's own request carried the pair and the nudge after it: both were in the
+  // model's history before the retry was issued.
+  const msgs = refused[0]!.messages as { role: string; content?: unknown; tool_call_id?: string }[];
+  expect(msgs.at(-1)).toMatchObject({ role: 'assistant', content: budgetNudge(1) });
+  expect(msgs.filter((m) => m.role === 'tool' && m.tool_call_id === call.id)).toHaveLength(1);
+  expect(msgs.filter((m) => typeof m.content === 'string' && m.content === budgetNudge(1))).toHaveLength(1);
+  // The first call's write landed before the failed retry: the plugins still reload.
+  expect(reloaded).toBe(1);
 });
