@@ -12,6 +12,7 @@ import { keptAfterClear, type MemoryLists } from './memory-command.js';
 import { readFacts } from './memory-store.js';
 import { markFacts, memoryRecordNotes } from './memory-trust.js';
 import { baseModel, modelWindow } from './model-roles.js';
+import { LIVE_REDRAW_MS } from './coalesce.js';
 import { createPlan, type Plan } from './plan.js';
 import { emptyProject, findInstructions, instructionsNote, type ProjectInstructions } from './project-instructions.js';
 import { applyRecall, bulkyItems, createRecallState, recallLimits, type BulkyItem, type RecallState } from './recall.js';
@@ -46,7 +47,9 @@ export { NO_FILE };
 // LIVE_REDRAW_MS, so a command printing thousands of lines a second costs a few
 // redraws, not thousands. A view's first state and its final phase are placed at
 // once — the block must appear when the call starts, and its end must not wait.
-export const LIVE_REDRAW_MS = 200;
+// The window itself lives beside the other coalescers (./coalesce.ts), which a
+// command's output and the model's stream are held to as well.
+export { LIVE_REDRAW_MS };
 // How many ended children a conversation remembers.
 export const MAX_ENDED = 20;
 // How long a change of a child's latest step is held before the tree is told again.

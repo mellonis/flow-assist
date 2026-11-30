@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { capConsoleText, consoleData } from '../assistant/console-view.js';
+import { batcher, LIVE_REDRAW_MS } from '../assistant/coalesce.js';
 import { findInstructions, type ProjectInstructions } from '../assistant/project-instructions.js';
 import { activeSecrets, buildSecretSet, withheldEnv } from '../assistant/secrets.js';
 import { MODEL_SHELL_ENV } from '../config/load.js';
@@ -247,11 +248,18 @@ const shellGroup = (config: Record<string, unknown>): ToolGroup => ({
     // more than the view and the result keep.
     const report = (ctx as { reportOutput?: (chunk: string) => void }).reportOutput;
     let raw = '';
+    // The view redraws once per window rather than once per chunk: capping the whole
+    // output and pushing it through the chat costs the turn's own time, and a command
+    // printing thousands of lines a second would pay it thousands of times. The run
+    // reads whatever arrived, so nothing is lost.
+    const paint = live
+      ? batcher(LIVE_REDRAW_MS, () => { live.update({ command: cmd, cwd: tildePath(cwd), text: capConsoleText(raw) }); })
+      : null;
     const onOutput = live || report
       ? (chunk: string) => {
         report?.(chunk);
         if (!live) return;
-        raw += chunk; if (raw.length > maxChars * 2) raw = raw.slice(-maxChars); live.update({ command: cmd, cwd: tildePath(cwd), text: capConsoleText(raw) });
+        raw += chunk; if (raw.length > maxChars * 2) raw = raw.slice(-maxChars); paint!.arm();
       }
       : undefined;
     // The model's command starts without the secrets the host knows (./secrets.ts) —
@@ -272,9 +280,11 @@ const shellGroup = (config: Record<string, unknown>): ToolGroup => ({
       return told(await runInBackground(cmd, cwd, { ...env, [MODEL_SHELL_ENV]: '1' }, config, ctx as JobCtx, args.stdinFrom != null));
     }
     const r = await runShell(cmd, { cwd, timeoutMs, maxChars, signal, env: { ...env, [MODEL_SHELL_ENV]: '1' }, ...(onOutput ? { onOutput } : {}), ...(stdin != null ? { stdin } : {}) });
-    if (r.error) throw new Error(`run_command: could not start /bin/sh: ${r.error}`);
+    if (r.error) { paint?.cancel(); throw new Error(`run_command: could not start /bin/sh: ${r.error}`); }
     // The key that stopped the turn names the stop, as it does for a `!command`.
     if (r.stopped) { const by = (ctx as { stopKey?: () => string }).stopKey?.(); if (by) r.stoppedBy = by; }
+    // A redraw still waiting would draw the live state over the finished one.
+    paint?.cancel();
     live?.update(consoleData(cmd, r, cwd, timeoutMs));
     const move = nextCwd(config, cwd, r.pwd);
     if (move.cwd !== cwd) shell.setCwd(move.cwd);

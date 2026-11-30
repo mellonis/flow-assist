@@ -1,6 +1,7 @@
 // The person's `!command` and `!!command`, run in a conversation. A function over a
 // Conversation, which holds the state; its method calls it, and the chat answers its
 // events (AGENTS.md, "The chat — the contracts").
+import { batcher, LIVE_REDRAW_MS } from './coalesce.js';
 import { capConsoleData, consoleData } from './console-view.js';
 import { INTERACTIVE_ASK, runInteractive, type InteractiveDeps } from './interactive.js';
 import { outputJournal } from './journal.js';
@@ -81,15 +82,26 @@ export async function runShell(c: Conversation, cmd: string, interactive = false
   // Its output, whole, as it arrives — the screen and the model keep only its
   // tail; the journal keeps up to OUTPUT_CAP of it.
   const outJournal = outputJournal((ev) => c.journalTo(journalId, ev));
+  // The block redraws once per window, not once per chunk: capping the whole output is
+  // the expensive part, and a command printing thousands of lines a second would spend
+  // the chat's own time on it. Nothing is lost — the run reads whatever arrived. Its
+  // final state is placed by the `done` record below, so a run still pending at the end
+  // is cancelled rather than drawn over it.
+  const paint = batcher(LIVE_REDRAW_MS, () => {
+    c.offerLive(liveRec(capConsoleData({ command: cmd, cwd: tildePath(cwd), text: raw, showCwd: true })));
+    // Placed now rather than left to `offerLive`'s own window: two windows in a row
+    // would double the wait before a line reaches the screen.
+    c.flushLive();
+  });
+  let raw = '';
   try {
     c.liveSeen.add(callId);
     c.setRows((cur) => [...cur, { role: 'shell', content: '', command: cmd, views: [{ ...liveRec(capConsoleData({ command: cmd, cwd: tildePath(cwd), text: '', showCwd: true, interactive })), turn: c.turn }] }]);
-    let raw = '';
     const onOutput = (chunk: string) => {
       outJournal.push(chunk);
       raw += chunk;
       if (raw.length > maxChars * 2) raw = raw.slice(-maxChars);
-      c.offerLive(liveRec(capConsoleData({ command: cmd, cwd: tildePath(cwd), text: raw, showCwd: true })));
+      paint.arm();
     };
     // The interactive run holds no AbortController of its own: while it runs the
     // terminal is the program's, and no key reaches the chat (flowtty's TTY
@@ -162,6 +174,9 @@ export async function runShell(c: Conversation, cmd: string, interactive = false
     // that is never coming — marked failed in place, keeping whatever it had
     // already shown (the way a tool's own thrown view does, agent.ts).
     if (!c.closed) {
+      // A live record a finished redraw already left waiting would be placed over the
+      // failed block by the flush below: the end wins, not the last picture of the stream.
+      c.liveBuf.delete(callId);
       c.setRows((cur) => {
         const next = cur.slice();
         const at = next.findLastIndex((m) => callOf(m) === callId);
@@ -180,6 +195,8 @@ export async function runShell(c: Conversation, cmd: string, interactive = false
     // in between queues behind the ask, as behind any turn — never ahead of it.
     const askNow = ask && !c.closed;
     c.busy = askNow;
+    // A redraw still waiting would draw the block's live state over the finished one.
+    paint.cancel();
     if (!c.closed) c.flushLive();
     c.persist();
     if (!askNow) c.setBusyDrawn(false);

@@ -160,6 +160,27 @@ test('run_command opens its view and fills it as the command prints', async () =
   expect(out).toContain('ab');
 });
 
+// The negative of the test above: what arrives faster than a window is not drawn on
+// every chunk. Capping the whole output and pushing it through the chat costs the
+// turn's own time, and a command printing for seconds would pay it thousands of times —
+// the person sees the same block either way. The writes are paced, so each one is a
+// chunk of its own: twenty of them over ~400 ms against a 200 ms window.
+test('run_command draws its block once per window, not once per chunk', async () => {
+  const seen: string[] = [];
+  const ctx = {
+    liveView: (_kind: string, _data: unknown) => ({
+      update: (d: { text: string }) => { seen.push(d.text); },
+      discard() {},
+    }),
+  };
+  const cmd = 'i=0; while [ $i -lt 20 ]; do printf "line %s\\n" "$i"; sleep 0.02; i=$((i+1)); done';
+  const out = await shellTools({}).exec('run_command', { command: cmd }, ctx as never) as string;
+  expect(out).toContain('line 19');
+  expect(seen.length).toBeGreaterThan(0);   // it is drawn while it runs…
+  expect(seen.length).toBeLessThan(12);     // …but not once per write (twenty arrive)
+  expect(seen.at(-1)).toContain('line 19'); // and the last one drawn is the finished block
+});
+
 // ─── cd: the model moves the shell's directory ───────────────────────────────
 test('cd is a read-only tool of the shell group', () => {
   const def = shellTools({ shell: { roots: [tmp()] } }).tools.find((t) => t.function.name === 'cd');

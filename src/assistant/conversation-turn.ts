@@ -5,6 +5,7 @@ import path from 'node:path';
 import { taskRoundsOf, transcriptSoFar, type ChatMessage, type compactConversation, type TokenUsage, type ToolRun } from './agent.js';
 import type { AskQuestion } from './ask.js';
 import { RESUMED_NOTE, autoCompactLimits, overThreshold } from './compaction.js';
+import { batcher, LIVE_REDRAW_MS } from './coalesce.js';
 import { CANNOT_ASK_DECLINE, READ_ONLY_TASK_DECLINE, confirmFor, parkedAt } from './confirm-policy.js';
 import { estimateTokens, short as shortTokens } from './context-meter.js';
 import { imagesInText, isImageRefusal, wireMessages, type ImageRef } from './images.js';
@@ -289,6 +290,48 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // never kept in the answer or the model's history.
   let loopedInfo: { dropped: number; tail: string } | null = null;
   c.inTurn = true; // a project note from here on waits for the turn's end (the `finally`)
+  // The stream arrives faster than the screen can lay out a row: a delta per token,
+  // each one a new message object and so a fresh layout of a row that only grows.
+  // The deltas gather here and are drawn once per window instead — and at every
+  // boundary that ends what was being written (a tool call, a committed round, the
+  // turn's own end), so nothing is left out of the message it belongs to.
+  // `roundText`/`roundReasoning` still carry every character from the moment it
+  // arrives: a stopped turn reads them, and the journal keeps them.
+  let pendingText = '';
+  let pendingReasoning = '';
+  // Whether what is being written is a step rather than the answer, read when the
+  // first character of the window arrives (a tool call that came before it).
+  let pendingQuiet = false;
+  const paintStream = batcher(LIVE_REDRAW_MS, () => {
+    const text = pendingText;
+    const reasoning = pendingReasoning;
+    const quiet = pendingQuiet;
+    pendingText = '';
+    pendingReasoning = '';
+    pendingQuiet = false;
+    if ((!text && !reasoning) || c.closed) return;
+    c.setRows((cur) => {
+      const next = cur.slice();
+      const last = next[next.length - 1];
+      if (last?.role === 'assistant') {
+        next[next.length - 1] = {
+          ...last,
+          ...(text ? { live: (last.live || '') + text, liveQuiet: quiet || last.liveQuiet === true } : {}),
+          ...(reasoning ? { reasoning: (last.reasoning || '') + reasoning, parts: addReasoning(last.parts ?? [], reasoning) } : {}),
+        };
+      } else {
+        next.push({
+          role: 'assistant', content: '',
+          ...(text ? { live: text, liveQuiet: quiet } : {}),
+          ...(reasoning ? { reasoning, parts: addReasoning([], reasoning) } : {}),
+        });
+      }
+      return next;
+    });
+  });
+  // What is held is drawn before anything that reads the message (a commit, a tool
+  // call's row, the turn's end) or the text would land out of order or not at all.
+  const flushStream = (): void => { paintStream.flush(); };
   try {
     const chatResult = await c.deps.chatLLM(wire, {
       ...withModel(llmOpts(ai), c.model),
@@ -568,6 +611,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       // it is: in `step` it joins its run's row, in `open` it keeps its rows.
       onRoundKind: () => {
         c.roundTools = true;
+        // What the window still held is drawn first: that text is a step from its
+        // first character, and the flag below must reach every row it made.
+        flushStream();
         c.setRows(cur => {
           const next = cur.slice();
           const last = next[next.length - 1];
@@ -583,14 +629,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         c.setPhase('writing');
         // Read now, not in the updater (see `c.roundTools`): a tool call that
         // came before the text makes the text a step from its first character.
-        const quiet = c.roundTools;
-        c.setRows(cur => {
-          const next = cur.slice();
-          const last = next[next.length - 1];
-          if (last?.role === 'assistant') next[next.length - 1] = { ...last, live: (last.live || '') + delta, liveQuiet: quiet || last.liveQuiet === true };
-          else next.push({ role: 'assistant', content: '', live: delta, liveQuiet: quiet });
-          return next;
-        });
+        if (!pendingText && !pendingReasoning) pendingQuiet = c.roundTools;
+        pendingText += delta;
+        paintStream.arm();
       },
       // reasoning and content arrive in one chunk as parallel streams: we
       // accumulate reasoning in a separate message field (not content!).
@@ -598,18 +639,16 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         c.roundReasoning += delta;
         c.endToolSegment(); // the tool is done: the model is thinking
         c.setPhase('thinking');
-        c.setRows(cur => {
-          const next = cur.slice();
-          const last = next[next.length - 1];
-          if (last?.role === 'assistant') next[next.length - 1] = { ...last, reasoning: (last.reasoning || '') + delta, parts: addReasoning(last.parts ?? [], delta) };
-          else next.push({ role: 'assistant', content: '', reasoning: delta, parts: addReasoning([], delta) });
-          return next;
-        });
+        pendingReasoning += delta;
+        paintStream.arm();
       },
       // End of a round: where its text goes. isAnswer=true — the final answer
       // (`content`), false — a step, appended to the turn's parts in its place.
       // Either way the rows it was drawn with stay where they are.
       onLiveCommit: (text: string, isAnswer: boolean) => {
+        // What the window still held belongs to this round: drawn before the round
+        // says what it is, so no early character is left out of `content`/`parts`.
+        flushStream();
         // c.content is fixed here, where the callback fires, never inside the
         // `setRows` updater below: send() reads it in `finally` right after the
         // await to tell an answer from an empty turn, and every updater is a pure
@@ -722,6 +761,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     });
     // A command the turn ran may have changed a settings file (the guard).
     void c.askConfigChanges();
+    // A round cut off by Esc or an error never reached `onLiveCommit`: what the
+    // window still held is drawn first, so the map below sees the whole of it.
+    flushStream();
     c.setRows(cur => {
       // A round cut off by Esc or an error never said what it was. Its text
       // stays where it was drawn: a round known to carry a tool call — or
