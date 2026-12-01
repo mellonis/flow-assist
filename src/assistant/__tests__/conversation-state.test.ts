@@ -55,6 +55,26 @@ test('a failed !command with an inbox item lands it as rows and starts no turn',
   c.close('park');
 });
 
+test('a stopped !command with an inbox item lands it as rows and starts no turn', async () => {
+  const c = new Conversation(fakeDeps());
+  const sent: string[] = [];
+  c.send = ((text: string) => { sent.push(text); return Promise.resolve(true); }) as typeof c.send;
+  // A job's end arriving while the command runs waits in the inbox for the boundary.
+  c.busy = true;
+  c.deliver(resultItem('the job is done'));
+  c.busy = false;
+  // A `!command` the person stopped ends so — and the run's end reads that outcome,
+  // whatever its caller's ok says: the interrupt adds no follow-up turn, the item lands
+  // as a row.
+  c.lastEnd = { kind: 'shell', outcome: 'stopped', ms: 1, stoppedBy: 'Esc' };
+  c.afterTurn(true);
+  await new Promise((r) => setTimeout(r, 10));
+  expect(sent).toEqual([]);
+  expect(c.inbox).toEqual([]);
+  expect(c.rows().filter((m) => m.role === 'bg')).toHaveLength(1);
+  c.close('park');
+});
+
 test('a live view is placed at once, then coalesced, and its end is never held', async () => {
   const c = new Conversation(fakeDeps());
   const rec = (phase: 'live' | 'done', text: string) => ({ kind: 'console', data: { text }, phase, startedAt: 1, callId: 'k#1' }) as never;

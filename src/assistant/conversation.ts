@@ -1829,20 +1829,23 @@ export class Conversation {
     // ended well's does (its `lastEnd` says the run's end). A failed one never takes the
     // queue up, whatever its caller's `ok` says: the texts come back to the person —
     // the field (the chat's failed restore) or the kept draft (the branch above).
+    // The inbox's mode is read from that same end below: a failed or stopped run lands
+    // it rows-only, whatever `ok` says — an interrupt adds no follow-up.
     const failed = this.lastEnd?.outcome === 'failed';
-    if ((ok || this.lastEnd?.outcome === 'stopped') && !failed && this.queue.length) {
+    const stopped = this.lastEnd?.outcome === 'stopped';
+    if ((ok || stopped) && !failed && this.queue.length) {
       setTimeout(() => {
         const next = this.queue.shift();
         // ↑ took it back meanwhile. What lands then is the inbox: for a stopped run as
         // rows only — the interrupt adds no follow-up.
-        if (!next) { this.takeInbox(this.lastEnd?.outcome === 'stopped' ? 'rows' : 'turn'); return; }
+        if (!next) { this.takeInbox(stopped ? 'rows' : 'turn'); return; }
         this.syncQueue();
         if (!this.confirm && !this.question) this.landInbox();
         // The model reads it framed as written while the turn that just ended ran
         // (`frameSteered`, previous-turn variant); the row and the journal keep the text.
         void this.send(next.text, { steered: true });
       }, 0);
-    } else if (ok && !failed && !atLimit) setTimeout(() => this.takeInbox(), 0);
+    } else if (ok && !stopped && !failed && !atLimit) setTimeout(() => this.takeInbox(), 0);
     else this.takeInbox('rows');
   }
 
