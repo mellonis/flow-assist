@@ -310,6 +310,26 @@ test('a steer into a turn being aborted does not consume the message: it waits f
   expect(String(rig.messages(1).at(-1)!.content)).toContain('not there, the other file');
 });
 
+test('a stop whose queue head was taken back lands the inbox as rows and starts no turn', async () => {
+  const { model, rig, turn } = await heldTurn();
+  // A job of the model's ends during the turn: its end waits in the inbox.
+  const r = rig.conv.startJob({ command: 'echo during', cwd: rig.conv.shell.cwd(), by: 'model' });
+  if (!('job' in r)) throw new Error(r.refused);
+  await r.job.wait(5000);
+  await rig.until(() => rig.conv.inbox.length === 1);
+  expect(rig.conv.stop('^c')).toBe(true);
+  await turn;
+  // ↑ takes the queue's head back in the same tick, before the boundary's zero-delay
+  // take-up runs. Nothing is left to run, so the inbox lands as rows: the interrupt
+  // adds no follow-up.
+  expect(rig.conv.takeBackLast()).toBe('not there, the other file');
+  await rig.idle();
+  expect(model.requests).toHaveLength(1);
+  expect(rig.conv.inbox).toEqual([]);
+  expect(rig.conv.rows().filter((m) => m.role === 'bg')).toHaveLength(1);
+  expect(rig.journal().filter((e) => e.t === 'row' && e.role === 'bg')).toHaveLength(1);
+});
+
 test('a model\'s shell end held back on an aborted turn lands at the run\'s end exactly once — not vanishing, not double-presented', async () => {
   const { model, rig, turn } = await dyingCommandTurn();
   // A job of the model's ends while the tool runs: its end waits in the inbox, held

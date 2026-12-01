@@ -1833,8 +1833,9 @@ export class Conversation {
     if ((ok || this.lastEnd?.outcome === 'stopped') && !failed && this.queue.length) {
       setTimeout(() => {
         const next = this.queue.shift();
-        // ↑ took it back meanwhile.
-        if (!next) { this.takeInbox(); return; }
+        // ↑ took it back meanwhile. What lands then is the inbox: for a stopped run as
+        // rows only — the interrupt adds no follow-up.
+        if (!next) { this.takeInbox(this.lastEnd?.outcome === 'stopped' ? 'rows' : 'turn'); return; }
         this.syncQueue();
         if (!this.confirm && !this.question) this.landInbox();
         // The model reads it framed as written while the turn that just ended ran
