@@ -964,8 +964,19 @@ export async function agentChat(
   const { toolResultHistory: _history, ...toolCtxForTools } = toolCtx as Record<string, unknown>;
   const recallItems = () => { try { return (toolCtx as { recall?: RecallSource }).recall?.items() ?? []; } catch { return []; } };
   const say = (line: string) => { const f = (toolCtx as { pushLog?: unknown }).pushLog; if (typeof f === 'function') { try { (f as (l: string) => void)(line); } catch { /* the log's trouble */ } } };
+  // The turn's own signal: the round setup below forwards it to each round's own
+  // stop, and the round loop reads it before every round after the first.
+  const turnSignal = typeof (opts.signal as { addEventListener?: unknown } | null | undefined)?.addEventListener === 'function' ? (opts.signal as AbortSignal) : null;
   try {
     for (let i = 0; maxRounds <= 0 || i < maxRounds; i++) {
+      // A turn stopped while an earlier round ran never runs another round: the
+      // loop is left here — BEFORE `beforeRequest`, whose boundary work takes up
+      // nothing for a request that would be aborted the moment it started — and the
+      // abort goes up as the AbortError the aborted request throws, so the turn ends
+      // `stopped` with its closing word in the model's history, never at a round
+      // limit. The first round runs regardless: its request is itself what hears a
+      // stop that came before it.
+      if (i > 0 && turnSignal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
       if (i > 0 && maxTurnTokens > 0 && spent >= maxTurnTokens) { limitBy = 'tokens'; break; }
       rounds = i + 1;
       readTools();
@@ -986,7 +997,6 @@ export async function agentChat(
       // signal — still stops it, forwarded in through one listener that is taken off
       // when the round ends.
       const roundStop = new AbortController();
-      const turnSignal = typeof (opts.signal as { addEventListener?: unknown } | null | undefined)?.addEventListener === 'function' ? (opts.signal as AbortSignal) : null;
       const stopWithTurn = () => roundStop.abort();
       if (turnSignal) {
         if (turnSignal.aborted) roundStop.abort();

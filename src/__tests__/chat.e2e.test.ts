@@ -92,9 +92,9 @@ test('Enter while an answer is streaming queues the message, and it is sent when
   ui.app.unmount();
 });
 
-test('Esc stops the answer on the first press even with a message queued; the queue comes back into the field unsent', async () => {
+test('Esc stops the answer on the first press even with a message queued; the queued message runs in a new turn after the stop', async () => {
   const model = new ScriptedModel();
-  model.script([{ text: 'Looking, ' }, { hold: true }, { text: 'done.' }]);
+  model.script([{ text: 'Looking, ' }, { hold: true }, { text: 'done.' }], [{ text: 'got it' }]);
   const ui = await bootApp(model, 100, 26);
   await ui.press('F');
   await ui.type('first');
@@ -104,13 +104,18 @@ test('Esc stops the answer on the first press even with a message queued; the qu
   expect(ui.backend.lastFrame).toMatch(/queued/);
 
   await ui.press('escape');
-  await settle(10);
-  // Stopped — and the queued message is back in the field for editing, not sent.
+  await settle(24);
+  // Stopped on the first press — and the queued message runs in a turn of its own,
+  // as the person's own row under the «stopped (Esc)» line.
   expect(ui.backend.lastFrame).toContain('stopped (Esc)');
   expect(ui.backend.lastFrame).not.toContain('done.');
-  expect(ui.backend.lastFrame).toContain('› second thoughts');
+  expect(model.requests).toHaveLength(2);
+  const frame = ui.backend.lastFrame;
+  expect(frame.indexOf('stopped (Esc)')).toBeLessThan(frame.indexOf('second thoughts'));
+  const wire = model.requests[1]!.messages.at(-1) as { role: string; content: string };
+  expect(wire.role).toBe('user');
+  expect(wire.content).toContain('second thoughts');
   expect(ui.backend.lastFrame).not.toMatch(/queued/);
-  expect(model.requests).toHaveLength(1);
   ui.app.unmount();
 });
 

@@ -628,9 +628,11 @@
     (tmux, a bare console), at most one a second. A fired reminder alerts the same way,
     chat open or not. The App binds `alert` from `useApp()`; tests read
     `TestBackend.notifications` / `bells`.
-  - **A stopped or failed turn lands the inbox as rows only**: the person's queue comes
-    back into the field (`restoreQueue`), and no turn starts right after the person
-    stopped one or a request failed. **So does a turn that ended at a limit**
+  - **A stopped or failed turn lands the inbox as rows only**: the rows are read with
+    what the run's end does about the queue — a stopped run takes the queue's head up in
+    a new turn and reads them there, a failed one's queue comes back into the field
+    (`restoreQueue`) and nothing runs right after a request failed. **So does a turn
+    that ended at a limit**
     (`ai.maxRounds`, `ai.maxTurnTokens`; `afterTurn`'s `atLimit`) when nothing is
     queued: a follow-up turn would take the place of its `⏎ continue` offer, which
     stays, and the continued turn reads the landed rows. A queued message still goes

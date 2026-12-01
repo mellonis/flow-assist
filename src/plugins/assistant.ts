@@ -730,8 +730,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // as the person's message (`beforeRequest` in `send`); one HELD (⇥ on the empty
           // field) waits for the turn's end instead, and one naming an image waits with
           // everything behind it (`queueWait`).
-          // What is left when the turn ends goes out in order then (a stopped or failed
-          // turn puts it back into the field instead — `restoreQueue`); ↑ on an empty
+          // What is left when the turn ends goes out in order then — the run's end
+          // boundary takes the head up in a new turn at once (`afterTurn`); a failed
+          // turn puts the texts back into the field instead (`restoreQueue`); ↑ on an empty
           // field takes the last one back until it is delivered. `conv.queue` is what the
           // handlers act on (`conv.queueWait` is the rule), the snapshot's `queued` is
           // what the render draws.
@@ -752,12 +753,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const [bangLevel, setBangLevelState] = ui.useState<0 | 1 | 2>(0);
           const bangLevelRef = ui.useRef(bangLevel);
           const setBangLevel = (v: 0 | 1 | 2) => { bangLevelRef.current = v; setBangLevelState(v); };
-          // A turn that was stopped (Esc, Ctrl+C) or failed does not send the queue: the
-          // queued messages come back into the field — in order, joined by blank lines,
-          // AHEAD of whatever was typed meanwhile (the order they would have gone out
-          // in) — and the person decides what to send. A failed request would most
-          // likely fail again, and a stopped one was stopped on purpose. The bang
-          // level goes to 0, as a message is not a command; a `!`/`!!` draft keeps
+          // A failed turn sends no queue: the queued messages come back into the field —
+          // in order, joined by blank lines, AHEAD of whatever was typed meanwhile (the
+          // order they would have gone out in) — and the person decides what to send. A
+          // failed request would most likely fail again. A stopped turn needs none of
+          // this: the run's end boundary takes its queue up in a new turn (`afterTurn`).
+          // The bang level goes to 0, as a message is not a command; a `!`/`!!` draft keeps
           // its bang(s).
           const restoreQueue = () => {
             const texts = convRef.current!.restoreQueue();
@@ -1479,13 +1480,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // is theirs.
               if (ev.kind === 'command') { setField(''); setError(null); startTicker(); return; }
               // Only a message from the field touches the field's history walk: a follow-up
-              // turn for the inbox leaves whatever is being typed, or recalled, as it is.
-              if (!ev.fromInbox) { histAt.current = null; histShown.current = ''; }
-              // Neither the host's ask nor a follow-up turn for the inbox came from the
-              // field: whatever is being typed there (keys pressed right as the program
-              // handed the terminal back, a half-written message) stays.
-              if (!ev.hostAsk && !ev.fromInbox) { setInput(''); inputRef.current = ''; setCursor(0); }
-              setError(null);
+              // turn for the inbox, or one a run's end sent for a queued message, leaves
+              // whatever is being typed, or recalled, as it is.
+              if (!ev.fromInbox && !ev.steered) { histAt.current = null; histShown.current = ''; }
+              // Neither the host's ask nor a follow-up turn came from the field: whatever is
+              // being typed there (keys pressed right as the program handed the terminal
+              // back, a half-written message) stays.
+              if (!ev.hostAsk && !ev.fromInbox && !ev.steered) { setInput(''); inputRef.current = ''; setCursor(0); }
+              // The error line says how the last run ended; a follow-up turn that is not the
+              // person's own leaves it on screen.
+              if (!ev.steered) setError(null);
               startTicker();
               disarmEsc();
             },
@@ -1496,8 +1500,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               if (tickRef.current) { clearInterval(tickRef.current); tickRef.current = null; }
               refreshDiff();
               if (ev.end.kind !== 'turn') setElapsedMs(ev.end.ms); // the command's whole time, as its line last said
-              // A stopped or failed run's queue comes back into the field.
-              if (ev.end.outcome === 'stopped' || ev.end.outcome === 'failed') restoreQueue();
+              // A failed run's queue comes back into the field. A stopped one is not
+              // restored: the run's end boundary takes its queue up in a new turn
+              // (`afterTurn`).
+              if (ev.end.outcome === 'failed') restoreQueue();
             },
             confirm: (ev) => {
               if (!ev.request) return;
@@ -3745,8 +3751,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 }
               }
               // ── Esc: a turn (or a `!command`) running → stop it, on the FIRST press,
-              // touching neither the field nor the queue — the queue comes back into the
-              // field once the turn has ended (see `restoreQueue`). Clearing the
+              // touching neither the field nor the queue — the run's end takes the queue
+              // up in a new turn, and a failed run puts it back into the field (see
+              // `restoreQueue`). Clearing the
               // field and taking the queue back first instead would mean, with a message
               // queued, that the second Esc throws the message
               // away and only the third stops the tool. Idle: non-empty field → clear; empty field at a non-zero bang

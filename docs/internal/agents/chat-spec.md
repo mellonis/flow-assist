@@ -356,16 +356,20 @@ there is no `/fullscreen`.
   reaches the model at the turn's NEXT REQUEST BOUNDARY — after the current round's
   tool results, as the person's message, the turn going on with it in view (the
   `beforeRequest` hook in `runTurn`, `src/assistant/conversation-turn.ts`: the message
-  is taken off the queue, put into ↑'s
-  history, drawn as the person's message where it reached the model, and appended to
-  what `agentChat` sends, so it joins the turn's transcript; delivered first, then the
+  is taken off the queue, and once the request goes out it is put into ↑'s history,
+  drawn as the person's message where it reached the model, and appended to
+  what `agentChat` sends, so it joins the turn's transcript; a request that dies before
+  it goes out — an abort in the automatic compaction the size check may start — puts
+  the message back on the queue, whole and in order, for the run's end boundary;
+  delivered first, then the
   automatic compaction's size check, with the message counted — a compaction keeps it
   after the question). **⇥ on the empty field holds** the last queued message for the
   turn's end instead, and ⇥ again lets it go at the next step; a message naming an
   image waits for the turn's end too (it goes as a message of its own, images and
-  all). What is left when the turn ends goes out in order then — a turn with no
-  further round (an answer) delivers nothing mid-turn — and the first of it carries
-  whatever waited in the inbox (the two queues, below). The line over the field shows
+  all). What is left when the turn ends goes out in order then — the head at once as a
+  turn of its own (`afterTurn`'s take-up, below), a turn with no further round (an
+  answer) delivering nothing mid-turn — and the first of it carries whatever waited in
+  the inbox (the two queues, below). The line over the field shows
   the LAST one and what it waits for — `reaches the model after this step · ↑ back ·
   ⇥ hold to end`, or `held to the turn's end · ↑ back · ⇥ release` — in a turn
   (`queueWaits`), and `↑ takes it back` outside one (a slash command's wait); ↑ and ⇥
@@ -398,16 +402,26 @@ there is no `/fullscreen`.
   it would throw the end away — a finished command's block would come back live and
   tick forever, an answer would lose its last words. The drain still goes out from
   that timer; `queued-send-race.e2e.test.ts` runs zero-delay timers as microtasks to
-  hold the race open. **A stopped or failed turn does not send the queue**
-  (`Conversation.restoreQueue`, and the chat's `restoreQueue`, which puts the texts
-  back into the field): the queued messages come back into the field in order,
-  joined by blank lines, AHEAD of whatever was typed meanwhile — the order they would
-  have gone out in; a `!`/`!!`-mode draft keeps its bang(s) and the level drops to 0. A failed
-  request would most likely fail again. A conversation the chat has LEFT (`headless`) has
-  no view to put them back: `afterTurn` moves them, on a `stopped` or `failed` `lastEnd`,
-  into the kept draft ahead of what was typed at the leave, so they are saved with the
-  session and the park is not held by a queue (a conversation merely without a port is
-  not left: its queue stays for its owner). **↑ on an EMPTY field takes the last queued
+  hold the race open. **The run's end is where the queue is judged** (`afterTurn`, the
+  one boundary; `lastEnd` says the run's end): a run the person **stopped** takes the
+  queue's head up in a new turn at once (`send(head.text, { steered: true })`), under the
+  run's quiet `stopped` line — the message drawn as the person's own row, as typed, the
+  frame only the model's (`previous turn was running`) — and the rest stays queued and
+  goes on behind that turn exactly as any queued message does (`queueWait`). A run that
+  **failed** gives the queue back instead and nothing runs behind it
+  (`Conversation.restoreQueue`, and the chat's `restoreQueue`, on the `turn-end` event
+  every caller emits just before the boundary): the queued messages come back into the
+  field in order, joined by blank lines, AHEAD of whatever was typed meanwhile — the
+  order they would have gone out in; a `!`/`!!`-mode draft keeps its bang(s) and the
+  level drops to 0. A failed request would most likely fail again. A stop with an empty
+  queue takes nothing up and starts no turn; what waited in the inbox still lands, as
+  rows only (the two queues, below), and no note row is drawn. A `stopped` or `failed`
+  run of a conversation the chat has LEFT (`headless`) takes none of it up: `afterTurn`
+  moves the texts, on that `stopped` or `failed` `lastEnd`, into the kept draft ahead of
+  what was typed at the leave, so they are saved with the session and the park is not
+  held by a queue (a conversation merely without a port is not left: its queue stays for
+  its owner). A conversation being closed empties the queue with it (`close`): nothing is
+  ever run on into a conversation being torn down. **↑ on an EMPTY field takes the last queued
   message back** before it steps into the history. **⇧⏎** is a newline, and so is
   **Alt+⏎** (drawn `⌥⏎` on macOS); a blank line is kept. The hints name both, Shift
   first — `⇧⏎/⌥⏎` (`NEWLINE_KEY` in `src/views/modals.ts`, the one spelling every hint
@@ -532,8 +546,10 @@ there is no `/fullscreen`.
   races the wait against the abort, so it stops at once (`/compact stopped (^c)`) and a
   late summary is not applied. It **leaves the field the moment it is submitted**, as a
   sent message does (it is in ↑ already), and never touches the field when it ends — a
-  draft typed meanwhile stays; what was queued meanwhile goes out after it, or comes
-  back into the field when it was stopped or failed (`restoreQueue`), as after an answer. It holds app-wide — the start screen and a
+  draft typed meanwhile stays; what was queued meanwhile goes with the run's end, as
+  after any run — the end takes it up in a new turn (stopped or completed alike, a
+  stopped one under its `stopped` line), or back into the field when the run failed
+  (`restoreQueue`). It holds app-wide — the start screen and a
   plugin's screen arm the same way; a turn running while the chat is closed is not
   stopped by Ctrl+C. **Nothing else is consumed**: `twoPhaseDispatch`'s `true` means
   "handled, redraw", and the chat answers it for every key — PgUp and the wheel

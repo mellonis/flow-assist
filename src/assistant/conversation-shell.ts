@@ -189,11 +189,18 @@ export async function runShell(c: Conversation, cmd: string, interactive = false
       });
     }
   } finally {
+    // The person's stop marks a run stopped even where the abort never reached it: the
+    // `!` shell dies on it, while the interactive run holds the terminal and goes on,
+    // and its return after the stop is the run's end (`canStop`'s run that goes on
+    // after its abort).
+    stopped ||= abort.signal.aborted;
     // An interactive run that was recorded goes on into the turn that looks at
     // it. The chat stays BUSY until that turn has started (the `send` waits one
     // tick, for the render that carries the command's block): a message typed
     // in between queues behind the ask, as behind any turn — never ahead of it.
-    const askNow = ask && !c.closed;
+    // The ask reads a completed run's recording; a stopped or failed end reaches
+    // the boundary below instead.
+    const askNow = ask && !c.closed && !failed && !stopped;
     c.busy = askNow;
     // A redraw still waiting would draw the block's live state over the finished one.
     paint.cancel();
@@ -210,8 +217,8 @@ export async function runShell(c: Conversation, cmd: string, interactive = false
       ms: Date.now() - c.turnStartedAt,
       ...(stopped && !failed ? { stoppedBy: c.stopKey || keyGlyph('escape') } : {}),
     };
-    // The chat: the ticker stops at the command's time; a stopped command's queue — or
-    // one that could not run — comes back into the field.
+    // The chat: the ticker stops at the command's time; a command that could not run
+    // puts its queue back into the field.
     c.emit({ type: 'turn-end', end: c.lastEnd });
     if (askNow) {
       setTimeout(() => {
@@ -220,9 +227,8 @@ export async function runShell(c: Conversation, cmd: string, interactive = false
         void c.send(INTERACTIVE_ASK, { hostAsk: true });
       }, 0);
     }
-    // What the person queued meanwhile goes out now — unless they stopped the command:
-    // then it came back into the field (the chat, on `turn-end`), as after a stopped
-    // answer; the inbox after it.
+    // What the person queued meanwhile goes out now at its run's end boundary — a
+    // stopped command's too, its head as a new turn after the stop; the inbox after it.
     else c.afterTurn(!stopped);
     c.deps.notify();
   }

@@ -558,8 +558,16 @@ past incident may motivate a rule; keep the rule, drop the incident.
   conversation holds ONE list and replaces it on every change). **Esc** while
   an answer or `!command` runs **stops it, on the first press**, touching
   neither the field nor the queue; `stopped (Esc)` names the key that stopped
-  it. A stopped or failed turn does not send the queue — it comes back into
-  the field in order. The chat stays busy from `!!command` into its ask's turn.
+  it. The run's end decides the queue: a run the person interrupted (`stopped`)
+  takes its head up in a new turn under the quiet `stopped` line — the person's
+  own row, the rest still queued and going on behind that turn; a run that
+  `failed` gives the queue back into the field in order (the kept draft where no
+  view holds it), and nothing runs behind a failure; a `stopped` or `failed` run of a
+  session the chat left takes none of it up — the texts go into the kept draft, ahead of
+  what was typed at the leave — and a conversation being closed empties the queue with it
+  (`close`). A stop with an empty queue takes nothing
+  up: no new turn, no note. The chat stays busy from `!!command` into its ask's
+  turn.
 - **⇧⏎/⌥⏎** is a newline (also backslash-then-⏎); a paste is ONE key
   (`{ name: 'paste', text }`) — never decoded into keys, so a pasted newline
   does not send and pasted letters fire no binding (match on `key.name`, never

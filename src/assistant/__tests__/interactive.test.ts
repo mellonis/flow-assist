@@ -1,6 +1,8 @@
 // The pieces of `!!command` that do not need a terminal: the cleaner that turns a
 // recording into text, the `script` invocation per platform, the detection, the
-// signal hold, and the runner's temp-file handling with the process injected.
+// signal hold, and the runner's temp-file handling with the process injected — and
+// the run's end, which reaches the queue boundary whether the run completed or the
+// person stopped it.
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -8,9 +10,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { capConsoleData, renderConsole } from '../console-view';
+import { Conversation } from '../conversation.ts';
 import { withPwdTrailer } from '../shell';
 import { sessionTitle } from '../sessions';
-import { cleanRecording, flavorFrom, holdSignals, readTail, runInteractive, scriptCommand, type InteractiveSpawn } from '../interactive';
+import { cleanRecording, flavorFrom, holdSignals, INTERACTIVE_ASK, readTail, runInteractive, scriptCommand, type InteractiveSpawn } from '../interactive';
+import { fakeDeps } from './conversation-deps.ts';
 
 const ESC = '\u001b';
 
@@ -283,6 +287,44 @@ test('runInteractive reports a program killed by a signal as that signal', async
   expect(r.result.code).toBeNull();
   expect(r.result.signal).toBe('SIGKILL');
   expect(r.result.output).toBe('partial');
+});
+
+test('a stopped !!command reaches the boundary: one turn-end, the queue runs, no ask turn', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  let started!: () => void;
+  const running = new Promise<void>((r) => { started = r; });
+  // The program holds the terminal whatever the person's stop does, and returns after
+  // it — with a recording the ask would have read.
+  const spawn: InteractiveSpawn = async (_f, args) => {
+    started();
+    await gate;
+    fs.writeFileSync(args[1]!, 'printed\r\n');
+    return { code: 0, signal: null };
+  };
+  const c = new Conversation(fakeDeps({
+    services: () => ({
+      suspend: async <T,>(fn: () => T | Promise<T>) => fn(),
+      interactive: { detect: () => 'bsd' as const, spawn, signals: new EventEmitter() },
+    }),
+  }));
+  const sent: { text: string; steered?: boolean }[] = [];
+  c.send = ((text: string, opts?: { steered?: boolean }) => { sent.push({ text, steered: opts?.steered }); return Promise.resolve(true); }) as typeof c.send;
+  const ends: number[] = [];
+  c.on('turn-end', () => ends.push(1));
+  const run = c.runShell('top', true);
+  await running;
+  c.enqueue('not there, the other file');
+  expect(c.stop('^c')).toBe(true);
+  release();
+  await run;
+  await new Promise((r) => setTimeout(r, 10));
+  expect(ends).toHaveLength(1);
+  // The boundary runs: the queue's head goes out as a new turn.
+  expect(sent).toEqual([{ text: 'not there, the other file', steered: true }]);
+  const texts = sent.map((s) => s.text);
+  expect(texts).not.toContain(INTERACTIVE_ASK); // no ask turn behind a stopped run
+  expect(c.lastEnd).toMatchObject({ kind: 'interactive', outcome: 'stopped', stoppedBy: '^c' });
 });
 
 test('the console view keeps the interactive mark through the cap (a live update, a session reload) and draws it beside the command', () => {

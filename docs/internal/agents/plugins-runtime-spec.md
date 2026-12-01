@@ -221,10 +221,19 @@ another's):
   never end: `<plugin>:<screen> is not open yet: <why>. It opens when this turn ends.`
   (outside a turn — `store.chat.busy` false — `once the chat is free`). The conversation's
   `afterTurn` (`src/assistant/conversation.ts`) calls `screens.afterTurn(ok)` unless the
-  chat left it (`headless`): a turn that ended opens what it held (the
+  chat left it (`headless`) — `ok` is what the run's END says, not the caller's word: a
+  stopped or failed run is never ok whatever a caller words its `ok` as (a `!command`
+  says "not stopped", which reads a FAILED run as ok). A turn that ended well opens what
+  it held (the
   draft stays in the field — opening never moves the keyboard), unless a question still
-  waits; a stopped or failed turn drops it with a log line, as it restores rather than
-  sends the queue. Outside a turn, an App effect (`screens.settle`, after every render)
+  waits; a stopped or failed turn drops it with a log line. That same boundary judges
+  the queue (`afterTurn`): a run the person **stopped** takes the queue's head up in a
+  new turn under the quiet `stopped` line, the rest stays queued; a run that **failed**
+  gives the queue back into the field in order, and nothing runs behind it; a **stopped**
+  or **failed** run of a session the chat has LEFT takes none of it up — the texts go
+  into the kept draft, ahead of what was typed at the leave — and a conversation being
+  closed empties the queue with it (`close`). A stop with an empty queue takes nothing
+  up and starts no turn. Outside a turn, an App effect (`screens.settle`, after every render)
   opens it once nothing holds it back. A deferred open's own answer goes to the log, a
   failure to a toast too.
 - Opened while an open chat covers the plugin's side (a window, `full`), the answer says

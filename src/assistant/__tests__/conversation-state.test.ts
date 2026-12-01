@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Conversation, LIVE_REDRAW_MS } from '../conversation.ts';
 import { buildSecretSet, setActiveSecrets } from '../secrets.ts';
-import { fakeDeps } from './conversation-deps.ts';
+import { fakeDeps, resultItem } from './conversation-deps.ts';
 
 test('the queue: ⇥ holds one message, an image holds everything behind it, ↑ takes the last back', () => {
   const c = new Conversation(fakeDeps());
@@ -19,6 +19,79 @@ test('the queue: ⇥ holds one message, an image holds everything behind it, ↑
   expect(c.restoreQueue()).toEqual(['a', 'b', 'see [Image #1]']);
   expect(c.restoreQueue()).toBeNull();
   expect(c.toggleHoldLast()).toBe(false);
+});
+
+test('a failed run\'s queue is never taken up at the run\'s end boundary, whatever the caller\'s ok says', async () => {
+  const c = new Conversation(fakeDeps());
+  const sent: string[] = [];
+  c.send = ((text: string) => { sent.push(text); return Promise.resolve(true); }) as typeof c.send;
+  c.enqueue('a');
+  // A command's end words its ok as "not stopped"; the outcome is what the failed row
+  // of the policy reads — and the queue comes back to the person, never runs.
+  c.lastEnd = { kind: 'command', outcome: 'failed', ms: 1 };
+  c.afterTurn(true);
+  await new Promise((r) => setTimeout(r, 10));
+  expect(sent).toEqual([]);
+  expect(c.queue.map((m) => m.text)).toEqual(['a']);
+  c.close('park');
+});
+
+test('a deferred screen opens after a run that ended well only: the run\'s end decides, not the caller\'s ok', () => {
+  const seen: boolean[] = [];
+  const c = new Conversation(fakeDeps({
+    screens: () => ({ promptBlock: () => '', afterTurn: (ok) => { seen.push(ok); }, dropFor: () => {} }),
+  }));
+  // A `!command` words its ok as "not stopped", which reads a FAILED run as ok: the
+  // screens seam reads the run's end instead, so a deferred screen opens after a run
+  // that ended well only — never after one the person stopped or that failed
+  // (src/runtime/screens.ts).
+  c.lastEnd = { kind: 'shell', outcome: 'failed', ms: 1 };
+  c.afterTurn(true);
+  c.lastEnd = { kind: 'shell', outcome: 'stopped', ms: 1, stoppedBy: 'Esc' };
+  c.afterTurn(true);
+  c.lastEnd = { kind: 'shell', outcome: 'done', ms: 1 };
+  c.afterTurn(true);
+  expect(seen).toEqual([false, false, true]);
+  c.close('park');
+});
+
+test('a failed !command with an inbox item lands it as rows and starts no turn', async () => {
+  const c = new Conversation(fakeDeps());
+  const sent: string[] = [];
+  c.send = ((text: string) => { sent.push(text); return Promise.resolve(true); }) as typeof c.send;
+  // A job's end arriving while the command runs waits in the inbox for the boundary.
+  c.busy = true;
+  c.deliver(resultItem('the job is done'));
+  c.busy = false;
+  // A `!command` that could not run ends so — and the run's end reads that outcome,
+  // whatever its caller's ok says: the item lands as a row and starts no turn.
+  c.lastEnd = { kind: 'shell', outcome: 'failed', ms: 1 };
+  c.afterTurn(true);
+  await new Promise((r) => setTimeout(r, 10));
+  expect(sent).toEqual([]);
+  expect(c.inbox).toEqual([]);
+  expect(c.rows().filter((m) => m.role === 'bg')).toHaveLength(1);
+  c.close('park');
+});
+
+test('a stopped !command with an inbox item lands it as rows and starts no turn', async () => {
+  const c = new Conversation(fakeDeps());
+  const sent: string[] = [];
+  c.send = ((text: string) => { sent.push(text); return Promise.resolve(true); }) as typeof c.send;
+  // A job's end arriving while the command runs waits in the inbox for the boundary.
+  c.busy = true;
+  c.deliver(resultItem('the job is done'));
+  c.busy = false;
+  // A `!command` the person stopped ends so — and the run's end reads that outcome,
+  // whatever its caller's ok says: the interrupt adds no follow-up turn, the item lands
+  // as a row.
+  c.lastEnd = { kind: 'shell', outcome: 'stopped', ms: 1, stoppedBy: 'Esc' };
+  c.afterTurn(true);
+  await new Promise((r) => setTimeout(r, 10));
+  expect(sent).toEqual([]);
+  expect(c.inbox).toEqual([]);
+  expect(c.rows().filter((m) => m.role === 'bg')).toHaveLength(1);
+  c.close('park');
 });
 
 test('a live view is placed at once, then coalesced, and its end is never held', async () => {
