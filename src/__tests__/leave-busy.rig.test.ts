@@ -53,8 +53,8 @@ test('a session left while its turn runs stays loaded and locked, and is parked 
   expect(contents(rig, a)).toContain('Answer A.');
 });
 
-test('a queued message goes out after a left turn ends; the park comes only after its own turn', async () => {
-  const { model, sub, rig } = await heldTurnInA([[{ text: 'Answer to the queued one.' }]]);
+test('a queued message waits as the kept draft after a left turn ends; the park comes with its own turn\'s end', async () => {
+  const { sub, rig } = await heldTurnInA();
   rig.conv.enqueue('and one more thing');
   // Held with ⇥, so it waits for the turn's end rather than going out mid-turn.
   rig.conv.toggleHoldLast();
@@ -64,10 +64,13 @@ test('a queued message goes out after a left turn ends; the park comes only afte
   sub.release();
   await rig.until(() => a.closed, 10_000);
   expect(a.closeReason).toBe('park');
-  expect(model.requests.length).toBe(3);
-  const lastUser = (r: (typeof sub.requests)[number]) => r.messages.filter((m) => m.role === 'user').map((m) => String(m.content)).at(-1) ?? '';
-  expect(sub.requests.map(lastUser).some((t) => t.startsWith('and one more thing\n\n') && t.includes('previous turn was running'))).toBe(true);
-  expect(contents(rig, a)).toContain('Answer to the queued one.');
+  // Nothing runs into a session the chat left: the turn's own two rounds only, and the
+  // text waits as the kept draft for the next attach.
+  expect(a.keptDraft).toBe('and one more thing');
+  for (const r of sub.requests) {
+    expect(r.messages.filter((m) => m.role === 'user').map((m) => String(m.content)).join('\n')).not.toContain('and one more thing');
+  }
+  expect(contents(rig, a)).toContain('Answer A.');
 });
 
 test('park refuses a conversation that still works', async () => {

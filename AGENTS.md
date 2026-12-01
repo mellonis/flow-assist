@@ -562,8 +562,8 @@ past incident may motivate a rule; keep the rule, drop the incident.
   takes its head up in a new turn under the quiet `stopped` line — the person's
   own row, the rest still queued and going on behind that turn; a run that
   `failed` gives the queue back into the field in order (the kept draft where no
-  view holds it), and nothing runs behind a failure; a `stopped` or `failed` run of a
-  session the chat left takes none of it up — the texts go into the kept draft, ahead of
+  view holds it), and nothing runs behind a failure; a run of a session the chat left
+  takes none of it up, however it ended — the texts go into the kept draft, ahead of
   what was typed at the leave — and a conversation being closed empties the queue with it
   (`close`). A stop with an empty queue takes nothing
   up: no new turn, no note. The chat stays busy from `!!command` into its ask's

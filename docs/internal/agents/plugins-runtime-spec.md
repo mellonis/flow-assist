@@ -229,9 +229,9 @@ another's):
   waits; a stopped or failed turn drops it with a log line. That same boundary judges
   the queue (`afterTurn`): a run the person **stopped** takes the queue's head up in a
   new turn under the quiet `stopped` line, the rest stays queued; a run that **failed**
-  gives the queue back into the field in order, and nothing runs behind it; a **stopped**
-  or **failed** run of a session the chat has LEFT takes none of it up — the texts go
-  into the kept draft, ahead of what was typed at the leave — and a conversation being
+  gives the queue back into the field in order, and nothing runs behind it; a run of a
+  session the chat has LEFT takes none of it up, however it ended — the texts go into the
+  kept draft, ahead of what was typed at the leave — and a conversation being
   closed empties the queue with it (`close`). A stop with an empty queue takes nothing
   up and starts no turn. Outside a turn, an App effect (`screens.settle`, after every render)
   opens it once nothing holds it back. A deferred open's own answer goes to the log, a
