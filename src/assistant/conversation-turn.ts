@@ -409,9 +409,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // First what the person queued since the last request: it reaches the
         // model now, after the round's results, as their message — each one
         // whose wait is the next step (`queueWait`). On screen it stands where
-        // it reached the model.
+        // it reached the model. Nothing is drained into a turn being aborted:
+        // what arrived waits for the run's end boundary.
         const delivered: ChatMessage[] = [];
-        if (round > 0) {
+        if (round > 0 && !abort.signal.aborted) {
           // Every message whose wait is the next step (`queueWait`): not one
           // held with ⇥, nothing from a message naming an image on.
           const list = c.queue;
