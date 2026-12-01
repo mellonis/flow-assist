@@ -1824,12 +1824,12 @@ export class Conversation {
     // rule reads `headless`, not the port: `/clear` closes a conversation, port and all,
     // before its stopped turn gets here, and that turn still drops what it deferred.
     if (!this.headless) this.deps.screens()?.afterTurn(ok && !failed && !stopped);
-    // A conversation the chat left stops or fails with no view to put its queue back into
-    // the field (the chat's `restoreQueue` is unbound with the view): the texts go ahead of
-    // the kept draft, the order the view uses, so they are saved with the session and come
-    // back on attach. A queue left here would hold the session, and its lock, for as long
-    // as the person stays away.
-    if (this.headless && this.queue.length && (stopped || failed)) {
+    // A conversation the chat left has no view to put its queue back into the field (the
+    // chat's `restoreQueue` is unbound with the view) and nobody to show a take-up turn
+    // to: however the run ended, the texts go ahead of the kept draft, the order the view
+    // uses, so they are saved with the session and come back on attach. A queue left here
+    // would hold the session, and its lock, for as long as the person stays away.
+    if (this.headless && this.queue.length) {
       const texts = this.restoreQueue()!;
       this.keptDraft = [...texts, this.keptDraft].filter((t) => t.trim()).join('\n\n');
     }

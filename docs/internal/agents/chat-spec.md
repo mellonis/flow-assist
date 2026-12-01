@@ -415,10 +415,10 @@ there is no `/fullscreen`.
   order they would have gone out in; a `!`/`!!`-mode draft keeps its bang(s) and the
   level drops to 0. A failed request would most likely fail again. A stop with an empty
   queue takes nothing up and starts no turn; what waited in the inbox still lands, as
-  rows only (the two queues, below), and no note row is drawn. A `stopped` or `failed`
-  run of a conversation the chat has LEFT (`headless`) takes none of it up: `afterTurn`
-  moves the texts, on that `stopped` or `failed` `lastEnd`, into the kept draft ahead of
-  what was typed at the leave, so they are saved with the session and the park is not
+  rows only (the two queues, below), and no note row is drawn. A run of a conversation
+  the chat has LEFT (`headless`) takes none of it up, however it ended: `afterTurn` moves
+  the texts into the kept draft ahead of what was typed at the leave, so they are saved
+  with the session and the park is not
   held by a queue (a conversation merely without a port is not left: its queue stays for
   its owner). A conversation being closed empties the queue with it (`close`): nothing is
   ever run on into a conversation being torn down. **↑ on an EMPTY field takes the last queued

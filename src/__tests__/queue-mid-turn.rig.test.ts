@@ -299,6 +299,22 @@ test('a stopped headless session keeps its queue as the kept draft for the next 
   expect(left.keptDraft).toBe('not there, the other file');
 });
 
+// Whatever the run's end: a session the chat left has no view to take its queue up into a
+// turn, so the texts wait as the kept draft — a well-ended run behaves like a stopped one.
+test('a session the chat left keeps its queued texts however its run ends', async () => {
+  const { model, rig, turn } = await heldTurn();
+  rig.conv.toggleHoldLast(); // ⇥-held: waits for the turn's end whatever a boundary does
+  const { left } = rig.switchTo();
+  model.release();
+  await turn;
+  await rig.idle();
+  expect(left.lastEnd).toMatchObject({ outcome: 'answer' });
+  // Nothing runs behind the leave: the two rounds are the turn's own.
+  expect(model.requests).toHaveLength(2);
+  expect(left.queue.map((m) => m.text)).toEqual([]);
+  expect(left.keptDraft).toBe('not there, the other file');
+});
+
 // A `run_command` running when the person stops the turn: the command is killed and its
 // call answers as stopped, and whatever the boundary does next must feed only a turn that
 // is still alive.
