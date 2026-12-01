@@ -1813,19 +1813,23 @@ export class Conversation {
   afterTurn(ok: boolean, atLimit = false): void {
     // The questions this turn read and did not answer get no answer.
     this.settleReadAsks();
+    // The run's end is `lastEnd`, set by every caller before `turn-end` and this call:
+    // what its outcome says of the end outweighs whatever a caller words `ok` as (a
+    // command's "not stopped" reads a FAILED run as ok).
+    const failed = this.lastEnd?.outcome === 'failed';
+    const stopped = this.lastEnd?.outcome === 'stopped';
     // A screen that waited for this turn opens now — or, the turn stopped or
     // failed, never (src/runtime/screens.ts). Not for a conversation the chat left: the
     // screen is another session's, and what this one deferred went at the leave. The
     // rule reads `headless`, not the port: `/clear` closes a conversation, port and all,
     // before its stopped turn gets here, and that turn still drops what it deferred.
-    if (!this.headless) this.deps.screens()?.afterTurn(ok);
+    if (!this.headless) this.deps.screens()?.afterTurn(ok && !failed && !stopped);
     // A conversation the chat left stops or fails with no view to put its queue back into
     // the field (the chat's `restoreQueue` is unbound with the view): the texts go ahead of
     // the kept draft, the order the view uses, so they are saved with the session and come
     // back on attach. A queue left here would hold the session, and its lock, for as long
-    // as the person stays away. The run's end is `lastEnd`, set by every caller before
-    // `turn-end` and this call.
-    if (this.headless && this.queue.length && (this.lastEnd?.outcome === 'stopped' || this.lastEnd?.outcome === 'failed')) {
+    // as the person stays away.
+    if (this.headless && this.queue.length && (stopped || failed)) {
       const texts = this.restoreQueue()!;
       this.keptDraft = [...texts, this.keptDraft].filter((t) => t.trim()).join('\n\n');
     }
@@ -1835,8 +1839,6 @@ export class Conversation {
     // the field (the chat's failed restore) or the kept draft (the branch above).
     // The inbox's mode is read from that same end below: a failed or stopped run lands
     // it rows-only, whatever `ok` says — an interrupt adds no follow-up.
-    const failed = this.lastEnd?.outcome === 'failed';
-    const stopped = this.lastEnd?.outcome === 'stopped';
     if ((ok || stopped) && !failed && this.queue.length) {
       setTimeout(() => {
         const next = this.queue.shift();

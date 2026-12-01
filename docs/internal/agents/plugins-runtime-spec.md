@@ -221,7 +221,10 @@ another's):
   never end: `<plugin>:<screen> is not open yet: <why>. It opens when this turn ends.`
   (outside a turn — `store.chat.busy` false — `once the chat is free`). The conversation's
   `afterTurn` (`src/assistant/conversation.ts`) calls `screens.afterTurn(ok)` unless the
-  chat left it (`headless`): a turn that ended opens what it held (the
+  chat left it (`headless`) — `ok` is what the run's END says, not the caller's word: a
+  stopped or failed run is never ok whatever a caller words its `ok` as (a `!command`
+  says "not stopped", which reads a FAILED run as ok). A turn that ended well opens what
+  it held (the
   draft stays in the field — opening never moves the keyboard), unless a question still
   waits; a stopped or failed turn drops it with a log line, as it restores rather than
   sends the queue. Outside a turn, an App effect (`screens.settle`, after every render)

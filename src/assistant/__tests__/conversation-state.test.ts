@@ -36,6 +36,25 @@ test('a failed run\'s queue is never taken up at the run\'s end boundary, whatev
   c.close('park');
 });
 
+test('a deferred screen opens after a run that ended well only: the run\'s end decides, not the caller\'s ok', () => {
+  const seen: boolean[] = [];
+  const c = new Conversation(fakeDeps({
+    screens: () => ({ promptBlock: () => '', afterTurn: (ok) => { seen.push(ok); }, dropFor: () => {} }),
+  }));
+  // A `!command` words its ok as "not stopped", which reads a FAILED run as ok: the
+  // screens seam reads the run's end instead, so a deferred screen opens after a run
+  // that ended well only — never after one the person stopped or that failed
+  // (src/runtime/screens.ts).
+  c.lastEnd = { kind: 'shell', outcome: 'failed', ms: 1 };
+  c.afterTurn(true);
+  c.lastEnd = { kind: 'shell', outcome: 'stopped', ms: 1, stoppedBy: 'Esc' };
+  c.afterTurn(true);
+  c.lastEnd = { kind: 'shell', outcome: 'done', ms: 1 };
+  c.afterTurn(true);
+  expect(seen).toEqual([false, false, true]);
+  c.close('park');
+});
+
 test('a failed !command with an inbox item lands it as rows and starts no turn', async () => {
   const c = new Conversation(fakeDeps());
   const sent: string[] = [];

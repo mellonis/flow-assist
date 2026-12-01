@@ -501,8 +501,12 @@ test('a message queued in the dying second of a stopped !command runs in a new t
   const model = new ScriptedModel();
   model.script([{ text: 'Adjusted.' }]);
   const rig = conversationRig(model);
-  const run = rig.conv.runShell('sleep 30');
-  await new Promise((r) => setTimeout(r, 50));
+  // The command prints once and sleeps on. Its first print in the journal is the
+  // spawn's `started`: the stop gates on the command having spawned, never on a
+  // delay — the host's own `/bin/sh` takes no spawn callback, unlike `!!command`'s
+  // `interactive.spawn`.
+  const run = rig.conv.runShell("printf 'started\\n'; sleep 30");
+  await rig.until(() => rig.journal().some((e) => e.t === 'shell-out' && typeof e.text === 'string' && e.text.includes('started')));
   // The stop is killing the command when the person types.
   expect(rig.conv.stop('^c')).toBe(true);
   rig.conv.enqueue('not there, the other file');
