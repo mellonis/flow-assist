@@ -210,8 +210,8 @@ export async function runShell(c: Conversation, cmd: string, interactive = false
       ms: Date.now() - c.turnStartedAt,
       ...(stopped && !failed ? { stoppedBy: c.stopKey || keyGlyph('escape') } : {}),
     };
-    // The chat: the ticker stops at the command's time; a stopped command's queue — or
-    // one that could not run — comes back into the field.
+    // The chat: the ticker stops at the command's time; a command that could not run
+    // puts its queue back into the field.
     c.emit({ type: 'turn-end', end: c.lastEnd });
     if (askNow) {
       setTimeout(() => {
@@ -220,9 +220,8 @@ export async function runShell(c: Conversation, cmd: string, interactive = false
         void c.send(INTERACTIVE_ASK, { hostAsk: true });
       }, 0);
     }
-    // What the person queued meanwhile goes out now — unless they stopped the command:
-    // then it came back into the field (the chat, on `turn-end`), as after a stopped
-    // answer; the inbox after it.
+    // What the person queued meanwhile goes out now at its run's end boundary — a
+    // stopped command's too, its head as a new turn after the stop; the inbox after it.
     else c.afterTurn(!stopped);
     c.deps.notify();
   }

@@ -1,7 +1,7 @@
 // A /command that runs for a while (/compact) leaves the field the moment it is
 // submitted, as a sent message does, rather than sitting there until the command ends,
-// and still goes into ↑. What was queued meanwhile goes out after it, or comes back
-// into the field when it is stopped.
+// and still goes into ↑. What was queued meanwhile goes out after it, or runs in a turn
+// of its own when the command is stopped.
 import { afterEach, expect, test } from 'bun:test';
 import { ScriptedModel, bootApp, handoff, settle, settleUntil as settleUntilShared } from './helpers/scripted';
 
@@ -64,7 +64,7 @@ test('a draft typed while /compact runs is left alone when it ends', async () =>
   ui.app.unmount();
 });
 
-test('stopped with Esc, /compact puts nothing of its own back — a message queued meanwhile comes back', async () => {
+test('stopped with Esc, /compact puts nothing of its own back — a message queued meanwhile runs in a new turn', async () => {
   const { ui, model } = await talkedThenHeld();
   await ui.type('/compact');
   await ui.press('return');
@@ -74,9 +74,13 @@ test('stopped with Esc, /compact puts nothing of its own back — a message queu
   await ui.press('escape');
   await settle(6);
   expect(ui.backend.lastFrame).toContain('/compact stopped (Esc)');
-  expect(fieldRow(ui)).toContain('› then this');
+  // The queued message went out as a turn of its own: its row, and the request that
+  // carried it. The field holds nothing of it, and nothing of /compact's.
+  await settleUntil(() => model.requests.length === 2);
+  expect(fieldRow(ui)).not.toContain('then this');
   expect(fieldRow(ui)).not.toContain('/compact');
-  expect(model.requests).toHaveLength(1); // the queued message was not sent
+  expect(model.requests).toHaveLength(2);
+  expect(JSON.stringify(model.requests.at(-1))).toContain('then this');
   ui.app.unmount();
 });
 

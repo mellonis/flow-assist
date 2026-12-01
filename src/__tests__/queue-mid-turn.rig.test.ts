@@ -2,7 +2,10 @@
 // after the current tool results — as the person's message; taken back, it never goes;
 // held (⇥), it waits for the turn's end, and so does one that names an image, with every
 // message behind it. A turn being aborted takes none of it: the message waits for the
-// run's end boundary. The queue line and the field are queue-mid-turn.e2e.test.ts.
+// run's end boundary, which is where the policy lives — a stop takes the queue up in a
+// new turn, a failure or a conversation no view holds hands it back, and an item held
+// across the abort lands there once. The queue line and the field are
+// queue-mid-turn.e2e.test.ts.
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -190,18 +193,87 @@ test('a message naming an image waits for the turn\'s end, and keeps the ones be
   expect(String(second.content)).not.toContain('steered in mid-turn');
 });
 
-test('a stopped turn\'s queue comes back into the field as typed, with no frame in it', async () => {
-  const { model, rig, turn } = await heldTurn();
+test('a stopped turn with one queued message takes it up in a new turn under the stopped line', async () => {
+  const { model, rig, turn, messages } = await heldTurn();
+  expect(rig.conv.stop('^c')).toBe(true);
+  await turn;
+  expect(rig.conv.lastEnd).toMatchObject({ outcome: 'stopped' });
+  // The run's end takes the queue up: its head goes out in a turn of its own.
+  await rig.until(() => model.requests.length === 2);
+  await rig.idle();
+  const wire = messages(1).at(-1)!;
+  expect(wire.role).toBe('user');
+  expect(String(wire.content)).toContain('not there, the other file');
+  // It draws as a turn does, under the stopped line of the one it followed: the
+  // message is the person's own row, and the turn's steps follow it.
+  const rows = rig.conv.messages;
+  const at = rows.findIndex((m) => m.role === 'user' && m.content === 'not there, the other file');
+  expect(at).toBeGreaterThan(rows.findIndex((m) => m.stopped));
+  expect(rows.findIndex((m) => m.role === 'assistant' && String(m.content).includes('Adjusted.'))).toBeGreaterThan(at);
+});
+
+test('a stopped turn\'s queue runs as a new turn: the message appears as the person\'s own row under the stopped line, no frame invented in it', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'datetime', args: {} }, { hold: true }], [{ text: 'Right file.' }, { hold: true }], [{ text: 'Then this.' }]);
+  const rig = conversationRig(model);
+  const turn = rig.conv.send('do the long thing');
+  await rig.until(() => model.held);
+  rig.conv.enqueue('not there, the other file');
   rig.conv.enqueue('and then this');
   expect(rig.conv.stop('^c')).toBe(true);
   await turn;
   expect(rig.conv.lastEnd).toMatchObject({ outcome: 'stopped' });
+  // The run's end takes the head up in a new turn; the rest stays queued, in order.
+  await rig.until(() => model.requests.length === 2 && model.held);
+  expect(rig.conv.queue.map((m) => m.text)).toEqual(['and then this']);
+  const wire = rig.messages(1).at(-1)!;
+  expect(wire.role).toBe('user');
+  expect(String(wire.content)).toContain('not there, the other file');
+  // The model reads it framed as written while the previous turn ran — the frame is
+  // the model's. The row is the message as typed, under the stopped line.
+  expect(String(wire.content)).toContain('previous turn was running');
+  const row = rig.conv.messages.find((m) => m.role === 'user' && m.content === 'not there, the other file');
+  expect(row).toEqual({ role: 'user', content: 'not there, the other file' });
+  expect(JSON.stringify(rig.conv.messages)).not.toContain('previous turn was running');
+  expect(rig.conv.messages.findIndex((m) => m === row)).toBeGreaterThan(rig.conv.messages.findIndex((m) => m.stopped));
+  // The rest goes on at the new turn's end, in order: the queue runs.
+  model.release();
   await rig.idle();
-  // No drain turn ran: the person decides what to send.
+  expect(rig.conv.queue).toEqual([]);
+  expect(model.requests).toHaveLength(3);
+});
+
+test('a failed run\'s queue comes back into the field, it does not run', async () => {
+  const model = new ScriptedModel();
+  model.wire = 'anthropic'; // the wire an `error` step fails as the provider's error event
+  model.script([{ text: 'Looking, ' }, { hold: true }, { error: { type: 'overloaded_error', message: 'Overloaded' } }]);
+  const rig = conversationRig(model, { ai: { provider: 'anthropic', tokenEnv: 'LLM_TOKEN' } });
+  const turn = rig.conv.send('do the long thing');
+  await rig.until(() => model.held);
+  rig.conv.enqueue('not there, the other file');
+  model.release();
+  await turn;
+  expect(rig.conv.lastEnd).toMatchObject({ outcome: 'failed' });
+  await rig.idle();
+  // Nothing runs behind a failure: the queue is the person's, whole and in order.
   expect(model.requests).toHaveLength(1);
-  const texts = rig.conv.restoreQueue()!;
-  expect(texts).toEqual(['not there, the other file', 'and then this']);
-  expect(texts.join('\n\n')).not.toContain('Written while');
+  expect(rig.conv.queue.map((m) => m.text)).toEqual(['not there, the other file']);
+  // What the chat's failed restore takes back into the field.
+  expect(rig.conv.restoreQueue()).toEqual(['not there, the other file']);
+});
+
+test('a stopped headless session keeps its queue as the kept draft for the next attach', async () => {
+  const { model, rig, turn } = await heldTurn();
+  // The chat moves on mid-turn: the session works on with no view to take its queue.
+  const { left } = rig.switchTo();
+  expect(left.stop('^c')).toBe(true);
+  await turn;
+  expect(left.lastEnd).toMatchObject({ outcome: 'stopped' });
+  await rig.idle();
+  // Nothing runs behind the stop: the texts wait as the kept draft, come back on attach.
+  expect(model.requests).toHaveLength(1);
+  expect(left.queue.map((m) => m.text)).toEqual([]);
+  expect(left.keptDraft).toBe('not there, the other file');
 });
 
 // A `run_command` running when the person stops the turn: the command is killed and its
@@ -221,16 +293,42 @@ async function dyingCommandTurn() {
 
 test('a steer into a turn being aborted does not consume the message: it waits for the boundary', async () => {
   // a run_command tool is killed by Esc; a message queued in the dying second
-  // survives: the queue still holds it after the turn ends 'stopped'
-  const { rig, turn } = await dyingCommandTurn();
+  // survives: the queue still holds it when the run's end boundary is reached
+  const { model, rig, turn } = await dyingCommandTurn();
   // The stop begins the kill; the message arrives while the tool is being killed.
   expect(rig.conv.stop('')).toBe(true); // Esc
   rig.conv.enqueue('not there, the other file');
   await turn;
   expect(rig.conv.lastEnd).toMatchObject({ outcome: 'stopped' });
-  await rig.idle();
-  // Still the person's: only the run's end boundary takes it up.
+  // Still the person's at the boundary, before its zero-delay take-up runs: the
+  // dying request carried nothing of it.
   expect(rig.conv.queue.map((m) => m.text)).toEqual(['not there, the other file']);
+  // The boundary then takes it up: the text goes out as the person's own message
+  // of a new turn.
+  await rig.until(() => model.requests.length === 2);
+  await rig.idle();
+  expect(String(rig.messages(1).at(-1)!.content)).toContain('not there, the other file');
+});
+
+test('a model\'s shell end held back on an aborted turn lands at the run\'s end exactly once — not vanishing, not double-presented', async () => {
+  const { model, rig, turn } = await dyingCommandTurn();
+  // A job of the model's ends while the tool runs: its end waits in the inbox, held
+  // by the running turn and skipped by the abort guard of a request that will die.
+  const r = rig.conv.startJob({ command: 'echo during', cwd: rig.conv.shell.cwd(), by: 'model' });
+  if (!('job' in r)) throw new Error(r.refused);
+  await r.job.wait(5000);
+  await rig.until(() => rig.conv.inbox.length === 1);
+  expect(rig.conv.stop('')).toBe(true); // Esc
+  await turn;
+  await rig.idle();
+  // The request that died carried none of it, and the run's end landed it once: one
+  // row, one history entry, one journal line, the inbox empty — and no wake turn.
+  expect(JSON.stringify(rig.messages(1))).not.toContain('shell-end');
+  expect(rig.conv.inbox).toEqual([]);
+  expect(rig.conv.rows().filter((m) => m.role === 'bg')).toHaveLength(1);
+  expect(rig.conv.api.filter((m) => m.role === 'bg')).toHaveLength(1);
+  expect(rig.journal().filter((e) => e.t === 'row' && e.role === 'bg')).toHaveLength(1);
+  expect(rig.conv.rows().filter((m) => m.role === 'bg')[0]!.content).toContain('sh-1 · echo during');
 });
 
 test('STOPPED_TURN is recorded for the stopped turn only; the next turn\'s message is a normal user message', async () => {
@@ -241,16 +339,16 @@ test('STOPPED_TURN is recorded for the stopped turn only; the next turn\'s messa
   rig.conv.enqueue('use the other file');
   await turn;
   expect(rig.conv.queue.map((m) => m.text)).toEqual(['use the other file']);
-  // Taken up later — what runs it is the run's end boundary's policy in another task;
-  // here the text goes out as the person's own message of a new turn.
-  const texts = rig.conv.restoreQueue()!;
-  model.script([{ text: 'ok' }]);
-  await rig.conv.send(texts[0]!);
+  // The run's end boundary takes it up: the text goes out as the person's own
+  // message of a new turn.
+  await rig.until(() => model.requests.length === 2);
+  await rig.idle();
   const sent = rig.sent();
   // The dead turn is closed in the model's own voice, once, and the queued text is the
-  // plain user message right after it — never content the dead request carried.
+  // person's user message right after it — never content the dead request carried.
   expect(sent.filter((m) => m.role === 'assistant' && m.content === STOPPED_TURN)).toHaveLength(1);
   expect(sent.at(-2)).toMatchObject({ role: 'assistant', content: STOPPED_TURN });
-  expect(sent.at(-1)).toMatchObject({ role: 'user', content: 'use the other file' });
+  expect(sent.at(-1)!.role).toBe('user');
+  expect(String(sent.at(-1)!.content)).toContain('use the other file');
   expect(JSON.stringify(sent.slice(0, -1))).not.toContain('use the other file');
 });

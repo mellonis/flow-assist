@@ -283,7 +283,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // The chat: the history walk ends, the field empties (not for the host's own ask, nor
   // for a follow-up turn for the inbox), the error line goes, the ticker starts, the Esc
   // arm goes.
-  c.emit({ type: 'turn-start', kind: 'turn', label: '', ...(opts.hostAsk ? { hostAsk: true } : {}), ...(opts.fromInbox ? { fromInbox: true } : {}) });
+  c.emit({ type: 'turn-start', kind: 'turn', label: '', ...(opts.hostAsk ? { hostAsk: true } : {}), ...(opts.fromInbox ? { fromInbox: true } : {}), ...(opts.steered ? { steered: true } : {}) });
   const abort = new AbortController();
   c.abort = abort;
   c.stopKey = '';
@@ -947,8 +947,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     c.setBusyDrawn(false);
     c.setToolLabel('');
     c.abort = null;
-    // The chat: the ticker stops; a stopped or failed turn's queue comes back into the
-    // field (`restoreQueue`) — before `afterTurn`, which sends it otherwise.
+    // The chat: the ticker stops, and a failed turn's queue comes back into the field
+    // (`restoreQueue`) — before `afterTurn`, which takes a stopped turn's up as a new
+    // turn.
     c.emit({ type: 'turn-end', end: c.lastEnd });
     c.afterTurn(!aborted && !failed, !!roundLimit);
   }
@@ -1044,10 +1045,11 @@ export function runCommand(c: Conversation, label: string, fn: (signal: AbortSig
       c.setBusyDrawn(false);
       c.setToolLabel('');
       c.lastEnd = { kind: 'command', outcome: ok ? 'done' : abort.signal.aborted ? 'stopped' : 'failed', ms: Date.now() - c.turnStartedAt, ...(failure ? { error: failure } : {}) };
-      // The chat: the ticker stops, and a stopped or failed command's queue comes back.
+      // The chat: the ticker stops, and a failed command's queue comes back into the
+      // field.
       c.emit({ type: 'turn-end', end: c.lastEnd });
-      // What was queued meanwhile goes out now, as after an answer — unless the
-      // command was stopped or failed.
+      // What was queued meanwhile goes out now at its run's end boundary, a stopped
+      // command's too (its head as a new turn) — only a failure's comes back instead.
       c.afterTurn(ok);
       c.deps.notify();
     });

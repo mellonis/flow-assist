@@ -21,6 +21,21 @@ test('the queue: ⇥ holds one message, an image holds everything behind it, ↑
   expect(c.toggleHoldLast()).toBe(false);
 });
 
+test('a failed run\'s queue is never taken up at the run\'s end boundary, whatever the caller\'s ok says', async () => {
+  const c = new Conversation(fakeDeps());
+  const sent: string[] = [];
+  c.send = ((text: string) => { sent.push(text); return Promise.resolve(true); }) as typeof c.send;
+  c.enqueue('a');
+  // A command's end words its ok as "not stopped"; the outcome is what the failed row
+  // of the policy reads — and the queue comes back to the person, never runs.
+  c.lastEnd = { kind: 'command', outcome: 'failed', ms: 1 };
+  c.afterTurn(true);
+  await new Promise((r) => setTimeout(r, 10));
+  expect(sent).toEqual([]);
+  expect(c.queue.map((m) => m.text)).toEqual(['a']);
+  c.close('park');
+});
+
 test('a live view is placed at once, then coalesced, and its end is never held', async () => {
   const c = new Conversation(fakeDeps());
   const rec = (phase: 'live' | 'done', text: string) => ({ kind: 'console', data: { text }, phase, startedAt: 1, callId: 'k#1' }) as never;

@@ -169,7 +169,7 @@ export interface ConversationSnapshot {
 
 // Typed events: fired synchronously, in the order the work does things.
 export type ConversationEvent =
-  | { type: 'turn-start'; kind: BusyKind; label: string; hostAsk?: boolean; fromInbox?: boolean }
+  | { type: 'turn-start'; kind: BusyKind; label: string; hostAsk?: boolean; fromInbox?: boolean; steered?: boolean }   // `steered`: a queued message's own turn, sent at a run's end (or mid-turn for a child) — not from the field, so the field and its history walk stay as they are
   | { type: 'turn-end'; end: TurnEnd }
   | { type: 'activity' }          // a new segment began: the chat's seconds start again from 0
   | { type: 'confirm'; request: PendingConfirm | null; host?: true }   // `host`: the settings guard's own y/n, which closes no panel

@@ -1796,13 +1796,16 @@ export class Conversation {
   // A turn, a `!command` or a slash command has ended. The person's queued
   // messages go first, in order, and the first carries the inbox: its rows land
   // just ahead of it, so the model reads them together and no turn is spent on
-  // them alone. With nothing queued the inbox is taken as it is. A stopped or
-  // failed run puts the queue back into the field (the chat's `restoreQueue`, on
-  // the `turn-end` event every caller emits just before this) and lands the
-  // inbox as rows only: the person has just stopped the work, or it failed. A
-  // turn that ended at a limit (`atLimit`) sends the queue as usual, but with
-  // nothing queued lands the inbox as rows only too: a follow-up turn would take
-  // the place of its `⏎ continue`, and the continued turn reads the rows.
+  // them alone. With nothing queued the inbox is taken as it is. A stopped run
+  // takes the queue up the same way: the stop ends the work, not what the person
+  // typed behind it, so its head starts a new turn (`steered`) and the rest
+  // stays queued. A failed run sends nothing: the queue goes back into the field
+  // (the chat's `restoreQueue`, on the `turn-end` event every caller emits just
+  // before this), or into the kept draft of a conversation no view holds (below),
+  // and the inbox lands as rows only. A turn that ended at a limit (`atLimit`)
+  // sends the queue as usual, but with nothing queued lands the inbox as rows
+  // only too: a follow-up turn would take the place of its `⏎ continue`, and the
+  // continued turn reads the rows.
   afterTurn(ok: boolean, atLimit = false): void {
     // The questions this turn read and did not answer get no answer.
     this.settleReadAsks();
@@ -1822,7 +1825,12 @@ export class Conversation {
       const texts = this.restoreQueue()!;
       this.keptDraft = [...texts, this.keptDraft].filter((t) => t.trim()).join('\n\n');
     }
-    if (ok && this.queue.length) {
+    // The take-up lives here, once: a stopped run's queue goes out exactly as one that
+    // ended well's does (its `lastEnd` says the run's end). A failed one never takes the
+    // queue up, whatever its caller's `ok` says: the texts come back to the person —
+    // the field (the chat's failed restore) or the kept draft (the branch above).
+    const failed = this.lastEnd?.outcome === 'failed';
+    if ((ok || this.lastEnd?.outcome === 'stopped') && !failed && this.queue.length) {
       setTimeout(() => {
         const next = this.queue.shift();
         // ↑ took it back meanwhile.
@@ -1870,8 +1878,9 @@ export class Conversation {
     this.syncQueue();
     return true;
   }
-  // A stopped or failed turn's queue, in order, the queue emptied; null when nothing
-  // was queued. The chat puts the texts back into the field.
+  // The queue's texts in order, the queue emptied; null when nothing was queued. It is
+  // what a run that sends nothing hands back: the field (the chat's failed restore) or
+  // the kept draft of a conversation no view holds.
   restoreQueue(): string[] | null {
     if (!this.queue.length) return null;
     const texts = this.queue.map((m) => m.text);

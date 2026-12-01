@@ -280,7 +280,7 @@ test('!!command while an answer is coming is refused like !, hands nothing over 
   ui.app.unmount();
 });
 
-test('a message typed while the ask is being answered queues behind it, and Esc gives it back to the field', async () => {
+test('a message typed while the ask is being answered queues behind it, and Esc runs it in a new turn', async () => {
   const root = rootDir();
   const model = new ScriptedModel();
   model.script([{ text: 'Looking' }, { hold: true }, { text: ' at it.' }]);
@@ -296,8 +296,9 @@ test('a message typed while the ask is being answered queues behind it, and Esc 
   expect(ui.backend.lastFrame).toContain('queued');
   await ui.press('escape');
   await settle(20);
+  // The stop ended the ask's turn; the queued message went out next as a turn of its own.
   expect(ui.backend.lastFrame).toContain('› and then?');
-  expect(model.requests).toHaveLength(1);
+  expect(model.requests).toHaveLength(2);
   ui.app.unmount();
 });
 
