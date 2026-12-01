@@ -14,7 +14,7 @@ import path from 'node:path';
 import { imageToken, loadImageFile } from '../assistant/images';
 import { INTERACTIVE_ASK, type InteractiveDeps, type InteractiveSpawn } from '../assistant/interactive';
 import { STOPPED_TURN } from '../assistant/system-prompt.ts';
-import { ScriptedModel } from './helpers/scripted';
+import { ScriptedModel, handoff, longText } from './helpers/scripted';
 import { closeRigs, conversationRig } from './helpers/conversation';
 import { png } from './helpers/image-fixtures';
 
@@ -394,6 +394,76 @@ test('STOPPED_TURN is recorded for the stopped turn only; the next turn\'s messa
   expect(sent.at(-1)!.role).toBe('user');
   expect(String(sent.at(-1)!.content)).toContain('use the other file');
   expect(JSON.stringify(sent.slice(0, -1))).not.toContain('use the other file');
+});
+
+// ── The compaction window ───────────────────────────────────────────────────
+// The mid-turn drain is committed with the request it drained for. The automatic
+// compaction between its two halves is a window the person may abort in — and an
+// abort there takes nothing: the message goes back into the queue and meets the
+// run's end boundary like every message typed into a turn that dies.
+
+test('an abort during the automatic compaction keeps the drained message in the queue for the run\'s end', async () => {
+  const WINDOW = 20_000;
+  const model = new ScriptedModel();
+  // A first answer fills the window; the second turn's first round writes a lot and
+  // calls a tool, so the request after it passes the threshold and is compacted
+  // first — with the queued message counted into that check.
+  model.script([{ text: longText(Math.ceil(WINDOW * 0.4 * 4)) }]);
+  const rig = conversationRig(model, { ai: { contextWindow: WINDOW, autoCompact: { enabled: true, threshold: 0.8 } } });
+  // The compaction's one-shot request — the window this test aborts in — hangs on its
+  // signal like a summarizer that takes its time and hears Esc. The first one only:
+  // the turn the boundary later starts may compact on its own.
+  const scripted = globalThis.fetch as (url: string, init: RequestInit) => Promise<Response>;
+  let held = 0;
+  let compacting!: () => void;
+  const compactStarted = new Promise<void>((r) => { compacting = r; });
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    if ((JSON.parse(String(init.body)) as { stream?: boolean }).stream === true || held++) return scripted(url, init);
+    compacting();
+    await new Promise<never>((_r, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')), { once: true });
+    });
+  }) as typeof fetch;
+  await rig.conv.send('fill the window');
+  await rig.idle();
+  // What the window already holds (the first turn and the prompt around it): the next
+  // round's answer is sized to pass the threshold with it and the queued message in —
+  // and never before the round has run.
+  const base = rig.conv.contextReading().used;
+  expect(base).toBeLessThan(WINDOW * 0.8);
+  model.script(
+    [{ text: longText(Math.ceil((WINDOW * 0.9 - base) * 4)), tool: 'datetime', args: {} }, { hold: true }],
+    // The window stays over the threshold with its compaction aborted: the turn the
+    // boundary starts compacts before its own first request, then asks its question.
+    [{ text: handoff(`TAKEUP ${'f'.repeat(1500)}`) }],
+    [{ text: 'Adjusted.' }],
+  );
+  const turn = rig.conv.send('do the long thing');
+  await rig.until(() => model.held);
+  // The message is queued while the round runs; the next request boundary drains it
+  // and — its size check with the message in — starts the compaction.
+  rig.conv.enqueue('not there, the other file');
+  model.release();
+  await compactStarted;
+  // The person aborts inside the compaction window.
+  expect(rig.conv.stop('^c')).toBe(true);
+  await turn;
+  expect(rig.conv.lastEnd).toMatchObject({ outcome: 'stopped' });
+  // Nothing swallows the message: at the run's end the queue still holds it.
+  expect(rig.conv.queue.map((m) => m.text)).toEqual(['not there, the other file']);
+  // The boundary takes it up in a new turn, so a later request carries it.
+  await rig.until(() => model.requests.length === 4);
+  await rig.idle();
+  const wire = rig.messages(3).at(-1)!;
+  expect(wire.role).toBe('user');
+  expect(String(wire.content)).toContain('not there, the other file');
+  expect(String(wire.content)).toContain('previous turn was running');
+  // Once on screen and once in the journal, both from the turn that carried it: the
+  // drain whose request died never claimed the message.
+  expect(rig.conv.rows().filter((m) => m.role === 'user' && m.content === 'not there, the other file')).toHaveLength(1);
+  const journaled = rig.journal().filter((e) => e.t === 'row' && e.text === 'not there, the other file');
+  expect(journaled).toHaveLength(1);
+  expect(journaled[0]).not.toMatchObject({ midTurn: true });
 });
 
 // ── The judged boundary race ─────────────────────────────────────────────────

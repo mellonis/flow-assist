@@ -31,7 +31,7 @@ import { SKILL_TOOL } from './skill-file.js';
 import { maxAutoOf } from './agent-start.js';
 import { RESTART_NOTE, type ConfigChange } from '../config/load.js';
 import { keyGlyph } from '../playback/keys.js';
-import { answerAt, frameItem, frameSteered, type ChatMsg, type ChildSpec, type ConversationKind, type SendOptions } from './conversation-types.js';
+import { answerAt, frameItem, frameSteered, type ChatMsg, type ChildSpec, type ConversationKind, type InboxItem, type Queued, type SendOptions } from './conversation-types.js';
 import type { Conversation } from './conversation.js';
 
 // A plain object holding every enumerable service, inherited ones included.
@@ -408,62 +408,95 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         if (c.closed) return;
         // First what the person queued since the last request: it reaches the
         // model now, after the round's results, as their message — each one
-        // whose wait is the next step (`queueWait`). On screen it stands where
-        // it reached the model. Nothing is drained into a turn being aborted:
-        // what arrived waits for the run's end boundary.
+        // whose wait is the next step (`queueWait`). The drain is for a request
+        // that goes out: the rows, the journal and ↑ land with it (`commit`); and
+        // while the request can still die — an abort in the compaction this
+        // check may start — `restore` puts every message back for the run's end
+        // boundary. A turn already being aborted is drained nothing at all.
         const delivered: ChatMessage[] = [];
+        // What the drain moved and where it goes back: the messages it took out of
+        // `queue` (their order kept against what it left behind and anything typed
+        // after them) and the shell ends the request will carry — those leave the
+        // inbox in `commit` too, so the run's end boundary finds every end the
+        // request did not carry where it was.
+        const before: Queued[] = [];
+        const now: Queued[] = [];
+        let ends: Array<InboxItem & { nonce: string }> = [];
         if (round > 0 && !abort.signal.aborted) {
           // Every message whose wait is the next step (`queueWait`): not one
           // held with ⇥, nothing from a message naming an image on.
           const list = c.queue;
-          const now = list.filter((_, i) => c.queueWait(list, i) === 'step');
+          now.push(...list.filter((_, i) => c.queueWait(list, i) === 'step'));
           if (now.length) {
+            before.push(...c.queue);
             c.queue = c.queue.filter((m) => !now.includes(m));
             c.syncQueue();
-            for (const m of now) {
-              pushHistory(c.prompts, m.text);
-              // In the journal as the person's message, where it reached the model.
-              c.journalTo(journalId, { t: 'row', role: 'user', text: m.text, midTurn: true });
-            }
             // The model reads each framed as steered in; the row and the journal keep it as typed.
             delivered.push(...now.map((m): ChatMessage => ({ role: 'user', content: frameSteered(m.text, false) })));
-            c.setRows((cur) => [...cur, ...now.map((m): ChatMsg => ({ role: 'user', content: m.text, midTurn: true }))]);
-            c.deps.notify();
           }
           // Then the end of a background shell the model started, which ended since the
           // last request: it reaches the model now, framed as data (`frameItem`), and is
           // not landed again at the turn's end. Its `◆` row stands where the model read it.
-          const ends = c.takeShellEnds();
-          if (ends.length) {
-            for (const it of ends) c.journalTo(journalId, { t: 'row', role: 'bg', text: it.text });
-            delivered.push(...ends.map((it): ChatMessage => ({ role: 'user', content: frameItem(it, it.nonce) })));
-            c.setRows((cur) => [...cur, ...ends.map((it): ChatMsg => ({ role: 'bg', content: it.text, ...(it.job?.lines != null ? { jobLines: it.job.lines } : {}) }))]);
-            c.deps.notify();
-          }
+          ends = c.readyShellEnds();
+          if (ends.length) delivered.push(...ends.map((it): ChatMessage => ({ role: 'user', content: frameItem(it, it.nonce) })));
         }
         const append = delivered.length ? { append: delivered } : undefined;
+        // The request goes out and the messages land: the rows where the model read
+        // them, the journal as the person's rows and the background ones, ↑'s history,
+        // and a shell end out of the inbox (`takeShellEnds` takes the list the drain
+        // saw, never one that arrived after it).
+        const commit = () => {
+          if (now.length) {
+            for (const m of now) pushHistory(c.prompts, m.text);
+            // In the journal as the person's message, where it reached the model.
+            for (const m of now) c.journalTo(journalId, { t: 'row', role: 'user', text: m.text, midTurn: true });
+            if (!c.closed) {
+              c.setRows((cur) => [...cur, ...now.map((m): ChatMsg => ({ role: 'user', content: m.text, midTurn: true }))]);
+              c.deps.notify();
+            }
+          }
+          if (ends.length) {
+            c.takeShellEnds(ends);
+            for (const it of ends) c.journalTo(journalId, { t: 'row', role: 'bg', text: it.text });
+            if (!c.closed) {
+              c.setRows((cur) => [...cur, ...ends.map((it): ChatMsg => ({ role: 'bg', content: it.text, ...(it.job?.lines != null ? { jobLines: it.job.lines } : {}) }))]);
+              c.deps.notify();
+            }
+          }
+        };
+        // The request never goes out. Nothing shows and nothing journals; the messages
+        // go back where the person put them — their order kept against what the drain
+        // left behind and what was typed after them — for the run's end boundary to
+        // take up or return. A shell end was never taken, so its inbox slot stands.
+        const restore = () => {
+          if (!now.length) return;
+          const typed = c.queue.filter((m) => !before.includes(m));
+          c.queue = [...before.filter((m) => now.includes(m) || c.queue.includes(m)), ...typed];
+          c.syncQueue();
+        };
         // Then the size check, with those messages in.
         const limits = autoCompactLimits(c.deps.config().ai);
-        if (!limits.enabled) return append;
-        if (round === 0 && c.api.length < 2) return append; // nothing but the question to fold
+        if (!limits.enabled) { commit(); return append; }
+        if (round === 0 && c.api.length < 2) { commit(); return append; } // nothing but the question to fold
         let next: number;
         if (typeof measured === 'number') next = measured + estimateTokens(JSON.stringify(delivered));
         else if (round === 0) { const r = c.contextReading(); next = r.measured ? r.used + estimateTokens(q) : r.used; }
         else next = c.contextReading(undefined, [...transcript, ...delivered], false).used;
-        if (!overThreshold(next, c.contextWindow(), limits)) return append;
+        if (!overThreshold(next, c.contextWindow(), limits)) { commit(); return append; }
         c.setToolLabel('⚙ compact…');
         let result: Awaited<ReturnType<typeof foldIntoHandoff>>;
         try {
           result = await foldIntoHandoff(c, [...c.sentHistory(), ...transcript], abort.signal);
+          if (abort.signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
         } catch (e) {
-          if (abort.signal.aborted || (e as Error)?.name === 'AbortError') throw e;
+          if (abort.signal.aborted || (e as Error)?.name === 'AbortError') { restore(); throw e; }
           c.deps.pushLog(`[compact] the automatic compaction failed, the request goes as it is: ${(e as Error)?.message}`);
+          commit();
           return append;
         } finally {
           c.setToolLabel('');
         }
-        if (abort.signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
-        if (c.closed) return append;
+        if (c.closed) { commit(); return append; }
         // The person's message stays, the rest is the handoff; what they
         // queued since goes after it, as it would have without the compaction.
         // An inbox turn's message is the framed item: the history keeps it as a `bg` entry,
@@ -475,6 +508,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         markCompacted(c, next, result.summary, result.incomplete, true);
         c.persist();
         const sysNow = sysParts ? chatSystem(sysParts, true) : shape.system === 'subagent' ? workerSystem() : '';
+        commit();
         return { messages: wireMessages([...(sysNow ? [{ role: 'system', content: sysNow } as ChatMessage] : []), resumed], (ref) => c.resolveImage(ref, [])), ...append };
       },
       // What this conversation has loaded; `tools_load` adds to it mid-turn.

@@ -356,9 +356,12 @@ there is no `/fullscreen`.
   reaches the model at the turn's NEXT REQUEST BOUNDARY — after the current round's
   tool results, as the person's message, the turn going on with it in view (the
   `beforeRequest` hook in `runTurn`, `src/assistant/conversation-turn.ts`: the message
-  is taken off the queue, put into ↑'s
-  history, drawn as the person's message where it reached the model, and appended to
-  what `agentChat` sends, so it joins the turn's transcript; delivered first, then the
+  is taken off the queue, and once the request goes out it is put into ↑'s history,
+  drawn as the person's message where it reached the model, and appended to
+  what `agentChat` sends, so it joins the turn's transcript; a request that dies before
+  it goes out — an abort in the automatic compaction the size check may start — puts
+  the message back on the queue, whole and in order, for the run's end boundary;
+  delivered first, then the
   automatic compaction's size check, with the message counted — a compaction keeps it
   after the question). **⇥ on the empty field holds** the last queued message for the
   turn's end instead, and ⇥ again lets it go at the next step; a message naming an

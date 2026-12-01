@@ -1664,13 +1664,17 @@ export class Conversation {
     return taken;
   }
   // The one part of the inbox a running turn takes: the ends of the background shells the
-  // model started (`wake`), for its next request, in the order they ended. The request
-  // that carries them reads them, so their rows leave the tree now; what is left waits for
+  // model started (`wake`), for its next request, in the order they ended. `readyShellEnds`
+  // is what waits; `takeShellEnds` takes the list the request carries and nothing else —
+  // an end that arrived after the request was built waits for the next one. What is taken
+  // leaves the tree now, read by the request that carries it; what is left waits for
   // the turn's end — a quiet end too (a kill the person or the model asked for), which
   // tells the model nothing it is waiting for. The caller draws and journals them where
   // the model reads them.
-  takeShellEnds(): Array<InboxItem & { nonce: string }> {
-    const ready = this.inbox.filter((i) => i.kind === 'result' && i.from.what === 'shell' && i.wake === true && !i.quiet);
+  readyShellEnds(): Array<InboxItem & { nonce: string }> {
+    return this.inbox.filter((i) => i.kind === 'result' && i.from.what === 'shell' && i.wake === true && !i.quiet);
+  }
+  takeShellEnds(ready = this.readyShellEnds()): Array<InboxItem & { nonce: string }> {
     if (!ready.length) return [];
     this.inbox = this.inbox.filter((i) => !ready.includes(i));
     if (!this.inbox.length) this.clearInbox();
