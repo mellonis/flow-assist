@@ -7,10 +7,12 @@
 // across the abort lands there once. The queue line and the field are
 // queue-mid-turn.e2e.test.ts.
 import { afterEach, expect, test } from 'bun:test';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { imageToken, loadImageFile } from '../assistant/images';
+import { INTERACTIVE_ASK, type InteractiveDeps, type InteractiveSpawn } from '../assistant/interactive';
 import { STOPPED_TURN } from '../assistant/system-prompt.ts';
 import { ScriptedModel } from './helpers/scripted';
 import { closeRigs, conversationRig } from './helpers/conversation';
@@ -392,4 +394,118 @@ test('STOPPED_TURN is recorded for the stopped turn only; the next turn\'s messa
   expect(sent.at(-1)!.role).toBe('user');
   expect(String(sent.at(-1)!.content)).toContain('use the other file');
   expect(JSON.stringify(sent.slice(0, -1))).not.toContain('use the other file');
+});
+
+// ── The judged boundary race ─────────────────────────────────────────────────
+// The message typed in the dying second of the work being stopped — a step, a
+// `!command`, a `!!command` — is never consumed by the dying run and never dropped: the
+// run's end boundary takes it up in a new turn. A stop with an empty queue takes nothing
+// up and starts no turn, and the interrupt leaves no note behind it.
+
+test('a message queued in the dying second of a stopped step runs in a new turn', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'Looking, ' }, { hold: true }], [{ text: 'Adjusted.' }]);
+  const rig = conversationRig(model);
+  const turn = rig.conv.send('do the long thing');
+  await rig.until(() => model.held);
+  // The stop is in flight and the step is dying when the person types.
+  expect(rig.conv.stop('^c')).toBe(true);
+  rig.conv.enqueue('not there, the other file');
+  await turn;
+  expect(rig.conv.lastEnd).toMatchObject({ outcome: 'stopped' });
+  // The run's end takes the queue up: the text goes out as the person's own message
+  // of a new turn, under the step's `stopped` line.
+  await rig.until(() => model.requests.length === 2);
+  await rig.idle();
+  const wire = rig.messages(1).at(-1)!;
+  expect(wire.role).toBe('user');
+  expect(String(wire.content)).toContain('not there, the other file');
+  const rows = rig.conv.messages;
+  const at = rows.findIndex((m) => m.role === 'user' && m.content === 'not there, the other file');
+  const stoppedAt = rows.findIndex((m) => m.stopped);
+  expect(stoppedAt).toBeGreaterThanOrEqual(0);
+  expect(at).toBeGreaterThan(stoppedAt);
+});
+
+test('a message queued in the dying second of a stopped !command runs in a new turn', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'Adjusted.' }]);
+  const rig = conversationRig(model);
+  const run = rig.conv.runShell('sleep 30');
+  await new Promise((r) => setTimeout(r, 50));
+  // The stop is killing the command when the person types.
+  expect(rig.conv.stop('^c')).toBe(true);
+  rig.conv.enqueue('not there, the other file');
+  await run;
+  expect(rig.conv.lastEnd).toMatchObject({ kind: 'shell', outcome: 'stopped' });
+  // The run's end boundary takes the queue up: its head goes out as a turn of its own.
+  await rig.until(() => model.requests.length === 1);
+  await rig.idle();
+  const wire = rig.messages(0).at(-1)!;
+  expect(wire.role).toBe('user');
+  expect(String(wire.content)).toContain('not there, the other file');
+  // Framed as written while the previous run went on — the frame the boundary puts on a
+  // queued message it takes up in a new turn.
+  expect(String(wire.content)).toContain('previous turn was running');
+});
+
+test('a message queued in the dying second of a stopped !!command runs in a new turn', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  let started!: () => void;
+  const running = new Promise<void>((r) => { started = r; });
+  // The program holds the terminal past the person's stop and returns after it — with a
+  // recording in hand, the only thing an ask turn would have read.
+  const spawn: InteractiveSpawn = async (_file, args) => {
+    started();
+    await gate;
+    fs.writeFileSync(args[1]!, 'printed\r\n');
+    return { code: 0, signal: null };
+  };
+  const model = new ScriptedModel();
+  model.script([{ text: 'Right file.' }]);
+  const rig = conversationRig(model);
+  (rig.services as unknown as { interactive?: InteractiveDeps }).interactive = { detect: () => 'bsd', spawn, signals: new EventEmitter() };
+  const run = rig.conv.runShell('top', true);
+  await running;
+  // The program is still returning when the person stops and types.
+  expect(rig.conv.stop('^c')).toBe(true);
+  rig.conv.enqueue('not there, the other file');
+  release();
+  await run;
+  expect(rig.conv.lastEnd).toMatchObject({ kind: 'interactive', outcome: 'stopped', stoppedBy: '^c' });
+  // The run's end boundary takes the queue up: its head goes out as the person's own
+  // message of a new turn — and no ask turn starts behind a stopped run.
+  await rig.until(() => model.requests.length === 1);
+  await rig.idle();
+  const wire = rig.messages(0).at(-1)!;
+  expect(wire.role).toBe('user');
+  expect(String(wire.content)).toContain('not there, the other file');
+  expect(String(wire.content)).toContain('previous turn was running');
+  expect(JSON.stringify(rig.messages(0))).not.toContain(INTERACTIVE_ASK);
+});
+
+test('a stop with an empty queue: no new turn, no note', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'datetime', args: {} }, { hold: true }], [{ text: 'Adjusted.' }]);
+  const rig = conversationRig(model);
+  const turn = rig.conv.send('do the long thing');
+  await rig.until(() => model.held);
+  // A job of the model's ends during the turn: its end waits in the inbox. Nothing is
+  // queued behind the stop.
+  const r = rig.conv.startJob({ command: 'echo during', cwd: rig.conv.shell.cwd(), by: 'model' });
+  if (!('job' in r)) throw new Error(r.refused);
+  await r.job.wait(5000);
+  await rig.until(() => rig.conv.inbox.length === 1);
+  expect(rig.conv.stop('^c')).toBe(true);
+  await turn;
+  expect(rig.conv.lastEnd).toMatchObject({ outcome: 'stopped' });
+  await rig.idle();
+  // The queue is empty: the stop takes nothing up and the interrupt adds no follow-up
+  // turn and no note. What waited in the inbox lands as rows.
+  expect(model.requests).toHaveLength(1);
+  expect(rig.conv.queue).toEqual([]);
+  expect(rig.conv.rows().filter((m) => m.role === 'bg')).toHaveLength(1);
+  expect(rig.conv.rows().filter((m) => m.role === 'note')).toEqual([]);
+  expect(rig.journal().filter((e) => e.t === 'row' && e.role === 'note')).toEqual([]);
 });
