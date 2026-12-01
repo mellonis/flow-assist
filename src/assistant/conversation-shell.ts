@@ -189,11 +189,18 @@ export async function runShell(c: Conversation, cmd: string, interactive = false
       });
     }
   } finally {
+    // The person's stop marks a run stopped even where the abort never reached it: the
+    // `!` shell dies on it, while the interactive run holds the terminal and goes on,
+    // and its return after the stop is the run's end (`canStop`'s run that goes on
+    // after its abort).
+    stopped ||= abort.signal.aborted;
     // An interactive run that was recorded goes on into the turn that looks at
     // it. The chat stays BUSY until that turn has started (the `send` waits one
     // tick, for the render that carries the command's block): a message typed
     // in between queues behind the ask, as behind any turn — never ahead of it.
-    const askNow = ask && !c.closed;
+    // The ask reads a completed run's recording; a stopped or failed end reaches
+    // the boundary below instead.
+    const askNow = ask && !c.closed && !failed && !stopped;
     c.busy = askNow;
     // A redraw still waiting would draw the block's live state over the finished one.
     paint.cancel();

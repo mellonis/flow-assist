@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Conversation, LIVE_REDRAW_MS } from '../conversation.ts';
 import { buildSecretSet, setActiveSecrets } from '../secrets.ts';
-import { fakeDeps } from './conversation-deps.ts';
+import { fakeDeps, resultItem } from './conversation-deps.ts';
 
 test('the queue: ⇥ holds one message, an image holds everything behind it, ↑ takes the last back', () => {
   const c = new Conversation(fakeDeps());
@@ -33,6 +33,25 @@ test('a failed run\'s queue is never taken up at the run\'s end boundary, whatev
   await new Promise((r) => setTimeout(r, 10));
   expect(sent).toEqual([]);
   expect(c.queue.map((m) => m.text)).toEqual(['a']);
+  c.close('park');
+});
+
+test('a failed !command with an inbox item lands it as rows and starts no turn', async () => {
+  const c = new Conversation(fakeDeps());
+  const sent: string[] = [];
+  c.send = ((text: string) => { sent.push(text); return Promise.resolve(true); }) as typeof c.send;
+  // A job's end arriving while the command runs waits in the inbox for the boundary.
+  c.busy = true;
+  c.deliver(resultItem('the job is done'));
+  c.busy = false;
+  // A `!command` that could not run ends so — and the run's end reads that outcome,
+  // whatever its caller's ok says: the item lands as a row and starts no turn.
+  c.lastEnd = { kind: 'shell', outcome: 'failed', ms: 1 };
+  c.afterTurn(true);
+  await new Promise((r) => setTimeout(r, 10));
+  expect(sent).toEqual([]);
+  expect(c.inbox).toEqual([]);
+  expect(c.rows().filter((m) => m.role === 'bg')).toHaveLength(1);
   c.close('park');
 });
 

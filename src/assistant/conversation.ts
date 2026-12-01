@@ -1842,7 +1842,7 @@ export class Conversation {
         // (`frameSteered`, previous-turn variant); the row and the journal keep the text.
         void this.send(next.text, { steered: true });
       }, 0);
-    } else if (ok && !atLimit) setTimeout(() => this.takeInbox(), 0);
+    } else if (ok && !failed && !atLimit) setTimeout(() => this.takeInbox(), 0);
     else this.takeInbox('rows');
   }
 

@@ -243,6 +243,27 @@ test('a stopped turn\'s queue runs as a new turn: the message appears as the per
   expect(model.requests).toHaveLength(3);
 });
 
+test('a stopped !command with one queued message runs it in a new turn', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'Adjusted.' }]);
+  const rig = conversationRig(model);
+  const run = rig.conv.runShell('sleep 30');
+  rig.conv.enqueue('not there, the other file');
+  await new Promise((r) => setTimeout(r, 50));
+  expect(rig.conv.stop('^c')).toBe(true); // the key's cap names the stop
+  await run;
+  expect(rig.conv.lastEnd).toMatchObject({ kind: 'shell', outcome: 'stopped' });
+  // The run's end boundary takes the queue up: its head goes out as a turn of its own.
+  await rig.until(() => model.requests.length === 1);
+  await rig.idle();
+  const wire = rig.messages(0).at(-1)!;
+  expect(wire.role).toBe('user');
+  expect(String(wire.content)).toContain('not there, the other file');
+  // The model reads it framed as written while the previous turn ran — the frame the
+  // boundary puts on a queued message it takes up in a new turn.
+  expect(String(wire.content)).toContain('previous turn was running');
+});
+
 test('a failed run\'s queue comes back into the field, it does not run', async () => {
   const model = new ScriptedModel();
   model.wire = 'anthropic'; // the wire an `error` step fails as the provider's error event
