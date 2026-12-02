@@ -5,7 +5,7 @@
 // What the one request cost goes to the block's `tokens` and the journal alone.
 import { afterEach, expect, test } from 'bun:test';
 import { btwCutMark, btwCutHolds, btwMode, btwWrap, type BtwCut } from '../assistant/btw';
-import { exportSpoke } from '../assistant/conversation-session';
+import { keepSpoke } from '../assistant/conversation-session';
 import { exportMarkdown, rowOf, type JournalEvent } from '../assistant/journal';
 import { buildSecretSet, setActiveSecrets } from '../assistant/secrets';
 import { resetSessionConfig, setConfigValue } from '../config/load';
@@ -167,7 +167,7 @@ test('an aside-only session exports: the journal path and the no-journal path', 
   await rig.until(ask.done);
 
   // `/export`'s gate opens on the exchange alone: the person did speak.
-  expect(rig.conv.messages.some((m) => exportSpoke(m.role))).toBe(true);
+  expect(rig.conv.messages.some((m) => keepSpoke(m.role))).toBe(true);
 
   // The journal path: the `btw` line renders as the exchange.
   const md = exportMarkdown(rig.journal() as JournalEvent[], { title: 'the session', id: 'sess' });
@@ -190,7 +190,43 @@ test('a session where nothing was said still refuses /export', async () => {
   const rig = conversationRig(model);
   // No rows at all — the gate stays shut and the command's refusal stands. A note is
   // furniture, not speech: it keeps the refusal too.
-  expect(rig.conv.messages.some((m) => exportSpoke(m.role))).toBe(false);
+  expect(rig.conv.messages.some((m) => keepSpoke(m.role))).toBe(false);
   rig.conv.pushNote('kept');
-  expect(rig.conv.messages.some((m) => exportSpoke(m.role))).toBe(false);
+  expect(rig.conv.messages.some((m) => keepSpoke(m.role))).toBe(false);
+});
+
+test('an aside-only session saves its state, and the rows survive a restore', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'Because the fixture races.' }]);
+  const rig = conversationRig(model);
+  const ask = asked(rig, 'why does the fixture race?');
+  await rig.until(ask.done);
+
+  // The exchange is content like any other: the session is saved.
+  rig.conv.save();
+  expect(rig.stateFiles()).toHaveLength(1);
+  const saved = rig.sessionFile(rig.conv.sessionId)!;
+  expect(saved.messages.filter((m) => m.role === 'btw' || m.role === 'btw-answer').map((m) => m.role)).toEqual(['btw', 'btw-answer']);
+  expect(saved.messages).toMatchObject([
+    { role: 'btw', content: 'why does the fixture race?', btwId: ask.btwId },
+    { role: 'btw-answer', content: 'Because the fixture races.', btwId: ask.btwId },
+  ]);
+
+  // And a restore round-trip keeps both rows as they were.
+  const back = rig.open(saved.id);
+  expect(back.messages).toMatchObject([
+    { role: 'btw', content: 'why does the fixture race?', btwId: ask.btwId },
+    { role: 'btw-answer', content: 'Because the fixture races.', btwId: ask.btwId },
+  ]);
+});
+
+test('a session where nothing was said still saves nothing', async () => {
+  const model = new ScriptedModel();
+  const rig = conversationRig(model);
+  rig.conv.save();
+  expect(rig.stateFiles()).toEqual([]);
+  // A note is furniture, not speech: the gate stays shut for it too.
+  rig.conv.pushNote('kept');
+  rig.conv.save();
+  expect(rig.stateFiles()).toEqual([]);
 });

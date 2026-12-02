@@ -24,13 +24,14 @@ import type { Conversation } from './conversation.js';
 // `sessionFingerprint` reads back for a file that does not exist.
 export const NO_FILE: SessionFingerprint = { rev: 0, mtimeMs: 0, size: 0 };
 
-// Something the person said or did: a message, or a `!command` they ran. A session
-// with neither is not worth saving.
+// Something the person said or did: a message, or a `!command` they ran. `keepPersonWork`
+// asks it — whether the conversation has begun with the person's own words already.
 export const personSpoke = (role: string) => role === 'user' || role === 'shell';
-// What `/export` counts as the person having spoken: a message or a `!command`, and one
-// `/btw` aside (its question row and its answer row are that exchange). A note is
-// furniture, not speech — a session of notes only still says "nothing has been said".
-export const exportSpoke = (role: string) => personSpoke(role) || role === 'btw' || role === 'btw-answer';
+// What counts as the person having spoken, enough to keep: a message, a `!command` they
+// ran, or a `/btw` aside (its question row and its answer row are that exchange). A note
+// is furniture, not speech. Both gates that ask it read this: the save (writeSession,
+// below) and `/export` (src/plugins/assistant.ts).
+export const keepSpoke = (role: string) => personSpoke(role) || role === 'btw' || role === 'btw-answer';
 
 // A session belongs to the project it started in (sessions.ts, `projectOf`), decided
 // when it gets its id and kept for its life; its files live in that project's directory
@@ -270,7 +271,7 @@ export function writeSession(c: Conversation, opts: { silent?: boolean } = {}): 
   if (c.closed) return;
   if (c.saveTimer) { clearTimeout(c.saveTimer); c.saveTimer = null; }
   const dir = c.deps.sessionsDir();
-  if (!dir || !c.currentRows().some((m) => personSpoke(m.role))) return; // nothing said or run yet
+  if (!dir || !c.currentRows().some((m) => keepSpoke(m.role))) return; // nothing said or run yet
   try {
     const snap = snapshotSession(c);
     const home = homeOf(c, snap.id) ?? projectHome(dir, snap.project ?? null);
