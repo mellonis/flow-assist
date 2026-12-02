@@ -18,6 +18,19 @@ const settleUntil = (ok: () => boolean, ms = 20_000) => settleUntilShared(ok, { 
 const ROOT = process.cwd();
 const SOCKET_NAME = 'flow-assist.sock';
 
+// The daemon's own word that it is up — its listening line — before a pin sends it work.
+// A daemon that ended without saying it fails with what it wrote instead of reading as a
+// slow turn.
+async function listening(daemon: Daemon): Promise<void> {
+  const state = await Promise.race([
+    settleUntil(() => daemon.err().includes('listening')).then(() => 'up' as const, () => 'timeout' as const),
+    daemon.proc.exited.then(() => 'exit' as const),
+  ]);
+  if (state === 'up') return;
+  const why = state === 'exit' ? 'ended before it listened' : 'never said it listened';
+  throw new Error(`the daemon ${why}: ${daemon.err().trim() || '(nothing on stderr)'}`);
+}
+
 // Bun's process, server and unix-socket calls — the ones this file needs; their full
 // type definitions are not part of the typecheck (the convention of
 // `src/remote/transport-socket.ts`).
@@ -102,7 +115,10 @@ class StubModel {
 }
 
 // ─── the daemon and its client ──────────────────────────────────────────────
-interface Daemon { dir: string; stateDir: string; socket: string; sessions: string; proc: Proc }
+// `err()` is everything the daemon wrote to stderr so far: its listening line, and the one
+// line a refused start says. A pin waits on it, so a daemon that never came up fails with
+// its own words instead of reading as a slow turn.
+interface Daemon { dir: string; stateDir: string; socket: string; sessions: string; proc: Proc; err(): string }
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -131,7 +147,20 @@ function startDaemon(model: StubModel, reuse?: Daemon): Daemon {
     stdout: 'pipe',
     stderr: 'pipe',
   });
-  const daemon: Daemon = { dir, stateDir, socket: path.join(stateDir, SOCKET_NAME), sessions, proc };
+  // The child's stderr is read as it comes: a pin that waits on the daemon can say why it
+  // is not there (a refused start names the socket), and a full pipe never holds it.
+  let err = '';
+  const reader = proc.stderr?.getReader();
+  void (async () => {
+    if (!reader) return;
+    const decoder = new TextDecoder();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      err += decoder.decode(value, { stream: true });
+    }
+  })().catch(() => { /* the stream goes with the process */ });
+  const daemon: Daemon = { dir, stateDir, socket: path.join(stateDir, SOCKET_NAME), sessions, proc, err: () => err };
   cleanups.push(async () => {
     proc.kill();
     await proc.exited;
@@ -207,6 +236,78 @@ const lastUser = (body: { messages: Array<{ role: string; content?: unknown }> }
   const m = [...body.messages].reverse().find((x) => x.role === 'user');
   return typeof m?.content === 'string' ? m.content : JSON.stringify(m?.content ?? '');
 };
+
+// A session's journal as it stands: one object per line.
+const journalLines = (file: string): Array<Record<string, unknown>> =>
+  fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+
+// The daemon's exit, awaited with a deadline: a shutdown that hangs fails the pin instead
+// of hanging the rig.
+async function exitWithin(proc: Proc, ms = 8_000): Promise<number | 'timeout'> {
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  const code = await Promise.race([
+    proc.exited,
+    new Promise<'timeout'>((resolve) => { deadline = setTimeout(() => resolve('timeout'), ms); }),
+  ]);
+  clearTimeout(deadline);
+  return code;
+}
+
+// One daemon mid-turn, ended by `signal`: what the one ordered shutdown must leave behind
+// — the turn's closing journal line once, the session's lock released, the daemon's own
+// name free, and the mirror a menubar reads left as the last snapshot of a live session.
+// Shared by the SIGTERM pin and the SIGINT and SIGHUP ones: the contract is the same
+// whichever signal a person or a supervisor sends.
+async function shutdownUnderSignal(signal: 'SIGTERM' | 'SIGINT' | 'SIGHUP', code: number): Promise<void> {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'never delivered' }]).holdNext();
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  await listening(daemon);
+  await client.send('desk', 'begin the work');
+
+  // The turn is the daemon's: its request reached the model, and the mirror a watcher
+  // reads names the chat `working` under the daemon's own pid.
+  await settleUntil(() => model.requests.length === 1);
+  let working: { file: string; state: Record<string, unknown> } | undefined;
+  await settleUntil(() => !!(working = mirrorOf(daemon, 'working')), 10_000);
+  const file = working!.file;
+  const alive = fs.readFileSync(file, 'utf8');
+  const sessionDir = path.dirname(file);
+  const sessionId = path.basename(file).replace(/\.state\.json$/, '');
+  const lockFile = path.join(sessionDir, `${sessionId}.lock`);
+  const journalFile = path.join(sessionDir, `${sessionId}.log.jsonl`);
+  // The journal as it stands with the turn running: its `end` line is the shutdown's.
+  expect(fs.readFileSync(journalFile, 'utf8')).not.toContain('"t":"end"');
+
+  // The signal is the daemon's only way out, and it runs its one ordered shutdown. The
+  // TUI closing at that same moment is a client's death: it must add nothing to it.
+  const startedAt = Date.now();
+  daemon.proc.kill(signal);
+  client.close();
+  const ended = await exitWithin(daemon.proc);
+  // Not swallowed and not lingered: the wait status names the signal that ended it.
+  expect(ended).toBe(code);
+  expect(Date.now() - startedAt).toBeLessThan(5_000);
+
+  // Journals written: the turn the abort cut off says how it ended, once — the abort's
+  // `stopKey` is `exit`, and no second path wrote a line of its own.
+  const ends = journalLines(journalFile).filter((l) => l.t === 'end');
+  expect(ends).toHaveLength(1);
+  expect(ends[0]).toMatchObject({ stopped: 'exit' });
+
+  // Locks released: the session's lock is gone, not left stale, and the daemon's own name
+  // is free for the next `serve`.
+  expect(fs.existsSync(lockFile)).toBe(false);
+  expect(fs.existsSync(path.join(daemon.stateDir, `${SOCKET_NAME}.lock`))).toBe(false);
+
+  // Mirrors last: the writer stopped after the sessions closed, so the file a menubar
+  // reads is the last snapshot of the live session, under the daemon's own pid — never
+  // removed by a final tick that saw the empty list the close leaves behind.
+  expect(fs.readFileSync(file, 'utf8')).toBe(alive);
+  expect((JSON.parse(alive) as { pid: number }).pid).toBe(daemon.proc.pid);
+}
 
 // ─── tests ──────────────────────────────────────────────────────────────────
 
@@ -554,59 +655,87 @@ test('a stopped turn over the wire takes its queue head up in a new turn', async
 }, 30_000);
 
 test('SIGTERM in the middle of a turn: one ordered shutdown — journals written, locks released, mirrors last', async () => {
+  // The model's request is still held when the daemon goes: it aborted its own fetch and
+  // died, so the stub's answer has nowhere to go — the afterEach stops the server holding it.
+  await shutdownUnderSignal('SIGTERM', 143);
+}, 30_000);
+
+test('SIGINT runs the same one ordered shutdown, ending with its own wait status', async () => {
+  await shutdownUnderSignal('SIGINT', 130);
+}, 30_000);
+
+test('SIGHUP runs the same one ordered shutdown, ending with its own wait status', async () => {
+  await shutdownUnderSignal('SIGHUP', 129);
+}, 30_000);
+
+test('SIGTERM while a command runs: the shutdown waits for its closing lines, and answers a peer honestly', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());
-  model.script([{ text: 'never delivered' }]).holdNext();
   const daemon = startDaemon(model);
+  // A command that stays in flight until the signal kills it, and whose child outlives the
+  // process-group kill holding the output pipe — the shape `CLOSE_GRACE_MS` exists for, and
+  // the one where the run cannot unwind inside the same loop turn as the signal. The
+  // child lives two seconds, so nothing is left behind once the rig is done.
+  const marker = path.join(daemon.dir, 'root', 'command-started');
+  const command = `touch '${marker}'; set -m; sleep 2 & exec sleep 30`;
+  model.script([{ tool: 'run_command', args: { command } }], [{ text: 'the command ended' }]);
   const client = connect(daemon);
-  await client.send('desk', 'begin the work');
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
 
-  // The turn is the daemon's: its request reached the model, and the mirror a watcher
-  // reads names the chat `working` under the daemon's own pid.
-  await settleUntil(() => model.requests.length === 1);
-  let working: { file: string; state: Record<string, unknown> } | undefined;
-  await settleUntil(() => !!(working = mirrorOf(daemon, 'working')), 10_000);
-  const file = working!.file;
-  const alive = fs.readFileSync(file, 'utf8');
-  const sessionDir = path.dirname(file);
-  const sessionId = path.basename(file).replace(/\.state\.json$/, '');
+  await listening(daemon);
+  await client.send('desk', 'run the build');
+  await settleUntil(() => events.some((ev) => ev.type === 'ask' && ev.kind === 'confirm'), 20_000);
+  // The session's files are known before the command starts: the mirror names the chat
+  // while its y/n waits.
+  let waiting: { file: string; state: Record<string, unknown> } | undefined;
+  await settleUntil(() => !!(waiting = mirrorOf(daemon, 'waiting')), 10_000);
+  const sessionDir = path.dirname(waiting!.file);
+  const sessionId = path.basename(waiting!.file).replace(/\.state\.json$/, '');
   const lockFile = path.join(sessionDir, `${sessionId}.lock`);
   const journalFile = path.join(sessionDir, `${sessionId}.log.jsonl`);
-  // The journal as it stands with the turn running: its `end` line is the shutdown's.
-  expect(fs.readFileSync(journalFile, 'utf8')).not.toContain('"t":"end"');
 
-  // The signal is the daemon's only way out, and it runs its one ordered shutdown. The
-  // TUI closing at that same moment is a client's death: it must add nothing to it.
+  client.answerConfirm('desk', true);
+  await settleUntil(() => fs.existsSync(marker), 10_000);
+  // The call is under way: its start is in the journal, its result is not.
+  const running = journalLines(journalFile);
+  expect(running.some((l) => l.t === 'call-start')).toBe(true);
+  expect(running.some((l) => l.t === 'call')).toBe(false);
+
+  // A second peer, attached before the signal: a verb it asks while the shutdown settles
+  // is a reply the daemon owes, not a push it may drop.
+  const late = connect(daemon);
+  await late.attach();
+
   const startedAt = Date.now();
   daemon.proc.kill('SIGTERM');
   client.close();
-  let deadline: ReturnType<typeof setTimeout> | undefined;
-  const code = await Promise.race([
-    daemon.proc.exited,
-    new Promise<'timeout'>((resolve) => { deadline = setTimeout(() => resolve('timeout'), 8_000); }),
-  ]);
-  clearTimeout(deadline);
-  // Not swallowed and not lingered: the wait status names the signal that ended it.
+  // The signal's delivery is the daemon's to take: a verb that lands before it is an
+  // ordinary attach. Once the shutdown has begun the ask must be answered honestly, so the
+  // pin asks again until one lands in that window; a daemon that died first answers none.
+  let refusal = '';
+  while (!refusal && Date.now() - startedAt < 2_000) {
+    refusal = await Promise.race([
+      late.attach().then(() => '', (e: Error) => e.message),
+      new Promise<string>((resolve) => setTimeout(() => resolve('timeout'), 500)),
+    ]);
+    if (refusal === 'timeout') break;
+    if (!refusal) await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const code = await exitWithin(daemon.proc);
   expect(code).toBe(143);
   expect(Date.now() - startedAt).toBeLessThan(5_000);
 
-  // Journals written: the turn the abort cut off says how it ended, once — the abort's
-  // `stopKey` is `exit`, and no second path wrote a line of its own.
-  const lines = fs.readFileSync(journalFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
-  const ends = lines.filter((l) => l.t === 'end');
+  // The command's result and the turn's end both landed: the shutdown waited for the run
+  // to unwind instead of ending one loop turn after the signal.
+  const closing = journalLines(journalFile);
+  expect(closing.filter((l) => l.t === 'call')).toHaveLength(1);
+  expect(closing.find((l) => l.t === 'call')).toMatchObject({ name: 'run_command' });
+  const ends = closing.filter((l) => l.t === 'end');
   expect(ends).toHaveLength(1);
   expect(ends[0]).toMatchObject({ stopped: 'exit' });
-
-  // Locks released: the session's lock is gone, not left stale, and the daemon's own name
-  // is free for the next `serve`.
+  // And the session's lock went with it.
   expect(fs.existsSync(lockFile)).toBe(false);
-  expect(fs.existsSync(path.join(daemon.stateDir, `${SOCKET_NAME}.lock`))).toBe(false);
-
-  // Mirrors last: the writer stopped after the sessions closed, so the file a menubar
-  // reads is the last snapshot of the live session, under the daemon's own pid — never
-  // removed by a final tick that saw the empty list the close leaves behind.
-  expect(fs.readFileSync(file, 'utf8')).toBe(alive);
-  expect((JSON.parse(alive) as { pid: number }).pid).toBe(daemon.proc.pid);
-  // The model's request is still held: the daemon aborted its own fetch and died, so the
-  // stub's answer has nowhere to go — the afterEach stops the server that holds it.
+  // A stopped daemon still answers what it can: the refusal is the reply, not a dropped line.
+  expect(refusal).toBe('the daemon is stopping');
 }, 30_000);

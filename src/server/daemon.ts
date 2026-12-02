@@ -24,6 +24,7 @@ import path from 'node:path';
 import { LineSplitter } from '@flow-assist/remote';
 import { hostStateDir, loadConfig } from '../config/load.js';
 import { createBrain } from '../assistant/brain.js';
+import type { Conversation } from '../assistant/conversation.js';
 import { acquireLock, makeLockToken, releaseLock, sessionsDir } from '../assistant/sessions.js';
 import { redactDeep, redactSecrets } from '../assistant/secrets.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
@@ -59,6 +60,15 @@ declare const Bun: {
 
 export const DAEMON_SOCKET = 'flow-assist.sock';
 
+// How long the daemon's exit gives a run it aborted to write its closing journal lines.
+// The wait is polled because unwinding is not always a microtask: a model request's is,
+// but a turn inside a command writes its `call` line and its `end` line only once the
+// child is reaped, and a child that outlives the process-group kill holds the output pipe
+// until `runShell`'s close grace expires. It is bounded, so a run that cannot unwind never
+// holds the exit.
+const SETTLE_POLL_MS = 25;
+const SETTLE_MAX_MS = 1_000;
+
 // Where the daemon listens: the host state dir's own file, resolved on every call (under
 // `bun test` a temp dir of the process, never the person's).
 export const daemonSocketPath = (): string => path.join(hostStateDir(), DAEMON_SOCKET);
@@ -71,8 +81,11 @@ export interface ServeDeps {
 }
 
 // A client as the daemon writes to it: the connection's line queue, and what of the read
-// side it asked for (`subscribe`, `events`).
-interface Peer { send(line: string): void; wants: { snapshot: boolean; events: boolean } }
+// side it asked for (`subscribe`, `events`). `send` is a push and is dropped once the
+// daemon is stopping; `reply` answers a request the client waits on, so a peer still
+// connected is written to whatever the daemon's state — an honest refusal beats a line the
+// client never hears.
+interface Peer { send(line: string): void; reply(line: string): void; wants: { snapshot: boolean; events: boolean } }
 
 export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<void> {
   const socket = path.join(stateDir, DAEMON_SOCKET);
@@ -144,10 +157,10 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     };
 
     const answer = (peer: Peer, n: number, body: Record<string, unknown> = {}): void => {
-      peer.send(JSON.stringify({ n, ok: true, ...body } satisfies WireReply));
+      peer.reply(JSON.stringify({ n, ok: true, ...body } satisfies WireReply));
     };
     const refuse = (peer: Peer, n: number, error: string): void => {
-      peer.send(JSON.stringify({ n, ok: false, error } satisfies WireReply));
+      peer.reply(JSON.stringify({ n, ok: false, error } satisfies WireReply));
     };
 
     const handle = async (peer: Peer, line: string): Promise<void> => {
@@ -240,7 +253,12 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
               return;
             }
           };
-          const peer: Peer = { wants: { snapshot: false, events: false }, send: (line) => { if (gone || stopping) return; queue.push(Buffer.from(`${line}\n`)); flush(); } };
+          const peer: Peer = {
+            wants: { snapshot: false, events: false },
+            // A push is dropped once the daemon is stopping; a reply to a request is not.
+            send: (line) => { if (gone || stopping) return; queue.push(Buffer.from(`${line}\n`)); flush(); },
+            reply: (line) => { if (gone) return; queue.push(Buffer.from(`${line}\n`)); flush(); },
+          };
           peers.add(peer);
           // One streaming decoder here too: a character split across two chunks is
           // completed by the next one rather than read as two broken halves.
@@ -267,9 +285,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
 
     // ── the one way out
     // A termination signal runs the brain's ordered shutdown once and then ends this
-    // process; nothing else here ends it (a client's death is a client's). The handlers go
-    // before anything the shutdown waits on, and the signal is re-raised at the end, so the
-    // wait status names it and nothing is swallowed.
+    // process; nothing else here ends it (a client's death is a client's). The handlers stay
+    // until the shutdown has run, and the signal is re-raised at the end, so the wait status
+    // names it and nothing is swallowed.
     const signals = ['SIGTERM', 'SIGHUP', 'SIGINT'] as const;
     const handlers = Object.fromEntries(signals.map((sig) => [sig, () => shutdown(sig)])) as Record<(typeof signals)[number], () => void>;
     function shutdown(signal: (typeof signals)[number]): void {
@@ -278,15 +296,23 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       // left to take the process mid-shutdown — and go just before the signal is re-raised.
       if (stopping) return;
       stopping = true;
+      // What is running now, read before the close empties the registry: a turn, a
+      // `!command`, a slash command — a child's as well as a session's. A run parked on a
+      // y/n or on an answer from its parent never unwinds (the shutdown answers neither),
+      // so waiting on it would only burn the deadline.
+      const settling: Conversation[] = [];
+      const walk = (c: Conversation): void => {
+        if (c.busy && !c.confirm && !c.parentAsk) settling.push(c);
+        for (const child of c.children) walk(child);
+      };
+      for (const c of brain.registry.live()) walk(c);
       // The ordered shutdown of the one brain (src/assistant/brain.ts): every background
       // shell killed, every session saved and its lock released, each child's stop-line
       // written, every run in flight aborted with `exit` as its stop key, and the mirror
       // stopped last. A pending y/n is left pending — it is nobody's to answer here.
       brain.closeAll('server');
-      // A run the abort cut off writes its journal line in a microtask of its own. One
-      // turn of the loop lets it land before the signal takes the process, so the record
-      // says how the turn ended instead of stopping mid-line.
-      setTimeout(() => {
+      const deadline = Date.now() + SETTLE_MAX_MS;
+      const finish = (): void => {
         for (const sig of signals) process.off(sig, handlers[sig]);
         // The name goes with the daemon: the next `serve` binds afresh, and no lock is
         // left behind to be taken over as stale.
@@ -297,7 +323,16 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
         // wait status names it; a listener someone else still holds makes the exit plain.
         if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
         else process.exit(0);
-      }, 0);
+      };
+      // A run the abort cut off writes its closing lines as it unwinds: a model request's
+      // in a microtask, a command's once its child is reaped (or after `runShell`'s close
+      // grace). Let them land before the signal takes the process, and stop waiting at the
+      // deadline so a run that cannot unwind never holds the exit.
+      const settle = (): void => {
+        if (settling.some((c) => c.busy) && Date.now() < deadline) { setTimeout(settle, SETTLE_POLL_MS); return; }
+        finish();
+      };
+      settle();
     }
     for (const sig of signals) process.on(sig, handlers[sig]);
   } catch (e) {
