@@ -138,6 +138,52 @@ test('an attach is a read: a drop before its answer carries it to the next conne
   expect(client.snapshot().conversations).toMatchObject([{ id: 'desk', status: 'working' }]);
 });
 
+// A verb whose whole frame was written and whose reply dies with the connection: the caller
+// is settled when the connection goes, never left waiting for `close()`.
+test('a dropped connection settles an unanswered send and askUser: send says false', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const sent = client.send('desk', 'go');
+  const asked = client.askUser('desk', [{ question: 'value?', options: [] }]);
+  await waitUntil(() => {
+    const ops = conns[0]!.lines().map((l) => (JSON.parse(l) as { op?: string }).op);
+    return ops.includes('send') && ops.includes('askUser');
+  }, 2_000, 'both verbs on the wire');
+  // The connection dies before the daemon answers either. Both frames are whole on it, so
+  // neither is asked again; the callers are told instead of hanging.
+  conns[0]!.drop();
+  const settled = <T>(p: Promise<T>): Promise<T | 'waiting'> =>
+    Promise.race([p, new Promise<'waiting'>((r) => setTimeout(() => r('waiting'), 1_000))]);
+  // Nothing says the daemon took the turn up, so the truthful answer is that nothing was
+  // sent — the chat gives the typed line back.
+  expect(await settled(sent)).toBe(false);
+  expect(await settled(asked.catch((e: Error) => `rejected: ${e.message}`)))
+    .toBe('rejected: askUser: the request was lost with the connection');
+});
+
+// A connection the client has replaced says nothing about the one that replaced it: a late
+// `close`/`error` from the old socket must not clobber the live connection.
+test('a superseded connection’s late close leaves the live one alone', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  conns[0]!.drop();
+  await waitUntil(() => conns.length === 2, 2_000, 'the reconnect');
+  await waitUntil(() => conns[1]!.lines().length >= 3, 2_000, 'the new handshake');
+  // The dead connection reports itself again, after the new one is live.
+  conns[0]!.drop();
+  // The live connection is still the one the client writes to, and no third one is opened.
+  client.stop('desk', 'esc');
+  await waitUntil(() => conns[1]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'stop'), 2_000, 'the stop on the live connection');
+  await new Promise((r) => setTimeout(r, 150));
+  expect(conns).toHaveLength(2);
+});
+
 // The drawn screen's identity (`draw`): a view holding one re-renders exactly when
 // something in it moves — the contract chat-spec.md pins for `useSyncExternalStore`. The
 // same for an id nothing draws: the screen of a conversation that has not begun is ONE

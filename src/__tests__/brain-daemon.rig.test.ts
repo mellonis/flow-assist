@@ -58,6 +58,9 @@ class StubModel {
   // is running on the daemon, which is where a client's death must leave it.
   private gate: Promise<void> | null = null;
   private releaseGate: (() => void) | null = null;
+  // A turn whose system prompt says it is a background worker fails with this refusal
+  // instead of answering — a child's failed turn, never the conversation's own.
+  private workerFailure: { status: number; message: string } | null = null;
   url = '';
 
   start(): this {
@@ -66,6 +69,7 @@ class StubModel {
     return this;
   }
   script(...turns: Step[][]): this { this.turns.push(...turns); return this; }
+  failWorker(status: number, message: string): this { this.workerFailure = { status, message }; return this; }
   stop(): void { this.server?.stop(true); this.server = null; }
   // Holds the NEXT request until `release` — one-shot, so turns after it run at once.
   holdNext(): this {
@@ -82,6 +86,12 @@ class StubModel {
   private async serve(req: Request): Promise<Response> {
     const body = (await req.json()) as { messages: Array<{ role: string; content?: unknown }>; stream?: boolean };
     this.requests.push(body);
+    const worker = body.messages.some((m) => m.role === 'system' && String(m.content).includes('You are a background worker'));
+    if (worker && this.workerFailure) {
+      const { status, message } = this.workerFailure;
+      this.workerFailure = null;
+      return new Response(JSON.stringify({ error: { message } }), { status, headers: { 'content-type': 'application/json' } });
+    }
     // The turn is taken before the hold: a held request keeps ITS answer, and the turn a
     // later request gets is the next one.
     const turn = this.turns.shift() ?? [{ text: '(the script has no more turns)' }];
@@ -471,6 +481,27 @@ test('the wire carries no secret: a row and an end are redacted before they are 
   expect(wire).toContain('‹secret');
 });
 
+test('a toast the daemon raises is redacted too: a secret in a failed child’s error never crosses the wire', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  const secret = 'sk-daemon-stub-secret-1234';
+  // The child's turn fails with a provider refusal that echoes the token; the failure is a
+  // toast (`⚠ <label> failed: …`), not a row, and the socket takes the secret out at the
+  // broadcast boundary.
+  model.failWorker(400, `the token ${secret} is not allowed`);
+  model.script([{ tool: 'subagent', args: { task: 'job' } }], [{ text: 'the parent carried on' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+
+  await client.send('quiet', 'start it');
+  await settleUntil(() => events.some((ev) => ev.type === 'toast' && ev.text.includes('failed')), 20_000);
+  const toast = events.find((ev): ev is Extract<BrainEvent, { type: 'toast' }> => ev.type === 'toast' && ev.text.includes('failed'))!;
+  expect(toast.text).not.toContain(secret);
+  expect(toast.text).toContain('‹secret');
+}, 30_000);
+
 test('a /skill send crosses the wire, and a verb the wire cannot carry is answered readably', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());
@@ -492,6 +523,10 @@ test('a /skill send crosses the wire, and a verb the wire cannot carry is answer
   expect(dismissed.ok).toBe(false);
   expect(String(dismissed.error)).toContain('answerConfirm');
   expect(String(dismissed.error)).toContain('unavailable over the daemon');
+  // `send` carries the two flags the surface names and the `/skill` body; a host-only option
+  // is refused by name, never dropped in silence.
+  const unsendable = await rawLine(daemon.socket, { n: 9, op: 'send', id: 'skillful', text: 'go', opts: { bogus: true } });
+  expect(unsendable).toEqual({ n: 9, ok: false, error: 'send opts.bogus is unavailable over the daemon' });
 });
 
 test('a dropped connection reconnects and re-subscribes; the daemon that answers again takes over the stale lock', async () => {

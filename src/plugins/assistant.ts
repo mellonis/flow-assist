@@ -2870,7 +2870,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                       setField('');
                       let yes: boolean | null;
                       try { yes = await client.askConfirm(conv.key, agentTrustRequest(agent, id, mode, agentChanged(agent))); }
-                      catch (e) { refused(e); return; }
+                      catch (e) { setField(typed); refused(e); return; }
                       if (yes === null) { setField(typed); host.notify(); return; }
                       if (!yes) { conv.pushNote(`@${id} was not started: its file is not trusted.`); host.notify(); return; }
                     }
@@ -2938,7 +2938,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     setField('');
                     let yes: boolean | null;
                     try { yes = await client.askConfirm(conv.key, skillTrustRequest(skill, id, skillChanged(skill), trust), 'skill'); }
-                    catch (e) { refused(e); return; }
+                    catch (e) { setField(typed); refused(e); return; }
                     if (yes === null) { setField(typed); host.notify(); return; }
                     if (!yes) { conv.pushNote(`skill «${id}» was not ${trust ? 'trusted' : 'loaded'}: its content is not trusted.`); host.notify(); return; }
                     const again = read();

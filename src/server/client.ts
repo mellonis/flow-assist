@@ -79,8 +79,9 @@ const frame = (body: Record<string, unknown>, opts: { handshake?: boolean } = {}
 // carried (`attach`'s conversations and rows; the rest answer as accepted), `fail` is the
 // daemon's readable refusal — a verb it cannot carry, or a stale answer. A `read` is asked
 // again on a reconnect (a read's answer belongs to the brain); anything else goes out ONCE
-// (a verb that must never run twice), its caller told how it fared (`lost` — the
-// at-most-once trade-off: a frame half written on a dying connection changed nothing).
+// (a verb that must never run twice). A reply that dies with the connection never comes, so
+// `lost` settles the caller — the at-most-once trade-off: the frame was whole on the wire or
+// it was not, and a verb already sent is never repeated.
 interface Pending {
   body: Record<string, unknown>;
   take: (got: Record<string, unknown>) => void;
@@ -95,7 +96,8 @@ export class SocketBrainClient implements BrainClient {
   // connection took: a frame half on the wire cannot be continued by another connection,
   // and no verb can be repeated for it (a verb answers at acceptance, not at an ack) — the
   // hardening for later is an idempotent request id on the wire. A frame that never
-  // started waits here and goes out whole on the next connection.
+  // started waits here and goes out whole on the next connection; a frame already whole on
+  // the wire had its caller settled when the connection went.
   //
   // A `handshake` frame (the connection's own `subscribe`/`events`/`snapshot`) is not a
   // verb and is not kept across a drop: every connection asks for what the read side
@@ -206,7 +208,9 @@ export class SocketBrainClient implements BrainClient {
         body,
         take: (got) => resolve(got.accepted !== false),
         fail: () => resolve(false),
-        lost: () => resolve(true),
+        // Its reply died with the connection: nothing says the daemon took the turn up, so
+        // the truthful answer is that nothing was sent — the chat gives the typed line back.
+        lost: () => resolve(false),
       });
       this.push(body);
     });
@@ -345,12 +349,13 @@ export class SocketBrainClient implements BrainClient {
   private dropped(gen: number): void {
     if (gen !== this.generation) return;
     this.conn = null;
-    // A half-written verb is not a verb: the next connection carries whole lines only, so
-    // the rest of it dies here rather than reaching a daemon as a fragment it would
-    // refuse. An action that already went out is either wholly there or lost with the
-    // connection (at-most-once) — its caller is told (`lost`) rather than left waiting.
-    // Frames never begun are kept — a read's answer belongs to the brain and is asked
-    // again by `open`; an action goes out once from the queue it waits in.
+    // A half-written action is not an action: the next connection carries whole lines
+    // only, so the rest of it dies here rather than reaching a daemon as a fragment it
+    // would refuse. An action goes out ONCE — whole and shifted off the queue, or cut with
+    // this connection — and a reply that dies with it is never coming, so its caller is
+    // told (`lost`) rather than left waiting for an answer that cannot arrive. A frame
+    // never begun is kept and goes out whole on the next connection; a read is kept too,
+    // its answer belonging to the brain and asked again by `open`.
     for (const f of this.queue) {
       if (f.handshake || f.sent === 0 || f.n === undefined) continue;
       const waiting = this.pending.get(f.n);
@@ -361,6 +366,15 @@ export class SocketBrainClient implements BrainClient {
     }
     this.queue = this.queue.filter((f) => !f.handshake && f.sent === 0 && (f.n === undefined || this.pending.get(f.n)?.read !== true));
     for (const f of this.queue) f.sent = 0;
+    // An action whose frame already left the queue — written whole before the connection
+    // died — is settled the same way: its reply cannot come, and waiting would hang until
+    // `close()`.
+    const queued = new Set(this.queue.map((f) => f.n));
+    for (const [n, waiting] of this.pending) {
+      if (waiting.read === true || queued.has(n)) continue;
+      this.pending.delete(n);
+      waiting.lost?.();
+    }
     if (this.ending) return;
     if (this.retry) return;
     const retry = setTimeout(() => { this.retry = null; this.open(); }, this.delay);
