@@ -1,8 +1,8 @@
 // The brain as a client sees it: the read side (a snapshot of the conversations and a
 // subscription to changes), the live stream (rows, a turn's end and what waits for the
 // person, as data), and the write side — the verbs the chat already has on a conversation.
-// One interface serves the in-process client (`./local.ts`) and the socket one a daemon
-// speaks (a later task): what crosses either door is declared here, serializable, and
+// One interface serves the in-process client (`./local.ts`) and the socket client a daemon
+// speaks (`./client.ts`): what crosses either door is declared here, serializable, and
 // nowhere else.
 //
 // The types are derived from the display state the chat already reads (`ChatMsg`,

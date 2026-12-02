@@ -844,7 +844,9 @@ test('a TUI-shaped client answers a question with words, and the answer and the 
   const state = asked.ask!.state;
   expect(state?.questions[0]?.question).toBe('what size should it be?');
 
-  // The person's own words, as the chat's free-text path gives them.
+  // The person's own words, as the chat's question wizard submits them (`answerQuestion` /
+  // `stepParentAsk` on the state its keys stepped); the wire carries the same answer as one
+  // line.
   client.answerAsk('desk', 'forty-two');
   await settleUntil(() => model.requests.length === 2, 20_000);
   // The answer returned: the words are the tool's result, and the reply streams back as

@@ -102,9 +102,10 @@ export type ParseResult =
   | { cmd: 'version'; args: string[] };
 
 // Maps argv to a subcommand. Pure: no I/O, no config reads — easy to unit-test.
-// A prompt is ANY argv that does not start with `config`/`plugins`/`--help`/
-// `--version`; an empty argv starts the interactive TUI. `--allow-writes` counts only
-// before the prompt: once the prompt has begun, it is a word of it.
+// The first word, case-insensitively, names `help`/`version`/`config`/`plugins`/`serve`
+// (with `--help`/`-h`/`--version`/`-v` as their short forms); an empty argv starts the
+// interactive TUI; ANY other argv is a prompt. `--allow-writes` counts only before the
+// prompt: once the prompt has begun, it is a word of it.
 export function parseCli(argv: string[]): ParseResult {
   const args = argv ?? [];
   const first = (args[0] ?? '').toLowerCase();

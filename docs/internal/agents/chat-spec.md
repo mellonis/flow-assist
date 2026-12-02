@@ -428,8 +428,9 @@ there is no `/fullscreen`.
   uses): the TTY backend asks for the kitty keyboard protocol, under which a terminal
   tells ⇧⏎ from ⏎, and one without it (Terminal.app) sends ⇧⏎ as a plain ⏎, which
   sends — Alt+⏎ is the key every terminal with an Alt sends as its own.
-- **The chat draws a `Conversation`'s snapshot** (`src/assistant/conversation.ts`)
-  through `useSyncExternalStore`: the list, the busy mark, the status line's activity,
+- **The chat draws what its brain client hands it** (`client.draw(id)` —
+  `src/server/protocol.ts`; `local.ts` in process, `client.ts` for a daemon) through
+  `useSyncExternalStore`: the list, the busy mark, the status line's activity,
   the y/n, the question, the queue, the auto mode — one object, the same until something
   drawn changes, and around the SAME `messages` array until the list itself is replaced
   (the rows' memo keys on it). A write that changes nothing tells nobody. The chat's
