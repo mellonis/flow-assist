@@ -231,7 +231,7 @@ test('a write’s y/n that arrives while the picker is up is drawn over it and a
   await settle(20);
   const frame = ui.backend.lastFrame!;
   expect(frame).toContain('Sessions ·');
-  expect(rowOf(frame, 'filter ›')).toMatch(/filter ›\s*│/);
+  expect(rowOf(frame, 'filter ❯')).toMatch(/filter ❯\s*│/);
   ui.app.unmount();
 });
 

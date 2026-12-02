@@ -2946,8 +2946,8 @@ export function renderSessionPicker({ width, height, theme, picker, own = 'idle'
           h(Text, { bold: true, color: m.warn, wrap: 'truncate' }, `Delete «${cutStep(doomed, Math.max(1, inner - cellWidth('Delete «»?')))}»?`),
           h(Text, { bold: true, color: m.warn, wrap: 'truncate' }, deleteKeys))
     : picker.mode === 'rename'
-    ? pickerField('title › ', picker.name, picker.nameCaret, m)
-    : pickerField('filter › ', picker.filter, picker.caret, m);
+    ? pickerField('title ❯ ', picker.name, picker.nameCaret, m)
+    : pickerField('filter ❯ ', picker.filter, picker.caret, m);
   const hint = picker.mode === 'delete' ? ''
     : picker.mode === 'rename' ? `${CAP.enter} save · ${CAP.esc} back`
     // `Esc close` comes before the picker's own keys: the row is cut at the frame's
