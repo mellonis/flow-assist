@@ -114,6 +114,7 @@ type ChatCommand = HistoryCommand & ChatCommandDef;
 const CHAT_COMMAND_DEFS: ChatCommand[] = [
   { name: 'compact', description: 'fold the conversation into a handoff summary' },
   { name: 'context', description: 'what fills the model\'s context' },
+  { name: 'btw', description: 'ask a side question without entering the conversation' },
   { name: 'diff', description: 'working-tree changes in a split panel' },
   { name: 'subagent', description: 'start a subagent from an agent file' },
   { name: 'sub', description: 'start a subagent from an agent file' },
@@ -2678,6 +2679,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 setField('');
                 toggleDiff();
                 return;
+              case 'btw': {
+                // `/btw <question>`: a quick side question about the conversation,
+                // answered from it without joining it (src/assistant/btw.ts). The line
+                // stays in ↑/↓ like every other — the question is ordinary prose — and
+                // the ask runs at once, even while a turn is working.
+                setField('');
+                if (!arg) { conv.pushNote('add a question after /btw'); host.notify(); return; }
+                conv.askBtw(arg);
+                return;
+              }
               case 'copy': {
                 // For the person; nothing is sent and nothing joins the conversation.
                 const target = copyTarget(messages as { role?: string; content?: unknown }[], arg);

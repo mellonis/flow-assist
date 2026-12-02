@@ -59,6 +59,40 @@ test('a row as the screen kept it becomes a journal event — what an older sess
   expect(viewText({ kind: 'gone', phase: 'done', data: {} } as never, r)).toBe('');
 });
 
+test('a restored btw row pair maps back to its exchange — one export block, the question quoted then the answer', () => {
+  const r = { console: renderConsole };
+  const events = [
+    rowOf({ role: 'btw', content: 'why does the fixture race?', btwId: 'btw-1', cut: { api: 2, mark: 'm' }, askedAt: 1 }, r),
+    rowOf({ role: 'btw-answer', content: 'Because the fixture races.', btwId: 'btw-1', duration: 1200, tokens: 40 }, r),
+  ];
+  expect(events[0]).toMatchObject({ t: 'btw', id: 'btw-1', q: 'why does the fixture race?', a: '', mode: 'chat' });
+  expect(events[1]).toMatchObject({ t: 'btw', id: 'btw-1', q: '', a: 'Because the fixture races.', ms: 1200, tokens: 40 });
+  const both = events.filter((e): e is JournalEvent => e !== null);
+  const md = exportMarkdown(both, { title: 't', id: 's', noJournal: true });
+  expect((md.match(/\*btw/g) ?? []).length).toBe(1);
+  const questionAt = md.indexOf('why does the fixture race?');
+  expect(questionAt).toBeGreaterThan(0);
+  expect(md.indexOf('Because the fixture races.')).toBeGreaterThan(questionAt);
+  // A question quoted above its answer.
+  expect(md).toMatch(/> why does the fixture race?/);
+
+  // An ask whose answer never came keeps its question and says so.
+  const open = [
+    rowOf({ role: 'btw', content: 'why?', btwId: 'btw-2' }, r),
+    rowOf({ role: 'btw-answer', content: '', btwId: 'btw-2', live: '…' }, r),
+  ].filter((e): e is JournalEvent => e !== null);
+  const mdOpen = exportMarkdown(open, { title: 't', id: 's', noJournal: true });
+  expect(mdOpen).toContain('why?');
+  expect(mdOpen).toContain('no answer was recorded');
+
+  // A failed ask's export says the error in the failing thing's own words.
+  const failed = [
+    rowOf({ role: 'btw', content: 'when?', btwId: 'btw-3' }, r),
+    rowOf({ role: 'btw-answer', content: '', btwId: 'btw-3', duration: 5, error: 'the model sent no answer' }, r),
+  ].filter((e): e is JournalEvent => e !== null);
+  expect(exportMarkdown(failed, { title: 't', id: 's', noJournal: true })).toContain('the model sent no answer');
+});
+
 test('a question the person answered is in the record and in the export, as the block they saw', () => {
   const r = { console: renderConsole };
   expect(rowOf({ role: 'ask', content: 'Strategy — Rebase or merge?', answer: 'merge' }, r))

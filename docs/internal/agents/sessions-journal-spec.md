@@ -329,6 +329,14 @@
     written where it reached the model (after the round's calls, before the next).
   - `step` and `answer` — a round's text once, when `onLiveCommit` says what it was,
     with its reasoning.
+  - `btw` — a `/btw` side question and its answer, one line per completed ask however
+    the answer was presented (`ui.btw`): `id` (the exchange's), `q` the question as
+    asked, `a` the answer as shown (secret-redacted), `ms` how long the request took,
+    `tokens` what it cost, `error` when the aside failed in the failing thing's own words
+    (`the model sent no answer` for a reply that kept no text), and `mode` (`chat` or
+    `dialog`). `/export` draws each one labelled `btw`, the question as a `> ` quote and
+    then the answer; a session saved without its journal restores the exchange from its
+    `btw`/`btw-answer` rows, drawn as one block at the question.
   - `call-start` — from `onToolStart`, fired once a call's arguments are checked and
     before its y/n: the provider's call id, the name, the arguments as parsed, and
     `confirm`, whether it waits on a y/n. A crash mid-call or at an open y/n still

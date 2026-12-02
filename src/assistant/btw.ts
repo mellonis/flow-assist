@@ -4,13 +4,15 @@
 // handed — no tools offered, no tool loop, no silent retry (`retries: 0`). Which wire
 // answers is the provider's own, and a caller may hand its own `round` (the seam a test
 // injects, the same shape as `AgentOpts.chatRound`). `btwMode` reads `ui.btw` — where
-// the answer is presented.
+// the answer is presented. The question row keeps the cut the ask saw (`BtwCut`), and
+// `cleanCutApi`/`closeOpenTurn` shape the history a branch of this conversation copies.
 
 import type { ToolDef } from '../loader/tools.js';
 import type { ChatMessage, ChatRoundResult, TokenUsage } from './agent.js';
 import { realChatRound } from './agent.js';
 import { anthropicChatRound } from './anthropic.js';
 import type { LlmOpts } from './llm-endpoint.js';
+import { STOPPED_TURN } from './system-prompt.js';
 import type { Thinking } from './thinking.js';
 
 // The fixed wrap every aside question goes out under (the spec's wording). It tells the
@@ -64,4 +66,73 @@ export async function btwAnswer(
     retries: 0,
   });
   return { text: result.content.trim(), usage: result.usage };
+}
+
+// ── the cut record ─────────────────────────────────────────────────────────────
+// Where an aside's question was asked in the model's history: the length of `api` at
+// the ask, and a fingerprint of the message the cut sits after. The question row keeps
+// it; a branch at the question comes back to this point (`api.slice(0, cut.api)`).
+
+export type BtwCut = { api: number; mark: string };
+
+// A short fingerprint of one history message (FNV-1a over its JSON form, base 36): a
+// cut's mark says the message under its recorded index is still the message it was.
+// Reading one list twice — never a security hash.
+function fingerprint(m: ChatMessage): string {
+  const s = JSON.stringify(m) ?? '';
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
+  return h.toString(36);
+}
+
+// The fingerprint of `api[at - 1]`, the message the cut sits after. '' where there is no
+// message there: the empty cut (`at` 0) and one past the end.
+export function btwCutMark(api: ChatMessage[], at: number): string {
+  return at > 0 && at <= api.length ? fingerprint(api[at - 1]!) : '';
+}
+
+// Whether the cut still points where it was recorded — the same message still sits just
+// before its index. Later turns append after the point and shift nothing; a front trim
+// (./sessions.ts, `trimHistory`) does. The empty cut holds: there is no message to lose.
+export function btwCutHolds(api: ChatMessage[], cut: BtwCut): boolean {
+  return cut.api === 0 || (cut.api <= api.length && btwCutMark(api, cut.api) === cut.mark);
+}
+
+// The call ids an assistant message declares; [] when it carries none.
+const callIdsOf = (m: ChatMessage): string[] =>
+  (Array.isArray(m.tool_calls) ? (m.tool_calls as { id?: unknown }[]).map((c) => String(c.id)) : []);
+
+// The history a branch copies (`/fork`, a `/btw` fork), safe to replay as it stands: the
+// trailing region of call/result pairs is kept whole — a call whose result never arrived
+// goes, and a result that came before its call went goes with it (`apiHistory` drops
+// both from every request all the same). A half-pair buried before the tail stays as the
+// session kept it: only the tail is cut.
+export function cleanCutApi(api: ChatMessage[]): ChatMessage[] {
+  const out = api.slice();
+  for (;;) {
+    // The trailing region: back over calls and results to the first message of another kind.
+    let start = out.length;
+    while (start > 0 && (out[start - 1]!.role === 'tool' || callIdsOf(out[start - 1]!).length)) start -= 1;
+    if (start === out.length) break; // the tail is not a call or a result: nothing to cut
+    const region = out.slice(start);
+    const whole = region.every((m, k) => {
+      if (m.role === 'tool') return region.some((r, j) => j < k && callIdsOf(r).includes(String(m.tool_call_id)));
+      return callIdsOf(m).every((id) => region.some((r, j) => j > k && r.role === 'tool' && String(r.tool_call_id) === id));
+    });
+    if (whole) break;
+    out.pop();
+  }
+  return out;
+}
+
+// What a branch copies with its last turn closed the way a stopped turn is closed
+// (`STOPPED_TURN`, ./system-prompt.ts): a tail the next request reads as the person's
+// with nothing answering it yet — a question of a turn that never finished, a background
+// result the model still owes an answer, the results of a tool loop whose next round
+// never came. A tail that is an answer (or a close already) stands as it is, and so does
+// a `!command`'s output: the next question already reads after it.
+export function closeOpenTurn(api: ChatMessage[]): ChatMessage[] {
+  const last = api.at(-1);
+  const open = !!last && (last.role === 'user' || last.role === 'bg' || last.role === 'tool');
+  return open ? [...api, { role: 'assistant', content: STOPPED_TURN }] : api;
 }

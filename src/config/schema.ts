@@ -162,6 +162,11 @@ export const hostConfigSchema = z.object({
     hover: z.boolean().register(modelMaySet, HOVER).register(modelMaySave, HOVER).register(appliesOnRestart, {}).optional(),
     verbs: z.array(z.string()).register(modelMaySet, VERBS).register(modelMaySave, VERBS).optional(),
     theme: z.enum(['system', 'light', 'dark']).optional(),
+    // `btw` — where a `/btw` side question's answer is presented (src/assistant/btw.ts):
+    // `chat` (the default) as a row pair in the conversation, `dialog` in a modal over
+    // it. The person's own switch, read live — no mark for the model, and setting it
+    // takes effect at once.
+    btw: z.enum(['chat', 'dialog']).optional(),
   }).optional(),
   // `file` — the memory list an older host kept; it is moved into the global workspace
   // once, at start (src/assistant/memory-store.ts, `migrateMemoryJson`).

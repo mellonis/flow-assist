@@ -57,6 +57,10 @@ assistant may set or save".
   the host's palette, `${token}`s rewritten to `${base.<role>}`) and unsets the old
   keys; a key written in `config.json` is named, not touched, and a value that has no
   place in the new format is listed as dropped.
+- **A side question** (`/btw`): `ui.btw` is `chat` (the default) or `dialog` — where the
+  answer to a `/btw` question is presented, as a row pair in the conversation or in a
+  modal over it. Read live: `:config set ui.btw dialog` changes the next ask in the
+  running app. The key is the person's — the assistant has no mark for it.
 - **The model**: by default an OpenAI-compatible chat-completions API —
   `config set ai.baseUrl <url>`, `config set ai.model <id>`, the token in
   `LLM_TOKEN`. For Anthropic's own Messages API:

@@ -17,6 +17,11 @@
 //            (a question the person answered: `answer`, or `dismissed`)
 //   step     the text of a round that went on to call tools
 //   answer   the final text of a turn
+//   btw     a `/btw` side question and its answer: `id` (the exchange's own), `q` the
+//            question as asked, `a` the answer as shown (secret-redacted), `ms` how long
+//            the request took, `tokens` what it cost, `error` when the aside failed (the
+//            failing thing's own words), and `mode` — where the answer was presented
+//            (`chat` or `dialog`, `ui.btw`)
 //   call-start  a tool call beginning: `id`, `name`, `args` whole, `confirm` — whether
 //            it waits on a y/n (so a crash mid-call still records what was running)
 //   confirm  the y/n's answer: `answer` yes or no, and `by` — the person, the auto mode,
@@ -258,6 +263,21 @@ export function rowOf(m: Record<string, unknown>, renderers: ViewRenderers): Jou
         ...(typeof m.reasoning === 'string' && m.reasoning ? { reasoning: m.reasoning } : {}),
       };
     }
+    // The two rows of one `/btw` aside — the question and its answer — map each back to
+    // the same `btw` event kind, split across the pair by `btwId`: `eventLines` draws
+    // the pair as one exchange. The rows are chat mode's (ui.btw): a dialog exchange
+    // leaves none to restore.
+    case 'btw': case 'btw-answer': {
+      const id = String(m.btwId ?? '');
+      return m.role === 'btw'
+        ? { t: 'btw', id, q: text, a: '', mode: 'chat' }
+        : {
+          t: 'btw', id, q: '', a: text, mode: 'chat',
+          ...(typeof m.duration === 'number' ? { ms: m.duration } : {}),
+          ...(typeof m.tokens === 'number' ? { tokens: m.tokens } : {}),
+          ...(typeof m.error === 'string' ? { error: m.error } : {}),
+        };
+    }
     default: return null;
   }
 }
@@ -375,6 +395,17 @@ function eventLines(events: JournalEvent[], child: ((id: string) => JournalEvent
     lines.push(`*${how}${end && typeof end.ms === 'number' ? ` · ${formatDuration(end.ms)}` : ''}*`, '');
     return lines.join('\n');
   };
+  // A `/btw` aside as one block: labelled `btw`, the question quoted, then the answer —
+  // or the failing thing's own words where there is none. A restored exchange arrives as
+  // the two halves of one id (the question's rows and its answer's): the answer fills
+  // the question's place, so the exchange stands where the question was.
+  const btwBlock = (ev: JournalEvent, at: string): string => {
+    const answer = typeof ev.a === 'string' ? ev.a : '';
+    const how = answer ? answer : ev.error ? `*${nd(String(ev.error))}*` : '*no answer was recorded*';
+    return [`*btw${at}:*`, '', quoted(nd(String(ev.q ?? ''))), '', how].join('\n');
+  };
+  // Where a restored aside's question waits for its answer half, by exchange id.
+  const btwOpen = new Map<string, { slot: number; at: string; ev: JournalEvent }>();
   const keyOf = (ev: JournalEvent) => `${String(ev.task ?? '')}\u0000${String(ev.subagent ?? '')}\u0000${String(ev.id ?? '')}\u0000${String(ev.name ?? '')}`;
   for (const ev of events) {
     const at = when(ev.at);
@@ -403,6 +434,28 @@ function eventLines(events: JournalEvent[], child: ((id: string) => JournalEvent
       case 'ask-answer': out.push(`*Answer to the question${at}: ${nd(ev.by === 'none' ? 'no answer was given' : ev.by === 'stop' ? 'the asker was stopped' : `from the ${String(ev.by)}`)}*`, ''); break;
       case 'child-answer': out.push(`*Answered «${nd(String(ev.child ?? ''))}»${at}:* ${nd(String(ev.text ?? ''))}`, ''); break;
       case 'ask-parent': out.push(`*Asked its parent${at}:* ${nd(String(ev.question ?? ''))}`, ''); break;
+      case 'btw': {
+        // One event carries the question and the answer (a journal's own line); a
+        // restored exchange arrives as the two rows' halves of one id and is drawn once,
+        // the answer filling the question's place — the `call` slot above.
+        const id = String(ev.id ?? '');
+        const slot = btwOpen.get(id);
+        if (slot) {
+          btwOpen.delete(id);
+          // Each half keeps what the other left empty (`q` and `a` are '' in one of them).
+          out[slot.slot] = btwBlock({
+            ...slot.ev, ...ev,
+            q: String(ev.q ?? '') || String(slot.ev.q ?? ''),
+            a: String(ev.a ?? '') || String(slot.ev.a ?? ''),
+          }, slot.at);
+          break;
+        }
+        out.push(btwBlock(ev, at));
+        // A question half waits for its answer half, by id.
+        const half = String(ev.q ?? '') && !(String(ev.a ?? '') || ev.error);
+        if (id && half) btwOpen.set(id, { slot: out.length - 1, at, ev });
+        break;
+      }
       case 'call-start': open.set(keyOf(ev), { slot: out.length, start: ev }); out.push('', ''); break;
       case 'confirm': { const o = open.get(keyOf(ev)); if (o) o.confirm = ev; break; }
       case 'call-out': {

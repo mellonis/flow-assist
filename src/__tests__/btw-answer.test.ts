@@ -3,7 +3,8 @@
 import { expect, test } from 'bun:test';
 import type { ChatMessage, ChatRoundResult, TokenUsage } from '../assistant/agent.js';
 import type { BtwRound } from '../assistant/btw.js';
-import { BTW_INSTRUCTIONS, btwAnswer, btwMode, btwWrap } from '../assistant/btw.js';
+import { BTW_INSTRUCTIONS, btwAnswer, btwCutMark, btwCutHolds, btwMode, btwWrap, cleanCutApi, closeOpenTurn, type BtwCut } from '../assistant/btw.js';
+import { STOPPED_TURN } from '../assistant/system-prompt.js';
 
 // The spec's fixed wrap, written out here so the constant is pinned verbatim.
 const SPEC_WRAP =
@@ -111,4 +112,63 @@ test('the mode reads ui.btw and defaults to chat', () => {
   expect(btwMode({ ui: { btw: 'chat' } })).toBe('chat');
   expect(btwMode({ ui: { btw: 'dialog' } })).toBe('dialog');
   expect(btwMode({ ui: { btw: 'other' } })).toBe('chat');
+});
+
+// ── the cut record ─────────────────────────────────────────────────────────────
+// What a fork branches at: the length of `api` when the question was asked and a
+// fingerprint of the message just before it. `cleanCutApi` and `closeOpenTurn` shape
+// what a branch copies.
+
+const user = (content: string): ChatMessage => ({ role: 'user', content });
+const answer = (content: string): ChatMessage => ({ role: 'assistant', content });
+const call = (id: string, name = 'datetime'): ChatMessage =>
+  ({ role: 'assistant', content: null, tool_calls: [{ id, function: { name, arguments: '{}' } }] });
+const calls = (...ids: string[]): ChatMessage =>
+  ({ role: 'assistant', content: null, tool_calls: ids.map((id) => ({ id, function: { name: 'datetime', arguments: '{}' } })) });
+const result = (id: string): ChatMessage => ({ role: 'tool', tool_call_id: id, content: 'OK' });
+
+test('btwCutMark fingerprints the message just before the cut, and none at the empty cut', () => {
+  const api = [user('q'), answer('a')];
+  expect(btwCutMark(api, 0)).toBe('');
+  expect(btwCutMark(api, 3)).toBe(''); // past the end: nothing to fingerprint
+  expect(btwCutMark(api, 2)).not.toBe('');
+  expect(btwCutMark(api, 2)).toBe(btwCutMark(api.slice(), 2)); // the same message answers the same
+  expect(btwCutMark(api, 1)).not.toBe(btwCutMark(api, 2));
+});
+
+test('btwCutHolds until a front trim moves the cut', () => {
+  const api = [user('q'), answer('a'), user('q2')];
+  const cut: BtwCut = { api: 2, mark: btwCutMark(api, 2) };
+  expect(btwCutHolds(api, cut)).toBe(true);
+  expect(btwCutHolds([...api, user('q3')], cut)).toBe(true); // later turns append after the point
+  expect(btwCutHolds([user('other'), ...api], cut)).toBe(false); // a front trim shifted it
+  expect(btwCutHolds(api.slice(0, 1), cut)).toBe(false); // the message under it is gone
+  expect(btwCutHolds([answer('replaced')], { api: 1, mark: cut.mark })).toBe(false); // the message changed
+  expect(btwCutHolds([], { api: 0, mark: '' })).toBe(true); // the empty cut holds
+});
+
+test('cleanCutApi cuts the tail back to whole call/result pairs', () => {
+  const done = [user('q'), call('c1'), result('c1')];
+  expect(cleanCutApi(done)).toEqual(done);
+  // A call whose result never arrived goes — and so does a result that came before it did.
+  expect(cleanCutApi([...done, call('c2')])).toEqual(done);
+  expect(cleanCutApi([...done, calls('c2', 'c3'), result('c2')])).toEqual(done);
+  expect(cleanCutApi([...done, result('c4')])).toEqual(done);
+  // A tail that is not a call is left as it is.
+  expect(cleanCutApi([...done, user('more')])).toEqual([...done, user('more')]);
+  expect(cleanCutApi([user('q')])).toEqual([user('q')]);
+});
+
+test('closeOpenTurn closes an open turn the way a stop does', () => {
+  // A question still waiting, the results of a tool loop left mid-run, and a background
+  // result the model still owes an answer: closed in the model's own voice.
+  expect(closeOpenTurn([user('q')])).toEqual([user('q'), answer(STOPPED_TURN)]);
+  expect(closeOpenTurn([user('q'), call('c1'), result('c1')])).toEqual([user('q'), call('c1'), result('c1'), answer(STOPPED_TURN)]);
+  expect(closeOpenTurn([{ role: 'bg', content: 'job finished:\ndone' }])).toEqual([{ role: 'bg', content: 'job finished:\ndone' }, answer(STOPPED_TURN)]);
+  // An answer (or a close already) stands as it is, and so does a `!command`'s output:
+  // the next question reads after it without a close.
+  expect(closeOpenTurn([user('q'), answer('a')])).toEqual([user('q'), answer('a')]);
+  expect(closeOpenTurn([user('q'), answer(STOPPED_TURN)])).toEqual([user('q'), answer(STOPPED_TURN)]);
+  expect(closeOpenTurn([{ role: 'shell', content: 'out' }])).toEqual([{ role: 'shell', content: 'out' }]);
+  expect(closeOpenTurn([])).toEqual([]);
 });

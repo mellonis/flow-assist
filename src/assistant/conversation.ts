@@ -4,10 +4,12 @@ import crypto from 'node:crypto';
 import { apiHistory, requestTools, type ChatMessage, type TokenUsage } from './agent.js';
 import { askShown, askStart, type AskQuestion, type AskState } from './ask.js';
 import type { AutoMode } from './auto.js';
+import { btwAnswer, btwCutMark, btwMode, btwWrap, type BtwCut } from './btw.js';
 import { childPolicy, parkedAt, type ConfirmPolicy } from './confirm-policy.js';
 import { readContext, type ContextReading } from './context-meter.js';
 import { dataUrl, imageLimits, imagesInText, readImageData, type ImageRef, type LoadedOk, type ResolvedImage } from './images.js';
 import { outputJournal, type JournalEvent } from './journal.js';
+import { llmOpts, withModel } from './llm-endpoint.js';
 import { keptAfterClear, type MemoryLists } from './memory-command.js';
 import { readFacts } from './memory-store.js';
 import { markFacts, memoryRecordNotes } from './memory-trust.js';
@@ -28,6 +30,7 @@ import { formatDuration } from './duration.js';
 // How many turns in a row the end of a shell may start by itself, without a message from the person.
 export const MAX_WAKES = 3;
 import { baseStatic, memoryBlock, planBlock, projectBlock, summaryBlock } from './system-prompt.js';
+import { thinkingOf } from './thinking.js';
 import { createToolSet, toolLoadingMode, type ToolSet } from './tool-loading.js';
 import { pickVerb, verbList } from './verbs.js';
 import type { ViewRecord } from './views.js';
@@ -39,7 +42,7 @@ import {
   applySession, closeOwnFile, currentProject, ensureSessionId, journal, journaledChatLLM, journalTo, journalToOwnFile, keepPersonWork, markRead, markSeen, newSubJournalId, persist, pushNote,
   releaseLockOf, writeSession, NO_FILE,
 } from './conversation-session.js';
-import { agentsNowOf, askConfigChanges, compact, runTurn, skillsNowOf, turnShape, WRITE_TOOLS_WITHHELD } from './conversation-turn.js';
+import { agentsNowOf, askConfigChanges, compact, runTurn, skillsNowOf, systemPromptOf, turnShape, WRITE_TOOLS_WITHHELD } from './conversation-turn.js';
 import { runBackgroundShell, runShell } from './conversation-shell.js';
 
 export { NO_FILE };
@@ -58,6 +61,8 @@ const TREE_HOLD_MS = 200;
 export const NO_ANSWER = 'no answer — proceed on your best assumption and name it in your result';
 // Distinguishes the questions of one process.
 let parentAskSeq = 0;
+// Distinguishes the `/btw` asides of one process (their `btwId` pairs the rows).
+let btwAsks = 0;
 // The questions routed to a conversation's model that are not settled, by id: who asked and
 // who was asked.
 const openAsks = new Map<string, { child: Conversation; recipient: Conversation }>();
@@ -274,6 +279,11 @@ export class Conversation {
   // The questions of children that landed in this conversation's history and have not been
   // answered: the turn that read them ends them with no answer.
   readAsks: string[] = [];
+  // The `/btw` aside (src/assistant/btw.ts): how many asks run now — the footer's `‡`
+  // spin reads it — and the exchange its dialog shows (one at a time), null with no
+  // dialog up.
+  btwPending = 0;
+  btwDialog: { btwId: string; question: string; answer: string; duration: number } | null = null;
 
   // ── what waits
   queue: Queued[] = [];
@@ -1415,6 +1425,94 @@ export class Conversation {
   runShell(cmd: string, interactive = false): Promise<void> { return runShell(this, cmd, interactive); }
   // The person's `!command &`: `command` is the line without its trailing `&`.
   runBackground(command: string, line: string): boolean { return runBackgroundShell(this, command, line); }
+
+  // ── the /btw aside (src/assistant/btw.ts)
+  // A quick side question over the conversation, answered from the same system block and
+  // history the next request replays and never into them: `api` and `sentHistory()` are
+  // untouched (btw.rig.test.ts). The row pair lands at once and the request runs beside
+  // whatever the conversation is doing. It answers with the exchange's id at once; the
+  // answer row, the journal line and `btwPending` follow when the request comes back.
+  askBtw(question: string): { btwId: string } {
+    const btwId = `btw-${++btwAsks}`;
+    // Where the answer is presented (./btw.ts), read at the ask — the journal entry's
+    // `mode` records which it was.
+    const mode = btwMode(this.deps.config());
+    // Where the question was asked in the model's history — the cut a branch at the
+    // question climbs back to (./btw.ts) — recorded before the rows are pushed.
+    const api = this.api;
+    const cut: BtwCut = { api: api.length, mark: btwCutMark(api, api.length) };
+    this.setRows((cur) => [...cur,
+      { role: 'btw', content: question, btwId, cut, askedAt: Date.now() },
+      // The answer block while the request runs: the live mark a streaming row shows.
+      { role: 'btw-answer', content: '', btwId, live: '…' },
+    ]);
+    this.btwPending += 1;
+    this.persist();
+    this.deps.notify();
+    void this.btwExchange(btwId, question, mode);
+    return { btwId };
+  }
+
+  // One aside's request and everything it leaves behind: the answer row (or the failing
+  // thing's own words where there is no answer) and one `btw` journal line. The usage
+  // the request reported is the block's own (`tokens`) and the journal's — never the
+  // turn's cost and never the session's totals.
+  private async btwExchange(btwId: string, question: string, mode: 'chat' | 'dialog'): Promise<void> {
+    const startedAt = Date.now();
+    let text = '';
+    let error: string | undefined;
+    let tokens: number | undefined;
+    try {
+      const ai = (this.deps.config().ai ?? {}) as Record<string, any>;
+      const sys = systemPromptOf(this);
+      const messages: ChatMessage[] = [
+        ...(sys ? [{ role: 'system', content: sys } as ChatMessage] : []),
+        ...this.sentHistory(),
+        { role: 'user', content: btwWrap(question) },
+      ];
+      // The request's options as a turn's round resolves them: the model this
+      // conversation runs and its thinking level over what `llmOpts` reads from
+      // `config.ai` (./thinking.ts). `llmOpts`' `thinking` — the Anthropic wire's
+      // budget — and the OpenAI round's resolved effort share one name; `btwAnswer`'s
+      // parameter types that pair as one intersection and refuses a plain `LlmOpts`, so
+      // the fields go across under the parameter's own type.
+      const { thinking: budget, ...fields } = withModel(llmOpts(ai), this.model);
+      const options: Parameters<typeof btwAnswer>[1] = {
+        ...fields,
+        thinking: fields.provider === 'openai'
+          ? thinkingOf(ai, this.effectiveModel(), this.thinkingOverride())
+          : (budget as Parameters<typeof btwAnswer>[1]['thinking']),
+      };
+      const result = await btwAnswer(messages, options);
+      const usage = result.usage;
+      if (usage) tokens = usage.promptTokens + usage.completionTokens;
+      // Secret-redacted before it is stored anywhere shown (./secrets.ts).
+      text = redactSecrets(result.text);
+      // A reply that kept no text — a tool call, or reasoning alone — answers nothing.
+      if (!text) error = 'the model sent no answer';
+    } catch (e) {
+      error = redactSecrets(String((e as Error)?.message ?? e));
+    }
+    const ms = Date.now() - startedAt;
+    // The answer block: the answer, its quiet line's figure beside it — or the failing
+    // thing's own words where there is no answer.
+    const row: ChatMsg = {
+      role: 'btw-answer', content: text, btwId, duration: ms,
+      ...(tokens !== undefined ? { tokens } : {}),
+      ...(error ? { error } : {}),
+    };
+    this.journal({
+      t: 'btw', id: btwId, q: question, a: text, ms,
+      ...(tokens !== undefined ? { tokens } : {}),
+      ...(error ? { error } : {}),
+      mode,
+    }, { person: true });
+    this.btwPending = Math.max(0, this.btwPending - 1);
+    if (this.closed) return;
+    this.setRows((cur) => cur.map((m) => (m.role === 'btw-answer' && m.btwId === btwId ? row : m)));
+    this.persist();
+    this.deps.notify();
+  }
 
   // ── the y/n and the question
   // Resolves the y/n pause: ok=true confirms the writing op (tool runs),

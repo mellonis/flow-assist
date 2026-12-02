@@ -1,0 +1,159 @@
+// The `/btw` aside on a conversation (conversationRig + ScriptedModel): the ask lands a
+// `btw`/`btw-answer` row pair and touches neither the model's history (`api`) nor the
+// history the next request replays (`sentHistory()`); one `btw` event per completed ask
+// reaches the journal and `/export`, the answer secret-redacted before it is stored.
+// What the one request cost goes to the block's `tokens` and the journal alone.
+import { afterEach, expect, test } from 'bun:test';
+import { btwCutMark, btwCutHolds, btwMode, btwWrap, type BtwCut } from '../assistant/btw';
+import { exportMarkdown, type JournalEvent } from '../assistant/journal';
+import { buildSecretSet, setActiveSecrets } from '../assistant/secrets';
+import { resetSessionConfig, setConfigValue } from '../config/load';
+import { ScriptedModel } from './helpers/scripted';
+import { closeRigs, conversationRig, type Rig } from './helpers/conversation';
+
+import { nativeFetch } from './helpers/test-setup.ts';
+const realFetch = nativeFetch;
+afterEach(() => { globalThis.fetch = realFetch; closeRigs(); setActiveSecrets(null); resetSessionConfig(); });
+
+// The aside's rows, by the id `askBtw` answers with.
+const questionRow = (rig: Rig, btwId: string) =>
+  rig.conv.messages.find((m) => m.role === 'btw' && m.btwId === btwId) as Record<string, unknown> | undefined;
+const answerRow = (rig: Rig, btwId: string) =>
+  rig.conv.messages.find((m) => m.role === 'btw-answer' && m.btwId === btwId) as Record<string, unknown> | undefined;
+// The journal event of a completed ask, the last one by default.
+const btwEvent = (rig: Rig, times = 1): Record<string, unknown> | undefined =>
+  rig.journal().filter((e) => e.t === 'btw').at(-times) as Record<string, unknown> | undefined;
+
+// Ask, and wait for the answer row to arrive (its `duration` — or its `error`).
+function asked(rig: Rig, question: string) {
+  const { btwId } = rig.conv.askBtw(question);
+  return { btwId, done: () => { const a = answerRow(rig, btwId); return !!a && (typeof a.duration === 'number' || typeof a.error === 'string'); } };
+}
+
+test('aside lands rows and does not touch api', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'The fixture races in step two.' }], [{ text: 'Because the fixture races.' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('tell me about the fixture');
+  const apiBefore = JSON.stringify(rig.conv.api);
+  const ask = asked(rig, 'why?');
+  await rig.until(ask.done);
+
+  const pair = rig.conv.messages.filter((m) => m.role === 'btw' || m.role === 'btw-answer');
+  expect(pair.map((m) => m.role)).toEqual(['btw', 'btw-answer']);
+  expect(pair[0]).toMatchObject({ role: 'btw', content: 'why?', btwId: ask.btwId });
+  expect(pair[1]).toMatchObject({ role: 'btw-answer', content: 'Because the fixture races.', btwId: ask.btwId });
+  expect(typeof pair[1]!.duration).toBe('number');
+  // The model's history is byte-identical — the exchange lives on the screen alone.
+  expect(JSON.stringify(rig.conv.api)).toBe(apiBefore);
+});
+
+test('aside leaves sentHistory byte-identical, and asks over what it saw', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'The fixture races in step two.' }], [{ text: 'Because it does.' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('tell me about the fixture');
+  const history = rig.conv.sentHistory().map(({ role, content }) => ({ role, content }));
+  const before = JSON.stringify(rig.conv.sentHistory());
+  const ask = asked(rig, 'why?');
+  await rig.until(ask.done);
+
+  expect(JSON.stringify(rig.conv.sentHistory())).toBe(before);
+  // The request went out over exactly what the next request would replay, with the
+  // wrapped question last.
+  const sent = rig.sent(-1);
+  expect(sent.at(-1)).toMatchObject({ role: 'user', content: btwWrap('why?') });
+  expect(sent.slice(0, -1).map(({ role, content }) => ({ role, content }))).toEqual(history);
+});
+
+test('the question row records the cut at ask time', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'The fixture races.' }], [{ text: 'Because it does.' }], [{ text: 'It still does.' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('tell me about the fixture');
+  const api = rig.conv.api;
+  const cut: BtwCut = { api: api.length, mark: btwCutMark(api, api.length) };
+  const ask = asked(rig, 'why?');
+  await rig.until(ask.done);
+
+  expect(questionRow(rig, ask.btwId)).toMatchObject({ role: 'btw', content: 'why?', cut });
+  expect(typeof questionRow(rig, ask.btwId)!.askedAt).toBe('number');
+  // The point is still where it stood — a fresh turn appends after it.
+  await rig.conv.send('and now?');
+  expect(btwCutHolds(rig.conv.api, cut)).toBe(true);
+});
+
+test('ui.btw defaults to chat and flips live', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'First.' }], [{ text: 'Second.' }]);
+  const rig = conversationRig(model);
+  expect(btwMode(rig.config)).toBe('chat');
+  const first = asked(rig, 'why first?');
+  await rig.until(first.done);
+  expect(btwEvent(rig)).toMatchObject({ t: 'btw', q: 'why first?', mode: 'chat' });
+
+  // Laid on the running app at once: not a key read at start.
+  const set = setConfigValue(rig.config, 'ui.btw', 'dialog', { scope: 'session' });
+  expect(set).toMatchObject({ ok: true, value: 'dialog', restart: false });
+  expect(btwMode(rig.config)).toBe('dialog');
+  const second = asked(rig, 'why now?');
+  await rig.until(second.done);
+  expect(btwEvent(rig)).toMatchObject({ t: 'btw', q: 'why now?', mode: 'dialog' });
+  expect(btwEvent(rig, 2)).toMatchObject({ mode: 'chat' });
+});
+
+test('an empty reply fails with the model\'s own word', async () => {
+  const model = new ScriptedModel();
+  // A call, no text: the round answers with a tool call and the aside has no answer.
+  model.script([{ tool: 'datetime', args: {} }]);
+  const rig = conversationRig(model);
+  const ask = asked(rig, 'what time is it?');
+  await rig.until(ask.done);
+
+  expect(answerRow(rig, ask.btwId)).toMatchObject({ role: 'btw-answer', content: '', error: 'the model sent no answer' });
+  expect(btwEvent(rig)).toMatchObject({ t: 'btw', a: '', error: 'the model sent no answer' });
+});
+
+test('the aside journals and exports', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'Because the fixture races.' }]);
+  const rig = conversationRig(model);
+  const ask = asked(rig, 'why does the fixture race?');
+  await rig.until(ask.done);
+
+  expect(rig.journal().at(-1)).toMatchObject({ t: 'btw', id: ask.btwId, q: 'why does the fixture race?', a: 'Because the fixture races.', mode: 'chat' });
+  const md = exportMarkdown(rig.journal() as JournalEvent[], { title: 'the session', id: 'sess' });
+  expect(md).toContain('btw');
+  expect(md).toContain('why does the fixture race?');
+  expect(md).toContain('Because the fixture races.');
+});
+
+test('the answer is redacted before it is shown', async () => {
+  const token = '^ai-token-value-007';
+  setActiveSecrets(buildSecretSet({}, { AI_TOKEN: token }));
+  const model = new ScriptedModel();
+  model.script([{ text: `The token is ${token}.` }]);
+  const rig = conversationRig(model);
+  const ask = asked(rig, 'what is the token?');
+  await rig.until(ask.done);
+
+  expect(answerRow(rig, ask.btwId)).toMatchObject({ content: 'The token is ‹secret AI_TOKEN›.' });
+  expect(btwEvent(rig)).toMatchObject({ a: 'The token is ‹secret AI_TOKEN›.' });
+});
+
+test('what the aside cost is its own: the row and the journal, never the turn', async () => {
+  const model = new ScriptedModel();
+  model.usage = { prompt_tokens: 412, completion_tokens: 19 };
+  model.script([{ text: 'Because the fixture races.' }]);
+  const rig = conversationRig(model);
+  const ask = asked(rig, 'why?');
+  await rig.until(ask.done);
+
+  expect(answerRow(rig, ask.btwId)).toMatchObject({ tokens: 431 });
+  expect(btwEvent(rig)).toMatchObject({ tokens: 431 });
+  // Never the turn's cost, never the session's totals.
+  expect(rig.conv.turnTokens).toBe(0);
+  expect(rig.conv.usage ?? null).toBeNull();
+  // The provider reported no cache share and none is invented.
+  expect('cachedTokens' in answerRow(rig, ask.btwId)!).toBe(false);
+});
