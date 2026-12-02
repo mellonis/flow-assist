@@ -9,8 +9,8 @@
 // is a one-shot non-streaming call for /compact. Tokens/baseUrl/model are read
 // ONLY here, from opts (wired by the runtime from config through `llmOpts`,
 // ./llm-endpoint.ts). `provider: 'anthropic'` swaps both calls for the native
-// Messages API (./anthropic.ts) — `roundFor` and `compactConversation` are the only
-// places that look at it.
+// Messages API (./anthropic.ts) — `roundFor`, `compactConversation` and
+// `btwAnswer` (./btw.ts) are the only places that look at it.
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 import crypto from 'node:crypto';
@@ -515,7 +515,7 @@ type RoundOpts = {
   signal?: AbortSignal;
 } & RetryOpts;
 
-function realChatRound(messages: ChatMessage[], o: RoundOpts): Promise<ChatRoundResult> {
+export function realChatRound(messages: ChatMessage[], o: RoundOpts): Promise<ChatRoundResult> {
   return withRetry(o, (callbacks) => openAiRound(messages, { ...o, ...callbacks }));
 }
 
