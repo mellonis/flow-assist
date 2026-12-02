@@ -146,12 +146,19 @@ export interface ConvDraw extends SnapData {
   status: ConversationStatus;
 }
 
+// The transcript of a conversation no rows ever came for: one shared frozen list, so an
+// empty screen's rows are the same object however often the screen is rebuilt — a view's
+// memo sees no array move that replaced nothing. Frozen only against a stray push.
+const noRows: RowData[] = [];
+Object.freeze(noRows);
+export const NO_ROWS: RowData[] = noRows;
+
 // The screen of a conversation nothing draws yet — a fresh one before its first row. Two
 // clients build the same empty, so a view never probes which kind it holds.
 export const emptyDraw = (id: string): ConvDraw => ({
   id,
   version: 0,
-  messages: [],
+  messages: NO_ROWS,
   busy: null,
   activity: { label: '', phase: 'thinking', verb: '', toolCount: 0, turnTokens: 0 },
   pendingConfirm: null,

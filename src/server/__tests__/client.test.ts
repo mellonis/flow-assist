@@ -59,7 +59,7 @@ test('a half-written frame dies with its connection; the next one carries whole 
   // when the connection dies. The frame behind it was never begun. Neither send is
   // awaited: what these pins hold is the frames' path, and a send's promise answers with
   // the acceptance the daemon gives — which the scripted connection here never does.
-  await waitUntil(() => conns[0]!.lines().length === 3, 2_000, 'the handshake');
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
   conns[0]!.partial = 12;
   void client.send('big', 'x'.repeat(200));
   void client.send('big', 'after the loss');
@@ -73,7 +73,7 @@ test('a half-written frame dies with its connection; the next one carries whole 
   // frame ever reaches a daemon, where it would be refused and lost. The frame that never
   // started is still queued and goes out on this connection, behind the new handshake.
   const frames = lines.map((l) => JSON.parse(l) as { n?: number; op?: string; id?: string; text?: string });
-  expect(frames.map((f) => f.op)).toEqual(['subscribe', 'events', 'snapshot', 'send']);
+  expect(frames.map((f) => f.op)).toEqual(['subscribe', 'events', 'snapshot', 'send', 'attach']);
   const send = frames.find((f) => f.op === 'send')!;
   expect(send.text).toBe('after the loss');
   expect(send.id).toBe('big');
@@ -99,7 +99,7 @@ test('a frame written while the connection is down waits and goes out whole on t
   void client.send('desk', 'queued while down');
   await waitUntil(() => conns.length === 1, 2_000, 'the reconnect');
   const frames = conns[0]!.lines().map((l) => JSON.parse(l) as { op?: string; text?: string });
-  expect(frames.map((f) => f.op)).toEqual(['subscribe', 'events', 'snapshot', 'send']);
+  expect(frames.map((f) => f.op)).toEqual(['subscribe', 'events', 'snapshot', 'send', 'attach']);
   expect(frames.find((f) => f.op === 'send')!.text).toBe('queued while down');
 });
 
@@ -107,10 +107,13 @@ test('an attach is a read: a drop before its answer carries it to the next conne
   const { conns, connect } = wire();
   const client = new SocketBrainClient('sock', connect);
   clients.push(client);
-  await waitUntil(() => conns[0]!.lines().length === 3, 2_000, 'the handshake');
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
 
   const read = client.attach();
   await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'attach'), 2_000, 'the attach');
+  // Its request number now: the handshake carries a refill `attach` of its own, and the
+  // caller's read keeps its own number wherever it travels.
+  const n0 = conns[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).filter((f) => f.op === 'attach').at(-1)!.n!;
   // The connection dies before the daemon answers. The answer is the brain's, not this
   // connection's, so the read goes out again whole on the next one — same request number.
   conns[0]!.drop();
@@ -118,9 +121,9 @@ test('an attach is a read: a drop before its answer carries it to the next conne
   const read2 = (): Array<{ n?: number; op?: string }> => conns[1]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string });
   await waitUntil(() => read2().some((f) => f.op === 'attach'), 2_000, 'the attach on the new connection');
   const frames = read2();
-  expect(frames.map((f) => f.op)).toEqual(['subscribe', 'events', 'snapshot', 'attach']);
+  expect(frames.map((f) => f.op)).toEqual(['subscribe', 'events', 'snapshot', 'attach', 'attach']);
 
-  const attached = frames.find((f) => f.op === 'attach')!;
+  const attached = frames.find((f) => f.op === 'attach' && f.n === n0)!;
   conns[1]!.say({
     n: attached.n,
     ok: true,
@@ -134,3 +137,44 @@ test('an attach is a read: a drop before its answer carries it to the next conne
   // process that may have missed it.
   expect(client.snapshot().conversations).toMatchObject([{ id: 'desk', status: 'working' }]);
 });
+
+// The drawn screen's identity (`draw`): a view holding one re-renders exactly when
+// something in it moves — the contract chat-spec.md pins for `useSyncExternalStore`. The
+// same for an id nothing draws: the screen of a conversation that has not begun is ONE
+// object too, whatever else the connection carries.
+test('a screen is one object until something in it moves, empty ids included', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  // The screen of a conversation that has not begun is the same object between reads and
+  // across pushes about anything else — a store handed a fresh object per read would
+  // re-render (and re-layout) forever.
+  const empty = client.draw('never-begun');
+  expect(client.draw('never-begun')).toBe(empty);
+  conns[0]!.say({ push: 'snapshot', snapshot: { conversations: [] } });
+  expect(client.draw('never-begun')).toBe(empty);
+
+  conns[0]!.say({ push: 'snapshot', snapshot: { conversations: [{ id: 'desk', title: 'desk', status: 'working', tree: [], queue: [], ask: null, snap: C.snap }] } });
+  const first = client.draw('desk');
+  expect(client.draw('desk')).toBe(first);
+  // A push about ANOTHER conversation leaves this one standing.
+  conns[0]!.say({ push: 'event', event: { type: 'rows', id: 'other', rows: [{ role: 'user', content: 'x' }] } });
+  expect(client.draw('desk')).toBe(first);
+  // The transcript is the rows channel's list: it moves exactly when the channel replaces
+  // it, and once.
+  conns[0]!.say({ push: 'event', event: { type: 'rows', id: 'desk', rows: [{ role: 'user', content: 'hi' }] } });
+  const second = client.draw('desk');
+  expect(second).not.toBe(first);
+  expect(second.messages).toHaveLength(1);
+  expect(client.draw('desk')).toBe(second);
+});
+
+// What `snap` is on the wire when a test cares nothing for its fields.
+const C = {
+  snap: {
+    version: 1, busy: null, activity: { label: '', phase: 'thinking', verb: '', toolCount: 0, turnTokens: 0 },
+    pendingConfirm: null, pendingQuestion: null, queued: [], autoMode: 'ask', continueOffer: false, emptyAnswer: false,
+  },
+};

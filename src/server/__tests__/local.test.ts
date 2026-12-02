@@ -287,6 +287,36 @@ test('a node-scoped step settles the wait it names, and a second submit is stale
   expect(client.answerConfirm(id, true, { node: 'a-node-that-is-not-there' })).toBe('stale');
 });
 
+test('a screen stands while nothing in it moves: another conversation’s work touches only its own', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the brain answers' }], [{ text: 'the other one' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  // The screen of a conversation nothing names is one object too.
+  expect(client.draw('nothing-here')).toBe(client.draw('nothing-here'));
+
+  const first = client.draw(id);
+  expect(client.draw(id)).toBe(first);
+  // Its transcript is the conversation's own list — never a copy the rows' memo would
+  // re-key — until the conversation replaces it.
+  expect(first.messages).toBe(conv.getSnapshot().messages as readonly unknown[] as typeof first.messages);
+
+  // Another conversation's work moves its own screen and nobody else's — not even when
+  // one joins the list beside it.
+  const other = brain.registry.fresh({ kind: 'session', policy: { kind: 'ask' } });
+  expect(client.draw(id)).toBe(first);
+  void client.send(other.key, 'carry on there');
+  await rig.until(() => other.busy, 2_000);
+  expect(client.draw(id)).toBe(first);
+  await rig.until(() => !other.busy, 5_000);
+
+  await client.send(id, 'hello brain');
+  await rig.until(() => !conv.busy);
+  const after = client.draw(id);
+  expect(after).not.toBe(first);
+  expect(after.messages).toBe(conv.getSnapshot().messages as readonly unknown[] as typeof after.messages);
+  expect(client.draw(id)).toBe(after);
+}, 15_000);
+
 test('a dismissal settles a y/n as nobody consented — whatever the key said', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'kept' }]);

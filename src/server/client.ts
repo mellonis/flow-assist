@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import { LineSplitter } from '@flow-assist/remote';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { Attached, BrainClient, BrainEvent, BrainSnapshot, ConvDraw, ConversationInfo, RowData } from './protocol.js';
-import { emptyDraw } from './protocol.js';
+import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
 // not part of the typecheck (the same convention as `src/remote/transport-socket.ts`).
@@ -42,10 +42,6 @@ export type ConnectFn = (opts: { unix: string; socket: ClientHandlers }) => Prom
 const bunConnect: ConnectFn = (opts) => Bun.connect(opts);
 
 const emptySnapshot = (): BrainSnapshot => ({ conversations: [] });
-
-// The transcript of a conversation no rows ever came for: one shared empty list, so an
-// unknown conversation's screen is the same object too.
-const NO_ROWS: RowData[] = [];
 
 // Whether a rebuilt screen says nothing the one it stands for does not: the transcript is
 // compared by identity (the `rows` channel moves it exactly when the list is replaced),
@@ -123,10 +119,13 @@ export class SocketBrainClient implements BrainClient {
   private snap: BrainSnapshot = emptySnapshot();
   // The transcript each conversation carries, as the `rows` pushes and `attach` say it:
   // the cache `draw` reads by identity (a list replaced when the conversation replaces
-  // it). `draws` remembers each screen so a rebuilt one stands for its predecessor when
-  // nothing in it moved (`sameDraw`).
+  // it — or when the brain's answer refills it after a gap). `draws` remembers each screen
+  // so a rebuilt one stands for its predecessor when nothing in it moved (`sameDraw`).
   private readonly rowsById = new Map<string, RowData[]>();
   private readonly draws = new Map<string, ConvDraw>();
+  // The refill every connection asks for (below): one at a time, so a flap asks again
+  // rather than piling reads up.
+  private refreshing = false;
   private readonly readListeners = new Set<() => void>();
   private readonly eventListeners = new Set<(ev: BrainEvent) => void>();
   private readonly splitter = new LineSplitter((line) => this.heard(line));
@@ -143,8 +142,9 @@ export class SocketBrainClient implements BrainClient {
 
   // What one conversation draws: the rows the stream carried, under the list's read side
   // of the same conversation. The object stands until something in it moves (that is what
-  // `sameDraw` reads); a reconnect refills the rows from `attach` — what a client that was
-  // away missed, as of now.
+  // `sameDraw` reads). What a client that was away missed is refilled by the brain's own
+  // answer — every connection re-asks `attach`, and the daemon replays the transcript on
+  // the `events` handshake — never by counting on a line pushed while it was there (R21).
   draw(id: string): ConvDraw {
     return this.buildDraw(id);
   }
@@ -178,20 +178,20 @@ export class SocketBrainClient implements BrainClient {
     return new Promise<Attached>((resolve, reject) => {
       const n = ++this.seq;
       const body = { n, op: 'attach' };
-      this.pending.set(n, {
-        body,
-        read: true,
-        take: (got) => {
-          const attached: Attached = { conversations: (got.conversations as ConversationInfo[]) ?? [], rows: (got.rows as Array<{ id: string; rows: RowData[] }>) ?? [] };
-          this.snap = { conversations: attached.conversations };
-          for (const entry of attached.rows) this.rowsById.set(entry.id, entry.rows);
-          this.tell();
-          resolve(attached);
-        },
-        fail: reject,
-      });
+      this.pending.set(n, { body, read: true, take: (got) => resolve(this.applyAttached(got)), fail: reject });
       this.push(body);
     });
+  }
+
+  // The brain's answer to a read: its conversations and the rows each holds, taken into
+  // the caches `draw` serves. The transcript entries are the answer's own lists — a
+  // screen's array moves with them exactly when the brain replaces the list it names.
+  private applyAttached(got: Record<string, unknown>): Attached {
+    const attached: Attached = { conversations: (got.conversations as ConversationInfo[]) ?? [], rows: (got.rows as Array<{ id: string; rows: RowData[] }>) ?? [] };
+    this.snap = { conversations: attached.conversations };
+    for (const entry of attached.rows) this.rowsById.set(entry.id, entry.rows);
+    this.tell();
+    return attached;
   }
 
   // ── the write side
@@ -314,6 +314,24 @@ export class SocketBrainClient implements BrainClient {
         frame({ op: 'events' }, { handshake: true }),
         frame({ n: ++this.seq, op: 'snapshot' }, { handshake: true }),
       );
+      // Every connection re-asks what the view draws: `attach`'s answer is the brain's
+      // transcript as of now, so a screen never counts on having caught a pushed line
+      // while it was there (R21) nor on the replay the `events` handshake carries — the
+      // draw's own channel refills it. One refill at a time: a flap with one still waiting
+      // sends that one again (it is a read), never a stack of them.
+      if (!this.refreshing) {
+        this.refreshing = true;
+        const n = ++this.seq;
+        const body = { n, op: 'attach' };
+        this.pending.set(n, {
+          body,
+          read: true,
+          take: (got) => { this.refreshing = false; this.applyAttached(got); },
+          fail: () => { this.refreshing = false; },
+          lost: () => { this.refreshing = false; },
+        });
+        this.queue.push(frame(body));
+      }
       // A read whose answer is still wanted goes out on this connection too, whatever the
       // last one took of it: the answer is the brain's, asked again. An action waits in the
       // queue it was pushed with — sent once — and one already queued is not asked twice.

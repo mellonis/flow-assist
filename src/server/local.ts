@@ -84,9 +84,9 @@ export class LocalBrainClient implements BrainClient {
 
   constructor(private readonly brain: Brain) {
     // The registry's own changes — a session parked, a kept one moved to waiting, a
-    // conversation joining — move the list and its statuses; the conversations' own
+    // conversation joining — move the list and what ids name; the conversations' own
     // changes are watched below.
-    brain.registry.onChange(() => this.tell());
+    brain.registry.onChange(() => { this.sync(); this.tell(); });
   }
 
   // ── the read side
@@ -332,10 +332,20 @@ export class LocalBrainClient implements BrainClient {
       this.unwatch(c);
       moved = true;
     }
-    // A conversation joining or leaving moves the list and every screen read beside it.
-    // Being called from a snapshot read, this does not tell the listeners — the reader is
+    // A conversation joining or leaving moves the list. An id whose conversation moved
+    // under it — a new one claims the name, or the one it had is gone — drops its screen
+    // with the list; a screen this movement does not touch keeps the object its view
+    // holds. Being called from a read, this does not tell the listeners — the reader is
     // holding the new list already.
-    if (moved) { this.snap = null; this.draws.clear(); }
+    if (moved) { this.snap = null; this.dropRepointed(); }
+  }
+
+  // The screens a list movement re-points: an id whose conversation is not the one it
+  // drew under is dropped; every other keeps its object.
+  private dropRepointed(): void {
+    for (const [id, entry] of [...this.draws]) {
+      if (this.find(id) !== (entry.conv ?? undefined)) this.draws.delete(id);
+    }
   }
 
   private watch(c: Conversation): void {
@@ -424,14 +434,18 @@ export class LocalBrainClient implements BrainClient {
     this.tell(c);
   }
 
-  // Something changed: the list is rebuilt by its next reader, and every screen of the
-  // conversation that moved is dropped (others keep the object their view holds — a store
-  // change nothing drawn in it moved is nobody's re-render). Every subscriber is told to
-  // ask again.
+  // Something changed: the list is rebuilt by its next reader, and the screens the change
+  // moved are dropped — the conversation named one, or an id whose conversation moved
+  // under it — while every screen it does not touch keeps the object its view holds (a
+  // store told the same object is nobody's re-render). Every subscriber is told to ask
+  // again.
   private tell(moved?: Conversation): void {
     this.snap = null;
-    if (!moved) this.draws.clear();
-    else for (const [id, entry] of [...this.draws]) if (entry.conv === moved) this.draws.delete(id);
+    if (moved) {
+      for (const [id, entry] of [...this.draws]) if (entry.conv === moved) this.draws.delete(id);
+    } else {
+      this.dropRepointed();
+    }
     for (const fn of [...this.listeners]) {
       try { fn(); } catch { /* a listener is never fatal */ }
     }

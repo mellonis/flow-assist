@@ -8,7 +8,7 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SocketBrainClient } from '../server/client';
+import { SocketBrainClient, type ConnectFn } from '../server/client';
 import type { BrainEvent } from '../server/protocol';
 import { askKey } from '../assistant/ask';
 import { acquireLock } from '../assistant/sessions';
@@ -41,7 +41,7 @@ interface Conn { write(chunk: Uint8Array): number; end(): void }
 declare const Bun: {
   spawn(cmd: string[], opts: { cwd: string; env: Record<string, string | undefined>; stdout: 'pipe'; stderr: 'pipe' }): Proc;
   serve(opts: { port: number; fetch(req: Request): Response | Promise<Response> }): Server;
-  connect(opts: { unix: string; socket: { data(socket: unknown, data: Uint8Array): void; open(): void; close(): void; error(socket: unknown, error: Error): void } }): Promise<Conn>;
+  connect(opts: { unix: string; socket: { data(socket: unknown, data: Uint8Array): void; open(): void; close(): void; error(socket: unknown, error: Error): void; drain?(): void } }): Promise<Conn>;
 };
 
 // ─── the model the daemon talks to ──────────────────────────────────────────
@@ -175,6 +175,40 @@ function connect(daemon: Daemon): SocketBrainClient & { close(): void } {
   const client = new SocketBrainClient(daemon.socket) as SocketBrainClient & { close(): void };
   cleanups.push(() => client.close());
   return client;
+}
+
+// A client whose connection can drop while the client lives — the flap R21 is about. The
+// real socket is the one `Bun.connect` gives (the daemon sees a real peer); the seam is
+// the handler set, so the test can lose the connection the way a network does, and hold
+// the wire down (every re-connect refused) until it lets it back.
+function flappable(daemon: Daemon): { client: SocketBrainClient & { close(): void }; drop: () => void; reconnect: () => void } {
+  let dropped: (() => void) | null = null;
+  let down = false;
+  const connect: ConnectFn = async (opts) => {
+    if (down) throw new Error('the wire is down');
+    const conn = await Bun.connect({
+      unix: opts.unix,
+      socket: {
+        data: (s: unknown, d: Uint8Array) => opts.socket.data(s, d),
+        open: () => opts.socket.open(),
+        close: () => opts.socket.close(),
+        error: (s: unknown, e: Error) => opts.socket.error(s, e),
+        drain: () => opts.socket.drain(),
+      },
+    });
+    dropped = () => {
+      try { conn.end(); } catch { /* already gone */ }
+      opts.socket.close();
+    };
+    return conn;
+  };
+  const client = new SocketBrainClient(daemon.socket, connect) as SocketBrainClient & { close(): void };
+  cleanups.push(() => client.close());
+  return {
+    client,
+    drop: () => { down = true; dropped?.(); },
+    reconnect: () => { down = false; },
+  };
 }
 
 // One request spoken raw on the wire, answered once — the shape the daemon reads and
@@ -959,4 +993,37 @@ test('a full client restart ends nothing: the session continues under a fresh at
   expect(history).toContain('begin the work');
   expect(history).toContain('the daemon finishes what the client began');
   await settleUntil(() => events.some((ev) => ev.type === 'rows' && rowsText(ev).includes('continuing after the restart')), 20_000);
+}, 30_000);
+
+test('a drop mid-turn costs the screen nothing: after the wire returns, draw shows the answer that finished while it was down', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'the answer that finished while the wire was down' }]);
+  model.holdNext();
+  const daemon = startDaemon(model);
+  const { client, drop, reconnect } = flappable(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  await client.send('desk', 'begin the work');
+  await settleUntil(() => model.requests.length === 1);
+
+  // The wire drops mid-turn and STAYS down while the turn ends: every push the daemon
+  // makes while the client is away reaches nobody.
+  drop();
+  await new Promise((r) => setTimeout(r, 250));
+  const heard = events.length;
+  model.release();
+  await settleUntil(() => !!mirrorOf(daemon, 'done'), 10_000);
+  expect(events.length).toBe(heard);
+
+  // The wire comes back and the client reconnects of its own. What a viewer draws —
+  // `draw` reads it, with no other call — must be the brain's transcript as of now,
+  // never what a pushed line happened (or failed) to carry (R21).
+  reconnect();
+  await settleUntil(() => client.draw('desk').messages.some((r) => String(r.content ?? '').includes('the answer that finished while the wire was down')), 20_000);
+  const screen = client.draw('desk');
+  expect(screen.messages.map((r) => String(r.content ?? '')).join('\n')).toContain('begin the work');
+  expect(screen.busy).toBeNull();
+  expect(screen.status).toBe('done');
+  await settleUntil(() => client.snapshot().conversations.some((c) => c.id === 'desk'), 10_000);
 }, 30_000);

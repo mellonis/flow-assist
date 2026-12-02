@@ -3542,8 +3542,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // A key before the pause goes on to the field, as a `y` does — and so does
               // every key while the typing grace holds the block back.
               if (childAsk?.kind === 'ask' && childShape(dock?.panel.width ?? width) === 'block' && !childHeldNow(childAsk) && askTaken(childAsk.request, askArmed)) {
-                // The parked question is answered where the brain keeps it, on the node
-                // that owns it (the snapshot's ask names it).
+                // The wizard steps from the live offer (`childAskNow`'s own read of
+                // `c.offered()`, its `request.state`), and is answered where the brain
+                // keeps the wait — through the client.
                 client.stepParentAsk(conv.key, askKey(childAsk.request.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current))));
                 return true;
               }
