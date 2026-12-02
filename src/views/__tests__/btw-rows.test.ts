@@ -117,6 +117,21 @@ test('the quiet line hosts the fork action, named by its bound cap', () => {
   expect(pending.join('\n')).not.toContain('fork');
 });
 
+test('only the newest finished aside names the fork action', () => {
+  const pair = (id: string, answer: string) => [
+    { role: 'btw', content: `why ${id}?`, btwId: id, cut: { api: 0, mark: '' }, askedAt: 1000 },
+    { role: 'btw-answer', content: answer, btwId: id, duration: 1000 },
+  ];
+  const rows = chatRows([...pair('btw-1', 'First.'), ...pair('btw-2', 'Second.')] as never[], { ...opts(0), forkKey: '^f' });
+  const text = rows.map(rowText);
+  // The fork key acts on ONE exchange — the newest one — so only its quiet line may
+  // say so; the older answer names no key that would branch at another exchange.
+  expect(text.find((t) => t.includes('Second.'))!.startsWith('‡ btw · 1s · ^f fork   Second.')).toBe(true);
+  const older = text.find((t) => t.includes('First.'))!;
+  expect(older.startsWith('‡ btw · 1s   First.')).toBe(true);
+  expect(older).not.toContain('fork');
+});
+
 test('the hint strip spins ‡ btw while an aside runs', async () => {
   const boot = async (btwPending: number) => {
     const backend = new TestBackend(120, 30);

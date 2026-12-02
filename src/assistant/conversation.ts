@@ -284,10 +284,6 @@ export class Conversation {
   // dialog up.
   btwPending = 0;
   btwDialog: { btwId: string; question: string; answer: string; duration: number } | null = null;
-  // The branch `btwFork` made at its call — what the caller switches to when the call
-  // answered 'forked' (the `/fork` flow: save, leave, adopt, reset the view).
-  // `null` until a call makes one, and again at every call.
-  btwBranch: Conversation | null = null;
 
   // ── what waits
   queue: Queued[] = [];
@@ -1528,12 +1524,13 @@ export class Conversation {
   // (`closeOpenTurn` of a `cleanCutApi` tail) — with the exchange as its newest pair,
   // the question without its `/btw` syntax. Its title is the question (`cutTitle`). The
   // branch is made by the host (`deps.forkOf` — the registry's `forkOf`, with its note
-  // and its toast) and kept in `btwBranch`; the copy is built here and the source is
-  // touched by none of it. 'gone' — the cut no longer points where it was recorded (a
-  // front trim moved it, ./sessions.ts) or the exchange is not in the rows any more: no
-  // branch is built, and the caller says so.
-  btwFork(btwId: string): 'forked' | 'gone' {
-    this.btwBranch = null;
+  // and its toast) and returned to the caller, which switches to it; the copy is built
+  // here and the source is touched by none of it. Refused, and no branch built: 'gone'
+  // — the cut no longer points where it was recorded (a front trim moved it,
+  // ./sessions.ts) or the question is not in the rows any more; 'unfinished' — the
+  // answer is still coming (`live`), failed (`error`) or has no text, and a branch
+  // seeded with it would end on an empty assistant half.
+  btwFork(btwId: string): { ok: true; branch: Conversation } | { ok: false; reason: 'gone' | 'unfinished' } {
     const rows = this.messages;
     const qi = rows.findIndex((m) => m.role === 'btw' && m.btwId === btwId);
     const question = qi >= 0 ? rows[qi] : undefined;
@@ -1541,10 +1538,14 @@ export class Conversation {
     // looked up by the pair's id all the same, whenever it landed.
     const answer = rows.find((m) => m.role === 'btw-answer' && m.btwId === btwId);
     const cut = question?.cut as BtwCut | undefined;
-    if (!question || !answer || !cut || !btwCutHolds(this.api, cut)) return 'gone';
+    if (!question || !cut || !btwCutHolds(this.api, cut)) return { ok: false, reason: 'gone' };
+    if (!answer
+      || (typeof answer.live === 'string' && answer.live !== '')
+      || (typeof answer.error === 'string' && answer.error !== '')
+      || String(answer.content ?? '').trim() === '') return { ok: false, reason: 'unfinished' };
     const text = (m: ChatMsg) => String(m.content ?? '');
     if (!this.deps.forkOf) throw new Error('this conversation cannot fork — no registry behind it');
-    this.btwBranch = this.deps.forkOf(this, {
+    const branch = this.deps.forkOf(this, {
       title: cutTitle(text(question)),
       // What the main line drew after the question is left out with it; the two rows of
       // the exchange stand at the place they were asked.
@@ -1555,7 +1556,7 @@ export class Conversation {
         { role: 'assistant', content: text(answer) },
       ],
     });
-    return 'forked';
+    return { ok: true, branch };
   }
 
   // ── the y/n and the question

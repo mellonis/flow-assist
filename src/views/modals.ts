@@ -16,6 +16,7 @@
 
 import { askRows, askSubmitRows, askTabs, type AskRow, type AskState, type AskSubmitRow, type AskTab } from '../assistant/ask.js';
 import { autoBadge, type AutoMode } from '../assistant/auto.js';
+import { forkableBtwId } from '../assistant/btw.js';
 import { VERBS } from '../assistant/verbs.js';
 import { END_LINES } from '../assistant/job-text.js';
 import { todoMarker } from '../assistant/plan.js';
@@ -650,6 +651,10 @@ export interface RowOpts {
   // The cap of the aside block's fork action, drawn on its quiet line the same way —
   // '' (or absent) draws no hint: a key nobody has is never promised on screen.
   forkKey?: string;
+  // The aside whose exchange names that fork action — the one the key branches at
+  // (src/assistant/btw.ts, `forkableBtwId`). Only its answer row's quiet line draws the
+  // hint: a drawn key is an instruction, and the key acts on ONE exchange.
+  forkBtwId?: string;
   // Every renderer the chat can draw a view with — the host's own `console` and each
   // plugin's, qualified by its name (src/loader/registry.ts's collectViewRenderers).
   renderers: ViewRenderers;
@@ -739,7 +744,7 @@ function messageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, steer?: 
   // the key: it is drawn over these rows, and it changes none of them.
   // The day: the quiet line's end time gains its day once midnight has passed, and the
   // same message drawn on the next day must not keep the label it was cached with.
-  const key = `${new Date(o.now).toDateString()}:${o.wrap}:${open}:${o.folds.open ? 1 : 0}:${views.length ? viewRevision() : ''}:${last ? 1 : 0}:${o.viewLines}:${o.notes}:${o.detailsKey}:${o.forkKey ?? ''}:${at}:${clock}:${steer ? `${steer.seg}.${steer.step}` : ''}:${Object.values(o.palette).join(',')}`;
+  const key = `${new Date(o.now).toDateString()}:${o.wrap}:${open}:${o.folds.open ? 1 : 0}:${views.length ? viewRevision() : ''}:${last ? 1 : 0}:${o.viewLines}:${o.notes}:${o.detailsKey}:${o.forkKey ?? ''}:${o.forkBtwId && o.forkBtwId === String(m.btwId ?? '') ? 1 : 0}:${at}:${clock}:${steer ? `${steer.seg}.${steer.step}` : ''}:${Object.values(o.palette).join(',')}`;
   let byKey = rowCache.get(m);
   if (!byKey) rowCache.set(m, (byKey = new Map()));
   let rows = byKey.get(key);
@@ -754,6 +759,13 @@ function messageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, steer?: 
 // the messages on its own, which is what keeps grouping decided in exactly one place.
 function rowsPerDrawn(messages: ChatMsg[], o: RowOpts): ChatRow[][] {
   const drawn = messages.filter((m) => m.role !== 'system');
+  // Which exchange the fork action branches at (../assistant/btw.ts): the quiet line of
+  // ONE answer row — the newest finished aside — names the key, never any other's, since
+  // a drawn key is an instruction and the key branches at one exchange. Set only where
+  // the key is named at all (`forkKey`); a list drawn without it (a watched child's
+  // rows) offers no fork. Read here so the rows drawn and the rows a click or an anchor
+  // counts lay out alike.
+  if (o.forkKey) o = { ...o, forkBtwId: forkableBtwId(drawn) ?? '' };
   const steerAt = steerAnswers(drawn);
   // One message's rows, laid out with the fold state asked for: the rows a record's body
   // opens to are the rows the block itself has when it is open.
@@ -1472,9 +1484,10 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
           const tokens = Number(m.tokens) > 0 ? Number(m.tokens) : 0;
           const live = typeof m.live === 'string' && m.live !== '' ? m.live : undefined;
           // The exchange hosts its fork action on that same line, named by the bound
-          // cap of `btwFork` (never a key spelled here). A running answer is not there
-          // to branch at yet, so it carries no hint.
-          const forkHint = o.forkKey && !live ? ` · ${o.forkKey} fork` : '';
+          // cap of `btwFork` (never a key spelled here) — and only on the ONE answer
+          // row whose exchange the key branches at (`forkBtwId`, chosen among the
+          // finished ones), so a drawn key promises exactly what pressing it does.
+          const forkHint = o.forkKey && o.forkBtwId && o.forkBtwId === String(m.btwId ?? '') ? ` · ${o.forkKey} fork` : '';
           const head = `‡ btw${duration ? ` · ${formatDuration(duration)}` : ''}${tokens ? ` · ${tokenCount(tokens)} tok` : ''}${forkHint}   `;
           mdLines(live ?? String(m.content ?? ''), Math.max(10, inner - cellWidth(head)), o.palette).forEach((line, li) => rows.push({
             role,

@@ -157,6 +157,13 @@ function asideAsked(rig: Rig, question: string) {
   };
 }
 
+// `btwFork`'s branch, failing the test where the call refused.
+const forked = (rig: Rig, btwId: string) => {
+  const out = rig.conv.btwFork(btwId);
+  if (!out.ok) throw new Error(`btwFork refused: ${out.reason}`);
+  return out.branch;
+};
+
 test('fork of an aside drops what the main line did after it', async () => {
   const model = new ScriptedModel();
   // The aside is answered out of a request stream of its own, so the main script's
@@ -186,10 +193,8 @@ test('fork of an aside drops what the main line did after it', async () => {
   const aRow = rows.find((m) => m.role === 'btw-answer' && m.btwId === ask.btwId)!;
   const qi = rows.indexOf(qRow);
 
-  expect(rig.conv.btwFork(ask.btwId)).toBe('forked');
-  const branch = rig.conv.btwBranch!;
+  const branch = forked(rig, ask.btwId);
   expect(branch).not.toBe(rig.conv);
-
   // The branch's newest exchange is the Q&A itself — the question without its `/btw`
   // syntax — over the history as it stood at the question, the open turn closed the way
   // a stop closes it. Nothing the main line did after the question is in it.
@@ -240,8 +245,7 @@ test('fork of an aside asked mid-call has no orphaned pair and a closed turn', a
   const ask = asideAsked(rig, 'why does the fixture race?');
   await rig.until(ask.done);
 
-  expect(rig.conv.btwFork(ask.btwId)).toBe('forked');
-  const branch = rig.conv.btwBranch!;
+  const branch = forked(rig, ask.btwId);
   const api = branch.api as unknown as Record<string, unknown>[];
 
   // The buried pair is there — and the check below is not vacuous.

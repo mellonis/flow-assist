@@ -11,6 +11,7 @@ import { buildSecretSet, setActiveSecrets } from '../assistant/secrets';
 import { resetSessionConfig, setConfigValue } from '../config/load';
 import { ScriptedModel } from './helpers/scripted';
 import { closeRigs, conversationRig, type Rig } from './helpers/conversation';
+import { BTW_GONE_NOTE, BTW_UNFINISHED_NOTE } from '../plugins/assistant';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -106,10 +107,41 @@ test('fork refuses a shifted cut', async () => {
   // slice.
   rig.conv.api = rig.conv.api.slice(2);
   expect(btwCutHolds(rig.conv.api, cut)).toBe(false);
-  expect(rig.conv.btwFork(ask.btwId)).toBe('gone');
-  expect(rig.conv.btwBranch).toBeNull();
+  expect(rig.conv.btwFork(ask.btwId)).toEqual({ ok: false, reason: 'gone' });
   // No branch is built — the registry gained no conversation.
   expect(rig.registry.live().length).toBe(live);
+  // What the caller says at the refusal — word for word.
+  expect(BTW_GONE_NOTE).toBe('the context this question was asked in is gone — /fork branches from here instead');
+});
+
+test('an unfinished aside is never forked', async () => {
+  const model = new ScriptedModel();
+  const aside = model.when((req) => String(req.messages.at(-1)?.content ?? '').includes('why?'));
+  // The answer is held before its first byte: the pair is on screen and the request
+  // runs, but there is no answer yet.
+  aside.script([{ hold: true }, { text: 'Because the fixture races.' }]);
+  const rig = conversationRig(model);
+  const ask = asked(rig, 'why?');
+  const live = rig.registry.live().length;
+
+  // Running: refused — an answer still coming would seed the branch an empty half.
+  expect(rig.conv.btwFork(ask.btwId)).toEqual({ ok: false, reason: 'unfinished' });
+  aside.release();
+  await rig.until(ask.done);
+
+  // A failed ask — the model sent a call and no answer at all — is refused the same
+  // way (the empty-reply case, `the model sent no answer`).
+  const failing = model.when((req) => String(req.messages.at(-1)?.content ?? '').includes('what time is it?'));
+  failing.script([{ tool: 'datetime', args: {} }]);
+  const bad = asked(rig, 'what time is it?');
+  await rig.until(bad.done);
+  expect(answerRow(rig, bad.btwId)).toMatchObject({ content: '', error: 'the model sent no answer' });
+  expect(rig.conv.btwFork(bad.btwId)).toEqual({ ok: false, reason: 'unfinished' });
+
+  // Neither refusal builds a branch.
+  expect(rig.registry.live().length).toBe(live);
+  // What the caller says at the refusal — word for word.
+  expect(BTW_UNFINISHED_NOTE).toBe('only a finished aside can be forked — this one has no answer');
 });
 
 test('ui.btw defaults to chat and flips live', async () => {

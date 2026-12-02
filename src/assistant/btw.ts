@@ -102,6 +102,15 @@ export function btwCutHolds(api: ChatMessage[], cut: BtwCut): boolean {
 const callIdsOf = (m: ChatMessage): string[] =>
   (Array.isArray(m.tool_calls) ? (m.tool_calls as { id?: unknown }[]).map((c) => String(c.id)) : []);
 
+// The exchange a fork action branches at: the LAST aside on the list whose answer
+// finished — its text is there, never `live` (still coming) or `error` (a failed ask).
+// Its answer row is the one whose quiet line names the fork key, and the key branches
+// there. null with no finished exchange.
+export function forkableBtwId(rows: readonly { role?: string; content?: unknown; live?: unknown; error?: unknown; btwId?: unknown }[]): string | null {
+  const done = rows.findLast((m) => m.role === 'btw-answer' && String(m.content ?? '').trim() !== '' && !m.live && !m.error);
+  return done ? String(done.btwId ?? '') : null;
+}
+
 // The history a branch copies (`/fork`, a `/btw` fork), safe to replay as it stands: the
 // trailing region of call/result pairs is kept whole — a call whose result never arrived
 // goes, and a result that came before its call went goes with it (`apiHistory` drops

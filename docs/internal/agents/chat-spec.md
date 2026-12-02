@@ -332,8 +332,9 @@ there is no `/fullscreen`.
   draws `‡ btw` with the failing thing's words in the error colour. The pair is never
   folded and ends a folded stretch of the work around it. The quiet line hosts the
   exchange's fork action (`btwFork`) as ` · <cap> fork` — the cap of its binding drawn
-  through `forkKey`, never a key spelled in the row; unbound, or on an answer still
-  coming, no hint is drawn. Colours come from `theme.modals.chat` (`accent`, `assistantAccent`, `userBg`,
+  through `forkKey`, never a key spelled in the row. The hint is on ONE quiet line only:
+  the answer row of the newest finished exchange, the one the key branches at
+  (`forkBtwId`); unbound, or with no finished exchange, no hint is drawn. Colours come from `theme.modals.chat` (`accent`, `assistantAccent`, `userBg`,
   `fieldBg`, `bgAccent`, `bgBg`, `warn`, `ok`, `askBg`, `askInk`) and are overridable via
   `config.plugins.chat.colors` — the resolver merges `config.plugins[<modal name>].colors`,
   and this modal is named `chat`.

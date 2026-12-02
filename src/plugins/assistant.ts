@@ -72,7 +72,7 @@ import { Conversation, workHome } from '../assistant/conversation.js';
 import { ConversationRegistry } from '../assistant/registry.js';
 import type { Brain } from '../assistant/brain.js';
 import type { BrainClient, ConvDraw } from '../server/protocol.js';
-import { cleanCutApi, closeOpenTurn } from '../assistant/btw.js';
+import { cleanCutApi, closeOpenTurn, forkableBtwId } from '../assistant/btw.js';
 
 // Every chat's registry this module made, for a test's teardown. A component unmount
 // is not the chat's end — `/clear` and `/resume` leave work alive on purpose — so a
@@ -206,10 +206,13 @@ export { STOPPED_TURN, failedTurn, loopTurn, roundCapTurn } from '../assistant/s
 export { allServices } from '../assistant/conversation-turn.js';
 export { configLineOf, shellCommandOf } from '../assistant/confirm-policy.js';
 
-// What the person is told when a `/btw` fork cannot branch at its question any more
-// (`Conversation.btwFork` answers 'gone': a front trim moved the point the question was
-// asked at): `/fork` branches from here instead.
-const BTW_GONE_NOTE = 'the context this question was asked in is gone — /fork branches from here instead';
+// What the person is told when a `/btw` fork cannot branch where it was asked: its
+// question's context is gone (`Conversation.btwFork` answers reason 'gone': a front
+// trim moved the point it was asked at) — `/fork` branches from here instead — or the
+// exchange has no answer yet to branch with (reason 'unfinished': still coming, a
+// failed ask, or no text). The caller pushes the note its refusal names.
+export const BTW_GONE_NOTE = 'the context this question was asked in is gone — /fork branches from here instead';
+export const BTW_UNFINISHED_NOTE = 'only a finished aside can be forked — this one has no answer';
 
 // The app-glue dispatched to by the :ask command.
 interface AssistantCtx {
@@ -291,11 +294,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
     // The `diff*` actions are the `/diff` viewer's keyboard, over its own panel while
     // the field is empty (the chat's handler decides both — and its diff block runs
     // before `toEnd`, so `end` over a drawn panel goes to the walk's last row).
-    // `btwFork` (Ctrl+F) branches the conversation at the question the newest `/btw`
-    // aside asked — that tangent becomes a session of its own and what the main line did
-    // after the question stays behind. It acts where the aside's hint row names it: on
-    // an empty field (the editor keeps the key while there is text) with an aside to
-    // branch at.
+    // `btwFork` (Ctrl+F) branches the conversation at the question the newest finished
+    // `/btw` aside asked — that tangent becomes a session of its own and what the main
+    // line did after the question stays behind. It acts where the aside's quiet line
+    // names it: on an empty field (the editor keeps the key while there is text) with a
+    // finished exchange to branch at.
     // `escape` is no action of its own: it stops a running turn first and closes the
     // panel from an idle chat.
     keys: {
@@ -840,6 +843,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // Empty when the action is unbound — every hint that names it then
             // leaves it out, rather than teaching a key that does nothing.
             detailsKey: firstGlyph(host.keys.details),
+            // The aside block's fork action, as the draw has it (the cache and the
+            // anchor depend on the rows being laid out alike). A list of ANOTHER
+            // conversation (a watched child's) drops it: the key branches at this
+            // chat's exchange.
+            forkKey: host.keyCap('btwFork'),
             renderers: viewRenderers,
             now: Date.now(),
             palette: ((host.config.theme as { chat?: Record<string, string | undefined> } | undefined)?.chat ?? {}),
@@ -1965,6 +1973,19 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             (host.services as Record<string, any>).showMessage?.('New session — /sessions lists the others');
             return true;
           });
+          // A fork's switch, one flow for `/fork` and the aside's fork key: the chat
+          // leaves the session for the branch it is handed and adopts it, then the view
+          // resets. A plugin's news held for the turn's end follows the person, as after
+          // `/new` — the news is the host's, said to them.
+          const forkTo = (prev: Conversation, branch: Conversation): boolean => {
+            leave(prev);
+            adopt(branch);
+            const held = prev.laterNotes;
+            prev.laterNotes = [];
+            for (const n of held) branch.pluginNote(n);
+            resetView();
+            return true;
+          };
 
           // A plugin's panel takes the conversation's place, as the picker does: the chat
           // opens and takes the keyboard for it, and a pending y/n or question is answered
@@ -2704,15 +2725,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     setError(redactSecrets(`/fork: ${(e as Error).message}`));
                     return false;
                   }
-                  leave(prev);
-                  adopt(branch);
-                  // A plugin's news held for the turn's end follows the person, as
-                  // after `/new` — the news is the host's, said to them.
-                  const held = prev.laterNotes;
-                  prev.laterNotes = [];
-                  for (const n of held) branch.pluginNote(n);
-                  resetView();
-                  return true;
+                  return forkTo(prev, branch);
                 });
                 return;
               }
@@ -3534,7 +3547,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // One level at a time, as in the conversation: the child's stretches, then
                 // their records' bodies, then it all folds back.
                 else if (isKey(host.keys.details ?? [], key)) {
-                  const rows = watchSnap ? chatRows(watchSnap.messages as Parameters<typeof chatRows>[0], rowOpts(watchFoldsRef.current)) : [];
+                  const rows = watchSnap ? chatRows(watchSnap.messages as Parameters<typeof chatRows>[0], { ...rowOpts(watchFoldsRef.current), forkKey: '' }) : [];
                   setWatchFolds(nextFoldLevel(watchFoldsRef.current, rows));
                   host.notify();
                 }
@@ -3917,40 +3930,37 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // very end of the draft, jumps, and only while the list is away from the end.
               if (isKey(host.keys.toEnd ?? [], key) && viewportRef.current && !viewportRef.current.atEnd
                 && cursorRef.current >= inputRef.current.length) { toEndRef.current?.(); return true; }
-              // `btwFork` — branch at the question of the newest `/btw` aside: the
+              // `btwFork` — branch at the question of the `/btw` aside the hint names:
+              // the newest one whose answer is finished (src/assistant/btw.ts), never
+              // another exchange than the one whose quiet line offers the key. The
               // tangent becomes a session of its own and what the main line did after
-              // the question stays behind (`Conversation.btwFork`). The switch is the
-              // `/fork` flow: the session left is written and kept as it is, the branch
-              // is adopted and the view resets. The field holds the key while it has
-              // text (the editor's own), and without an aside there is nothing to branch
-              // at. A fork that refuses says why, in its note.
+              // the question stays behind (`Conversation.btwFork`); the switch is the
+              // `/fork` flow. The field holds the key while it has text (the editor's
+              // own), and with no aside on screen there is nothing to branch at. A fork
+              // that refuses says why, in its note.
               if (isKey(host.keys.btwFork ?? [], key) && inputRef.current === '') {
-                const aside = conv.messages.findLast((m) => m.role === 'btw' && typeof m.btwId === 'string');
-                if (aside) {
-                  const id = String(aside.btwId);
+                // An aside still waiting for its answer is not the key's target — but
+                // with asides on screen and none finished, the fork is asked of it and
+                // refused, so the person hears why nothing branched.
+                const lastAside = conv.messages.findLast((m) => m.role === 'btw' && typeof m.btwId === 'string');
+                const id = forkableBtwId(conv.messages) ?? (lastAside ? String(lastAside.btwId) : null);
+                if (id) {
                   askLeave(convRef.current!, () => {
                     const prev = convRef.current!;
                     prev.save();
+                    let fork: ReturnType<Conversation['btwFork']>;
                     try {
-                      if (prev.btwFork(id) === 'gone') {
-                        prev.pushNote(BTW_GONE_NOTE);
-                        host.notify();
-                        return false;
-                      }
+                      fork = prev.btwFork(id);
                     } catch (e) {
-                      setError(redactSecrets(`/fork: ${(e as Error).message}`));
+                      setError(redactSecrets(`fork: ${(e as Error).message}`));
                       return false;
                     }
-                    const branch = prev.btwBranch!;
-                    leave(prev);
-                    adopt(branch);
-                    // A plugin's news held for the turn's end follows the person, as
-                    // after `/new` — the news is the host's, said to them.
-                    const held = prev.laterNotes;
-                    prev.laterNotes = [];
-                    for (const n of held) branch.pluginNote(n);
-                    resetView();
-                    return true;
+                    if (!fork.ok) {
+                      prev.pushNote(fork.reason === 'gone' ? BTW_GONE_NOTE : BTW_UNFINISHED_NOTE);
+                      host.notify();
+                      return false;
+                    }
+                    return forkTo(prev, fork.branch);
                   });
                   return true;
                 }
@@ -4085,7 +4095,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // Read while the node lives: a task that ends hands its children up, and a child's
             // labels from the session change with it.
             path: watching.ended === null ? watchPath(watching.node) : watching.path,
-            rows: chatRows(watchSnap.messages as Parameters<typeof chatRows>[0], rowOpts(watchFolds)),
+            rows: chatRows(watchSnap.messages as Parameters<typeof chatRows>[0], { ...rowOpts(watchFolds), forkKey: '' }),
             state: watchState(watchedNode, watching.ended),
             ended: watching.ended !== null,
             ask: watching.ask ? stopQuestion({ label: watching.node.label, below: watchedNode?.below ?? 0 }) : null,
