@@ -552,3 +552,61 @@ test('a stopped turn over the wire takes its queue head up in a new turn', async
   await settleUntil(() => events.some((e) => e.type === 'rows' && rowsText(e).includes('the queued one ran')), 20_000);
   model.release();
 }, 30_000);
+
+test('SIGTERM in the middle of a turn: one ordered shutdown — journals written, locks released, mirrors last', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'never delivered' }]).holdNext();
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  await client.send('desk', 'begin the work');
+
+  // The turn is the daemon's: its request reached the model, and the mirror a watcher
+  // reads names the chat `working` under the daemon's own pid.
+  await settleUntil(() => model.requests.length === 1);
+  let working: { file: string; state: Record<string, unknown> } | undefined;
+  await settleUntil(() => !!(working = mirrorOf(daemon, 'working')), 10_000);
+  const file = working!.file;
+  const alive = fs.readFileSync(file, 'utf8');
+  const sessionDir = path.dirname(file);
+  const sessionId = path.basename(file).replace(/\.state\.json$/, '');
+  const lockFile = path.join(sessionDir, `${sessionId}.lock`);
+  const journalFile = path.join(sessionDir, `${sessionId}.log.jsonl`);
+  // The journal as it stands with the turn running: its `end` line is the shutdown's.
+  expect(fs.readFileSync(journalFile, 'utf8')).not.toContain('"t":"end"');
+
+  // The signal is the daemon's only way out, and it runs its one ordered shutdown. The
+  // TUI closing at that same moment is a client's death: it must add nothing to it.
+  const startedAt = Date.now();
+  daemon.proc.kill('SIGTERM');
+  client.close();
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  const code = await Promise.race([
+    daemon.proc.exited,
+    new Promise<'timeout'>((resolve) => { deadline = setTimeout(() => resolve('timeout'), 8_000); }),
+  ]);
+  clearTimeout(deadline);
+  // Not swallowed and not lingered: the wait status names the signal that ended it.
+  expect(code).toBe(143);
+  expect(Date.now() - startedAt).toBeLessThan(5_000);
+
+  // Journals written: the turn the abort cut off says how it ended, once — the abort's
+  // `stopKey` is `exit`, and no second path wrote a line of its own.
+  const lines = fs.readFileSync(journalFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+  const ends = lines.filter((l) => l.t === 'end');
+  expect(ends).toHaveLength(1);
+  expect(ends[0]).toMatchObject({ stopped: 'exit' });
+
+  // Locks released: the session's lock is gone, not left stale, and the daemon's own name
+  // is free for the next `serve`.
+  expect(fs.existsSync(lockFile)).toBe(false);
+  expect(fs.existsSync(path.join(daemon.stateDir, `${SOCKET_NAME}.lock`))).toBe(false);
+
+  // Mirrors last: the writer stopped after the sessions closed, so the file a menubar
+  // reads is the last snapshot of the live session, under the daemon's own pid — never
+  // removed by a final tick that saw the empty list the close leaves behind.
+  expect(fs.readFileSync(file, 'utf8')).toBe(alive);
+  expect((JSON.parse(alive) as { pid: number }).pid).toBe(daemon.proc.pid);
+  // The model's request is still held: the daemon aborted its own fetch and died, so the
+  // stub's answer has nowhere to go — the afterEach stops the server that holds it.
+}, 30_000);

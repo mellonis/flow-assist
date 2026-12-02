@@ -24,7 +24,8 @@ export interface BrainInit {
 
 export interface Brain {
   registry: ConversationRegistry;
-  stateFiles: { stop(): void };
+  // The mirror's writer (state-file.ts): `stop` ends it, `flushNow` ticks it once.
+  stateFiles: { stop(): void; flushNow(): void };
   closeAll(reason: 'exit' | 'server'): void;
 }
 
@@ -51,17 +52,28 @@ export function createBrain(init: BrainInit): Brain {
     dirOf: (i: StateFileInput) => registry.bySession(i.id)?.homes.get(i.id) ?? root,
     sources: stateSources(registry, process.pid),
   });
+  let closed = false;
   return {
     registry,
     stateFiles,
-    // The registry's synchronous exit close (`registry.closeAll`): every live
-    // conversation's last change is written and its lock released, in that order, each
-    // task still counted says in its journal that it stopped, and all of them close. The
-    // mirror stops first, so no snapshot is written of a conversation that is closing.
-    // A server stopping ends its conversations the way a process leaving does.
+    // The one ordered shutdown of a brain, run once however often it is asked: a second
+    // signal, a client detaching while it runs or a re-entrant call finds the work done.
+    // It is the registry's own exit close, whole and in its order — every background shell
+    // killed, every live conversation's last change saved and its lock released, each task
+    // still counted stopped in its journal, every run in flight aborted with `exit` as its
+    // stop key — and the mirror stopped after it, last. So a watcher reads the last
+    // snapshot of a live session up to the moment the sessions close, and no tick ever
+    // sees the empty list a close leaves behind and removes the file with it. A server
+    // stopping ends its conversations the way a process leaving does; a pending y/n is
+    // left as it is, never answered here.
     closeAll(reason: 'exit' | 'server'): void {
-      stateFiles.stop();
-      registry.closeAll(reason === 'server' ? 'exit' : reason);
+      if (closed) return;
+      closed = true;
+      try {
+        registry.closeAll(reason === 'server' ? 'exit' : reason);
+      } finally {
+        stateFiles.stop();
+      }
     },
   };
 }

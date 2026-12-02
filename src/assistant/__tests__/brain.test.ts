@@ -22,6 +22,26 @@ const tmp = (): string => {
   return d;
 };
 
+// A session's mirror wherever the brain put it — beside its own `<id>.json`, under the
+// project mirror (state-file.ts), never a flat file of this test's own guess.
+function mirrorFile(home: string, id: string): string | null {
+  const stack = [path.join(home, 'sessions')];
+  while (stack.length) {
+    const dir = stack.pop()!;
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      const at = path.join(dir, e.name);
+      if (e.isDirectory()) stack.push(at);
+      else if (e.name === `${id}.state.json`) return at;
+    }
+  }
+  return null;
+}
+
+const mirrorOf = (file: string): Record<string, unknown> & { tree: Array<Record<string, unknown>> } =>
+  JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown> & { tree: Array<Record<string, unknown>> };
+
 // A brain on plain dependencies, as the chat and the one-shot prompt build theirs: the
 // host's config and services, the notifier, and where its sessions live.
 const brain = (over: Partial<BrainInit> = {}): { brain: Brain; home: string } => {
@@ -104,4 +124,76 @@ test('closeAll closes every conversation the brain made and stops its mirror', (
     globalThis.setInterval = realSet;
     globalThis.clearInterval = realClear;
   }
+});
+
+test('while no TUI is attached the mirrors still show working/waiting states (menubar mind-share)', async () => {
+  const { brain: b, home } = brain();
+  // A session nobody draws: no App, no port, nothing of a TUI — only the brain a daemon
+  // holds and the files a menu-bar watcher reads.
+  const made = b.registry.fresh({ kind: 'session', policy: { kind: 'ask' } });
+  made.setRows((rows) => [...rows, { role: 'user', content: 'hold the line' }]);
+  made.save();
+  const id = made.sessionId;
+
+  // A turn runs (the flag `send` sets): one tick of the writer, and the mirror says
+  // `working`, under this process's pid, so a watcher can tell a live session from one a
+  // dead host wrote.
+  made.busy = true;
+  b.stateFiles.flushNow();
+  const found = mirrorFile(home, id);
+  expect(found).not.toBeNull();
+  const file = found!;
+  expect(mirrorOf(file)).toMatchObject({ version: 1, id, pid: process.pid, status: 'working' });
+  expect(mirrorOf(file).tree[0]).toMatchObject({ key: 'root', kind: 'chat', status: 'working' });
+
+  // A y/n with nobody attached: the mirror says `waiting` and names what it waits on.
+  // Nobody in this process is going to answer it, and that is exactly what a watcher must
+  // draw — not a blind `working`, and never an answer the host invented.
+  made.busy = false;
+  made.confirm = { name: 'run_command', args: '{"command":"ls"}', resolve: () => {} };
+  b.stateFiles.flushNow();
+  const waiting = mirrorOf(file);
+  expect(waiting.status).toBe('waiting');
+  expect(waiting.tree[0]).toMatchObject({ status: 'waiting', latest: 'run_command — y/n' });
+});
+
+test('closeAll composes the registry close and stops the mirror last, exactly once', () => {
+  const { brain: b } = brain();
+  const made = b.registry.fresh({ kind: 'session', policy: { kind: 'ask' } });
+  made.setRows((rows) => [...rows, { role: 'user', content: 'one last thing' }]);
+  made.save();
+  // A y/n nobody answers: the shutdown must neither answer it nor wait on it.
+  const answered: boolean[] = [];
+  made.confirm = { name: 'run_command', args: '{"command":"ls"}', resolve: (ok) => answered.push(ok) };
+
+  const order: string[] = [];
+  const save = made.save.bind(made);
+  made.save = (opts) => { order.push('save'); save(opts); };
+  const unlock = made.releaseLock.bind(made);
+  made.releaseLock = () => { order.push('unlock'); unlock(); };
+  const close = made.close.bind(made);
+  made.close = (reason, by) => { order.push(`close:${reason}`); close(reason, by); };
+
+  const realClear = globalThis.clearInterval;
+  globalThis.clearInterval = ((handle?: Parameters<typeof realClear>[0]) => {
+    order.push('mirror-stop');
+    realClear(handle);
+  }) as unknown as typeof clearInterval;
+  try {
+    b.closeAll('server');
+    // A second signal, or a client detaching while the first shutdown runs, finds the
+    // work done: no second save, no second close, no second kill of the mirror.
+    b.closeAll('server');
+    b.closeAll('exit');
+  } finally {
+    globalThis.clearInterval = realClear;
+  }
+
+  // The registry's own order, kept whole: every session saved and unlocked before
+  // anything is closed, and the mirror stopped after the last conversation is closed —
+  // never before, so no tick ever sees the empty list a close leaves behind.
+  expect(order).toEqual(['save', 'unlock', 'close:exit', 'mirror-stop']);
+  expect(made.closed).toBe(true);
+  // R7: a y/n pending with no client attached is not answered by the shutdown.
+  expect(answered).toEqual([]);
 });

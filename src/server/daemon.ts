@@ -11,6 +11,11 @@
 // to. The daemon's brain asks (canAsk: true): a y/n parks in the conversation and is
 // answered by whichever client holds the ask, and one with nobody attached simply waits.
 //
+// One way out: a termination signal (SIGTERM, SIGHUP, SIGINT) runs the brain's ordered
+// shutdown once — jobs killed, sessions saved and unlocked, journals closed, runs aborted
+// with their stop key, the mirror stopped last — and the process then ends by that signal
+// (src/assistant/brain.ts). A connection closing is a client leaving, never the work ending.
+//
 // The daemon runs the host's whole tool world (the plugins the install enables), and its
 // services carry the toast channels into the wire: what the host would show a person the
 // daemon sends a client, redacted at the boundary — a socket leaves this process.
@@ -117,6 +122,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     hub = new LocalBrainClient(brain);
 
     const peers = new Set<Peer>();
+    // Set by the first termination signal: from that moment nothing new is let into the
+    // brain — a frame is not pushed to a client, and a request is answered, never started.
+    let stopping = false;
     const broadcast = (frame: WirePush): void => {
       const line = JSON.stringify(frame);
       for (const peer of peers) if (frame.push === 'snapshot' ? peer.wants.snapshot : peer.wants.events) peer.send(line);
@@ -150,6 +158,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       }
       const n = typeof req?.n === 'number' ? req.n : 0;
       const id = typeof req.id === 'string' ? req.id : '';
+      // The brain is closing: a verb that would start, continue or answer work is refused
+      // by name — a conversation must not be born into a brain that is already shut.
+      if (stopping) { refuse(peer, n, 'the daemon is stopping'); return; }
       try {
         switch (req.op) {
           case 'snapshot':
@@ -229,7 +240,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
               return;
             }
           };
-          const peer: Peer = { wants: { snapshot: false, events: false }, send: (line) => { if (gone) return; queue.push(Buffer.from(`${line}\n`)); flush(); } };
+          const peer: Peer = { wants: { snapshot: false, events: false }, send: (line) => { if (gone || stopping) return; queue.push(Buffer.from(`${line}\n`)); flush(); } };
           peers.add(peer);
           // One streaming decoder here too: a character split across two chunks is
           // completed by the next one rather than read as two broken halves.
@@ -252,9 +263,43 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     });
     // The person's own account only, as every file the host keeps: the socket is 0600.
     fs.chmodSync(socket, 0o600);
-    // Kept for the process's life; a listener holds the loop open, so `serve` never returns.
-    void server;
     console.error(`flow-assist serve: listening on ${socket}`);
+
+    // ── the one way out
+    // A termination signal runs the brain's ordered shutdown once and then ends this
+    // process; nothing else here ends it (a client's death is a client's). The handlers go
+    // before anything the shutdown waits on, and the signal is re-raised at the end, so the
+    // wait status names it and nothing is swallowed.
+    const signals = ['SIGTERM', 'SIGHUP', 'SIGINT'] as const;
+    const handlers = Object.fromEntries(signals.map((sig) => [sig, () => shutdown(sig)])) as Record<(typeof signals)[number], () => void>;
+    function shutdown(signal: (typeof signals)[number]): void {
+      // A second signal, or one of another kind, lands on the same one shutdown. Our
+      // listeners stay until it has run — a signal arriving while it runs is absorbed, not
+      // left to take the process mid-shutdown — and go just before the signal is re-raised.
+      if (stopping) return;
+      stopping = true;
+      // The ordered shutdown of the one brain (src/assistant/brain.ts): every background
+      // shell killed, every session saved and its lock released, each child's stop-line
+      // written, every run in flight aborted with `exit` as its stop key, and the mirror
+      // stopped last. A pending y/n is left pending — it is nobody's to answer here.
+      brain.closeAll('server');
+      // A run the abort cut off writes its journal line in a microtask of its own. One
+      // turn of the loop lets it land before the signal takes the process, so the record
+      // says how the turn ended instead of stopping mid-line.
+      setTimeout(() => {
+        for (const sig of signals) process.off(sig, handlers[sig]);
+        // The name goes with the daemon: the next `serve` binds afresh, and no lock is
+        // left behind to be taken over as stale.
+        try { server.stop(true); } catch { /* the listener is already down */ }
+        try { fs.unlinkSync(socket); } catch { /* already gone */ }
+        releaseLock(stateDir, DAEMON_SOCKET, token);
+        // Not swallowed: with no listener of ours left the signal ends the process and the
+        // wait status names it; a listener someone else still holds makes the exit plain.
+        if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
+        else process.exit(0);
+      }, 0);
+    }
+    for (const sig of signals) process.on(sig, handlers[sig]);
   } catch (e) {
     releaseLock(stateDir, DAEMON_SOCKET, token);
     try { fs.unlinkSync(socket); } catch { /* never bound */ }
