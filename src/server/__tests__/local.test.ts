@@ -184,6 +184,58 @@ test('a child’s parked question and y/n are answered through the client by its
   expect(child.confirm).toBeNull();
 });
 
+test('a send to the id a closed conversation held starts a fresh conversation and runs its turn', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the first one answers' }], [{ text: 'from the fresh one' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  await client.send(id, 'hello');
+  await rig.until(() => !conv.busy);
+
+  // The conversation the id was born to dies: a client's id is only a name, and the name
+  // is free again.
+  conv.close('exit');
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  client.start(id);
+  await client.send(id, 'again');
+
+  // The re-pinned conversation runs its turn and reports under the same name — never a
+  // send into the closed one, which answers nothing back and would wait forever.
+  await rig.until(() => events.some((e) => e.type === 'turn-end' && e.id === id), 5_000);
+  expect(textOf(rowsOf(events, id))).toContain('from the fresh one');
+  const live = brain.registry.live().filter((c) => !c.closed);
+  expect(live).toHaveLength(1);
+  expect(live[0]).not.toBe(conv);
+  expect(model.requests).toHaveLength(2);
+});
+
+test('resolve never names a closed conversation a registry still lists', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'from the fresh one' }]);
+  const { rig, brain, client, conv } = clientOn(model);
+  // The state the resolver must survive: a registry that answers `live()` with a closed
+  // conversation still listed beside the live ones — a closed object is dead, whatever a
+  // registry happens to hold.
+  const registry = brain.registry as unknown as { live: () => Conversation[] };
+  const realLive = registry.live;
+  const name = conv.key;
+  conv.close('exit');
+  registry.live = () => [conv, ...realLive.call(brain.registry).filter((c) => c !== conv)];
+
+  client.start(name);
+  const fresh = brain.registry.live().find((c) => !c.closed && c !== conv)!;
+  await client.send(name, 'hello');
+
+  // The re-pinned conversation is the one that runs — never the closed one, whose turn
+  // nothing hears and whose answer would go nowhere.
+  expect(fresh.busy).toBe(true);
+  expect(conv.busy).toBe(false);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  await rig.until(() => !fresh.busy, 5_000);
+  expect(textOf(rowsOf(events, name))).toContain('from the fresh one');
+});
+
 test('the brain’s services send its toasts and the registry’s failed park to the stream, and a chat log line only to the log', () => {
   const said: string[] = [];
   const logged: string[] = [];

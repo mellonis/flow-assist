@@ -162,14 +162,23 @@ export class LocalBrainClient implements BrainClient {
   // key) leaves the conversation as it is.
   start(id: string): void {
     this.sync();
-    const known = this.brain.registry.live().some((c) => !c.closed
-      && (this.ids.get(c) === id || c.sessionId === id || c.key === id));
-    if (known) return;
+    if (this.find(id)) return;
     const c = this.brain.registry.create();
     this.ids.set(c, id);
     this.brain.registry.show(c);
     this.watch(c);
     this.tell();
+  }
+
+  // The conversation an id names: its pinned id, its session id or its process key, among
+  // the LIVE ones — a closed conversation is dead and holds no name, whatever a registry
+  // still lists. When several live ones match, the newest wins (`live()` lists them in the
+  // order they were made). `start` and every verb answer from the same search, so a verb
+  // can never land in a conversation `start` would not have named.
+  private find(id: string): Conversation | undefined {
+    const matches = this.brain.registry.live().filter((x) => !x.closed
+      && (this.ids.get(x) === id || x.sessionId === id || x.key === id));
+    return matches.at(-1);
   }
 
   // ── the conversations this client knows
@@ -185,10 +194,10 @@ export class LocalBrainClient implements BrainClient {
     return id;
   }
 
-  // The live conversation an id names: its pinned id, its session id or its process key.
+  // The live conversation an id names — the one search `start` makes.
   private resolve(id: string): Conversation {
     this.sync();
-    const c = this.brain.registry.live().find((x) => this.idOf(x) === id || x.sessionId === id || x.key === id);
+    const c = this.find(id);
     if (!c) throw new Error(`no live conversation ${id}`);
     return c;
   }

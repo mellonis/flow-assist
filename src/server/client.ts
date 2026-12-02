@@ -25,6 +25,19 @@ declare const Bun: {
 export const RETRY_MIN_MS = 100;
 export const RETRY_MAX_MS = 2_000;
 
+// What a connection gives the client, and the callbacks it is handed. The seam a test
+// replaces with a scripted connection (`SocketBrainClient`'s second argument).
+export interface ClientSocket { write(chunk: Uint8Array): number; end(): void; unref?(): void }
+export interface ClientHandlers {
+  data(socket: unknown, data: Uint8Array): void;
+  open(): void;
+  close(): void;
+  error(socket: unknown, error: Error): void;
+  drain(): void;
+}
+export type ConnectFn = (opts: { unix: string; socket: ClientHandlers }) => Promise<ClientSocket>;
+const bunConnect: ConnectFn = (opts) => Bun.connect(opts);
+
 const emptySnapshot = (): BrainSnapshot => ({ conversations: [] });
 
 // Whether a daemon answers on `socketPath` right now. A live listener accepts the probe;
@@ -39,11 +52,19 @@ export async function daemonAnswers(socketPath: string): Promise<boolean> {
 }
 
 export class SocketBrainClient implements BrainClient {
-  private conn: { write(chunk: Uint8Array): number; end(): void; unref?(): void } | null = null;
-  // Frames not yet taken by the kernel. A line that did not fit waits for `drain`; a
-  // frame written while the connection is down waits for the next one, so a verb spoken
-  // during a reconnect is not lost (`send` answers at once — the turn's end is an event).
-  private queue: Uint8Array[] = [];
+  private conn: ClientSocket | null = null;
+  // Outbound frames not yet taken by the kernel. `partial` is set by a short write: that
+  // frame is half on the wire and half here, and no connection can continue what another
+  // one began — `dropped` discards it. At-most-once per connection: a frame handed to
+  // `write` goes out of here as it is sent, so a frame written into a connection that
+  // then dies is LOST for good (a verb answers at acceptance, not at an ack) — the
+  // hardening for later is an idempotent request id on the wire. A frame that never
+  // started waits here and goes out whole on the next connection.
+  //
+  // A `handshake` frame (the connection's own `subscribe`/`events`/`snapshot`) is not a
+  // verb and is not kept across a drop: every connection asks for what the read side
+  // needs of its own, ahead of whatever was queued while the client was down.
+  private queue: Array<{ bytes: Uint8Array; partial: boolean; handshake: boolean }> = [];
   private retry: ReturnType<typeof setTimeout> | null = null;
   private delay = RETRY_MIN_MS;
   private seq = 0;
@@ -54,7 +75,7 @@ export class SocketBrainClient implements BrainClient {
   private readonly splitter = new LineSplitter((line) => this.heard(line));
   private readonly decoder = new TextDecoder();
 
-  constructor(private readonly socketPath: string) {
+  constructor(private readonly socketPath: string, private readonly connect: ConnectFn = bunConnect) {
     this.open();
   }
 
@@ -99,7 +120,7 @@ export class SocketBrainClient implements BrainClient {
   // ── the connection
   private open(): void {
     if (this.ending) return;
-    Bun.connect({ unix: this.socketPath, socket: {
+    this.connect({ unix: this.socketPath, socket: {
       open: () => {},
       data: (_s, d) => this.splitter.feed(this.decoder.decode(d, { stream: true })),
       drain: () => this.flush(),
@@ -111,16 +132,23 @@ export class SocketBrainClient implements BrainClient {
       this.conn = conn;
       this.delay = RETRY_MIN_MS;
       // The subscription is the connection's own: the daemon pushes snapshots and events
-      // to it, and re-asks the snapshot first, so a reconnect has what it missed.
-      this.write({ op: 'subscribe' });
-      this.write({ op: 'events' });
-      this.write({ n: ++this.seq, op: 'snapshot' });
+      // to it, and re-asks the snapshot first, so a reconnect has what it missed — ahead
+      // of whatever was queued while the connection was down.
+      this.queue.unshift(
+        { bytes: Buffer.from(`${JSON.stringify({ op: 'subscribe' })}\n`), partial: false, handshake: true },
+        { bytes: Buffer.from(`${JSON.stringify({ op: 'events' })}\n`), partial: false, handshake: true },
+        { bytes: Buffer.from(`${JSON.stringify({ n: ++this.seq, op: 'snapshot' })}\n`), partial: false, handshake: true },
+      );
       this.flush();
     }, () => this.dropped());
   }
 
   private dropped(): void {
     this.conn = null;
+    // A half-written frame is not a frame: the next connection carries whole lines only,
+    // so the rest of it dies here rather than reaching a daemon as a fragment it would
+    // refuse. Frames never begun are kept; a handshake frame goes with its connection.
+    this.queue = this.queue.filter((frame) => !frame.partial && !frame.handshake);
     if (this.ending) return;
     if (this.retry) return;
     const retry = setTimeout(() => { this.retry = null; this.open(); }, this.delay);
@@ -131,16 +159,16 @@ export class SocketBrainClient implements BrainClient {
 
   private write(frame: Record<string, unknown>): void {
     if (this.ending) return;
-    this.queue.push(Buffer.from(`${JSON.stringify(frame)}\n`));
+    this.queue.push({ bytes: Buffer.from(`${JSON.stringify(frame)}\n`), partial: false, handshake: false });
     this.flush();
   }
 
   private flush(): void {
     while (!this.ending && this.conn && this.queue.length) {
       const head = this.queue[0]!;
-      const n = this.conn.write(head);
-      if (n >= head.length) { this.queue.shift(); continue; }
-      if (n > 0) this.queue[0] = head.subarray(n);
+      const n = this.conn.write(head.bytes);
+      if (n >= head.bytes.length) { this.queue.shift(); continue; }
+      if (n > 0) { head.bytes = head.bytes.subarray(n); head.partial = true; }
       return;
     }
   }

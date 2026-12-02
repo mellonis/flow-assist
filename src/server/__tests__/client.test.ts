@@ -1,0 +1,97 @@
+// The wire client's queue across a dropped connection (src/server/client.ts). A frame is
+// written to one connection whole or not at all: a half-written head is not a frame and
+// dies with its connection — the next one carries whole lines only — while a frame never
+// begun waits and goes out on it. And what the client does NOT promise: a frame written
+// into a connection that then dies is lost for good (at-most-once per connection); the
+// hardening for later is an idempotent request id on the wire.
+import { afterEach, expect, test } from 'bun:test';
+import { SocketBrainClient, type ClientSocket, type ConnectFn } from '../client.ts';
+
+const waitUntil = async (ok: () => boolean, ms = 2_000, what = 'the condition'): Promise<void> => {
+  const until = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > until) throw new Error(`waitUntil: ${what} never held`);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+};
+
+// A scripted connection: what reaches `write` is recorded, and a `partial` cap makes the
+// next writes short — as a full kernel buffer does — so a frame can end half sent.
+class FakeConn implements ClientSocket {
+  readonly written: Uint8Array[] = [];
+  partial = Number.POSITIVE_INFINITY;
+  ended = false;
+  constructor(private readonly handlers: Parameters<ConnectFn>[0]['socket']) {}
+  open(): void { this.handlers.open(); }
+  drop(): void { this.handlers.close(); }
+  write(chunk: Uint8Array): number {
+    const n = Math.min(this.partial, chunk.length);
+    this.written.push(chunk.subarray(0, n));
+    return n;
+  }
+  end(): void { this.ended = true; }
+  unref(): void {}
+  lines(): string[] { return Buffer.concat(this.written).toString('utf8').split('\n').filter((l) => l.length); }
+}
+
+const clients: SocketBrainClient[] = [];
+afterEach(() => { for (const c of clients.splice(0)) c.close(); });
+
+function wire(): { conns: FakeConn[]; connect: ConnectFn } {
+  const conns: FakeConn[] = [];
+  const connect: ConnectFn = (opts) => {
+    const conn = new FakeConn(opts.socket);
+    conns.push(conn);
+    conn.open();
+    return Promise.resolve(conn);
+  };
+  return { conns, connect };
+}
+
+test('a half-written frame dies with its connection; the next one carries whole lines only', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+
+  // The handshake goes out whole; then the kernel full, the big frame is only half taken
+  // when the connection dies. The frame behind it was never begun.
+  await waitUntil(() => conns[0]!.lines().length === 3, 2_000, 'the handshake');
+  conns[0]!.partial = 12;
+  await client.send('big', 'x'.repeat(200));
+  client.send('big', 'after the loss');
+  // The connection died mid-frame: what it held is cut, no line of it complete.
+  expect(conns[0]!.lines().at(-1)!.endsWith('}')).toBe(false);
+  conns[0]!.drop();
+
+  await waitUntil(() => conns.length === 2, 2_000, 'the reconnect');
+  const lines = conns[1]!.lines();
+  // Every line the new connection is handed is one whole frame — no fragment of the half
+  // frame ever reaches a daemon, where it would be refused and lost. The frame that never
+  // started is still queued and goes out on this connection, behind the new handshake.
+  const frames = lines.map((l) => JSON.parse(l) as { n?: number; op?: string; id?: string; text?: string });
+  expect(frames.map((f) => f.op)).toEqual(['subscribe', 'events', 'snapshot', 'send']);
+  const send = frames.find((f) => f.op === 'send')!;
+  expect(send.text).toBe('after the loss');
+  expect(send.id).toBe('big');
+});
+
+test('a frame written while the connection is down waits and goes out whole on the next one', async () => {
+  let calls = 0;
+  const conns: FakeConn[] = [];
+  const connect: ConnectFn = (opts) => {
+    calls++;
+    if (calls === 1) return Promise.reject(new Error('nothing there yet'));
+    const conn = new FakeConn(opts.socket);
+    conns.push(conn);
+    conn.open();
+    return Promise.resolve(conn);
+  };
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+
+  await client.send('desk', 'queued while down');
+  await waitUntil(() => conns.length === 1, 2_000, 'the reconnect');
+  const frames = conns[0]!.lines().map((l) => JSON.parse(l) as { op?: string; text?: string });
+  expect(frames.map((f) => f.op)).toEqual(['subscribe', 'events', 'snapshot', 'send']);
+  expect(frames.find((f) => f.op === 'send')!.text).toBe('queued while down');
+});
