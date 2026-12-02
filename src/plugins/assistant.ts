@@ -80,7 +80,7 @@ const registries: ConversationRegistry[] = [];
 export const closeRegistriesForTests = (): void => {
   for (const r of registries.splice(0)) r.closeAll('exit');
 };
-import { personSpoke, projectHere } from '../assistant/conversation-session.js';
+import { exportSpoke, projectHere } from '../assistant/conversation-session.js';
 import { configLineOf, shellCommandOf } from '../assistant/confirm-policy.js';
 import { scheduleChild } from '../assistant/child-schedule.js';
 import { ASK_ARM_MS, ASK_GRACE_MS, askClock, createAskGuard } from '../assistant/child-ask-guard.js';
@@ -2585,7 +2585,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // never overwritten, and the file is the person's alone, as the session is.
                 setField('');
                 const msgs = (drawnRef.current as Record<string, unknown>[]).filter((m) => m.role !== 'system');
-                if (!msgs.some((m) => personSpoke(String(m.role)))) { setError('/export: nothing to export yet — nothing has been said in this session'); return; }
+                if (!msgs.some((m) => exportSpoke(String(m.role)))) { setError('/export: nothing to export yet — nothing has been said in this session'); return; }
                 const id = conv.sessionId;
                 const title = conv.title || sessionTitle(msgs);
                 let events: JournalEvent[] | null = null;

@@ -27,6 +27,10 @@ export const NO_FILE: SessionFingerprint = { rev: 0, mtimeMs: 0, size: 0 };
 // Something the person said or did: a message, or a `!command` they ran. A session
 // with neither is not worth saving.
 export const personSpoke = (role: string) => role === 'user' || role === 'shell';
+// What `/export` counts as the person having spoken: a message or a `!command`, and one
+// `/btw` aside (its question row and its answer row are that exchange). A note is
+// furniture, not speech — a session of notes only still says "nothing has been said".
+export const exportSpoke = (role: string) => personSpoke(role) || role === 'btw' || role === 'btw-answer';
 
 // A session belongs to the project it started in (sessions.ts, `projectOf`), decided
 // when it gets its id and kept for its life; its files live in that project's directory

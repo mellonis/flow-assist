@@ -5,7 +5,8 @@
 // What the one request cost goes to the block's `tokens` and the journal alone.
 import { afterEach, expect, test } from 'bun:test';
 import { btwCutMark, btwCutHolds, btwMode, btwWrap, type BtwCut } from '../assistant/btw';
-import { exportMarkdown, type JournalEvent } from '../assistant/journal';
+import { exportSpoke } from '../assistant/conversation-session';
+import { exportMarkdown, rowOf, type JournalEvent } from '../assistant/journal';
 import { buildSecretSet, setActiveSecrets } from '../assistant/secrets';
 import { resetSessionConfig, setConfigValue } from '../config/load';
 import { ScriptedModel } from './helpers/scripted';
@@ -156,4 +157,40 @@ test('what the aside cost is its own: the row and the journal, never the turn', 
   expect(rig.conv.usage ?? null).toBeNull();
   // The provider reported no cache share and none is invented.
   expect('cachedTokens' in answerRow(rig, ask.btwId)!).toBe(false);
+});
+
+test('an aside-only session exports: the journal path and the no-journal path', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'Because the fixture races.' }]);
+  const rig = conversationRig(model);
+  const ask = asked(rig, 'why does the fixture race?');
+  await rig.until(ask.done);
+
+  // `/export`'s gate opens on the exchange alone: the person did speak.
+  expect(rig.conv.messages.some((m) => exportSpoke(m.role))).toBe(true);
+
+  // The journal path: the `btw` line renders as the exchange.
+  const md = exportMarkdown(rig.journal() as JournalEvent[], { title: 'the session', id: 'sess' });
+  expect(md).toContain('why does the fixture race?');
+  expect(md).toContain('Because the fixture races.');
+
+  // The no-journal path — rows restored with no journal beside them (a state file
+  // saved before its journal, or swept): the pair maps back to one exchange.
+  const events = rig.conv.messages
+    .map((m) => rowOf(m as Record<string, unknown>, rig.deps.viewRenderers()))
+    .filter((e): e is JournalEvent => e !== null);
+  const mdRows = exportMarkdown(events, { title: 'the session', id: 'sess', noJournal: true });
+  expect((mdRows.match(/\*btw/g) ?? []).length).toBe(1);
+  expect(mdRows).toContain('why does the fixture race?');
+  expect(mdRows).toContain('Because the fixture races.');
+});
+
+test('a session where nothing was said still refuses /export', async () => {
+  const model = new ScriptedModel();
+  const rig = conversationRig(model);
+  // No rows at all — the gate stays shut and the command's refusal stands. A note is
+  // furniture, not speech: it keeps the refusal too.
+  expect(rig.conv.messages.some((m) => exportSpoke(m.role))).toBe(false);
+  rig.conv.pushNote('kept');
+  expect(rig.conv.messages.some((m) => exportSpoke(m.role))).toBe(false);
 });
