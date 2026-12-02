@@ -155,6 +155,14 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           case 'snapshot':
             answer(peer, n, { snapshot: redactDeep(hub!.snapshot()) });
             return;
+          case 'attach': {
+            // A client's re-answer: the running conversations and their rows, read from the
+            // brain now — a client that reattached shows what it missed from this answer,
+            // never from a line it had to catch.
+            const attached = redactDeep(await hub!.attach());
+            answer(peer, n, { conversations: attached.conversations, rows: attached.rows });
+            return;
+          }
           case 'subscribe':
             peer.wants.snapshot = true;
             answer(peer, n);
@@ -230,6 +238,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           conn.data = {
             feed: (d) => splitter.feed(decoder.decode(d, { stream: true })),
             flush,
+            // A connection leaving is a CLIENT leaving, never the work ending: its frames,
+            // its queue and its place in the broadcast go; the brain runs on — its turns,
+            // its mirror and its sessions' locks stay — and nothing of it is closed here.
             leave: () => { gone = true; queue.length = 0; peers.delete(peer); },
           };
         },

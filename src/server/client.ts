@@ -3,13 +3,14 @@
 // side belongs to the daemon: it pushes a snapshot when the list changes and an event
 // when a conversation works. A dropped connection is retried with a bounded backoff, and
 // every reconnect asks again for what it missed — the read side is stateless, so
-// `snapshot()` answers from the last snapshot the daemon sent.
+// `snapshot()` answers from the last snapshot the daemon sent and `attach()` asks the
+// brain for the conversations and the rows a client that was away needs.
 //
 // The wire itself is `./protocol.ts` (the request/reply/push frames): a verb added later
 // is one more `op`, so both ends grow without a version.
 import fs from 'node:fs';
 import { LineSplitter } from '@flow-assist/remote';
-import type { BrainClient, BrainEvent, BrainSnapshot } from './protocol.js';
+import type { Attached, BrainClient, BrainEvent, BrainSnapshot, ConversationInfo, RowData } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
 // not part of the typecheck (the same convention as `src/remote/transport-socket.ts`).
@@ -51,23 +52,39 @@ export async function daemonAnswers(socketPath: string): Promise<boolean> {
   } catch { return false; }
 }
 
+// One outbound frame and how much of it the connection took. `n` is the request number a
+// reply is matched by (a read's, or the handshake snapshot's).
+interface Frame { bytes: Uint8Array; sent: number; handshake: boolean; n?: number }
+
+const frame = (body: Record<string, unknown>, opts: { handshake?: boolean } = {}): Frame => ({
+  bytes: Buffer.from(`${JSON.stringify(body)}\n`),
+  sent: 0,
+  handshake: opts.handshake === true,
+  ...(typeof body.n === 'number' ? { n: body.n } : {}),
+});
+
 export class SocketBrainClient implements BrainClient {
   private conn: ClientSocket | null = null;
-  // Outbound frames not yet taken by the kernel. `partial` is set by a short write: that
-  // frame is half on the wire and half here, and no connection can continue what another
-  // one began — `dropped` discards it. At-most-once per connection: a frame handed to
-  // `write` goes out of here as it is sent, so a frame written into a connection that
-  // then dies is LOST for good (a verb answers at acceptance, not at an ack) — the
+  // Outbound frames not yet taken by the kernel. `sent` says how much of a frame the
+  // connection took: a frame half on the wire cannot be continued by another connection,
+  // and no verb can be repeated for it (a verb answers at acceptance, not at an ack) — the
   // hardening for later is an idempotent request id on the wire. A frame that never
   // started waits here and goes out whole on the next connection.
   //
   // A `handshake` frame (the connection's own `subscribe`/`events`/`snapshot`) is not a
   // verb and is not kept across a drop: every connection asks for what the read side
   // needs of its own, ahead of whatever was queued while the client was down.
-  private queue: Array<{ bytes: Uint8Array; partial: boolean; handshake: boolean }> = [];
+  private queue: Frame[] = [];
+  // The reads whose answers callers wait for, by request number. An `attach` is a READ:
+  // its answer belongs to the brain, not to the connection that carried the ask, so every
+  // connection asks again for what is still wanted.
+  private readonly pending = new Map<number, { body: Record<string, unknown>; resolve: (a: Attached) => void; reject: (e: Error) => void }>();
   private retry: ReturnType<typeof setTimeout> | null = null;
   private delay = RETRY_MIN_MS;
   private seq = 0;
+  // Which connection is the live one: a close or an error from a superseded connection
+  // says nothing about the one that replaced it.
+  private generation = 0;
   private ending = false;
   private snap: BrainSnapshot = emptySnapshot();
   private readonly readListeners = new Set<() => void>();
@@ -94,16 +111,29 @@ export class SocketBrainClient implements BrainClient {
     return () => { this.eventListeners.delete(fn); };
   }
 
+  // The daemon's answer, asked again: a read never dropped, so a reconnect carries it to
+  // the next connection and the caller gets what the brain holds now, not what was last
+  // pushed to this process. The snapshot the client holds moves with it.
+  attach(): Promise<Attached> {
+    if (this.ending) return Promise.reject(new Error('the daemon client is closed'));
+    return new Promise<Attached>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'attach' };
+      this.pending.set(n, { body, resolve, reject });
+      this.push(body);
+    });
+  }
+
   // ── the write side
   send(id: string, text: string, opts?: { steered?: boolean; fromInbox?: boolean; skill?: { id: string; source: string; path: string; hash: string; framed: string } }): Promise<void> {
-    this.write({ op: 'send', id, text, ...(opts ? { opts } : {}) });
+    this.push({ op: 'send', id, text, ...(opts ? { opts } : {}) });
     return Promise.resolve();
   }
 
-  stop(id: string, key: string): void { this.write({ op: 'stop', id, key }); }
-  answerConfirm(id: string, ok: boolean): void { this.write({ op: 'answerConfirm', id, ok }); }
-  answerAsk(id: string, text: string): void { this.write({ op: 'answerAsk', id, text }); }
-  enqueue(id: string, text: string): void { this.write({ op: 'enqueue', id, text }); }
+  stop(id: string, key: string): void { this.push({ op: 'stop', id, key }); }
+  answerConfirm(id: string, ok: boolean): void { this.push({ op: 'answerConfirm', id, ok }); }
+  answerAsk(id: string, text: string): void { this.push({ op: 'answerAsk', id, text }); }
+  enqueue(id: string, text: string): void { this.push({ op: 'enqueue', id, text }); }
 
   // Ends the connection for good — a TUI closing, a test finishing. The interface has no
   // such verb (a client disappears the way a process does); this one lets a caller be
@@ -112,6 +142,10 @@ export class SocketBrainClient implements BrainClient {
     this.ending = true;
     if (this.retry) { clearTimeout(this.retry); this.retry = null; }
     this.queue.length = 0;
+    // A read still waiting has no daemon to answer it: say so instead of leaving the
+    // caller's promise waiting on a connection this client will not open again.
+    for (const [, waiting] of this.pending) waiting.reject(new Error('the daemon client is closed'));
+    this.pending.clear();
     const conn = this.conn;
     this.conn = null;
     conn?.end();
@@ -120,14 +154,15 @@ export class SocketBrainClient implements BrainClient {
   // ── the connection
   private open(): void {
     if (this.ending) return;
+    const gen = ++this.generation;
     this.connect({ unix: this.socketPath, socket: {
       open: () => {},
       data: (_s, d) => this.splitter.feed(this.decoder.decode(d, { stream: true })),
       drain: () => this.flush(),
-      close: () => this.dropped(),
-      error: () => this.dropped(),
+      close: () => this.dropped(gen),
+      error: () => this.dropped(gen),
     } }).then((conn) => {
-      if (this.ending) { conn.end(); return; }
+      if (this.ending || gen !== this.generation) { conn.end(); return; }
       conn.unref?.();
       this.conn = conn;
       this.delay = RETRY_MIN_MS;
@@ -135,20 +170,30 @@ export class SocketBrainClient implements BrainClient {
       // to it, and re-asks the snapshot first, so a reconnect has what it missed — ahead
       // of whatever was queued while the connection was down.
       this.queue.unshift(
-        { bytes: Buffer.from(`${JSON.stringify({ op: 'subscribe' })}\n`), partial: false, handshake: true },
-        { bytes: Buffer.from(`${JSON.stringify({ op: 'events' })}\n`), partial: false, handshake: true },
-        { bytes: Buffer.from(`${JSON.stringify({ n: ++this.seq, op: 'snapshot' })}\n`), partial: false, handshake: true },
+        frame({ op: 'subscribe' }, { handshake: true }),
+        frame({ op: 'events' }, { handshake: true }),
+        frame({ n: ++this.seq, op: 'snapshot' }, { handshake: true }),
       );
+      // A read whose answer is still wanted goes out on this connection too, whatever the
+      // last one took of it: the answer is the brain's, asked again. One already waiting in
+      // the queue is not asked twice.
+      const queued = new Set(this.queue.map((f) => f.n));
+      for (const [n, waiting] of this.pending) if (!queued.has(n)) this.queue.push(frame(waiting.body));
       this.flush();
-    }, () => this.dropped());
+    }, () => this.dropped(gen));
   }
 
-  private dropped(): void {
+  // A connection's own word: one a newer connection superseded says nothing.
+  private dropped(gen: number): void {
+    if (gen !== this.generation) return;
     this.conn = null;
-    // A half-written frame is not a frame: the next connection carries whole lines only,
-    // so the rest of it dies here rather than reaching a daemon as a fragment it would
-    // refuse. Frames never begun are kept; a handshake frame goes with its connection.
-    this.queue = this.queue.filter((frame) => !frame.partial && !frame.handshake);
+    // A half-written verb is not a verb: the next connection carries whole lines only, so
+    // the rest of it dies here rather than reaching a daemon as a fragment it would
+    // refuse. Frames never begun are kept; a handshake frame goes with its connection. A
+    // read still waiting for its answer is asked again by `open` — never kept here as
+    // well, which would ask twice.
+    this.queue = this.queue.filter((f) => !f.handshake && f.sent === 0 && (f.n === undefined || !this.pending.has(f.n)));
+    for (const f of this.queue) f.sent = 0;
     if (this.ending) return;
     if (this.retry) return;
     const retry = setTimeout(() => { this.retry = null; this.open(); }, this.delay);
@@ -157,35 +202,52 @@ export class SocketBrainClient implements BrainClient {
     this.delay = Math.min(this.delay * 2, RETRY_MAX_MS);
   }
 
-  private write(frame: Record<string, unknown>): void {
+  private push(body: Record<string, unknown>, opts: { handshake?: boolean } = {}): void {
     if (this.ending) return;
-    this.queue.push({ bytes: Buffer.from(`${JSON.stringify(frame)}\n`), partial: false, handshake: false });
+    this.queue.push(frame(body, opts));
     this.flush();
   }
 
   private flush(): void {
     while (!this.ending && this.conn && this.queue.length) {
       const head = this.queue[0]!;
-      const n = this.conn.write(head.bytes);
-      if (n >= head.bytes.length) { this.queue.shift(); continue; }
-      if (n > 0) { head.bytes = head.bytes.subarray(n); head.partial = true; }
+      const n = this.conn.write(head.sent > 0 ? head.bytes.subarray(head.sent) : head.bytes);
+      head.sent += n;
+      if (head.sent >= head.bytes.length) { this.queue.shift(); continue; }
       return;
     }
   }
 
   // ── what the daemon says
   private heard(line: string): void {
-    let frame: { push?: string; snapshot?: BrainSnapshot; event?: BrainEvent; n?: number; ok?: boolean };
-    try { frame = JSON.parse(line) as typeof frame; } catch { return; }
-    if (frame.push === 'snapshot' && frame.snapshot) { this.snap = frame.snapshot; this.tell(); return; }
-    if (frame.push === 'event' && frame.event) {
+    let got: {
+      push?: string; snapshot?: BrainSnapshot; event?: BrainEvent;
+      n?: number; ok?: boolean; error?: string; conversations?: ConversationInfo[]; rows?: Array<{ id: string; rows: RowData[] }>;
+    };
+    try { got = JSON.parse(line) as typeof got; } catch { return; }
+    if (got.push === 'snapshot' && got.snapshot) { this.snap = got.snapshot; this.tell(); return; }
+    if (got.push === 'event' && got.event) {
       for (const fn of [...this.eventListeners]) {
-        try { fn(frame.event); } catch { /* a listener is never fatal */ }
+        try { fn(got.event); } catch { /* a listener is never fatal */ }
+      }
+      return;
+    }
+    // The answer to a request a caller waits for: the daemon answers each `n` once.
+    const waiting = got.n !== undefined ? this.pending.get(got.n) : undefined;
+    if (waiting) {
+      this.pending.delete(got.n!);
+      if (got.ok === true) {
+        const attached: Attached = { conversations: got.conversations ?? [], rows: got.rows ?? [] };
+        this.snap = { conversations: attached.conversations };
+        this.tell();
+        waiting.resolve(attached);
+      } else {
+        waiting.reject(new Error(got.error ?? 'the daemon refused the request'));
       }
       return;
     }
     // The answer to the snapshot request: the read side's first state.
-    if (frame.ok === true && frame.snapshot) { this.snap = frame.snapshot; this.tell(); }
+    if (got.ok === true && got.snapshot) { this.snap = got.snapshot; this.tell(); }
   }
 
   private tell(): void {

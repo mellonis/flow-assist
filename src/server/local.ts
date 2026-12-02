@@ -12,7 +12,7 @@ import type { Brain } from '../assistant/brain.js';
 import type { Conversation } from '../assistant/conversation.js';
 import type { AskState } from '../assistant/ask.js';
 import type { ChatMsg, PendingConfirm } from '../assistant/conversation-types.js';
-import type { BrainClient, BrainEvent, BrainSnapshot, AskData, ConversationInfo, RowData } from './protocol.js';
+import type { Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConversationInfo, RowData } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
 // the command the call stands for, else the tool and its arguments.
@@ -94,6 +94,18 @@ export class LocalBrainClient implements BrainClient {
     this.sync();
     this.listeners.add(fn);
     return () => { this.listeners.delete(fn); };
+  }
+
+  // The conversations the brain runs and the rows each holds, built here and now: a client
+  // that reattaches asks the brain, never a cache and never a line that was pushed while
+  // it was away.
+  attach(): Promise<Attached> {
+    this.sync();
+    const live = this.brain.registry.live().filter((c) => !c.closed);
+    return Promise.resolve({
+      conversations: live.map((c) => this.info(c)),
+      rows: live.map((c) => ({ id: this.idOf(c), rows: [...c.getSnapshot().messages] as RowData[] })),
+    });
   }
 
   // ── the live stream

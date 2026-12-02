@@ -10,7 +10,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { SocketBrainClient } from '../server/client';
 import type { BrainEvent } from '../server/protocol';
+import { acquireLock } from '../assistant/sessions';
 import { settleUntil as settleUntilShared } from './helpers/scripted';
+import { listTree } from './helpers/session-files';
 
 const settleUntil = (ok: () => boolean, ms = 20_000) => settleUntilShared(ok, { ms });
 const ROOT = process.cwd();
@@ -19,7 +21,7 @@ const SOCKET_NAME = 'flow-assist.sock';
 // Bun's process, server and unix-socket calls — the ones this file needs; their full
 // type definitions are not part of the typecheck (the convention of
 // `src/remote/transport-socket.ts`).
-interface Proc { pid: number; exited: Promise<number>; stderr: ReadableStream<Uint8Array> | null; kill(signal?: string): void }
+interface Proc { pid: number; exited: Promise<number>; stdout: ReadableStream<Uint8Array> | null; stderr: ReadableStream<Uint8Array> | null; kill(signal?: string): void }
 interface Server { port: number; stop(force?: boolean): void }
 interface Conn { write(chunk: Uint8Array): number; end(): void }
 declare const Bun: {
@@ -38,6 +40,10 @@ class StubModel {
   private turns: Step[][] = [];
   readonly requests: Array<{ messages: Array<{ role: string; content?: unknown }>; stream?: boolean }> = [];
   private server: Server | null = null;
+  // The request the next turn waits on, and the handle that lets it go: a turn held here
+  // is running on the daemon, which is where a client's death must leave it.
+  private gate: Promise<void> | null = null;
+  private releaseGate: (() => void) | null = null;
   url = '';
 
   start(): this {
@@ -47,11 +53,26 @@ class StubModel {
   }
   script(...turns: Step[][]): this { this.turns.push(...turns); return this; }
   stop(): void { this.server?.stop(true); this.server = null; }
+  // Holds the NEXT request until `release` — one-shot, so turns after it run at once.
+  holdNext(): this {
+    this.gate = new Promise<void>((resolve) => { this.releaseGate = resolve; });
+    return this;
+  }
+  release(): void {
+    const open = this.releaseGate;
+    this.releaseGate = null;
+    this.gate = null;
+    open?.();
+  }
 
   private async serve(req: Request): Promise<Response> {
     const body = (await req.json()) as { messages: Array<{ role: string; content?: unknown }>; stream?: boolean };
     this.requests.push(body);
+    // The turn is taken before the hold: a held request keeps ITS answer, and the turn a
+    // later request gets is the next one.
     const turn = this.turns.shift() ?? [{ text: '(the script has no more turns)' }];
+    const gate = this.gate;
+    if (gate) { this.gate = null; await gate; }
     const text = turn.map((st) => ('text' in st ? st.text : '')).join('');
     if (body.stream !== true) {
       return new Response(JSON.stringify({ choices: [{ message: { content: text } }] }), { headers: { 'content-type': 'application/json' } });
@@ -145,6 +166,39 @@ async function rawLine(socket: string, request: unknown): Promise<Record<string,
   conn.write(Buffer.from(`${JSON.stringify(request)}\n`));
   try { return await got; } finally { conn.end(); }
 }
+
+// One client PROCESS of the daemon's own: a real `bun` child that attaches, sends and
+// stays alive until the rig kills it. Its death is the TUI's death, and what it proves is
+// the daemon's side — the child itself is never asked afterwards.
+function spawnClient(daemon: Daemon, text = 'begin'): Proc {
+  const proc = Bun.spawn(['bun', 'src/__tests__/helpers/brain-client-child.ts'], {
+    cwd: ROOT,
+    env: { ...process.env, BRAIN_SOCKET: daemon.socket, BRAIN_ID: 'desk', BRAIN_TEXT: text },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  cleanups.push(async () => {
+    try { proc.kill('SIGKILL'); } catch { /* already gone */ }
+    await proc.exited;
+  });
+  return proc;
+}
+
+// Every mirror the daemon wrote under its sessions dir, as the file and the value it
+// holds. A file read mid-write is skipped: the next poll reads it whole.
+function mirrors(daemon: Daemon): Array<{ file: string; state: Record<string, unknown> }> {
+  const out: Array<{ file: string; state: Record<string, unknown> }> = [];
+  for (const name of listTree(daemon.sessions)) {
+    if (!name.endsWith('.state.json')) continue;
+    const file = path.join(daemon.sessions, name);
+    try { out.push({ file, state: JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown> }); } catch { /* mid-write */ }
+  }
+  return out;
+}
+
+// The mirror of a session that reads `status` right now — `working` while it works,
+// `done` once an answer nobody read is there.
+const mirrorOf = (daemon: Daemon, status: string) => mirrors(daemon).find((m) => m.state.status === status);
 
 const rowsText = (ev: BrainEvent): string => (ev.type === 'rows'
   ? ev.rows.map((r) => `${r.content ?? ''} ${r.live ?? ''} ${JSON.stringify(r.parts ?? '')}`).join('\n')
@@ -326,3 +380,161 @@ test('a dropped connection reconnects and re-subscribes; the daemon that answers
   await settleUntil(() => client.snapshot().conversations.some((c) => c.id === 'two'));
   expect(second.proc.pid).not.toBe(first.proc.pid);
 });
+
+test('SIGKILL the client mid-turn: the daemon finishes the turn and the mirror keeps ticking', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'the daemon finishes what the client began' }]).holdNext();
+  const daemon = startDaemon(model);
+  // The turn starts in a client PROCESS, which dies the way a TUI dies: no word to the
+  // daemon, no hook of its own to run.
+  const child = spawnClient(daemon);
+
+  // The turn is the daemon's: its request reached the model, and its mirror names the
+  // chat `working` under the DAEMON's pid, with the session's lock held there.
+  await settleUntil(() => model.requests.length === 1);
+  let working: { file: string; state: Record<string, unknown> } | undefined;
+  await settleUntil(() => !!(working = mirrorOf(daemon, 'working')), 10_000);
+  expect(working!.state.pid).toBe(daemon.proc.pid);
+  const lock = path.join(path.dirname(working!.file), path.basename(working!.file).replace(/\.state\.json$/, '.lock'));
+  expect((JSON.parse(fs.readFileSync(lock, 'utf8')) as { pid: number }).pid).toBe(daemon.proc.pid);
+
+  child.kill('SIGKILL');
+  await child.exited;
+  // The death of a client is not the end of a run: the turn is still in flight (nobody
+  // stopped it) and the mirror still says `working`.
+  expect(model.requests.length).toBe(1);
+  expect(mirrorOf(daemon, 'working')).toBeDefined();
+
+  // A reopened view attaches to the same work: the list names the session, its status and
+  // the rows it already holds — everything a client that was away needs. Attaching twice
+  // to one session is safe: both reads answer the same work.
+  const reopened = connect(daemon);
+  const observer = connect(daemon);
+  const [attached, also] = await Promise.all([reopened.attach(), observer.attach()]);
+  expect(attached.conversations.find((c) => c.id === 'desk')).toMatchObject({ id: 'desk', status: 'working' });
+  expect(also.conversations.find((c) => c.id === 'desk')).toMatchObject({ id: 'desk', status: 'working' });
+  expect(attached.rows.find((r) => r.id === 'desk')!.rows.some((r) => String(r.content ?? '').includes('begin'))).toBe(true);
+
+  // The daemon finishes the turn on its own: the mirror settles with an answer nobody
+  // read, and the reattached view reads it without having caught a pushed line.
+  model.release();
+  await settleUntil(() => !!mirrorOf(daemon, 'done'), 10_000);
+  const settled = await reopened.attach();
+  expect(settled.conversations.find((c) => c.id === 'desk')!.status).toBe('done');
+  expect(settled.rows.find((r) => r.id === 'desk')!.rows.map((r) => String(r.content ?? '')).join('\n'))
+    .toContain('the daemon finishes what the client began');
+
+  // No lock leak: the session's lock is the daemon's alone, and once the daemon is gone
+  // it is stale by a dead pid — the first later owner takes it over.
+  daemon.proc.kill('SIGKILL');
+  await daemon.proc.exited;
+  const sessionDir = path.dirname(working!.file);
+  const sessionId = path.basename(working!.file).replace(/\.state\.json$/, '');
+  expect(acquireLock(sessionDir, sessionId, 'task-4-takeover').status).toBe('acquired');
+}, 30_000);
+
+test('reopening attaches to the same session: the queue and the answer are there', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'first answer' }], [{ text: 'the queued one ran' }]);
+  model.holdNext();
+  const daemon = startDaemon(model);
+  const first = connect(daemon);
+
+  await first.send('desk', 'begin the work');
+  await settleUntil(() => model.requests.length === 1);
+  first.enqueue('desk', 'and then this');
+  // The queue is the brain's before the client goes: the read side lists it.
+  await settleUntil(() => first.snapshot().conversations.some((c) => c.id === 'desk' && c.queue.length === 1));
+
+  // The TUI closes mid-turn. Nothing of the queue, the turn or the session goes with it.
+  first.close();
+  await new Promise((r) => setTimeout(r, 100));
+
+  // A reopened client reclaims the same session from a stateless read: the running turn,
+  // the message queued behind it, and the rows it missed.
+  const again = connect(daemon);
+  const attached = await again.attach();
+  expect(attached.conversations.find((c) => c.id === 'desk')).toMatchObject({
+    id: 'desk',
+    status: 'working',
+    queue: [{ text: 'and then this' }],
+  });
+  expect(attached.rows.find((r) => r.id === 'desk')!.rows.some((r) => String(r.content ?? '').includes('begin the work'))).toBe(true);
+
+  // The turn ends on the daemon and the queue boundary takes its head up as a new turn,
+  // as the policy says: the reopened client hears both ends and reads both answers.
+  const events: BrainEvent[] = [];
+  again.events((ev) => events.push(ev));
+  model.release();
+  await settleUntil(() => events.filter((e) => e.type === 'turn-end' && e.id === 'desk').length === 2, 20_000);
+  expect(events.filter((e) => e.type === 'turn-end' && e.id === 'desk').map((e) => (e.type === 'turn-end' ? e.end.outcome : '')))
+    .toEqual(['answer', 'answer']);
+  await settleUntil(() => model.requests.length === 2);
+  expect(lastUser(model.requests[1]!)).toContain('and then this');
+  expect(events.some((e) => e.type === 'rows' && rowsText(e).includes('the queued one ran'))).toBe(true);
+
+  const settled = await again.attach();
+  expect(settled.conversations.find((c) => c.id === 'desk')).toMatchObject({ id: 'desk', status: 'done', queue: [] });
+  expect(settled.rows.find((r) => r.id === 'desk')!.rows.map((r) => String(r.content ?? '')).join('\n'))
+    .toContain('first answer');
+}, 30_000);
+
+test('a y/n from a client that died stays pending: a reopened client sees it and answers', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ tool: 'run_command', args: { command: 'echo after-the-death' } }], [{ text: 'the command ran' }]);
+  const daemon = startDaemon(model);
+  const child = spawnClient(daemon, 'run it');
+  // The y/n is parked on the daemon, waiting for whoever holds the ask.
+  await settleUntil(() => !!mirrorOf(daemon, 'waiting'), 10_000);
+  expect(model.requests.length).toBe(1);
+
+  child.kill('SIGKILL');
+  await child.exited;
+  // A dead client is not an answer: the turn still waits, and nothing ran.
+  expect(model.requests.length).toBe(1);
+
+  // The reopened client reads the pending ask from the stateless attach, then answers it.
+  const reopened = connect(daemon);
+  const attached = await reopened.attach();
+  const waiting = attached.conversations.find((c) => c.id === 'desk')!;
+  expect(waiting.status).toBe('waiting');
+  expect(waiting.ask).toMatchObject({ kind: 'confirm', path: [] });
+  expect(waiting.ask!.body).toContain('echo after-the-death');
+
+  reopened.answerConfirm('desk', true);
+  await settleUntil(() => model.requests.length === 2, 20_000);
+  expect(JSON.stringify(model.requests[1]!.messages)).toContain('after-the-death');
+  const settled = await reopened.attach();
+  expect(settled.conversations.find((c) => c.id === 'desk')!.ask).toBeNull();
+  expect(settled.rows.find((r) => r.id === 'desk')!.rows.map((r) => String(r.content ?? '')).join('\n'))
+    .toContain('the command ran');
+}, 30_000);
+
+test('a stopped turn over the wire takes its queue head up in a new turn', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'never delivered' }], [{ text: 'the queued one ran' }]);
+  model.holdNext();
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+
+  await client.send('desk', 'begin the work');
+  await settleUntil(() => model.requests.length === 1);
+  client.enqueue('desk', 'carry on');
+  await settleUntil(() => client.snapshot().conversations.some((c) => c.id === 'desk' && c.queue.length === 1));
+
+  // Esc stops the run: the stop ends the work, never the person's queued text.
+  client.stop('desk', 'Esc');
+  await settleUntil(() => events.some((e) => e.type === 'turn-end' && e.id === 'desk' && e.end.outcome === 'stopped'), 20_000);
+  await settleUntil(() => model.requests.length === 2, 20_000);
+  // The queue head is the new turn's own message, framed as written while the stop ran.
+  expect(lastUser(model.requests[1]!)).toContain('carry on');
+  expect(lastUser(model.requests[1]!)).toContain('previous turn was running');
+  await settleUntil(() => events.some((e) => e.type === 'rows' && rowsText(e).includes('the queued one ran')), 20_000);
+  model.release();
+}, 30_000);

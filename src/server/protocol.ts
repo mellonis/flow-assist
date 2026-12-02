@@ -126,6 +126,15 @@ export interface BrainSnapshot {
   conversations: ConversationInfo[];
 }
 
+// What a client reclaims when it (re)connects: the running conversations as the brain
+// stands now, and the rows each already holds — the transcript a client that was away
+// missed. Both are asked of the brain on every call, never read from a snapshot a pushed
+// line may have left behind: a client's view after a reconnect depends on neither a line
+// it caught nor one it did not.
+export interface Attached extends BrainSnapshot {
+  rows: Array<{ id: string; rows: RowData[] }>;
+}
+
 // ─── the live stream ────────────────────────────────────────────────────────
 
 // What a client hears as the brain works, each item data the client draws itself.
@@ -151,6 +160,10 @@ export interface BrainClient {
   // is the same object until something drawn in it moves.
   snapshot(): BrainSnapshot;
   subscribe(fn: () => void): () => void;
+  // What a client that (re)connects asks for: the running conversations and the rows
+  // each holds, re-asked of the brain. A client reclaims a session by its id and shows
+  // what it missed as of now; what follows arrives on the event stream.
+  attach(): Promise<Attached>;
   // The live stream: rows as they are drawn, a turn's end, what waits for the person, a
   // toast the host raised. A subscription hears the rows a conversation holds when it
   // arrives, then each change.

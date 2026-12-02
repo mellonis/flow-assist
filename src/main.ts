@@ -592,13 +592,17 @@ async function runInteractive(config: Record<string, unknown>, repo: PluginRepo)
   // listener, so the sessions' exit hooks run before its unmount; one arriving again
   // finds `exiting` set.
   exitOnSignals(onExit);
-  // The daemon's door, when one answers on this state dir: the socket client is handed
-  // to the app's services for daemon consumers and the TUI's future attach. The chat
-  // still runs its own brain in-process (see `daemonClient` in services.ts and app.tsx):
-  // the TUI is not yet a client end to end, and a daemon's sessions reading `held` in the
-  // picker is the lock's true answer, not breakage.
+  // The daemon's door, when one answers on this state dir: this process attaches to it at
+  // its start, so a TUI opened beside a running daemon is a client of it at once. The
+  // chat still draws its own brain in-process (see `daemonClient` in services.ts and
+  // app.tsx) until the TUI is a client end to end; the client's own handshake re-asks
+  // what a reopened view needs, and `attach` is the read a reclaim makes.
   const socket = daemonSocketPath();
-  const daemonClient = (await daemonAnswers(socket)) ? () => (daemon ??= new SocketBrainClient(socket)) : undefined;
+  let daemonClient: (() => SocketBrainClient) | undefined;
+  if (await daemonAnswers(socket)) {
+    daemon ??= new SocketBrainClient(socket);
+    daemonClient = () => daemon!;
+  }
   const pluginsNote = await missingPluginsNote(repo);
   handle = await renderApp(backend, { plugins, config, renders: {}, tools: registry, onExit, pluginsNote: pluginsNote ?? undefined, loadNotes, consoleLog, late, untrusted, trustNotes: [...trustNotes, ...memoryRecordNotes()], site, ...(daemonClient ? { daemonClient } : {}) });
 }

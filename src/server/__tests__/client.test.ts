@@ -1,9 +1,10 @@
 // The wire client's queue across a dropped connection (src/server/client.ts). A frame is
 // written to one connection whole or not at all: a half-written head is not a frame and
 // dies with its connection — the next one carries whole lines only — while a frame never
-// begun waits and goes out on it. And what the client does NOT promise: a frame written
-// into a connection that then dies is lost for good (at-most-once per connection); the
-// hardening for later is an idempotent request id on the wire.
+// begun waits and goes out on it. And what the client does NOT promise: a VERB written into
+// a connection that then dies is lost for good (at-most-once per connection); the hardening
+// for later is an idempotent request id on the wire. An `attach` is a read and is the one
+// frame a drop carries again, whose answer the caller waits for.
 import { afterEach, expect, test } from 'bun:test';
 import { SocketBrainClient, type ClientSocket, type ConnectFn } from '../client.ts';
 
@@ -24,6 +25,7 @@ class FakeConn implements ClientSocket {
   constructor(private readonly handlers: Parameters<ConnectFn>[0]['socket']) {}
   open(): void { this.handlers.open(); }
   drop(): void { this.handlers.close(); }
+  say(frame: unknown): void { this.handlers.data(this, Buffer.from(`${JSON.stringify(frame)}\n`)); }
   write(chunk: Uint8Array): number {
     const n = Math.min(this.partial, chunk.length);
     this.written.push(chunk.subarray(0, n));
@@ -94,4 +96,36 @@ test('a frame written while the connection is down waits and goes out whole on t
   const frames = conns[0]!.lines().map((l) => JSON.parse(l) as { op?: string; text?: string });
   expect(frames.map((f) => f.op)).toEqual(['subscribe', 'events', 'snapshot', 'send']);
   expect(frames.find((f) => f.op === 'send')!.text).toBe('queued while down');
+});
+
+test('an attach is a read: a drop before its answer carries it to the next connection, whose answer resolves it', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length === 3, 2_000, 'the handshake');
+
+  const read = client.attach();
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'attach'), 2_000, 'the attach');
+  // The connection dies before the daemon answers. The answer is the brain's, not this
+  // connection's, so the read goes out again whole on the next one — same request number.
+  conns[0]!.drop();
+  await waitUntil(() => conns.length === 2, 2_000, 'the reconnect');
+  const read2 = (): Array<{ n?: number; op?: string }> => conns[1]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string });
+  await waitUntil(() => read2().some((f) => f.op === 'attach'), 2_000, 'the attach on the new connection');
+  const frames = read2();
+  expect(frames.map((f) => f.op)).toEqual(['subscribe', 'events', 'snapshot', 'attach']);
+
+  const attached = frames.find((f) => f.op === 'attach')!;
+  conns[1]!.say({
+    n: attached.n,
+    ok: true,
+    conversations: [{ id: 'desk', status: 'working' }],
+    rows: [{ id: 'desk', rows: [{ role: 'user', content: 'begin' }] }],
+  });
+  const got = await read;
+  expect(got.conversations).toMatchObject([{ id: 'desk', status: 'working' }]);
+  expect(got.rows).toMatchObject([{ id: 'desk', rows: [{ role: 'user', content: 'begin' }] }]);
+  // The snapshot the client holds is the one the answer carried, not a line pushed to a
+  // process that may have missed it.
+  expect(client.snapshot().conversations).toMatchObject([{ id: 'desk', status: 'working' }]);
 });
