@@ -71,13 +71,13 @@ test('a question waits while the person types', async () => {
 
   // The field keeps the draft, the strip says what waits, and the block is not in the
   // field's place.
-  expect(rowsOf(ui).some((r) => r.includes('› half'))).toBe(true);
+  expect(rowsOf(ui).some((r) => r.includes('❯ half'))).toBe(true);
   expect(frameOf(ui)).not.toContain(BLOCK);
   expect(frameOf(ui)).not.toContain('1. rebase');
 
   // A key typed now is the field's — and pushes the claim back with it.
   await ui.type('way');
-  expect(frameOf(ui)).toContain('› halfway');
+  expect(frameOf(ui)).toContain('❯ halfway');
   expect(frameOf(ui)).not.toContain(BLOCK);
   expect(frameOf(ui)).toContain(HELD);
 
@@ -142,7 +142,7 @@ test('a key the field takes without the editor still holds the question off', as
   // key — the question is still held.
   clock.t += ASK_GRACE_MS - 100;
   await ui.press('tab');
-  expect(rowsOf(ui).some((r) => r.includes('› half'))).toBe(true);
+  expect(rowsOf(ui).some((r) => r.includes('❯ half'))).toBe(true);
   clock.t += 200;
   // A render with no keystroke of its own: the chat folds away and comes back.
   ui.backend.press(COLLAPSE_KEY);
@@ -152,7 +152,7 @@ test('a key the field takes without the editor still holds the question off', as
 
   expect(frameOf(ui)).toContain(HELD);
   expect(frameOf(ui)).not.toContain(BLOCK);
-  expect(rowsOf(ui).some((r) => r.includes('› half'))).toBe(true);
+  expect(rowsOf(ui).some((r) => r.includes('❯ half'))).toBe(true);
   ui.app.unmount();
 });
 
@@ -172,7 +172,7 @@ test('a ↓ inside the grace opens nothing and leaves the question on its origin
   // The draft goes, through empty, to an empty field: the backspaces are the field's
   // keys, so the grace runs from the last one.
   for (let i = 0; i < 4; i++) await ui.press('backspace');
-  expect(rowsOf(ui).some((r) => r.includes('› half'))).toBe(false);
+  expect(rowsOf(ui).some((r) => r.includes('❯ half'))).toBe(false);
 
   // A ↓ inside the grace is the field's, not the door's: it opens nothing — the field
   // keeps the keys and the strip still says what waits.
@@ -231,7 +231,7 @@ test('a run that erases the draft through empty keeps the keys: the retyping lan
   await ui.press('backspace');
   await ui.type('way');
   await settle(2);
-  expect(rowsOf(ui).some((r) => /^\s*│ › way/.test(r))).toBe(true); // the chat's own field row
+  expect(rowsOf(ui).some((r) => /^\s*│ ❯ way/.test(r))).toBe(true); // the chat's own field row
   expect(frameOf(ui)).toContain(HELD);
   expect(frameOf(ui)).not.toContain('1. rebase');
   ui.app.unmount();

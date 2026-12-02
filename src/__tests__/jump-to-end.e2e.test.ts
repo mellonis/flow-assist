@@ -75,7 +75,7 @@ test('End goes to the end from an empty field; in a draft it is the field’s ow
   // …and with the caret at the end already, End jumps.
   await ui.press('end');
   expect(atEnd(ui)).toBe(true);
-  expect(ui.backend.lastFrame).toContain('› draft');
+  expect(ui.backend.lastFrame).toContain('❯ draft');
   ui.app.unmount();
 });
 

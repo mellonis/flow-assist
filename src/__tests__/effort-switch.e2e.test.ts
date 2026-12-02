@@ -92,7 +92,7 @@ test("`/effort sideways` leaves the input line as typed and shows the shape's le
   await command(ui, '/effort sideways');
   expect(ui.backend.lastFrame).toContain('/effort takes off, on or default');
   // A typo leaves the line as typed, as /auto, /notes and /mode do.
-  expect(ui.backend.lastFrame).toContain('› /effort sideways');
+  expect(ui.backend.lastFrame).toContain('❯ /effort sideways');
   expect(said(ui, 'effort: ')).toBe(0);
   expect(model.requests).toHaveLength(0);
   ui.app.unmount();
@@ -153,7 +153,7 @@ test('an effort-shape model names low/medium/high, and a level of them goes out 
   const ui = await boot(model, { ai });
   await command(ui, '/effort sideways');
   expect(ui.backend.lastFrame).toContain('/effort takes low, medium, high or default');
-  expect(ui.backend.lastFrame).toContain('› /effort sideways');
+  expect(ui.backend.lastFrame).toContain('❯ /effort sideways');
   await press(ui, { name: 'escape' }); // the field is cleared, so the next command is its own
   await command(ui, '/effort low');
   await noteOnce(ui, 'effort: low');

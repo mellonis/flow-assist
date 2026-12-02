@@ -52,7 +52,7 @@ async function boot(marks: string[], opts: { hold?: boolean; main?: Turn[]; root
   await ui.press('F');
   return { children, ui, model, root };
 }
-const fieldRow = (ui: UI) => rowsOf(ui).findLast((r) => r.includes('› ')) ?? '';
+const fieldRow = (ui: UI) => rowsOf(ui).findLast((r) => r.includes('❯ ')) ?? '';
 
 test('a subagent the person started asks: the block names it and the question; typing and ⏎ answer it, and nothing reaches the session', async () => {
   const { children: [a], ui, model } = await boot(['QONE']);
@@ -87,8 +87,8 @@ test('with a draft in the field there is no block, only a notice; the draft stay
   pause();
   await ui.press('e'); // armed, but the field holds a draft: typing goes on into it
   await settle(4);
-  expect(fieldRow(ui)).toContain('› he');
-  expect(rowsOf(ui)[rowsOf(ui).findIndex((r) => r.includes(notice('qdraft-do-it'))) + 1]).toContain('› he');
+  expect(fieldRow(ui)).toContain('❯ he');
+  expect(rowsOf(ui)[rowsOf(ui).findIndex((r) => r.includes(notice('qdraft-do-it'))) + 1]).toContain('❯ he');
   expect(a!.requests.length).toBe(1);
   await ui.press('backspace');
   await ui.press('backspace');

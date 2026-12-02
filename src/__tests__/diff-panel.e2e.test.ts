@@ -271,7 +271,7 @@ test('a narrow terminal stacks the panel below the field', async () => {
   expect(field).toBeGreaterThanOrEqual(0);
   // Below the field, never beside the conversation.
   expect(header).toBeGreaterThan(field);
-  expect(lines[header]!).not.toContain('›');
+  expect(lines[header]!).not.toContain('❯');
   ui.app.unmount();
 });
 
@@ -584,12 +584,12 @@ test('the panel takes its keys only from an empty field', async () => {
   await ui.press('j');
   expect(bodyTop(ui)).not.toBe(top);
   expect(ui.backend.lastFrame).toContain('⏎ send · ');
-  expect(ui.backend.lastFrame).not.toContain('› j');
+  expect(ui.backend.lastFrame).not.toContain('❯ j');
   // A draft is the field's: the same keystroke types into it and nothing scrolls.
   await ui.type('a');
   const top2 = bodyTop(ui);
   await ui.press('j');
-  expect(ui.backend.lastFrame).toContain('› aj');
+  expect(ui.backend.lastFrame).toContain('❯ aj');
   expect(bodyTop(ui)).toBe(top2);
   ui.app.unmount();
 }, 15_000);
@@ -692,7 +692,7 @@ test('m marks a file reviewed, folds it and steps on', async () => {
   expect(inverseAt(ui, 'b.txt')).toBe(true);
   expect(inverseAt(ui, 'a.txt')).toBe(false);
   // The key is the panel's: none of it is typed into the field.
-  expect(ui.backend.lastFrame).not.toContain('› m');
+  expect(ui.backend.lastFrame).not.toContain('❯ m');
   ui.app.unmount();
 }, 15_000);
 
@@ -792,7 +792,7 @@ test('s shows one file and counts its place', async () => {
   // The single header stands for the section header — never a doubled count.
   expect(frame).not.toContain('diff · 2 files');
   // The key is the panel's: none of it is typed into the field.
-  expect(frame).not.toContain('› s');
+  expect(frame).not.toContain('❯ s');
   ui.app.unmount();
 }, 15_000);
 
@@ -1215,7 +1215,7 @@ test('the fullscreen keeps its keys while a draft exists', async () => {
   // keystroke must not type into the draft behind it.
   await ui.type('x');
   expect(ui.backend.lastFrame).not.toContain('⏎ send');
-  expect(ui.backend.lastFrame).not.toContain('› x');
+  expect(ui.backend.lastFrame).not.toContain('❯ x');
   // The viewer's keys hold while it is drawn: `m` still marks the cursor's file.
   await ui.press('m');
   expect(ui.backend.lastFrame).toContain('✓');
@@ -1223,7 +1223,7 @@ test('the fullscreen keeps its keys while a draft exists', async () => {
   await ui.press('f');
   await settle(4);
   expect(ui.backend.lastFrame).toContain('⏎ send');
-  expect(ui.backend.lastFrame).not.toContain('› x');
+  expect(ui.backend.lastFrame).not.toContain('❯ x');
   ui.app.unmount();
 }, 15_000);
 

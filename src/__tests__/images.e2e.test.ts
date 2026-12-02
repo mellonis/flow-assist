@@ -44,11 +44,11 @@ test('a dropped path becomes [Image #1] in the field, and goes to the model as a
   const ui = await boot(model);
   ui.backend.paste(`${one}`);
   await settle();
-  expect(ui.backend.lastFrame).toContain('› [Image #1]');
+  expect(ui.backend.lastFrame).toContain('❯ [Image #1]');
   expect(ui.backend.lastFrame).not.toContain(one); // the path was not typed in
   // The token is drawn in a colour of its own — not the person's plain ink.
   const rows = ui.backend.lastFrame.split('\n');
-  const y = rows.findIndex((r) => r.includes('› [Image #1]'));
+  const y = rows.findIndex((r) => r.includes('❯ [Image #1]'));
   const x = rows[y]!.indexOf('[Image #1]');
   const buf = (ui.backend as unknown as { lastBuffer: { get(x: number, y: number): { style: { fg?: string } } } }).lastBuffer;
   await ui.type('what is this?');
@@ -64,9 +64,9 @@ test('a dropped path becomes [Image #1] in the field, and goes to the model as a
   ]);
   await settle(5);
   // On screen, the message as typed — the token among it, in the token's colour.
-  expect(ui.backend.lastFrame).toContain('› [Image #1] what is this?');
+  expect(ui.backend.lastFrame).toContain('❯ [Image #1] what is this?');
   const sentRows = ui.backend.lastFrame.split('\n');
-  const sy = sentRows.findIndex((r) => r.includes('› [Image #1] what is this?'));
+  const sy = sentRows.findIndex((r) => r.includes('❯ [Image #1] what is this?'));
   const sx = sentRows[sy]!.indexOf('[Image #1]');
   const sent = (ui.backend as unknown as { lastBuffer: typeof buf }).lastBuffer;
   expect(sent.get(sx, sy).style.fg).toBe(buf.get(x, y).style.fg);
@@ -100,7 +100,7 @@ test('two dropped files keep their order and numbers; numbering goes on across m
   // A Finder drop of two files: each path escaped, separated by a space.
   ui.backend.paste(`${one.replace(/ /g, '\\ ')} ${two.replace(/ /g, '\\ ')}`);
   await settle();
-  expect(ui.backend.lastFrame).toContain('› [Image #1] [Image #2]');
+  expect(ui.backend.lastFrame).toContain('❯ [Image #1] [Image #2]');
   await ui.type('compare');
   await ui.press('return');
   await settleUntil(() => model.requests.length === 1);
@@ -112,7 +112,7 @@ test('two dropped files keep their order and numbers; numbering goes on across m
   // A quoted path (Finder, some terminals) — the next number, not 1 again.
   ui.backend.paste(`'${two}'`);
   await settle();
-  expect(ui.backend.lastFrame).toContain('› [Image #3]');
+  expect(ui.backend.lastFrame).toContain('❯ [Image #3]');
   // The order sent is the order written, whatever order they were attached in.
   ui.backend.press({ name: 'home' });
   await settle();
@@ -130,7 +130,7 @@ test('two dropped files keep their order and numbers; numbering goes on across m
   await ui.press('return');
   ui.backend.paste(one);
   await settle();
-  expect(ui.backend.lastFrame).toContain('› [Image #1]');
+  expect(ui.backend.lastFrame).toContain('❯ [Image #1]');
   ui.app.unmount();
 });
 
@@ -146,7 +146,7 @@ test('↑ brings a sent message back with its image, and a hand-typed token is o
   await settleUntil(() => model.requests.length === 1);
   await settle(5);
   await ui.press('up');
-  expect(ui.backend.lastFrame).toContain('› [Image #1] look');
+  expect(ui.backend.lastFrame).toContain('❯ [Image #1] look');
   await ui.press('return');
   await settleUntil(() => model.requests.length === 2);
   const again = userMessages(model, 1).at(-1)!;
@@ -200,7 +200,7 @@ test('the session keeps a path and a hash, never the bytes; a restart sends the 
   // Numbering goes on from the saved number.
   b.backend.paste(one);
   await settle();
-  expect(b.backend.lastFrame).toContain('› [Image #2]');
+  expect(b.backend.lastFrame).toContain('❯ [Image #2]');
   await b.press('escape', 'escape', 'escape'); // clear the field, then close
   b.app.unmount();
 
@@ -263,7 +263,7 @@ test('a file over the limit, or one image too many, is refused with the reason �
   fs.writeFileSync(small, new Uint8Array([...'GIF89a'].map((c) => c.charCodeAt(0)).concat([1, 0, 1, 0, 0, 0, 0, 0x3b])));
   ui.backend.paste(small);
   await settle();
-  expect(ui.backend.lastFrame).toContain('› [Image #1]');
+  expect(ui.backend.lastFrame).toContain('❯ [Image #1]');
   ui.backend.paste(small);
   await settle();
   expect(ui.backend.lastFrame).toContain('a message carries at most 1 image');
@@ -288,9 +288,9 @@ test('/image <path> attaches a file; a path that is not an image is said', async
   await ui.type('/image ');
   ui.backend.paste(`'${one}'`); // a path pasted after /image is the command's argument
   await settle();
-  expect(ui.backend.lastFrame).toContain("› /image '/"); // the path went in as text
+  expect(ui.backend.lastFrame).toContain("❯ /image '/"); // the path went in as text
   await ui.press('return');
-  expect(ui.backend.lastFrame).toContain('› [Image #1]');
+  expect(ui.backend.lastFrame).toContain('❯ [Image #1]');
   ui.app.unmount();
 });
 
@@ -302,22 +302,22 @@ test('Ctrl+V and an empty paste take the clipboard image; a text paste stays tex
   const ui = await boot(model, {}, { clipboardImage: () => clip });
   ui.backend.press({ name: 'v', ctrl: true });
   await settle();
-  expect(ui.backend.lastFrame).toContain('› [Image #1]');
+  expect(ui.backend.lastFrame).toContain('❯ [Image #1]');
   // What Cmd+V gives when the clipboard holds only an image: an empty paste.
   clip = { ok: true, path: two };
   ui.backend.paste('');
   await settle();
-  expect(ui.backend.lastFrame).toContain('› [Image #1] [Image #2]');
+  expect(ui.backend.lastFrame).toContain('❯ [Image #1] [Image #2]');
   // Text on the clipboard is pasted as text, as always.
   ui.backend.paste('some words');
   await settle();
-  expect(ui.backend.lastFrame).toContain('› [Image #1] [Image #2] some words');
+  expect(ui.backend.lastFrame).toContain('❯ [Image #1] [Image #2] some words');
   // Nothing on the clipboard: a short hint, the field as it was.
   clip = { ok: false, none: true, error: 'no image on the clipboard' };
   ui.backend.press({ name: 'v', ctrl: true });
   await settle();
   expect(ui.backend.lastFrame).toContain('no image on the clipboard');
-  expect(ui.backend.lastFrame).toContain('› [Image #1] [Image #2] some words');
+  expect(ui.backend.lastFrame).toContain('❯ [Image #1] [Image #2] some words');
   expect(ui.backend.lastFrame).not.toContain('[Image #3]');
   await ui.press('return');
   await settleUntil(() => model.requests.length === 1);

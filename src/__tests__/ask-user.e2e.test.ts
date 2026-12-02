@@ -154,7 +154,7 @@ test('typing starts the answer, the field takes a paste, and the model is sent t
   expect(ui.backend.lastFrame).toContain('type your own words');
 
   await ui.type('use ');
-  expect(ui.backend.lastFrame).toContain('› use'); // the field opened on the first letter
+  expect(ui.backend.lastFrame).toContain('❯ use'); // the field opened on the first letter
   ui.backend.paste('feature/ABC-1\nplease');
   await settleUi(4);
   await ui.type(' now');
@@ -181,7 +181,7 @@ test('the arrows move the caret inside the free-text answer', async () => {
     [{ text: 'Fine.' }],
   );
   const ui = await bootApp(model, 110, 30);
-  const fieldRow = () => ui.backend.lastFrame.split('\n').filter((r) => r.includes('› ')).at(-1) ?? '';
+  const fieldRow = () => ui.backend.lastFrame.split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '';
   await ui.press('F');
   await ui.type('which branch should I use?');
   await ui.press('return');
@@ -189,14 +189,14 @@ test('the arrows move the caret inside the free-text answer', async () => {
 
   // The first printable key opens the field with itself in it.
   await ui.type('abc');
-  expect(fieldRow()).toContain('› abc');
+  expect(fieldRow()).toContain('❯ abc');
   await ui.press('left');
   await ui.type('X');
   // The letter went in at the caret, not at the end.
-  expect(fieldRow()).toContain('› abXc');
+  expect(fieldRow()).toContain('❯ abXc');
   // The caret is the cell it rests on: the character AFTER `X`, drawn inverse.
-  expect(styleAt(ui.backend, '› abXc', 5).inverse).toBe(true);
-  expect(styleAt(ui.backend, '› abXc', 4).inverse).toBeFalsy();
+  expect(styleAt(ui.backend, '❯ abXc', 5).inverse).toBe(true);
+  expect(styleAt(ui.backend, '❯ abXc', 4).inverse).toBeFalsy();
 
   // And what the field answers with is the edited text.
   await ui.press('return');
@@ -411,7 +411,7 @@ test("the digits and the person's own words both answer", async () => {
   // The next question is answered in the person's own words, sent as such.
   expect(ui.backend.lastFrame).toContain('Which port?');
   await ui.type('my own');
-  expect(ui.backend.lastFrame).toContain('› my own');
+  expect(ui.backend.lastFrame).toContain('❯ my own');
   await ui.press('return');
   await settleUi(20);
   expect(model.requests).toHaveLength(3);

@@ -202,7 +202,7 @@ interface ChatRow {
   // `→` in the gutter, under the question's `?`.
   askAnswer?: boolean;
   // The first row of the answer to a message steered in mid-turn: `→` in the same
-  // two cells, under the `› ` of the message it answers. The turn's own answer keeps
+  // two cells, under the `❯ ` of the message it answers. The turn's own answer keeps
   // its one `ƒ`.
   steerAnswer?: boolean;
   // A view that is not a command draws no run mark.
@@ -564,7 +564,7 @@ function toolRunText(run: ToolRun, wrap: number, n = 1): Span {
 }
 
 // Every content row is indented by a two-cell gutter: the speaker's marker sits in
-// it on a message's first row (`› ` for the person, `◆ ` for a background result),
+// it on a message's first row (`❯ ` for the person, `◆ ` for a background result),
 // so text lines up whoever is speaking and no role label is needed.
 const GUTTER = 2;
 // The assistant's mark: on its answers, and signing the chat's frame.
@@ -832,7 +832,7 @@ function toolKind(run: { name: string; write?: boolean }): GroupKind {
 
 // Whether a row belongs to the work a group covers — the dim rows, and the folds that
 // stand for them. Anything else ends the stretch before it: a step's text, the person's
-// own `› `, the answer's `ƒ`, a steer's `→ `, a background result's `◆ `, a `✎` change
+// own `❯ `, the answer's `ƒ`, a steer's `→ `, a background result's `◆ `, a `✎` change
 // title with the hunks under it — and a `hostAsk` row, which is drawn dim and is still
 // the person's side. A gap is not a row of its own here: it joins the stretch it sits in.
 function groupableRow(r: ChatRow): boolean {
@@ -1527,10 +1527,10 @@ function chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover = fal
   // question and its answer share a ground of their own, so the pair reads as one band.
   const groundOf = (role?: string) => (role === 'user' || role === 'shell' ? m.userBg : role === 'bg' ? m.bgBg : role === 'ask' ? m.askBg : undefined);
   // The gutter is frame, never copied: a drag across an answer returns its text
-  // without the `ƒ ` (or `› `, `! `/`‼ `, `◆ `) in front of it.
+  // without the `ƒ ` (or `❯ `, `! `/`‼ `, `◆ `) in front of it.
   const gutter = (row: ChatRow) => h(Box, { selectable: false, flexShrink: 0 }, marker(row));
   const marker = (row: ChatRow) => {
-    if (row.first && row.role === 'user') return row.quiet ? h(Text, { dim: true, color: m.accent }, '› ') : h(Text, { bold: true, color: m.accent }, '› ');
+    if (row.first && row.role === 'user') return row.quiet ? h(Text, { dim: true, color: m.accent }, '❯ ') : h(Text, { bold: true, color: m.accent }, '❯ ');
     // Same colour as the shell-mode prompt below while it runs — a command reads as
     // one thing from the `! `/`‼ ` it was typed with to the moment its own marker
     // takes over. A `view` is a command the MODEL ran and the person confirmed: the
@@ -1556,7 +1556,7 @@ function chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover = fal
     if (row.first && row.role === 'ask') return h(Text, { bold: true, color: m.accent }, '? ');
     if (row.askAnswer && row.role === 'ask') return h(Text, { dim: true, color: m.accent }, '→ ');
     // The answer to a message steered in mid-turn: `→` in the same two cells, under
-    // the `› ` of the message it answers, dim like the ask's own answer mark. The
+    // the `❯ ` of the message it answers, dim like the ask's own answer mark. The
     // turn's own answer keeps its one `ƒ`.
     if (row.steerAnswer && row.role === 'assistant') return h(Text, { dim: true, color: m.accent }, '→ ');
     // ƒ — F for Flow, and a function. A narrow code point every monospace font has;
@@ -1960,7 +1960,7 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
   const sticky = useMemo(() => stickyText === null ? null
     // Painted over the rows, so a drag would pick it up in place of the row under it.
     : h(Box, { key: 'chat-sticky', position: 'absolute', top: 0, left: 0, width: '100%', flexDirection: 'row', backgroundColor: m.userBg ?? m.bg, selectable: false },
-        h(Text, { bold: true, dim: true, color: m.accent }, '› '),
+        h(Text, { bold: true, dim: true, color: m.accent }, '❯ '),
         h(Text, { dim: true, wrap: 'truncate' }, stickyText)),
   // The palette by its values.
   [stickyText, m.userBg ?? m.bg, m.accent]);
@@ -2707,7 +2707,7 @@ export function renderChatModal({
                   // (2) columns wide: `‼` (U+203C) is one cell (`stringWidth`), so it
                   // takes a trailing space of its own, same as `! `, to line up a
                   // wrapped command's continuation rows under the first.
-                  const bangGlyph = bangLevel ? `${runMark(bangLevel === 2)} ` : '› ';
+                  const bangGlyph = bangLevel ? `${runMark(bangLevel === 2)} ` : '❯ ';
                   const prompt = h(Text, { bold: !streaming, dim: streaming, color: bangLevel ? m.shell : m.accent }, visible[i] === fieldRows[0] ? bangGlyph : ' '.repeat(GUTTER));
                   // A blank line is a real '' — flowtty ≥ 1.0.0-alpha.5 gives an empty Text
                   // its row; a collapsed one instead is how "two newlines" would vanish.
@@ -3696,7 +3696,7 @@ export function renderDiffPanel(p: {
 // the field is drawn in. The key handler is given the same width, so what the caret
 // does and what is drawn cannot drift apart (the chat's field keeps `chatFieldWidth`
 // for the same reason).
-const ASK_PROMPT = '     › ';
+const ASK_PROMPT = '     ❯ ';
 export const askFieldWidth = (wrap: number) => Math.max(10, wrap - ASK_PROMPT.length - 2);
 
 // The question block's pieces, shared by its render and by the count of its rows

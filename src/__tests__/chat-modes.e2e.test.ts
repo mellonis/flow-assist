@@ -115,7 +115,7 @@ test('Ctrl+] moves the keyboard between the chat and the plugin, and the side th
   await press(ui, CTRL_RIGHT_BRACKET);
   expect(chatFrame(ui).left).toBe(104);
   await ui.type('a');
-  expect(ui.backend.lastFrame).toContain('› a');
+  expect(ui.backend.lastFrame).toContain('❯ a');
   expect(g.seen).toEqual(['F']);
   const accent = g.host().config.theme.chat.accent;
   const corner = () => ui.backend.lastBuffer!.get(104, 0).style.fg;
@@ -126,8 +126,8 @@ test('Ctrl+] moves the keyboard between the chat and the plugin, and the side th
   await press(ui, CTRL_RIGHT_BRACKET);
   await ui.type('b');
   expect(g.seen).toEqual(['F', 'b']);
-  expect(ui.backend.lastFrame).toContain('› a');
-  expect(ui.backend.lastFrame).not.toContain('› ab');
+  expect(ui.backend.lastFrame).toContain('❯ a');
+  expect(ui.backend.lastFrame).not.toContain('❯ ab');
   expect(corner()).not.toBe(accent);
   expect(title()).toBe(accent);
   // The footer says how to get back.
@@ -135,7 +135,7 @@ test('Ctrl+] moves the keyboard between the chat and the plugin, and the side th
   // And back.
   await press(ui, CTRL_RIGHT_BRACKET);
   await ui.type('c');
-  expect(ui.backend.lastFrame).toContain('› ac');
+  expect(ui.backend.lastFrame).toContain('❯ ac');
   expect(g.seen).toEqual(['F', 'b']);
   ui.app.unmount();
 });
@@ -530,7 +530,7 @@ test('grown back, the terminal docks the chat again — with what it held', asyn
   await settle();
   expect(chatFrame(ui)).toEqual({ top: 24, bottom: 39, left: 0, width: 100 });
   expect(g.size).toEqual({ width: 100, height: 18 });
-  expect(ui.backend.lastFrame).toContain('› draft');
+  expect(ui.backend.lastFrame).toContain('❯ draft');
   backend.resize(100, 16);
   await settle();
   expect(chatFrame(ui).left).toBeGreaterThan(0);
@@ -752,7 +752,7 @@ test('chatFocus bound to a letter keeps Ctrl+]: the letter still types', async (
   expect(chatFrame(ui).top).toBe(-1);
   await press(ui, CTRL_RIGHT_BRACKET);
   await ui.type('x');
-  expect(ui.backend.lastFrame).toContain('› x');
+  expect(ui.backend.lastFrame).toContain('❯ x');
   expect(g.host().store.chat.focus).toBe('chat');
   ui.app.unmount();
 });
@@ -801,7 +801,7 @@ test.each([[30, 'line'], [60, 'full']] as const)('a bottom panel on a %i-row ter
   const inside = rows(ui).slice(f.top + 2, f.bottom);
   // The field whole, the hint row under it on the last row of the frame's content.
   const fieldRow = inside.find((l) => l.includes('⏎ send ·'))!;
-  expect(fieldRow).toContain('› ');
+  expect(fieldRow).toContain('❯ ');
   expect(fieldRow).toContain('new line · Esc Esc collapse');
   expect(inside.at(-1)).toContain('history · wheel');
   // At least one row of conversation — the answer is on screen.

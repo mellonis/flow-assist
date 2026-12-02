@@ -129,7 +129,7 @@ const openByCommand = async (ui: UI) => {
 };
 // The panel is up; `panelUp` reads the frame, never a state the key set.
 const panelUp = (ui: UI) => frameOf(ui).includes('Flow Assist · Work');
-const fieldRow = (ui: UI) => rowsOf(ui).findLastIndex((r) => r.includes('› '));
+const fieldRow = (ui: UI) => rowsOf(ui).findLastIndex((r) => r.includes('❯ '));
 // The strip's own rows: inside its frame, from the tab row down to the frame's bottom
 // border — the chat above it says the same names (`subagent «hyn-go» started`), so a test
 // that asks what the PICKER says reads only this.
@@ -143,7 +143,7 @@ function stripText(ui: UI) {
 const hintOf = (ui: UI) => stripText(ui).split('\n').at(-1) ?? '';
 // The row the cursor is on is the one with the panel's mark in front — a frame alone says
 // it, as a person sees it. Read through `stripText`: the chat above the strip says the
-// same names, and its `› ` field row would otherwise satisfy the mark.
+// same names, and its `❯ ` field row would otherwise satisfy the mark.
 const marked = (ui: UI, text: string) => stripText(ui).split('\n').some((r) => r.includes(`› ${text}`));
 // The style of the cell where `text` starts: the current tab is drawn inverse, so only a
 // frame's cells can tell which one it is.

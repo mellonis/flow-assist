@@ -196,7 +196,7 @@ test('/new during a turn: a message the left session delivers mid-turn stays out
   expect(JSON.stringify(aSub.requests.at(-1)!.messages)).toContain('said while it ran');
   await ui.press('up');
   await settle(2);
-  const field = frameOf(ui).split('\n').filter((r) => r.includes('› ')).at(-1) ?? '';
+  const field = frameOf(ui).split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '';
   expect(field).not.toContain('said while it ran');
   aSub.release();
   ui.app.unmount();

@@ -72,7 +72,7 @@ test('`!cmd &` runs in the background: no block, the field is free, the count ap
   await ui.press('escape');
   await settleUntil(() => !frameOf(ui).includes('Flow Assist · Agents'));
   await ui.type('hello');
-  expect(rowsOf(ui).some((r) => r.includes('› hello'))).toBe(true);
+  expect(rowsOf(ui).some((r) => r.includes('❯ hello'))).toBe(true);
   ui.app.unmount();
 });
 

@@ -49,7 +49,7 @@ function conversation(frame: string): string[] {
 // row and is not a row of the conversation itself.
 function topRow(frame: string, question: string): string {
   const rows = conversation(frame);
-  return rows[0]!.includes(`› ${question}`) ? rows[1]! : rows[0]!;
+  return rows[0]!.includes(`❯ ${question}`) ? rows[1]! : rows[0]!;
 }
 
 test('a follow-up turn of a landed result never scrolls the reader up to the block', async () => {

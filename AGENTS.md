@@ -539,7 +539,7 @@ past incident may motivate a rule; keep the rule, drop the incident.
 > in `docs/internal/agents/chat-spec.md`. Here is what must never regress.
 
 - Who speaks is said by a **gutter marker and a ground**, not a label:
-  `›` the person, `ƒ` the assistant (also signing the frame), `◆` a background
+  `❯` the person, `ƒ` the assistant (also signing the frame), `◆` a background
   result, `!`/`‼` a command. A background shell's end is ONE folded line, its head and
   the total count of lines it printed (`· 41 lines`, cut from the head on a narrow
   chat, never from the count); its output is never on screen by default — a click or

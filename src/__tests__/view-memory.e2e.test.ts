@@ -318,7 +318,7 @@ test('/resume of the session already on screen folds what was opened, though the
 // A: its answer starts a background task, which keeps the session loaded; a second turn
 // is held on its first step. A draft `abcdef` is left with the caret after `abc`, and A
 // is left through the picker (B is a saved session), so the field still holds the draft.
-const fieldRow = (ui: UI) => frameOf(ui).split('\n').filter((r) => r.includes('› ')).at(-1) ?? '';
+const fieldRow = (ui: UI) => frameOf(ui).split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '';
 async function leftWithDraft(failTurn: boolean) {
   const model = new ScriptedModel();
   const task = model.when((req) => String(req.messages.find((m) => m.role === 'system')?.content ?? '').includes('Task: slow job'));

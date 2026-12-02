@@ -31,7 +31,7 @@ function conversation(frame: string): string[] {
 // The row the eye starts on: the one under the pinned question when it is pinned.
 function topRow(frame: string, question: string): string {
   const rows = conversation(frame);
-  return rows[0]!.includes(`› ${question}`) ? rows[1]! : rows[0]!;
+  return rows[0]!.includes(`❯ ${question}`) ? rows[1]! : rows[0]!;
 }
 
 test('a long answer stops at its first line, under the pinned question, and stays there through the stream', async () => {
@@ -44,7 +44,7 @@ test('a long answer stops at its first line, under the pinned question, and stay
   await settle(20);
   // The first rows came in and passed the bottom: the question is pinned, the answer's
   // first line is the row right under it.
-  expect(conversation(ui.backend.lastFrame)[0]).toContain('› print forty lines');
+  expect(conversation(ui.backend.lastFrame)[0]).toContain('❯ print forty lines');
   expect(topRow(ui.backend.lastFrame, 'print forty lines')).toContain('answer line 01');
   expect(ui.backend.lastFrame).not.toContain('answer line 25');
 
@@ -77,7 +77,7 @@ test('a short answer leaves the list at the bottom, as it always did', async () 
   // Followed to the end: the last line of the answer is on screen, the start of the
   // conversation is not.
   expect(ui.backend.lastFrame).toContain('short 05');
-  expect(ui.backend.lastFrame).toContain('› five lines');
+  expect(ui.backend.lastFrame).toContain('❯ five lines');
   expect(ui.backend.lastFrame).not.toContain('filler 01');
   expect(rows.findLastIndex((r) => r.trim() !== '')).toBeGreaterThan(rows.length - 4);
   ui.app.unmount();

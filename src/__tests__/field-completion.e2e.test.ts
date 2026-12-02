@@ -18,7 +18,7 @@ const settleUntil = async (cond: () => boolean, ms = 3000) => settleUntilShared(
 type Ui = Awaited<ReturnType<typeof bootApp>>;
 const rows = (ui: Ui) => ui.backend.lastFrame.split('\n');
 // The field's row: the last row carrying the prompt glyph of the mode.
-const fieldRow = (ui: Ui, glyph = '› ') => rows(ui).filter((r) => r.includes(glyph)).at(-1) ?? '';
+const fieldRow = (ui: Ui, glyph = '❯ ') => rows(ui).filter((r) => r.includes(glyph)).at(-1) ?? '';
 const short = (p: string) => p.replace(os.homedir(), '~');
 
 async function bang(ui: Ui, cmd: string) {
@@ -142,11 +142,11 @@ test('/cd completes to directories only, moves the shell like !cd, and /cd - goe
 
   // Only the two directories are offered — never the file of a similar name.
   await ui.type('/cd su');
-  expect(field()).toContain('› /cd sub');
+  expect(field()).toContain('❯ /cd sub');
   expect(ui.backend.lastFrame).toContain('subdir2/');
   expect(ui.backend.lastFrame).not.toContain('sub.txt');
   await ui.press('tab');
-  expect(field()).toContain('› /cd sub/');
+  expect(field()).toContain('❯ /cd sub/');
   await ui.press('return');
   await settle(4);
   expect(ui.backend.lastFrame).toContain(`now in ${path.join(root, 'sub')}`);
@@ -182,9 +182,9 @@ test('/cd completes and accepts a directory name with a space', async () => {
   const field = () => fieldRow(ui);
 
   await ui.type('/cd a');
-  expect(field()).toContain('› /cd a\\ b');
+  expect(field()).toContain('❯ /cd a\\ b');
   await ui.press('tab');
-  expect(field()).toContain('› /cd a\\ b/');
+  expect(field()).toContain('❯ /cd a\\ b/');
   await ui.press('return');
   await settle(4);
   // Tab-completed and accepted — not refused as "not a directory" because the
@@ -200,10 +200,10 @@ test('/notes and /mode complete their argument: `/notes ` offers step, `/notes o
   const field = () => fieldRow(ui);
 
   await ui.type('/notes ');
-  expect(field()).toContain('› /notes step');
+  expect(field()).toContain('❯ /notes step');
   expect(ui.backend.lastFrame).toContain('open');
   await ui.press('tab');
-  expect(field()).toContain('› /notes step');
+  expect(field()).toContain('❯ /notes step');
   // The list is gone with the unique candidate; ⏎ runs the line.
   await ui.press('return');
   // The command ran with the completed word: no error, the mode said.
@@ -211,21 +211,21 @@ test('/notes and /mode complete their argument: `/notes ` offers step, `/notes o
   expect(field()).not.toContain('/notes');
 
   await ui.type('/notes o');
-  expect(field()).toContain('› /notes open');
+  expect(field()).toContain('❯ /notes open');
   await ui.press('tab');
-  expect(field()).toContain('› /notes open');
+  expect(field()).toContain('❯ /notes open');
   expect(field()).not.toContain('⇥');
   await ui.press('escape');
 
   await ui.type('/mode ');
-  expect(field()).toContain('› /mode panel');
+  expect(field()).toContain('❯ /mode panel');
   const seen: string[] = [];
-  for (let i = 0; i < 4; i++) { seen.push(field().match(/› \/mode (\S+)/)![1]!); await ui.press('down'); }
+  for (let i = 0; i < 4; i++) { seen.push(field().match(/❯ \/mode (\S+)/)![1]!); await ui.press('down'); }
   expect(seen).toEqual(['panel', 'window', 'full', 'panel']);
   // A typed prefix narrows the list. The first Esc closes the list, the second clears.
   await ui.press('escape', 'escape');
   await ui.type('/mode f');
-  expect(field()).toContain('› /mode full');
+  expect(field()).toContain('❯ /mode full');
   ui.app.unmount();
 });
 
@@ -250,14 +250,14 @@ test('/resume completes to the saved sessions, their titles said beside the numb
   const field = () => fieldRow(ui);
   await ui.type('/resume ');
   // Newest first: the number is the word, the title is said beside it.
-  expect(field()).toContain('› /resume 1 tell me more');
+  expect(field()).toContain('❯ /resume 1 tell me more');
   expect(ui.backend.lastFrame).toMatch(/2 +hello there/);
   await ui.press('down');
   // The selected row is the one offered inline, its title following the caret cell.
-  expect(field()).toMatch(/› \/resume 2 {1,2}hello there/);
+  expect(field()).toMatch(/❯ \/resume 2 {1,2}hello there/);
   await ui.press('tab');
   // Taken: the field holds the whole word, and a single session left means no list.
-  expect(field()).toMatch(/› \/resume 2/);
+  expect(field()).toMatch(/❯ \/resume 2/);
   await ui.press('return');
   await settle(4);
   expect(ui.backend.lastFrame).toContain('hello there');

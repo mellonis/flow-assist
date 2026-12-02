@@ -128,7 +128,7 @@ test('the session\'s own question over the work strip on an idle subagent is arm
   // Swallowed by the arming: the question is still up and its field took no letter.
   expect(askUp(frameOf(ui))).toBe(true);
   expect(frameOf(ui)).toContain('Which branch?');
-  expect(frameOf(ui)).not.toContain('› xy');
+  expect(frameOf(ui)).not.toContain('❯ xy');
   pause();
   await ui.press('escape');
   await settleUntil(() => !askUp(frameOf(ui)));

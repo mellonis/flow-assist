@@ -316,13 +316,13 @@ there is no `/fullscreen`.
 
 ## The chat
 
-- Who speaks is said by a **gutter marker and a ground**, not a label: `›` on the
+- Who speaks is said by a **gutter marker and a ground**, not a label: `❯` on the
   user ground for the person (the input field's own prompt), `ƒ` for the
   assistant's answer (also signing the frame, `ƒ Flow Assist`), `◆` on its own
   ground for a background result, `!`/`‼` on the user ground for the person's own
   `!command`/`!!command` and on none for a command the MODEL ran and they confirmed (a `view`
   message) — the same marker in the same colour, the ground saying whose it was. The
-  host's own ask after a `!!command` is a `›` message drawn dim, marker and text: the
+  host's own ask after a `!!command` is a `❯` message drawn dim, marker and text: the
   person's side of the conversation, not their words. A kept `ask_user` question and the
   answer it got (`?` over `→`) share a ground of their own, `askBg` in `askInk`, so the
   pair reads as one band in the transcript; a dismissed answer keeps the ground and dims
@@ -982,7 +982,7 @@ there is no `/fullscreen`.
     carry it; a `<ScrollBox>` (the conversation, the help's list) and a `<Table>` are
     scopes already. A plugin's panes carry it too (the tracker: the board, each column
     cell, the issue, the info panel, every modal window).
-  - `selectable: false` on chrome: the gutter marker (`ƒ `, `› `, `! `/`‼ `, `◆ `), the
+  - `selectable: false` on chrome: the gutter marker (`ƒ `, `❯ `, `! `/`‼ `, `◆ `), the
     pinned question, the `N tools` line, the hint rows, the input field, the title bar,
     the keycaps panel, and everything the bottom box draws around the typed command —
     the `: ` prompt, the inline offer, the candidate list, the footer hints and the

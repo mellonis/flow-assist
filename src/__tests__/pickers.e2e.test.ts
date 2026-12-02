@@ -174,7 +174,7 @@ test('a focused ListSelect takes what is typed as its filter; Ctrl+] still reach
   await ui.press();
   await ui.type('De');
   expect(ui.backend.lastFrame).toContain('Flow Assist');
-  expect(ui.backend.lastFrame).toContain('› De');
+  expect(ui.backend.lastFrame).toContain('❯ De');
   ui.app.unmount();
 });
 
@@ -235,6 +235,6 @@ test('Tab reaches the chat and the plugin, with two lists on screen', async () =
   await ui.press('F');
   await ui.type('/comp');
   await ui.press('tab');
-  expect(ui.backend.lastFrame).toContain('› /compact');
+  expect(ui.backend.lastFrame).toContain('❯ /compact');
   ui.app.unmount();
 });

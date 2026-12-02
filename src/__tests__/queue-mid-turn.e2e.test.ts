@@ -14,7 +14,7 @@ import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
 afterEach(() => { globalThis.fetch = realFetch; });
 const settleUntil = async (ok: () => boolean, n = 300) => settleUntilShared(ok, n);
-const fieldRow = (frame: string) => frame.split('\n').filter((r) => r.includes('› ')).at(-1) ?? '';
+const fieldRow = (frame: string) => frame.split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '';
 
 async function heldTurn() {
   const model = new ScriptedModel();

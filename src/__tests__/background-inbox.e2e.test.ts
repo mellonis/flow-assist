@@ -36,7 +36,7 @@ const journalIn = (dir: string): JournalEvent[] => {
   const name = listTree(dir).find((n) => n.endsWith('.log.jsonl'));
   return name ? readJournal(path.join(dir, name)) ?? [] : [];
 };
-const fieldRow = (frame: string) => frame.split('\n').filter((r) => r.includes('› ')).at(-1) ?? '';
+const fieldRow = (frame: string) => frame.split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '';
 
 // The chat's own channel for a result from outside, taken from a tool's ctx: `courier_arm`
 // keeps it, `courier_post` posts three results from inside its call — in the middle of

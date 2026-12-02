@@ -27,9 +27,9 @@ test('messages carry a marker and colour instead of a role label', async () => {
   await ui.press('F');
 
   // The input reads as a field: a prompt in the accent colour, on its own ground.
-  expect(ui.backend.lastFrame).toContain('› ');
-  expect(styleAt(ui.backend, '› ').fg).toBe(hostColour('dark', 'chat', 'accent'));
-  expect(styleAt(ui.backend, '› ').bg).toBe(hostColour('dark', 'chat', 'fieldBg'));
+  expect(ui.backend.lastFrame).toContain('❯ ');
+  expect(styleAt(ui.backend, '❯ ').fg).toBe(hostColour('dark', 'chat', 'accent'));
+  expect(styleAt(ui.backend, '❯ ').bg).toBe(hostColour('dark', 'chat', 'fieldBg'));
 
   await ui.type('how far is my branch');
   await ui.press('return');
@@ -38,14 +38,14 @@ test('messages carry a marker and colour instead of a role label', async () => {
 
   // No role labels anywhere — the marker and the ground say who is speaking.
   for (const label of ['You', 'Assistant', 'Background', 'Context']) expect(frame).not.toMatch(new RegExp(`│ ${label}\\b`));
-  expect(frame).toContain('› how far is my branch');
+  expect(frame).toContain('❯ how far is my branch');
   expect(frame).toContain('Three commits ahead of master.');
 
   // The person's message: the same accent prompt as the field, on the user ground.
-  const mine = styleAt(ui.backend, '› how far is my branch');
+  const mine = styleAt(ui.backend, '❯ how far is my branch');
   expect(mine.fg).toBe(hostColour('dark', 'chat', 'accent'));
   expect(mine.bg).toBe(hostColour('dark', 'chat', 'userBg'));
-  expect(styleAt(ui.backend, '› how far is my branch', 2).bg).toBe(hostColour('dark', 'chat', 'userBg'));
+  expect(styleAt(ui.backend, '❯ how far is my branch', 2).bg).toBe(hostColour('dark', 'chat', 'userBg'));
   // The answer carries the assistant's own mark — ƒ, in its own colour — on the plain
   // modal ground, its text aligned under the message text.
   expect(frame).toMatch(/│ ƒ Three commits ahead/);
@@ -69,12 +69,12 @@ test('Enter while an answer is streaming queues the message, and it is sent when
 
   // The field stays a field while the answer comes, never turning into "…".
   await ui.type('and is CI green');
-  expect(ui.backend.lastFrame).toContain('› and is CI green');
+  expect(ui.backend.lastFrame).toContain('❯ and is CI green');
   await ui.press('return');
 
   // Queued, said so, and the field is free again. Nothing was sent yet.
   expect(ui.backend.lastFrame).toMatch(/queued.*and is CI green/);
-  expect(ui.backend.lastFrame).not.toContain('› and is CI green');
+  expect(ui.backend.lastFrame).not.toContain('❯ and is CI green');
   expect(model.requests).toHaveLength(1);
 
   model.release();
@@ -131,56 +131,56 @@ test('↑/↓ walk the prompt history; the draft in progress is not lost', async
   await ui.press('return');
   await settle(14);
 
-  const field = () => ui.backend.lastFrame.split('\n').filter((r) => r.includes('› ')).at(-1) ?? '';
+  const field = () => ui.backend.lastFrame.split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '';
   await ui.press('up');
-  expect(field()).toContain('› second prompt');
+  expect(field()).toContain('❯ second prompt');
   await ui.press('up');
-  expect(field()).toContain('› first prompt');
+  expect(field()).toContain('❯ first prompt');
   await ui.press('up'); // already the oldest — stays
-  expect(field()).toContain('› first prompt');
+  expect(field()).toContain('❯ first prompt');
   await ui.press('down');
-  expect(field()).toContain('› second prompt');
+  expect(field()).toContain('❯ second prompt');
   await ui.press('down'); // past the newest — back to the (empty) draft
   expect(field()).not.toContain('prompt');
 
   // A draft being typed is never replaced by an arrow key.
   await ui.type('a new draft');
   await ui.press('up');
-  expect(field()).toContain('› a new draft');
+  expect(field()).toContain('❯ a new draft');
   ui.app.unmount();
 });
 
 test('a slash command completes inline: the rest of it is shown in the field, Tab takes it', async () => {
   const ui = await bootApp(new ScriptedModel(), 100, 24);
   await ui.press('F');
-  const fieldRow = () => ui.backend.lastFrame.split('\n').filter((r) => r.includes('› ')).at(-1) ?? '';
+  const fieldRow = () => ui.backend.lastFrame.split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '';
 
   // The continuation appears IN the field, after what was typed — not on a row of
   // candidates somewhere above it.
   await ui.type('/co');
-  expect(fieldRow()).toContain('› /compact');
+  expect(fieldRow()).toContain('❯ /compact');
   expect(ui.backend.lastFrame.split('\n').filter((r) => /\/compact/.test(r))).toHaveLength(1);
   // Typed text is plain; the suggested rest is the accent colour, dimmed.
-  expect(styleAt(ui.backend, '› /compact', 2).dim).toBeFalsy();
-  const ghost = styleAt(ui.backend, '› /compact', 6); // the "p" of com|pact — past the caret cell
+  expect(styleAt(ui.backend, '❯ /compact', 2).dim).toBeFalsy();
+  const ghost = styleAt(ui.backend, '❯ /compact', 6); // the "p" of com|pact — past the caret cell
   expect(ghost.dim).toBe(true);
   expect(ghost.fg).toBe(hostColour('dark', 'chat', 'accent'));
 
   // Tab takes it; the field now holds the whole command and nothing is suggested.
   await ui.press('tab');
-  expect(fieldRow()).toContain('› /compact');
-  expect(styleAt(ui.backend, '› /compact', 6).dim).toBeFalsy();
+  expect(fieldRow()).toContain('❯ /compact');
+  expect(styleAt(ui.backend, '❯ /compact', 6).dim).toBeFalsy();
 
   // With several candidates a list opens over the field; ↓ moves the selection, which
   // is what the field offers, and Tab takes it.
   await ui.press('escape');
   await ui.type('/');
-  expect(fieldRow()).toContain('› /compact');
+  expect(fieldRow()).toContain('❯ /compact');
   expect(ui.backend.lastFrame).not.toContain('⇥');
   await ui.press('down');
-  expect(fieldRow()).toContain('› /context');
+  expect(fieldRow()).toContain('❯ /context');
   await ui.press('tab');
-  expect(fieldRow()).toContain('› /context');
+  expect(fieldRow()).toContain('❯ /context');
   ui.app.unmount();
 });
 
@@ -191,8 +191,8 @@ test('text to the right of the caret is drawn like the text to its left', async 
   await ui.press('F');
   await ui.type('hello world');
   await ui.press('left', 'left', 'left', 'left', 'left');
-  const left = styleAt(ui.backend, '› hello world', 2); // "h"
-  const right = styleAt(ui.backend, '› hello world', 10); // "o" of world, past the caret
+  const left = styleAt(ui.backend, '❯ hello world', 2); // "h"
+  const right = styleAt(ui.backend, '❯ hello world', 10); // "o" of world, past the caret
   expect(left.dim).toBeFalsy();
   expect(right.dim).toBeFalsy();
   expect(right.fg).toBe(left.fg);
@@ -207,13 +207,13 @@ test('a blank line between two thoughts is a row of the field on screen', async 
   ui.backend.press({ name: 'return', shift: true });
   await ui.type('second thought');
   const rows = ui.backend.lastFrame.split('\n');
-  const first = rows.findIndex((r) => r.includes('› first thought'));
+  const first = rows.findIndex((r) => r.includes('❯ first thought'));
   const second = rows.findIndex((r) => r.includes('second thought'));
   expect(first).toBeGreaterThanOrEqual(0);
   // Exactly one row between them, and it is an empty row of the field itself.
   expect(second - first).toBe(2);
   expect(rows[first + 1]!.replace(/[│\s]/g, '')).toBe('');
-  expect(ui.backend.lastBuffer!.get(rows[first]!.indexOf('›') + 4, first + 1).style.bg).toBe(hostColour('dark', 'chat', 'fieldBg'));
+  expect(ui.backend.lastBuffer!.get(rows[first]!.indexOf('❯') + 4, first + 1).style.bg).toBe(hostColour('dark', 'chat', 'fieldBg'));
   ui.app.unmount();
 });
 
@@ -343,7 +343,7 @@ test('a multi-line paste lands in the field as text — it sends nothing and fir
   await settle();
 
   const frame = ui.backend.lastFrame;
-  expect(frame).toContain('› see: TypeError: x is undefined');
+  expect(frame).toContain('❯ see: TypeError: x is undefined');
   expect(frame).toContain('at run (a.ts:3)');
   expect(frame).toContain('q y n A');
   // The blank line inside the paste is kept, nothing was sent, the chat is still open.
@@ -361,7 +361,7 @@ test('a multi-line paste lands in the field as text — it sends nothing and fir
   await ui.press('left');
   paste(ui, 'XY');
   await settle();
-  expect(ui.backend.lastFrame).toContain('› aXYb');
+  expect(ui.backend.lastFrame).toContain('❯ aXYb');
   ui.app.unmount();
 });
 
@@ -387,7 +387,7 @@ test('the wheel scrolls the conversation', async () => {
   expect(ui.backend.lastFrame).toContain('line 1 ');
   expect(ui.backend.lastFrame).not.toContain('line 40');
   // The question has scrolled out of view, so it is pinned above the conversation.
-  expect(ui.backend.lastFrame).toContain('› print forty lines');
+  expect(ui.backend.lastFrame).toContain('❯ print forty lines');
 
   // The scroll box answers the wheel only while the pointer is over it — as any
   // scrolling pane does. (20, 8) is inside the conversation; (0, 0) is the app title.
@@ -473,7 +473,7 @@ test('with ai.backgroundFollowUp false a background result shows at once — a h
   const frame = ui.backend.lastFrame;
   expect(frame).toContain('◆ ');
   expect(frame).toContain('There are 14 TODO comments.');
-  expect(frame).toContain('› meanwhile, half a th');
+  expect(frame).toContain('❯ meanwhile, half a th');
   expect(model.requests).toHaveLength(3);
   // What the tool told the model promises no report of its own.
   const started = (model.requests[1]!.messages as { role: string; content: string }[]).find((m) => m.role === 'tool')!.content;
@@ -598,7 +598,7 @@ test('a background result does not open the chat — the footer says it is waiti
 // on from it, through the real key path, so a flowtty upgrade that changes any of it
 // fails here and not in somebody's terminal.
 const fieldText = (ui: { backend: { lastFrame: string } }) =>
-  (ui.backend.lastFrame.split('\n').filter((r) => r.includes('› ')).at(-1) ?? '').replace(/^.*› /, '').replace(/\s*│\s*$/, '');
+  (ui.backend.lastFrame.split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '').replace(/^.*❯ /, '').replace(/\s*│\s*$/, '');
 
 test('an emoji is one character: the caret steps over it and backspace removes it whole', async () => {
   const model = new ScriptedModel();
@@ -670,7 +670,7 @@ test('in a draft ↑/↓ move the caret between its rows; history is for an empt
   paste(ui, 'top\nbottom');
   await settle();
   await ui.press('up'); // to the row above — NOT the history entry
-  expect(ui.backend.lastFrame).not.toContain('› earlier prompt\n');
+  expect(ui.backend.lastFrame).not.toContain('❯ earlier prompt\n');
   await ui.type('!'); // lands on the first row, at the column the caret kept
   await ui.press('return');
   await settle(14);
@@ -770,7 +770,7 @@ test('an open modal pushes the screen behind it back, and stays bright itself', 
   expect(styleAt(ui.backend, 'flow-assist').dim).toBe(true);
   // The chat itself is not behind anything.
   expect(styleAt(ui.backend, 'ƒ Flow Assist').dim).toBeFalsy();
-  expect(styleAt(ui.backend, '› ').dim).toBeFalsy();
+  expect(styleAt(ui.backend, '❯ ').dim).toBeFalsy();
   // Closed again, the screen comes back.
   await ui.press('escape', 'escape');
   expect(styleAt(ui.backend, 'flow-assist').dim).toBeFalsy();

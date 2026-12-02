@@ -28,7 +28,7 @@ function rowsFrom(ui: Ui, needle: string, n: number): string[] {
   return rows.slice(y, y + n);
 }
 
-test('two typed lines are two rows under the › marker, not one joined line', async () => {
+test('two typed lines are two rows under the ❯ marker, not one joined line', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'Got both.' }]);
   const ui = await bootApp(model, 100, 28);
@@ -36,10 +36,10 @@ test('two typed lines are two rows under the › marker, not one joined line', a
   await sendLines(ui, ['line one', 'line two']);
   expect(ui.backend.lastFrame).toContain('Got both.');
   expect(ui.backend.lastFrame).not.toContain('line one line two');
-  const [first, second] = rowsFrom(ui, '› line one', 2);
+  const [first, second] = rowsFrom(ui, '❯ line one', 2);
   // The second line sits in the gutter's column under the first, without a marker.
   expect(second!.indexOf('line two')).toBe(first!.indexOf('line one'));
-  expect(second).not.toContain('›');
+  expect(second).not.toContain('❯');
   // The model was always sent the text as typed.
   const sent = model.requests[0]!.messages as { role: string; content?: string }[];
   expect(sent.at(-1)!.content).toBe('line one\nline two');
@@ -52,7 +52,7 @@ test('leading spaces and blank lines are kept, and nothing is read as markdown',
   const ui = await bootApp(model, 100, 28);
   await ui.press('F');
   await sendLines(ui, ['run', '  npm test', '', 'do this:', '- a', '**b**']);
-  const [run, npm, blank, doThis, a, b] = rowsFrom(ui, '› run', 6);
+  const [run, npm, blank, doThis, a, b] = rowsFrom(ui, '❯ run', 6);
   const col = run!.indexOf('run');
   expect(npm!.indexOf('npm test')).toBe(col + 2);
   expect(blank!.slice(col, blank!.lastIndexOf('│')).trim()).toBe('');
@@ -73,7 +73,7 @@ test('a line wider than the chat wraps onto rows of its own, each one terminal l
   const frame = ui.backend.lastFrame;
   expect(frame).not.toContain(long);
   // Every character of the line is on screen, in order, across the wrapped rows.
-  const start = frame.split('\n').findIndex((r) => r.includes('› w0 '));
+  const start = frame.split('\n').findIndex((r) => r.includes('❯ w0 '));
   const end = frame.split('\n').findIndex((r, i) => i > start && r.includes('after'));
   expect(end - start).toBeGreaterThan(1);
   const rows = frame.split('\n').slice(start, end);

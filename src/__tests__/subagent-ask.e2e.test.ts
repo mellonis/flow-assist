@@ -48,7 +48,7 @@ async function boot(marks: string[], opts: { cols?: number; rows?: number; mode?
   await ui.press('F');
   return { ...d, model, children, ui };
 }
-const fieldRow = (ui: UI) => rowsOf(ui).findLast((r) => r.includes('› ')) ?? '';
+const fieldRow = (ui: UI) => rowsOf(ui).findLast((r) => r.includes('❯ ')) ?? '';
 
 test('a write in a subagent draws a labelled block in the chat; y runs it and the finish row lands', async () => {
   const { children: [a], ui } = await boot(['LBL-ONE']);
@@ -95,7 +95,7 @@ test('with a draft, y types a letter and the notice stands above the field; afte
   let r = rowsOf(ui);
   const at = r.findIndex((l) => l.includes(NOTICE));
   expect(r[at]).toContain('⏸ draft-one-do waits for a y/n');
-  expect(r[at + 1]).toContain('› hy'); // the notice is the row right above the field
+  expect(r[at + 1]).toContain('❯ hy'); // the notice is the row right above the field
   await ui.press('backspace');
   await ui.press('backspace');
   await settleUntil(() => frameOf(ui).includes(BLOCK));
@@ -303,7 +303,7 @@ test('in a 12-row bottom panel with a draft, the notice line does not squeeze th
   // row under it are what takes the place below.
   expect(top).toBeGreaterThanOrEqual(0);
   expect(noticeAt - top - 1).toBeGreaterThanOrEqual(4);
-  expect(r.findIndex((l) => l.includes('› draft'))).toBe(noticeAt + 1);
+  expect(r.findIndex((l) => l.includes('❯ draft'))).toBe(noticeAt + 1);
   expect(r.findIndex((l) => l.includes('history · wheel'))).toBeGreaterThan(noticeAt + 1);
   expect(r.some((l) => l.includes('/subagent TINY-ONE do it'))).toBe(true);
   ui.app.unmount();

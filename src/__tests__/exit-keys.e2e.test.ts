@@ -13,8 +13,8 @@ afterEach(() => { globalThis.fetch = realFetch; });
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 type UI = Awaited<ReturnType<typeof bootApp>>;
-// The field's own row — the bottommost `› ` line, where what the person typed stands.
-const fieldRow = (ui: UI) => ui.backend.lastFrame.split('\n').filter((r) => r.includes('› ')).at(-1) ?? '';
+// The field's own row — the bottommost `❯ ` line, where what the person typed stands.
+const fieldRow = (ui: UI) => ui.backend.lastFrame.split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '';
 // A ctrl key as a terminal delivers it; the answer is whether the app consumed it —
 // what a TTY backend reads to skip its own exit / suspend.
 const ctrl = async (ui: UI, name: string) => { const consumed = ui.backend.press({ name, ctrl: true }); await settle(); return consumed; };
@@ -103,8 +103,8 @@ test('Ctrl+D on an empty field arms the exit, a second exits; in a field with te
   await ui.type('abc');
   await ui.press('left');
   expect(await ctrl(ui, 'd')).toBe(true);
-  expect(ui.backend.lastFrame).toContain('› ab');
-  expect(ui.backend.lastFrame).not.toContain('› abc');
+  expect(ui.backend.lastFrame).toContain('❯ ab');
+  expect(ui.backend.lastFrame).not.toContain('❯ abc');
   expect(ui.backend.lastFrame).not.toContain('again to exit');
 
   await ui.press('escape'); // clear the field
@@ -196,7 +196,7 @@ test('a failed turn does not send the queue either — it comes back into the fi
   failNow();
   await settle(20);
   expect(ui.backend.lastFrame).toContain('upstream is down');
-  expect(ui.backend.lastFrame).toContain('› queued one');
+  expect(ui.backend.lastFrame).toContain('❯ queued one');
   expect(ui.backend.lastFrame).not.toMatch(/queued:/);
   expect(calls).toBe(1);
   ui.app.unmount();
@@ -220,7 +220,7 @@ test('↑ on an empty field takes the last queued message back; with the queue e
   expect(ui.backend.lastFrame).toContain('↑ back'); // in a turn, beside when it reaches the model
 
   await ui.press('up');
-  expect(ui.backend.lastFrame).toContain('› queued b');
+  expect(ui.backend.lastFrame).toContain('❯ queued b');
   expect(ui.backend.lastFrame).toMatch(/queued: .*queued a/);
   expect(ui.backend.lastFrame).not.toContain('↑ back'); // not from a draft
   await ui.press('escape'); // the turn is still running: Esc stops it, the field stays
@@ -259,7 +259,7 @@ for (const stop of ['escape', 'ctrl+c'] as const) {
     // The stop ended the command; the queued message went out next as a turn of its own.
     await settleUntil(() => model.requests.length === 1, 3000);
     expect(ui.backend.lastFrame).toContain('stopped');
-    expect(ui.backend.lastFrame).toContain('› after the command');
+    expect(ui.backend.lastFrame).toContain('❯ after the command');
     expect(ui.backend.lastFrame).not.toMatch(/queued:/);
     expect(ui.exits()).toBe(0);
     // What the model is told with the next message names the key too.

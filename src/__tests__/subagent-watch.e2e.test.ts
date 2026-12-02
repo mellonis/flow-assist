@@ -98,7 +98,7 @@ test('⏎ on a row shows the child\'s conversation with the breadcrumb, not the 
   await watchFromStrip(ui);
   expect(watching(ui)).toBe(true);
   expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · wata-do-it');
-  expect(frameOf(ui)).toContain('› WATA do it');
+  expect(frameOf(ui)).toContain('❯ WATA do it');
   expect(frameOf(ui)).not.toContain('/subagent WATA do it');
   expect(frameOf(ui)).toMatch(/⚙ \S.*x stop · Esc back/);
   // Neither the field nor the strip is drawn.
@@ -195,7 +195,7 @@ test('in the watch typing, ⏎ and a /command send nothing, and the field is emp
   await ui.press('tab');
   await settle(4);
   expect(watching(ui)).toBe(true);
-  expect(frameOf(ui)).toContain('› WATA do it');
+  expect(frameOf(ui)).toContain('❯ WATA do it');
   expect(frameOf(ui)).not.toContain('hello there');
   expect(model.requests.length).toBe(asked);
   await ui.press('escape');
@@ -398,7 +398,7 @@ test('a grandchild\'s breadcrumb has two labels', async () => {
   await ui.press('return');
   await settle(4);
   expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · outer-go › inner');
-  expect(frameOf(ui)).toContain('› INNER work');
+  expect(frameOf(ui)).toContain('❯ INNER work');
   inner!.release();
   await settleUntil(() => inner!.held);
   inner!.release();

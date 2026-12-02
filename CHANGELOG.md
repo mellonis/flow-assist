@@ -5,6 +5,11 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **The person's mark is `❯` (U+276F), the mark Claude Code uses for input.** It stands
+  wherever `›` marked the person or a place to type — the message row, the pinned
+  question, the input field, the free-text answer prompt; `›` stays the path separator
+  (`a › b`) and the picker/list selection cursor.
+
 - **The shape of a turn on screen.** A step's text is drawn in full and in the normal
   colour from its first token, and is never folded; the work folds between thoughts and
   step texts, with a blank row between records in an open fold and above the quiet line.

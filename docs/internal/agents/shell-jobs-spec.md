@@ -267,7 +267,7 @@
   and `!` typed into an EMPTY field steps it UP one level instead of being inserted
   (like Claude Code's bash mode, taken one step further): the prompt glyph reads `! `
   at level 1 and `‼ ` (U+203C, one glyph rather than two `!` characters) at level 2 in
-  place of `› `, both in `theme.modals.chat.shell` (a colour of its own, distinct from
+  place of `❯ `, both in `theme.modals.chat.shell` (a colour of its own, distinct from
   `accent` — pick it from `MODAL_COLOR_DEFAULTS.chat` in `src/playback/theme.ts`,
   checked against flowtty's `NAMED_COLORS` by the theme test; `‼` reuses the same
   colour rather than getting a second one — one shell identity at two depths). Both

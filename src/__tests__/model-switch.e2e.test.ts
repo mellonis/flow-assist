@@ -298,7 +298,7 @@ test('an unknown name is refused with the list, the line stays, and nothing chan
   await command(ui, '/model nope');
   expect(ui.backend.lastFrame).toContain('no model or role "nope" here (/model lists them)');
   // A typo leaves the line as typed, as /auto, /notes and /mode do.
-  expect(ui.backend.lastFrame).toContain('› /model nope');
+  expect(ui.backend.lastFrame).toContain('❯ /model nope');
   expect(said(ui, 'model: ')).toBe(0);
   expect(Object.hasOwn((await stateFile(dir)).read(), 'model')).toBe(false);
   await ui.press('escape'); // the field is cleared, so the next question is its own

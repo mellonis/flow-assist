@@ -153,7 +153,7 @@ test('the ask is drawn as the host speaking: a dim marker and dim text', async (
   const buf = ui.backend.lastBuffer!;
   const x = lines[y]!.indexOf('Look at');
   expect(buf.get(x, y)?.style.dim).toBe(true);
-  expect(buf.get(lines[y]!.indexOf('› '), y)?.style.dim).toBe(true);
+  expect(buf.get(lines[y]!.indexOf('❯ '), y)?.style.dim).toBe(true);
   ui.app.unmount();
 });
 
@@ -297,7 +297,7 @@ test('a message typed while the ask is being answered queues behind it, and Esc 
   await ui.press('escape');
   await settle(20);
   // The stop ended the ask's turn; the queued message went out next as a turn of its own.
-  expect(ui.backend.lastFrame).toContain('› and then?');
+  expect(ui.backend.lastFrame).toContain('❯ and then?');
   expect(model.requests).toHaveLength(2);
   ui.app.unmount();
 });
@@ -389,6 +389,6 @@ test('the ask leaves the field alone: text typed as the terminal came back is st
   await ui.press('return');
   await settleUntil(() => ui.backend.lastFrame.includes('Looked.'));
   expect(model.requests).toHaveLength(1);
-  expect(ui.backend.lastFrame).toContain('› draft');
+  expect(ui.backend.lastFrame).toContain('❯ draft');
   ui.app.unmount();
 });

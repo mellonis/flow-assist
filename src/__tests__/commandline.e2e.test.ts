@@ -21,7 +21,7 @@ test(':ask <text> opens the chat and sends the text', async () => {
   await settle(20);
   expect(model.requests).toHaveLength(1);
   expect(model.requests[0]!.messages.at(-1)).toMatchObject({ role: 'user', content: 'hi' });
-  expect(ui.backend.lastFrame).toContain('› hi');
+  expect(ui.backend.lastFrame).toContain('❯ hi');
   expect(ui.backend.lastFrame).toContain('hello there');
   ui.app.unmount();
 });

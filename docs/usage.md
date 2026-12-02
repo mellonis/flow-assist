@@ -749,7 +749,7 @@ text, the call's arguments and result, the command's output. A call's result sho
 first 8 lines and `… +N lines` for the rest (the pager has the whole). `^o` opens the
 stretches first, their records a line each, then every record's own body, and folds it
 all back on the press after that. A bright row ends the stretch before it: a step's text,
-your `›`, the answer's `ƒ`, a steer's `→`, a background result's `◆`, a change's `✎` title
+your `❯`, the answer's `ƒ`, a steer's `→`, a background result's `◆`, a change's `✎` title
 — nothing of yours, and nothing waiting on you, is ever hidden inside a fold.
 When a turn ends, its quiet line (how long it took, the tools, the tokens) ends with the
 time it ended, `14:32`, or `27 Nov 14:32` when that was another day; a blank row stands
@@ -760,7 +760,7 @@ from the start: `config set plugins.assistant.notes open`.
 
 **A message you steered in mid-turn is answered under `→`.** The last thing the
 assistant says after it picked your queued message up, and before its own answer or your
-next message, is the answer to it: that text is marked `→` in the gutter under the `›` of
+next message, is the answer to it: that text is marked `→` in the gutter under the `❯` of
 the message it answers. It is one mark per message, on the last text the assistant wrote
 after picking your message up and before the turn settled; when the turn's own answer is
 the only text there is, `ƒ` alone marks it.

@@ -51,7 +51,7 @@ test('after a restart the chat is back — on screen and in what the model is se
   const frame = ui.backend.lastFrame;
   expect(frame).toContain('как тренд по ABC-341?');
   expect(frame).toContain('Тренд — вверх, +4% за неделю.');
-  expect(frame).toContain('› а на след'); // the unsent draft too
+  expect(frame).toContain('❯ а на след'); // the unsent draft too
 
   await ui.type('ующей неделе?');
   await ui.press('return');

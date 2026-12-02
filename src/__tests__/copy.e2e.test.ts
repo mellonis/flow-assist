@@ -164,7 +164,7 @@ test('a drag that runs past the conversation stays in it: nothing of the hint li
   const [text] = ui.backend.clipboard;
   expect(text).toStartWith('hills far away.');
   expect(text).toContain('bun test');
-  for (const chrome of ['│', 'ƒ', '›', 'history', 'send', 'commands', 'ctx']) expect(text).not.toContain(chrome);
+  for (const chrome of ['│', 'ƒ', '❯', 'history', 'send', 'commands', 'ctx']) expect(text).not.toContain(chrome);
   ui.app.unmount();
 });
 
@@ -255,7 +255,7 @@ test('a click or a drag types nothing into the chat field and does not disarm Es
   await ui.type('draft');
   await click(ui, cellOf(ui, 'draft'));
   await click(ui, cellOf(ui, 'First line.'));
-  expect(ui.backend.lastFrame).toContain('› draft');
+  expect(ui.backend.lastFrame).toContain('❯ draft');
   expect(ui.backend.lastFrame).not.toMatch(/draft\S/);
   await ui.press('escape'); // clears the field
   await ui.press('escape'); // arms the exit

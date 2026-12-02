@@ -14,7 +14,7 @@ afterEach(() => { globalThis.fetch = realFetch; });
 
 type Ui = Awaited<ReturnType<typeof bootApp>>;
 const rows = (ui: Ui) => ui.backend.lastFrame.split('\n');
-const fieldRow = (ui: Ui) => rows(ui).filter((r) => r.includes('› ')).at(-1) ?? '';
+const fieldRow = (ui: Ui) => rows(ui).filter((r) => r.includes('❯ ')).at(-1) ?? '';
 const lineRow = (ui: Ui) => rows(ui).findLast((r) => /^\s*:(\s|$)/.test(r)) ?? '';
 const rowOf = (ui: Ui, text: RegExp) => rows(ui).findIndex((r) => text.test(r));
 
@@ -32,10 +32,10 @@ test('the field\'s list opens at two candidates, shows each one\'s description, 
   expect(ui.backend.lastFrame).toMatch(/context +what fills the model/);
   expect(ui.backend.lastFrame).toMatch(/copy +copy an answer/);
   expect(ui.backend.lastFrame).not.toContain('⇥');
-  expect(fieldRow(ui)).toContain('› /compact');
+  expect(fieldRow(ui)).toContain('❯ /compact');
   await ui.type('nt');
   expect(ui.backend.lastFrame).not.toContain('what fills the model');
-  expect(fieldRow(ui)).toContain('› /content'.replace('content', 'context'));
+  expect(fieldRow(ui)).toContain('❯ /content'.replace('content', 'context'));
   ui.app.unmount();
 });
 
@@ -44,16 +44,16 @@ test('↑/↓ move the selection and wrap; the field offers the selected one; Ta
   await ui.press('F');
   await ui.type('/co');
   await ui.press('down');
-  expect(fieldRow(ui)).toContain('› /context');
+  expect(fieldRow(ui)).toContain('❯ /context');
   await ui.press('down', 'down');
-  expect(fieldRow(ui)).toContain('› /compact');
+  expect(fieldRow(ui)).toContain('❯ /compact');
   await ui.press('up');
-  expect(fieldRow(ui)).toContain('› /copy');
+  expect(fieldRow(ui)).toContain('❯ /copy');
   ui.backend.press({ name: 'tab', shift: true });
   await settle(2);
-  expect(fieldRow(ui)).toContain('› /context');
+  expect(fieldRow(ui)).toContain('❯ /context');
   await ui.press('tab');
-  expect(fieldRow(ui)).toContain('› /context');
+  expect(fieldRow(ui)).toContain('❯ /context');
   expect(ui.backend.lastFrame).not.toContain('copy an answer');
   ui.app.unmount();
 });
@@ -68,12 +68,12 @@ test('Enter with the selection untouched runs the line as typed; the list is onl
   await ui.press('return');
   await settle(4);
   // Run as typed (not turned into `/subagent`), and the field is empty.
-  expect(fieldRow(ui)).not.toContain('› /sub');
+  expect(fieldRow(ui)).not.toContain('❯ /sub');
   expect(ui.backend.lastFrame).not.toContain('Unknown');
   // Tab, untouched, takes the first candidate.
   await ui.type('/m');
   await ui.press('tab');
-  expect(fieldRow(ui)).toContain('› /memory');
+  expect(fieldRow(ui)).toContain('❯ /memory');
   ui.app.unmount();
 });
 
@@ -83,10 +83,10 @@ test('after an arrow moved the selection Enter takes it and does not run; the ne
   await ui.press('F');
   await ui.type('/m');
   await ui.press('down');
-  expect(fieldRow(ui)).toContain('› /mode');
+  expect(fieldRow(ui)).toContain('❯ /mode');
   await ui.press('return');
   // Taken, not run: the field holds the command and nothing was said or sent.
-  expect(fieldRow(ui)).toContain('› /mode');
+  expect(fieldRow(ui)).toContain('❯ /mode');
   expect(ui.backend.lastFrame).not.toContain('Unknown');
   expect(model.requests).toHaveLength(0);
   expect(ui.backend.lastFrame).not.toContain('what the assistant remembers');
@@ -107,7 +107,7 @@ test('moving the selection to the word already typed: Enter closes the list, the
   expect(ui.backend.lastFrame).not.toMatch(/subagent +start/);
   await ui.press('return');
   await settle(4);
-  expect(fieldRow(ui)).not.toContain('› /sub');
+  expect(fieldRow(ui)).not.toContain('❯ /sub');
   ui.app.unmount();
 });
 
@@ -134,7 +134,7 @@ test('Esc closes the list and keeps the text, until the text changes', async () 
   expect(ui.backend.lastFrame).toContain('fold the conversation');
   await ui.press('escape');
   expect(ui.backend.lastFrame).not.toContain('fold the conversation');
-  expect(fieldRow(ui)).toContain('› /c');
+  expect(fieldRow(ui)).toContain('❯ /c');
   // Still closed after keys that leave the text alone…
   await ui.press('down');
   expect(ui.backend.lastFrame).not.toContain('fold the conversation');
@@ -153,12 +153,12 @@ test('with the list closed ↑ keeps its jobs in the field: recalling the last m
   await ui.press('return');
   await settle(20);
   await ui.press('up');
-  expect(fieldRow(ui)).toContain('› hello there');
+  expect(fieldRow(ui)).toContain('❯ hello there');
   // A `/c` recalled later is a draft; with the list open ↑ moves the selection instead.
   await ui.press('escape');
   await ui.type('/c');
   await ui.press('up');
-  expect(fieldRow(ui)).toContain('› /cd');
+  expect(fieldRow(ui)).toContain('❯ /cd');
   expect(fieldRow(ui)).not.toContain('hello there');
   ui.app.unmount();
 });
@@ -185,7 +185,7 @@ test('the list keeps its place while typing narrows it, and a count says where t
   await big.type('/');
   const countOf = (ui: Ui) => {
     const lines = rows(ui);
-    const field = lines.findLastIndex((r) => r.includes('› '));
+    const field = lines.findLastIndex((r) => r.includes('❯ '));
     const m = field > 0 ? /(\d+)\/(\d+)/.exec(lines[field - 1]!) : null;
     return m ? [Number(m[1]), Number(m[2])] as [number, number] : null;
   };
@@ -220,9 +220,9 @@ test('a single candidate still completes inline with Tab, with no list', async (
   await ui.press('F');
   await ui.type('/not');
   expect(ui.backend.lastFrame).not.toContain('how the steps between tool calls are drawn');
-  expect(fieldRow(ui)).toContain('› /notes');
+  expect(fieldRow(ui)).toContain('❯ /notes');
   await ui.press('tab');
-  expect(fieldRow(ui)).toContain('› /notes');
+  expect(fieldRow(ui)).toContain('❯ /notes');
   ui.app.unmount();
 });
 
@@ -339,7 +339,7 @@ test('Esc while an answer is coming stops it on the first press and closes the l
   await settle(10);
   expect(ui.backend.lastFrame).not.toContain('fold the conversation');
   expect(ui.backend.lastFrame).not.toContain('Esc stops');
-  expect(fieldRow(ui)).toContain('› /c');
+  expect(fieldRow(ui)).toContain('❯ /c');
   ui.app.unmount();
 });
 

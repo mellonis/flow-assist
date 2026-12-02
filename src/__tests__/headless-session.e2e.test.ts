@@ -33,7 +33,7 @@ const bgLines = (dir: string, id: string) => journalOf(dir, id).filter((e) => e.
 const lockOf = (dir: string, id: string) => path.join(homeIn(dir, id), `${id}.lock`);
 // What tells one lock file from its rewrite: the file itself and what it says.
 const lockMark = (file: string) => { const st = fs.statSync(file); return `${st.ino}:${fs.readFileSync(file, 'utf8')}`; };
-const fieldRow = (frame: string) => frame.split('\n').filter((r) => r.includes('› ')).at(-1) ?? '';
+const fieldRow = (frame: string) => frame.split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '';
 const RESULT = 'job finished:\njob result';
 // The chat's own requests, the task's left out.
 const chatRequests = (model: ScriptedModel) => model.requests.filter((r) => !system(r).includes('Task: slow job')).length;

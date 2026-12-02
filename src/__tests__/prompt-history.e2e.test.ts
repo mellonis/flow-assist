@@ -26,18 +26,18 @@ test('a /command goes into the history: /notes open, then ↑ offers it again', 
   await ui.press('F');
   await ui.type('/notes open');
   await ui.press('return');
-  expect(ui.backend.lastFrame).not.toContain('› /notes open');
+  expect(ui.backend.lastFrame).not.toContain('❯ /notes open');
   await ui.press('up');
-  expect(ui.backend.lastFrame).toContain('› /notes open');
+  expect(ui.backend.lastFrame).toContain('❯ /notes open');
   // An unknown command too — a typo is fixed with ↑, not typed again.
   await ui.press('escape');
   await ui.type('/nots step');
   await ui.press('return');
   await ui.press('escape');
   await ui.press('up');
-  expect(ui.backend.lastFrame).toContain('› /nots step');
+  expect(ui.backend.lastFrame).toContain('❯ /nots step');
   await ui.press('up');
-  expect(ui.backend.lastFrame).toContain('› /notes open');
+  expect(ui.backend.lastFrame).toContain('❯ /notes open');
   ui.app.unmount();
 });
 
@@ -57,7 +57,7 @@ test('a !command and a shell-mode line both come back with ↑ as shell mode, th
   expect(ui.backend.lastFrame).toContain('! echo hi');
   await ui.press('up');
   expect(ui.backend.lastFrame).toContain('! pwd');
-  expect(ui.backend.lastFrame).not.toContain('› !pwd');
+  expect(ui.backend.lastFrame).not.toContain('❯ !pwd');
   ui.app.unmount();
 });
 
@@ -86,15 +86,15 @@ test('the history — commands included — is saved with the session and back a
   await ui.press('up');
   expect(ui.backend.lastFrame).toContain('! echo saved');
   await ui.press('up');
-  expect(ui.backend.lastFrame).toContain('› /notes open');
+  expect(ui.backend.lastFrame).toContain('❯ /notes open');
   await ui.press('up');
-  expect(ui.backend.lastFrame).toContain('› a question');
+  expect(ui.backend.lastFrame).toContain('❯ a question');
   ui.app.unmount();
 });
 
 test('walking history never opens suggestions', async () => {
   const ui = await bootApp(new ScriptedModel(), 100, 28);
-  const fieldRow = () => ui.backend.lastFrame.split('\n').filter((r) => r.includes('› ')).at(-1) ?? '';
+  const fieldRow = () => ui.backend.lastFrame.split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '';
   await ui.press('F');
   // A line being typed offers its candidates: `/mo` has `/mode` and `/model`.
   await ui.type('/mo');
@@ -104,12 +104,12 @@ test('walking history never opens suggestions', async () => {
   // The unknown command leaves the line as typed: Esc closes its list, the next one
   // clears the field.
   await ui.press('escape', 'escape');
-  expect(ui.backend.lastFrame).not.toContain('› /mo');
+  expect(ui.backend.lastFrame).not.toContain('❯ /mo');
   // ↑ recalls it. A recalled line is not one being typed: no list rows, no inline rest —
   // but the hint beside the field still names what Tab would take, so Tab is no secret.
   await ui.press('up');
-  expect(fieldRow()).toContain('› /mo');
-  expect(fieldRow()).not.toContain('› /mode');
+  expect(fieldRow()).toContain('❯ /mo');
+  expect(fieldRow()).not.toContain('❯ /mode');
   expect(ui.backend.lastFrame).not.toContain('the chat\'s layout');
   expect(ui.backend.lastFrame).not.toContain('the model this conversation runs');
   expect(ui.backend.lastFrame).toContain('⇥ model');
@@ -117,17 +117,17 @@ test('walking history never opens suggestions', async () => {
   // walk: the line holds `/mode`, the hint names `/model`; then the line holds `/model`
   // and the hint names `/mode`.
   await ui.press('tab');
-  expect(fieldRow()).toContain('› /mode');
+  expect(fieldRow()).toContain('❯ /mode');
   expect(ui.backend.lastFrame).toContain('⇥ model');
   await ui.press('tab');
-  expect(fieldRow()).toContain('› /model');
+  expect(fieldRow()).toContain('❯ /model');
   expect(ui.backend.lastFrame).toContain('⇥ mode');
   // Back to the empty field, recalled again: one character typed is a content edit, and
   // the list is back.
   await ui.press('escape');
   await ui.press('up');
   await ui.type('d');
-  expect(fieldRow()).toContain('› /mod');
+  expect(fieldRow()).toContain('❯ /mod');
   expect(ui.backend.lastFrame).toMatch(/mode +the chat's layout/);
   expect(ui.backend.lastFrame).toMatch(/model +the model this conversation runs/);
   ui.app.unmount();

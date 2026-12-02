@@ -10,7 +10,7 @@ const realFetch = nativeFetch;
 afterEach(() => { globalThis.fetch = realFetch; });
 
 type UI = Awaited<ReturnType<typeof bootApp>>;
-const fieldRow = (ui: UI) => ui.backend.lastFrame.split('\n').filter((r) => r.includes('› ')).at(-1) ?? '';
+const fieldRow = (ui: UI) => ui.backend.lastFrame.split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '';
 const settleUntil = async (ok: () => boolean, n = 200) => settleUntilShared(ok, n);
 
 // A conversation with one answer in it; the next request (/compact's) waits for `go()`.
@@ -49,7 +49,7 @@ test('/compact leaves the field at once, the field stays empty after, and ↑ br
   expect(fieldRow(ui)).not.toContain('/compact');
 
   await ui.press('up');
-  expect(fieldRow(ui)).toContain('› /compact');
+  expect(fieldRow(ui)).toContain('❯ /compact');
   ui.app.unmount();
 });
 
@@ -60,7 +60,7 @@ test('a draft typed while /compact runs is left alone when it ends', async () =>
   await ui.type('next thought');
   go();
   await settleUntil(() => ui.backend.lastFrame.includes('── compacted'));
-  expect(fieldRow(ui)).toContain('› next thought');
+  expect(fieldRow(ui)).toContain('❯ next thought');
   ui.app.unmount();
 });
 

@@ -32,7 +32,7 @@ async function boot(model: ScriptedModel, root: string) {
   return ui;
 }
 
-test('`!` on an empty field enters shell mode — `! ` in the shell colour, no `!` inside the text — running it spends no model turn, then the prompt is `› ` again', async () => {
+test('`!` on an empty field enters shell mode — `! ` in the shell colour, no `!` inside the text — running it spends no model turn, then the prompt is `❯ ` again', async () => {
   const root = rootDir();
   const model = new ScriptedModel();
   const ui = await boot(model, root);
@@ -40,7 +40,7 @@ test('`!` on an empty field enters shell mode — `! ` in the shell colour, no `
   await ui.type('!');
   // The glyph switched and the `!` itself never landed in the field's text.
   expect(ui.backend.lastFrame).toContain('! ');
-  expect(ui.backend.lastFrame).not.toMatch(/›\s*!/);
+  expect(ui.backend.lastFrame).not.toMatch(/❯\s*!/);
   expect(styleAt(ui.backend, '! ').fg).toBe(hostColour('dark', 'chat', 'shell'));
 
   await ui.type('echo hi');
@@ -64,7 +64,7 @@ test('`!` on an empty field enters shell mode — `! ` in the shell colour, no `
   // Back to the normal prompt: one command per `!`. The command's own block keeps
   // its `! ` mark for good — the only one left is that one, not a stray second copy
   // of the mode's own prompt.
-  expect(ui.backend.lastFrame).toContain('› ');
+  expect(ui.backend.lastFrame).toContain('❯ ');
   const bangRows = ui.backend.lastFrame.split('\n').filter((r) => r.includes('! '));
   expect(bangRows).toHaveLength(1);
   expect(bangRows[0]).toContain('! echo hi');
@@ -78,7 +78,7 @@ test('Backspace on an empty shell-mode field leaves the mode; with text typed, B
   await ui.type('!');
   expect(ui.backend.lastFrame).toContain('! ');
   await ui.press('backspace'); // nothing to delete — leaves the mode instead
-  expect(ui.backend.lastFrame).toContain('› ');
+  expect(ui.backend.lastFrame).toContain('❯ ');
   expect(ui.backend.lastFrame).not.toContain('! ');
 
   await ui.type('!ec');
@@ -86,7 +86,7 @@ test('Backspace on an empty shell-mode field leaves the mode; with text typed, B
   await ui.press('backspace'); // now there IS something to delete
   expect(ui.backend.lastFrame).toContain('! e');
   expect(ui.backend.lastFrame).not.toContain('! ec');
-  expect(ui.backend.lastFrame).not.toContain('› '); // still in shell mode
+  expect(ui.backend.lastFrame).not.toContain('❯ '); // still in shell mode
   ui.app.unmount();
 });
 
@@ -98,7 +98,7 @@ test('Esc on an empty shell-mode field leaves the mode before the usual double-E
   expect(ui.backend.lastFrame).toContain('! ');
   await ui.press('escape');
   // Left the mode, not armed for exit — the chat is still open and unarmed.
-  expect(ui.backend.lastFrame).toContain('› ');
+  expect(ui.backend.lastFrame).toContain('❯ ');
   expect(ui.backend.lastFrame).not.toContain('Esc again to exit');
   ui.app.unmount();
 });
@@ -109,7 +109,7 @@ test('`!` typed after other text is just a character — the message still goes 
   const ui = await boot(model, rootDir());
 
   await ui.type('hi! there');
-  expect(ui.backend.lastFrame).toContain('› hi! there'); // normal prompt the whole time
+  expect(ui.backend.lastFrame).toContain('❯ hi! there'); // normal prompt the whole time
   await ui.press('return');
   await settle(14);
   expect(model.requests).toHaveLength(1);
@@ -131,7 +131,7 @@ test('↑ recalling a previous `!` command shows it in shell mode', async () => 
   // Shown the way it was typed: shell mode on, `!` stripped from the text.
   expect(ui.backend.lastFrame).toContain('! echo hi');
   expect(ui.backend.lastFrame).not.toContain('!!echo hi');
-  expect(ui.backend.lastFrame).not.toContain('› !echo hi');
+  expect(ui.backend.lastFrame).not.toContain('❯ !echo hi');
   ui.app.unmount();
 });
 
@@ -183,7 +183,7 @@ test('`!` again on an empty shell-mode field steps to interactive mode — the p
   expect(ui.backend.lastFrame).toContain('! ');
   expect(ui.backend.lastFrame).not.toContain('‼');
   await ui.press('backspace'); // level 1 → 0
-  expect(ui.backend.lastFrame).toContain('› ');
+  expect(ui.backend.lastFrame).toContain('❯ ');
   ui.app.unmount();
 });
 
@@ -201,7 +201,7 @@ test('Esc on an empty field steps the bang level back down one at a time, the sa
   expect(ui.backend.lastFrame).not.toContain('Esc again to exit');
 
   await ui.press('escape'); // level 1 → 0, still not armed
-  expect(ui.backend.lastFrame).toContain('› ');
+  expect(ui.backend.lastFrame).toContain('❯ ');
   expect(ui.backend.lastFrame).not.toContain('Esc again to exit');
 
   await ui.press('escape'); // level already 0 — this Esc arms the chat-wide exit

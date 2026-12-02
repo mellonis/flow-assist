@@ -428,7 +428,7 @@ test('a long answer arriving while the pager is up: Esc shows it anchored at its
   expect(pagerUp(ui)).toBe(false);
   // The answer's first line is the row under the pinned question; the rest is below.
   const lines = ui.backend.lastFrame.split('\n');
-  const pin = lines.findIndex((l) => l.includes('› go on'));
+  const pin = lines.findIndex((l) => l.includes('❯ go on'));
   expect(pin).toBeGreaterThanOrEqual(0);
   expect(lines[pin + 1]).toContain('Late line 1.');
   expect(ui.backend.lastFrame).not.toContain('Late line 8.');

@@ -748,7 +748,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const histShown = ui.useRef<string>('');
           const setField = (t: string) => { setInput(t); inputRef.current = t; setCursor(t.length); host.notify(); };
           // Bang LEVEL — `!` typed into an EMPTY field steps it UP: 0 (normal) → 1
-          // (shell mode, `! ` in the shell colour replaces `› `) → 2 (interactive
+          // (shell mode, `! ` in the shell colour replaces `❯ `) → 2 (interactive
           // mode, `!!`, the same colour — see src/views/modals.ts). Enter at level 1
           // runs the field text as a plain shell command; at level 2 it hands the
           // terminal over (runShellCommand below). Backspace and Esc on an empty

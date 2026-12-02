@@ -164,6 +164,6 @@ test('/resume <n> is offered by ↑ in the session it resumed', async () => {
   await settle(4);
   expect(ui.backend.lastFrame).toContain('first answer');
   await ui.press('up');
-  expect(ui.backend.lastFrame).toContain(`› /resume ${n}`);
+  expect(ui.backend.lastFrame).toContain(`❯ /resume ${n}`);
   ui.app.unmount();
 });

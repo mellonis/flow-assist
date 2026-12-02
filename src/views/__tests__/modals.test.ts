@@ -59,9 +59,41 @@ test('chat marks who is speaking with a gutter marker, not a role label', async 
   );
   // The person's message carries the input field's own prompt, the answer the
   // assistant's ƒ — both in the same two-cell gutter, so the text lines up.
-  expect(backend.lastFrame).toContain('› hello');
+  expect(backend.lastFrame).toContain('❯ hello');
   expect(backend.lastFrame).toContain('ƒ hi there');
   expect(backend.lastFrame).not.toMatch(/\bYou\b|\bAssistant\b/);
+  handle.unmount();
+});
+
+test('person rows keep the two-cell gutter under the ❯ mark', async () => {
+  const backend = new TestBackend(80, 24);
+  const handle = await render(
+    h(renderChatModal, {
+      ...baseChat,
+      messages: [
+        { role: 'user', content: 'hello' },
+        { role: 'user', content: 'а что с git?', midTurn: true },
+        {
+          role: 'assistant', content: 'Итог',
+          parts: [
+            { kind: 'text', text: 'Смотрю.' },
+            { kind: 'tools', runs: [{ name: 'git_status', outcome: 'ok' }] },
+          ],
+        },
+      ],
+    } as never),
+    backend,
+  );
+  expect(backend.lastFrame).toContain('❯ hello');
+  // A steer row answers under the same column: the gutter stays two cells, so the
+  // `→` of the answer lines up under the `❯` of the message it answers.
+  const lines = (backend.lastFrame ?? '').split('\n');
+  const personRow = lines.find((l) => l.includes('❯ hello')) ?? '';
+  const steerRow = lines.find((l) => l.includes('→ Смотрю.')) ?? '';
+  expect(steerRow).not.toBe('');
+  expect(personRow.indexOf('hello') - personRow.indexOf('❯')).toBe(2);
+  expect(steerRow.indexOf('Смотрю.') - steerRow.indexOf('→')).toBe(2);
+  expect(personRow.indexOf('hello')).toBe(steerRow.indexOf('Смотрю.'));
   handle.unmount();
 });
 
@@ -81,7 +113,7 @@ test('chat marks a background result with its own marker and ground, never as th
   const rows = backend.lastFrame.split('\n');
   const y = rows.findIndex((r) => r.includes('◆ hello world finished:'));
   expect(y).toBeGreaterThanOrEqual(0);
-  expect(backend.lastFrame).not.toContain('› hello world');
+  expect(backend.lastFrame).not.toContain('❯ hello world');
   expect(backend.lastFrame).not.toContain('[background]');
   // Its ground differs from the person's, so the two are told apart at a glance.
   const cell = backend.lastBuffer!.get(rows[y]!.indexOf('◆'), y).style;
@@ -365,7 +397,7 @@ test('chat draws a slash-command completion inside the field, not on a row of it
   // the other candidate is named beside it with the key that reaches it.
   const rows = backend.lastFrame.split('\n').filter((r) => r.includes('/compact'));
   expect(rows).toHaveLength(1);
-  expect(rows[0]).toContain('› /compact');
+  expect(rows[0]).toContain('❯ /compact');
   expect(rows[0]).toContain('⇥ clear');
   handle.unmount();
 });
@@ -1342,7 +1374,7 @@ test('the bottom look is composed over the chat, not drawn in its place', async 
   }), backend);
   const lines = (backend.lastFrame ?? '').split('\n');
   // The transcript still draws above the strip...
-  const said = lines.findIndex((l) => l.includes('› transcript words'));
+  const said = lines.findIndex((l) => l.includes('❯ transcript words'));
   const stripTab = lines.findIndex((l) => l.includes('Subagents (2)'));
   const stripTop = stripTab - 1;
   expect(said).toBeGreaterThanOrEqual(0);
@@ -1375,7 +1407,7 @@ test('a tall window anchors the strip to the chat box and covers the field', asy
   const stripTab = lines.findIndex((l) => l.includes('Subagents (2)'));
   const stripTop = stripTab - 1;
   expect(stripTop).toBe(61);
-  expect(lines.findIndex((l) => l.includes('› tail of the transcript'))).toBeLessThan(stripTop);
+  expect(lines.findIndex((l) => l.includes('❯ tail of the transcript'))).toBeLessThan(stripTop);
   expect(backend.lastFrame).not.toContain('first draft line');
   expect(backend.lastFrame).not.toContain('third draft line');
   // The strip's bottom border is the chat box's own bottom border row (8 + 65 - 1), with
@@ -1406,7 +1438,7 @@ test('a docked chat draws the strip on its own bottom row', async () => {
   const lines = (backend.lastFrame ?? '').split('\n');
   const stripTab = lines.findIndex((l) => l.includes('Subagents (2)'));
   expect(stripTab - 1).toBe(18);
-  expect(lines.findIndex((l) => l.includes('› dock words'))).toBeLessThan(18);
+  expect(lines.findIndex((l) => l.includes('❯ dock words'))).toBeLessThan(18);
   expect(lines[28]).toContain(`${keyGlyph('escape')} close`);
   expect(lines[29]).toContain('╰');
   expect(backend.lastFrame).not.toContain('draft words');
@@ -1608,9 +1640,9 @@ test('the steps before a pending question stand in full at full ink, and the wor
 // ─── The answer to a message steered in mid-turn ─────────────────────────────
 // The steer's answer is the LAST text written after the steered-in row and before
 // either the turn's answer or the person's next message: it draws at full ink and
-// carries `→` in the gutter, under the `› ` of the message it answers. The turn's own
+// carries `→` in the gutter, under the `❯ ` of the message it answers. The turn's own
 // answer keeps its one `ƒ`, and the narration before the steer's answer stays dim.
-// The gutter's own `→`: the arrow stands in the two-cell column under the `› `, never
+// The gutter's own `→`: the arrow stands in the two-cell column under the `❯ `, never
 // inside a row's text (`▸ read_file → ok`). An answered question's `→` sits in that same
 // cell, for the same reason — none of these builds holds a question.
 const gutterArrows = (lines: string[]) => lines.filter((l) => l.includes('→') && l.indexOf('→') === l.indexOf('│') + 2);
@@ -2615,7 +2647,7 @@ test('the panel stands beside the conversation in a wide chat', async () => {
   const header = row('diff · 1 file');
   // A column of its own, right of the conversation's text, with the hunks as rows.
   expect(header.x).toBeGreaterThan(60);
-  expect(row('› hello').x).toBeLessThan(40);
+  expect(row('❯ hello').x).toBeLessThan(40);
   expect(lines.filter((l) => l.includes('+two'))).toHaveLength(1);
   // The field keeps its place below both halves: the strip runs full width under them —
   // its hint crosses the split's width — and its rows start under the panel's bottom.
@@ -2636,12 +2668,12 @@ test('the panel is the column\'s last block under the field in a narrow chat', a
   const nlines = (narrow.lastFrame ?? '').split('\n');
   const nheader = nlines.findIndex((l) => l.includes('diff · 1 file'));
   expect(nheader).toBeGreaterThan(nlines.findIndex((l) => l.includes('⏎ send')));
-  expect(nlines[nheader]!).not.toContain('›');
+  expect(nlines[nheader]!).not.toContain('❯');
   // The panel is the column's last block: its bottom border closes the frame, and nothing
   // of the chat — the field's row, the person's message, its own header — is drawn under it.
   const bottom = nlines.findIndex((l, i) => i >= nheader && l.includes('╰'));
   expect(bottom).toBeGreaterThan(nheader);
-  expect(nlines.slice(bottom + 1).every((l) => !/⏎ send|›|diff ·/.test(l))).toBe(true);
+  expect(nlines.slice(bottom + 1).every((l) => !/⏎ send|❯|diff ·/.test(l))).toBe(true);
   n.unmount();
 });
 
