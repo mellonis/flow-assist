@@ -40,7 +40,7 @@ import { z } from 'zod';
 import { appliesOnRestart, modelMaySave, modelMaySet } from '../config/schema.js';
 import { endedWord, watchPath, watchState } from '../assistant/watch.js';
 import { agentsPanelRows, stopQuestion } from '../assistant/agent-tree.js';
-import { anchorRow, askFieldWidth, blockRows, roomForBlock, chatFieldWidth, chatRoom, chatRows, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, renderDiffFull, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
+import { anchorRow, askFieldWidth, blockRows, roomForBlock, chatFieldWidth, chatRoom, chatRows, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, renderBtwDialog, renderDiffFull, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
 import { CHAT_MODES, PLUGIN_MIN_ROWS, chatModeOf, inRect, type ChatMode, type PanelLayout } from '../runtime/panel-layout.js';
 import { recalledFolds, rememberView, type ViewMemory } from '../assistant/view-memory.js';
 import { allFolded, isClicked, isOpen, openInFull, pageable, toggleFold, type FoldState } from '../assistant/folds.js';
@@ -298,12 +298,15 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
     // `/btw` aside asked — that tangent becomes a session of its own and what the main
     // line did after the question stays behind. It acts where the aside's quiet line
     // names it: on an empty field (the editor keeps the key while there is text) with a
-    // finished exchange to branch at.
+    // finished exchange to branch at — and on the `/btw` dialog (`ui.btw dialog`),
+    // which is what its fork hint names.
+    // `btwCopy` (c) copies the answer of the `/btw` dialog to the clipboard. It is the
+    // dialog's own action: with no dialog up it is nobody's key.
     // `escape` is no action of its own: it stops a running turn first and closes the
     // panel from an idle chat.
     keys: {
       chat: 'F', sessions: 'ctrl+s', work: 'J', details: ['ctrl+o', 'ctrl+r'], toEnd: 'end', chatFocus: 'ctrl+]', chatCollapse: 'ctrl+\\',
-      btwFork: 'ctrl+f',
+      btwFork: 'ctrl+f', btwCopy: 'c',
       diffNextHunk: ']', diffPrevHunk: '[', diffNextFile: 'down', diffPrevFile: 'up',
       diffScrollDown: 'j', diffScrollUp: 'k', diffPageDown: 'pagedown', diffPageUp: 'pageup',
       diffHalfPageDown: 'ctrl+d', diffHalfPageUp: 'ctrl+u', diffFirst: 'home', diffLast: 'end',
@@ -1986,6 +1989,29 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             resetView();
             return true;
           };
+          // A `/btw` fork, one flow for the aside's fork key and the dialog's fork
+          // action (`ui.btw dialog`): `prev.btwFork` builds the branch at the question
+          // of the exchange `id` names and the switch above adopts it. A fork that
+          // refuses says why, in its note.
+          const forkAside = (id: string): void => {
+            askLeave(convRef.current!, () => {
+              const prev = convRef.current!;
+              prev.save();
+              let fork: ReturnType<Conversation['btwFork']>;
+              try {
+                fork = prev.btwFork(id);
+              } catch (e) {
+                setError(redactSecrets(`fork: ${(e as Error).message}`));
+                return false;
+              }
+              if (!fork.ok) {
+                prev.pushNote(fork.reason === 'gone' ? BTW_GONE_NOTE : BTW_UNFINISHED_NOTE);
+                host.notify();
+                return false;
+              }
+              return forkTo(prev, fork.branch);
+            });
+          };
 
           // A plugin's panel takes the conversation's place, as the picker does: the chat
           // opens and takes the keyboard for it, and a pending y/n or question is answered
@@ -3619,6 +3645,31 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 client.stepParentAsk(conv.key, askKey(childAsk.request.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current))));
                 return true;
               }
+              // The `/btw` dialog (`ui.btw dialog`, docs/usage.md): the answered aside
+              // up as a modal — it has the keyboard while it is open, after a pending
+              // question or y/n (drawn over it) are answered first. Its actions act on
+              // their bindings (`config.keys.<action>`, the caps the hint draws) and on
+              // nothing else. Esc closes it — and `keys.back`'s key, for a person who
+              // moved it — except where Esc is the stop's: with an answer or a
+              // `!command` coming it goes on to the stop below and the dialog stays, as
+              // the diff panel's Esc does. Every other key stops here — nothing reaches
+              // the field, the folds or the model beneath it.
+              if (conv.btwDialog) {
+                const d = conv.btwDialog;
+                if (isKey(host.keys.btwFork ?? [], key)) { forkAside(d.btwId); return true; }
+                if (isKey(host.keys.btwCopy ?? [], key)) {
+                  const out = (host.services as { copy?: (t: string) => { ok: boolean; error?: string } }).copy?.(d.answer);
+                  if (out && !out.ok) setError(redactSecrets(out.error ?? 'copy failed'));
+                  return true;
+                }
+                const closeKey = key.name === 'escape' || isKey(host.keys.back ?? [], key);
+                if (!closeKey) return true;
+                if (!(key.name === 'escape' && conv.canStop())) {
+                  conv.btwDialog = null;
+                  host.notify();
+                  return true;
+                }
+              }
               // A plugin's panel holds the keys while it is up, as the picker does: ↑/↓, Esc
               // and the plugin's own keys, nothing else — after a pending question or y/n.
               if (panelRef.current) {
@@ -3944,26 +3995,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // refused, so the person hears why nothing branched.
                 const lastAside = conv.messages.findLast((m) => m.role === 'btw' && typeof m.btwId === 'string');
                 const id = forkableBtwId(conv.messages) ?? (lastAside ? String(lastAside.btwId) : null);
-                if (id) {
-                  askLeave(convRef.current!, () => {
-                    const prev = convRef.current!;
-                    prev.save();
-                    let fork: ReturnType<Conversation['btwFork']>;
-                    try {
-                      fork = prev.btwFork(id);
-                    } catch (e) {
-                      setError(redactSecrets(`fork: ${(e as Error).message}`));
-                      return false;
-                    }
-                    if (!fork.ok) {
-                      prev.pushNote(fork.reason === 'gone' ? BTW_GONE_NOTE : BTW_UNFINISHED_NOTE);
-                      host.notify();
-                      return false;
-                    }
-                    return forkTo(prev, fork.branch);
-                  });
-                  return true;
-                }
+                if (id) { forkAside(id); return true; }
               }
               // PgUp/PgDn and the wheel belong to the conversation's own scroll box (the
               // view's <ScrollBox> hears them itself).
@@ -4327,7 +4359,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // and the host's own copy is painted beneath it, the same frame, pixel for
           // pixel (the dim backdrop flags cells; two draws of it darken nothing twice).
           const helpOpen = !!(host.store as { help?: { helpModal?: boolean } }).help?.helpModal;
-          if (!diffFullDrawn && !helpOpen) return chatNode;
+          // The `/btw` dialog (`ui.btw dialog`): the exchange the answer opened, drawn
+          // over the chat for as long as its state is up (the key block above closes it).
+          const btwDialog = conv.btwDialog;
+          if (!diffFullDrawn && !helpOpen && !btwDialog) return chatNode;
           return ui.h(ui.Fragment, undefined,
             chatNode,
             diffFullDrawn ? renderDiffFull({
@@ -4340,6 +4375,20 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               confirm: chatProps.pendingConfirm as ConfirmAsk | null,
               askWrap: room.wrap,
             }) : null,
+            btwDialog
+              ? renderBtwDialog({
+                  width,
+                  height,
+                  theme: host.config.theme as never,
+                  question: btwDialog.question,
+                  answer: btwDialog.answer,
+                  copyKey: host.keyCap('btwCopy'),
+                  forkKey: host.keyCap('btwFork'),
+                  askQuestion: chatProps.pendingQuestion as AskState | null,
+                  askConfirm: chatProps.pendingConfirm as ConfirmAsk | null,
+                  askWrap: room.wrap,
+                })
+              : null,
             helpOpen
               ? ui.h(ui.Box, { position: 'absolute', top: 0, left: 0, width, height, zIndex: 16, flexDirection: 'column', justifyContent: 'center', alignItems: 'center' },
                   (host.viewRegistry.help as (p: Record<string, unknown>) => unknown)({ width, height, theme: host.config.theme, helpOpen: true, commands: host.commandRegistry, keys: host.keys }))

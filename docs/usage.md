@@ -54,7 +54,7 @@ A session open in another process can be neither opened, renamed, moved nor dele
 from here, and your own open session refuses a move too — switch away from it first. A
 `here` one can be opened and renamed, but not moved or deleted until it is put away (when its turn, its children and its background shells have ended, and any subagent you started is stopped).
 
-### Naming, `/new`, `/clear` and `/resume`
+### Naming, `/new`, `/fork`, `/clear` and `/resume`
 
 A session is named by the first line you wrote; `/title <text>` renames it. `/new`
 starts a fresh session and keeps the current one as it is — a restart before you say
@@ -68,6 +68,14 @@ the session's background tasks, and marks the old session closed, so a restart s
 empty. `/resume` lists the current
 project's saved sessions (the top level's when there is no project) and `/resume <n>`
 opens one; the others are a Tab away in `/sessions`.
+
+`/fork` branches the conversation from here: what is said and sent so far is copied
+into a session of its own — `… (fork)` in its title, `Forked from "…"` as its first
+row — and you are switched to it, while the session you left goes on as it was (an
+answer still coming keeps coming there). The branch is a saved session of its own, and
+a restart continues it like any other; what comes after the fork stays with the session
+left behind and is not in the branch. Mid-turn is allowed. A `/btw` fork does the same
+at a side question (A side question: `/btw`).
 
 ### Where sessions live, the journal and `/export`
 
@@ -818,6 +826,39 @@ send, or `(not answered)`. Its ⏎ sends the whole call once, and that is the on
 the assistant gets. Esc leaves the answer field first; Esc on the list (or on the submit
 page) dismisses the whole call, and the kept rows read `→ dismissed` for the questions
 you did not answer.
+
+## A side question: `/btw`
+
+**Ask without entering the conversation.** `/btw <question>` asks the model one quick
+question about the conversation so far and gets its answer without the exchange ever
+becoming part of it: nothing of it is sent in a later turn — the model reads the
+conversation exactly as it stood. It is a single request with no tools and no retries
+(asking again is yours), and it runs beside whatever the conversation is doing — a turn
+does not wait on it. The exchange is recorded in the journal where it happened (the
+question, the answer, how long it took, what it cost), and `/export` shows it among the
+rest.
+
+**Where the answer is presented: `ui.btw`** — `chat` (the default) or `dialog`, set
+live with `config set ui.btw dialog`. The two differ only in where you read it:
+
+- **`chat`** lands the exchange where you asked it: the question and the answer as two
+  rows of their own, marked `‡`, between the rows around them. While the answer is
+  still coming the hint strip pulses `‡ btw` — in either mode.
+- **`dialog`** opens the answer in a dialog of its own — the question as its title, the
+  answer under it — and keeps the chat's rows clear of the exchange. One dialog at a
+  time: the next answer replaces the one on screen. The dialog holds the keyboard while
+  it is open: `c` copies the answer, Ctrl+F forks at the question (both moveable —
+  `config set keys.btwCopy <key>`, `keys.btwFork`), Esc closes it, and an answer that
+  does not fit scrolls (PgUp/PgDn, the wheel).
+
+**The fork.** Ctrl+F in the chat forks at the newest finished aside — its answer's
+quiet line names the key — or use the dialog's in `dialog` mode. The tangent becomes a
+session of its own (see the fork among the session commands) starting at the question
+and its answer, while what you said after the question stays behind. Only a finished
+aside can be forked, and only while its exchange is on screen: an answer still coming
+or a failed ask is refused, and a replaced dialog's exchange is gone. A session with no
+room to branch (the point the question was asked at has moved) is refused too, and the
+note says to use `/fork`, which branches from where you are.
 
 ## Long answers
 

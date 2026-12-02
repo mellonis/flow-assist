@@ -157,10 +157,47 @@ test('ui.btw defaults to chat and flips live', async () => {
   const set = setConfigValue(rig.config, 'ui.btw', 'dialog', { scope: 'session' });
   expect(set).toMatchObject({ ok: true, value: 'dialog', restart: false });
   expect(btwMode(rig.config)).toBe('dialog');
-  const second = asked(rig, 'why now?');
-  await rig.until(second.done);
+  // `dialog` mode presents the answer in a dialog (`btwDialog`) and enters no rows.
+  const second = rig.conv.askBtw('why now?');
+  await rig.until(() => rig.conv.btwDialog?.btwId === second.btwId);
+  expect(answerRow(rig, second.btwId)).toBeUndefined();
   expect(btwEvent(rig)).toMatchObject({ t: 'btw', q: 'why now?', mode: 'dialog' });
   expect(btwEvent(rig, 2)).toMatchObject({ mode: 'chat' });
+});
+
+test('a dialog-mode aside forks from its dialog; one replaced is gone', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'First.' }], [{ text: 'One does.' }], [{ text: 'Two does.' }]);
+  const rig = conversationRig(model);
+  setConfigValue(rig.config, 'ui.btw', 'dialog', { scope: 'session' });
+  await rig.conv.send('first');
+  const first = rig.conv.askBtw('why one?');
+  await rig.until(() => rig.conv.btwDialog?.btwId === first.btwId);
+  expect(rig.conv.btwDialog).toMatchObject({ btwId: first.btwId, question: 'why one?', answer: 'One does.' });
+  // No rows at all: the exchange's only screen is the dialog.
+  expect(rig.conv.messages.filter((m) => m.role === 'btw' || m.role === 'btw-answer')).toEqual([]);
+
+  // The next answer takes the dialog — one at a time.
+  const second = rig.conv.askBtw('why two?');
+  await rig.until(() => rig.conv.btwDialog?.btwId === second.btwId);
+  expect(rig.conv.messages.filter((m) => m.role === 'btw' || m.role === 'btw-answer')).toEqual([]);
+
+  // The open dialog's exchange forks: the branch carries the pair exactly as `chat`
+  // mode's rows would, and the model's history ends at the question and its answer.
+  const fork = rig.conv.btwFork(second.btwId);
+  if (!fork.ok) throw new Error(`btwFork refused: ${fork.reason}`);
+  const carried = fork.branch.messages.filter((m) => m.role === 'btw' || m.role === 'btw-answer');
+  expect(carried.map((m) => [m.role, m.content])).toEqual([
+    ['btw', 'why two?'],
+    ['btw-answer', 'Two does.'],
+  ]);
+  expect(fork.branch.api.slice(-2).map((m) => [m.role, m.content])).toEqual([
+    ['user', 'why two?'],
+    ['assistant', 'Two does.'],
+  ]);
+
+  // The replaced dialog's exchange cannot be forked from — its state is gone.
+  expect(rig.conv.btwFork(first.btwId)).toEqual({ ok: false, reason: 'gone' });
 });
 
 test('an empty reply fails with the model\'s own word', async () => {

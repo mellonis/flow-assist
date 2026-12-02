@@ -284,6 +284,11 @@ export class Conversation {
   // dialog up.
   btwPending = 0;
   btwDialog: { btwId: string; question: string; answer: string; duration: number } | null = null;
+  // The two rows of each `dialog`-mode aside, by its id: the pair `chat` mode enters in
+  // `messages` (the cut on its question row climbs the model's history), kept out of
+  // them here and read only by `btwFork` while the dialog showing that id is up — a
+  // dialog already replaced cannot be forked from, its state is gone.
+  btwDialogRows = new Map<string, { question: ChatMsg; answer: ChatMsg }>();
 
   // ── what waits
   queue: Queued[] = [];
@@ -1437,17 +1442,21 @@ export class Conversation {
   askBtw(question: string): { btwId: string } {
     const btwId = `btw-${++btwAsks}`;
     // Where the answer is presented (./btw.ts), read at the ask — the journal entry's
-    // `mode` records which it was.
+    // `mode` records which it was. The two modes differ only in presentation: `chat`
+    // enters the pair below in `messages`, `dialog` keeps the same pair out of them
+    // (`btwDialogRows`) and opens the answer in a dialog of its own.
     const mode = btwMode(this.deps.config());
     // Where the question was asked in the model's history — the cut a branch at the
     // question climbs back to (./btw.ts) — recorded before the rows are pushed.
     const api = this.api;
     const cut: BtwCut = { api: api.length, mark: btwCutMark(api, api.length) };
-    this.setRows((cur) => [...cur,
-      { role: 'btw', content: question, btwId, cut, askedAt: Date.now() },
+    const pair = {
+      question: { role: 'btw', content: question, btwId, cut, askedAt: Date.now() } as ChatMsg,
       // The answer block while the request runs: the live mark a streaming row shows.
-      { role: 'btw-answer', content: '', btwId, live: '…' },
-    ]);
+      answer: { role: 'btw-answer', content: '', btwId, live: '…' } as ChatMsg,
+    };
+    if (mode === 'dialog') this.btwDialogRows.set(btwId, pair);
+    else this.setRows((cur) => [...cur, pair.question, pair.answer]);
     this.btwPending += 1;
     this.persist();
     this.deps.notify();
@@ -1511,6 +1520,17 @@ export class Conversation {
     }, { person: true });
     this.btwPending = Math.max(0, this.btwPending - 1);
     if (this.closed) return;
+    if (mode === 'dialog') {
+      // Nothing joins the rows: the answer opens the dialog (`btwDialog`) — one at a
+      // time, the next answer replaces it — and the pair stays for a fork while its
+      // dialog is up. A failed ask opens the dialog on the failing thing's own words.
+      const kept = this.btwDialogRows.get(btwId);
+      if (kept) this.btwDialogRows.set(btwId, { ...kept, answer: row });
+      this.btwDialog = { btwId, question, answer: text || error || '', duration: ms };
+      this.persist();
+      this.deps.notify();
+      return;
+    }
     this.setRows((cur) => cur.map((m) => (m.role === 'btw-answer' && m.btwId === btwId ? row : m)));
     this.persist();
     this.deps.notify();
@@ -1527,16 +1547,21 @@ export class Conversation {
   // and its toast) and returned to the caller, which switches to it; the copy is built
   // here and the source is touched by none of it. Refused, and no branch built: 'gone'
   // — the cut no longer points where it was recorded (a front trim moved it,
-  // ./sessions.ts) or the question is not in the rows any more; 'unfinished' — the
+  // ./sessions.ts) or the question is not in the rows any more (and in `dialog` mode
+  // its dialog is no longer the one up, below); 'unfinished' — the
   // answer is still coming (`live`), failed (`error`) or has no text, and a branch
   // seeded with it would end on an empty assistant half.
   btwFork(btwId: string): { ok: true; branch: Conversation } | { ok: false; reason: 'gone' | 'unfinished' } {
     const rows = this.messages;
     const qi = rows.findIndex((m) => m.role === 'btw' && m.btwId === btwId);
-    const question = qi >= 0 ? rows[qi] : undefined;
+    // A `dialog`-mode aside enters no rows: its pair is the one the dialog shows now
+    // (`btwDialogRows`, gated by `btwDialog`) — a dialog already replaced or closed
+    // cannot be forked from, its state is gone.
+    const dialog = this.btwDialog?.btwId === btwId ? this.btwDialogRows.get(btwId) : undefined;
+    const question = qi >= 0 ? rows[qi] : dialog?.question;
     // The answer row follows the question at its ask and is later replaced in its place;
     // looked up by the pair's id all the same, whenever it landed.
-    const answer = rows.find((m) => m.role === 'btw-answer' && m.btwId === btwId);
+    const answer = qi >= 0 ? rows.find((m) => m.role === 'btw-answer' && m.btwId === btwId) : dialog?.answer;
     const cut = question?.cut as BtwCut | undefined;
     if (!question || !cut || !btwCutHolds(this.api, cut)) return { ok: false, reason: 'gone' };
     if (!answer
@@ -1548,8 +1573,9 @@ export class Conversation {
     const branch = this.deps.forkOf(this, {
       title: cutTitle(text(question)),
       // What the main line drew after the question is left out with it; the two rows of
-      // the exchange stand at the place they were asked.
-      messages: [...rows.slice(0, qi), question, answer],
+      // the exchange stand at the place they were asked (in `dialog` mode they are the
+      // pair the dialog showed, carried as `chat` mode draws them).
+      messages: [...rows.slice(0, qi >= 0 ? qi : rows.length), question, answer],
       api: [
         ...closeOpenTurn(cleanCutApi(this.api.slice(0, cut.api))),
         { role: 'user', content: text(question) },

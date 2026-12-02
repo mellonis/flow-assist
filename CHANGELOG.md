@@ -5,6 +5,20 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **`/btw` — a quick side question over the conversation — and `/fork`.** `/btw
+  <question>` gets one answer from what the conversation already holds, without the
+  exchange ever entering it, and runs beside whatever the conversation is doing. The
+  journal records it where it happened. `ui.btw` chooses where you read the answer:
+  `chat` (the default) — the question and the answer as two `‡` rows where you asked —
+  or `dialog` — one dialog at a time, the question as its title and the answer below
+  it, `c` to copy the answer, Ctrl+F to fork at the question, Esc to close (what does
+  not fit scrolls). `/fork` branches the conversation from here: the tangent becomes a
+  session of its own (`… (fork)`), starting at the forked exchange, while what was said
+  after stays behind. These draw under the release's rules: the person's own rows carry
+  `❯`, a step's text is drawn in full and is never folded, the work folds between
+  thoughts and step texts, a new block inherits the fold state it arrives into, and a
+  block opens where it is — never in the pager.
+
 - **The person's mark is `❯` (U+276F), the mark Claude Code uses for input.** It stands
   wherever `›` marked the person or a place to type — the message row, the pinned
   question, the input field, the free-text answer prompt; `›` stays the path separator

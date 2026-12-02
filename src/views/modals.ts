@@ -4136,6 +4136,76 @@ export function renderHelp({
   );
 }
 
+// ─── The /btw dialog (pure render) ────────────────────────────────────────────
+// Where `ui.btw` is `dialog`, the answered aside opens here instead of joining the
+// conversation's rows: the question as the title line, the answer as markdown under
+// it, and the actions' caps on the quiet hint row — the caps of their BINDINGS
+// (`host.keyCap`, handed in), never a key spelled here. One look — `frame`'s — and
+// what does not fit scrolls. A pending y/n or question draws over it at a higher
+// zIndex: what waits on the person is answered first while the dialog is up.
+export function renderBtwDialog({
+  width,
+  height,
+  theme,
+  question,
+  answer,
+  copyKey,
+  forkKey,
+  askQuestion = null,
+  askConfirm = null,
+  askWrap,
+}: {
+  width: number;
+  height: number;
+  theme: Theme | undefined;
+  // The exchange the dialog shows: the person's question and the answer's markdown.
+  question: string;
+  answer: string;
+  // The caps of the dialog's actions, from their bindings. An action with no key draws
+  // no hint — its cap is empty.
+  copyKey: string;
+  forkKey: string;
+  // A pending y/n or question, drawn over the frame: the rows the chat's field place
+  // draws, at the width it draws them (`askWrap`).
+  askQuestion?: AskState | null;
+  askConfirm?: ConfirmAsk | null;
+  askWrap?: number;
+}) {
+  const m = theme?.chat ?? {};
+  const boxW = Math.min(Math.max(40, Math.floor(width * 0.7)), Math.max(20, width - 4));
+  const inner = Math.max(10, boxW - 4);
+  const hint = [
+    ...(copyKey ? [`${copyKey} copy`] : []),
+    ...(forkKey ? [`${forkKey} fork`] : []),
+    `${CAP.esc} close`,
+  ].join(' · ');
+  return h(Fragment, null,
+    h(Box, overlay(width, height),
+      // The question is the title line; the answer scrolls under it as one page —
+      // PgUp/PgDn and the wheel are the scroll box's own.
+      h(Box, frame(m, cutStep(question, Math.max(12, boxW - 4)), { width: boxW, maxHeight: height - 4, paddingY: 1, gap: 1 }),
+        h(ScrollBox, { flexGrow: 1, flexShrink: 1, flexDirection: 'column', scrollbar: true },
+          mdLines(answer, inner, m).map((line, li) => h(Box, { key: `a${li}`, flexDirection: 'row', flexShrink: 0, wrapContinues: line.continues },
+            ...(line.spans ?? []).map((s, j) => h(Text, {
+              key: j,
+              bold: s.bold,
+              dim: s.dim,
+              underline: s.underline,
+              color: s.color,
+              backgroundColor: s.background,
+              // A chrome span (a code block's bar) is painted but never copied.
+              selectable: j < (line.chrome ?? 0) ? false : undefined,
+            }, String(s.text ?? '')))))),
+        h(Text, { dim: true, selectable: false }, hint))),
+    askQuestion || askConfirm
+      ? h(Box, overlay(width, height, 15),
+          h(Box, { width: (askWrap ?? boxW) + 2 },
+            askQuestion
+              ? renderAsk(askQuestion, m, askWrap ?? boxW)
+              : confirmBox(confirmView(askConfirm!, askWrap ?? boxW), m, theme?.base?.danger)))
+      : null);
+}
+
 // ─── The diff viewer's fullscreen (pure render) ───────────────────────────────
 // The viewer grown over the chat's whole area: the panel's own body and hint row in
 // `frame`'s shape (renderHelp is the model), over the chat. A pending y/n or question
