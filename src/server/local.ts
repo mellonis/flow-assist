@@ -24,6 +24,34 @@ const confirmBody = (r: PendingConfirm): string =>
 const questionBody = (s: AskState): string =>
   s.questions[Math.min(Math.max(s.index, 0), s.questions.length - 1)]?.question ?? '';
 
+// Two reads of one conversation's ask say the same thing: the same kind, the same words
+// and the same child path (the event carries no path, but a second child at the same
+// depth asking the same words is a different wait).
+const sameAsk = (a: AskData | null, b: AskData | null): boolean =>
+  a === b || (!!a && !!b && a.kind === b.kind && a.body === b.body
+    && a.path.length === b.path.length && a.path.every((label, i) => label === b.path[i]));
+
+// What the brain reads of the host: the host's services, live, with the channels that are
+// a TOAST copied into the client's stream as they are raised. `showMessage` and `alert`
+// are toasts; a log line is the log's — except the registry's failed park, the one line
+// the plan sends to a client too (`registry.ts`, the park watch), which nothing else says.
+// The view is the host's object as its prototype, so every channel the App rebinds is read
+// at call time.
+export function servicesForBrain(host: Record<string, unknown>, toast: (text: string) => void): Record<string, unknown> {
+  const call = (name: string, ...args: unknown[]): void => {
+    try { (host[name] as ((...a: unknown[]) => void) | undefined)?.(...args); } catch { /* a service is never fatal */ }
+  };
+  const view = Object.create(host) as Record<string, unknown>;
+  view.showMessage = (text: unknown) => { call('showMessage', String(text)); toast(String(text)); };
+  view.alert = (title: string, body?: string) => { call('alert', title, body); toast(String(body ?? title)); };
+  view.pushLog = (line: unknown) => {
+    const text = String(line);
+    call('pushLog', text);
+    if (text.startsWith('registry.park:')) toast(text);
+  };
+  return view;
+}
+
 // A question's state with the person's words as the answer of the page on screen: the
 // free-text answer a client gives a question it does not step key by key.
 function answeredBy(state: AskState, text: string): AskState {
@@ -43,13 +71,16 @@ export class LocalBrainClient implements BrainClient {
   private readonly watched = new Map<Conversation, () => void>();
   // The display rows last sent for a conversation, to send them once per change.
   private readonly lastRows = new WeakMap<Conversation, readonly ChatMsg[]>();
+  // The ask last said for a conversation, to say a new one once (`offerChanged`).
+  private readonly lastOffered = new WeakMap<Conversation, AskData | null>();
   private readonly listeners = new Set<() => void>();
   private readonly eventListeners = new Set<(ev: BrainEvent) => void>();
   private snap: BrainSnapshot | null = null;
 
   constructor(private readonly brain: Brain) {
-    // The registry's own changes — a session parked, a kept one moved to waiting — move the
-    // list and its statuses; the conversations' own changes are watched below.
+    // The registry's own changes — a session parked, a kept one moved to waiting, a
+    // conversation joining — move the list and its statuses; the conversations' own
+    // changes are watched below.
     brain.registry.onChange(() => this.tell());
   }
 
@@ -101,15 +132,23 @@ export class LocalBrainClient implements BrainClient {
   }
 
   answerConfirm(id: string, ok: boolean): void {
-    this.resolve(id).answerConfirm(ok);
+    const c = this.resolve(id);
+    if (c.confirm) { c.answerConfirm(ok); return; }
+    // The y/n of a child, offered by the conversation: the owner settles it, and only the
+    // oldest offered one — the same ask the snapshot names.
+    const offered = c.offered();
+    if (offered?.kind === 'confirm') offered.owner.answerConfirm(ok);
   }
 
   // The person's words instead of a step through the keys: the conversation's own question
-  // (the model's `ask_user`) first, else the question a child put up the tree.
+  // (the model's `ask_user`), else the question a child parked below it (the owner answers
+  // it), else — when the conversation itself is the one asking — its own parent ask.
   answerAsk(id: string, text: string): void {
     const c = this.resolve(id);
     if (c.question) { c.answerQuestion(answeredBy(c.question.state, text)); return; }
-    if (c.parentAsk) { c.stepParentAsk(answeredBy(c.parentAsk.state, text)); return; }
+    const offered = c.offered();
+    if (offered?.kind === 'ask') { offered.owner.stepParentAsk(answeredBy(offered.request.state, text)); return; }
+    if (c.parentAsk) c.stepParentAsk(answeredBy(c.parentAsk.state, text));
   }
 
   enqueue(id: string, text: string): void {
@@ -160,23 +199,56 @@ export class LocalBrainClient implements BrainClient {
   private watch(c: Conversation): void {
     const offs: Array<() => void> = [];
     offs.push(c.subscribe(() => this.conversationChanged(c)));
-    offs.push(c.on('turn-end', (ev) => this.fire({ type: 'turn-end', id: this.idOf(c), end: ev.end })));
-    offs.push(c.on('confirm', (ev) => { if (ev.request) this.fire({ type: 'ask', id: this.idOf(c), kind: 'confirm', body: confirmBody(ev.request) }); }));
-    offs.push(c.on('question', (ev) => {
-      if (ev.state) this.fire({ type: 'ask', id: this.idOf(c), kind: 'question', body: questionBody(ev.state) });
-    }));
-    // A question a child put up the tree, which waits for the person.
+    // What the list says of a conversation moves without a drawn change: `turn-start`
+    // moves its status, and `tree` / `asking` / `children` are emitted by a child's
+    // movement and the root's `notify` alone (no `changed()`). Each drops the snapshot.
+    offs.push(c.on('turn-start', () => this.tell()));
+    offs.push(c.on('turn-end', (ev) => { this.tell(); this.fire({ type: 'turn-end', id: this.idOf(c), end: ev.end }); }));
+    offs.push(c.on('tree', () => this.tell()));
+    offs.push(c.on('children', () => this.tell()));
+    // A y/n or question of the conversation, and a y/n or question of a descendant
+    // (`asking`): both move what the read side lists as the ask, and a new one is said as
+    // an `ask` event once.
+    offs.push(c.on('confirm', () => { this.offerChanged(c); this.tell(); }));
+    offs.push(c.on('question', () => { this.offerChanged(c); this.tell(); }));
+    offs.push(c.on('asking', () => { this.offerChanged(c); this.tell(); }));
+    // A conversation that itself asks up (a child): the event names its own wait. A
+    // session never asks up, and a child is not in the registry yet.
     offs.push(c.on('ask-parent', (ev) => { if (ev.ask) this.fire({ type: 'ask', id: this.idOf(c), kind: 'user', body: ev.ask.text }); }));
     offs.push(c.on('closed', () => { this.unwatch(c); this.tell(); }));
     this.watched.set(c, () => { for (const off of offs) off(); });
-    // Its rows are read from its own snapshot; nothing is sent until it moves.
+    // Its rows are read from its own snapshot; nothing is sent until it moves. An ask it
+    // already holds is not new — the snapshot a late client reads carries it.
     this.lastRows.set(c, c.getSnapshot().messages);
+    this.lastOffered.set(c, this.askOf(c));
   }
 
   private unwatch(c: Conversation): void {
     this.watched.get(c)?.();
     this.watched.delete(c);
     this.ids.delete(c);
+    this.lastOffered.delete(c);
+  }
+
+  // A conversation's ask moved: say the one it holds now, once. The offered ask can be
+  // its own y/n or question, or one a child parked below it (`path`).
+  private offerChanged(c: Conversation): void {
+    const ask = this.askOf(c);
+    const prev = this.lastOffered.get(c) ?? null;
+    this.lastOffered.set(c, ask);
+    if (ask && !sameAsk(prev, ask)) this.fire({ type: 'ask', id: this.idOf(c), kind: ask.kind, body: ask.body });
+  }
+
+  // What waits for the person in a conversation: its own y/n first, then its own
+  // question, then the oldest y/n or question a child parked below it.
+  private askOf(c: Conversation): AskData | null {
+    if (c.confirmDrawn) return { kind: 'confirm', body: confirmBody(c.confirmDrawn), path: [] };
+    if (c.questionDrawn) return { kind: 'question', body: questionBody(c.questionDrawn), path: [] };
+    const offered = c.offered();
+    if (!offered) return null;
+    return offered.kind === 'confirm'
+      ? { kind: 'confirm', body: confirmBody(offered.request), path: offered.path }
+      : { kind: 'user', body: offered.request.text, path: offered.path };
   }
 
   private conversationChanged(c: Conversation): void {
@@ -202,28 +274,19 @@ export class LocalBrainClient implements BrainClient {
     }
   }
 
-  // One conversation as the read side lists it. The status is the picker's, not the
-  // conversation's own: a session with a child at work reads `working` (`statusOf`).
+  // One conversation as the read side lists it. The status mirrors the registry's
+  // `statusOf` (a session with a waiting child waits, with a working one works) — computed
+  // here as well, because a conversation that has no session id yet is not in that map.
   private info(c: Conversation): ConversationInfo {
-    const offered = c.offered();
-    // The conversation's own y/n or question first — what the chat draws in the field's
-    // place — then the oldest a child put below it.
-    const ask: AskData | null = c.confirmDrawn
-      ? { kind: 'confirm', body: confirmBody(c.confirmDrawn), path: [] }
-      : c.questionDrawn
-        ? { kind: 'question', body: questionBody(c.questionDrawn), path: [] }
-        : offered
-          ? offered.kind === 'confirm'
-            ? { kind: 'confirm', body: confirmBody(offered.request), path: offered.path }
-            : { kind: 'user', body: offered.request.text, path: offered.path }
-          : null;
+    const own = c.status;
+    const status = own === 'waiting' || c.subtreeWaiting ? 'waiting' : c.hasWorkingChildren ? 'working' : own;
     return {
       id: this.idOf(c),
       title: c.title,
-      status: (c.sessionId ? this.brain.registry.statusOf(c.sessionId) : c.status) ?? c.status,
+      status,
       tree: c.tree(),
       queue: c.queue.map((q) => (q.hold ? { text: q.text, hold: true } : { text: q.text })),
-      ask,
+      ask: this.askOf(c),
     };
   }
 }

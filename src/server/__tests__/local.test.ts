@@ -4,13 +4,18 @@
 // the same door.
 import { afterEach, expect, test } from 'bun:test';
 import { closeRigs, conversationRig } from '../../__tests__/helpers/conversation.ts';
-import { ScriptedModel } from '../../__tests__/helpers/scripted.ts';
+import { ScriptedModel, type RecordedRequest } from '../../__tests__/helpers/scripted.ts';
 import { createBrain, type Brain } from '../../assistant/brain.ts';
-import { LocalBrainClient } from '../local.ts';
+import { scheduleChild } from '../../assistant/child-schedule.ts';
+import type { Conversation } from '../../assistant/conversation.ts';
+import type { ChildSpec } from '../../assistant/conversation-types.ts';
+import { LocalBrainClient, servicesForBrain } from '../local.ts';
 import type { BrainEvent, RowData } from '../protocol.ts';
 
 const brains: Brain[] = [];
+const children: Conversation[] = [];
 afterEach(() => {
+  for (const c of children.splice(0)) c.close('exit');
   for (const b of brains.splice(0)) b.closeAll('exit');
   closeRigs();
 });
@@ -42,6 +47,32 @@ const rowsOf = (events: BrainEvent[], id: string): RowData[] => {
   return last?.type === 'rows' ? last.rows : [];
 };
 const textOf = (rows: RowData[]): string => rows.map((r) => String(r.content ?? '')).join('\n');
+
+// The scripted model's answer to the subagent the held child starts: the child's prompt is
+// its system, as the ask-parent tests route theirs.
+const systemOf = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
+const subScript = (model: ScriptedModel) =>
+  model.when((req) => systemOf(req).includes("The person's task: job") && (req as { stream?: boolean }).stream === true);
+
+// A child of `conv` whose question stays parked, as a route that settles it later leaves
+// it: the session offers the ask with the child's label as its path.
+function holding(brain: Brain, conv: Conversation, spec: ChildSpec = { kind: 'subagent', label: 'maker', prompt: 'job', by: 'person' }): Conversation {
+  const journalId = conv.journal({ t: 'row', role: 'user', text: 'q' }, { person: true });
+  const r = scheduleChild(spec, 0, {
+    startChild: (sp) => conv.startChild(sp, journalId),
+    slots: brain.registry.children,
+    showMessage: () => {},
+    pushLog: () => {},
+  });
+  if ('refused' in r) throw new Error(`refused: ${r.refused}`);
+  children.push(r.child);
+  r.child.routeParentAsk = () => null;
+  return r.child;
+}
+
+// The tool results a request carried, without the `OK: ` the loop puts in front of one.
+const resultsOf = (req: RecordedRequest | undefined): string[] =>
+  (req?.messages ?? []).filter((m) => m.role === 'tool').map((m) => String(m.content).replace(/^OK: /, ''));
 
 test('LocalBrainClient round-trips: send runs a turn on the brain and rows arrive as data events', async () => {
   const model = new ScriptedModel();
@@ -89,4 +120,92 @@ test('a confirm ask arrives as an ask event and answerConfirm resolves it', asyn
   expect(conv.lastEnd?.outcome).toBe('answer');
   // The model read the declined call: the answer finished a whole turn.
   expect(model.requests).toHaveLength(2);
+});
+
+test('a child’s tree move and parked question invalidate the cached snapshot and reach the client', async () => {
+  const model = new ScriptedModel();
+  subScript(model).script([{ tool: 'ask_parent', args: { question: 'which one?' } }], [{ text: 'done' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  // A snapshot read while the session is alone: this is what a stale cache would keep.
+  const before = client.snapshot();
+  expect(before.conversations[0]!.tree).toEqual([]);
+  expect(before.conversations[0]!.status).toBe('idle');
+  let told = 0;
+  client.subscribe(() => told++);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+
+  const child = holding(brain, conv);
+  await rig.until(() => child.parentAsk !== null, 5_000);
+  // The ask is heard as it is parked, with the child's words.
+  await rig.until(() => events.some((e) => e.type === 'ask' && e.id === id && e.kind === 'user' && e.body === 'which one?'), 2_000);
+  // The subscription was told, the cached list was dropped, and the fresh read carries
+  // the child's tree and the wait (a session with a waiting child reads `waiting`).
+  expect(told).toBeGreaterThan(0);
+  const now = client.snapshot();
+  expect(now).not.toBe(before);
+  const info = now.conversations.find((c) => c.id === id)!;
+  expect(info.status).toBe('waiting');
+  expect(info.ask).toMatchObject({ kind: 'user', body: 'which one?', path: ['maker'] });
+  expect(info.tree).toMatchObject([{ label: 'maker', status: 'asks' }]);
+
+  // A conversation joining the brain is read-side news too, even though `create`/`fresh`
+  // never call the registry's own notify.
+  told = 0;
+  brain.registry.fresh({ kind: 'session', policy: { kind: 'ask' } });
+  await rig.until(() => told > 0, 500);
+  expect(client.snapshot().conversations).toHaveLength(2);
+});
+
+test('a child’s parked question and y/n are answered through the client by its offered path', async () => {
+  const model = new ScriptedModel();
+  subScript(model).script([{ tool: 'ask_parent', args: { question: 'which one?' } }], [{ text: 'done' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  const child = holding(brain, conv);
+  await rig.until(() => child.parentAsk !== null, 5_000);
+
+  // The snapshot names the child as the ask's owner; the client's verb walks that path.
+  expect(client.snapshot().conversations.find((c) => c.id === id)!.ask).toMatchObject({ kind: 'user', body: 'which one?', path: ['maker'] });
+  client.answerAsk(id, 'the blue one');
+  await rig.until(() => child.parentAsk === null, 5_000);
+  await rig.until(() => model.requests.some((r) => resultsOf(r).some((t) => t.includes('the blue one'))), 5_000);
+  // The child is between turns now; a y/n parked there is offered by the session and the
+  // same client id answers it at its owner.
+  await rig.until(() => !child.busy, 5_000);
+  const seen: { answered: boolean | null } = { answered: null };
+  const request = { name: 'run_command', args: 'echo hi', at: Date.now() };
+  child.confirm = { name: 'run_command', args: 'echo hi', resolve: (ok) => { seen.answered = ok; } };
+  child.drawConfirm(request);
+  child.emit({ type: 'confirm', request });
+  expect(client.snapshot().conversations.find((c) => c.id === id)!.ask).toMatchObject({ kind: 'confirm', path: ['maker'] });
+
+  client.answerConfirm(id, false);
+  expect(seen.answered).toBe(false);
+  expect(child.confirm).toBeNull();
+});
+
+test('the brain’s services send its toasts and the registry’s failed park to the stream, and a chat log line only to the log', () => {
+  const said: string[] = [];
+  const logged: string[] = [];
+  const toasts: string[] = [];
+  const host: Record<string, unknown> = {
+    live: 'inherited',
+    showMessage: (t: string) => said.push(`msg:${t}`),
+    alert: (t: string, body?: string) => said.push(`alert:${t}:${body ?? ''}`),
+    pushLog: (line: string) => logged.push(line),
+  };
+  const view = servicesForBrain(host, (t) => toasts.push(t));
+  const call = (name: string, ...args: unknown[]) => (view[name] as (...a: unknown[]) => void)(...args);
+
+  call('showMessage', 'saved');
+  call('alert', 'flow-assist', 'the body');
+  call('pushLog', '[chat] a message → 3 chars');
+  call('pushLog', 'registry.park: s1: the disk is full');
+
+  // The host's own channels still ran — the view is the host's object as its prototype.
+  expect(said).toEqual(['msg:saved', 'alert:flow-assist:the body']);
+  expect(logged).toEqual(['[chat] a message → 3 chars', 'registry.park: s1: the disk is full']);
+  expect(view.live).toBe('inherited');
+  // Only the toasts and the plan's one log line reached the client; the chat log did not.
+  expect(toasts).toEqual(['saved', 'the body', 'registry.park: s1: the disk is full']);
 });

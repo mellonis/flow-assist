@@ -154,6 +154,15 @@ export class ConversationRegistry {
     // A left session's turn ending moves its status without a render of the chat's own
     // (the chat hears only the session it shows); whether it is put away is the watch's.
     c.on('turn-end', () => { if (c.headless) this.notifyChange(); });
+    // A conversation joining is read-side news (a client's list, the picker): the change
+    // listeners hear it, without the host's redraw — `create`/`fresh`/`restore` are called
+    // by a screen that is already moving, sometimes from its render. Deferred so a listener
+    // that re-renders lands after that render.
+    queueMicrotask(() => {
+      for (const fn of [...this.changeListeners]) {
+        try { fn(); } catch { /* a listener is never fatal */ }
+      }
+    });
     return c;
   }
   // What waits below a session, as a toast says it: the oldest y/n or question to a parent

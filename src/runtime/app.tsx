@@ -60,7 +60,7 @@ import { readClipboardImage, type ClipboardImage } from '../assistant/images.js'
 import { legacyRootsNote } from '../assistant/shell.js';
 import { sessionsDir } from '../assistant/sessions.js';
 import { createBrain, type Brain } from '../assistant/brain.js';
-import { LocalBrainClient } from '../server/local.js';
+import { LocalBrainClient, servicesForBrain } from '../server/local.js';
 import { redactSecrets, refreshSecrets } from '../assistant/secrets.js';
 import { llmConfigNotes } from '../assistant/llm-endpoint.js';
 import { collectContext } from '../assistant/screen-context.js';
@@ -456,14 +456,10 @@ export async function renderApp(
   let brainClient: LocalBrainClient | null = null;
   function brainOf(): Brain {
     if (brain) return brain;
-    // What the brain reads of the host: this App's services, live as every plugin reads
-    // them, with each toast copied into the client's event stream as the host raises it — a
-    // client that draws its own toasts (a socket one) hears them there. The log is the
-    // log's: a line the brain writes (`[chat] …`, `[round …]`) is not a toast and is not
-    // sent as one.
-    const brainServices = Object.create(services) as Record<string, unknown>;
-    brainServices.showMessage = (text: unknown) => { services.showMessage(String(text)); clientOf().toast(String(text)); };
-    brainServices.alert = (title: string, body?: string) => { services.alert(title, body); clientOf().toast(String(body ?? title)); };
+    // What the brain reads of the host: this App's services, live, with the channels that
+    // are a toast copied into the client's stream (`servicesForBrain`). A log line is the
+    // log's; the registry's failed park is the one line the plan sends to a client too.
+    const brainServices = servicesForBrain(services as unknown as Record<string, unknown>, (text) => clientOf().toast(text));
     brain = createBrain({
       config: () => config,
       services: () => brainServices,

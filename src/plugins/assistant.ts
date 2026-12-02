@@ -3500,7 +3500,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // not count types its letter.
               const childAsk = childAskNow();
               if (childAsk?.kind === 'confirm' && askArmed && childShape(dock?.panel.width ?? width) === 'block' && (key.name === 'y' || key.name === 'n') && !key.ctrl && !key.meta) {
-                childAsk.owner.answerConfirm(key.name === 'y');
+                client.answerConfirm(conv.key, key.name === 'y');
                 return true;
               }
               // A subagent's question, drawn on an empty field: its keys are the question's.
@@ -3756,7 +3756,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // is collapse: closeChat folds the panel and hands the plugin the keys);
               // otherwise arm + hint «Esc again to exit» («… to collapse» docked).
               if (key.name === 'escape') {
-                if (conv.stop('')) { disarmEsc(); return true; }
+                if (conv.canStop()) { client.stop(conv.key, ''); disarmEsc(); return true; }
                 if (inputRef.current.length > 0) {
                   setInput(''); inputRef.current = '';
                   setCursor(0);
