@@ -70,7 +70,8 @@ import type { Command as PluginCommand } from '../loader/plugin.js';
 import { pluginItem, type ChatMsg, type ConversationEvent, type ConversationSnapshot, type Offered, type SendOptions, type ViewPort } from '../assistant/conversation-types.js';
 import { Conversation, workHome } from '../assistant/conversation.js';
 import { ConversationRegistry } from '../assistant/registry.js';
-import { createBrain } from '../assistant/brain.js';
+import type { Brain } from '../assistant/brain.js';
+import type { BrainClient } from '../server/protocol.js';
 
 // Every chat's registry this module made, for a test's teardown. A component unmount
 // is not the chat's end — `/clear` and `/resume` leave work alive on purpose — so a
@@ -407,29 +408,30 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const store = host.store as Record<string, any>;
             store.chat = { ...(store.chat ?? {}), ...patch };
           };
-          // The chat's brain, for its whole life: the registry every conversation it draws
-          // is made by (it holds the lock token that makes a session's lock this chat's own
-          // — sessions.ts, "Ownership lock" — and the exit hook) and the mirror of its live
-          // sessions a menu-bar watcher reads (`state-file.ts`). `useRef`'s argument is
-          // evaluated on every render, so it is made once, into an empty ref; the mirror is
-          // stopped when the chat unmounts.
+          // The chat's brain, for its whole life (`src/assistant/brain.ts`): the registry
+          // every conversation it draws is made by (it holds the lock token that makes a
+          // session's lock this chat's own — sessions.ts, "Ownership lock" — and the exit
+          // hook), the mirror of its live sessions a menu-bar watcher reads
+          // (`state-file.ts`), and the client the chat drives its conversations through
+          // (`src/server/protocol.ts`). The App makes it when the chat first asks for it
+          // (`renderApp`, `host.services.brain`), once for the App's life; the mirror is
+          // stopped and every conversation flushed when the App's shell unmounts.
           const registryRef = ui.useRef<ConversationRegistry | null>(null);
           const stateFilesRef = ui.useRef<{ stop(): void } | null>(null);
+          const clientRef = ui.useRef<BrainClient | null>(null);
           if (!registryRef.current) {
-            const brain = createBrain({
-              config: () => host.config,
-              services: () => host.services as Record<string, unknown>,
-              notify: () => host.notify(),
-              sessionsDir: () => sessionsDir(host.config),
-              canAsk: true,
-              pluginToken: host.pluginToken,
-              exitHook: !!sessionsDir(host.config),
-            });
+            const brain = host.services.brain as Brain | undefined;
+            const brainClient = host.services.brainClient as BrainClient | undefined;
+            // A chat runs in the App's shell, which made both (`renderApp`): a mount
+            // without them is a host bug, said here rather than as a null dereference.
+            if (!brain || !brainClient) throw new Error('the assistant needs the App’s brain and its client');
             registryRef.current = brain.registry;
             stateFilesRef.current = brain.stateFiles;
+            clientRef.current = brainClient;
             registries.push(brain.registry);
           }
           const registry = registryRef.current;
+          const client = clientRef.current!;
           const lockToken = registry.lockToken;
           // The conversation this chat draws. `useRef`'s argument is evaluated on every render,
           // so the object is made once, into an empty ref, as the registry is.
@@ -1234,8 +1236,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           }, []);
 
           // A message: the field's text, or the text a caller brings (the host's ask
-          // after a `!!command`, `/log`, a queued message); `Conversation.send` runs the turn.
-          const send = (text: string | null = null, opts: SendOptions = {}) => conv.send(text ?? inputRef.current, opts);
+          // after a `!!command`, `/log`, a queued message); the client starts the turn on
+          // the brain and answers as it is accepted.
+          const send = (text: string | null = null, opts: SendOptions = {}) => client.send(conv.key, text ?? inputRef.current, opts);
           // Tick the indicator every 120ms: spinner frame + tenths of a second of
           // whatever is running now (`conv.segmentStartedAt`), not of the whole turn.
           const startTicker = () => {
@@ -3056,7 +3059,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             if (!openRef.current || (layoutRef.current === 'panel' && focusRef.current !== 'chat')) return undefined;
             disarmEsc();
             // Not while a watch is up: the session's turn is not what the person is looking at.
-            if (key.name === 'c' && conv.canStop() && !watchRef.current) { conv.stop(keyGlyph({ name: 'c', ctrl: true })); return 'handled'; }
+            if (key.name === 'c' && conv.canStop() && !watchRef.current) { client.stop(conv.key, keyGlyph({ name: 'c', ctrl: true })); return 'handled'; }
             // A plugin's panel holds every key while it is drawn: a chord one of its keys
             // spells — the work picker's `ctrl+d` kill — is the panel's key, never the
             // exit arm's, and goes on to the panel below. Everything else arms as ever.
@@ -3487,8 +3490,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               if (conv.confirm) {
                 if (ownArmedAt.current !== null && askClock.now() - ownArmedAt.current < ASK_ARM_MS) return true;
                 if (key.name === 'escape' && conv.confirm.name === 'skill') { conv.answerConfirm(false, 'dismiss'); return true; }
-                if (key.name === 'escape' || key.name === 'n') { conv.answerConfirm(false); return true; }
-                if (key.name === 'y' || key.name === 'return') { conv.answerConfirm(true); return true; }
+                if (key.name === 'escape' || key.name === 'n') { client.answerConfirm(conv.key, false); return true; }
+                if (key.name === 'y' || key.name === 'return') { client.answerConfirm(conv.key, true); return true; }
                 return true;
               }
               // A subagent's y/n, offered while the list is what the chat shows: `y` or `n`
@@ -3882,7 +3885,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 }
                 else if (conv.busy) {
                   // An answer is coming: queue instead of dropping the keypress.
-                  if (cmd) { conv.enqueue(cmd); setField(''); }
+                  if (cmd) { client.enqueue(conv.key, cmd); setField(''); }
                 } else if (!cmd && conv.continueOffer) void send(CONTINUE_WORD);
                 else send();
                 return true;

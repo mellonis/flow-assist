@@ -58,6 +58,9 @@ import { createFrameMeter, metered, type FrameMeter } from './frame-stats.js';
 import { copyToClipboard } from '../assistant/copy.js';
 import { readClipboardImage, type ClipboardImage } from '../assistant/images.js';
 import { legacyRootsNote } from '../assistant/shell.js';
+import { sessionsDir } from '../assistant/sessions.js';
+import { createBrain, type Brain } from '../assistant/brain.js';
+import { LocalBrainClient } from '../server/local.js';
 import { redactSecrets, refreshSecrets } from '../assistant/secrets.js';
 import { llmConfigNotes } from '../assistant/llm-endpoint.js';
 import { collectContext } from '../assistant/screen-context.js';
@@ -443,7 +446,38 @@ export async function renderApp(
     for (const key of Object.keys(theme)) delete theme[key];
     Object.assign(theme, next);
   };
-  const services = createServices({ config, tools, onExit });
+  // ── the session brain ──────────────────────────────────────────────────────
+  // The registry every conversation of the chat is made through — it holds the lock token
+  // that makes a session's lock this host's own, and the exit hook — the mirror of the live
+  // sessions a menu-bar watcher reads, and the client the chat drives it through
+  // (src/assistant/brain.ts, src/server/local.ts). Made when the chat first asks for it, so
+  // an App with no chat starts no mirror and holds no lock; one for the App's life.
+  let brain: Brain | null = null;
+  let brainClient: LocalBrainClient | null = null;
+  function brainOf(): Brain {
+    if (brain) return brain;
+    // What the brain reads of the host: this App's services, live as every plugin reads
+    // them, with each toast copied into the client's event stream as the host raises it — a
+    // client that draws its own toasts (a socket one) hears them there. The log is the
+    // log's: a line the brain writes (`[chat] …`, `[round …]`) is not a toast and is not
+    // sent as one.
+    const brainServices = Object.create(services) as Record<string, unknown>;
+    brainServices.showMessage = (text: unknown) => { services.showMessage(String(text)); clientOf().toast(String(text)); };
+    brainServices.alert = (title: string, body?: string) => { services.alert(title, body); clientOf().toast(String(body ?? title)); };
+    brain = createBrain({
+      config: () => config,
+      services: () => brainServices,
+      notify: () => services.notify(),
+      sessionsDir: () => sessionsDir(config),
+      canAsk: true,
+      // The chat's identity, for a `plugin`-scoped memory fact its model stores.
+      pluginToken: identityToken('assistant'),
+      exitHook: !!sessionsDir(config),
+    });
+    return brain;
+  }
+  const clientOf = (): LocalBrainClient => (brainClient ??= new LocalBrainClient(brainOf()));
+  const services = createServices({ config, tools, onExit, brain: brainOf, brainClient: clientOf });
   (services as unknown as HostServices).clipboardImage = clipboardImage ?? (() => readClipboardImage());
   if (interactive) (services as unknown as HostServices).interactive = interactive;
   // A settings file changed outside the host is asked about in the chat before it is

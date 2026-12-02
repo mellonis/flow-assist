@@ -165,6 +165,13 @@ export interface HostServices {
   // refuses.
   setConfig: (key: string, value: unknown, opts?: { session?: boolean }) => { ok: true; value: unknown; restart: boolean } | { ok: false; error: string };
   unsetConfig: (key: string, opts?: { session?: boolean }) => { ok: true; value: unknown; restart: boolean } | { ok: false; error: string };
+  // The session brain this App's chat drives, and the client it acts through
+  // (`src/assistant/brain.ts`, `src/server/protocol.ts`): the registry every conversation
+  // is made through, the mirror of the live sessions, and the read/write surface. The App
+  // defines both when it makes this bundle; a headless one (the one-shot prompt, a test
+  // rig) has neither and builds its own brain.
+  brain?: import('../assistant/brain.js').Brain;
+  brainClient?: import('../server/protocol.js').BrainClient;
 }
 
 export interface CreateServicesOptions {
@@ -172,6 +179,10 @@ export interface CreateServicesOptions {
   tools?: ToolRegistry;
   repo?: PluginRepo;
   onExit: () => void;
+  // The App's session brain and the client over it, made when first asked: an app with no
+  // chat starts neither a mirror nor a lock. Left out: the bundle carries neither.
+  brain?: () => import('../assistant/brain.js').Brain;
+  brainClient?: () => import('../server/protocol.js').BrainClient;
 }
 
 // Why a plugin may not set `key` through its config services, or null: only its own
@@ -214,7 +225,7 @@ export function copyToClipboard(text: string): void {
 // `<plugin>:aiTools` groups carry the run-bearing defs the agent loop needs as
 // `extraTools`. `repo` is accepted (the registry already owns it) but is not
 // consumed directly.
-export function createServices({ config, tools, repo, onExit }: CreateServicesOptions): HostServices {
+export function createServices({ config, tools, repo, onExit, brain, brainClient }: CreateServicesOptions): HostServices {
   const cache = createCacheService(config);
   const log = createLogService(config);
   const memory: MemoryService = globalMemoryService(config);
@@ -296,5 +307,10 @@ export function createServices({ config, tools, repo, onExit }: CreateServicesOp
       services.alert('⏰ Reminder', text);
     }, ms);
   };
+  // The brain and its client are the App's, made on first use: a plugin reads them as it
+  // reads any other service, and the same objects come back every time. Not enumerable:
+  // flattening a services view into a tool's ctx must not make a brain by doing it.
+  if (brain) Object.defineProperty(services, 'brain', { get: brain });
+  if (brainClient) Object.defineProperty(services, 'brainClient', { get: brainClient });
   return services;
 }
