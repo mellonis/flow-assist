@@ -103,11 +103,67 @@ export interface QueuedData {
 // one parked below it. `path` is the labels from the first child down to the one that
 // asked (empty for its own). `kind` says which it is: a write's y/n (`confirm`), the
 // model's `ask_user` (`question`), or a child's question up the tree (`user`).
+//
+// `owner` names the node whose wait it is — the tree node's key — and so the one the
+// answer goes to (`answerConfirm`'s and `stepParentAsk`'s `node` scope). `request` is
+// the y/n's own data (kind `confirm`) and `state` the question's wizard (the keys step
+// it: `askKey` next, `setQuestion`/`answerQuestion`/`stepParentAsk` back) — both the
+// same objects the chat draws and steps over a live conversation.
 export interface AskData {
   kind: 'confirm' | 'question' | 'user';
   body: string;
   path: string[];
+  owner: string;
+  request?: import('../assistant/conversation-types.js').PendingConfirm;
+  state?: import('../assistant/ask.js').AskState;
 }
+
+// The drawn state of a conversation beyond its transcript and the list's fields: the
+// `ConversationSnapshot` the chat renders (`src/assistant/conversation-types.ts`), the
+// messages aside (rows ride the `rows` channel and `attach`), same fields, same names.
+export interface SnapData {
+  version: number;
+  busy: import('../assistant/conversation-types.js').BusyKind | null;
+  activity: import('../assistant/conversation-types.js').Activity;
+  pendingConfirm: import('../assistant/conversation-types.js').PendingConfirm | null;
+  pendingQuestion: import('../assistant/ask.js').AskState | null;
+  queued: Array<import('../assistant/conversation-types.js').Queued>;
+  autoMode: import('../assistant/auto.js').AutoMode;
+  continueOffer: boolean;
+  emptyAnswer: boolean;
+}
+
+// What one conversation draws, under the id its events carry: the transcript as it stands
+// (`rows`' content, and what `attach` reclaims) beside the fields of its snapshot, the ask
+// it holds and the tree and status the list names. The same object until something drawn
+// in it moves, so a view can hold it (`useSyncExternalStore`). An id nothing draws is the
+// empty one — a conversation that has not begun has a screen of its own all the same.
+export interface ConvDraw extends SnapData {
+  id: string;
+  messages: RowData[];
+  ask: AskData | null;
+  tree: TreeNodeData[];
+  status: ConversationStatus;
+}
+
+// The screen of a conversation nothing draws yet — a fresh one before its first row. Two
+// clients build the same empty, so a view never probes which kind it holds.
+export const emptyDraw = (id: string): ConvDraw => ({
+  id,
+  version: 0,
+  messages: [],
+  busy: null,
+  activity: { label: '', phase: 'thinking', verb: '', toolCount: 0, turnTokens: 0 },
+  pendingConfirm: null,
+  pendingQuestion: null,
+  queued: [],
+  autoMode: 'ask',
+  continueOffer: false,
+  emptyAnswer: false,
+  ask: null,
+  tree: [],
+  status: 'idle',
+});
 
 // One conversation as the read side lists it: the person's session, under a stable id.
 export interface ConversationInfo {
@@ -118,6 +174,9 @@ export interface ConversationInfo {
   tree: TreeNodeData[];
   queue: QueuedData[];
   ask: AskData | null;
+  // The drawn state beyond the list above (`SnapData`): what a client that reads the
+  // conversation's screen renders without a live object of its own.
+  snap: SnapData;
 }
 
 // The read side's answer: every conversation the brain runs, as it stands now. The same
@@ -142,6 +201,10 @@ export type BrainEvent =
   | { type: 'rows'; id: string; rows: RowData[] }
   | { type: 'turn-end'; id: string; end: EndData }
   | { type: 'ask'; id: string; kind: 'confirm' | 'question' | 'user'; body: string }
+  // A host ask the client parked (`askConfirm`) is settled — by its answer, or by a stop
+  // or reset that closed it. `ok`: the person's key, or null — nobody consented (a
+  // dismissal or a close never grants consent).
+  | { type: 'ask-done'; id: string; ok: boolean | null }
   | { type: 'toast'; text: string };
 
 // ─── the door ───────────────────────────────────────────────────────────────
@@ -155,11 +218,21 @@ export interface SkillSend {
   framed: string;
 }
 
+// What a y/n or question verb settled: the ask it named, or `stale` — first submit wins,
+// and an answer to an ask that is already answered (or gone) settles nothing. A wire
+// refusal says `stale` in its error; the in-process client answers the same word.
+export type AnswerOutcome = 'settled' | 'stale';
+
 export interface BrainClient {
   // The read side: the conversation list, and a subscription to its changes. The snapshot
   // is the same object until something drawn in it moves.
   snapshot(): BrainSnapshot;
   subscribe(fn: () => void): () => void;
+  // What one conversation draws right now — the transcript, the snapshot's fields, the
+  // ask, the tree and the status of its list entry. The same object until something drawn
+  // in it moves; a subscription is told when any of it does. An id nothing draws is the
+  // empty screen of a conversation that has not begun.
+  draw(id: string): ConvDraw;
   // What a client that (re)connects asks for: the running conversations and the rows
   // each holds, re-asked of the brain. A client reclaims a session by its id and shows
   // what it missed as of now; what follows arrives on the event stream.
@@ -169,12 +242,38 @@ export interface BrainClient {
   // arrives, then each change.
   events(fn: (ev: BrainEvent) => void): () => void;
   // The write side: the verbs of a conversation. `send` answers when the turn is
-  // ACCEPTED, never when it ends — the turn's end arrives as an event.
-  send(id: string, text: string, opts?: { steered?: boolean; fromInbox?: boolean; skill?: SkillSend }): Promise<void>;
+  // ACCEPTED, never when it ends — `true` when the message was taken up, `false` with
+  // nothing to send or something already running. The turn's end arrives as an event.
+  send(id: string, text: string, opts?: { steered?: boolean; fromInbox?: boolean; skill?: SkillSend }): Promise<boolean>;
   stop(id: string, key: string): void;
-  answerConfirm(id: string, ok: boolean): void;
+  // The y/n the person settled. `by: 'dismiss'` settles the ask as a dismissal and NEVER
+  // grants consent — whatever `ok` says, the call behind it does not run (the skill y/n's
+  // Esc gives the person's line back). `node` scopes the answer the way the chat's watch
+  // does: the oldest y/n parked in that tree node or below it (the whole tree without
+  // `node`).
+  answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string }): void;
+  // The person's words instead of a step through the keys: the conversation's own
+  // question (the model's `ask_user`), else the question a child parked below it, else —
+  // when the conversation itself is the one asking — its own parent ask.
   answerAsk(id: string, text: string): void;
+  // The question wizard, stepped key by key (`src/assistant/ask.ts`): `setQuestion`
+  // moves the state as it stands on screen, `answerQuestion` submits it. The FIRST
+  // submit settles the question and records one row for it; a second is stale.
+  setQuestion(id: string, state: import('../assistant/ask.js').AskState): void;
+  answerQuestion(id: string, state: import('../assistant/ask.js').AskState): void;
+  // A question a child parked for the person (`ask_parent`): the same step/submit pair,
+  // scoped by `node` as `answerConfirm` is; a submitted state settles the child's wait.
+  stepParentAsk(id: string, state: import('../assistant/ask.js').AskState, opts?: { node?: string }): void;
   enqueue(id: string, text: string): void;
+  // A y/n the chat's own flows open on a conversation — the trust question of `/agent`
+  // and `/skill` (`Conversation.askAgentTrust`) — answered by the same y/n keys. The
+  // promise settles at the ask's end, however it ended: the person's key (true/false),
+  // or null — a dismissal or a close never grants consent.
+  askConfirm(id: string, request: { title: string; line: string; hint: string }, name?: 'agent' | 'skill'): Promise<boolean | null>;
+  // A question the chat's own flows open on a conversation (`Conversation.askUser`), the
+  // person's answers as the wizard ends. The daemon does not carry this verb yet and
+  // answers with its name; the in-process client asks its brain.
+  askUser(id: string, questions: import('../assistant/ask.js').AskQuestion[]): Promise<import('../assistant/ask.js').AskState>;
 }
 
 // ─── the wire ───────────────────────────────────────────────────────────────
@@ -182,7 +281,9 @@ export interface BrainClient {
 // (`./daemon.ts`, `./client.ts`). A request names a verb and its arguments; the daemon
 // answers its `n` once — with what the verb returns, or with a readable `error` naming
 // the verb the wire cannot carry — and pushes what the read side reports. A verb added
-// later (`attach`) is one more `op`, so both ends grow without a version.
+// later (`attach`) is one more `op`, so both ends grow without a version. A refusal that
+// answers an ask is marked `stale`: the ask was settled by an earlier answer (first
+// submit wins) or has gone away, and whatever the caller sent changed nothing.
 export interface WireRequest {
   n: number;
   op: string;
@@ -193,6 +294,7 @@ export interface WireReply {
   n: number;
   ok: boolean;
   error?: string;
+  stale?: true;
   [k: string]: unknown;
 }
 

@@ -5,6 +5,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { closeRigs, conversationRig } from '../../__tests__/helpers/conversation.ts';
 import { ScriptedModel, type RecordedRequest } from '../../__tests__/helpers/scripted.ts';
+import { askKey } from '../../assistant/ask.ts';
 import { createBrain, type Brain } from '../../assistant/brain.ts';
 import { scheduleChild } from '../../assistant/child-schedule.ts';
 import type { Conversation } from '../../assistant/conversation.ts';
@@ -260,4 +261,47 @@ test('the brain’s services send its toasts and the registry’s failed park to
   expect(view.live).toBe('inherited');
   // Only the toasts and the plan's one log line reached the client; the chat log did not.
   expect(toasts).toEqual(['saved', 'the body', 'registry.park: s1: the disk is full']);
+});
+
+test('a node-scoped step settles the wait it names, and a second submit is stale', async () => {
+  const model = new ScriptedModel();
+  subScript(model).script([{ tool: 'ask_parent', args: { question: 'which one?' } }], [{ text: 'done' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  const child = holding(brain, conv);
+  await rig.until(() => child.parentAsk !== null, 5_000);
+
+  // The ask the read side names carries the node whose wait it is and the wizard to step —
+  // what a scoped answer (the chat's watch) settles.
+  const info = client.snapshot().conversations.find((c) => c.id === id)!;
+  expect(info.ask!.owner).toBe(child.key);
+  const state = info.ask!.state!;
+  expect(state.questions[0]?.question).toBe('which one?');
+  const submitted = askKey(askKey(state, { name: 'paste', text: 'the other one' }), { name: 'return' });
+  expect(submitted.done).toBe(true);
+
+  expect(client.stepParentAsk(id, submitted, { node: child.key })).toBe('settled');
+  await rig.until(() => model.requests.some((r) => resultsOf(r).some((t) => t.includes('The person answered: the other one'))), 5_000);
+  // First submit wins: the wait it settled is gone, and a second submit settles nothing.
+  expect(client.stepParentAsk(id, submitted, { node: child.key })).toBe('stale');
+  // A scope nothing waits in is stale too — never a silent no-op.
+  expect(client.answerConfirm(id, true, { node: 'a-node-that-is-not-there' })).toBe('stale');
+});
+
+test('a dismissal settles a y/n as nobody consented — whatever the key said', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'kept' }]);
+  const { rig, client, conv, id } = clientOn(model);
+  const settled: Array<boolean | null> = [];
+  void client.askConfirm(id, { title: 'skill «demo»', line: '/skill demo', hint: 'the person may load it' }, 'skill').then((ok) => settled.push(ok));
+  await rig.until(() => conv.confirm !== null, 2_000);
+  expect(conv.confirm?.name).toBe('skill');
+
+  // A dismissal arrives with `y` still on the key: the promise the flow waits on resolves
+  // nobody's consent (null), never true.
+  expect(client.answerConfirm(id, true, { by: 'dismiss' })).toBe('settled');
+  await rig.until(() => settled.length > 0, 2_000);
+  expect(settled[0]).toBeNull();
+  // First submit wins here as well: the wait is gone.
+  expect(client.answerConfirm(id, true)).toBe('stale');
+  await rig.until(() => !conv.busy);
 });

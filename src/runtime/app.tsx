@@ -480,6 +480,13 @@ export async function renderApp(
   }
   const clientOf = (): LocalBrainClient => (brainClient ??= new LocalBrainClient(brainOf()));
   const services = createServices({ config, tools, onExit, brain: brainOf, brainClient: clientOf, ...(daemonClient ? { daemonClient } : {}) });
+  // A daemon's toasts reach the person through the App's own channel: the brain that runs
+  // elsewhere raises what it would show a person (a session left waiting, a background
+  // shell's end, the mirror's failed park) and this is where a client says it — as a
+  // toast, already redacted at the socket. The local brain's toasts show through
+  // `servicesForBrain` the moment they are raised; its event stream is nobody's here.
+  const daemonHere = daemonClient?.();
+  if (daemonHere) daemonHere.events((ev) => { if (ev.type === 'toast') services.showMessage(ev.text); });
   (services as unknown as HostServices).clipboardImage = clipboardImage ?? (() => readClipboardImage());
   if (interactive) (services as unknown as HostServices).interactive = interactive;
   // A settings file changed outside the host is asked about in the chat before it is

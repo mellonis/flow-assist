@@ -56,11 +56,13 @@ test('a half-written frame dies with its connection; the next one carries whole 
   clients.push(client);
 
   // The handshake goes out whole; then the kernel full, the big frame is only half taken
-  // when the connection dies. The frame behind it was never begun.
+  // when the connection dies. The frame behind it was never begun. Neither send is
+  // awaited: what these pins hold is the frames' path, and a send's promise answers with
+  // the acceptance the daemon gives — which the scripted connection here never does.
   await waitUntil(() => conns[0]!.lines().length === 3, 2_000, 'the handshake');
   conns[0]!.partial = 12;
-  await client.send('big', 'x'.repeat(200));
-  client.send('big', 'after the loss');
+  void client.send('big', 'x'.repeat(200));
+  void client.send('big', 'after the loss');
   // The connection died mid-frame: what it held is cut, no line of it complete.
   expect(conns[0]!.lines().at(-1)!.endsWith('}')).toBe(false);
   conns[0]!.drop();
@@ -91,7 +93,10 @@ test('a frame written while the connection is down waits and goes out whole on t
   const client = new SocketBrainClient('sock', connect);
   clients.push(client);
 
-  await client.send('desk', 'queued while down');
+  // Written while there is no connection at all: the frame waits in the queue and goes out
+  // whole on the first connection there is (the promise's acceptance waits for a daemon
+  // that can answer — this pin does not wait on it).
+  void client.send('desk', 'queued while down');
   await waitUntil(() => conns.length === 1, 2_000, 'the reconnect');
   const frames = conns[0]!.lines().map((l) => JSON.parse(l) as { op?: string; text?: string });
   expect(frames.map((f) => f.op)).toEqual(['subscribe', 'events', 'snapshot', 'send']);

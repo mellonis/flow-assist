@@ -173,9 +173,10 @@ export interface HostServices {
   brain?: import('../assistant/brain.js').Brain;
   brainClient?: import('../server/protocol.js').BrainClient;
   // The brain apart, when a `flow-assist serve` daemon answers on this state dir
-  // (`src/server/client.ts`): the wire client for daemon consumers and the TUI's future
-  // attach. The chat itself uses `brainClient` — its local brain — until it draws from
-  // the stream behind this one.
+  // (`src/server/client.ts`): the wire client for daemon consumers. The chat draws its
+  // conversations and answers them through `brainClient` in every mode (protocol `draw`
+  // and the verbs); the engine conveniences behind `brainClient` — a session's save, the
+  // shell, the plan — still run over the in-process brain.
   daemonClient?: import('../server/protocol.js').BrainClient;
 }
 
@@ -319,9 +320,10 @@ export function createServices({ config, tools, repo, onExit, brain, brainClient
   if (brain) Object.defineProperty(services, 'brain', { get: brain });
   if (brainClient) Object.defineProperty(services, 'brainClient', { get: brainClient });
   // The daemon's own client, when a `flow-assist serve` answers on this state dir: the
-  // seam daemon consumers (and the TUI's attach, later) reach the brain apart through.
-  // The chat keeps `brainClient` — the TUI is not yet a client end to end (see the
-  // report in AGENTS.md's plan): it draws from live conversations of its own brain.
+  // seam daemon consumers reach the brain apart through. The chat drives its
+  // conversations through `brainClient` — one code path in both modes — and the live
+  // objects behind that client are still this process's own brain (see the plan's last
+  // wagon): the TUI is not a client end to end yet.
   if (daemonClient) Object.defineProperty(services, 'daemonClient', { get: daemonClient });
   return services;
 }

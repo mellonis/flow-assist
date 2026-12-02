@@ -27,6 +27,7 @@ import { createBrain } from '../assistant/brain.js';
 import type { Conversation } from '../assistant/conversation.js';
 import { acquireLock, makeLockToken, releaseLock, sessionsDir } from '../assistant/sessions.js';
 import { redactDeep, redactSecrets } from '../assistant/secrets.js';
+import type { AskState } from '../assistant/ask.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
 import { createServices } from '../runtime/services.js';
 import { loadPlugins } from '../loader/build.js';
@@ -35,7 +36,7 @@ import { createPluginRepo, type PluginRepo } from '../loader/repo.js';
 import { fetchPluginFromRegistry } from '../loader/registry-download.js';
 import { projectRoot, availableDir, enabledDir } from '../install.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../views/modals.js';
-import type { BrainEvent, SkillSend, WirePush, WireReply, WireRequest } from './protocol.js';
+import type { AnswerOutcome, BrainEvent, SkillSend, WirePush, WireReply, WireRequest } from './protocol.js';
 
 // The built-in modal renderers, as `main` hands them to the loader: a plugin whose shape
 // draws a view reads them, and a daemon loads plugins the same way the TUI does.
@@ -159,9 +160,20 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     const answer = (peer: Peer, n: number, body: Record<string, unknown> = {}): void => {
       peer.reply(JSON.stringify({ n, ok: true, ...body } satisfies WireReply));
     };
-    const refuse = (peer: Peer, n: number, error: string): void => {
-      peer.reply(JSON.stringify({ n, ok: false, error } satisfies WireReply));
+    const refuse = (peer: Peer, n: number, error: string, extra: Record<string, unknown> = {}): void => {
+      peer.reply(JSON.stringify({ n, ok: false, error, ...extra } satisfies WireReply));
     };
+    // What an answer verb says when the ask it names is already settled or gone: first
+    // submit wins, and the refusal is marked `stale` for a machine reading it.
+    const STALE_ANSWER = 'stale: the ask is already answered or has gone away';
+    const settle = (peer: Peer, n: number, outcome: AnswerOutcome): void => {
+      if (outcome === 'settled') answer(peer, n);
+      else refuse(peer, n, STALE_ANSWER, { stale: true });
+    };
+    // The wizard state an answer verb carries: plain data the brain applies its own rules
+    // to. A request that is not an object is refused by the verb that wanted it.
+    const askState = (raw: unknown): AskState | null =>
+      raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as AskState : null;
 
     const handle = async (peer: Peer, line: string): Promise<void> => {
       let req: WireRequest;
@@ -202,10 +214,11 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             const opts = sendOpts(req.opts);
             if (typeof opts === 'string') { refuse(peer, n, opts); return; }
             // R18: an id nobody names yet begins a conversation of its own, kept under the
-            // client's name; one already known continues.
+            // client's name; one already known continues. The reply is the acceptance —
+            // the turn's end rides the event stream.
             hub!.start(id);
-            await hub!.send(id, typeof req.text === 'string' ? req.text : '', opts);
-            answer(peer, n, { id });
+            const accepted = await hub!.send(id, typeof req.text === 'string' ? req.text : '', opts);
+            answer(peer, n, { id, accepted });
             return;
           }
           case 'stop':
@@ -213,17 +226,64 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             answer(peer, n);
             return;
           case 'answerConfirm': {
-            // The wire answers the conversation's own wait; the host-only scopes a live
-            // `Conversation` has — a watched node's, a dismiss — say so instead of no-opping.
-            if (req.by !== undefined && req.by !== 'person') { refuse(peer, n, `answerConfirm by ${String(req.by)} is unavailable over the daemon`); return; }
-            if (req.node !== undefined) { refuse(peer, n, 'answerConfirm for a watched node is unavailable over the daemon'); return; }
-            hub!.answerConfirm(id, req.ok === true);
-            answer(peer, n);
+            // The wire settles the conversation's own wait or the one a watched node
+            // offers (`node`) — the two scopes the chat's keys answer. `by` carries the
+            // two settlements the wire knows: the person's key, and a dismissal — which
+            // never grants consent, whatever `ok` says. A `by` it does not carry is
+            // refused by name rather than half-applied.
+            const by = req.by === undefined ? 'person' : String(req.by);
+            if (by !== 'person' && by !== 'dismiss') { refuse(peer, n, `answerConfirm by ${by} is unavailable over the daemon`); return; }
+            const opts: { by?: 'person' | 'dismiss'; node?: string } = {};
+            if (by === 'dismiss') opts.by = 'dismiss';
+            if (typeof req.node === 'string' && req.node) opts.node = req.node;
+            settle(peer, n, hub!.answerConfirm(id, req.ok === true, opts));
             return;
           }
           case 'answerAsk':
-            hub!.answerAsk(id, typeof req.text === 'string' ? req.text : '');
+            settle(peer, n, hub!.answerAsk(id, typeof req.text === 'string' ? req.text : ''));
+            return;
+          case 'setQuestion': {
+            const state = askState(req.state);
+            if (!state) { refuse(peer, n, 'setQuestion: the wizard state is required'); return; }
+            settle(peer, n, hub!.setQuestion(id, state));
+            return;
+          }
+          case 'answerQuestion': {
+            const state = askState(req.state);
+            if (!state) { refuse(peer, n, 'answerQuestion: the wizard state is required'); return; }
+            settle(peer, n, hub!.answerQuestion(id, state));
+            return;
+          }
+          case 'stepParentAsk': {
+            const state = askState(req.state);
+            if (!state) { refuse(peer, n, 'stepParentAsk: the wizard state is required'); return; }
+            const opts: { node?: string } = {};
+            if (typeof req.node === 'string' && req.node) opts.node = req.node;
+            settle(peer, n, hub!.stepParentAsk(id, state, opts));
+            return;
+          }
+          case 'askConfirm': {
+            // A y/n the chat's own flows open (the `/agent` and `/skill` trust question):
+            // parked here, settled by whichever client holds the ask, and told to every
+            // client on the `ask-done` event so the flow that asked goes on wherever the
+            // answer came from.
+            const request = req.request as { title?: unknown; line?: unknown; hint?: unknown } | undefined;
+            if (!request || (['title', 'line', 'hint'] as const).some((f) => typeof request[f] !== 'string')) {
+              refuse(peer, n, 'askConfirm: its title, line and hint are required'); return;
+            }
+            const name = req.name === 'skill' ? 'skill' : 'agent';
+            // Nothing waits on the promise tail here: the flow that asked is told when the
+            // ask settles — `ask-done`, whoever settles it — while a park that cannot even
+            // begin (a conversation nothing names) is refused on the reply, above.
+            void hub!.askConfirm(id, { title: request.title as string, line: request.line as string, hint: request.hint as string }, name)
+              .catch(() => {});
             answer(peer, n);
+            return;
+          }
+          case 'askUser':
+            // The chat's own question wizard is not carried over the daemon yet: refused
+            // by name — the flow that wanted it may say so — never a silent no-op.
+            refuse(peer, n, 'askUser is unavailable over the daemon');
             return;
           case 'enqueue':
             hub!.enqueue(id, typeof req.text === 'string' ? req.text : '');

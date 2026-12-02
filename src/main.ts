@@ -594,9 +594,10 @@ async function runInteractive(config: Record<string, unknown>, repo: PluginRepo)
   exitOnSignals(onExit);
   // The daemon's door, when one answers on this state dir: this process attaches to it at
   // its start, so a TUI opened beside a running daemon is a client of it at once. The
-  // chat still draws its own brain in-process (see `daemonClient` in services.ts and
-  // app.tsx) until the TUI is a client end to end; the client's own handshake re-asks
-  // what a reopened view needs, and `attach` is the read a reclaim makes.
+  // chat draws and answers its conversations through `brainClient` (see `daemonClient` in
+  // services.ts and app.tsx), while the engine conveniences behind it still run on the
+  // in-process brain — the seam the plan's last wagon closes; the client's own handshake
+  // re-asks what a reopened view needs, and `attach` is the read a reclaim makes.
   const socket = daemonSocketPath();
   let daemonClient: (() => SocketBrainClient) | undefined;
   if (await daemonAnswers(socket)) {
