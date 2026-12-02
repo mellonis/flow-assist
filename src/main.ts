@@ -47,9 +47,8 @@ import { redactSecrets, refreshSecrets } from './assistant/secrets.js';
 import { consoleBridge } from './runtime/console-log.js';
 import { Conversation } from './assistant/conversation.js';
 import { oneShotOutcome } from './assistant/oneshot.js';
-import { ConversationRegistry } from './assistant/registry.js';
-import { startStateFiles, stateSources } from './assistant/state-file.js';
-import { exitOnSignals, runExitHooks, sessionsDir } from './assistant/sessions.js';
+import { createBrain } from './assistant/brain.js';
+import { exitOnSignals, runExitHooks } from './assistant/sessions.js';
 import { ONESHOT_WITHHELD } from './assistant/conversation-turn.js';
 import { createServices } from './runtime/services.js';
 import { hostVersion } from './version.js';
@@ -456,7 +455,7 @@ export async function runPrompt(args: string[], config: Record<string, unknown>,
     // here. Every run of the model it makes withholds `ONESHOT_WITHHELD`, the turn's own and
     // each a tool starts through `ctx.chatLLM` alike: a nested run offered `subagent` or
     // `remind` could leave work or a timer running after the answer prints.
-    const conversations = new ConversationRegistry({
+    const brain = createBrain({
       config: () => config,
       services: () => services as unknown as Record<string, unknown>,
       notify: () => {},
@@ -467,15 +466,11 @@ export async function runPrompt(args: string[], config: Record<string, unknown>,
       canAsk: false,
       withhold: ONESHOT_WITHHELD,
     });
-    // The mirror of live sessions a menu-bar watcher reads (`state-file.ts`), wired where
-    // every CLI path builds its registry. This one holds no session — a one-shot run
-    // neither saves one nor continues one — so it writes nothing; a registry that does
-    // save sessions is mirrored by the same rule.
-    stateFiles = startStateFiles({
-      dir: sessionsDir(config),
-      dirOf: (i) => conversations.bySession(i.id)?.homes.get(i.id) ?? sessionsDir(config),
-      sources: stateSources(conversations, process.pid),
-    });
+    const conversations = brain.registry;
+    // The brain's mirror of live sessions writes nothing here — a one-shot run neither
+    // saves a session nor continues one — and its timer goes in the `finally` with the
+    // conversation.
+    stateFiles = brain.stateFiles;
     conv = conversations.fresh({
       kind: 'oneshot',
       policy: deps.allowWrites ? { kind: 'allow-writes', say: (line) => err(`${line}\n`) } : { kind: 'none' },

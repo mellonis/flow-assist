@@ -70,6 +70,7 @@ import type { Command as PluginCommand } from '../loader/plugin.js';
 import { pluginItem, type ChatMsg, type ConversationEvent, type ConversationSnapshot, type Offered, type SendOptions, type ViewPort } from '../assistant/conversation-types.js';
 import { Conversation, workHome } from '../assistant/conversation.js';
 import { ConversationRegistry } from '../assistant/registry.js';
+import { createBrain } from '../assistant/brain.js';
 
 // Every chat's registry this module made, for a test's teardown. A component unmount
 // is not the chat's end — `/clear` and `/resume` leave work alive on purpose — so a
@@ -78,7 +79,6 @@ const registries: ConversationRegistry[] = [];
 export const closeRegistriesForTests = (): void => {
   for (const r of registries.splice(0)) r.closeAll('exit');
 };
-import { startStateFiles, stateSources, type StateFileInput } from '../assistant/state-file.js';
 import { personSpoke, projectHere } from '../assistant/conversation-session.js';
 import { configLineOf, shellCommandOf } from '../assistant/confirm-policy.js';
 import { scheduleChild } from '../assistant/child-schedule.js';
@@ -407,13 +407,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const store = host.store as Record<string, any>;
             store.chat = { ...(store.chat ?? {}), ...patch };
           };
-          // The chat's registry, for its whole life: every conversation it draws is made by
-          // it, and it holds the lock token that makes a session's lock this chat's own
-          // (sessions.ts, "Ownership lock") and the exit hook. `useRef`'s argument is
-          // evaluated on every render, so it is made once, into an empty ref.
+          // The chat's brain, for its whole life: the registry every conversation it draws
+          // is made by (it holds the lock token that makes a session's lock this chat's own
+          // — sessions.ts, "Ownership lock" — and the exit hook) and the mirror of its live
+          // sessions a menu-bar watcher reads (`state-file.ts`). `useRef`'s argument is
+          // evaluated on every render, so it is made once, into an empty ref; the mirror is
+          // stopped when the chat unmounts.
           const registryRef = ui.useRef<ConversationRegistry | null>(null);
+          const stateFilesRef = ui.useRef<{ stop(): void } | null>(null);
           if (!registryRef.current) {
-            registryRef.current = new ConversationRegistry({
+            const brain = createBrain({
               config: () => host.config,
               services: () => host.services as Record<string, unknown>,
               notify: () => host.notify(),
@@ -422,25 +425,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               pluginToken: host.pluginToken,
               exitHook: !!sessionsDir(host.config),
             });
-            registries.push(registryRef.current);
+            registryRef.current = brain.registry;
+            stateFilesRef.current = brain.stateFiles;
+            registries.push(brain.registry);
           }
           const registry = registryRef.current;
           const lockToken = registry.lockToken;
-          // The state files a menu-bar watcher reads (`state-file.ts`): each live session's
-          // snapshot mirrored beside its own `<id>.json`, written only when it changed. A
-          // task or a subagent is a node of its session's tree, never a session of its own.
-          // Made once, beside the registry it reads, and stopped when the chat unmounts.
-          const stateFilesRef = ui.useRef<{ stop(): void } | null>(null);
-          if (!stateFilesRef.current) {
-            const root = sessionsDir(host.config);
-            if (root) {
-              stateFilesRef.current = startStateFiles({
-                dir: root,
-                dirOf: (i: StateFileInput) => registry.bySession(i.id)?.homes.get(i.id) ?? root,
-                sources: stateSources(registry, process.pid),
-              });
-            }
-          }
           // The conversation this chat draws. `useRef`'s argument is evaluated on every render,
           // so the object is made once, into an empty ref, as the registry is.
           const convRef = ui.useRef<Conversation | null>(null);
