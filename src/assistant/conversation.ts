@@ -330,8 +330,10 @@ export class Conversation {
   journalImport: Record<string, unknown>[] | null = null;
   // A fork continues the conversation under a new id: whatever was still writing to the
   // session left — a turn in flight, a `!command`, a background task — goes on in the
-  // fork's journal, never in the parent's, which someone else is writing now. `/clear`
-  // and `/new` are not forks: what ran before them stays in the session it ran in.
+  // fork's journal, never in the parent's, which someone else is writing now. `/fork`,
+  // the fork the person asks for, needs no such map: the branch is the copy under the
+  // new id and the work goes on where it ran. `/clear` and `/new` are not forks: what
+  // ran before them stays in the session it ran in.
   forkedTo = new Map<string, string>();
 
   // The chat has left this conversation for good (`close`): a turn or a `!command` still

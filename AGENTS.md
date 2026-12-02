@@ -677,7 +677,11 @@ past incident may motivate a rule; keep the rule, drop the incident.
   call and its result). Sessions are made through ONE registry
   (`ConversationRegistry`): one lock token for the chat's life, `retire`/`park`
   only when a conversation is **quiescent** (its six clauses), `park` THROWS
-  on a conversation that still has work. Under `bun test` with no
+  on a conversation that still has work. **The fork a person asks for is
+  `/fork`** (`forkOf`): the copy becomes a session of its own — `… (fork)` in
+  its title, `Forked from "…"` as its first row, its journal opening
+  `parent: …` — and `/clear` and `/new` are not forks: what ran before them
+  stays in the session it ran in. Under `bun test` with no
   `sessions.dir` **nothing touches disk** — `bootApp` gives every test a temp
   dir and a workspace root of its own.
 - **The journal is the record; the state file is what a restart restores** —

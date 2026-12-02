@@ -72,6 +72,7 @@ import { Conversation, workHome } from '../assistant/conversation.js';
 import { ConversationRegistry } from '../assistant/registry.js';
 import type { Brain } from '../assistant/brain.js';
 import type { BrainClient, ConvDraw } from '../server/protocol.js';
+import { cleanCutApi, closeOpenTurn } from '../assistant/btw.js';
 
 // Every chat's registry this module made, for a test's teardown. A component unmount
 // is not the chat's end — `/clear` and `/resume` leave work alive on purpose — so a
@@ -126,6 +127,7 @@ const CHAT_COMMAND_DEFS: ChatCommand[] = [
   { name: 'resume', description: 'continue a saved session' },
   { name: 'sessions', description: 'pick a saved session' },
   { name: 'new', description: 'start a new session' },
+  { name: 'fork', description: 'branch the conversation from here' },
   { name: 'title', description: 'name this session' },
   { name: 'export', description: 'save the conversation to a file' },
   { name: 'clear', description: 'clear the conversation' },
@@ -2669,6 +2671,40 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (conv.shownJobs().length) setField('');
                 startNew();
                 return;
+              case 'fork': {
+                // `/fork`: branch the conversation from here. What is said and sent so
+                // far is copied into a session of its own (`… (fork)`), the chat goes
+                // on in the branch, and the session left is written and kept as it is
+                // — a running turn keeps going there (`leave`'s retire), the branch
+                // starts from what is complete, its history's open turn closed the way
+                // a stop closes it. Mid-turn is allowed.
+                if (conv.shownJobs().length) setField(''); // the shells' question stands in the field's place
+                askLeave(convRef.current!, () => {
+                  const prev = convRef.current!;
+                  prev.save();
+                  let branch: Conversation;
+                  try {
+                    branch = registryRef.current!.forkOf(prev, {
+                      title: `${prev.title} (fork)`,
+                      messages: prev.currentRows(),
+                      api: closeOpenTurn(cleanCutApi(prev.api)),
+                    });
+                  } catch (e) {
+                    setError(redactSecrets(`/fork: ${(e as Error).message}`));
+                    return false;
+                  }
+                  leave(prev);
+                  adopt(branch);
+                  // A plugin's news held for the turn's end follows the person, as
+                  // after `/new` — the news is the host's, said to them.
+                  const held = prev.laterNotes;
+                  prev.laterNotes = [];
+                  for (const n of held) branch.pluginNote(n);
+                  resetView();
+                  return true;
+                });
+                return;
+              }
               case 'context':
                 // For the person; nothing is sent and nothing joins the conversation.
                 setField('');

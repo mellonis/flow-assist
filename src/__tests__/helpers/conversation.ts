@@ -63,7 +63,12 @@ let tokenBefore: { value: string | undefined } | null = null;
 // model is the test's own thing and none of it may outlive the file. A rig test file
 // calls it in its `afterEach`.
 export function closeRigs(): void {
-  for (const r of registries.splice(0)) r.children.cancelArmed();
+  for (const r of registries.splice(0)) {
+    r.children.cancelArmed();
+    // A conversation the registry made itself (a fork) is not among the ones `attached`
+    // tracked: every live conversation of every rig closes here, tracked or not.
+    for (const c of r.live()) c.close('exit');
+  }
   for (const c of made.splice(0)) c.close('exit');
   for (const d of rigDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
   globalThis.fetch = nativeFetch;

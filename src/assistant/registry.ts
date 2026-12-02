@@ -5,13 +5,15 @@
 // said once for all of them, the conversation the chat draws, and the one exit hook.
 import { Conversation } from './conversation.js';
 import type { ConfirmPolicy } from './confirm-policy.js';
+import { NO_FILE, journalTo, pushNote, snapshotSession } from './conversation-session.js';
 import { wholeOrDefault } from './rounds.js';
-import type { CloseReason, ConversationDeps, ConversationKind, ConversationStatus } from './conversation-types.js';
+import type { CloseReason, ConversationDeps, ConversationKind, ConversationStatus, ChatMsg } from './conversation-types.js';
+import type { ChatMessage } from './agent.js';
 import { hostDeps, type DepsSource } from './host-deps.js';
 import path from 'node:path';
 import { hostStateDir } from '../config/load.js';
 import { ShellJobs } from './shell-job.js';
-import { flushOnExit, makeLockToken, type Session, type SessionFingerprint } from './sessions.js';
+import { acquireLock, flushOnExit, makeLockToken, newSessionId, projectHome, saveSession, type Session, type SessionFingerprint } from './sessions.js';
 
 // The host's bookkeeping for background tasks, shared by every conversation it makes
 // (sessions-journal-spec.md, "A host makes its conversations through one registry").
@@ -52,6 +54,11 @@ export interface RegistryInit extends Omit<DepsSource, 'lockToken' | 'current'> 
   // state directory.
   jobsFile?: string | null;
 }
+
+// The fork note's text: a branch opens on where it came from (a fork is never silent).
+const forkNoteText = (title: string): string => `Forked from "${title}"`;
+// What the person is told when a fork branches the conversation.
+const FORK_TOAST = 'Forked — /sessions lists both.';
 
 export class ConversationRegistry {
   // One for the host's whole life: what makes a lock this host's own (sessions.ts,
@@ -210,6 +217,39 @@ export class ConversationRegistry {
     const c = Conversation.restore(this.deps(), session, fingerprint, dir, init);
     this.forget(c.sessionId);
     return this.track(c);
+  }
+
+  // A fork (`/fork`, a `/btw` fork): the copy `parts` carries becomes a session of its
+  // own beside the session it branches from — the same project, the same directory
+  // (`writeSession`'s own fork is the precedent). The branch says where it came from:
+  // its journal opens `parent` on the session it left, its chat carries one note, and
+  // the person is told once, in the original. `prev` is touched by none of it — a turn
+  // in flight goes on where it ran, and the branch starts from what is complete.
+  forkOf(prev: Conversation, parts: { title: string; messages: ChatMsg[]; api: ChatMessage[] }): Conversation {
+    const snap = snapshotSession(prev);
+    const id = newSessionId();
+    const now = new Date().toISOString();
+    const branch: Session = {
+      ...snap,
+      id, createdAt: now, updatedAt: now,
+      closed: false,
+      title: parts.title,
+      messages: parts.messages as unknown as Record<string, unknown>[],
+      api: parts.api as unknown as Record<string, unknown>[],
+    };
+    const dir = this.init.sessionsDir();
+    const home = dir ? prev.homes.get(snap.id) ?? projectHome(dir, snap.project ?? null) : null;
+    if (home) acquireLock(home, id, this.lockToken); // a fresh id — nothing else could hold it
+    const fingerprint = home ? saveSession(home, branch) : NO_FILE;
+    const c = this.restore(branch, fingerprint, home ?? '', { policy: prev.policy });
+    // The copy's journal begins with where it came from; what came before is in that
+    // session's journal, so the rows the branch carries are never imported into this one.
+    c.journalImport = null;
+    journalTo(c, id, { t: 'start', id, parent: snap.id });
+    pushNote(c, forkNoteText(snap.title));
+    const svc = this.init.services() as { showMessage?: (t: string) => void };
+    try { svc.showMessage?.(FORK_TOAST); } catch { /* a toast is never fatal */ }
+    return c;
   }
 
   live(): readonly Conversation[] { return [...this.convs]; }
