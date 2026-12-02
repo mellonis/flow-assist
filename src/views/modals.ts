@@ -833,12 +833,14 @@ function toolKind(run: { name: string; write?: boolean }): GroupKind {
 // Whether a row belongs to the work a group covers — the dim rows, and the folds that
 // stand for them. Anything else ends the stretch before it: a step's text, the person's
 // own `❯ `, the answer's `ƒ`, a steer's `→ `, a background result's `◆ `, a `✎` change
-// title with the hunks under it — and a `hostAsk` row, which is drawn dim and is still
-// the person's side. A gap is not a row of its own here: it joins the stretch it sits in.
-function groupableRow(r: ChatRow): boolean {
+// title with the hunks under it — a `hostAsk` row, which is drawn dim and is still
+// the person's side — and a `/btw` aside, whose exchange is never folded and ends the
+// stretch around it. A gap is not a row of its own here: it joins the stretch it sits in.
+export function groupableRow(r: ChatRow): boolean {
   if (r.gap) return true;
-  // The person's side, and the host speaking: never inside a fold.
+  // The person's side, the aside exchange, and the host speaking: never inside a fold.
   if (r.role === 'user' || r.role === 'shell' || r.role === 'bg' || r.role === 'ask' || r.role === 'note') return false;
+  if (r.role === 'btw' || r.role === 'btw-answer') return false;
   // A console block is the work: one line folded, several opened. A view that is not a
   // command is the host's own block and stands on its own (`plainGutter`).
   if (r.role === 'view') return !r.plainGutter;
@@ -850,7 +852,7 @@ function groupableRow(r: ChatRow): boolean {
 // The stretches a group covers: each a maximal run of groupable rows. A gap carries the
 // stretch it sits in and never opens one, and a trailing gap stays out of it — the
 // blank line before what follows a group is not the group's to take away.
-function splitGroups(rows: readonly ChatRow[]): { start: number; members: ChatRow[] }[] {
+export function splitGroups(rows: readonly ChatRow[]): { start: number; members: ChatRow[] }[] {
   const found: { start: number; end: number }[] = [];
   let cur: { start: number; end: number } | null = null;
   rows.forEach((r, i) => {
@@ -1446,6 +1448,37 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
         role, askAnswer: li === 0, spans: dismissed ? line.spans.map((s) => ({ ...s, dim: true })) : line.spans,
         continues: line.continues, chrome: line.chrome, frame: line.frame,
       }));
+    } else if (role === 'btw' || role === 'btw-answer') {
+      // The `/btw` aside (src/assistant/btw.ts): the person's side question and the
+      // answer beside it, drawn as one exchange — never folded, and a boundary across
+      // any folded stretch (`groupableRow`). The `‡ ` prefix and the quiet line's `btw`
+      // label are drawn here; the stored `content` stays exactly as the ask wrote it.
+      if (role === 'btw') {
+        typedLines(`‡ ${String(m.content ?? '')}`, inner).forEach((line, li) => rows.push({ role, spans: line.spans, first: li === 0, continues: line.continues, chrome: line.chrome, frame: line.frame }));
+      } else {
+        const error = typeof m.error === 'string' && m.error ? m.error : '';
+        // A failed ask draws `‡ btw` and the failing thing's own words in the error
+        // colour, with no quiet line beside them.
+        if (error) {
+          rows.push({ role, first: true, spans: [{ text: '‡ btw   ', dim: true }, { text: error, mark: 'error' }] });
+        } else {
+          // The answer row opens with its quiet line — `btw · 6s · 1.2k tok`, dim —
+          // and the answer itself follows at the room that is left. A running answer
+          // has no clock yet and carries the streaming live mark in the gutter.
+          const duration = Number(m.duration) > 0 ? Number(m.duration) : 0;
+          const tokens = Number(m.tokens) > 0 ? Number(m.tokens) : 0;
+          const head = `‡ btw${duration ? ` · ${formatDuration(duration)}` : ''}${tokens ? ` · ${tokenCount(tokens)} tok` : ''}   `;
+          const live = typeof m.live === 'string' && m.live !== '' ? m.live : undefined;
+          mdLines(live ?? String(m.content ?? ''), Math.max(10, inner - cellWidth(head)), o.palette).forEach((line, li) => rows.push({
+            role,
+            spans: li === 0 ? [{ text: head, dim: true }, ...line.spans] : line.spans,
+            ...(li === 0 ? (live ? { liveMark: true } : { first: true }) : {}),
+            continues: line.continues,
+            chrome: line.chrome ? line.chrome + 1 : line.chrome,
+            frame: line.frame,
+          }));
+        }
+      }
     } else {
       const text = String(m.content ?? '');
       // The person's message is drawn as typed. A background result and a
@@ -1563,6 +1596,11 @@ function chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover = fal
     // ∮ reads well as "a loop" but is East-Asian-ambiguous width — flowtty reads it as
     // one cell, so it would shift the row in a terminal that draws it two cells wide.
     if (row.first && row.role === 'assistant') return h(Text, { bold: true, color: m.assistantAccent }, `${ASSISTANT_MARK} `);
+    // The `/btw` aside: the question is the person's (the same `❯ `), the answer the
+    // assistant's; the `‡ ` that marks the aside is on the text, drawn in the row
+    // builder. A running answer substitutes the live mark's spinner for the `ƒ`.
+    if (row.first && row.role === 'btw') return h(Text, { bold: true, color: m.accent }, '❯ ');
+    if (row.first && row.role === 'btw-answer') return h(Text, { bold: true, color: m.assistantAccent }, `${ASSISTANT_MARK} `);
     // The round being written: nobody knows yet whether it is the answer, so it gets
     // a live mark instead of the answer's `ƒ`.
     if (row.liveMark) return h(LiveMark, { color: m.assistantAccent });
@@ -2285,6 +2323,7 @@ export function renderChatModal({
   bgCount = 0,
   bgDoor = 0,
   bgWaiting = 0,
+  btwPending = 0,
   waitingElsewhere = 0,
   unreadElsewhere = 0,
   contextBadge = '',
@@ -2421,6 +2460,9 @@ export function renderChatModal({
   // registry-wide `bgCount` would say 0.
   bgDoor?: number;
   bgWaiting?: number;
+  // How many `/btw` asides run now (`Conversation.btwPending`): the hint strip pulses
+  // `‡ btw` while one does — whatever `ui.btw` presents the answer with.
+  btwPending?: number;
   // Other sessions of this host that wait for an answer (`⏸`) and ones put away with an
   // answer nobody read (`●`), drawn beside the badges, which no state of the hint hides.
   waitingElsewhere?: number;
@@ -2818,6 +2860,9 @@ export function renderChatModal({
         waitingElsewhere > 0 || unreadElsewhere > 0 ? h(Text, { wrap: 'truncate' },
           waitingElsewhere > 0 ? h(Text, { color: m.warn }, `  ⏸ ${waitingElsewhere}`) : null,
           unreadElsewhere > 0 ? h(Text, { color: m.assistantAccent }, `  ● ${unreadElsewhere}`) : null) : null,
+        // A `/btw` aside asking now: `‡ btw`, pulsing as the running command's mark
+        // does. A sibling of the hint like the badges — no state of the hint hides it.
+        btwPending > 0 ? h(ChatClock.Provider, { value: now }, h(PulseMark, { color: m.assistantAccent, glyph: '  ‡ btw' })) : null,
         // A sibling of the hint, not part of it: the left cell is the hint OR the status
         // of a running turn, and the mode has to stay on screen through both.
         autoBadge(autoMode, autoRun) ? h(Text, { color: m.warn, bold: true }, `  ${autoBadge(autoMode, autoRun)}`) : null,

@@ -326,7 +326,11 @@ there is no `/fullscreen`.
   person's side of the conversation, not their words. A kept `ask_user` question and the
   answer it got (`?` over `→`) share a ground of their own, `askBg` in `askInk`, so the
   pair reads as one band in the transcript; a dismissed answer keeps the ground and dims
-  its ink. Colours come from `theme.modals.chat` (`accent`, `assistantAccent`, `userBg`,
+  its ink. A `/btw` aside is drawn as the exchange it was: the question under the
+  person's `❯` and the answer under `ƒ`, each text prefixed `‡ ` (one cell) — the answer
+  row opens with its quiet line `btw · 6s · 1.2k tok` before the text, and a failed one
+  draws `‡ btw` with the failing thing's words in the error colour. The pair is never
+  folded and ends a folded stretch of the work around it. Colours come from `theme.modals.chat` (`accent`, `assistantAccent`, `userBg`,
   `fieldBg`, `bgAccent`, `bgBg`, `warn`, `ok`, `askBg`, `askInk`) and are overridable via
   `config.plugins.chat.colors` — the resolver merges `config.plugins[<modal name>].colors`,
   and this modal is named `chat`.

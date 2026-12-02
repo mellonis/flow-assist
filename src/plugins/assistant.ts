@@ -4184,6 +4184,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // badge counts the door's rows while the door has work and says who waits.
             bgDoor: chatWork.rows.length,
             bgWaiting: chatWork.waiting,
+            // The `/btw` asides that run now: the hint strip pulses `‡ btw` while one does.
+            btwPending: conv.btwPending,
             // The other sessions that wait for an answer or were put away unread: the
             // one on screen never counts itself.
             ...(() => { const o = registryRef.current!.attention(); return { waitingElsewhere: o.waiting, unreadElsewhere: o.done }; })(),
