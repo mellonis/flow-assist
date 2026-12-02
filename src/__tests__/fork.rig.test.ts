@@ -140,3 +140,127 @@ test('a mid-turn fork leaves no orphaned pair and closes the turn', async () => 
   expect(prev.api.at(-1)).toMatchObject({ role: 'assistant', content: 'The fixture races.' });
   expect(JSON.stringify(branch.api)).toBe(branchJson);
 });
+
+// The aside's rows are paired by `btwId` (btw.rig.test.ts keeps the same look-up).
+const asideAnswerRow = (rig: Rig, btwId: string) =>
+  rig.conv.messages.find((m) => m.role === 'btw-answer' && m.btwId === btwId) as Record<string, unknown> | undefined;
+
+// The ask, and when its answer row has arrived (`duration` — or `error`).
+function asideAsked(rig: Rig, question: string) {
+  const { btwId } = rig.conv.askBtw(question);
+  return {
+    btwId,
+    done: () => {
+      const a = asideAnswerRow(rig, btwId);
+      return !!a && (typeof a.duration === 'number' || typeof a.error === 'string');
+    },
+  };
+}
+
+test('fork of an aside drops what the main line did after it', async () => {
+  const model = new ScriptedModel();
+  // The aside is answered out of a request stream of its own, so the main script's
+  // turns stay the main line's in order.
+  const aside = model.when((req) => String(req.messages.at(-1)?.content ?? '').includes('why does the fixture race?'));
+  aside.script([{ text: 'Because the fixture races.' }]);
+  model.script(
+    [{ text: 'The fixture races in step two.' }], // turn 1 — the history before the question
+    [{ text: 'Looking closer.', tool: 'datetime', args: {} }, { hold: true }], // turn 2, held while the aside is asked
+    [{ text: 'Step two lands.', tool: 'datetime', args: {} }], // the turn runs on after it …
+    [{ text: 'The answer completes.' }], // … and does two more steps
+  );
+  const rig = conversationRig(model);
+  await rig.conv.send('tell me about the fixture');
+  const send = rig.conv.send('and now?');
+  await rig.until(() => model.held);
+  const ask = asideAsked(rig, 'why does the fixture race?');
+  await rig.until(ask.done);
+  model.release();
+  await send; // the turn ran its two steps after the question and ended
+
+  // What the main line did after the question is on the record now — and stays behind.
+  const apiAfter = JSON.stringify(rig.conv.api);
+  const historyAfter = JSON.stringify(rig.conv.sentHistory());
+  const rows = rig.conv.messages;
+  const qRow = rows.find((m) => m.role === 'btw' && m.btwId === ask.btwId)!;
+  const aRow = rows.find((m) => m.role === 'btw-answer' && m.btwId === ask.btwId)!;
+  const qi = rows.indexOf(qRow);
+
+  expect(rig.conv.btwFork(ask.btwId)).toBe('forked');
+  const branch = rig.conv.btwBranch!;
+  expect(branch).not.toBe(rig.conv);
+
+  // The branch's newest exchange is the Q&A itself — the question without its `/btw`
+  // syntax — over the history as it stood at the question, the open turn closed the way
+  // a stop closes it. Nothing the main line did after the question is in it.
+  expect((branch.api as unknown as Record<string, unknown>[]).map((m) => [m.role, m.content])).toEqual([
+    ['user', 'tell me about the fixture'],
+    ['assistant', 'The fixture races in step two.'],
+    ['user', 'and now?'],
+    ['assistant', STOPPED_TURN],
+    ['user', 'why does the fixture race?'],
+    ['assistant', 'Because the fixture races.'],
+  ]);
+  // The pair is in the branch's history once — never a duplicate.
+  expect(branch.api.filter((m) => m.role === 'user' && m.content === 'why does the fixture race?')).toHaveLength(1);
+  const branchApi = JSON.stringify(branch.api);
+  for (const after of ['Looking closer.', 'Step two lands.', 'The answer completes.']) expect(branchApi).not.toContain(after);
+
+  // The display rows are the pre-question rows plus the two `‡` rows, exactly as the
+  // chat draws them — and nothing the turn drew after them.
+  expect(branch.title).toBe('why does the fixture race?');
+  expect(savedLike(branch.messages)).toEqual(savedLike([
+    ...rows.slice(0, qi), qRow, aRow,
+    { role: 'note', content: `Forked from "${rig.conv.title}"` },
+  ]));
+  const branchRows = JSON.stringify(branch.messages);
+  for (const after of ['Step two lands.', 'The answer completes.']) expect(branchRows).not.toContain(after);
+
+  // The conversation the aside was asked in is left byte-untouched — its history goes
+  // on exactly as the turn left it.
+  expect(JSON.stringify(rig.conv.api)).toBe(apiAfter);
+  expect(JSON.stringify(rig.conv.sentHistory())).toBe(historyAfter);
+});
+
+test('fork of an aside asked mid-call has no orphaned pair and a closed turn', async () => {
+  const model = new ScriptedModel();
+  const aside = model.when((req) => String(req.messages.at(-1)?.content ?? '').includes('why does the fixture race?'));
+  aside.script([{ text: 'Because the fixture races.' }]);
+  model.script(
+    [{ tool: 'datetime', args: {} }], // turn 1: a call …
+    [{ text: 'First done.' }], // … and its answer: a whole pair buried in the history
+    [{ text: 'Looking closer.', tool: 'datetime', args: {} }, { hold: true }], // turn 2 freezes mid-call
+    [{ text: 'The fixture races.' }], // its own answer, when the turn goes on
+  );
+  const rig = conversationRig(model);
+  await rig.conv.send('tell me about the fixture');
+  const send = rig.conv.send('and now?');
+  await rig.until(() => model.held);
+  // The aside, asked while the turn's call is in flight, forks at once.
+  const ask = asideAsked(rig, 'why does the fixture race?');
+  await rig.until(ask.done);
+
+  expect(rig.conv.btwFork(ask.btwId)).toBe('forked');
+  const branch = rig.conv.btwBranch!;
+  const api = branch.api as unknown as Record<string, unknown>[];
+
+  // The buried pair is there — and the check below is not vacuous.
+  const asked = api.flatMap((m) => callIds(m));
+  expect(asked.length).toBeGreaterThan(0);
+  // Every call has its reply: the cut left no orphan of the call in flight.
+  const answered = new Set(api.filter((m) => m.role === 'tool').map((m) => String(m.tool_call_id)));
+  for (const id of asked) expect(answered.has(id)).toBe(true);
+  // The open turn is closed in the model's own voice — above the exchange that follows.
+  expect(api.at(-3)).toMatchObject({ role: 'assistant', content: STOPPED_TURN });
+  expect(api.at(-2)).toMatchObject({ role: 'user', content: 'why does the fixture race?' });
+  expect(api.at(-1)).toMatchObject({ role: 'assistant', content: 'Because the fixture races.' });
+
+  // The original's turn still completes — the fork left it running where it ran, and
+  // the branch stays where the fork took it.
+  expect(rig.conv.busy).toBe(true);
+  const branchJson = JSON.stringify(branch.api);
+  model.release();
+  await send;
+  expect(rig.conv.api.at(-1)).toMatchObject({ role: 'assistant', content: 'The fixture races.' });
+  expect(JSON.stringify(branch.api)).toBe(branchJson);
+});

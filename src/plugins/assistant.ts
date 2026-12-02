@@ -206,6 +206,11 @@ export { STOPPED_TURN, failedTurn, loopTurn, roundCapTurn } from '../assistant/s
 export { allServices } from '../assistant/conversation-turn.js';
 export { configLineOf, shellCommandOf } from '../assistant/confirm-policy.js';
 
+// What the person is told when a `/btw` fork cannot branch at its question any more
+// (`Conversation.btwFork` answers 'gone': a front trim moved the point the question was
+// asked at): `/fork` branches from here instead.
+const BTW_GONE_NOTE = 'the context this question was asked in is gone — /fork branches from here instead';
+
 // The app-glue dispatched to by the :ask command.
 interface AssistantCtx {
   openChat?(text?: string): unknown;
@@ -286,10 +291,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
     // The `diff*` actions are the `/diff` viewer's keyboard, over its own panel while
     // the field is empty (the chat's handler decides both — and its diff block runs
     // before `toEnd`, so `end` over a drawn panel goes to the walk's last row).
+    // `btwFork` (Ctrl+F) branches the conversation at the question the newest `/btw`
+    // aside asked — that tangent becomes a session of its own and what the main line did
+    // after the question stays behind. It acts where the aside's hint row names it: on
+    // an empty field (the editor keeps the key while there is text) with an aside to
+    // branch at.
     // `escape` is no action of its own: it stops a running turn first and closes the
     // panel from an idle chat.
     keys: {
       chat: 'F', sessions: 'ctrl+s', work: 'J', details: ['ctrl+o', 'ctrl+r'], toEnd: 'end', chatFocus: 'ctrl+]', chatCollapse: 'ctrl+\\',
+      btwFork: 'ctrl+f',
       diffNextHunk: ']', diffPrevHunk: '[', diffNextFile: 'down', diffPrevFile: 'up',
       diffScrollDown: 'j', diffScrollUp: 'k', diffPageDown: 'pagedown', diffPageUp: 'pageup',
       diffHalfPageDown: 'ctrl+d', diffHalfPageUp: 'ctrl+u', diffFirst: 'home', diffLast: 'end',
@@ -3906,6 +3917,44 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // very end of the draft, jumps, and only while the list is away from the end.
               if (isKey(host.keys.toEnd ?? [], key) && viewportRef.current && !viewportRef.current.atEnd
                 && cursorRef.current >= inputRef.current.length) { toEndRef.current?.(); return true; }
+              // `btwFork` — branch at the question of the newest `/btw` aside: the
+              // tangent becomes a session of its own and what the main line did after
+              // the question stays behind (`Conversation.btwFork`). The switch is the
+              // `/fork` flow: the session left is written and kept as it is, the branch
+              // is adopted and the view resets. The field holds the key while it has
+              // text (the editor's own), and without an aside there is nothing to branch
+              // at. A fork that refuses says why, in its note.
+              if (isKey(host.keys.btwFork ?? [], key) && inputRef.current === '') {
+                const aside = conv.messages.findLast((m) => m.role === 'btw' && typeof m.btwId === 'string');
+                if (aside) {
+                  const id = String(aside.btwId);
+                  askLeave(convRef.current!, () => {
+                    const prev = convRef.current!;
+                    prev.save();
+                    try {
+                      if (prev.btwFork(id) === 'gone') {
+                        prev.pushNote(BTW_GONE_NOTE);
+                        host.notify();
+                        return false;
+                      }
+                    } catch (e) {
+                      setError(redactSecrets(`/fork: ${(e as Error).message}`));
+                      return false;
+                    }
+                    const branch = prev.btwBranch!;
+                    leave(prev);
+                    adopt(branch);
+                    // A plugin's news held for the turn's end follows the person, as
+                    // after `/new` — the news is the host's, said to them.
+                    const held = prev.laterNotes;
+                    prev.laterNotes = [];
+                    for (const n of held) branch.pluginNote(n);
+                    resetView();
+                    return true;
+                  });
+                  return true;
+                }
+              }
               // PgUp/PgDn and the wheel belong to the conversation's own scroll box (the
               // view's <ScrollBox> hears them itself).
               // ── Everything else is EDITING, and that is flowtty's editor reducer: caret
@@ -4062,6 +4111,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // and which row to put at the top once a fold has changed the rows.
             folds,
             detailsKey: firstGlyph(host.keys.details),
+            // The aside block's fork action, drawn as the cap of what it is bound to — a
+            // hint names no key of its own (host.keyCap).
+            forkKey: host.keyCap('btwFork'),
             onViewport: (v: Viewport) => { viewportRef.current = v; },
             scrollTo,
             bangLevel,

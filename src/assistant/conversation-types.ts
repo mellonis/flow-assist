@@ -233,6 +233,11 @@ export interface ConversationDeps {
   children?: ChildSlots;
   // The host's background shells (src/assistant/shell-job.ts). Absent: none can start.
   jobs?: ShellJobs;
+  // The host's fork (src/assistant/registry.ts, `forkOf`): the copy `parts` carries
+  // becomes a session of its own beside the one `prev` branches from. What
+  // `Conversation.btwFork` builds its branch through — one registry makes every session
+  // (sessions-journal-spec.md). Absent: the conversation cannot fork.
+  forkOf?: (prev: Conversation, parts: { title: string; messages: ChatMsg[]; api: ChatMessage[] }) => Conversation;
 }
 
 // A child a conversation starts: the `subagent` tool's task, or a subagent. `summary` is

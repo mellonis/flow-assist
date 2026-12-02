@@ -84,6 +84,34 @@ test('the question row records the cut at ask time', async () => {
   expect(btwCutHolds(rig.conv.api, cut)).toBe(true);
 });
 
+test('fork refuses a shifted cut', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ text: 'One.' }], [{ text: 'Two.' }],
+    [{ text: 'Because the fixture races.' }], // the aside's answer
+    [{ text: 'Three.' }], // a turn after the question — the cut stays where it stood
+  );
+  const rig = conversationRig(model);
+  await rig.conv.send('first');
+  await rig.conv.send('second');
+  const ask = asked(rig, 'why does the fixture race?');
+  await rig.until(ask.done);
+  await rig.conv.send('third');
+  const cut = questionRow(rig, ask.btwId)!.cut as BtwCut;
+  expect(btwCutHolds(rig.conv.api, cut)).toBe(true);
+
+  const live = rig.registry.live().length;
+  // A front trim as `trimHistory` (sessions.ts) makes one — the oldest turn whole —
+  // moves the point the cut was recorded at. The fork refuses: never a silently wrong
+  // slice.
+  rig.conv.api = rig.conv.api.slice(2);
+  expect(btwCutHolds(rig.conv.api, cut)).toBe(false);
+  expect(rig.conv.btwFork(ask.btwId)).toBe('gone');
+  expect(rig.conv.btwBranch).toBeNull();
+  // No branch is built — the registry gained no conversation.
+  expect(rig.registry.live().length).toBe(live);
+});
+
 test('ui.btw defaults to chat and flips live', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'First.' }], [{ text: 'Second.' }]);

@@ -138,7 +138,7 @@ export class ConversationRegistry {
   // What a conversation of this host is handed; `current` is the one the chat draws.
   deps(): ConversationDeps {
     const { exitHook: _exitHook, jobsFile: _jobsFile, ...src } = this.init;
-    return { ...hostDeps({ ...src, lockToken: this.lockToken, current: () => this.onScreen }), said: this.said, children: this.children, jobs: this.jobs };
+    return { ...hostDeps({ ...src, lockToken: this.lockToken, current: () => this.onScreen }), said: this.said, children: this.children, jobs: this.jobs, forkOf: (prev, parts) => this.forkOf(prev, parts) };
   }
 
   private track(c: Conversation): Conversation {

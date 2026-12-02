@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { apiHistory, requestTools, type ChatMessage, type TokenUsage } from './agent.js';
 import { askShown, askStart, type AskQuestion, type AskState } from './ask.js';
 import type { AutoMode } from './auto.js';
-import { btwAnswer, btwCutMark, btwMode, btwWrap, type BtwCut } from './btw.js';
+import { btwAnswer, btwCutHolds, btwCutMark, btwMode, btwWrap, cleanCutApi, closeOpenTurn, type BtwCut } from './btw.js';
 import { childPolicy, parkedAt, type ConfirmPolicy } from './confirm-policy.js';
 import { readContext, type ContextReading } from './context-meter.js';
 import { dataUrl, imageLimits, imagesInText, readImageData, type ImageRef, type LoadedOk, type ResolvedImage } from './images.js';
@@ -21,7 +21,7 @@ import { applyRecall, bulkyItems, createRecallState, recallLimits, type BulkyIte
 import { screenBlock, type ContextItem } from './screen-context.js';
 import { wholeOrDefault } from './rounds.js';
 import { redactSecrets } from './secrets.js';
-import { unseenAnswer, type Session, type SessionFingerprint } from './sessions.js';
+import { cutTitle, unseenAnswer, type Session, type SessionFingerprint } from './sessions.js';
 import { createShellState, tildePath, type ShellState } from './shell.js';
 import { MAX_ENDED_JOBS, type JobKilledBy, type JobSpec, type ShellJob } from './shell-job.js';
 import { jobEndText, jobHow } from './job-text.js';
@@ -284,6 +284,10 @@ export class Conversation {
   // dialog up.
   btwPending = 0;
   btwDialog: { btwId: string; question: string; answer: string; duration: number } | null = null;
+  // The branch `btwFork` made at its call — what the caller switches to when the call
+  // answered 'forked' (the `/fork` flow: save, leave, adopt, reset the view).
+  // `null` until a call makes one, and again at every call.
+  btwBranch: Conversation | null = null;
 
   // ── what waits
   queue: Queued[] = [];
@@ -1514,6 +1518,44 @@ export class Conversation {
     this.setRows((cur) => cur.map((m) => (m.role === 'btw-answer' && m.btwId === btwId ? row : m)));
     this.persist();
     this.deps.notify();
+  }
+
+  // Branch the conversation at the question a `/btw` aside asked: the tangent becomes a
+  // session of its own and what the main line did after the question stays behind
+  // (src/assistant/btw.ts). The branch's parts: the display rows up to the question and
+  // the aside's two rows exactly as the chat draws them, and the model's history at the
+  // point the question was asked — the open turn closed the way a stop closes it
+  // (`closeOpenTurn` of a `cleanCutApi` tail) — with the exchange as its newest pair,
+  // the question without its `/btw` syntax. Its title is the question (`cutTitle`). The
+  // branch is made by the host (`deps.forkOf` — the registry's `forkOf`, with its note
+  // and its toast) and kept in `btwBranch`; the copy is built here and the source is
+  // touched by none of it. 'gone' — the cut no longer points where it was recorded (a
+  // front trim moved it, ./sessions.ts) or the exchange is not in the rows any more: no
+  // branch is built, and the caller says so.
+  btwFork(btwId: string): 'forked' | 'gone' {
+    this.btwBranch = null;
+    const rows = this.messages;
+    const qi = rows.findIndex((m) => m.role === 'btw' && m.btwId === btwId);
+    const question = qi >= 0 ? rows[qi] : undefined;
+    // The answer row follows the question at its ask and is later replaced in its place;
+    // looked up by the pair's id all the same, whenever it landed.
+    const answer = rows.find((m) => m.role === 'btw-answer' && m.btwId === btwId);
+    const cut = question?.cut as BtwCut | undefined;
+    if (!question || !answer || !cut || !btwCutHolds(this.api, cut)) return 'gone';
+    const text = (m: ChatMsg) => String(m.content ?? '');
+    if (!this.deps.forkOf) throw new Error('this conversation cannot fork — no registry behind it');
+    this.btwBranch = this.deps.forkOf(this, {
+      title: cutTitle(text(question)),
+      // What the main line drew after the question is left out with it; the two rows of
+      // the exchange stand at the place they were asked.
+      messages: [...rows.slice(0, qi), question, answer],
+      api: [
+        ...closeOpenTurn(cleanCutApi(this.api.slice(0, cut.api))),
+        { role: 'user', content: text(question) },
+        { role: 'assistant', content: text(answer) },
+      ],
+    });
+    return 'forked';
   }
 
   // ── the y/n and the question

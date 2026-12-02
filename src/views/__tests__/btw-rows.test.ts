@@ -1,8 +1,8 @@
 // The `/btw` aside in the chat rows: the `‡ ` mark on the question and the answer,
-// the answer's quiet line (`btw · 1s`), the error row, the live mark of a running
-// answer, and the fold boundary the aside pair draws across a stretch of the work.
-// Pure `chatRows` output (the gutter is `marker()`'s, drawn at render) plus one frame
-// for the hint strip's spin.
+// the answer's quiet line (`btw · 1s`) with the fork action's hint beside it, the error
+// row, the live mark of a running answer, and the fold boundary the aside pair draws
+// across a stretch of the work. Pure `chatRows` output (the gutter is `marker()`'s,
+// drawn at render) plus one frame for the hint strip's spin.
 import { expect, test } from 'bun:test';
 import { createElement as h } from 'react';
 import { render } from '@flowtty/react';
@@ -99,6 +99,22 @@ test('the aside rows are never groupable', () => {
   // Without the aside the same work is ONE stretch.
   const whole = chatRows([work(1) as never, work(2) as never], opts(0));
   expect(whole.filter((r) => r.group).map(rowText)).toEqual(['+ 3 reads']);
+});
+
+test('the quiet line hosts the fork action, named by its bound cap', () => {
+  const question = { role: 'btw', content: 'why?', btwId: 'btw-1', cut: { api: 0, mark: '' }, askedAt: 1000 };
+  const answer = { role: 'btw-answer', content: 'Because.', btwId: 'btw-1', duration: 1000 };
+  // The cap comes from the binding (`host.keyCap('btwFork')`), never a key spelled in
+  // the hint itself.
+  const rows = chatRows([question as never, answer as never], { ...opts(0), forkKey: '^f' });
+  const a = rows.map(rowText).find((t) => t.includes('Because.'))!;
+  expect(a.startsWith('‡ btw · 1s · ^f fork   Because.')).toBe(true);
+  // Unbound: the hint is not drawn at all — a key nobody has is never promised.
+  const plain = chatRows([question as never, answer as never], opts(0)).map(rowText).find((t) => t.includes('Because.'))!;
+  expect(plain).not.toContain('fork');
+  // A running answer is not there to branch at yet: no hint beside its live mark.
+  const pending = chatRows([{ role: 'btw-answer', content: '', btwId: 'btw-1', live: '…' } as never], { ...opts(0), forkKey: '^f' }).map(rowText);
+  expect(pending.join('\n')).not.toContain('fork');
 });
 
 test('the hint strip spins ‡ btw while an aside runs', async () => {

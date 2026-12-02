@@ -647,6 +647,9 @@ export interface RowOpts {
   // The cap of whatever opens a block now, drawn from the binding and never spelled
   // here (`^o`, or what `config.keys.details` says instead).
   detailsKey: string;
+  // The cap of the aside block's fork action, drawn on its quiet line the same way —
+  // '' (or absent) draws no hint: a key nobody has is never promised on screen.
+  forkKey?: string;
   // Every renderer the chat can draw a view with — the host's own `console` and each
   // plugin's, qualified by its name (src/loader/registry.ts's collectViewRenderers).
   renderers: ViewRenderers;
@@ -736,7 +739,7 @@ function messageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, steer?: 
   // the key: it is drawn over these rows, and it changes none of them.
   // The day: the quiet line's end time gains its day once midnight has passed, and the
   // same message drawn on the next day must not keep the label it was cached with.
-  const key = `${new Date(o.now).toDateString()}:${o.wrap}:${open}:${o.folds.open ? 1 : 0}:${views.length ? viewRevision() : ''}:${last ? 1 : 0}:${o.viewLines}:${o.notes}:${o.detailsKey}:${at}:${clock}:${steer ? `${steer.seg}.${steer.step}` : ''}:${Object.values(o.palette).join(',')}`;
+  const key = `${new Date(o.now).toDateString()}:${o.wrap}:${open}:${o.folds.open ? 1 : 0}:${views.length ? viewRevision() : ''}:${last ? 1 : 0}:${o.viewLines}:${o.notes}:${o.detailsKey}:${o.forkKey ?? ''}:${at}:${clock}:${steer ? `${steer.seg}.${steer.step}` : ''}:${Object.values(o.palette).join(',')}`;
   let byKey = rowCache.get(m);
   if (!byKey) rowCache.set(m, (byKey = new Map()));
   let rows = byKey.get(key);
@@ -1467,8 +1470,12 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
           // has no clock yet and carries the streaming live mark in the gutter.
           const duration = Number(m.duration) > 0 ? Number(m.duration) : 0;
           const tokens = Number(m.tokens) > 0 ? Number(m.tokens) : 0;
-          const head = `‡ btw${duration ? ` · ${formatDuration(duration)}` : ''}${tokens ? ` · ${tokenCount(tokens)} tok` : ''}   `;
           const live = typeof m.live === 'string' && m.live !== '' ? m.live : undefined;
+          // The exchange hosts its fork action on that same line, named by the bound
+          // cap of `btwFork` (never a key spelled here). A running answer is not there
+          // to branch at yet, so it carries no hint.
+          const forkHint = o.forkKey && !live ? ` · ${o.forkKey} fork` : '';
+          const head = `‡ btw${duration ? ` · ${formatDuration(duration)}` : ''}${tokens ? ` · ${tokenCount(tokens)} tok` : ''}${forkHint}   `;
           mdLines(live ?? String(m.content ?? ''), Math.max(10, inner - cellWidth(head)), o.palette).forEach((line, li) => rows.push({
             role,
             spans: li === 0 ? [{ text: head, dim: true }, ...line.spans] : line.spans,
@@ -2294,6 +2301,7 @@ export function renderChatModal({
   verb = '',
   folds = { open: false, except: new Set<string>() },
   detailsKey = '^o',
+  forkKey = '',
   onViewport,
   scrollTo = null,
   cursor = 0,
@@ -2381,6 +2389,9 @@ export function renderChatModal({
   folds?: FoldState;
   // The cap of the key that opens a block, from its binding (`config.keys.details`).
   detailsKey?: string;
+  // The cap of the aside block's fork action, from its binding (`config.keys.btwFork`) —
+  // drawn on the exchange's quiet line; empty draws no hint.
+  forkKey?: string;
   // The conversation's place on the terminal and how far it is scrolled — what turns
   // a click's cell into a row.
   onViewport?: (v: Viewport) => void;
@@ -2609,7 +2620,7 @@ export function renderChatModal({
     // Under the pager the conversation is not drawn and hears no key: PgUp/PgDn and the
     // wheel are the pager's, and the conversation stays where it was left. With `/diff`
     // drawn they are the panel's body's.
-    h(ChatMessages, { messages, rowOpts: { wrap: chatHalf, folds, viewLines, notes, detailsKey, renderers: viewRenderers, now, palette: m, onViewFail }, palette: m, errorColor: theme?.base?.danger, onViewport, scrollTo, keysActive: focused && !pager && !watch && !diffShown, wheel, toEnd, hidden: !!pager || !!watch, streaming, hover }),
+    h(ChatMessages, { messages, rowOpts: { wrap: chatHalf, folds, viewLines, notes, detailsKey, forkKey, renderers: viewRenderers, now, palette: m, onViewFail }, palette: m, errorColor: theme?.base?.danger, onViewport, scrollTo, keysActive: focused && !pager && !watch && !diffShown, wheel, toEnd, hidden: !!pager || !!watch, streaming, hover }),
     // The pager, in the conversation's place: the block's rows at the conversation's
     // width, with a scroll of their own.
     pager
