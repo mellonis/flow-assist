@@ -118,7 +118,7 @@ export class LocalBrainClient implements BrainClient {
   }
 
   // ── the write side
-  send(id: string, text: string, opts?: { steered?: boolean; fromInbox?: boolean }): Promise<void> {
+  send(id: string, text: string, opts?: { steered?: boolean; fromInbox?: boolean; skill?: { id: string; source: string; path: string; hash: string; framed: string } }): Promise<void> {
     const c = this.resolve(id);
     // `Conversation.send` starts the turn synchronously and its promise settles at the
     // turn's end; this verb answers as the turn is accepted, and the end arrives as an
@@ -153,6 +153,23 @@ export class LocalBrainClient implements BrainClient {
 
   enqueue(id: string, text: string): void {
     this.resolve(id).enqueue(text);
+  }
+
+  // The wire's way to begin work: an id nobody names yet starts a conversation of its
+  // own — a normal registry conversation, with its session, lock and mirror — kept under
+  // the client's id, so a later send to that id continues it and its events carry one
+  // name from the first row. An id already known (pinned, its session's or its process
+  // key) leaves the conversation as it is.
+  start(id: string): void {
+    this.sync();
+    const known = this.brain.registry.live().some((c) => !c.closed
+      && (this.ids.get(c) === id || c.sessionId === id || c.key === id));
+    if (known) return;
+    const c = this.brain.registry.create();
+    this.ids.set(c, id);
+    this.brain.registry.show(c);
+    this.watch(c);
+    this.tell();
   }
 
   // ── the conversations this client knows

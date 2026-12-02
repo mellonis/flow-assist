@@ -137,6 +137,15 @@ export type BrainEvent =
 
 // ─── the door ───────────────────────────────────────────────────────────────
 
+// A skill's framed body, as `/skill` sends it: plain data the model reads as the message.
+export interface SkillSend {
+  id: string;
+  source: string;
+  path: string;
+  hash: string;
+  framed: string;
+}
+
 export interface BrainClient {
   // The read side: the conversation list, and a subscription to its changes. The snapshot
   // is the same object until something drawn in it moves.
@@ -148,9 +157,32 @@ export interface BrainClient {
   events(fn: (ev: BrainEvent) => void): () => void;
   // The write side: the verbs of a conversation. `send` answers when the turn is
   // ACCEPTED, never when it ends — the turn's end arrives as an event.
-  send(id: string, text: string, opts?: { steered?: boolean; fromInbox?: boolean }): Promise<void>;
+  send(id: string, text: string, opts?: { steered?: boolean; fromInbox?: boolean; skill?: SkillSend }): Promise<void>;
   stop(id: string, key: string): void;
   answerConfirm(id: string, ok: boolean): void;
   answerAsk(id: string, text: string): void;
   enqueue(id: string, text: string): void;
 }
+
+// ─── the wire ───────────────────────────────────────────────────────────────
+// One JSON line each way, for the daemon that speaks this door over a socket
+// (`./daemon.ts`, `./client.ts`). A request names a verb and its arguments; the daemon
+// answers its `n` once — with what the verb returns, or with a readable `error` naming
+// the verb the wire cannot carry — and pushes what the read side reports. A verb added
+// later (`attach`) is one more `op`, so both ends grow without a version.
+export interface WireRequest {
+  n: number;
+  op: string;
+  [k: string]: unknown;
+}
+
+export interface WireReply {
+  n: number;
+  ok: boolean;
+  error?: string;
+  [k: string]: unknown;
+}
+
+export type WirePush =
+  | { push: 'snapshot'; snapshot: BrainSnapshot }
+  | { push: 'event'; event: BrainEvent };

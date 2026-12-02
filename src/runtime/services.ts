@@ -172,6 +172,11 @@ export interface HostServices {
   // rig) has neither and builds its own brain.
   brain?: import('../assistant/brain.js').Brain;
   brainClient?: import('../server/protocol.js').BrainClient;
+  // The brain apart, when a `flow-assist serve` daemon answers on this state dir
+  // (`src/server/client.ts`): the wire client for daemon consumers and the TUI's future
+  // attach. The chat itself uses `brainClient` — its local brain — until it draws from
+  // the stream behind this one.
+  daemonClient?: import('../server/protocol.js').BrainClient;
 }
 
 export interface CreateServicesOptions {
@@ -183,6 +188,7 @@ export interface CreateServicesOptions {
   // chat starts neither a mirror nor a lock. Left out: the bundle carries neither.
   brain?: () => import('../assistant/brain.js').Brain;
   brainClient?: () => import('../server/protocol.js').BrainClient;
+  daemonClient?: () => import('../server/protocol.js').BrainClient;
 }
 
 // Why a plugin may not set `key` through its config services, or null: only its own
@@ -225,7 +231,7 @@ export function copyToClipboard(text: string): void {
 // `<plugin>:aiTools` groups carry the run-bearing defs the agent loop needs as
 // `extraTools`. `repo` is accepted (the registry already owns it) but is not
 // consumed directly.
-export function createServices({ config, tools, repo, onExit, brain, brainClient }: CreateServicesOptions): HostServices {
+export function createServices({ config, tools, repo, onExit, brain, brainClient, daemonClient }: CreateServicesOptions): HostServices {
   const cache = createCacheService(config);
   const log = createLogService(config);
   const memory: MemoryService = globalMemoryService(config);
@@ -312,5 +318,10 @@ export function createServices({ config, tools, repo, onExit, brain, brainClient
   // flattening a services view into a tool's ctx must not make a brain by doing it.
   if (brain) Object.defineProperty(services, 'brain', { get: brain });
   if (brainClient) Object.defineProperty(services, 'brainClient', { get: brainClient });
+  // The daemon's own client, when a `flow-assist serve` answers on this state dir: the
+  // seam daemon consumers (and the TUI's attach, later) reach the brain apart through.
+  // The chat keeps `brainClient` — the TUI is not yet a client end to end (see the
+  // report in AGENTS.md's plan): it draws from live conversations of its own brain.
+  if (daemonClient) Object.defineProperty(services, 'daemonClient', { get: daemonClient });
   return services;
 }

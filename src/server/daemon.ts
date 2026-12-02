@@ -1,0 +1,277 @@
+// `flow-assist serve`: the session brain as a daemon (plan: the brain apart, wagon 1).
+// One brain, one process: the registry every conversation is made through, the mirror a
+// menu-bar watcher reads, and the session locks — held here, never by a client. The door
+// is a unix socket in the host state dir (`flow-assist.sock`, 0600), speaking the shapes
+// of `./protocol.ts` as JSON lines: a request per verb, a reply to each, and the read
+// side pushed as it moves.
+//
+// One daemon per state dir. A second `serve` finds the lock beside the socket and
+// refuses to start (`<socket>.lock`, the session lock's stale-takeover rules —
+// src/assistant/sessions.ts); the process that holds it is the one the sessions belong
+// to. The daemon's brain asks (canAsk: true): a y/n parks in the conversation and is
+// answered by whichever client holds the ask, and one with nobody attached simply waits.
+//
+// The daemon runs the host's whole tool world (the plugins the install enables), and its
+// services carry the toast channels into the wire: what the host would show a person the
+// daemon sends a client, redacted at the boundary — a socket leaves this process.
+import fs from 'node:fs';
+import path from 'node:path';
+import { LineSplitter } from '@flow-assist/remote';
+import { hostStateDir, loadConfig } from '../config/load.js';
+import { createBrain } from '../assistant/brain.js';
+import { acquireLock, makeLockToken, releaseLock, sessionsDir } from '../assistant/sessions.js';
+import { redactDeep, redactSecrets } from '../assistant/secrets.js';
+import { LocalBrainClient, servicesForBrain } from './local.js';
+import { createServices } from '../runtime/services.js';
+import { loadPlugins } from '../loader/build.js';
+import { assembleToolRegistry } from '../loader/tools.js';
+import { createPluginRepo, type PluginRepo } from '../loader/repo.js';
+import { fetchPluginFromRegistry } from '../loader/registry-download.js';
+import { projectRoot, availableDir, enabledDir } from '../install.js';
+import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../views/modals.js';
+import type { BrainEvent, SkillSend, WirePush, WireReply, WireRequest } from './protocol.js';
+
+// The built-in modal renderers, as `main` hands them to the loader: a plugin whose shape
+// draws a view reads them, and a daemon loads plugins the same way the TUI does.
+const renders = { chat: renderChatModal, help: renderHelp, log: renderLogModal, reminder: renderReminder };
+
+// Bun's unix-socket API — the two calls this file needs; its full type definitions are
+// not part of the typecheck (the same convention as `packages/remote/src/serve.ts`).
+interface WireSocket { data: PeerState | undefined; write(chunk: Uint8Array): number; end(): void }
+interface PeerState { feed(d: Uint8Array): void; flush(): void; leave(): void }
+declare const Bun: {
+  listen(opts: {
+    unix: string;
+    socket: {
+      open(socket: WireSocket): void;
+      data(socket: WireSocket, data: Uint8Array): void;
+      close(socket: WireSocket): void;
+      error(socket: WireSocket, error: Error): void;
+      drain(socket: WireSocket): void;
+    };
+  }): { stop(force?: boolean): void };
+};
+
+export const DAEMON_SOCKET = 'flow-assist.sock';
+
+// Where the daemon listens: the host state dir's own file, resolved on every call (under
+// `bun test` a temp dir of the process, never the person's).
+export const daemonSocketPath = (): string => path.join(hostStateDir(), DAEMON_SOCKET);
+
+export interface ServeDeps {
+  // The config and the plugin repository `main` already read; a standalone call reads its
+  // own (a test that drives `serve` directly).
+  config?: Record<string, unknown>;
+  repo?: PluginRepo;
+}
+
+// A client as the daemon writes to it: the connection's line queue, and what of the read
+// side it asked for (`subscribe`, `events`).
+interface Peer { send(line: string): void; wants: { snapshot: boolean; events: boolean } }
+
+export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<void> {
+  const socket = path.join(stateDir, DAEMON_SOCKET);
+  const config = deps.config ?? loadConfig();
+  const repo = deps.repo ?? createPluginRepo({
+    availableDir,
+    enabledDir,
+    projectRoot,
+    fetchPlugin: fetchPluginFromRegistry({
+      baseUrl: process.env.FLOW_ASSIST_PLUGIN_REGISTRY_URL,
+      projectId: process.env.FLOW_ASSIST_PLUGIN_REGISTRY_PROJECT,
+      token: process.env.FLOW_ASSIST_PLUGIN_REGISTRY_TOKEN ?? process.env.GITLAB_TOKEN,
+      availableDir,
+    }),
+  });
+  // One lock per daemon, held for its life: a live holder refuses this start; a dead one
+  // (a pid no longer alive on this host) is taken over, as a session lock is.
+  const token = makeLockToken();
+  const lock = acquireLock(stateDir, DAEMON_SOCKET, token);
+  if (lock.status === 'held') {
+    console.error(`flow-assist serve: ${socket} is held by another daemon (pid ${lock.holder.pid}, since ${lock.holder.at}) — nothing started`);
+    process.exitCode = 1;
+    return;
+  }
+  try {
+    // We own the name: a socket file a dead daemon left behind is removed before binding.
+    try { fs.unlinkSync(socket); } catch { /* nothing stale to remove */ }
+    const plugins = await loadPlugins({ config, repo, renders, enabledDir });
+    const tools = assembleToolRegistry({ plugins, config, repo: repo as never });
+    const services = createServices({ config, tools, repo, onExit: () => {} });
+    // The host's channels into one brain: a toast the services raise (a session left
+    // waiting, a background shell's end, the registry's failed park) reaches the wire; the
+    // host side is the base services' own no-ops — nothing here draws.
+    let hub: LocalBrainClient | null = null;
+    const daemonServices = servicesForBrain(services as unknown as Record<string, unknown>, (text) => hub?.toast(text));
+    const brain = createBrain({
+      config: () => config,
+      services: () => daemonServices,
+      // Nothing draws here: a client redraws from the stream it is pushed.
+      notify: () => { /* the wire is the redraw */ },
+      sessionsDir: () => sessionsDir(config),
+      // R7: a y/n round-trips to a client and waits; with none attached it stays parked.
+      canAsk: true,
+      // The daemon is the process that owns its sessions: it flushes them at exit.
+      exitHook: true,
+    });
+    hub = new LocalBrainClient(brain);
+
+    const peers = new Set<Peer>();
+    const broadcast = (frame: WirePush): void => {
+      const line = JSON.stringify(frame);
+      for (const peer of peers) if (frame.push === 'snapshot' ? peer.wants.snapshot : peer.wants.events) peer.send(line);
+    };
+    // Every channel the socket carries leaves this process: a secret is taken out before
+    // it is written, `rows`, `turn-end` and `toast` alike (R17).
+    hub.subscribe(() => broadcast({ push: 'snapshot', snapshot: redactDeep(hub!.snapshot()) }));
+    hub.events((ev) => broadcast({ push: 'event', event: redactDeep(ev) }));
+
+    // The rows a conversation already holds, for a client that arrives mid-session: the
+    // hub says them once to a listener that is dropped at once.
+    const backlog = (): BrainEvent[] => {
+      const got: BrainEvent[] = [];
+      const off = hub!.events((ev) => got.push(ev));
+      off();
+      return got.map((ev) => redactDeep(ev));
+    };
+
+    const answer = (peer: Peer, n: number, body: Record<string, unknown> = {}): void => {
+      peer.send(JSON.stringify({ n, ok: true, ...body } satisfies WireReply));
+    };
+    const refuse = (peer: Peer, n: number, error: string): void => {
+      peer.send(JSON.stringify({ n, ok: false, error } satisfies WireReply));
+    };
+
+    const handle = async (peer: Peer, line: string): Promise<void> => {
+      let req: WireRequest;
+      try { req = JSON.parse(line) as WireRequest; } catch {
+        refuse(peer, 0, 'the daemon reads one JSON request per line');
+        return;
+      }
+      const n = typeof req?.n === 'number' ? req.n : 0;
+      const id = typeof req.id === 'string' ? req.id : '';
+      try {
+        switch (req.op) {
+          case 'snapshot':
+            answer(peer, n, { snapshot: redactDeep(hub!.snapshot()) });
+            return;
+          case 'subscribe':
+            peer.wants.snapshot = true;
+            answer(peer, n);
+            peer.send(JSON.stringify({ push: 'snapshot', snapshot: redactDeep(hub!.snapshot()) } satisfies WirePush));
+            return;
+          case 'events':
+            peer.wants.events = true;
+            answer(peer, n);
+            for (const ev of backlog()) peer.send(JSON.stringify({ push: 'event', event: ev } satisfies WirePush));
+            return;
+          case 'send': {
+            if (!id) { refuse(peer, n, 'send: an id is required'); return; }
+            const opts = sendOpts(req.opts);
+            if (typeof opts === 'string') { refuse(peer, n, opts); return; }
+            // R18: an id nobody names yet begins a conversation of its own, kept under the
+            // client's name; one already known continues.
+            hub!.start(id);
+            await hub!.send(id, typeof req.text === 'string' ? req.text : '', opts);
+            answer(peer, n, { id });
+            return;
+          }
+          case 'stop':
+            hub!.stop(id, typeof req.key === 'string' ? req.key : '');
+            answer(peer, n);
+            return;
+          case 'answerConfirm': {
+            // The wire answers the conversation's own wait; the host-only scopes a live
+            // `Conversation` has — a watched node's, a dismiss — say so instead of no-opping.
+            if (req.by !== undefined && req.by !== 'person') { refuse(peer, n, `answerConfirm by ${String(req.by)} is unavailable over the daemon`); return; }
+            if (req.node !== undefined) { refuse(peer, n, 'answerConfirm for a watched node is unavailable over the daemon'); return; }
+            hub!.answerConfirm(id, req.ok === true);
+            answer(peer, n);
+            return;
+          }
+          case 'answerAsk':
+            hub!.answerAsk(id, typeof req.text === 'string' ? req.text : '');
+            answer(peer, n);
+            return;
+          case 'enqueue':
+            hub!.enqueue(id, typeof req.text === 'string' ? req.text : '');
+            answer(peer, n);
+            return;
+          default:
+            // A verb the wire does not carry is answered by name — never dropped in silence.
+            refuse(peer, n, `${String(req.op ?? 'that')} is unavailable over the daemon`);
+        }
+      } catch (e) {
+        refuse(peer, n, redactSecrets(e instanceof Error ? e.message : String(e)));
+      }
+    };
+
+    const server = Bun.listen({
+      unix: socket,
+      socket: {
+        open(conn) {
+          const queue: Uint8Array[] = [];
+          let gone = false;
+          const flush = (): void => {
+            while (!gone && queue.length) {
+              const head = queue[0]!;
+              const written = conn.write(head);
+              if (written >= head.length) { queue.shift(); continue; }
+              if (written > 0) queue[0] = head.subarray(written);
+              return;
+            }
+          };
+          const peer: Peer = { wants: { snapshot: false, events: false }, send: (line) => { if (gone) return; queue.push(Buffer.from(`${line}\n`)); flush(); } };
+          peers.add(peer);
+          // One streaming decoder here too: a character split across two chunks is
+          // completed by the next one rather than read as two broken halves.
+          const decoder = new TextDecoder();
+          const splitter = new LineSplitter((line) => { void handle(peer, line); });
+          conn.data = {
+            feed: (d) => splitter.feed(decoder.decode(d, { stream: true })),
+            flush,
+            leave: () => { gone = true; queue.length = 0; peers.delete(peer); },
+          };
+        },
+        data(conn, d) { conn.data?.feed(d); },
+        drain(conn) { conn.data?.flush(); },
+        close(conn) { conn.data?.leave(); },
+        error(conn) { conn.data?.leave(); },
+      },
+    });
+    // The person's own account only, as every file the host keeps: the socket is 0600.
+    fs.chmodSync(socket, 0o600);
+    // Kept for the process's life; a listener holds the loop open, so `serve` never returns.
+    void server;
+    console.error(`flow-assist serve: listening on ${socket}`);
+  } catch (e) {
+    releaseLock(stateDir, DAEMON_SOCKET, token);
+    try { fs.unlinkSync(socket); } catch { /* never bound */ }
+    throw e;
+  }
+}
+
+// What a `send` may carry besides the text: the two flags the surface names and the
+// `/skill` body (plain data, the model reads it as the message) — R20. Anything else a
+// host-only call site passes is refused by name, never dropped in silence.
+function sendOpts(raw: unknown): { steered?: boolean; fromInbox?: boolean; skill?: SkillSend } | string {
+  if (raw === undefined) return {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'send: opts must be an object';
+  const opts: { steered?: boolean; fromInbox?: boolean; skill?: SkillSend } = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (key === 'steered' || key === 'fromInbox') {
+      if (value === true) opts[key] = true;
+      continue;
+    }
+    if (key === 'skill') {
+      const skill = value as Record<string, unknown> | null;
+      if (!skill || ['id', 'source', 'path', 'hash', 'framed'].some((f) => typeof skill[f] !== 'string')) {
+        return 'send: skill must carry its id, source, path, hash and framed body';
+      }
+      opts.skill = { id: skill.id as string, source: skill.source as string, path: skill.path as string, hash: skill.hash as string, framed: skill.framed as string };
+      continue;
+    }
+    return `send opts.${key} is unavailable over the daemon`;
+  }
+  return opts;
+}

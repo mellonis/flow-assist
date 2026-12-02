@@ -19,6 +19,7 @@ import { configStartupNotes, guardConfigFiles, inConfigJson, inModelShell, loadC
 import {
   configSource,
   configValue,
+  hostStateDir,
   parseValue,
   setConfigValue,
   unsetConfigValue,
@@ -48,6 +49,8 @@ import { consoleBridge } from './runtime/console-log.js';
 import { Conversation } from './assistant/conversation.js';
 import { oneShotOutcome } from './assistant/oneshot.js';
 import { createBrain } from './assistant/brain.js';
+import { daemonAnswers, SocketBrainClient } from './server/client.js';
+import { daemonSocketPath, serve } from './server/daemon.js';
 import { exitOnSignals, runExitHooks } from './assistant/sessions.js';
 import { ONESHOT_WITHHELD } from './assistant/conversation-turn.js';
 import { createServices } from './runtime/services.js';
@@ -93,6 +96,7 @@ export type ParseResult =
   | { cmd: 'interactive'; args: string[] }
   | { cmd: 'config'; args: string[] }
   | { cmd: 'plugins'; args: string[] }
+  | { cmd: 'serve'; args: string[] }
   | { cmd: 'prompt'; args: string[]; allowWrites?: true }
   | { cmd: 'help'; args: string[] }
   | { cmd: 'version'; args: string[] };
@@ -109,6 +113,7 @@ export function parseCli(argv: string[]): ParseResult {
   if (first === '--version' || first === '-v' || first === 'version') return { cmd: 'version', args };
   if (first === 'config') return { cmd: 'config', args: args.slice(1) };
   if (first === 'plugins') return { cmd: 'plugins', args: args.slice(1) };
+  if (first === 'serve') return { cmd: 'serve', args: args.slice(1) };
   if (args.length === 0) return { cmd: 'interactive', args: [] };
   if (args[0] === '--allow-writes') return { cmd: 'prompt', args: args.slice(1), allowWrites: true };
   return { cmd: 'prompt', args };
@@ -123,7 +128,7 @@ export async function main(argv: string[]): Promise<void> {
   refreshSecrets(config);
   // A settings file changed since it was last accepted is not used (src/config/load.ts,
   // the guard): the app asks about it; with no chat to ask in, the reason is said.
-  if (parsed.cmd === 'config' || parsed.cmd === 'plugins' || parsed.cmd === 'prompt') {
+  if (parsed.cmd === 'config' || parsed.cmd === 'plugins' || parsed.cmd === 'prompt' || parsed.cmd === 'serve') {
     for (const note of configStartupNotes()) console.error(note);
   }
   const repo = createPluginRepo({ availableDir, enabledDir, projectRoot, fetchPlugin });
@@ -153,6 +158,12 @@ export async function main(argv: string[]): Promise<void> {
     case 'interactive':
       gateLlmConfig(config);
       await runInteractive(config, repo);
+      return;
+    case 'serve':
+      // The brain apart: one daemon per state dir, its socket beside the settings. Its
+      // config and the plugin repository are the ones this process just read.
+      gateLlmConfig(config);
+      await serve(hostStateDir(), { config, repo });
       return;
   }
 }
@@ -545,12 +556,17 @@ async function runInteractive(config: Record<string, unknown>, repo: PluginRepo)
   const backend = new TtyBackend(process.stdout, process.stdin, { mouse: mouseOption(config), onConsole: consoleLog.onConsole });
 
   let handle: { unmount(): void } | undefined;
+  // The daemon's client, when one answers on this state dir, made once for the app's life
+  // and closed with it. The App reads it only as `services.daemonClient` — nothing of the
+  // chat does yet (see the seam in services.ts).
+  let daemon: SocketBrainClient | null = null;
   // Guards against a second call landing while the first is still waiting on remote
   // plugins to stop — the exit path runs once.
   let exiting = false;
   const onExit = () => {
     if (exiting) return;
     exiting = true;
+    try { daemon?.close(); } catch { /* a closed connection is already gone */ }
     // The sessions' exit hooks first, while nothing has been awaited: every live
     // conversation is saved, unlocked and closed, and each task still running says so in
     // its session's journal (./assistant/registry.ts, `closeAll`). The unmount after it
@@ -576,8 +592,15 @@ async function runInteractive(config: Record<string, unknown>, repo: PluginRepo)
   // listener, so the sessions' exit hooks run before its unmount; one arriving again
   // finds `exiting` set.
   exitOnSignals(onExit);
+  // The daemon's door, when one answers on this state dir: the socket client is handed
+  // to the app's services for daemon consumers and the TUI's future attach. The chat
+  // still runs its own brain in-process (see `daemonClient` in services.ts and app.tsx):
+  // the TUI is not yet a client end to end, and a daemon's sessions reading `held` in the
+  // picker is the lock's true answer, not breakage.
+  const socket = daemonSocketPath();
+  const daemonClient = (await daemonAnswers(socket)) ? () => (daemon ??= new SocketBrainClient(socket)) : undefined;
   const pluginsNote = await missingPluginsNote(repo);
-  handle = await renderApp(backend, { plugins, config, renders: {}, tools: registry, onExit, pluginsNote: pluginsNote ?? undefined, loadNotes, consoleLog, late, untrusted, trustNotes: [...trustNotes, ...memoryRecordNotes()], site });
+  handle = await renderApp(backend, { plugins, config, renders: {}, tools: registry, onExit, pluginsNote: pluginsNote ?? undefined, loadNotes, consoleLog, late, untrusted, trustNotes: [...trustNotes, ...memoryRecordNotes()], site, ...(daemonClient ? { daemonClient } : {}) });
 }
 
 // ─── help text ────────────────────────────────────────────────────────────────
@@ -590,6 +613,8 @@ function printUsage(): void {
       '  flow-assist                       Start the interactive TUI',
       '  flow-assist config <cmd> ...      get|set|unset|help on host config',
       '  flow-assist plugins <cmd> ...     ls|install|trust|remove|update plugins',
+      '  flow-assist serve                 Run the session brain as a daemon (the TUI',
+      '                                    attaches to it when its socket answers)',
       '  flow-assist <prompt>              One-shot chat with the loaded tool registry;',
       '                                    it declines every write, as it cannot ask',
       '  flow-assist --allow-writes <prompt>',
