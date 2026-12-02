@@ -396,15 +396,31 @@ test('SIGKILL the client mid-turn: the daemon finishes the turn and the mirror k
   let working: { file: string; state: Record<string, unknown> } | undefined;
   await settleUntil(() => !!(working = mirrorOf(daemon, 'working')), 10_000);
   expect(working!.state.pid).toBe(daemon.proc.pid);
-  const lock = path.join(path.dirname(working!.file), path.basename(working!.file).replace(/\.state\.json$/, '.lock'));
-  expect((JSON.parse(fs.readFileSync(lock, 'utf8')) as { pid: number }).pid).toBe(daemon.proc.pid);
+  const sessionDir = path.dirname(working!.file);
+  const sessionId = path.basename(working!.file).replace(/\.state\.json$/, '');
+  const lockFile = path.join(sessionDir, `${sessionId}.lock`);
+  const journalFile = path.join(sessionDir, `${sessionId}.log.jsonl`);
+  // The lock and the journal as they stand with the turn running: what a client's death
+  // must not touch.
+  const lockBefore = fs.readFileSync(lockFile, 'utf8');
+  const journalBefore = fs.readFileSync(journalFile, 'utf8');
+  expect((JSON.parse(lockBefore) as { pid: number }).pid).toBe(daemon.proc.pid);
 
   child.kill('SIGKILL');
   await child.exited;
-  // The death of a client is not the end of a run: the turn is still in flight (nobody
-  // stopped it) and the mirror still says `working`.
+  // Let the daemon hear the socket close: the death of a client is not the end of a run,
+  // and it releases nothing and writes nothing of its own on the way out.
+  await new Promise((r) => setTimeout(r, 250));
   expect(model.requests.length).toBe(1);
   expect(mirrorOf(daemon, 'working')).toBeDefined();
+  // R12's negative, the part a "tidy up the departing client" regression would break: the
+  // session's lock is still the one the daemon took — same file, same pid, same token,
+  // never released and re-acquired by anyone — and the daemon's journal gained no closing
+  // line and no second flush (a close or an abort would write the turn's `end`; a flush
+  // would release the lock above).
+  expect(fs.existsSync(lockFile)).toBe(true);
+  expect(fs.readFileSync(lockFile, 'utf8')).toBe(lockBefore);
+  expect(fs.readFileSync(journalFile, 'utf8')).toBe(journalBefore);
 
   // A reopened view attaches to the same work: the list names the session, its status and
   // the rows it already holds — everything a client that was away needs. Attaching twice
@@ -429,8 +445,6 @@ test('SIGKILL the client mid-turn: the daemon finishes the turn and the mirror k
   // it is stale by a dead pid — the first later owner takes it over.
   daemon.proc.kill('SIGKILL');
   await daemon.proc.exited;
-  const sessionDir = path.dirname(working!.file);
-  const sessionId = path.basename(working!.file).replace(/\.state\.json$/, '');
   expect(acquireLock(sessionDir, sessionId, 'task-4-takeover').status).toBe('acquired');
 }, 30_000);
 
