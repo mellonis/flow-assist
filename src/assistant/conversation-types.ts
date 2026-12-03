@@ -327,8 +327,10 @@ export interface InboxItem {
   job?: { id: string; command: string; lines?: number };
 }
 // Tool names a run a tool starts through the host's model service is never offered: a nested
-// run has no parent to ask and no child to answer.
-export const NESTED_WITHHELD: readonly string[] = ['ask_parent', 'answer_child'];
+// run has no parent to ask, no child to answer, and no session of its own to declare an
+// outcome in (it is handed the caller's tool context, whose `setOutcome` may be absent or
+// may belong to a conversation the nested run does not own).
+export const NESTED_WITHHELD: readonly string[] = ['ask_parent', 'answer_child', 'set_outcome'];
 // A plugin's post as an inbox item.
 export function pluginItem(text: string, quiet = false): InboxItem {
   return { kind: 'message', from: { key: 'plugin', label: 'a plugin', what: 'plugin' }, text, quiet };

@@ -10,6 +10,7 @@ import { closeRigs, conversationRig } from '../../__tests__/helpers/conversation
 import { firstUser, type RecordedRequest, ScriptedModel } from '../../__tests__/helpers/scripted.ts';
 import { homeIn } from '../../__tests__/helpers/session-files.ts';
 import { loadSession, saveSession } from '../sessions.ts';
+import { buildSecretSet, setActiveSecrets } from '../secrets.ts';
 import { OUTCOME_TEXT_MAX } from '../outcome.ts';
 import { MEMORY_TEXT_MAX } from '../../runtime/services/memory.ts';
 
@@ -175,6 +176,37 @@ test('the conversation owns the declaration\'s shape: one clean line within the 
   expect(() => rig.conv.setOutcome({ status: 'failed', summary: 'x'.repeat(301) })).toThrow('300');
   expect(rig.conv.outcome).toMatchObject({ status: 'done', artifact: 'a b' });
   expect(rig.conv.outcome!.summary).toBeUndefined();
+});
+
+test('the note row redacts a secret and carries no control character', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'Hi.' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('go');
+  await rig.idle();
+
+  // The note row is a display choke point like every other: a secret the model wrote
+  // into a declaration is marked on the screen, never printed.
+  const token = 'sk-live-0123456789abcdef';
+  setActiveSecrets(buildSecretSet({}, { WIKI_TOKEN: token }));
+  try {
+    rig.conv.setOutcome({ status: 'done', artifact: `draft ${token}`, summary: `use ${token}` });
+    const line = String(rig.conv.currentRows().filter((m) => m.role === 'note').at(-1)?.content);
+    expect(line).toContain('‹secret');
+    expect(line).not.toContain(token);
+    // The journal keeps the same line the screen drew.
+    expect(noteLines(rig).at(-1)).toBe(line);
+  } finally {
+    setActiveSecrets(null);
+  }
+
+  // A control character is stripped when the declaration enters, so a terminal never
+  // receives the row the model tried to write.
+  rig.conv.setOutcome({ status: 'done', summary: '\u001b[31mred\u001b[0m' });
+  expect(rig.conv.outcome!.summary).toBe('[31mred [0m');
+  const line = String(rig.conv.currentRows().filter((m) => m.role === 'note').at(-1)?.content);
+  expect(line).not.toContain('\u001b');
+  expect(line).toContain('[31mred');
 });
 
 test('a saved outcome is read only where it holds the shape the mirror relies on', async () => {

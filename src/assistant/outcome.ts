@@ -27,7 +27,9 @@ export const OUTCOME_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 export function outcomeInput(o: { status?: unknown; artifact?: unknown; summary?: unknown }): OutcomeInput | string {
   const status = o.status;
   if (status !== 'done' && status !== 'failed') return 'set_outcome: status must be "done" or "failed" — nothing was recorded.';
-  const clean = (v: unknown): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
+  // One line of plain text: whitespace and control characters become one space, as a
+  // header label is held (`headLabel`) — this string is drawn on a terminal.
+  const clean = (v: unknown): string => (typeof v === 'string' ? v.replace(/[\s\p{Cc}]+/gu, ' ').trim() : '');
   const artifact = clean(o.artifact);
   const summary = clean(o.summary);
   for (const [key, text] of [['artifact', artifact], ['summary', summary]] as const) {

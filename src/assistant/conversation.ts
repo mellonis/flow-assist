@@ -1212,7 +1212,8 @@ export class Conversation {
   // session itself. One note row tells the person and the journal; the field rides the
   // session file. The stamp is the conversation's own — a model cannot send a time —
   // and the shape is the conversation's to hold (src/assistant/outcome.ts): one clean
-  // line within the cap, or a refusal and nothing recorded.
+  // line within the cap, or a refusal and nothing recorded. The row is a display choke
+  // point like every other: the model's words are redacted before they are drawn.
   setOutcome(o: OutcomeInput): void {
     const made = outcomeInput(o);
     if (typeof made === 'string') throw new Error(made);
@@ -1223,7 +1224,7 @@ export class Conversation {
       at: new Date().toISOString(),
     };
     this.outcome = outcome;
-    this.noteRow(outcomeLine(outcome));
+    this.noteRow(redactSecrets(outcomeLine(outcome)));
     this.persist();
   }
 

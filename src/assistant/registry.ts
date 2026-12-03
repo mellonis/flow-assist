@@ -236,6 +236,10 @@ export class ConversationRegistry {
       title: parts.title,
       messages: parts.messages as unknown as Record<string, unknown>[],
       api: parts.api as unknown as Record<string, unknown>[],
+      // A branch's work has not declared anything: the parent's terminal state is not
+      // the branch's. The branch's own work declares its own outcome (the save-fingerprint
+      // fork is different: it is the same conversation, and keeps the latest declaration).
+      outcome: undefined,
     };
     const dir = this.init.sessionsDir();
     const home = dir ? prev.homes.get(snap.id) ?? projectHome(dir, snap.project ?? null) : null;

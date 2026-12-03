@@ -268,3 +268,30 @@ test('fork of an aside asked mid-call has no orphaned pair and a closed turn', a
   expect(rig.conv.api.at(-1)).toMatchObject({ role: 'assistant', content: 'The fixture races.' });
   expect(JSON.stringify(branch.api)).toBe(branchJson);
 });
+
+test('a fork starts with no outcome — the branch declares its own work, the parent keeps its', async () => {
+  const model = new ScriptedModel();
+  const aside = model.when((req) => String(req.messages.at(-1)?.content ?? '').includes('why does the fixture race?'));
+  aside.script([{ text: 'Because the fixture races.' }]);
+  model.script([{ text: 'The fixture races in step two.' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('tell me about the fixture');
+  const prev = rig.conv;
+  prev.setOutcome({ status: 'done', artifact: '!123', summary: 'the parent finished' });
+  prev.save();
+
+  const ask = asideAsked(rig, 'why does the fixture race?');
+  await rig.until(ask.done);
+  const btwBranch = forked(rig, ask.btwId);
+  const slashBranch = rig.registry.forkOf(prev, forkParts(rig));
+
+  // The branch's own work has not declared anything: the parent's terminal state is not
+  // the branch's, whatever the rows it copied said.
+  for (const branch of [btwBranch, slashBranch]) {
+    expect(branch.outcome).toBeUndefined();
+    expect(rig.sessionFile(branch.sessionId!)?.outcome).toBeUndefined();
+  }
+  // The parent keeps what it declared.
+  expect(prev.outcome).toMatchObject({ status: 'done', artifact: '!123', summary: 'the parent finished' });
+  expect(rig.sessionFile(prev.sessionId!)?.outcome).toMatchObject({ status: 'done', artifact: '!123' });
+});

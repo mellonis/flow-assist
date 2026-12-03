@@ -123,7 +123,7 @@ test('a run a child\'s tool starts through ctx.chatLLM is offered what the child
   }
 });
 
-test('a run a session\'s or a one-shot\'s tool starts is offered neither ask_parent nor answer_child', async () => {
+test('a run a session\'s or a one-shot\'s tool starts is offered neither ask_parent, answer_child nor set_outcome', async () => {
   const seen: Record<string, any>[] = [];
   const chatLLM = (async (_wire: unknown[], o: Record<string, any> = {}) => {
     seen.push({ ...o });
@@ -134,6 +134,7 @@ test('a run a session\'s or a one-shot\'s tool starts is offered neither ask_par
     const c = new Conversation(fakeDeps({ chatLLM }), kind === 'oneshot' ? { kind, policy: { kind: 'none' } } : { kind });
     await c.send('go');
     await seen[0]!.toolCtx.chatLLM([{ role: 'user', content: 'nested' }], {});
-    expect(seen[1]!.withholdTools).toEqual(expect.arrayContaining(['ask_parent', 'answer_child']));
+    // The exact list: the next tool withheld from a nested run has to be deliberate.
+    expect(seen[1]!.withholdTools).toEqual(['ask_parent', 'answer_child', 'set_outcome']);
   }
 });

@@ -36,6 +36,10 @@ with `post`), and `model-shell` is refused. `post` is outside data only: `origin
 required and must be `plugin`; `person` is refused (use `resume`), and `model-shell` is
 refused.
 
+A `resume` queued onto a running turn follows that turn's queue policy: when the turn
+fails, the queued text is parked exactly as the person's own queued message is, and starts
+no turn of its own.
+
 The `origin` is a CLAIM, not a proof. A same-user process can forge it — it could write the
 session files themselves. The socket is `0600` in the host state dir, so the boundary is the
 machine's user by construction. What the marking stops is the accident:
