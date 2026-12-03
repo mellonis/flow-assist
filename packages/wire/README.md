@@ -23,7 +23,11 @@ removing or renaming a property, changing a type, tightening `required`, or shri
 The answer verbs (`answerConfirm`, `answerAsk`, `setQuestion`, `answerQuestion`,
 `stepParentAsk`) carry the ask's fate under a reply's `outcome`: `applied`, `stale` (first
 submit wins) or `refused` in its own words. `markRead` moves a session's `done` to `idle`,
-changing nothing else.
+changing nothing else. `resume` writes the person's own words into a living session (idle →
+a turn, working → the person's queue; a closed one is refused), and `post` writes outside
+data framed as a plugin's message. Both carry an `origin` (`person`, `plugin`,
+`model-shell`), and the daemon refuses a model-run process so it never poses as the
+person.
 
 ## Writing a client from the artifact
 

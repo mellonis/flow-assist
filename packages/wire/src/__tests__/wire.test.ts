@@ -66,6 +66,9 @@ const requests: Record<string, Record<string, unknown>> = {
   askConfirm: { op: 'askConfirm', id: 's1', request: { title: 'Skill', line: 'Trust it?', hint: 'y/n' }, name: 'skill' },
   askUser: { op: 'askUser', id: 's1', questions: [{ question: 'Which?', options: [{ label: 'One' }, { label: 'Two' }] }] },
   enqueue: { op: 'enqueue', id: 's1', text: 'later' },
+  resume: { n: 20, op: 'resume', id: 's1', text: 'carry on', origin: 'person' },
+  post: { n: 21, op: 'post', id: 's1', text: 'outside data', origin: 'plugin' },
+  'resume/model-shell': { n: 22, op: 'resume', id: 's1', text: 'pose', origin: 'model-shell' },
 };
 
 // Every reply the daemon writes today (src/server/daemon.ts): one per answer shape.

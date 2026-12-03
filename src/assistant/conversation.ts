@@ -37,7 +37,7 @@ import type { ViewRecord } from './views.js';
 import type { ToolDef } from '../loader/tools.js';
 import { workspaceFor } from './workspace.js';
 import { asBackgroundWork, asConversationWork, asForegroundWork, outsideWork, workOwner } from '../runtime/background-work.js';
-import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type SendOptions, type TurnEnd, type TreeNode, type ViewPort } from './conversation-types.js';
+import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, pluginItem, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type SendOptions, type TurnEnd, type TreeNode, type ViewPort, type WriteOrigin } from './conversation-types.js';
 import { outcomeInput } from './outcome.js';
 import {
   applySession, closeOwnFile, currentProject, ensureSessionId, journal, journaledChatLLM, journalTo, journalToOwnFile, keepPersonWork, markRead, markSeen, newSubJournalId, persist, pushNote,
@@ -889,12 +889,27 @@ export class Conversation {
     this.syncQueue();
     return next.text;
   }
-  // The person writes to this subagent. `started`: it was idle, and a turn begins (queued
-  // for a slot when none is free); `queued`: it works, and the text reaches it at its next
-  // step; otherwise why it takes nothing.
-  receive(text: string): { sent: 'started' | 'queued' } | { refused: string } {
+  // A message written into this conversation from outside this process. A SESSION takes the
+  // person's words: idle → a turn, working → the person's queue (the chat's own ⏎ boundary
+  // policy). A voice that is not the person's is refused here — outside data has `post`,
+  // whose frame says whose words they are not — and a closed session takes nothing.
+  // `started`: it was idle, and a turn begins; `queued`: it works, and the text reaches it
+  // at its next boundary; otherwise why it takes nothing. A subagent's later turn is the
+  // same verb, with no outside origin.
+  receive(text: string, origin: WriteOrigin = 'person'): { sent: 'started' | 'queued' } | { refused: string } {
     const q = text.trim();
     if (!q) return { refused: 'nothing to send' };
+    if (this.kind === 'session') {
+      if (this.isClosed || this.stopRequested) return { refused: 'the session has stopped' };
+      if (origin === 'model-shell') return { refused: 'a model-run process cannot write as the person — post the data instead' };
+      if (origin !== 'person') return { refused: 'only the person resumes a session — post outside data instead' };
+      // The record says which origin wrote; the text itself is the person's, by the same
+      // seam the chat's own message takes.
+      this.noteRow(`resumed from outside (origin: ${origin})`);
+      if (this.busy) { this.enqueue(q); return { sent: 'queued' }; }
+      void this.send(q);
+      return { sent: 'started' };
+    }
     if (!this.staying) return { refused: `${this.label} takes no messages — only a subagent you started does` };
     if (this.isClosed || this.stopRequested) return { refused: `${this.label} has stopped` };
     if (!this.idleNow) { this.enqueue(q); return { sent: 'queued' }; }
@@ -903,6 +918,21 @@ export class Conversation {
     this.parent?.treeChanged(this.parent);
     this.resume(q);
     return { sent: 'started' };
+  }
+
+  // Outside data written into a living session from another process: a plugin's post,
+  // framed as such (`deliver(pluginItem(…))`, so `frameItem` holds the framing) and never
+  // the person's words. One note row in the journal says which origin wrote; a closed
+  // session takes nothing.
+  post(text: string, origin: WriteOrigin = 'plugin'): { ok: true } | { refused: string } {
+    const q = text.trim();
+    if (!q) return { refused: 'nothing to post' };
+    if (this.isClosed || this.stopRequested) return { refused: 'the session has stopped' };
+    if (origin === 'model-shell') return { refused: 'a model-run process cannot write into a session' };
+    if (origin !== 'plugin') return { refused: "outside data is posted by a plugin — resume writes the person's words" };
+    this.noteRow(`posted from outside (origin: ${origin})`);
+    this.deliver(pluginItem(q));
+    return { ok: true };
   }
   // The end of an idle subagent: the parent's journal says it was stopped by the person,
   // its file is closed, and its row is gone.

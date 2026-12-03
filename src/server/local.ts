@@ -12,7 +12,7 @@ import type { Brain } from '../assistant/brain.js';
 import type { Conversation } from '../assistant/conversation.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { ChatMsg, PendingConfirm } from '../assistant/conversation-types.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConversationInfo, ConversationStatus, ConvDraw, MarkReadOutcome, RowData, SnapData } from './protocol.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConversationInfo, ConversationStatus, ConvDraw, MarkReadOutcome, RowData, SnapData, WriteOrigin, WriteOutcome } from './protocol.js';
 import { emptyDraw } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
@@ -256,6 +256,24 @@ export class LocalBrainClient implements BrainClient {
 
   enqueue(id: string, text: string): void {
     this.resolve('enqueue', id).enqueue(text);
+  }
+
+  // The person's own words into a living session from outside: idle → a turn, working →
+  // the queue. A closed or unknown session is refused in the verb's own words, and a
+  // voice that is not the person's is refused before anything begins.
+  async resume(id: string, text: string, origin: WriteOrigin = 'person'): Promise<WriteOutcome> {
+    const c = this.target(id);
+    if (!c) return { refused: notLive('resume', id).error };
+    const sent = c.receive(text, origin);
+    return 'refused' in sent ? { refused: `resume: ${sent.refused}` } : { ok: true };
+  }
+
+  // Outside data into a living session: the inbox's framing, never the person's words.
+  async post(id: string, text: string, origin: WriteOrigin = 'plugin'): Promise<WriteOutcome> {
+    const c = this.target(id);
+    if (!c) return { refused: notLive('post', id).error };
+    const posted = c.post(text, origin);
+    return 'refused' in posted ? { refused: `post: ${posted.refused}` } : { ok: true };
   }
 
   // A y/n the chat's own flows open on a conversation (the `/agent` and `/skill` trust

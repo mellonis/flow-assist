@@ -13,8 +13,9 @@
 import fs from 'node:fs';
 import { LineSplitter } from '@flow-assist/remote';
 import { WIRE_V } from '@flow-assist/wire';
+import { inModelShell } from '../config/load.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConvDraw, ConversationInfo, MarkReadOutcome, RowData } from './protocol.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConvDraw, ConversationInfo, MarkReadOutcome, RowData, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -275,6 +276,41 @@ export class SocketBrainClient implements BrainClient {
     });
   }
   enqueue(id: string, text: string): void { this.push({ op: 'enqueue', id, text }); }
+
+  // The person's own words into a living session. The origin is what THIS process can
+  // establish about itself, read from the same marker the model's commands carry
+  // (`FLOW_ASSIST_MODEL_SHELL=1`, src/config/load.ts): such a process says so on the wire
+  // and the daemon refuses it. A voice that is not the person's never becomes the person's
+  // words here; `post` frames outside data as data.
+  resume(id: string, text: string): Promise<WriteOutcome> {
+    return this.writeOp('resume', { op: 'resume', id, text, origin: inModelShell() ? 'model-shell' : 'person' });
+  }
+
+  // Outside data into a living session: the inbox's framing, never the person's words.
+  post(id: string, text: string): Promise<WriteOutcome> {
+    return this.writeOp('post', { op: 'post', id, text, origin: inModelShell() ? 'model-shell' : 'plugin' });
+  }
+
+  // One write verb's frame and its answer: taken up, or refused with the daemon's words.
+  // The frame is an action, never a read — a drop settles it as lost, not as something to
+  // ask again (a verb already on the wire is never repeated).
+  private writeOp(verb: string, body: Record<string, unknown>): Promise<WriteOutcome> {
+    const refusal = (got: Record<string, unknown>): WriteOutcome => ({
+      refused: typeof got.error === 'string' ? got.error : `${verb}: the daemon refused the request`,
+    });
+    return new Promise<WriteOutcome>((resolve) => {
+      const n = ++this.seq;
+      const frameBody = { n, ...body };
+      this.pending.set(n, {
+        body: frameBody,
+        take: () => resolve({ ok: true }),
+        refused: (got) => resolve(refusal(got)),
+        fail: (e) => resolve({ refused: `${verb}: ${e.message}` }),
+        lost: () => resolve({ refused: `${verb}: the request was lost with the connection` }),
+      });
+      this.push(frameBody);
+    });
+  }
 
   // One answer verb's frame and the fate its reply carries: `applied`, `stale` or
   // `refused` with the daemon's words. The frame is an action, never a read — a drop
