@@ -208,7 +208,7 @@ test('serve --stop says its outcome on the right stream and exit code', async ()
     expect(timeout.err).toEqual(['the daemon did not stop']);
     expect(process.exitCode).toBe(1);
   } finally {
-    process.exitCode = before;
+    process.exitCode = before ?? 0;
   }
 });
 
@@ -226,7 +226,7 @@ test('a failed stop says its words on stderr, redacted', async () => {
   } finally {
     setSecretsEnv(null);
     refreshSecrets(undefined);
-    process.exitCode = before;
+    process.exitCode = before ?? 0;
   }
 });
 
@@ -240,6 +240,6 @@ test('a bare word after serve prints the usage text on stderr and exits 2', asyn
     expect(usage.err.join('\n')).toContain('flow-assist serve --stop');
     expect(process.exitCode).toBe(2);
   } finally {
-    process.exitCode = before;
+    process.exitCode = before ?? 0;
   }
 });

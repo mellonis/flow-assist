@@ -3,8 +3,8 @@
 // and then the same TUI on it, `config …` → the config subcommand
 // (get/set/unset/help on the host schema), `plugins ls|install|trust|remove|update` →
 // the plugin repo, `serve …` → the brain daemon, any other argv → a one-shot `<prompt>`:
-// one headless conversation (src/assistant/oneshot.ts), and `--help`/`--version`. An
-// argv the top parse cannot honour is a usage refusal.
+// one headless conversation (src/assistant/oneshot.ts), and `--help`/`--version`. `--daemon`
+// beside anything else is a usage refusal.
 //
 // The program's entry point is `cli.ts`, which sets NODE_ENV only while it imports this
 // module (see there); this one is never run directly, so a test imports its pure
@@ -93,8 +93,8 @@ async function missingPluginsNote(repo: PluginRepo): Promise<string | null> {
 }
 
 // The classified command. `prompt` keeps the full argv so `main` can join it into
-// the user's prompt text; `config`/`plugins` keep the subcommand args. `usage` is argv the
-// top parse cannot honour — a refusal, never a prompt.
+// the user's prompt text; `config`/`plugins` keep the subcommand args. `usage` is argv
+// carrying `--daemon` beside anything else — a refusal, never a prompt.
 export type ParseResult =
   | { cmd: 'interactive'; args: string[] }
   | { cmd: 'daemon'; args: string[] }
@@ -193,7 +193,7 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
       // The shared brain first, the TUI on it after — and no local brain when the daemon
       // does not come up (runDaemonTui says the honest line and stops).
       gateLlmConfig(config);
-      await runDaemonTui(hostStateDir(), () => runInteractive(config, repo), io);
+      await runDaemonTui(hostStateDir(), io, () => runInteractive(config, repo));
       return;
     case 'serve': {
       // The brain apart: one daemon per state dir, its socket beside the settings. `--stop`
@@ -242,6 +242,14 @@ export async function runServeStop(
   }
 }
 
+// The one line a daemon that did not come up is said with, by both `serve --detach` and
+// `--daemon`: it names the log the child's own words are in and never quotes them, as the
+// log can carry a secret. Not coming up is a failure, so the exit is 1.
+function daemonNotUp(io: ConfigIo, log: string): void {
+  io.err(`the daemon did not come up — see ${log}`);
+  process.exitCode = 1;
+}
+
 // `serve --detach`'s lines, in the CLI family's words: a raised daemon and one already
 // running are both goal states (exit 0) and go to stdout; a raise that did not come up is
 // a failure (exit 1) and goes to stderr, naming the log the child's own words are in —
@@ -261,8 +269,7 @@ export async function runServeDetach(
       io.out(`a daemon is already running (pid ${outcome.pid})`);
       return;
     case 'failed':
-      io.err(`the daemon did not come up — see ${outcome.log}`);
-      process.exitCode = 1;
+      daemonNotUp(io, outcome.log);
       return;
   }
 }
@@ -271,20 +278,17 @@ export async function runServeDetach(
 // interactive entry runs only on it — `'started'` and `'running'` are the same happy path,
 // so nothing is said before the screen takes over. A raise that did not come up stops
 // here: the honest line names the log (never quoting it, as it can carry a secret), the
-// exit is 1, and no TUI starts on a local brain the person did not ask for. `tui` is the
-// interactive entry and `raise` is the seam a test drives the outcomes through.
+// exit is 1, and no TUI starts on a local brain the person did not ask for. `io` is where
+// the lines go, `tui` is the interactive entry and `raise` is the seam a test drives the
+// outcomes through.
 export async function runDaemonTui(
   stateDir: string,
-  tui: () => Promise<void>,
   io: ConfigIo = consoleIo,
+  tui: () => Promise<void>,
   raise: (dir: string) => Promise<DetachOutcome> = startDetachedDaemon,
 ): Promise<void> {
   const outcome = await raise(stateDir);
-  if (outcome.kind === 'failed') {
-    io.err(`the daemon did not come up — see ${outcome.log}`);
-    process.exitCode = 1;
-    return;
-  }
+  if (outcome.kind === 'failed') return daemonNotUp(io, outcome.log);
   await tui();
 }
 

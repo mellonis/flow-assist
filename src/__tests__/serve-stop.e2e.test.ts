@@ -143,8 +143,8 @@ test('flow-assist --daemon leaves a daemon up behind a TUI that then quits', asy
   const err: string[] = [];
   await runDaemonTui(
     stateDir,
-    async () => { quit = true; },
     { out: (l: string) => out.push(l), err: (l: string) => err.push(l) },
+    async () => { quit = true; },
     (d) => startDetachedDaemon(d, { deadlineMs: 20_000, env }),
   );
 

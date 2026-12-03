@@ -149,7 +149,7 @@ test('a deadline failure redacts its words and never quotes the log', async () =
   } finally {
     setSecretsEnv(null);
     refreshSecrets(undefined);
-    process.exitCode = before;
+    process.exitCode = before ?? 0;
   }
 });
 
@@ -231,6 +231,6 @@ test('serve --detach says its outcome on the right stream and exit code', async 
     expect(failed.err).toEqual(['the daemon did not come up — see /state/flow-assist.serve.log']);
     expect(process.exitCode).toBe(1);
   } finally {
-    process.exitCode = before;
+    process.exitCode = before ?? 0;
   }
 });
