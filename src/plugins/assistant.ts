@@ -2958,7 +2958,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   }
                   const framed = `${frameSkill(skill, skill.body)}\n\n${line.text || SKILL_DEFAULT_TEXT}`;
                   const sent = await client.send(conv.key, skillTyped(id, line.text), { skill: { id, source: skill.source.kind, path: skill.path, hash: skill.hash, framed } });
-                  if (!sent) { setField(typed); setError('/skill: nothing was sent — an answer is coming'); host.notify(); }
+                  if (!sent) { setField(typed); setError('/skill: the send did not take — an answer is coming, or the connection went away'); host.notify(); }
                 })();
                 return;
               }

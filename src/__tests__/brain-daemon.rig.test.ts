@@ -529,6 +529,34 @@ test('a /skill send crosses the wire, and a verb the wire cannot carry is answer
   expect(unsendable).toEqual({ n: 9, ok: false, error: 'send opts.bogus is unavailable over the daemon' });
 });
 
+test('a y/n parked by a connection that ends stays offered, and the next client settles it', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'ready' }]);
+  const daemon = startDaemon(model);
+  const first = connect(daemon);
+  const firstEvents: BrainEvent[] = [];
+  first.events((ev) => firstEvents.push(ev));
+  await first.send('desk', 'begin');
+  await settleUntil(() => firstEvents.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'), 20_000);
+
+  // The chat's own y/n (`askConfirm`) is parked by a connection that then ends: the ask is
+  // the daemon's, and the asking connection's death says nothing about it.
+  const parked = await rawLine(daemon.socket, { n: 1, op: 'askConfirm', id: 'desk', request: { title: 'skill «demo»', line: '/skill demo', hint: 'the person may load it' }, name: 'skill' });
+  expect(parked.ok).toBe(true);
+
+  // The next client is offered the same ask and answers it; the daemon settles the parked
+  // flow and tells the stream.
+  const next = connect(daemon);
+  const nextEvents: BrainEvent[] = [];
+  next.events((ev) => nextEvents.push(ev));
+  const before = await next.attach();
+  expect(before.conversations.find((c) => c.id === 'desk')!.ask).toMatchObject({ kind: 'confirm', body: 'skill «demo»' });
+  next.answerConfirm('desk', true);
+  await settleUntil(() => nextEvents.some((ev) => ev.type === 'ask-done' && ev.id === 'desk' && ev.ok === true), 5_000);
+  expect((await next.attach()).conversations.find((c) => c.id === 'desk')!.ask).toBeNull();
+}, 30_000);
+
 test('a dropped connection reconnects and re-subscribes; the daemon that answers again takes over the stale lock', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());

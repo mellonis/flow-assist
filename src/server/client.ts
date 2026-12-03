@@ -87,6 +87,10 @@ interface Pending {
   take: (got: Record<string, unknown>) => void;
   fail: (e: Error) => void;
   read?: true;
+  // Settled by an event, not by its reply (`askConfirm`): the reply only says the ask
+  // parked, and the daemon's `ask-done` settles it — a whole frame already parked survives
+  // the connection, so a drop must not resolve it as nobody's consent.
+  eventSettled?: true;
   lost?: () => void;
 }
 
@@ -198,8 +202,9 @@ export class SocketBrainClient implements BrainClient {
 
   // ── the write side
   // Fire and turn: the promise answers as the turn is ACCEPTED (never at its end) — true
-  // when the daemon took it up, false when nothing was sent (something already running,
-  // a daemon that is stopping). Its end arrives as an event.
+  // when the daemon took it up; false when it refused (something already running, a daemon
+  // that is stopping) or when the reply died with the connection, so nothing says the turn
+  // began. Its end arrives as an event.
   send(id: string, text: string, opts?: { steered?: boolean; fromInbox?: boolean; skill?: { id: string; source: string; path: string; hash: string; framed: string } }): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
       const n = ++this.seq;
@@ -241,6 +246,7 @@ export class SocketBrainClient implements BrainClient {
       this.hostAsks.set(id, queue);
       this.pending.set(n, {
         body,
+        eventSettled: true,
         take: () => { /* parked: the ask-done event settles this one */ },
         fail: (e) => {
           const q = this.hostAsks.get(id);
@@ -371,7 +377,7 @@ export class SocketBrainClient implements BrainClient {
     // `close()`.
     const queued = new Set(this.queue.map((f) => f.n));
     for (const [n, waiting] of this.pending) {
-      if (waiting.read === true || queued.has(n)) continue;
+      if (waiting.read === true || waiting.eventSettled === true || queued.has(n)) continue;
       this.pending.delete(n);
       waiting.lost?.();
     }

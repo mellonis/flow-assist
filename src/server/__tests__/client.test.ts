@@ -217,6 +217,45 @@ test('a screen is one object until something in it moves, empty ids included', a
   expect(client.draw('desk')).toBe(second);
 });
 
+// A y/n the chat's own flow opened (`askConfirm`) is settled by the `ask-done` EVENT, not
+// by its reply: a whole frame is parked on the daemon and survives the connection. A drop
+// must keep the waiter — with it gone the flow would read "nobody consented" while the ask
+// is still on the brain, and answer the one guard without the person.
+test('a drop with a parked y/n keeps the waiter, and a later ask-done settles it', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const asked = client.askConfirm('desk', { title: 'skill «demo»', line: '/skill demo', hint: 'the person may load it' }, 'skill');
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'askConfirm'), 2_000, 'the ask on the wire');
+  // The daemon has parked it; its `ok` reply dies with the connection.
+  conns[0]!.drop();
+  await waitUntil(() => conns.length === 2, 2_000, 'the reconnect');
+  await waitUntil(() => conns[1]!.lines().length >= 3, 2_000, 'the new handshake');
+  // The same ask offered to the reattached client is answered, and the flow that asked
+  // takes the outcome — never a silent null.
+  conns[1]!.say({ push: 'event', event: { type: 'ask-done', id: 'desk', ok: true } });
+  const settled = await Promise.race([asked, new Promise<'waiting'>((r) => setTimeout(() => r('waiting'), 1_000))]);
+  expect(settled).toBe(true);
+});
+
+// An ask whose frame never reached the daemon (cut with the connection) is not parked
+// anywhere: nobody can consent, and the waiter is told so.
+test('a drop with an ask that never landed settles as nobody consented', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  conns[0]!.partial = 12;
+  const asked = client.askConfirm('desk', { title: 'skill «demo»', line: '/skill demo', hint: 'the person may load it' }, 'skill');
+  await waitUntil(() => conns[0]!.written.some((c) => !Buffer.from(c).toString('utf8').includes('\n')), 2_000, 'a half-written ask');
+  conns[0]!.drop();
+  const settled = await Promise.race([asked, new Promise<'waiting'>((r) => setTimeout(() => r('waiting'), 1_000))]);
+  expect(settled).toBeNull();
+});
+
 // What `snap` is on the wire when a test cares nothing for its fields.
 const C = {
   snap: {
