@@ -4,7 +4,7 @@ import { render, stringWidth } from '@flowtty/react';
 import { TestBackend } from '@flowtty/core/testing';
 import { buildModels, resolveAppTheme } from '../../playback/theme.js';
 import { CHAT_KEYS } from '../../playback/palette-defaults.js';
-import { pageable, toggleFold } from '../../assistant/folds.js';
+import { toggleFold } from '../../assistant/folds.js';
 import { blockRows, chatMarkdownOptions, chatRows, condenseRuns, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelBody, diffPanelFileKeys, diffPanelItems, helpEntries, toolSummary, inputVisualRows, mdLines, chatRoom, nextFoldLevel, pagerTitle, pendingChatRows, renderChatModal, renderCommandPanel, renderDiffPanel, renderHelp, renderLogModal, renderReminder, typedLines, type CommandPanelView, type DiffCursor, type RowOpts } from '../modals.js';
 import { renderConsole } from '../../assistant/console-view.js';
 import { changeView, unifiedDiff, CHANGE_DIFF_MAX_BYTES, CHANGE_DRAW_MAX_LINES, fileDiffCounts, type ChangeView } from '../../assistant/diff.js';
@@ -2050,7 +2050,8 @@ test('an open group shows one record line per tool call and per thought', async 
   const interactive = { role: 'view', content: '', views: [{ kind: 'console', data: { command: 'bun test', cwd: '~', text: 'ok', exitCode: 0, ms: 300, interactive: true }, phase: 'done', startedAt: 0 }] };
   const marked = chatRows([recordMsg, interactive] as never, recordOpts([RECORD_GROUP]));
   expect(rowText(marked.find((r) => r.record?.kind === 'console')!)).toBe('‼ bun test · interactive · ✓ <1s');
-  // A body opened in the pager names what it is.
+  // A body, named by `pagerTitle`: what it is (a pure function — the name a reader
+  // of one block titles it with).
   const row = (kind: string) => rows.find((r) => r.record?.kind === kind)!;
   expect(pagerTitle([row('thought')], row('thought').record!.id)).toBe('thought');
   expect(pagerTitle([row('tool')], row('tool').record!.id)).toBe('tool call');
@@ -3353,11 +3354,10 @@ test('a failed job end takes the error tone on its row; an output-less one count
   expect(drawnText([none!])).toEqual(['sh-3 · true — exited 0 after 1s · 0 lines']);
 });
 
-test('a bg message that is not a job end draws as before; the pager takes a job fold', () => {
+test('a bg message that is not a job end draws as before; a job fold\'s title reads its head', () => {
   const rows = chatRows([{ role: 'bg', content: 'hello world finished:\nhello world' }] as never, groupOpts()).filter((r) => !r.gap);
   expect(drawnText(rows)).toEqual(['hello world finished: hello world']);
   expect(rows[0]!.fold).toBeUndefined();
-  expect(pageable('0:job')).toBe(true);
   expect(pagerTitle(chatRows([{ role: 'bg', content: bgOk }] as never, groupOpts({ open: false, except: new Set(['0:job']) })), '0:job')).toBe('sh-1 · make test — exited 0 after 41s');
 });
 

@@ -89,52 +89,37 @@ const released = async (rig: Rig, i: number) => {
 // ─── the holders of the keys ─────────────────────────────────────────────────────────
 // Each opens over a running (held) subagent, before its request is made, and is closed
 // by the keys it takes to get back to the conversation.
-interface Holder { name: string; open: (rig: Rig) => Promise<void>; close: (rig: Rig) => Promise<void>; kids: (k: Kid) => Kid[]; main?: Turn[] }
+interface Holder { name: string; open: (rig: Rig) => Promise<void>; close: (rig: Rig) => Promise<void>; kids: (k: Kid) => Kid[] }
 const escapes = (n: number) => async (rig: Rig) => { for (let i = 0; i < n; i++) await rig.ui.press('escape'); };
-const SEQ = [[{ tool: 'run_command', args: { command: 'seq 1 300' } }], [{ text: 'Counted.' }]];
 const holders: Holder[] = [
   { name: 'the watch of another subagent', kids: (k) => [k, { mark: 'BYST', kind: 'idle' }], open: async (rig) => { await rig.ui.press('down', 'down', 'return'); await settleUntil(() => frameOf(rig.ui).includes('Esc')); }, close: escapes(2) },
   { name: 'the /context panel', kids: (k) => [k], open: async (rig) => { await ask(rig.ui, '/context'); await settleUntil(() => /Context\s+\d+%/.test(frameOf(rig.ui)), 400, 'the context panel'); }, close: escapes(1) },
   { name: 'the session picker', kids: (k) => [k], open: async (rig) => { rig.ui.backend.press({ name: 's', ctrl: true }); await settle(4); }, close: escapes(2) /* the first clears the filter the letters made */ },
   {
-    name: 'a pager over the chat', kids: (k) => [k], main: SEQ,
+    name: 'a pager over the chat', kids: (k) => [k],
     open: async (rig) => {
-      // The command is a record inside its stretch: a click opens that level, and the
-      // click that opens the pager is on the record's own line.
-      await settleUntil(() => rowsOf(rig.ui).some((r) => r.includes('+ 1 command')));
-      const group = rowsOf(rig.ui).findIndex((r) => r.includes('+ 1 command'));
-      expect(group, 'the command group line is drawn').toBeGreaterThanOrEqual(0);
-      rig.ui.backend.mouse('down', 12, group);
-      rig.ui.backend.mouse('up', 12, group);
-      await settleUntil(() => rowsOf(rig.ui).some((r) => r.includes('seq 1 300 ·')));
-      const rows = rowsOf(rig.ui);
-      const at = rows.findIndex((r) => r.includes('seq 1 300 ·'));
-      expect(at, 'the command record row is drawn').toBeGreaterThanOrEqual(0);
-      const x = rows[at]!.indexOf('seq 1 300 ·');
-      rig.ui.backend.mouse('down', x, at);
-      rig.ui.backend.mouse('up', x, at);
+      // The one entry the pager keeps: a background shell's kept output, opened from
+      // its row in the work strip — `↓`, the Shells tab (the strip opens on Subagents
+      // beside a node), `⏎`. A chat block opens where it is and holds no key.
+      await rig.ui.type('!');
+      await rig.ui.type('seq 1 300 &');
+      await rig.ui.press('return');
+      await settleUntil(() => rowsOf(rig.ui).some((r) => r.includes('◆ sh-1')));
+      await openStrip(rig.ui);
+      await rig.ui.press('right');
+      await rig.ui.press('return');
       await settleUntil(() => frameOf(rig.ui).includes('the wheel scroll · Esc close'));
       expect(frameOf(rig.ui)).toContain('the wheel scroll · Esc close');
     },
     close: escapes(1),
   },
 ];
-// Before the subagents are started, the pager's block exists: the session runs a command.
-async function prepare(rig: Rig, holder: Holder) {
-  if (!holder.main) return;
-  await ask(rig.ui, 'count');
-  await settleUntil(() => frameOf(rig.ui).includes(BLOCK));
-  await rig.ui.press('y');
-  await settleUntil(() => frameOf(rig.ui).includes('Counted.'));
-  await settle(6);
-}
 
 for (const holder of holders) {
   for (const kind of ['yn', 'ask'] as const) {
     test(`${holder.name} over a subagent's ${kind === 'yn' ? 'y/n' : 'question'}: its keys stay the holder's; once it is gone the request is there, armed afresh, and the answer counts after the pause`, async () => {
       const kid: Kid = { mark: kind === 'yn' ? 'HYN' : 'HASK', kind };
-      const rig = await boot(holder.kids(kid), { main: holder.main });
-      await prepare(rig, holder);
+      const rig = await boot(holder.kids(kid));
       await spawn(rig, 0);
       if (rig.kids.length > 1) await spawn(rig, 1);
       await holder.open(rig);

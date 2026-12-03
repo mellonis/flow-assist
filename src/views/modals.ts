@@ -1210,10 +1210,11 @@ export function viewGroupFor(messages: ChatMsg[], o: RowOpts, id: string): ViewG
   return viewGroups(drawn as GroupMsg[], o.notes).find((g) => g.head === at);
 }
 
-// One record's rows for the pager: the record's line and its body, and only those. A
-// stretch starts in one message and can take in the messages after it (a call's output is
-// a message of its own), so the messages are laid out from the stretch's start, one more
-// at a time, until the record is among them — never the conversation after the stretch.
+// One record's rows laid out on their own: the record's line and its body, and only
+// those. A stretch starts in one message and can take in the messages after it (a
+// call's output is a message of its own), so the messages are laid out from the
+// stretch's start, one more at a time, until the record is among them — never the
+// conversation after the stretch.
 function recordBlockRows(messages: ChatMsg[], o: RowOpts, id: string): ChatRow[] {
   const drawn = messages.filter((msg) => msg.role !== 'system');
   const from = Number(id.split(':')[1]);
@@ -1237,14 +1238,16 @@ function recordBlockRows(messages: ChatMsg[], o: RowOpts, id: string): ChatRow[]
   return [];
 }
 
-// The rows of ONE block, laid out on their own — what the pager shows, and how tall
-// a block is measured to be before it opens. Only the messages that carry the block are
-// laid out (a whole conversation laid out again at another width would cost what the
-// row cache saves): the one that owns the block, or for a stretch's record the stretch's
-// messages up to the one that owns the record. Only the rows with the block's id are kept.
+// The rows of ONE block, laid out on their own — the pure layout behind anything that
+// reads a single block apart from the conversation (the pager's rows). Only the
+// messages that carry the block are laid out (a whole conversation laid out again at
+// another width would cost what the row cache saves): the one that owns the block, or
+// for a stretch's record the stretch's messages up to the one that owns the record.
+// Only the rows with the block's id are kept.
 export function blockRows(messages: ChatMsg[], o: RowOpts, id: string): ChatRow[] {
   // A record of a stretch is a fold of its own inside it, laid out by the group that
-  // draws it; the pager reads the line and the body under it, one level down.
+  // draws it; a reader of the block reads the line and the body under it, one level
+  // down.
   if (isRecordId(id)) return recordBlockRows(messages, o, id);
   const at = Number(id.split(':')[0]);
   const m = messages.filter((msg) => msg.role !== 'system')[at];
@@ -1831,12 +1834,6 @@ function HoveredJump({ box, label, color }: { box: Record<string, unknown>; labe
 // chat was one more term to forget, and twice was.
 // Below this many rows the conversation keeps every row for itself.
 const MIN_ROWS_TO_PIN = 4;
-// The rows a block opened at the top of the conversation has: the list's height, less
-// the top row the pinned question is painted over once the list is tall enough to pin
-// (a block opened to its first row leaves the last question above the screen).
-export function roomForBlock(height: number): number {
-  return height >= MIN_ROWS_TO_PIN ? height - 1 : height;
-}
 // A row of the conversation, drawn again only when the row itself, its place or the
 // renderer changed: a keystroke, a wheel step or a new message leaves every row already
 // in view alone. The rows are the row cache's own objects, the same while their
@@ -2116,15 +2113,17 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
 }
 
 // ─── The pager ────────────────────────────────────────────────────────────────
-// A block taller than the rows the conversation has for it is read here instead: that
-// block alone, with a scroll of its own, drawn in the conversation's place inside the
-// chat's own frame — so it is the same docked, as a window and full, and a docked
+// A background shell's kept output is read here: that output alone, with a scroll of
+// its own, drawn in the conversation's place inside
+// the chat's own frame — so it is the same docked, as a window and full, and a docked
 // chat's pager leaves the plugin's screen beside it in view. The chat's title names
-// the block, the pager's keys take the hint row, and the field is not drawn while it
+// the shell, the pager's keys take the hint row, and the field is not drawn while it
 // is up. It draws the block's rows with the conversation's own renderer, so a drag
 // copies the text and leaves the gutter and the bars. It is a reader: the chat's key
 // handler swallows every key while it is up and Esc brings the conversation back as
-// it was left — the conversation's list stays mounted under it, hidden.
+// it was left — the conversation's list stays mounted under it, hidden. A chat block
+// opens where it is and never enters here: the row that leads in is the shell's, in
+// the work strip or `/agents`.
 export interface PagerView {
   rows: ChatRow[];
   title: string;
@@ -2410,7 +2409,7 @@ export function renderChatModal({
   // The model this conversation runs, named after the chat's own name in the frame's
   // title (none — no model is known, and the title is the bare name).
   model?: string;
-  // The block open in the pager, drawn in the conversation's place (null — none).
+  // What the pager reads, drawn in the conversation's place (null — none).
   pager?: PagerView | null;
   // The child being watched, drawn in the conversation's place (null — none).
   watch?: WatchView | null;

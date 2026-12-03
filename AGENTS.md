@@ -542,8 +542,8 @@ past incident may motivate a rule; keep the rule, drop the incident.
   `❯` the person, `ƒ` the assistant (also signing the frame), `◆` a background
   result, `!`/`‼` a command. A background shell's end is ONE folded line, its head and
   the total count of lines it printed (`· 41 lines`, cut from the head on a narrow
-  chat, never from the count); its output is never on screen by default — a click or
-  the pager opens it. A kept question and the answer it got share a ground of
+  chat, never from the count); its output is never on screen by default — a click
+  opens it. A kept question and the answer it got share a ground of
   their own (`askBg` in `askInk`; a dismissed answer's ink is dim). A marker is ONE
   narrow-width code point (a wide glyph shifts the row in a terminal that draws it two
   cells wide). Colours come from `theme.chat`.
@@ -598,7 +598,7 @@ past incident may motivate a rule; keep the rule, drop the incident.
   open tool trail follows none of this. A click (press + release on the
   same cell, no drag between, ~250 ms) opens the block under it, or closes an
   open block — and must not dismiss the reminder, close the log or answer a
-  y/n. A block taller than the conversation opens in the pager. Row ids
+  y/n. A block taller than the conversation opens where it is. Row ids
   (`foldId`) name a message by its place among the messages that are DRAWN —
   not the message object (the chat replaces a message whenever it changes) and
   not its raw index (the system prompt draws nothing and is unshifted again

@@ -1,10 +1,14 @@
-// A block taller than the conversation opens in a pager, not into the conversation.
+// A block opens where it is — never the pager.
 //
-// A build's output or a turn of dozens of calls opened inline pushes the rest of the
-// conversation out of reach: the person scrolls through hundreds of rows to get back
-// to what was said. A pager shows that block alone, with its own scroll, in the
-// conversation's place inside the chat's own frame; closing it leaves the conversation
-// exactly where it was.
+// A click on any chat block — a turn's tool calls, a thought, a command's capped
+// output, a background shell's end — toggles it INLINE: the body's rows run down under
+// the scroll, however tall. The eye rule stands: an opened block's first row lands
+// under the pinned question; closing keeps the clicked block's first row where it was.
+//
+// The pager itself is not gone — a background shell's kept output is read in it, from
+// the shell's row in the work strip or `/agents` (shell-person.e2e) — but a chat block
+// never enters it. The reader/geometry tests below hold that machinery to its one
+// remaining entry.
 //
 // These tests drive the REAL chat on a test backend, as folds.e2e.test.ts does.
 import { afterEach, expect, test } from 'bun:test';
@@ -37,15 +41,42 @@ function corner(frame: string): { row: number; col: number } {
   if (row < 0) throw new Error(`no chat frame on screen:\n${frame}`);
   return { row, col: lines[row]!.indexOf('╭─ ƒ Flow Assist') };
 }
-// A drag over the pager's first rows, from the output's bar — what it copies.
-async function dragFrom101(ui: Ui, rows: number) {
-  const from = rowOf(ui, '│ 101');
-  const x = ui.backend.lastFrame.split('\n')[from]!.indexOf('│ 101');
+// A drag over the pager's rows, from the row naming `needle` — what it copies.
+async function dragFrom(ui: Ui, needle: string, rows: number) {
+  const from = rowOf(ui, needle);
+  const x = ui.backend.lastFrame.split('\n')[from]!.indexOf(needle);
   ui.backend.mouse('down', x, from);
   ui.backend.mouse('drag', x + 26, from + rows);
   ui.backend.mouse('up', x + 26, from + rows);
   await settle(6);
   return ui.backend.clipboard.join('');
+}
+// A background shell, its end landed in the chat and its toasts waited out — so the
+// frames around a comparison hold no timer of their own. `seq 1 300` prints and ends.
+async function startedJob(ui: Ui) {
+  await ui.type('!');
+  await ui.type('seq 1 300 &');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('◆ sh-1'));
+  await settleUntil(() => !ui.backend.lastFrame.includes('sh-1 exited'));
+}
+// The one entry the pager keeps: the shell row in the work strip, `⏎` on it.
+async function openJobPager(ui: Ui) {
+  await ui.press('down');
+  await ui.press('return');
+  await settleUntil(() => pagerUp(ui));
+}
+// The job boot: the shell started, its toasts gone, `{ ui, model, before }` — `before`
+// is the conversation as it stands around the pager; `openJobPager` opens the pager
+// from the strip on it.
+async function jobRig() {
+  const model = new ScriptedModel();
+  model.script([{ text: 'Done.' }]);
+  const ui = await bootApp(model, 100, 24, undefined, { shell: { timeoutMs: 20000 } }, { toastMs: 200 });
+  await ui.press('F');
+  await startedJob(ui);
+  const before = ui.backend.lastFrame;
+  return { ui, model, before };
 }
 
 // A command the model ran, then an answer, then more conversation under it — so the
@@ -79,65 +110,71 @@ async function commandThenTalk(command: string, cols = 100, rows = 24) {
   return { ui, model };
 }
 
-test('a command of 300 lines: the fold line says how much, a click opens a pager, Esc comes back to where the conversation was', async () => {
+test('a record body taller than the chat: a click opens the rows inline, no pager, its first row under the pinned question', async () => {
+  const { ui } = await commandThenTalk('seq 1 200');
+  await click(ui, rowOf(ui, 'seq 1 200 ·'));
+  // No pager: the body rows are in the chat, under the record's own line.
+  expect(pagerUp(ui)).toBe(false);
+  const rows = ui.backend.lastFrame.split('\n');
+  const at = rows.findIndex((r) => r.includes('seq 1 200 ·'));
+  expect(at).toBeGreaterThan(-1);
+  expect(rows.slice(at + 1).some((r) => /│ \d/.test(r))).toBe(true);
+  // The eye lands the record's first row under the pinned question.
+  const pin = rows.findIndex((r) => r.includes('❯ and remark on it'));
+  expect(pin).toBeGreaterThanOrEqual(0);
+  expect(rows[pin + 1]).toContain('seq 1 200 ·');
+  ui.app.unmount();
+}, 15_000);
+
+test('a command of 300 lines: the body runs down under the scroll, and closing keeps the first row where it was', async () => {
   const { ui } = await commandThenTalk('seq 1 300');
   // The fold line says how much there is to read: a view keeps the last 200 lines of
   // what was printed, and says so.
   expect(ui.backend.lastFrame).toMatch(/seq 1 300 · ✓ (?:<1s|\d+s) · last 200 of 300 lines/);
-  const before = ui.backend.lastFrame;
   await click(ui, rowOf(ui, 'seq 1 300 ·'));
-  // A pager on screen, the block from its first row — and not two hundred rows pushed
-  // into the conversation.
-  expect(pagerUp(ui)).toBe(true);
-  expect(ui.backend.lastFrame).toContain('│ 101');
-  expect(ui.backend.lastFrame).not.toContain('│ 300');
-  // Its own scroll: PgDn to the end (the exit line), PgUp back, the wheel over it.
-  for (let i = 0; i < 20; i++) await ui.press('pagedown');
-  expect(ui.backend.lastFrame).toContain('│ 300');
-  expect(ui.backend.lastFrame).toMatch(/✓ (?:<1s|\d+s)/);
-  expect(ui.backend.lastFrame).not.toContain('│ 101');
-  for (let i = 0; i < 20; i++) await ui.press('pageup');
-  expect(ui.backend.lastFrame).toContain('│ 101');
-  const y = rowOf(ui, '│ 105');
-  ui.backend.wheel('down', 20, y);
-  await settle(4);
-  expect(ui.backend.lastFrame).not.toContain('│ 101');
-  expect(ui.backend.lastFrame).toContain('│ 110');
-  // Esc: the conversation exactly as it was, the block still folded.
-  await ui.press('escape');
+  // Open where it is — no pager — the body's rows under the record's line, its end
+  // below the window.
   expect(pagerUp(ui)).toBe(false);
-  expect(ui.backend.lastFrame).toBe(before);
-  // Still folded, so a click opens the pager again.
+  expect(ui.backend.lastFrame.split('\n').some((r) => /│ \d/.test(r))).toBe(true);
+  expect(ui.backend.lastFrame).not.toContain('│ 300');
+  const opened = rowOf(ui, 'seq 1 300 ·');
+  // A click inside the open block closes it, and its first row stays where it was.
+  await click(ui, opened);
+  expect(pagerUp(ui)).toBe(false);
+  expect(ui.backend.lastFrame).not.toMatch(/│ \d/);
+  expect(rowOf(ui, 'seq 1 300 ·')).toBe(opened);
+  // Still folded, so a click opens it again — and the end runs down under the scroll.
   await click(ui, rowOf(ui, 'seq 1 300 ·'));
-  expect(pagerUp(ui)).toBe(true);
+  for (let i = 0; i < 20 && !ui.backend.lastFrame.includes('│ 300'); i++) await ui.press('pagedown');
+  expect(ui.backend.lastFrame).toContain('│ 300');
   ui.app.unmount();
 }, 15_000);
 
 test('the pager is a reader: typing, ⏎, ^o and a click inside it change nothing, and nothing is sent', async () => {
-  const { ui, model } = await commandThenTalk('seq 1 300');
-  const before = ui.backend.lastFrame;
-  await click(ui, rowOf(ui, 'seq 1 300 ·'));
+  const { ui, model, before } = await jobRig();
+  await openJobPager(ui);
   const sent = model.requests.length;
   const shown = ui.backend.lastFrame;
   await ui.type('hello');
   await ui.press('return');
   ui.backend.press({ name: 'o', ctrl: true });
   await settle(6);
-  await click(ui, rowOf(ui, '│ 103'));
+  await click(ui, rowOf(ui, '│ 3'));
   await settle(10);
   expect(ui.backend.lastFrame).toBe(shown);
   expect(model.requests.length).toBe(sent);
-  // Back in the conversation: the field is empty, nothing was opened.
+  // Esc: the conversation exactly as it was, the field empty, nothing sent.
   await ui.press('escape');
+  expect(pagerUp(ui)).toBe(false);
   expect(ui.backend.lastFrame).toBe(before);
   ui.app.unmount();
 });
 
 test('a drag inside the pager copies its text — the output, not the bar beside it', async () => {
-  const { ui } = await commandThenTalk('seq 1 300');
-  await click(ui, rowOf(ui, 'seq 1 300 ·'));
-  const copied = await dragFrom101(ui, 2);
-  expect(copied).toContain('101\n102\n103');
+  const { ui } = await jobRig();
+  await openJobPager(ui);
+  const copied = await dragFrom(ui, '│ 2', 2);
+  expect(copied).toContain('2\n3\n4');
   expect(copied).not.toContain('│');
   // A drag is a selection: the pager is still up.
   expect(pagerUp(ui)).toBe(true);
@@ -154,7 +191,7 @@ test('a 5-line block still opens inline, where it was clicked', async () => {
   ui.app.unmount();
 });
 
-test('^o opens every block inline, the tall block included — the pager is for opening ONE block', async () => {
+test('^o opens every block inline, the tall block included', async () => {
   const { ui } = await commandThenTalk('seq 1 300');
   // A level at a time: the stretch, then the record's body — the whole block inline.
   ui.backend.press({ name: 'o', ctrl: true });
@@ -167,11 +204,10 @@ test('^o opens every block inline, the tall block included — the pager is for 
   ui.app.unmount();
 });
 
-test('a stretch that opens on a step run still pages its tall command record', async () => {
+test('a stretch that opens on a step run opens its tall command record where it is', async () => {
   const model = new ScriptedModel();
   // The stretch begins with a step's calls (its head names `tools`), and a 300-line
-  // command's console lands inside it: the record's OWN kind decides the pager, not the
-  // first member's.
+  // command's console lands inside it — opened inline with the rest of them.
   model.script(
     [{ text: 'Look at the tree first.' }, { tool: 'datetime', args: {} }],
     [{ tool: 'run_command', args: { command: 'seq 1 300' } }],
@@ -188,9 +224,11 @@ test('a stretch that opens on a step run still pages its tall command record', a
   for (let i = 0; i < 8 && !ui.backend.lastFrame.includes('+ 1 command'); i++) await ui.press('pageup');
   await click(ui, rowOf(ui, '+ 1 command'));
   await click(ui, rowOf(ui, 'seq 1 300 ·'));
-  expect(pagerUp(ui)).toBe(true);
-  expect(ui.backend.lastFrame).toContain('│ 101');
-  expect(ui.backend.lastFrame).not.toContain('│ 300');
+  // Not the pager: the record's body rows in the chat, under its own line.
+  expect(pagerUp(ui)).toBe(false);
+  const rows = ui.backend.lastFrame.split('\n');
+  const at = rows.findIndex((r) => r.includes('seq 1 300 ·'));
+  expect(rows.slice(at + 1).some((r) => /│ \d/.test(r))).toBe(true);
   ui.app.unmount();
 }, 15_000);
 
@@ -200,43 +238,34 @@ test('a stretch that opens on a step run still pages its tall command record', a
 for (const [side, cols, rows] of [['right', 140, 30], ['bottom', 100, 44]] as const) {
   test(`in a ${side} panel the pager opens inside the panel, the plugin's screen beside it, and Esc gives the conversation back`, async () => {
     const model = new ScriptedModel();
-    model.script([{ tool: 'run_command', args: { command: 'seq 1 300' } }], [{ text: 'Done counting.' }]);
-    const ui = await bootApp(model, cols, rows, undefined, { shell: { timeoutMs: 20000 } }, { chatMode: 'panel' });
+    model.script([{ text: 'Done counting.' }]);
+    const ui = await bootApp(model, cols, rows, undefined, { shell: { timeoutMs: 20000 } }, { chatMode: 'panel', toastMs: 200 });
     await ui.press('F');
-    await ui.type('count');
-    await ui.press('return');
-    await settleUntil(() => ui.backend.lastFrame.includes('Confirm write: run_command'));
-    await ui.press('y');
-    await settleUntil(() => ui.backend.lastFrame.includes('Done counting.'));
-    await settle(8);
-    // Open the stretch first: the command's line is one record inside it.
-    for (let i = 0; i < 6 && !ui.backend.lastFrame.includes('+ 1 command'); i++) await ui.press('pageup');
-    const groupY = rowOf(ui, '+ 1 command');
-    await click(ui, groupY, ui.backend.lastFrame.split('\n')[groupY]!.indexOf('+ 1 command') + 2);
+    await startedJob(ui);
     const before = ui.backend.lastFrame;
     const panel = corner(before);
-    const y = rowOf(ui, 'seq 1 300 ·');
-    const x = before.split('\n')[y]!.indexOf('seq 1 300');
-    await click(ui, y, x + 2);
+    await openJobPager(ui);
     expect(pagerUp(ui)).toBe(true);
-    // The chat's own frame, where the panel was, titled by the record's kind — and the
-    // field not drawn while the pager is up.
+    // The chat's own frame, where the panel was, titled by the shell's command — and
+    // the field not drawn while the pager is up: typing reaches nothing.
     const frame = ui.backend.lastFrame;
     expect(corner(frame)).toEqual(panel);
-    expect(frame.split('\n')[panel.row]).toContain('Flow Assist (scripted) · output');
-    expect(frame).toContain('│ 101');
-    expect(frame).not.toContain('Done counting.');
-    expect(before).toContain('new line');
-    expect(frame).not.toContain('new line');
+    expect(frame.split('\n')[panel.row]).toContain('Flow Assist (scripted) · seq 1 300');
+    expect(frame).toContain('│ 2');
+    expect(frame).not.toContain('· 300 lines');
+    await ui.type('zzz');
+    await settle(4);
+    expect(ui.backend.lastFrame).not.toContain('zzz');
     // The plugin's side is still on screen, beside or above the panel.
     expect(frame).toContain('an assistant in your terminal');
     expect(frame).toContain(': commands');
     await ui.press('escape');
     expect(ui.backend.lastFrame).toBe(before);
-    // A press on the plugin's side hands it the keys, as it always does — and the pager
-    // stays, as the picker does: PgDn, Esc and the wheel over it are not the chat's now,
-    // and move neither the pager nor the conversation it stands in for.
-    await click(ui, y, x + 2);
+    // The pager opens again from the shell's row; a press on the plugin's side hands it
+    // the keys, and the pager stays, as the picker does: PgDn, Esc and the wheel over
+    // it are not the chat's now, and move neither the pager nor the conversation it
+    // stands in for.
+    await openJobPager(ui);
     const live = ui.backend.lastFrame;
     const plugin = rowOf(ui, 'an assistant in your terminal');
     await click(ui, plugin, ui.backend.lastFrame.split('\n')[plugin]!.indexOf('an assistant') + 2);
@@ -244,17 +273,17 @@ for (const [side, cols, rows] of [['right', 140, 30], ['bottom', 100, 44]] as co
     const idle = ui.backend.lastFrame;
     await ui.press('pagedown');
     await ui.press('escape');
-    ui.backend.wheel('down', x + 2, rowOf(ui, '│ 105'));
+    ui.backend.wheel('down', panel.col + 2, rowOf(ui, '│ 5'));
     await settle(4);
     expect(ui.backend.lastFrame).toBe(idle);
     // A press back inside the panel gives the chat its keys and the pager as it was.
-    await click(ui, rowOf(ui, '│ 105'), x + 2);
+    await click(ui, rowOf(ui, '│ 5'), panel.col + 2);
     expect(ui.backend.lastFrame).toBe(live);
     await ui.press('escape');
     expect(ui.backend.lastFrame).toBe(before);
     // A drag inside the pager copies its text and leaves it up.
-    await click(ui, y, x + 2);
-    expect(await dragFrom101(ui, 1)).toContain('101\n102');
+    await openJobPager(ui);
+    expect(await dragFrom(ui, '│ 2', 1)).toContain('2\n3');
     expect(pagerUp(ui)).toBe(true);
     ui.app.unmount();
   });
@@ -262,28 +291,16 @@ for (const [side, cols, rows] of [['right', 140, 30], ['bottom', 100, 44]] as co
 
 test('with the chat taking the whole terminal, the pager fills it — the chat\'s frame does', async () => {
   const model = new ScriptedModel();
-  model.script([{ tool: 'run_command', args: { command: 'seq 1 300' } }], [{ text: 'Done counting.' }]);
+  model.script([{ text: 'Done counting.' }]);
   const cols = 100;
-  const ui = await bootApp(model, cols, 30, undefined, { shell: { timeoutMs: 20000 } }, { chatMode: 'full' });
+  const ui = await bootApp(model, cols, 30, undefined, { shell: { timeoutMs: 20000 } }, { chatMode: 'full', toastMs: 200 });
   await ui.press('F');
-  await ui.type('count');
-  await ui.press('return');
-  await settleUntil(() => ui.backend.lastFrame.includes('Confirm write: run_command'));
-  await ui.press('y');
-  await settleUntil(() => ui.backend.lastFrame.includes('Done counting.'));
-  await settle(8);
-  // The stretch first, then the record's line — the click opens what the block did.
-  for (let i = 0; i < 6 && !ui.backend.lastFrame.includes('+ 1 command'); i++) await ui.press('pageup');
-  await click(ui, rowOf(ui, '+ 1 command'));
-  const before = ui.backend.lastFrame;
-  const recordY = rowOf(ui, 'seq 1 300 ·');
-  await click(ui, recordY, before.split('\n')[recordY]!.indexOf('seq 1 300') + 2);
+  await startedJob(ui);
+  await openJobPager(ui);
   expect(pagerUp(ui)).toBe(true);
   const lines = ui.backend.lastFrame.split('\n');
-  expect(lines[0]!.startsWith('╭─ ƒ Flow Assist (scripted) · output')).toBe(true);
+  expect(lines[0]!.startsWith('╭─ ƒ Flow Assist (scripted) · seq 1 300')).toBe(true);
   expect(lines[0]!.trimEnd()).toHaveLength(cols);
-  await ui.press('escape');
-  expect(ui.backend.lastFrame).toBe(before);
   ui.app.unmount();
 });
 
@@ -322,49 +339,37 @@ test('a turn of dozens of calls opens into one record per call, many at once', a
   ui.app.unmount();
 });
 
-test('a y/n arriving while the pager is up closes it and is answered; while it waits a click opens no pager', async () => {
+test('a y/n arriving while the pager is up closes it and is answered', async () => {
   const model = new ScriptedModel();
   model.script(
-    [{ tool: 'run_command', args: { command: 'seq 1 300' } }],
     [{ text: 'Done counting.' }],
     [{ hold: true }, { tool: 'run_command', args: { command: 'echo hi' } }],
     [{ text: 'Declined, fine.' }],
   );
-  const ui = await bootApp(model, 100, 24, undefined, { shell: { timeoutMs: 20000 } });
+  const ui = await bootApp(model, 100, 24, undefined, { shell: { timeoutMs: 20000 } }, { toastMs: 200 });
   await ui.press('F');
+  await startedJob(ui);
   await ui.type('count');
   await ui.press('return');
-  await settleUntil(() => ui.backend.lastFrame.includes('Confirm write: run_command'));
-  await ui.press('y');
   await settleUntil(() => ui.backend.lastFrame.includes('Done counting.'));
   await ui.type('say hi');
   await ui.press('return');
   await settle(8);
-  // The turn is held; the stretch is up the list, the command one record inside it.
-  for (let i = 0; i < 6 && !ui.backend.lastFrame.includes('+ 1 command'); i++) await ui.press('pageup');
-  await click(ui, rowOf(ui, '+ 1 command'));
-  for (let i = 0; i < 6 && !ui.backend.lastFrame.includes('seq 1 300 ·'); i++) await ui.press('pageup');
-  await click(ui, rowOf(ui, 'seq 1 300 ·'));
+  await openJobPager(ui);
   expect(pagerUp(ui)).toBe(true);
   // The y/n arrives: the pager goes, and the question is on screen and answerable.
   model.release();
   await settleUntil(() => ui.backend.lastFrame.includes('Confirm write: run_command'));
   expect(pagerUp(ui)).toBe(false);
-  // While it waits, a click on the record opens it inline, never a pager over it.
-  for (let i = 0; i < 6 && !ui.backend.lastFrame.includes('seq 1 300 ·'); i++) await ui.press('pageup');
-  await click(ui, rowOf(ui, 'seq 1 300 ·'));
-  expect(pagerUp(ui)).toBe(false);
   expect(ui.backend.lastFrame).toContain('Confirm write: run_command');
   const asked = model.requests.length;
   await ui.press('n');
-  // The list is scrolled up to the record the pager was opened from, so the answer lands
-  // below the window and is not drawn: the request it answers is the fact here.
   await settleUntil(() => model.requests.length === asked + 1);
   expect(model.requests.length).toBe(asked + 1);
   ui.app.unmount();
 });
 
-test('a long reasoning opens in the pager titled by its own header, reads to its end, and Esc gives the conversation back', async () => {
+test('a long reasoning opens where it is: its first row under the pinned question, its end under the scroll', async () => {
   const model = new ScriptedModel();
   const thought = Array.from({ length: 60 }, (_, i) => `thought ${i + 1}`).join('\n\n');
   model.script([{ thinking: thought, signature: 'sig' }, { text: 'Thought it through.' }]);
@@ -375,21 +380,19 @@ test('a long reasoning opens in the pager titled by its own header, reads to its
   await settleUntil(() => ui.backend.lastFrame.includes('Thought it through.'));
   await settle(8);
   // The stretch first: the thought is one record inside it, and the record's body is
-  // what the pager reads.
+  // read in the conversation — inline, however tall.
   await click(ui, rowOf(ui, '+ 1 thought'));
-  const before = ui.backend.lastFrame;
-  const window = corner(before);
   await click(ui, rowOf(ui, '▸ thought'));
-  expect(pagerUp(ui)).toBe(true);
-  // In the chat's own window, where the conversation was, titled by the block.
-  expect(corner(ui.backend.lastFrame)).toEqual(window);
-  expect(ui.backend.lastFrame.split('\n')[window.row]).toContain('Flow Assist (scripted) · thought');
-  expect(ui.backend.lastFrame).toContain('thought 1');
+  expect(pagerUp(ui)).toBe(false);
+  const rows = ui.backend.lastFrame.split('\n');
+  const pin = rows.findIndex((r) => r.includes('❯ think'));
+  expect(pin).toBeGreaterThanOrEqual(0);
+  // The record's first row under the pinned question, its body down under the scroll.
+  expect(rows[pin + 1]).toContain('thought');
+  expect(rows.slice(pin + 2).some((r) => r.includes('thought 1'))).toBe(true);
   expect(ui.backend.lastFrame).not.toContain('thought 60');
-  for (let i = 0; i < 20; i++) await ui.press('pagedown');
+  for (let i = 0; i < 20 && !ui.backend.lastFrame.includes('thought 60'); i++) await ui.press('pagedown');
   expect(ui.backend.lastFrame).toContain('thought 60');
-  await ui.press('escape');
-  expect(ui.backend.lastFrame).toBe(before);
   ui.app.unmount();
 });
 
@@ -400,25 +403,14 @@ test('a long reasoning opens in the pager titled by its own header, reads to its
 const LATE = Array.from({ length: 8 }, (_, i) => `Late line ${i + 1}.`).join('\n\n');
 test('a long answer arriving while the pager is up: Esc shows it anchored at its first line', async () => {
   const model = new ScriptedModel();
-  model.script(
-    [{ tool: 'run_command', args: { command: 'seq 1 300' } }],
-    [{ text: 'Done counting.' }],
-    [{ hold: true }, { text: LATE }],
-  );
-  const ui = await bootApp(model, 100, 24, undefined, { shell: { timeoutMs: 20000 } });
+  model.script([{ hold: true }, { text: LATE }]);
+  const ui = await bootApp(model, 100, 24, undefined, { shell: { timeoutMs: 20000 } }, { toastMs: 200 });
   await ui.press('F');
-  await ui.type('count');
-  await ui.press('return');
-  await settleUntil(() => ui.backend.lastFrame.includes('Confirm write: run_command'));
-  await ui.press('y');
-  await settleUntil(() => ui.backend.lastFrame.includes('Done counting.'));
+  await startedJob(ui);
   await ui.type('go on');
   await ui.press('return');
   await settle(8);
-  // At the end of the list, the stretch in view, the turn held — the command is one
-  // record inside it.
-  await click(ui, rowOf(ui, '+ 1 command'));
-  await click(ui, rowOf(ui, 'seq 1 300 ·'));
+  await openJobPager(ui);
   expect(pagerUp(ui)).toBe(true);
   model.release();
   await settle(20);
@@ -445,8 +437,9 @@ test('an answer arriving while the pager is up over a list scrolled up: Esc give
     [{ text: TAIL }],
     [{ hold: true }, { text: LATE }],
   );
-  const ui = await bootApp(model, 100, 24, undefined, { shell: { timeoutMs: 20000 } });
+  const ui = await bootApp(model, 100, 24, undefined, { shell: { timeoutMs: 20000 } }, { toastMs: 200 });
   await ui.press('F');
+  await startedJob(ui);
   await ui.type('count');
   await ui.press('return');
   await settleUntil(() => ui.backend.lastFrame.includes('Confirm write: run_command'));
@@ -466,7 +459,7 @@ test('an answer arriving while the pager is up over a list scrolled up: Esc give
   const lines = ui.backend.lastFrame.split('\n');
   const top = corner(ui.backend.lastFrame).row + 2;
   const shown = lines.slice(top, y + 1);
-  await click(ui, y);
+  await openJobPager(ui);
   expect(pagerUp(ui)).toBe(true);
   model.release();
   await settle(20);
@@ -485,9 +478,9 @@ test('an answer arriving while the pager is up over a list scrolled up: Esc give
 });
 
 // Steps are the conversation's own flow — read beside what came before and after them —
-// so a step is drawn in full where it is, however tall; the pager stays for a command's
-// output, a trail, the reasoning and a summary.
-test('a step taller than the conversation is drawn in full where it is, and a click on it opens no pager', async () => {
+// so a step is drawn in full where it is, however tall; no click ever moves one out of
+// the conversation.
+test('a step taller than the conversation is drawn in full where it is, and a click on it opens nothing', async () => {
   const STEP = ['Next: look at the whole tree first.', ...Array.from({ length: 30 }, (_, i) => `Step detail ${i + 1}.`)].join('\n\n');
   const model = new ScriptedModel();
   model.script([{ text: STEP }, { tool: 'datetime', args: {} }], [{ text: 'All looked at.' }]);

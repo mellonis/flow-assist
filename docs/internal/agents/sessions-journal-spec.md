@@ -649,7 +649,7 @@
   turn may start while it is up), the picker back once it is settled.
   The picker holds the keys while up; while it is DRAWN (no y/n or question in its
   place — the render's own condition) a mouse button and the wheel never reach the
-  conversation it hides, so a click cannot fold a block or open the pager behind it;
+  conversation it hides, so a click folds nothing behind it;
   with a y/n or question drawn, a click reaches the conversation as it always does. The
   pager is never drawn while the picker is up either (`pagerShown`). Closing the picker
   mounts the conversation's list anew, at its end. Closing the chat drops the picker

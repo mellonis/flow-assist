@@ -4,7 +4,7 @@
 // `src/views/modals.ts`), so the whole-way `flipFolds` this file still covers is a
 // retained helper.
 import { expect, test } from 'bun:test';
-import { adopt, allFolded, flipFolds, foldId, isClicked, isOpen, openInFull, pageable, toggleFold } from '../folds';
+import { adopt, allFolded, flipFolds, foldId, isClicked, isOpen, openInFull, toggleFold } from '../folds';
 
 const a = foldId(0, 'tools');
 const b = foldId(1, 'tools');
@@ -93,13 +93,6 @@ test('the state a click makes is a new object — the chat never mutates what it
   const next = toggleFold(s, a);
   expect(next).not.toBe(s);
   expect(isOpen(s, a)).toBe(false);
-});
-
-test('a block a click opens may go to the pager — the retired group id and a trail\'s earlier calls may not', () => {
-  for (const kind of ['view', 'tools', 'thinking', 'reasoning', 'summary'] as const) expect(pageable(foldId(3, kind, 1))).toBe(true);
-  expect(pageable(foldId(3, 'group'))).toBe(false);
-  expect(pageable(foldId(3, 'calls', 1))).toBe(false);
-  for (const id of ['x', '3', '', '3:']) expect(pageable(id)).toBe(false);
 });
 
 test('read whole, a block is open — and a trail has its earlier calls too — while the state itself is untouched', () => {

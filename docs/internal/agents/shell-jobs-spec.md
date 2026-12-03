@@ -88,9 +88,9 @@
   past `shell.maxChars` a lower bound); a CLICK opens it
   to the last `plugins.assistant.runOutputLines` lines (20) with `… N lines cut · ^o for
   all` above them — a display cap of its own, quite apart from `shell.maxChars`, which
-  is how much the MODEL is given — unless the whole block is taller than the
-  conversation's rows, when the click opens it in the pager instead (see "A block
-  taller than the conversation opens in the pager" under The chat); `^o` opens every
+  is how much the MODEL is given — right where it is, however tall the block (a
+  block opens where it is, never in the pager — see "A block opens where it is" under
+  The chat); `^o` opens every
   block in full inline (`VIEW_CAPS.lines`, everything the view kept) — a stretch's
   block included, one press for the stretch and one for its records — which is what
   makes `^o for all` true rather than a second, still-capped state.

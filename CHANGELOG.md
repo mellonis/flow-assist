@@ -27,11 +27,11 @@ What each version of flow-assist brought, newest first. The version is the one i
 - **The shape of a turn on screen.** A step's text is drawn in full and in the normal
   colour from its first token, and is never folded; the work folds between thoughts and
   step texts, with a blank row between records in an open fold and above the quiet line.
-  An open call record shows the first 8 lines of its result and `… +N lines` (the pager
-  has the whole). A thought reads `thinking…` while it is written and `thought` after. The
+  An open call record shows the first 8 lines of its result and `… +N lines`. A thought
+  reads `thinking…` while it is written and `thought` after. The
   quiet line ends with the time the turn ended (`14:32`, or `27 Nov 14:32` on another
-  day). A background shell's end is one `◆` row with its line count, its output on a click
-  or in the pager, a failed job in the error tone; the end of a shell the assistant
+  day). A background shell's end is one `◆` row with its line count, its output on a
+  click, a failed job in the error tone; the end of a shell the assistant
   started reaches it at its next step in the same turn (one you start with `&` waits for
   the turn's end). `/mode` remembers the layout in `plugins.assistant.mode`.
 

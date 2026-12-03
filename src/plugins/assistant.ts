@@ -40,10 +40,10 @@ import { z } from 'zod';
 import { appliesOnRestart, modelMaySave, modelMaySet } from '../config/schema.js';
 import { endedWord, watchPath, watchState } from '../assistant/watch.js';
 import { agentsPanelRows, stopQuestion } from '../assistant/agent-tree.js';
-import { anchorRow, askFieldWidth, blockRows, roomForBlock, chatFieldWidth, chatRoom, chatRows, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, renderBtwDialog, renderDiffFull, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
+import { anchorRow, askFieldWidth, blockRows, chatFieldWidth, chatRoom, chatRows, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, renderBtwDialog, renderDiffFull, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
 import { CHAT_MODES, PLUGIN_MIN_ROWS, chatModeOf, inRect, type ChatMode, type PanelLayout } from '../runtime/panel-layout.js';
 import { recalledFolds, rememberView, type ViewMemory } from '../assistant/view-memory.js';
-import { allFolded, isClicked, isOpen, openInFull, pageable, toggleFold, type FoldState } from '../assistant/folds.js';
+import { allFolded, isClicked, isOpen, openInFull, toggleFold, type FoldState } from '../assistant/folds.js';
 import { groupOpen, toggleGroup } from '../assistant/view-groups.js';
 import { bindingGlyph, canonicalBinding, firstGlyph, isKey, isMouseButton, isMouseKey, keyGlyph } from '../playback/keys.js';
 import { hoverEnabled } from '../config/mouse.js';
@@ -717,11 +717,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const setWatchFolds = (s: FoldState) => { watchFoldsRef.current = s; setWatchFoldsState(s); };
           const watchToEndRef = ui.useRef<(() => void) | null>(null);
           const watchOffRef = ui.useRef<Array<() => void>>([]);
-          // The block open in the pager (its fold id), or null — a block a click opened
-          // that is taller than the rows the conversation has for it. The conversation's,
-          // like the folds: Esc closes it, and closing the chat, /clear, a session read
-          // from its file and a session taken back drop it. `pagerShownRef` says whether
-          // the last render drew it: only a pager on screen holds the keys.
+          // The pager on screen, or null. The pager reads one thing: a background
+          // shell's kept output, opened from the shell's row in the work strip or
+          // `/agents` (`openJobView`) — never from a chat block, which opens where it
+          // is. The conversation's, like the folds: Esc closes it, and closing the
+          // chat, /clear, a session read from its file and a session taken back drop
+          // it. `pagerShownRef` says whether the last render drew it: only a pager on
+          // screen holds the keys.
           const [pager, setPagerState] = ui.useState<string | null>(null);
           const pagerRef = ui.useRef<string | null>(null);
           const pagerShownRef = ui.useRef(false);
@@ -932,19 +934,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             }
             // Which way this click goes: for a block that reads the room — a record
             // included, which is a fold like any other — away from it; for the trail's
-            // cap, which follows none of this, simply on.
+            // cap, which follows none of this, simply on. Every block opens where it
+            // is — a body taller than the chat runs down under the scroll — and the
+            // eye lands its first row under the pinned question (`applyFolds`).
             const opensByClick = id.endsWith(':calls');
             const opening = opensByClick ? !isClicked(foldsRef.current, id) : !isOpen(foldsRef.current, id);
-            // A block taller than the rows the conversation has for it — measured whole,
-            // as the pager would show it, and at the conversation's own width, since the
-            // question is whether it fits THERE — opens in the pager and stays folded
-            // here. Below that it opens inline. Never while a y/n or a question waits:
-            // that is answered in the conversation, and a pager would cover it.
-            if (opening && pageable(id, row?.record?.kind) && !conv.confirm && !conv.question) {
-              const v = viewportRef.current;
-              const whole = blockRows(drawn(), { ...rowOpts(openInFull(foldsRef.current, id)), viewLines: VIEW_CAPS.lines }, id).length;
-              if (v && whole > roomForBlock(v.height)) { setPager(id); host.notify(); return true; }
-            }
             applyFolds(toggleFold(foldsRef.current, id), opening ? id : null);
             return true;
           };
@@ -4285,7 +4279,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             subject: contextTitle(screen),
             // The model this conversation runs, after the chat's own name, with the
             // thinking level it sends beside it; the subject — or the watch's path, or
-            // the pager's block — follows it after ` · `.
+            // the pager's title (the shell's command) — follows it after ` · `.
             model: modelMark(conv.deps.config().ai, conv.effectiveModel(), conv.effort),
             elapsed: elapsedMs, emptyNotice, toolCount, completion, continueOffer,
             // What the turn has cost so far, as the provider reported it (0 — nothing

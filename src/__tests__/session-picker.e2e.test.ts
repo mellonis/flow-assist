@@ -275,7 +275,8 @@ test('a click over the picker reaches nothing it hides: no pager opens over it, 
   await upAt(ui, 'Done counting.');
   await settle(8);
   // The tall block is one record inside the stretch: a click opens that level, and its
-  // line is where a click used to open the pager from.
+  // line is where a click on the block's body would land — under the picker it reaches
+  // nothing.
   await clickRow(ui, '+ 1 command');
   const y = ui.backend.lastFrame!.split('\n').findIndex((r) => r.includes('seq 1 300 ·'));
   expect(y).toBeGreaterThan(0);

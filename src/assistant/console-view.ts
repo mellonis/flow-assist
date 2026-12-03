@@ -5,7 +5,7 @@
 //
 // Folded, a command is ONE line: `bun test · ✓ 4.2 s` (the `! `/`‼ ` mark is the gutter's), and
 // `· 40 lines` after it when the output is longer than a click shows — how much there
-// is to read is news only then, and a block that size may open in the chat's pager —
+// is to read is news only then —
 // or `· last 200 of 300 lines` when the view kept only the tail of what was printed.
 // The command itself is kept WHOLE up to `VIEW_CAPS.command` — it is text someone
 // typed. A folded row that has no room for it is cut with `cutStep`, reserving space

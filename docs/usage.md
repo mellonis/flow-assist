@@ -713,7 +713,7 @@ one the assistant may load, as above: a start that names a missing, ambiguous or
 fails, saying which and what to run, and nothing starts. The bodies together, framed, are limited to
 64 K characters. The agent keeps the `skill` tool. The start note and the journal list the skills.
 
-## Clicks, folds and the pager
+## Clicks and folds
 
 **Click what you want to read.** Everything the chat folds — a turn's tool calls and thoughts,
 a background shell's output, a command's capped output — opens where you click it: on its fold line to
@@ -723,11 +723,10 @@ A fold line is underlined while the pointer is over it, and so is a row of the s
 picker or of a command's panel like `/mcp`, where a click puts the cursor (⏎ still
 opens); nothing else changes under the pointer. `config set ui.hover false` keeps the
 mouse and drops the motion reports, for a terminal or a slow link that feels them.
-A block taller than the conversation's window — a build's output, a turn of dozens of
-calls — opens in a pager instead (what the assistant said between its tool calls is
-never folded, however long): that block alone in the conversation's place inside the chat's frame, with its own scroll
-(PgUp/PgDn, the wheel) and a drag to copy from it; Esc brings the conversation back
-where you left it, the block still folded.
+A block opens where it is, however tall — a build's output, a turn of dozens of
+calls: its rows run down under the scroll (what the assistant said between its tool
+calls is never folded, however long), its first row under the pinned question, and a
+click inside it closes it again with that first row staying put.
 `^o` is the same thing for the whole screen: with anything folded it opens the next
 level — the stretches first, then the records inside them — and once everything
 is open it closes it all (`config set keys.details <key>` moves it; `^r`
@@ -754,7 +753,7 @@ A click opens the stretch one level — a line per thought, call and command
 (`▸ thought: Now the tests.`, `▸ ⌁ read_file · ok`, `▸ ! bun test · ✓ 4s`) — with a blank
 row between the records, and a click on one of those opens its own body: the thought's
 text, the call's arguments and result, the command's output. A call's result shows its
-first 8 lines and `… +N lines` for the rest (the pager has the whole). `^o` opens the
+first 8 lines and `… +N lines` for the rest. `^o` opens the
 stretches first, their records a line each, then every record's own body, and folds it
 all back on the press after that. A bright row ends the stretch before it: a step's text,
 your `❯`, the answer's `ƒ`, a steer's `→`, a background result's `◆`, a change's `✎` title
@@ -1116,9 +1115,8 @@ drawn the same live way, and only after you confirm each one (`ai.disabledTools:
 that opens into a line per command, each opening to its own block. A folded command
 that printed more than that says how much it holds (`· 40 lines`, or `· last 200 of
 300 lines` when only the tail was kept). A click on a command's line opens its last
-`runOutputLines` lines (`plugins.assistant.runOutputLines`), or the whole of it in the
-pager when it is taller than the conversation's window; `^o` opens it, and everything
-else folded, in full. Limits:
+`runOutputLines` lines (`plugins.assistant.runOutputLines`) right where it is; `^o`
+opens it, and everything else folded, in full. Limits:
 `shell.timeoutMs` (120 s) and `shell.maxChars` (20000; the end of the output is kept).
 A command the assistant runs may read an earlier tool result on its stdin — the text
 exactly as the tool returned it, never cut — so it can count, search or save data it
@@ -1165,7 +1163,7 @@ characters of output, as a ring: the oldest text goes first. A subagent you star
 shells too; a task's commands wait for your yes like the chat's do, and a task started
 `writes: 'deny'` starts none.
 
-**When one ends** the chat shows one `◆` row with its line count (`sh-3 · bun run dev — exited 0 after 4m · 312 lines`); a click opens the output under it (the last 20 lines the assistant is given), or in the pager when it is taller than the conversation's window, and a job that did not exit 0 is drawn in the error tone. The assistant gets its end — exit code, duration and the last 20 lines — as
+**When one ends** the chat shows one `◆` row with its line count (`sh-3 · bun run dev — exited 0 after 4m · 312 lines`); a click opens the output under it (the last 20 lines the assistant is given), and a job that did not exit 0 is drawn in the error tone. The assistant gets its end — exit code, duration and the last 20 lines — as
 data, to the conversation that started it, in its next turn. You see a toast
 (`sh-3 exited 1 after 4m`) and its row in the work strip and `/agents`. A shell you stopped
 yourself, or the assistant stopped, ends quiet. The end of a shell the assistant started, while

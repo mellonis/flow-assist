@@ -326,33 +326,27 @@ test('a pager open when the settings y/n is asked is still open under it', async
   guardConfigFiles();
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-leave-busy-root-')));
   const model = new ScriptedModel();
-  const sub = model.when((req) => firstUser(req).includes('count then wait'));
-  // Round 1 prints a block taller than the room; round 2 is held while the pager is
+  // Any user message, not the first: the background shell's end row is sent ahead of
+  // the question the sub-script matches on.
+  const sub = model.when((req) => req.messages.some((m) => m.role === 'user' && typeof m.content === 'string' && m.content.includes('count then wait')));
+  // Round 1 is the command the model confirms; round 2 is held while the pager is
   // opened and the settings file is edited; round 3 follows the guard's y/n.
   sub.script([{ tool: 'run_command', args: { command: 'seq 1 300' } }], [{ hold: true }, { tool: 'datetime', args: {} }], [{ text: 'Configured.' }]);
   const ui = await bootApp(model, 120, 34, undefined, { shell: { roots: [root], timeoutMs: 20000 } });
   await ui.press('F');
+  // A background shell first: its kept output is the one reader that stands over the
+  // conversation — the pager the work strip's row opens. The running status repeats the
+  // command's words — it is chrome, not a row of the conversation.
+  await ui.type('!');
+  await ui.type('seq 1 300 &');
+  await ui.press('return');
+  await settleUntil(() => frameOf(ui).includes('◆ sh-1'));
   await ask(ui, 'count then wait');
   await settleUntil(() => frameOf(ui).includes('Confirm write'));
   await ui.press('y');
   await settleUntil(() => sub.held);
-  // Two clicks read the block: the first opens the stretch to its records, the second
-  // is on the record's own line and opens its too-tall body in the pager. The running
-  // status repeats the command's words — it is chrome, not a row of the conversation.
-  await settleUntil(() => frameOf(ui).split('\n').some((r) => r.includes('+ 1 command')));
-  const rowsOf = frameOf(ui).split('\n');
-  const group = rowsOf.findIndex((r) => r.includes('+ 1 command'));
-  expect(group, 'the command stretch line is drawn').toBeGreaterThanOrEqual(0);
-  const gx = rowsOf[group]!.indexOf('▸');
-  ui.backend.mouse('down', gx, group);
-  ui.backend.mouse('up', gx, group);
-  await settleUntil(() => frameOf(ui).split('\n').some((r) => r.includes('seq 1 300 ·')));
-  const rows = frameOf(ui).split('\n');
-  const at = rows.findIndex((r) => r.includes('seq 1 300 ·'));
-  expect(at, 'the record row of the command is drawn').toBeGreaterThanOrEqual(0);
-  const x = rows[at]!.indexOf('seq 1 300 ·');
-  ui.backend.mouse('down', x, at);
-  ui.backend.mouse('up', x, at);
+  await ui.press('down');
+  await ui.press('return');
   const hint = 'the wheel scroll · Esc close';
   await settleUntil(() => frameOf(ui).includes(hint));
   expect(frameOf(ui)).toContain(hint);

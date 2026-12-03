@@ -387,8 +387,8 @@ test('a long output stays one line folded; a click shows its last lines, cut; ^o
   const root = rootDir();
   const model = new ScriptedModel();
   model.script(
-    // Short enough to fit the conversation whole, so a click opens it inline; a block
-    // taller than that opens in the pager (pager.e2e).
+    // Short enough to show the whole of it behind one click, as a block of any size
+    // opens now — where it is (pager.e2e).
     [{ tool: 'run_command', args: { command: 'for i in $(seq 1 12); do echo "line $i"; done' } }],
     [{ text: 'Twelve lines.' }],
   );

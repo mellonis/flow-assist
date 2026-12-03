@@ -86,7 +86,7 @@ test('ui.hover false, or the mouse off, leaves every row as it is', async () => 
   }
 });
 
-test('a command block\'s line is a fold line too; the pager\'s rows, which fold nothing, are not', async () => {
+test('a command block\'s line is a fold line too; the rows of its opened body are not', async () => {
   const model = new ScriptedModel();
   model.script(
     [{ text: 'Next: count.' }, { tool: 'run_command', args: { command: 'seq 1 300' } }],
@@ -109,17 +109,14 @@ test('a command block\'s line is a fold line too; the pager\'s rows, which fold 
   const block = at(ui, '! seq 1 300');
   await move(ui, block);
   expect(style(ui, block).underline).toBe(true);
-  // A click on it opens it in the pager (it is taller than the conversation): its rows
-  // are drawn by the same renderer and are never underlined.
+  // A click opens it where it is — taller than the conversation or not. Its body's
+  // rows are drawn in the conversation, fold nothing, and never change under the
+  // pointer.
   ui.backend.mouse('down', block.x, block.y);
   ui.backend.mouse('up', block.x, block.y);
   await settle(6);
-  expect(ui.backend.lastFrame).toContain('PgUp/PgDn or the wheel scroll');
-  const head = at(ui, '! seq 1 300');
-  const line = { x: head.x + 2, y: head.y };
-  await move(ui, line);
-  expect(style(ui, line).underline).toBeFalsy();
-  const output = at(ui, '105');
+  expect(ui.backend.lastFrame).not.toContain('PgUp/PgDn or the wheel scroll');
+  const output = at(ui, '281');
   await move(ui, output);
   expect(style(ui, output).underline).toBeFalsy();
   ui.app.unmount();

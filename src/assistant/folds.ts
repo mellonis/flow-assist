@@ -113,36 +113,19 @@ export function clickedOpen(state: FoldState, id: string): boolean {
   return state.except.has(id) && !(state.settled ?? new Set()).has(id) && isOpen(state, id);
 }
 
-// The blocks a click may open in the chat's pager rather than into the conversation,
-// when the block is taller than the rows the conversation has for it. A stretch's
-// summary opens into records, one line each, and the earlier calls of a trail belong
-// to a trail that already fitted, so both always open where they are too.
-const PAGEABLE: ReadonlySet<string> = new Set([
-  'view', 'tools', 'thinking', 'reasoning', 'summary', 'job',
-]);
-// A record's own kind decides whether it may page — the id names the STRETCH's first
-// member, which says nothing about the record under it (a step's calls can open a
-// stretch with a tall console block inside it). Height still decides in the end: a
-// one-line record's body is measured and opens inline.
-const PAGEABLE_RECORD: ReadonlySet<string> = new Set(['thought', 'tool', 'console']);
-export function pageable(id: string, recordKind?: string): boolean {
-  if (isRecordId(id)) return PAGEABLE_RECORD.has(recordKind ?? '');
-  return PAGEABLE.has(id.split(':')[1] ?? '');
-}
-
 // Whether an id names a record a stretch's summary opens into (`<group id>:<n>`), a fold
 // one level down inside the stretch's own fold. A record body reads the same fold state
 // as any other block (`isOpen`, and a latch of its own at arrival); what sets a record
-// apart is its place in the nesting and how the pager finds it.
+// apart is its place in the nesting.
 export function isRecordId(id: string): boolean {
   return id.startsWith('group:') && id.split(':').length >= 5;
 }
 
-// The fold state a block is laid out with to be read WHOLE — how the pager draws it and
-// how tall it is measured to be: the block open, and for a trail its cap on earlier
-// calls lifted too. The answer is always a state of its own (never the caller's
-// untouched), so nothing a measurement stamps in passing reaches the chat's own latches.
-// A view's own cap is the caller's (`RowOpts.viewLines`).
+// The fold state a block is laid out with to be read WHOLE — how the pager draws it:
+// the block open, and for a trail its cap on earlier calls lifted too. The answer is
+// always a state of its own (never the caller's untouched), so what a read-only
+// layout stamps in passing never reaches the chat's own latches. A view's own cap is
+// the caller's (`RowOpts.viewLines`).
 export function openInFull(state: FoldState, id: string): FoldState {
   const open = isOpen(state, id);
   let next = open ? { open: state.open, except: new Set(state.except), settled: new Set(state.settled ?? []) } : toggleFold(state, id);

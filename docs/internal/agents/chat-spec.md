@@ -770,41 +770,41 @@ there is no `/fullscreen`.
     sent — a whole answer may arrive in the render that ends its turn, and a resumed
     session is no answer arriving) and only while that turn's message is the LAST
     one, so a background result landing under an answer never trips it.
-  - **A block taller than the conversation opens in the pager**, not into the
-    conversation. When a click would OPEN a `view`, `tools`, `thinking`, `reasoning` or `summary`
-    block (`pageable` in `folds.ts`), the chat measures the block WHOLE — as
-    the pager shows it: laid out with `openInFull` (open, a trail's earlier-calls cap
-    lifted) and a view at `VIEW_CAPS.lines`, only the block's own message laid out
-    (`blockRows`), at the conversation's own width, since the question is whether it
-    fits THERE — against the rows the conversation has for it: the list's height from
-    `onViewport` at that moment, less the top row the pinned question covers once the
-    list is tall enough to pin (`roomForBlock`). More rows than that → the pager; as
-    many or fewer → inline, a view capped to its tail. So a view whose whole kept text
-    does not fit opens in the pager even when its 20-line tail would have. A run of
-    `steps` always opens inline, however tall: it is the conversation's own flow, read
-    beside what came before and after it. A stretch's summary always opens inline — it
-    opens into one line per record — and a record's own click may go to the pager, its
-    kind (`thought`, `tool`, `console`) and in the end its body's height deciding
-    (`pageable` with `row.record.kind`); a trail's `… N earlier calls` line belongs to a
-    trail that fitted, so it always opens inline. A ✎ diff never
-    folds, so it never reaches the pager. **Only a click opens one**: `^o` opens
-    everything inline, the tall blocks included — the pager is for reading ONE block.
-    **A y/n or a question comes first**: one arriving closes the pager (where the
-    `/context` panel closes too), and while one waits a click opens nothing in the
-    pager — it is answered in the conversation, which the pager would cover.
+  - **A block opens where it is; the chat's pager never opens from a chat block.** A
+    click that would OPEN a `view`, `tools`, `thinking`, `reasoning`, `summary` or
+    `job` block — or a record's own body (`thought`, `tool`, `console`) — toggles it
+    INLINE, however tall: the body's rows run down under the scroll, in the
+    conversation, at the conversation's own width (`rowOpts`). A view is capped to its
+    tail (`RowOpts.viewLines`), keeping its `… N lines cut · ^o for all` row, so a
+    300-line output reads as its last lines plus the cut row — never a screenful pushed
+    over the conversation. Nothing measures a block against the screen: no `pageable`
+    set, no `roomForBlock` arithmetic, no block rows measure (`blockRows` stays the
+    pure layout for whatever reads one block apart). The eye rule stands: an
+    opened block's first row lands under the pinned question (`scrollTo` with `pin`),
+    and closing keeps the clicked block's first row where it was. A run of `steps`
+    opens inline, however tall: it is the conversation's own flow, read beside what
+    came before and after it. A stretch's summary always opens inline — it opens into
+    one line per record; a trail's `… N earlier calls` line belongs to a trail that
+    fitted, so it always opens inline. A ✎ diff never folds. `^o` opens everything
+    inline, the tall blocks included.
+    **The pager is read from a shell's row, never from a chat block**: a background
+    shell's kept output, opened with `⏎` on its row in the work strip or `/agents`
+    (`openJobView`, `jobPagerRef` behind the one `JOB_PAGER_ID`). **A y/n or a question
+    comes first**: one arriving closes the pager (where the `/context` panel closes
+    too).
     The pager is drawn in the conversation's place inside the chat's own frame, as the
     session picker is — so it is the same docked, as a window and full, and a docked
     chat's pager leaves the plugin's screen in view beside it; only in `full` mode,
     where the frame is the terminal, does it fill the terminal. `renderChatModal`
     takes it as `pager` (`PagerView`: the rows and the title): the frame's title names
-    the block (`N tool calls`, `thinking`, the command's line, …), its rows are drawn
+    the shell (`sh-1 · <command>`, …), its rows are drawn
     by the conversation's own row renderer (`chatRowRenderer`, so a drag copies the
     text and never the gutter or the `│ ` bar) in a `<ScrollList scrollbar>` laid out
-    at the conversation's width (`rowOpts`, the width it was measured against), the
+    at the conversation's width (`rowOpts`), the
     pager's keys take the hint row, and the plan, the queue line and the field are not
     drawn. The conversation's list stays mounted under it with `display: 'none'`
     (`hidden`) and `isActive: false`: PgUp/PgDn and the wheel are the pager's, and Esc
-    returns to the conversation exactly where it was, the block still folded. It is a
+    returns to the conversation exactly where it was. It is a
     reader: the chat's key handler takes every key while it is drawn
     (`pagerShownRef`) — Esc closes it, anything else does nothing, so nothing reaches
     the field, the folds or the model — and `mouse()` folds nothing, so a drag is the
@@ -813,8 +813,9 @@ there is no `/fullscreen`.
     as the picker and the `/context` panel do — drawn with the idle border, its list
     `isActive: false`, the wheel over it scrolling neither it nor the conversation it
     hides — and is live again once a press or Ctrl+] brings the keys back. Opening the
-    picker, closing the chat, `/clear` and `/resume` drop it. Its state is the fold id
-    (`pager`); a block whose id does not resolve draws no pager and holds no key.
+    picker, closing the chat, `/clear` and `/resume` drop it. Its state is the one
+    `JOB_PAGER_ID` (`pager`) and the job behind it (`jobPagerRef`); rows that resolve
+    to nothing draw no pager and hold no key.
 - **A turn is drawn in the order it happened** (`src/assistant/step.ts`, pure; the chat
   owns the parts and the view lays them out). A whole turn is one assistant message,
   its `parts` kept in the order they happened rather than grouped by CATEGORY: laying
@@ -918,7 +919,7 @@ there is no `/fullscreen`.
     top of the turn. In `step` each folds to a header a click or `^o` opens; in `open`
     they are always open. The header is `thinking` while the turn is still running and
     `thought` once it has moved on; a leading `**Title**` paragraph becomes the header's
-    name (`reasoningSummary`), and the pager's title is that same header. A session saved
+    name (`reasoningSummary`). A session saved
     by a host that kept reasoning only as one field holds no reasoning parts: its
     aggregate `reasoning` draws once, in a `foldId(at, 'thinking')` block, above the
     turn's parts.

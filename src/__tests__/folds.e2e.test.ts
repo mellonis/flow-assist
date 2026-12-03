@@ -175,9 +175,9 @@ const underPin = (ui: Ui) => contentTop(ui) + 1;
 
 // A command with plenty of conversation under it — so the list can be scrolled to the
 // block and the block is not the last thing on it. PgUp is the scroll box's own key;
-// it takes the view to the top. `lines` — how much it prints: 8 (10 rows) fits the
-// rows the conversation has here whole, so a click opens it inline (a block taller than that
-// opens in the pager, pager.e2e). `runOutputLines` — how many lines an OPENED block
+// it takes the view to the top. `lines` — how much it prints: 8 (10 rows) opens
+// inline behind a click — as every block does now, however tall, running down under
+// the scroll (pager.e2e). `runOutputLines` — how many lines an OPENED block
 // shows: 3 caps it well under its whole, 40 shows all of it.
 const TAIL = Array.from({ length: 20 }, (_, i) => `Remark number ${i + 1}.`).join('\n\n');
 async function longOutput(runOutputLines = 3, lines = 8) {
