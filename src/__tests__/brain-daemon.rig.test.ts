@@ -530,6 +530,39 @@ test('an answer to a question already answered says stale, in the reply, not in 
   expect(history).not.toContain('gamma please');
 }, 30_000);
 
+test('an answer’s raw reply states the ask’s fate: applied, stale, refused — and no id is refused by name', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script(
+    [{ tool: 'ask_user', args: { questions: [{ question: 'which one?', options: [{ label: 'alpha' }, { label: 'beta' }] }] } }],
+    [{ text: 'alpha it is' }],
+  );
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+
+  await client.send('desk', 'ask me');
+  await settleUntil(() => events.some((ev) => ev.type === 'ask' && ev.id === 'desk' && ev.kind === 'question'), 20_000);
+
+  // Applied: the reply carries the fate object, not only `ok: true` — a machine reading the
+  // raw line must see the ask was settled, not infer it from the bare word.
+  const applied = await rawLine(daemon.socket, { n: 61, op: 'answerAsk', id: 'desk', text: 'alpha please' });
+  expect(applied).toMatchObject({ n: 61, ok: true, outcome: { ok: 'applied' } });
+  // Stale: the same word the client reads, on the line a machine parses (first submit wins).
+  const stale = await rawLine(daemon.socket, { n: 62, op: 'answerAsk', id: 'desk', text: 'beta please' });
+  expect(stale).toMatchObject({ n: 62, ok: false, stale: true, outcome: { ok: 'stale' } });
+  // Refused before the brain is reached: the reply still carries a fate, in its own words.
+  const refused = await rawLine(daemon.socket, { n: 63, op: 'setQuestion', id: 'desk' });
+  expect(refused).toMatchObject({ n: 63, ok: false, outcome: { ok: 'refused', error: 'setQuestion: the wizard state is required' } });
+  // No id: refused by the verb itself — never `no live conversation ` with a bare space.
+  const unnamed = await rawLine(daemon.socket, { n: 64, op: 'answerAsk', text: 'anything' });
+  expect(unnamed).toMatchObject({ n: 64, ok: false, outcome: { ok: 'refused', error: 'answerAsk: an id is required' } });
+
+  await settleUntil(() => model.requests.length === 2, 20_000);
+  expect(JSON.stringify(model.requests[1]!.messages)).toContain('alpha please');
+}, 30_000);
+
 test('mark read over the wire turns a done session idle and keeps its answer', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());
@@ -549,7 +582,7 @@ test('mark read over the wire turns a done session idle and keeps its answer', a
   expect(client.draw('desk').messages.map((r) => String(r.content ?? '')).join('\n')).toContain('the answer a client reads');
 
   // A session the daemon does not run is refused in the verb's own name.
-  expect(await client.markRead('nothing-here')).toEqual({ ok: 'refused', error: 'markRead: no live session nothing-here' });
+  expect(await client.markRead('nothing-here')).toEqual({ ok: 'refused', error: 'markRead: no live conversation nothing-here' });
 }, 30_000);
 
 test('the daemon holds the session lock; a second serve on the same state dir refuses to start', async () => {

@@ -307,8 +307,8 @@ test('mark read answers applied or refused, and a lost frame names the verb', as
   await waitUntil(() => conns[0]!.lines()
     .filter((l) => (JSON.parse(l) as { op?: string }).op === 'markRead').length >= 2, 2_000, 'the refused read mark');
   const second = conns[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).filter((f) => f.op === 'markRead').at(-1)!;
-  conns[0]!.say({ n: second.n, ok: false, error: 'markRead: no live session nothing-here' });
-  expect(await refused).toEqual({ ok: 'refused', error: 'markRead: no live session nothing-here' });
+  conns[0]!.say({ n: second.n, ok: false, error: 'markRead: no live conversation nothing-here' });
+  expect(await refused).toEqual({ ok: 'refused', error: 'markRead: no live conversation nothing-here' });
 
   // A frame the connection dies with never reaches the brain: the caller is told so, in
   // the verb's own name, rather than left waiting.

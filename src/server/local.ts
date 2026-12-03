@@ -53,6 +53,14 @@ export function servicesForBrain(host: Record<string, unknown>, toast: (text: st
   return view;
 }
 
+// The refusal an answer verb gives for the conversation it names: an id it was not given
+// is refused before any lookup (never a message ending in a bare space), and one no live
+// conversation holds says so in the verb's own name.
+const notLive = (verb: string, id: string): { ok: 'refused'; error: string } => ({
+  ok: 'refused',
+  error: id ? `${verb}: no live conversation ${id}` : `${verb}: an id is required`,
+});
+
 // A question's state with the person's words as the answer of the page on screen: the
 // free-text answer a client gives a question it does not step key by key.
 function answeredBy(state: AskState, text: string): AskState {
@@ -175,7 +183,7 @@ export class LocalBrainClient implements BrainClient {
   async answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string }): Promise<AnswerOutcome> {
     const dismiss = opts?.by === 'dismiss';
     const c = this.target(id);
-    if (!c) return { ok: 'refused', error: `answerConfirm: no live conversation ${id}` };
+    if (!c) return notLive('answerConfirm', id);
     if (opts?.node !== undefined) {
       const asked = this.offeredNode(c, opts.node);
       if (asked?.kind !== 'confirm') return { ok: 'stale' };
@@ -196,7 +204,7 @@ export class LocalBrainClient implements BrainClient {
   // it), else — when the conversation itself is the one asking — its own parent ask.
   async answerAsk(id: string, text: string): Promise<AnswerOutcome> {
     const c = this.target(id);
-    if (!c) return { ok: 'refused', error: `answerAsk: no live conversation ${id}` };
+    if (!c) return notLive('answerAsk', id);
     if (c.question) { c.answerQuestion(answeredBy(c.question.state, text)); return { ok: 'applied' }; }
     const offered = c.offered();
     if (offered?.kind === 'ask') { offered.owner.stepParentAsk(answeredBy(offered.request.state, text)); return { ok: 'applied' }; }
@@ -209,7 +217,7 @@ export class LocalBrainClient implements BrainClient {
   // — the FIRST one; a question already settled answers `stale` and records nothing.
   async setQuestion(id: string, state: AskState): Promise<AnswerOutcome> {
     const c = this.target(id);
-    if (!c) return { ok: 'refused', error: `setQuestion: no live conversation ${id}` };
+    if (!c) return notLive('setQuestion', id);
     if (!c.question) return { ok: 'stale' };
     c.setQuestion(state);
     return { ok: 'applied' };
@@ -217,7 +225,7 @@ export class LocalBrainClient implements BrainClient {
 
   async answerQuestion(id: string, state: AskState): Promise<AnswerOutcome> {
     const c = this.target(id);
-    if (!c) return { ok: 'refused', error: `answerQuestion: no live conversation ${id}` };
+    if (!c) return notLive('answerQuestion', id);
     if (!c.question) return { ok: 'stale' };
     c.answerQuestion(state);
     return { ok: 'applied' };
@@ -227,7 +235,7 @@ export class LocalBrainClient implements BrainClient {
   // settles a submitted state and steps the rest), scoped by `node` as `answerConfirm` is.
   async stepParentAsk(id: string, state: AskState, opts?: { node?: string }): Promise<AnswerOutcome> {
     const c = this.target(id);
-    if (!c) return { ok: 'refused', error: `stepParentAsk: no live conversation ${id}` };
+    if (!c) return notLive('stepParentAsk', id);
     const asked = opts?.node !== undefined ? this.offeredNode(c, opts.node) : c.offered();
     if (asked?.kind !== 'ask') return { ok: 'stale' };
     asked.owner.stepParentAsk(state);
@@ -239,7 +247,7 @@ export class LocalBrainClient implements BrainClient {
   // own name, so it is resolved first and the session id handed over.
   async markRead(id: string): Promise<MarkReadOutcome> {
     const c = this.target(id);
-    if (!c) return { ok: 'refused', error: `markRead: no live session ${id}` };
+    if (!c) return notLive('markRead', id);
     if (c.sessionId) return this.brain.registry.markRead(c.sessionId);
     c.markRead();
     this.tell(c);
