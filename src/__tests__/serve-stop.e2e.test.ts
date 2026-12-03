@@ -1,10 +1,10 @@
-// `flow-assist serve --stop` and `serve --detach` across a process boundary: a real
-// `bun src/cli.ts serve` under a temp state dir (`XDG_CONFIG_HOME`) — raised detached by
-// `startDetachedDaemon`, then stopped by `stopDaemon`: the lock's pid, the socket's
+// `flow-assist serve --stop`, `serve --detach` and `--daemon` across a process boundary: a
+// real `bun src/cli.ts serve` under a temp state dir (`XDG_CONFIG_HOME`) — raised detached
+// by `startDetachedDaemon`, then stopped by `stopDaemon`: the lock's pid, the socket's
 // answer, the name guard and the bounded wait against a real daemon. The lock, the socket
 // and the serve log live under the temp dir, never the person's.
 import { afterEach, expect, test } from 'bun:test';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -123,3 +123,50 @@ test('serve --detach raises a real daemon that then stops through --stop', async
   expect(fs.existsSync(path.join(stateDir, DAEMON_SOCKET))).toBe(false);
   expect(await stopDaemon(stateDir)).toEqual({ kind: 'none' });
 }, 60_000);
+
+// The pair `--daemon` runs: the real detach-raise under the temp state dir, then the
+// interactive entry, which returns at once here — the screen quitting. The daemon must
+// answer after the screen is gone; the CLI's own `--daemon` against it then takes the
+// daemon branch (its screenless refusal is the sentence) and never the one-shot prompt,
+// and the daemon outlives that too. `stopDaemon` tears the real process down.
+test('flow-assist --daemon leaves a daemon up behind a TUI that then quits', async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-serve-daemon-')));
+  dirs.push(dir);
+  const { stateHome, stateDir } = makeState(dir);
+  stateDirs.push(stateDir);
+  const socket = path.join(stateDir, DAEMON_SOCKET);
+  const env = { ...process.env, NODE_ENV: 'production', XDG_CONFIG_HOME: stateHome, LLM_TOKEN: 'sk-serve-daemon-secret-1234' };
+  const { runDaemonTui } = await import('../main');
+
+  let quit = false;
+  const out: string[] = [];
+  const err: string[] = [];
+  await runDaemonTui(
+    stateDir,
+    async () => { quit = true; },
+    { out: (l: string) => out.push(l), err: (l: string) => err.push(l) },
+    (d) => startDetachedDaemon(d, { deadlineMs: 20_000, env }),
+  );
+
+  // The screen ran, on a daemon that answered the socket, and the CLI said nothing of its
+  // own on the way in.
+  expect(quit).toBe(true);
+  expect(out).toEqual([]);
+  expect(err).toEqual([]);
+  expect(await daemonAnswers(socket)).toBe(true);
+  const holder = readLock(path.join(stateDir, `${DAEMON_SOCKET}.lock`));
+  expect(holder?.pid).toBeGreaterThan(0);
+
+  // The real CLI with the daemon already up: `--daemon` reaches its screen and refuses the
+  // start for want of a terminal — a prompt path would never say this — and the daemon the
+  // screen left behind is still the same one.
+  const cli = spawnSync('bun', ['src/cli.ts', '--daemon'], { cwd: ROOT, env, encoding: 'utf8', timeout: 30_000 });
+  expect(cli.status).toBe(1);
+  expect(cli.stderr).toContain('the interactive screen needs a terminal');
+  expect(await daemonAnswers(socket)).toBe(true);
+  expect(readLock(path.join(stateDir, `${DAEMON_SOCKET}.lock`))?.pid).toBe(holder!.pid);
+
+  expect(await stopDaemon(stateDir)).toEqual({ kind: 'stopped', pid: holder!.pid });
+  expect(await waitFor(() => !defaultPidAlive(holder!.pid), 10_000)).toBe(true);
+  expect(fs.existsSync(path.join(stateDir, `${DAEMON_SOCKET}.lock`))).toBe(false);
+}, 90_000);

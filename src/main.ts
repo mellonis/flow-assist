@@ -1,8 +1,10 @@
 // The CLI. Classifies argv into a subcommand (`parseCli`), then `main` dispatches: no
-// args → interactive TUI (`renderApp`), `config …` → the config subcommand
+// args → interactive TUI (`renderApp`), `--daemon` → the shared brain raised (or found)
+// and then the same TUI on it, `config …` → the config subcommand
 // (get/set/unset/help on the host schema), `plugins ls|install|trust|remove|update` →
-// the plugin repo, any other argv → a one-shot `<prompt>`: one headless conversation
-// (src/assistant/oneshot.ts), and `--help`/`--version`.
+// the plugin repo, `serve …` → the brain daemon, any other argv → a one-shot `<prompt>`:
+// one headless conversation (src/assistant/oneshot.ts), and `--help`/`--version`. An
+// argv the top parse cannot honour is a usage refusal.
 //
 // The program's entry point is `cli.ts`, which sets NODE_ENV only while it imports this
 // module (see there); this one is never run directly, so a test imports its pure
@@ -91,25 +93,32 @@ async function missingPluginsNote(repo: PluginRepo): Promise<string | null> {
 }
 
 // The classified command. `prompt` keeps the full argv so `main` can join it into
-// the user's prompt text; `config`/`plugins` keep the subcommand args.
+// the user's prompt text; `config`/`plugins` keep the subcommand args. `usage` is argv the
+// top parse cannot honour — a refusal, never a prompt.
 export type ParseResult =
   | { cmd: 'interactive'; args: string[] }
+  | { cmd: 'daemon'; args: string[] }
   | { cmd: 'config'; args: string[] }
   | { cmd: 'plugins'; args: string[] }
   | { cmd: 'serve'; args: string[] }
   | { cmd: 'prompt'; args: string[]; allowWrites?: true }
+  | { cmd: 'usage'; args: string[] }
   | { cmd: 'help'; args: string[] }
   | { cmd: 'version'; args: string[] };
 
 // Maps argv to a subcommand. Pure: no I/O, no config reads — easy to unit-test.
-// The first word, case-insensitively, names `help`/`version`/`config`/`plugins`/`serve`
-// (with `--help`/`-h`/`--version`/`-v` as their short forms); an empty argv starts the
-// interactive TUI; ANY other argv is a prompt. `--allow-writes` counts only before the
-// prompt: once the prompt has begun, it is a word of it.
+// `--daemon` alone starts the interactive TUI on the shared brain; any other argv carrying
+// it is a usage refusal, so the flag is never read as a prompt's text and never passed to
+// someone else's subcommand. Then the first word, case-insensitively, names
+// `help`/`version`/`config`/`plugins`/`serve` (with `--help`/`-h`/`--version`/`-v` as their
+// short forms); an empty argv starts the interactive TUI; ANY other argv is a prompt.
+// `--allow-writes` counts only before the prompt: once the prompt has begun, it is a word
+// of it.
 export function parseCli(argv: string[]): ParseResult {
   const args = argv ?? [];
   const first = (args[0] ?? '').toLowerCase();
 
+  if (args.includes('--daemon')) return args.length === 1 ? { cmd: 'daemon', args: [] } : { cmd: 'usage', args };
   if (first === '--help' || first === '-h' || first === 'help') return { cmd: 'help', args };
   if (first === '--version' || first === '-v' || first === 'version') return { cmd: 'version', args };
   if (first === 'config') return { cmd: 'config', args: args.slice(1) };
@@ -155,6 +164,12 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
     case 'version':
       console.log(hostVersion());
       return;
+    case 'usage':
+      // A refusal is a failure: the usage text goes to stderr with exit 2, as the serve
+      // flags' own refusal does.
+      printUsage(io.err);
+      process.exitCode = 2;
+      return;
     case 'config':
       await runConfig(parsed.args, config, repo);
       return;
@@ -173,6 +188,12 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
     case 'interactive':
       gateLlmConfig(config);
       await runInteractive(config, repo);
+      return;
+    case 'daemon':
+      // The shared brain first, the TUI on it after — and no local brain when the daemon
+      // does not come up (runDaemonTui says the honest line and stops).
+      gateLlmConfig(config);
+      await runDaemonTui(hostStateDir(), () => runInteractive(config, repo), io);
       return;
     case 'serve': {
       // The brain apart: one daemon per state dir, its socket beside the settings. `--stop`
@@ -244,6 +265,27 @@ export async function runServeDetach(
       process.exitCode = 1;
       return;
   }
+}
+
+// `--daemon`'s dispatch: the shared brain is raised (or found already up) FIRST, and the
+// interactive entry runs only on it — `'started'` and `'running'` are the same happy path,
+// so nothing is said before the screen takes over. A raise that did not come up stops
+// here: the honest line names the log (never quoting it, as it can carry a secret), the
+// exit is 1, and no TUI starts on a local brain the person did not ask for. `tui` is the
+// interactive entry and `raise` is the seam a test drives the outcomes through.
+export async function runDaemonTui(
+  stateDir: string,
+  tui: () => Promise<void>,
+  io: ConfigIo = consoleIo,
+  raise: (dir: string) => Promise<DetachOutcome> = startDetachedDaemon,
+): Promise<void> {
+  const outcome = await raise(stateDir);
+  if (outcome.kind === 'failed') {
+    io.err(`the daemon did not come up — see ${outcome.log}`);
+    process.exitCode = 1;
+    return;
+  }
+  await tui();
 }
 
 // ─── config subcommand ────────────────────────────────────────────────────────
@@ -700,6 +742,7 @@ function printUsage(out: (line: string) => void = consoleIo.out): void {
       '                                    attaches to it when its socket answers)',
       '  flow-assist serve --stop          Stop the running session brain',
       '  flow-assist serve --detach        Raise the daemon detached (-d)',
+      '  flow-assist --daemon              Start the TUI on the shared brain (raises the daemon)',
       '  flow-assist <prompt>              One-shot chat with the loaded tool registry;',
       '                                    it declines every write, as it cannot ask',
       '  flow-assist --allow-writes <prompt>',

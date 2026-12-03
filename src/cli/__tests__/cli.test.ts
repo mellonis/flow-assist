@@ -32,6 +32,79 @@ test('parseCli maps argv to a subcommand', () => {
   expect(parseCli([])).toEqual({ cmd: 'interactive', args: [] });
   expect(parseCli(['what is the status of ABC-123'])).toEqual({ cmd: 'prompt', args: ['what is the status of ABC-123'] });
 });
+
+// `--daemon` is accepted only as the sole argument: any other argv carrying it is a
+// refusal, never a prompt whose text is a flag. The check sits before the one-shot path,
+// which would otherwise swallow `--daemon` as the message.
+test('--daemon with any other argument is a usage refusal before the one-shot path', () => {
+  expect(parseCli(['--daemon'])).toEqual({ cmd: 'daemon', args: [] });
+  for (const argv of [
+    ['--daemon', 'hello'],
+    ['hello', '--daemon'],
+    ['--allow-writes', '--daemon'],
+    // A flag of someone else's subcommand is the same refusal, not that subcommand's args.
+    ['config', '--daemon'],
+  ]) {
+    const parsed = parseCli(argv);
+    expect(parsed.cmd).toBe('usage');
+    expect(parsed.args).toEqual(argv);
+  }
+});
+
+// `--daemon` is the TUI on the shared brain: the daemon is raised (or found) FIRST, and
+// only then does the interactive entry run. A raise that did not come up stops there —
+// the honest line naming the log, exit 1 — and the TUI never starts on a local brain the
+// person did not ask for. `runDaemonTui`'s two seams stand in for the daemon and the
+// screen, so this needs neither a terminal nor a running process.
+test('flow-assist --daemon alone raises the daemon then runs the TUI', async () => {
+  const { runDaemonTui } = await import('../../main');
+  const socket = '/state/flow-assist.sock';
+  const before = process.exitCode;
+  type Detach = Awaited<ReturnType<typeof import('../../server/daemon').startDetachedDaemon>>;
+  try {
+    for (const kind of ['started', 'running'] as const) {
+      const order: string[] = [];
+      const out: string[] = [];
+      const err: string[] = [];
+      // A daemon raised here and one already up are the same happy path: the screen runs,
+      // and the CLI says nothing before the screen takes over.
+      const raised: Detach = kind === 'started'
+        ? { kind: 'started', pid: 42, socket }
+        : { kind: 'running', pid: 42, socket };
+      await runDaemonTui(
+        '/state',
+        async () => { order.push('tui'); },
+        { out: (l: string) => out.push(l), err: (l: string) => err.push(l) },
+        async () => { order.push('raise'); return raised; },
+      );
+      // The raised daemon is awaited before the screen: the reverse order reads
+      // ['tui', 'raise'].
+      expect(order).toEqual(['raise', 'tui']);
+      expect(out).toEqual([]);
+      expect(err).toEqual([]);
+      expect(process.exitCode).toBe(before);
+    }
+
+    // A raise that did not come up: the honest line names the log, the exit is 1, and the
+    // interactive entry is never reached — no local brain the person did not ask for.
+    const out: string[] = [];
+    const err: string[] = [];
+    let screens = 0;
+    await runDaemonTui(
+      '/state',
+      async () => { screens++; },
+      { out: (l: string) => out.push(l), err: (l: string) => err.push(l) },
+      async () => ({ kind: 'failed', error: 'sk-daemon-raise-secret', log: '/state/flow-assist.serve.log' }),
+    );
+    expect(screens).toBe(0);
+    expect(out).toEqual([]);
+    // The outcome's own words are never printed: the log it names can carry a secret.
+    expect(err).toEqual(['the daemon did not come up — see /state/flow-assist.serve.log']);
+    expect(process.exitCode).toBe(1);
+  } finally {
+    process.exitCode = before;
+  }
+});
 test('the interactive screen is refused without a terminal, in a sentence — not a stack trace', () => {
   const yes = () => true;
   const no = () => false;
