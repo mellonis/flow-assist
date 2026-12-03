@@ -53,16 +53,30 @@ test('--daemon with any other argument is a usage refusal before the one-shot pa
 });
 
 // The refusal is the real process's: the usage text on stderr, nothing on stdout, and the
-// exit code 2 the brief promises — not only the classifier's `usage`.
+// exit code 2 the brief promises — not only the classifier's `usage`. The child gets its
+// own `XDG_CONFIG_HOME`, as every test that starts the CLI does: with `NODE_ENV` out of
+// `test` the state dir is `configDir()`, so without one the start would read the person's
+// settings and mint the guard's record beside them.
 test('argv carrying --daemon exits 2 with the usage text on stderr', async () => {
   const { spawnSync } = await import('node:child_process');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
   const path = await import('node:path');
-  const cli = path.join(import.meta.dir, '..', '..', 'cli.ts');
-  const run = spawnSync('bun', [cli, '--daemon', 'hello'], { env: { ...process.env, NODE_ENV: 'production' }, encoding: 'utf8' });
-  expect(run.status).toBe(2);
-  expect(run.stdout).toBe('');
-  expect(run.stderr).toContain('Usage:');
-  expect(run.stderr).toContain('flow-assist --daemon');
+  const xdg = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-cli-daemon-usage-'));
+  try {
+    const cli = path.join(import.meta.dir, '..', '..', 'cli.ts');
+    const env = { ...process.env, XDG_CONFIG_HOME: xdg, NODE_ENV: 'production' };
+    const run = spawnSync('bun', [cli, '--daemon', 'hello'], { env, encoding: 'utf8' });
+    expect(run.status).toBe(2);
+    expect(run.stdout).toBe('');
+    expect(run.stderr).toContain('Usage:');
+    expect(run.stderr).toContain('flow-assist --daemon');
+    // The start's one write — the guard's record — lands in the temp dir the test pointed
+    // the child at, so the pin leaves the person's own state untouched.
+    expect(fs.existsSync(path.join(xdg, 'flow-assist', 'config.accepted.json'))).toBe(true);
+  } finally {
+    fs.rmSync(xdg, { recursive: true, force: true });
+  }
 });
 
 // `--daemon` is the TUI on the shared brain: the daemon is raised (or found) FIRST, and
