@@ -416,6 +416,34 @@ test('serve: a client sends a message and sees rows stream back over the socket'
   expect(client.snapshot().conversations.map((c) => c.id)).toEqual(['desk']);
 });
 
+test('a declared outcome rides the mirror a menubar reads, within its tick', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script(
+    [{ tool: 'set_outcome', args: { status: 'done', artifact: '!123', summary: 'shipped it' } }],
+    [{ text: 'Declared.' }],
+  );
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  await listening(daemon);
+  await client.send('desk', 'finish the job');
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'), 20_000);
+
+  // The session declares an outcome through the real `set_outcome` tool, and the daemon's
+  // mirror — the one snapshot an external reader (the menubar) reads — carries it within the
+  // mirror's tick, in the same shape the session file holds. Contract v1 is otherwise what
+  // it always was: the version and every old field are untouched.
+  let found: { file: string; state: Record<string, unknown> } | undefined;
+  await settleUntil(() => !!(found = mirrors(daemon).find((m) => m.state.outcome !== undefined)), 10_000);
+  expect(found!.state.outcome).toMatchObject({ status: 'done', artifact: '!123', summary: 'shipped it' });
+  const at = (found!.state.outcome as { at: unknown }).at;
+  expect(String(at)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  const id = path.basename(found!.file).replace(/\.state\.json$/, '');
+  expect(found!.state).toMatchObject({ version: 1, id, status: 'done', pid: daemon.proc.pid, title: 'finish the job' });
+}, 30_000);
+
 test('a send to an unknown id starts a conversation, and a send to the same id continues it', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());

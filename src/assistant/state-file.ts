@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Conversation } from './conversation.js';
-import type { TreeNode } from './conversation-types.js';
+import type { Outcome, TreeNode } from './conversation-types.js';
 import { redactSecrets } from './secrets.js';
 
 // The chat's own row: the conversation itself rather than a descendant of it.
@@ -54,6 +54,11 @@ export interface StateFileV1 {
   status: 'working' | 'waiting' | 'held' | 'done' | 'idle';
   // [0] is the chat itself, then `conv.tree()` order.
   tree: StateNode[];
+  // How the session's work ended, declared by `set_outcome`: the session's own field in
+  // the SAME shape the session file holds (conversation-types.ts, `Outcome`), never a
+  // status value. Additive: `version` stays 1, and a reader that knows no outcome sees
+  // the key absent, not null. Its two lines are redacted like every other string here.
+  outcome?: Outcome;
 }
 
 // One `{status, at}` per node key: what each node's status was at the last snapshot and
@@ -72,6 +77,8 @@ export interface StateFileInput {
   // The chat itself: its status, what it runs now, and whether an answer waits unread.
   own: { status: StateNode['status']; latest: string; answered: boolean };
   nodes: TreeNode[];
+  // The session's declaration, when it made one; absent — it has not said.
+  outcome?: Outcome;
 }
 
 // The ISO time `key`'s status began: a status that differs from the last snapshot (or a
@@ -108,6 +115,19 @@ function nodeOf(n: TreeNode, stamps: StateStamps, now: number): StateNode {
   };
 }
 
+// The session's declaration as a watcher reads it: `Outcome`'s own shape with its two
+// model-written lines redacted. An absent value is left out whole, so a snapshot without
+// one carries no key at all.
+function outcomeOf(o: Outcome | undefined): Outcome | undefined {
+  if (!o) return undefined;
+  return {
+    status: o.status,
+    ...(o.artifact !== undefined ? { artifact: redactSecrets(o.artifact) } : {}),
+    ...(o.summary !== undefined ? { summary: redactSecrets(o.summary) } : {}),
+    at: o.at,
+  };
+}
+
 // The snapshot a watcher reads for one conversation at `now`.
 export function buildStateFile(input: StateFileInput, stamps: StateStamps, now: number): StateFileV1 {
   const root: StateNode = {
@@ -122,6 +142,7 @@ export function buildStateFile(input: StateFileInput, stamps: StateStamps, now: 
     until: null,
     shell: null,
   };
+  const outcome = outcomeOf(input.outcome);
   return {
     version: 1,
     id: input.id,
@@ -132,6 +153,7 @@ export function buildStateFile(input: StateFileInput, stamps: StateStamps, now: 
     updatedAt: new Date(input.updatedAt).toISOString(),
     status: input.status,
     tree: [root, ...input.nodes.map((n) => nodeOf(n, stamps, now))],
+    ...(outcome ? { outcome } : {}),
   };
 }
 
@@ -148,6 +170,9 @@ export function buildStateFile(input: StateFileInput, stamps: StateStamps, now: 
 // this module, and a runtime import back would be a cycle; `Conversation.status` applies
 // exactly that predicate behind its wait and busy clauses, and those are the two cases in
 // which an older answer is no longer what the person is owed.
+//
+// `outcome` is the conversation's own declaration, when it made one: the same field the
+// session file holds, so the mirror says what a restart would restore.
 export function stateInputOf(conv: Conversation, status: StateFileV1['status'], forPid: number, now: number): StateFileInput {
   return {
     id: conv.sessionId,
@@ -158,6 +183,7 @@ export function stateInputOf(conv: Conversation, status: StateFileV1['status'], 
     pid: forPid,
     own: { status: ownStatus(conv), latest: ownLatest(conv), answered: conv.status === 'done' },
     nodes: conv.tree(),
+    ...(conv.outcome ? { outcome: conv.outcome } : {}),
   };
 }
 
