@@ -1,0 +1,492 @@
+// The brain client that runs in this process: the read/write surface of `./protocol.ts`
+// over a live `Brain` (`src/assistant/brain.ts`). The chat drives its conversations
+// through it; a socket client implements the same interface over a daemon, and the chat
+// is put behind one or the other when it is built.
+//
+// The client adds no policy of its own: a verb is the conversation's own method, and what
+// waits, what runs and how a run's end moves the queue stay in the brain
+// (`Conversation.afterTurn`). Its work is to name conversations by a stable id, to tell
+// the read side when one of them changes, and to turn what a conversation reports into
+// data events.
+import type { Brain } from '../assistant/brain.js';
+import type { Conversation } from '../assistant/conversation.js';
+import type { AskQuestion, AskState } from '../assistant/ask.js';
+import type { ChatMsg, PendingConfirm } from '../assistant/conversation-types.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConversationInfo, ConversationStatus, ConvDraw, RowData, SnapData } from './protocol.js';
+import { emptyDraw } from './protocol.js';
+
+// The line a y/n puts in front of the person: the host's own title when it has one, else
+// the command the call stands for, else the tool and its arguments.
+const confirmBody = (r: PendingConfirm): string =>
+  r.title ?? r.command ?? r.line ?? `${r.name}(${r.args})`;
+
+// The question on the page the person is on: a wizard past its last page shows the
+// submit page, whose own words are the last question's.
+const questionBody = (s: AskState): string =>
+  s.questions[Math.min(Math.max(s.index, 0), s.questions.length - 1)]?.question ?? '';
+
+// Two reads of one conversation's ask say the same thing: the same kind, the same words
+// and the same node and path (the event carries no path, but a second child at the same
+// depth asking the same words is a different wait).
+const sameAsk = (a: AskData | null, b: AskData | null): boolean =>
+  a === b || (!!a && !!b && a.kind === b.kind && a.body === b.body && a.owner === b.owner
+    && a.path.length === b.path.length && a.path.every((label, i) => label === b.path[i]));
+
+// What the brain reads of the host: the host's services, live, with the channels that are
+// a TOAST copied into the client's stream as they are raised. `showMessage` and `alert`
+// are toasts; a log line is the log's — except the registry's failed park, the one line
+// the plan sends to a client too (`registry.ts`, the park watch), which nothing else says.
+// The view is the host's object as its prototype, so every channel the App rebinds is read
+// at call time.
+export function servicesForBrain(host: Record<string, unknown>, toast: (text: string) => void): Record<string, unknown> {
+  const call = (name: string, ...args: unknown[]): void => {
+    try { (host[name] as ((...a: unknown[]) => void) | undefined)?.(...args); } catch { /* a service is never fatal */ }
+  };
+  const view = Object.create(host) as Record<string, unknown>;
+  view.showMessage = (text: unknown) => { call('showMessage', String(text)); toast(String(text)); };
+  view.alert = (title: string, body?: string) => { call('alert', title, body); toast(String(body ?? title)); };
+  view.pushLog = (line: unknown) => {
+    const text = String(line);
+    call('pushLog', text);
+    if (text.startsWith('registry.park:')) toast(text);
+  };
+  return view;
+}
+
+// A question's state with the person's words as the answer of the page on screen: the
+// free-text answer a client gives a question it does not step key by key.
+function answeredBy(state: AskState, text: string): AskState {
+  const at = Math.min(Math.max(state.index, 0), state.questions.length - 1);
+  const question = state.questions[at];
+  if (!question) return { ...state, done: true };
+  return { ...state, done: true, answers: [{ question: question.question, labels: [], other: text }] };
+}
+
+export class LocalBrainClient implements BrainClient {
+  // Each live conversation's id for as long as it lives here: its session id once it has
+  // one, its process key before. Pinned at first sight, so a conversation that gains its
+  // session id mid-turn does not change its name under a client.
+  private readonly ids = new Map<Conversation, string>();
+  // What tells the client a conversation moved: its own subscription (rows, queue, ask,
+  // busy) and the events it reports.
+  private readonly watched = new Map<Conversation, () => void>();
+  // The display rows last sent for a conversation, to send them once per change.
+  private readonly lastRows = new WeakMap<Conversation, readonly ChatMsg[]>();
+  // The ask last said for a conversation, to say a new one once (`offerChanged`).
+  private readonly lastOffered = new WeakMap<Conversation, AskData | null>();
+  private readonly listeners = new Set<() => void>();
+  private readonly eventListeners = new Set<(ev: BrainEvent) => void>();
+  private snap: BrainSnapshot | null = null;
+  // Each conversation's drawn screen, kept while nothing in it moves (`tell` drops every
+  // screen of the conversation that moved — an id is a name, and a conversation answers
+  // to several): a view holding one re-renders exactly when its conversation changes.
+  private readonly draws = new Map<string, { conv: Conversation | null; draw: ConvDraw }>();
+
+  constructor(private readonly brain: Brain) {
+    // The registry's own changes — a session parked, a kept one moved to waiting, a
+    // conversation joining — move the list and what ids name; the conversations' own
+    // changes are watched below.
+    brain.registry.onChange(() => { this.sync(); this.tell(); });
+  }
+
+  // ── the read side
+  snapshot(): BrainSnapshot {
+    this.sync();
+    return (this.snap ??= { conversations: this.brain.registry.live().filter((c) => !c.closed).map((c) => this.info(c)) });
+  }
+
+  subscribe(fn: () => void): () => void {
+    this.sync();
+    this.listeners.add(fn);
+    return () => { this.listeners.delete(fn); };
+  }
+
+  // The conversations the brain runs and the rows each holds, built here and now: a client
+  // that reattaches asks the brain, never a cache and never a line that was pushed while
+  // it was away.
+  attach(): Promise<Attached> {
+    this.sync();
+    const live = this.brain.registry.live().filter((c) => !c.closed);
+    return Promise.resolve({
+      conversations: live.map((c) => this.info(c)),
+      rows: live.map((c) => ({ id: this.idOf(c), rows: [...c.getSnapshot().messages] as RowData[] })),
+    });
+  }
+
+  // What one conversation draws: built from the live conversation and KEPT until
+  // something drawn in it moves (each conversation tells its own changes), so a view
+  // holding it re-renders exactly then — the same object between movements, the same
+  // `messages` array until the conversation replaces its list (chat-spec.md: "The chat
+  // draws a `Conversation`'s snapshot"). An id nothing draws is the screen of a
+  // conversation that has not begun.
+  draw(id: string): ConvDraw {
+    this.sync();
+    return this.draws.get(id)?.draw ?? this.buildDraw(id);
+  }
+
+  // ── the live stream
+  events(fn: (ev: BrainEvent) => void): () => void {
+    this.sync();
+    this.eventListeners.add(fn);
+    // What a conversation already holds: a client that arrives mid-session draws the
+    // transcript it missed, not only the rows that follow.
+    for (const c of this.brain.registry.live()) {
+      if (c.closed) continue;
+      const rows = c.getSnapshot().messages;
+      if (rows.length) fn({ type: 'rows', id: this.idOf(c), rows: [...rows] as RowData[] });
+    }
+    return () => { this.eventListeners.delete(fn); };
+  }
+
+  // A toast the host raised through the services the brain reads — a session left waiting,
+  // a background shell's end, a session that finished, a child that answered: a client
+  // that draws its own toasts hears it here.
+  toast(text: string): void {
+    this.fire({ type: 'toast', text });
+  }
+
+  // ── the write side
+  send(id: string, text: string, opts?: { steered?: boolean; fromInbox?: boolean; skill?: { id: string; source: string; path: string; hash: string; framed: string } }): Promise<boolean> {
+    const c = this.resolve(id);
+    // `Conversation.send` starts the turn synchronously and its promise settles at the
+    // turn's end; this verb answers as the turn is accepted, and the end arrives as an
+    // event. A turn that fails says so in its own end, never as a rejected verb. The
+    // acceptance is read where the turn makes its decision: `runTurn` refuses (nothing to
+    // send, something running) before its first await, so that refusal settles on the
+    // next microtask — anything still pending past it has been taken up.
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const done = (accepted: boolean): void => { if (!settled) { settled = true; resolve(accepted); } };
+      void c.send(text, opts).then((accepted) => done(accepted === true), () => done(false));
+      queueMicrotask(() => done(true));
+    });
+  }
+
+  stop(id: string, key: string): void {
+    this.resolve(id).stop(key);
+  }
+
+  // The y/n the person settled. `by: 'dismiss'` settles it as a dismissal: whatever the
+  // key said, the call behind it does not run — a dismissal is never consent. `node`
+  // scopes the answer to one subtree (the chat's watch): the oldest y/n parked in that
+  // node or below it; without it, the conversation's own y/n first, then the child y/n
+  // the snapshot names. Answers `stale` when nothing is waiting there — first submit
+  // wins, and a second answer settles nothing.
+  answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string }): AnswerOutcome {
+    const dismiss = opts?.by === 'dismiss';
+    const c = this.resolve(id);
+    if (opts?.node !== undefined) {
+      const asked = this.offeredNode(c, opts.node);
+      if (asked?.kind !== 'confirm') return 'stale';
+      asked.owner.answerConfirm(dismiss ? false : ok, dismiss ? 'dismiss' : 'person');
+      return 'settled';
+    }
+    if (c.confirm) { c.answerConfirm(dismiss ? false : ok, dismiss ? 'dismiss' : 'person'); return 'settled'; }
+    // The y/n of a child, offered by the conversation: the owner settles it, and only the
+    // oldest offered one — the same ask the snapshot names.
+    const offered = c.offered();
+    if (offered?.kind !== 'confirm') return 'stale';
+    offered.owner.answerConfirm(dismiss ? false : ok, dismiss ? 'dismiss' : 'person');
+    return 'settled';
+  }
+
+  // The person's words instead of a step through the keys: the conversation's own question
+  // (the model's `ask_user`), else the question a child parked below it (the owner answers
+  // it), else — when the conversation itself is the one asking — its own parent ask.
+  answerAsk(id: string, text: string): AnswerOutcome {
+    const c = this.resolve(id);
+    if (c.question) { c.answerQuestion(answeredBy(c.question.state, text)); return 'settled'; }
+    const offered = c.offered();
+    if (offered?.kind === 'ask') { offered.owner.stepParentAsk(answeredBy(offered.request.state, text)); return 'settled'; }
+    if (c.parentAsk) { c.stepParentAsk(answeredBy(c.parentAsk.state, text)); return 'settled'; }
+    return 'stale';
+  }
+
+  // The question wizard, stepped by the person's keys on the state the read side carries:
+  // an unfinished state redraws the block, a done one settles the question and records it
+  // — the FIRST one; a question already settled answers `stale` and records nothing.
+  setQuestion(id: string, state: AskState): AnswerOutcome {
+    const c = this.resolve(id);
+    if (!c.question) return 'stale';
+    c.setQuestion(state);
+    return 'settled';
+  }
+
+  answerQuestion(id: string, state: AskState): AnswerOutcome {
+    const c = this.resolve(id);
+    if (!c.question) return 'stale';
+    c.answerQuestion(state);
+    return 'settled';
+  }
+
+  // A question a child parked for the person: the owner node's own wait (`stepParentAsk`
+  // settles a submitted state and steps the rest), scoped by `node` as `answerConfirm` is.
+  stepParentAsk(id: string, state: AskState, opts?: { node?: string }): AnswerOutcome {
+    const c = this.resolve(id);
+    const asked = opts?.node !== undefined ? this.offeredNode(c, opts.node) : c.offered();
+    if (asked?.kind !== 'ask') return 'stale';
+    asked.owner.stepParentAsk(state);
+    return 'settled';
+  }
+
+  enqueue(id: string, text: string): void {
+    this.resolve(id).enqueue(text);
+  }
+
+  // A y/n the chat's own flows open on a conversation (the `/agent` and `/skill` trust
+  // question). It settles however the person's y/n ends it — a dismissal resolves nobody's
+  // consent (null), never true.
+  askConfirm(id: string, request: { title: string; line: string; hint: string }, name: 'agent' | 'skill' = 'agent'): Promise<boolean | null> {
+    const c = this.resolve(id);
+    return c.askAgentTrust(request, name).then((ok) => {
+      this.fire({ type: 'ask-done', id: this.idOf(c), ok });
+      return ok;
+    });
+  }
+
+  // A question the chat's own flows open on a conversation (`/agent`'s missing value),
+  // the wizard the person answers as the state its `askUser` resolves with.
+  askUser(id: string, questions: AskQuestion[]): Promise<AskState> {
+    return this.resolve(id).askUser(questions);
+  }
+
+  // The wire's way to begin work: an id nobody names yet starts a conversation of its
+  // own — a normal registry conversation, with its session, lock and mirror — kept under
+  // the client's id, so a later send to that id continues it and its events carry one
+  // name from the first row. An id already known (pinned, its session's or its process
+  // key) leaves the conversation as it is.
+  start(id: string): void {
+    this.sync();
+    if (this.find(id)) return;
+    const c = this.brain.registry.create();
+    this.ids.set(c, id);
+    this.brain.registry.show(c);
+    this.watch(c);
+    this.tell();
+  }
+
+  // The conversation an id names: its pinned id, its session id or its process key, among
+  // the LIVE ones — a closed conversation is dead and holds no name, whatever a registry
+  // still lists. When several live ones match, the newest wins (`live()` lists them in the
+  // order they were made). `start` and every verb answer from the same search, so a verb
+  // can never land in a conversation `start` would not have named.
+  private find(id: string): Conversation | undefined {
+    const matches = this.brain.registry.live().filter((x) => !x.closed
+      && (this.ids.get(x) === id || x.sessionId === id || x.key === id));
+    return matches.at(-1);
+  }
+
+  // The node within a conversation's tree whose key is `key` — the node a scoped answer
+  // (`answerConfirm`'s and `stepParentAsk`'s `node`) names. The root is its own first
+  // node; a closed or absent node answers none.
+  private nodeIn(root: Conversation, key: string): Conversation | undefined {
+    if (root.key === key) return root;
+    for (const child of root.children) {
+      const hit = this.nodeIn(child, key);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+
+  // What a node-scoped answer settles: the oldest y/n or person-routed question parked
+  // in the named node or below it (the chat's watch shows the same one). null for a node
+  // this conversation's tree does not hold.
+  private offeredNode(c: Conversation, key: string) {
+    const node = this.nodeIn(c, key);
+    return node ? c.offeredWithin(node) : null;
+  }
+
+  // ── the conversations this client knows
+  // The id a conversation is known by: its session id once it has one, its process key
+  // before — pinned when the client first meets it, so the events of one conversation
+  // always carry one name.
+  private idOf(c: Conversation): string {
+    let id = this.ids.get(c);
+    if (!id) {
+      id = c.sessionId || c.key;
+      this.ids.set(c, id);
+    }
+    return id;
+  }
+
+  // The live conversation an id names — the one search `start` makes.
+  private resolve(id: string): Conversation {
+    this.sync();
+    const c = this.find(id);
+    if (!c) throw new Error(`no live conversation ${id}`);
+    return c;
+  }
+
+  // Watches every live conversation and forgets a closed one: what the read side lists and
+  // the stream reports.
+  private sync(): void {
+    const live = this.brain.registry.live().filter((c) => !c.closed);
+    let moved = false;
+    for (const c of live) {
+      if (this.watched.has(c)) continue;
+      this.watch(c);
+      moved = true;
+    }
+    for (const c of [...this.watched.keys()]) {
+      if (!c.closed) continue;
+      this.unwatch(c);
+      moved = true;
+    }
+    // A conversation joining or leaving moves the list. An id whose conversation moved
+    // under it — a new one claims the name, or the one it had is gone — drops its screen
+    // with the list; a screen this movement does not touch keeps the object its view
+    // holds. Being called from a read, this does not tell the listeners — the reader is
+    // holding the new list already.
+    if (moved) { this.snap = null; this.dropRepointed(); }
+  }
+
+  // The screens a list movement re-points: an id whose conversation is not the one it
+  // drew under is dropped; every other keeps its object.
+  private dropRepointed(): void {
+    for (const [id, entry] of [...this.draws]) {
+      if (this.find(id) !== (entry.conv ?? undefined)) this.draws.delete(id);
+    }
+  }
+
+  private watch(c: Conversation): void {
+    const offs: Array<() => void> = [];
+    offs.push(c.subscribe(() => this.conversationChanged(c)));
+    // What the list says of a conversation moves without a drawn change: `turn-start`
+    // moves its status, and `tree` / `asking` / `children` are emitted by a child's
+    // movement and the root's `notify` alone (no `changed()`). Each drops that screen and
+    // the list.
+    offs.push(c.on('turn-start', () => this.tell(c)));
+    offs.push(c.on('turn-end', (ev) => { this.tell(c); this.fire({ type: 'turn-end', id: this.idOf(c), end: ev.end }); }));
+    offs.push(c.on('tree', () => this.tell(c)));
+    offs.push(c.on('children', () => this.tell(c)));
+    // A y/n or question of the conversation, and a y/n or question of a descendant
+    // (`asking`): both move what the read side lists as the ask, and a new one is said as
+    // an `ask` event once.
+    offs.push(c.on('confirm', () => { this.offerChanged(c); this.tell(c); }));
+    offs.push(c.on('question', () => { this.offerChanged(c); this.tell(c); }));
+    offs.push(c.on('asking', () => { this.offerChanged(c); this.tell(c); }));
+    // A conversation that itself asks up (a child): the event names its own wait. A
+    // session never asks up, and a child is not in the registry yet.
+    offs.push(c.on('ask-parent', (ev) => { if (ev.ask) this.fire({ type: 'ask', id: this.idOf(c), kind: 'user', body: ev.ask.text }); }));
+    // A conversation leaving is everyone's news — its own screen goes with the list's
+    // rebuild below.
+    offs.push(c.on('closed', () => { this.unwatch(c); this.tell(); }));
+    this.watched.set(c, () => { for (const off of offs) off(); });
+    // Its rows are read from its own snapshot; nothing is sent until it moves. An ask it
+    // already holds is not new — the snapshot a late client reads carries it.
+    this.lastRows.set(c, c.getSnapshot().messages);
+    this.lastOffered.set(c, this.askOf(c));
+  }
+
+  private unwatch(c: Conversation): void {
+    this.watched.get(c)?.();
+    this.watched.delete(c);
+    this.ids.delete(c);
+    this.lastOffered.delete(c);
+  }
+
+  // A conversation's ask moved: say the one it holds now, once. The offered ask can be
+  // its own y/n or question, or one a child parked below it (`path`).
+  private offerChanged(c: Conversation): void {
+    const ask = this.askOf(c);
+    const prev = this.lastOffered.get(c) ?? null;
+    this.lastOffered.set(c, ask);
+    if (ask && !sameAsk(prev, ask)) this.fire({ type: 'ask', id: this.idOf(c), kind: ask.kind, body: ask.body });
+  }
+
+  // What waits for the person in a conversation: its own y/n first, then its own
+  // question, then the oldest y/n or question a child parked below it. The y/n's own
+  // data and the question's wizard ride along (`request`, `state`), with the node whose
+  // wait it is — what a scoped answer settles.
+  private askOf(c: Conversation): AskData | null {
+    if (c.confirmDrawn) return { kind: 'confirm', body: confirmBody(c.confirmDrawn), path: [], owner: c.key, request: c.confirmDrawn };
+    if (c.questionDrawn) return { kind: 'question', body: questionBody(c.questionDrawn), path: [], owner: c.key, state: c.questionDrawn };
+    const offered = c.offered();
+    if (!offered) return null;
+    return offered.kind === 'confirm'
+      ? { kind: 'confirm', body: confirmBody(offered.request), path: offered.path, owner: offered.owner.key, request: offered.request }
+      : { kind: 'user', body: offered.request.text, path: offered.path, owner: offered.owner.key, state: offered.request.state };
+  }
+
+  // The drawn state beyond the list: the `ConversationSnapshot` fields the chat renders,
+  // the transcript aside (rows ride their own channel), same fields, same names.
+  private snapOf(c: Conversation): SnapData {
+    const s = c.getSnapshot();
+    return {
+      version: s.version,
+      busy: s.busy,
+      activity: s.activity,
+      pendingConfirm: s.pendingConfirm,
+      pendingQuestion: s.pendingQuestion,
+      queued: [...s.queued],
+      autoMode: s.autoMode,
+      continueOffer: s.continueOffer,
+      emptyAnswer: s.emptyAnswer,
+    };
+  }
+
+  private conversationChanged(c: Conversation): void {
+    const snap = c.getSnapshot();
+    if (this.eventListeners.size && snap.messages !== this.lastRows.get(c)) {
+      this.lastRows.set(c, snap.messages);
+      this.fire({ type: 'rows', id: this.idOf(c), rows: [...snap.messages] as RowData[] });
+    }
+    this.tell(c);
+  }
+
+  // Something changed: the list is rebuilt by its next reader, and the screens the change
+  // moved are dropped — the conversation named one, or an id whose conversation moved
+  // under it — while every screen it does not touch keeps the object its view holds (a
+  // store told the same object is nobody's re-render). Every subscriber is told to ask
+  // again.
+  private tell(moved?: Conversation): void {
+    this.snap = null;
+    if (moved) {
+      for (const [id, entry] of [...this.draws]) if (entry.conv === moved) this.draws.delete(id);
+    } else {
+      this.dropRepointed();
+    }
+    for (const fn of [...this.listeners]) {
+      try { fn(); } catch { /* a listener is never fatal */ }
+    }
+  }
+
+  private fire(ev: BrainEvent): void {
+    for (const fn of [...this.eventListeners]) {
+      try { fn(ev); } catch { /* an event listener is never fatal */ }
+    }
+  }
+
+  // One conversation as the read side lists it. The status mirrors the registry's
+  // `statusOf` (a session with a waiting child waits, with a working one works) — computed
+  // here as well, because a conversation that has no session id yet is not in that map.
+  private info(c: Conversation): ConversationInfo {
+    return {
+      id: this.idOf(c),
+      title: c.title,
+      status: this.statusOf(c),
+      tree: c.tree(),
+      queue: c.queue.map((q) => (q.hold ? { text: q.text, hold: true } : { text: q.text })),
+      ask: this.askOf(c),
+      snap: this.snapOf(c),
+    };
+  }
+
+  private statusOf(c: Conversation): ConversationStatus {
+    const own = c.status;
+    return own === 'waiting' || c.subtreeWaiting ? 'waiting' : c.hasWorkingChildren ? 'working' : own;
+  }
+
+  // One conversation's screen — the transcript, the snapshot's fields and the list's read
+  // side of it — built now and kept until that conversation moves again. `messages` is
+  // the conversation's own list, never a copy: it stays the SAME array until the list is
+  // replaced, as the rows' memo keys need.
+  private buildDraw(id: string): ConvDraw {
+    const c = this.find(id);
+    const draw: ConvDraw = c
+      ? { id, ...this.snapOf(c), messages: c.getSnapshot().messages as readonly ChatMsg[] as RowData[], ask: this.askOf(c), tree: c.tree(), status: this.statusOf(c) }
+      : emptyDraw(id);
+    this.draws.set(id, { conv: c ?? null, draw });
+    return draw;
+  }
+}

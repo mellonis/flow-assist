@@ -70,6 +70,8 @@ import type { Command as PluginCommand } from '../loader/plugin.js';
 import { pluginItem, type ChatMsg, type ConversationEvent, type ConversationSnapshot, type Offered, type SendOptions, type ViewPort } from '../assistant/conversation-types.js';
 import { Conversation, workHome } from '../assistant/conversation.js';
 import { ConversationRegistry } from '../assistant/registry.js';
+import type { Brain } from '../assistant/brain.js';
+import type { BrainClient, ConvDraw } from '../server/protocol.js';
 
 // Every chat's registry this module made, for a test's teardown. A component unmount
 // is not the chat's end — `/clear` and `/resume` leave work alive on purpose — so a
@@ -78,7 +80,6 @@ const registries: ConversationRegistry[] = [];
 export const closeRegistriesForTests = (): void => {
   for (const r of registries.splice(0)) r.closeAll('exit');
 };
-import { startStateFiles, stateSources, type StateFileInput } from '../assistant/state-file.js';
 import { personSpoke, projectHere } from '../assistant/conversation-session.js';
 import { configLineOf, shellCommandOf } from '../assistant/confirm-policy.js';
 import { scheduleChild } from '../assistant/child-schedule.js';
@@ -407,40 +408,31 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const store = host.store as Record<string, any>;
             store.chat = { ...(store.chat ?? {}), ...patch };
           };
-          // The chat's registry, for its whole life: every conversation it draws is made by
-          // it, and it holds the lock token that makes a session's lock this chat's own
-          // (sessions.ts, "Ownership lock") and the exit hook. `useRef`'s argument is
-          // evaluated on every render, so it is made once, into an empty ref.
+          // The chat's brain, for its whole life (`src/assistant/brain.ts`): the registry
+          // every conversation it draws is made by (it holds the lock token that makes a
+          // session's lock this chat's own — sessions.ts, "Ownership lock" — and the exit
+          // hook), the mirror of its live sessions a menu-bar watcher reads
+          // (`state-file.ts`), and the client the chat drives its conversations through
+          // (`src/server/protocol.ts`). The App makes it when the chat first asks for it
+          // (`renderApp`, `host.services.brain`), once for the App's life; the mirror is
+          // stopped and every conversation flushed when the App's shell unmounts.
           const registryRef = ui.useRef<ConversationRegistry | null>(null);
+          const stateFilesRef = ui.useRef<{ stop(): void } | null>(null);
+          const clientRef = ui.useRef<BrainClient | null>(null);
           if (!registryRef.current) {
-            registryRef.current = new ConversationRegistry({
-              config: () => host.config,
-              services: () => host.services as Record<string, unknown>,
-              notify: () => host.notify(),
-              sessionsDir: () => sessionsDir(host.config),
-              canAsk: true,
-              pluginToken: host.pluginToken,
-              exitHook: !!sessionsDir(host.config),
-            });
-            registries.push(registryRef.current);
+            const brain = host.services.brain as Brain | undefined;
+            const brainClient = host.services.brainClient as BrainClient | undefined;
+            // A chat runs in the App's shell, which made both (`renderApp`): a mount
+            // without them is a host bug, said here rather than as a null dereference.
+            if (!brain || !brainClient) throw new Error('the assistant needs the App’s brain and its client');
+            registryRef.current = brain.registry;
+            stateFilesRef.current = brain.stateFiles;
+            clientRef.current = brainClient;
+            registries.push(brain.registry);
           }
           const registry = registryRef.current;
+          const client = clientRef.current!;
           const lockToken = registry.lockToken;
-          // The state files a menu-bar watcher reads (`state-file.ts`): each live session's
-          // snapshot mirrored beside its own `<id>.json`, written only when it changed. A
-          // task or a subagent is a node of its session's tree, never a session of its own.
-          // Made once, beside the registry it reads, and stopped when the chat unmounts.
-          const stateFilesRef = ui.useRef<{ stop(): void } | null>(null);
-          if (!stateFilesRef.current) {
-            const root = sessionsDir(host.config);
-            if (root) {
-              stateFilesRef.current = startStateFiles({
-                dir: root,
-                dirOf: (i: StateFileInput) => registry.bySession(i.id)?.homes.get(i.id) ?? root,
-                sources: stateSources(registry, process.pid),
-              });
-            }
-          }
           // The conversation this chat draws. `useRef`'s argument is evaluated on every render,
           // so the object is made once, into an empty ref, as the registry is.
           const convRef = ui.useRef<Conversation | null>(null);
@@ -500,17 +492,30 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // this render's handler takes before the next render reaches the new one; what
           // outlives a render (a timer, an effect, a service) reads `convRef` instead.
           let conv = convRef.current;
-          // What the chat draws of its conversation: one snapshot, the same object until
-          // something drawn changes (`Conversation.getSnapshot`).
-          const snap = useSyncExternalStore(conv.subscribe, conv.getSnapshot);
+          // What the chat draws of its conversation comes from the client
+          // (`src/server/protocol.ts`), never from a live conversation object: the same
+          // screen served in process over the local brain and over a daemon's socket — one
+          // code path. It is one object until something drawn in it moves (`draw`), so the
+          // hook re-renders exactly then; the getter reads the conversation this chat draws
+          // NOW, so a switch moves the view on the next movement. The pair is made once —
+          // the hook needs one stable subscription — and closed over the client, which is
+          // the App's for the chat's whole life.
+          const drawHook = ui.useRef<{ subscribe: (fn: () => void) => () => void; get: () => ConvDraw } | null>(null);
+          if (!drawHook.current) drawHook.current = {
+            subscribe: (fn) => client.subscribe(fn),
+            get: () => client.draw(convRef.current!.key),
+          };
+          const snap = useSyncExternalStore(drawHook.current.subscribe, drawHook.current.get);
           // The child the chat is watching, if any: its rows are drawn where the list is, and
           // the session's values below stay the session's. One more subscription, always
-          // made: the watched conversation's, else the session's again.
+          // made: the watched child's own (its transcript streams from its live snapshot —
+          // a child's rows do not cross the wire alone), else the session's again. What the
+          // session draws when no child is watched is the client's screen above.
           const [watching, setWatching] = ui.useState<Watching | null>(null);
           const watchRef = ui.useRef<Watching | null>(null);
           const watched = watching?.node ?? null;
           const watchLive = useSyncExternalStore((watched ?? conv).subscribe, (watched ?? conv).getSnapshot);
-          const watchSnap = watching?.final ?? watchLive;
+          const watchSnap = watching ? (watching.final ?? watchLive) : snap;
           const messages = snap.messages as ChatMsg[];
           const streaming = snap.busy !== null;
           const { label: toolLabel, phase, verb, toolCount, turnTokens } = snap.activity;
@@ -1244,8 +1249,15 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           }, []);
 
           // A message: the field's text, or the text a caller brings (the host's ask
-          // after a `!!command`, `/log`, a queued message); `Conversation.send` runs the turn.
-          const send = (text: string | null = null, opts: SendOptions = {}) => conv.send(text ?? inputRef.current, opts);
+          // after a `!!command`, `/log`, a queued message); the client starts the turn on
+          // the brain and answers as it is accepted.
+          const send = (text: string | null = null, opts: SendOptions = {}) => client.send(conv.key, text ?? inputRef.current, opts);
+          // A verb the brain client refuses — a chat off a daemon that cannot carry it
+          // says so in the field's place, never in silence.
+          const refused = (e: unknown): void => {
+            setError(e instanceof Error ? e.message : String(e));
+            host.notify();
+          };
           // Tick the indicator every 120ms: spinner frame + tenths of a second of
           // whatever is running now (`conv.segmentStartedAt`), not of the whole turn.
           const startTicker = () => {
@@ -1714,7 +1726,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             registryRef.current!.keepUnseen(read.map((r) => r.id));
             return read.map((r) => {
               if (r.lock !== 'ours' || r.id === convRef.current!.sessionId) return r;
-              const status = registryRef.current!.statusOf(r.id);
+              // What the session is doing comes from the read side's list (the client's
+              // snapshot), never from this process's own registry — a daemon's conversations
+              // say `working` and `waiting` the same way.
+              const status = client.snapshot().conversations.find((c) => c.id === r.id)?.status;
               return status ? { ...r, lock: 'here', status } : r;
             });
           };
@@ -2853,7 +2868,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     if (asks) {
                       if (conv.confirm || conv.question) { setError('answer the open question first'); return; }
                       setField('');
-                      const yes = await conv.askAgentTrust(agentTrustRequest(agent, id, mode, agentChanged(agent)));
+                      let yes: boolean | null;
+                      try { yes = await client.askConfirm(conv.key, agentTrustRequest(agent, id, mode, agentChanged(agent))); }
+                      catch (e) { setField(typed); refused(e); return; }
                       if (yes === null) { setField(typed); host.notify(); return; }
                       if (!yes) { conv.pushNote(`@${id} was not started: its file is not trusted.`); host.notify(); return; }
                     }
@@ -2871,7 +2888,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   void (async () => {
                     const values = { ...parsed.values };
                     for (const name of parsed.missing) {
-                      const done = await conv.askUser([{ question: `Value for «${name}»`, header: `@${id}: ${name}`, options: [] }]);
+                      let done: AskState;
+                      try { done = await client.askUser(conv.key, [{ question: `Value for «${name}»`, header: `@${id}: ${name}`, options: [] }]); }
+                      catch (e) { refused(e); setField(typed); host.notify(); return; }
                       const text = done.cancelled ? '' : (done.answers[0]?.other ?? '').trim();
                       if (!text) { setField(typed); host.notify(); return; }
                       values[name] = text;
@@ -2917,7 +2936,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   let skill = first.skill;
                   if (skill.source.kind === 'project' && !skillTrusted(skill)) {
                     setField('');
-                    const yes = await conv.askAgentTrust(skillTrustRequest(skill, id, skillChanged(skill), trust), 'skill');
+                    let yes: boolean | null;
+                    try { yes = await client.askConfirm(conv.key, skillTrustRequest(skill, id, skillChanged(skill), trust), 'skill'); }
+                    catch (e) { setField(typed); refused(e); return; }
                     if (yes === null) { setField(typed); host.notify(); return; }
                     if (!yes) { conv.pushNote(`skill «${id}» was not ${trust ? 'trusted' : 'loaded'}: its content is not trusted.`); host.notify(); return; }
                     const again = read();
@@ -2936,8 +2957,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     return;
                   }
                   const framed = `${frameSkill(skill, skill.body)}\n\n${line.text || SKILL_DEFAULT_TEXT}`;
-                  const sent = await conv.send(skillTyped(id, line.text), { skill: { id, source: skill.source.kind, path: skill.path, hash: skill.hash, framed } });
-                  if (!sent) { setField(typed); setError('/skill: nothing was sent — an answer is coming'); host.notify(); }
+                  const sent = await client.send(conv.key, skillTyped(id, line.text), { skill: { id, source: skill.source.kind, path: skill.path, hash: skill.hash, framed } });
+                  if (!sent) { setField(typed); setError('/skill: the send did not take — an answer is coming, or the connection went away'); host.notify(); }
                 })();
                 return;
               }
@@ -3066,7 +3087,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             if (!openRef.current || (layoutRef.current === 'panel' && focusRef.current !== 'chat')) return undefined;
             disarmEsc();
             // Not while a watch is up: the session's turn is not what the person is looking at.
-            if (key.name === 'c' && conv.canStop() && !watchRef.current) { conv.stop(keyGlyph({ name: 'c', ctrl: true })); return 'handled'; }
+            if (key.name === 'c' && conv.canStop() && !watchRef.current) { client.stop(conv.key, keyGlyph({ name: 'c', ctrl: true })); return 'handled'; }
             // A plugin's panel holds every key while it is drawn: a chord one of its keys
             // spells — the work picker's `ctrl+d` kill — is the panel's key, never the
             // exit arm's, and goes on to the panel below. Everything else arms as ever.
@@ -3132,7 +3153,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // mode — on the footer row in a window or the whole terminal too (Ctrl+] closes
           // those, and the question must not be forgotten behind them).
           const focusCap = bindingGlyph(host.keys.chatFocus);
-          const waiting = !open && (!!pendingAsk || !!pendingQuestion || !!conv.offered() || !!conv.askedBelow());
+          const waiting = !open && !!snap.ask;
           const statusRow = !open && (layout === 'panel' || waiting)
             ? renderChatStatus({ theme: host.config.theme as never, streaming, toolLabel, phase, verb, elapsed: elapsedMs, keyHint: focusCap ? `${focusCap} chat` : '', waiting, question: questionHeld() })
             : null;
@@ -3426,14 +3447,18 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const asked = watchAskNow();
                 if (asked && w.ask) { w = { ...w, ask: false }; setWatch(w); }
                 if (asked?.kind === 'confirm' && askArmed && watchAskShape(dock?.panel.width ?? width) === 'block' && (key.name === 'y' || key.name === 'n') && !key.ctrl && !key.meta) {
-                  asked.owner.answerConfirm(key.name === 'y');
+                  // The owner's y/n, settled through the client: the same scope the watch
+                  // drew it from (`node`), answered in the brain that owns the wait.
+                  client.answerConfirm(conv.key, key.name === 'y', { node: w.node.key });
                   return true;
                 }
                 // A question of the node: its keys are the question's, after the pause; the
                 // watch swallows every key besides.
                 if (asked?.kind === 'ask') {
                   if (watchAskShape(dock?.panel.width ?? width) === 'block' && askTaken(asked.request, askArmed)) {
-                    asked.owner.stepParentAsk(askKey(asked.request.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current))));
+                    // The wizard the ask carries, stepped with the chat's own key machine
+                    // and taken back to the brain in one verb.
+                    client.stepParentAsk(conv.key, askKey(asked.request.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current))), { node: w.node.key });
                   }
                   return true;
                 }
@@ -3485,8 +3510,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // The same width the block draws its field in, so the caret moves the
                 // way it is shown to move.
                 const next = askKey(conv.question.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current)));
-                if (next.done) conv.answerQuestion(next);
-                else conv.setQuestion(next);
+                // The wizard's own verbs over the client: a step redraws the block where
+                // the brain keeps it, a submit settles it — the first one (a later is
+                // refused `stale` at the wire and records nothing).
+                if (next.done) client.answerQuestion(conv.key, next);
+                else client.setQuestion(conv.key, next);
                 return true;
               }
               // The context panel holds the keys while it is up; Esc or ⏎ put it away.
@@ -3496,9 +3524,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               }
               if (conv.confirm) {
                 if (ownArmedAt.current !== null && askClock.now() - ownArmedAt.current < ASK_ARM_MS) return true;
-                if (key.name === 'escape' && conv.confirm.name === 'skill') { conv.answerConfirm(false, 'dismiss'); return true; }
-                if (key.name === 'escape' || key.name === 'n') { conv.answerConfirm(false); return true; }
-                if (key.name === 'y' || key.name === 'return') { conv.answerConfirm(true); return true; }
+                if (key.name === 'escape' && conv.confirm.name === 'skill') { client.answerConfirm(conv.key, false, { by: 'dismiss' }); return true; }
+                if (key.name === 'escape' || key.name === 'n') { client.answerConfirm(conv.key, false); return true; }
+                if (key.name === 'y' || key.name === 'return') { client.answerConfirm(conv.key, true); return true; }
                 return true;
               }
               // A subagent's y/n, offered while the list is what the chat shows: `y` or `n`
@@ -3507,14 +3535,17 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // not count types its letter.
               const childAsk = childAskNow();
               if (childAsk?.kind === 'confirm' && askArmed && childShape(dock?.panel.width ?? width) === 'block' && (key.name === 'y' || key.name === 'n') && !key.ctrl && !key.meta) {
-                childAsk.owner.answerConfirm(key.name === 'y');
+                client.answerConfirm(conv.key, key.name === 'y');
                 return true;
               }
               // A subagent's question, drawn on an empty field: its keys are the question's.
               // A key before the pause goes on to the field, as a `y` does — and so does
               // every key while the typing grace holds the block back.
               if (childAsk?.kind === 'ask' && childShape(dock?.panel.width ?? width) === 'block' && !childHeldNow(childAsk) && askTaken(childAsk.request, askArmed)) {
-                childAsk.owner.stepParentAsk(askKey(childAsk.request.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current))));
+                // The wizard steps from the live offer (`childAskNow`'s own read of
+                // `c.offered()`, its `request.state`), and is answered where the brain
+                // keeps the wait — through the client.
+                client.stepParentAsk(conv.key, askKey(childAsk.request.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current))));
                 return true;
               }
               // A plugin's panel holds the keys while it is up, as the picker does: ↑/↓, Esc
@@ -3763,7 +3794,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // is collapse: closeChat folds the panel and hands the plugin the keys);
               // otherwise arm + hint «Esc again to exit» («… to collapse» docked).
               if (key.name === 'escape') {
-                if (conv.stop('')) { disarmEsc(); return true; }
+                if (conv.canStop()) { client.stop(conv.key, ''); disarmEsc(); return true; }
                 if (inputRef.current.length > 0) {
                   setInput(''); inputRef.current = '';
                   setCursor(0);
@@ -3892,7 +3923,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 }
                 else if (conv.busy) {
                   // An answer is coming: queue instead of dropping the keypress.
-                  if (cmd) { conv.enqueue(cmd); setField(''); }
+                  if (cmd) { client.enqueue(conv.key, cmd); setField(''); }
                 } else if (!cmd && conv.continueOffer) void send(CONTINUE_WORD);
                 else send();
                 return true;

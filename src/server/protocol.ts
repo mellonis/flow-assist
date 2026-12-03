@@ -1,0 +1,310 @@
+// The brain as a client sees it: the read side (a snapshot of the conversations and a
+// subscription to changes), the live stream (rows, a turn's end and what waits for the
+// person, as data), and the write side — the verbs the chat already has on a conversation.
+// One interface serves the in-process client (`./local.ts`) and the socket client that
+// speaks to a daemon (`./client.ts`): what crosses either door is declared here,
+// serializable, and nowhere else.
+//
+// The types are derived from the display state the chat already reads (`ChatMsg`,
+// `TurnEnd`, the registry's list and tree): same fields, same names, so a row or an end
+// taken here is the object the chat draws, all of it data. A client that answers a
+// reconnect needs the list and the questions; the transcript rides the event stream.
+
+// ─── what the chat draws ────────────────────────────────────────────────────
+
+// One row of the conversation, as the wire carries it: the display list's message with
+// its parts (a turn's steps and changes) and its views (a tool's block). Every field the
+// chat reads is here; the index signature keeps tool- and row-specific extras riding
+// along, as `ChatMsg` does.
+export interface RowData {
+  role: string;
+  content?: string | null;
+  // The round being written now, and whether it is known to carry a tool call.
+  live?: string;
+  liveQuiet?: boolean;
+  reasoning?: string;
+  // The turn so far in the order it happened: steps and the changes its writes reported.
+  parts?: import('../assistant/step.js').TurnPart[];
+  // A background job's end: all the lines it printed (the text holds the last twenty).
+  jobLines?: number;
+  duration?: number;
+  stopped?: boolean;
+  // A block a tool asked the host to draw (role 'view') — a command's output so far.
+  views?: import('../assistant/views.js').ViewRecord[];
+  discardedCallId?: string;
+  // A queued message delivered mid-turn: the person's row stands where it reached the
+  // model, and the answer to it is marked from there.
+  midTurn?: boolean;
+  // A question the person answered, as the chat keeps it (role 'ask').
+  answer?: string;
+  dismissed?: boolean;
+  [k: string]: unknown;
+}
+
+// How a piece of work ended: the quiet line under an answer, and what the queue boundary
+// reads (`Conversation.afterTurn`). `stoppedBy` is the key glyph — 'Esc', '^c'.
+export interface EndData {
+  kind: 'turn' | 'shell' | 'interactive' | 'command';
+  outcome: 'answer' | 'empty' | 'limit' | 'stopped' | 'failed' | 'done';
+  stoppedBy?: string;
+  error?: string;
+  limit?: { rounds: number; lastStep: string; by?: 'tokens'; turnTokens?: number };
+  // The loop guard's cut: the characters of the repeated run it dropped.
+  looped?: number;
+  ms: number;
+  tokens?: number;
+  cached?: number;
+}
+
+// ─── what the read side lists ───────────────────────────────────────────────
+
+// How a conversation reads to the picker: `working` — a turn, a command or a child of it
+// at work; `waiting` — a y/n or a question for the person; `done` — an answer nobody has
+// read; `idle` — neither.
+export type ConversationStatus = 'working' | 'waiting' | 'done' | 'idle';
+
+// A descendant an agent tree draws, a background shell included (`shell`).
+export type NodeStatus = 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle';
+
+// What a background shell adds to its tree node.
+export interface ShellData {
+  id: string;
+  command: string;
+  state: string;
+  running: boolean;
+  ms: number;
+  lines: number;
+}
+
+// One live descendant of a conversation: a task, a subagent, or a background shell.
+// `latest` is the tool it runs, else the verb of its round while it works, else ''.
+export interface TreeNodeData {
+  key: string;
+  label: string;
+  kind: 'task' | 'subagent' | 'shell';
+  depth: number;
+  status: NodeStatus;
+  latest: string;
+  startedAt: number | null;
+  until: number | null;
+  below: number;
+  answered?: boolean;
+  model?: string;
+  shell?: ShellData;
+}
+
+// A message the person sent while something ran, and whether ⇥ held it to the turn's end.
+export interface QueuedData {
+  text: string;
+  hold?: boolean;
+}
+
+// What waits for the person in a conversation: its own y/n or question, else the oldest
+// one parked below it. `path` is the labels from the first child down to the one that
+// asked (empty for its own). `kind` says which it is: a write's y/n (`confirm`), the
+// model's `ask_user` (`question`), or a child's question up the tree (`user`).
+//
+// `owner` names the node whose wait it is — the tree node's key — and so the one the
+// answer goes to (`answerConfirm`'s and `stepParentAsk`'s `node` scope). `request` is
+// the y/n's own data (kind `confirm`) and `state` the question's wizard (the keys step
+// it: `askKey` next, `setQuestion`/`answerQuestion`/`stepParentAsk` back) — both the
+// same objects the chat draws and steps over a live conversation.
+export interface AskData {
+  kind: 'confirm' | 'question' | 'user';
+  body: string;
+  path: string[];
+  owner: string;
+  request?: import('../assistant/conversation-types.js').PendingConfirm;
+  state?: import('../assistant/ask.js').AskState;
+}
+
+// The drawn state of a conversation beyond its transcript and the list's fields: the
+// `ConversationSnapshot` the chat renders (`src/assistant/conversation-types.ts`), the
+// messages aside (rows ride the `rows` channel and `attach`), same fields, same names.
+export interface SnapData {
+  version: number;
+  busy: import('../assistant/conversation-types.js').BusyKind | null;
+  activity: import('../assistant/conversation-types.js').Activity;
+  pendingConfirm: import('../assistant/conversation-types.js').PendingConfirm | null;
+  pendingQuestion: import('../assistant/ask.js').AskState | null;
+  queued: Array<import('../assistant/conversation-types.js').Queued>;
+  autoMode: import('../assistant/auto.js').AutoMode;
+  continueOffer: boolean;
+  emptyAnswer: boolean;
+}
+
+// What one conversation draws, under the id its events carry: the transcript as it stands
+// (`rows`' content, and what `attach` reclaims) beside the fields of its snapshot, the ask
+// it holds and the tree and status the list names. The same object until something drawn
+// in it moves, so a view can hold it (`useSyncExternalStore`). An id nothing draws is the
+// empty one — a conversation that has not begun has a screen of its own all the same.
+export interface ConvDraw extends SnapData {
+  id: string;
+  messages: RowData[];
+  ask: AskData | null;
+  tree: TreeNodeData[];
+  status: ConversationStatus;
+}
+
+// The transcript of a conversation no rows ever came for: one shared frozen list, so an
+// empty screen's rows are the same object however often the screen is rebuilt — a view's
+// memo sees no array move that replaced nothing. Frozen only against a stray push.
+const noRows: RowData[] = [];
+Object.freeze(noRows);
+export const NO_ROWS: RowData[] = noRows;
+
+// The screen of a conversation nothing draws yet — a fresh one before its first row. Two
+// clients build the same empty, so a view never probes which kind it holds.
+export const emptyDraw = (id: string): ConvDraw => ({
+  id,
+  version: 0,
+  messages: NO_ROWS,
+  busy: null,
+  activity: { label: '', phase: 'thinking', verb: '', toolCount: 0, turnTokens: 0 },
+  pendingConfirm: null,
+  pendingQuestion: null,
+  queued: [],
+  autoMode: 'ask',
+  continueOffer: false,
+  emptyAnswer: false,
+  ask: null,
+  tree: [],
+  status: 'idle',
+});
+
+// One conversation as the read side lists it: the person's session, under a stable id.
+export interface ConversationInfo {
+  // The session's id, or — before the session has one — the conversation's process key.
+  id: string;
+  title: string;
+  status: ConversationStatus;
+  tree: TreeNodeData[];
+  queue: QueuedData[];
+  ask: AskData | null;
+  // The drawn state beyond the list above (`SnapData`): what a client that reads the
+  // conversation's screen renders without a live object of its own.
+  snap: SnapData;
+}
+
+// The read side's answer: every conversation the brain runs, as it stands now. The same
+// object until something in it changes, so `useSyncExternalStore` can hold it.
+export interface BrainSnapshot {
+  conversations: ConversationInfo[];
+}
+
+// What a client reclaims when it (re)connects: the running conversations as the brain
+// stands now, and the rows each already holds — the transcript a client that was away
+// missed. Both are asked of the brain on every call, never read from a snapshot a pushed
+// line may have left behind: a client's view after a reconnect depends on neither a line
+// it caught nor one it did not.
+export interface Attached extends BrainSnapshot {
+  rows: Array<{ id: string; rows: RowData[] }>;
+}
+
+// ─── the live stream ────────────────────────────────────────────────────────
+
+// What a client hears as the brain works, each item data the client draws itself.
+export type BrainEvent =
+  | { type: 'rows'; id: string; rows: RowData[] }
+  | { type: 'turn-end'; id: string; end: EndData }
+  | { type: 'ask'; id: string; kind: 'confirm' | 'question' | 'user'; body: string }
+  // A host ask the client parked (`askConfirm`) is settled — by its answer, or by a stop
+  // or reset that closed it. `ok`: the person's key, or null — nobody consented (a
+  // dismissal or a close never grants consent).
+  | { type: 'ask-done'; id: string; ok: boolean | null }
+  | { type: 'toast'; text: string };
+
+// ─── the door ───────────────────────────────────────────────────────────────
+
+// A skill's framed body, as `/skill` sends it: plain data the model reads as the message.
+export interface SkillSend {
+  id: string;
+  source: string;
+  path: string;
+  hash: string;
+  framed: string;
+}
+
+// What a y/n or question verb settled: the ask it named, or `stale` — first submit wins,
+// and an answer to an ask that is already answered (or gone) settles nothing. A wire
+// refusal says `stale` in its error; the in-process client answers the same word.
+export type AnswerOutcome = 'settled' | 'stale';
+
+export interface BrainClient {
+  // The read side: the conversation list, and a subscription to its changes. The snapshot
+  // is the same object until something drawn in it moves.
+  snapshot(): BrainSnapshot;
+  subscribe(fn: () => void): () => void;
+  // What one conversation draws right now — the transcript, the snapshot's fields, the
+  // ask, the tree and the status of its list entry. The same object until something drawn
+  // in it moves; a subscription is told when any of it does. An id nothing draws is the
+  // empty screen of a conversation that has not begun.
+  draw(id: string): ConvDraw;
+  // What a client that (re)connects asks for: the running conversations and the rows
+  // each holds, re-asked of the brain. A client reclaims a session by its id and shows
+  // what it missed as of now; what follows arrives on the event stream.
+  attach(): Promise<Attached>;
+  // The live stream: rows as they are drawn, a turn's end, what waits for the person, a
+  // toast the host raised. A subscription hears the rows a conversation holds when it
+  // arrives, then each change.
+  events(fn: (ev: BrainEvent) => void): () => void;
+  // The write side: the verbs of a conversation. `send` answers when the turn is
+  // ACCEPTED, never when it ends — `true` when the message was taken up, `false` with
+  // nothing to send or something already running. The turn's end arrives as an event.
+  send(id: string, text: string, opts?: { steered?: boolean; fromInbox?: boolean; skill?: SkillSend }): Promise<boolean>;
+  stop(id: string, key: string): void;
+  // The y/n the person settled. `by: 'dismiss'` settles the ask as a dismissal and NEVER
+  // grants consent — whatever `ok` says, the call behind it does not run (the skill y/n's
+  // Esc gives the person's line back). `node` scopes the answer the way the chat's watch
+  // does: the oldest y/n parked in that tree node or below it (the whole tree without
+  // `node`).
+  answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string }): void;
+  // The person's words instead of a step through the keys: the conversation's own
+  // question (the model's `ask_user`), else the question a child parked below it, else —
+  // when the conversation itself is the one asking — its own parent ask.
+  answerAsk(id: string, text: string): void;
+  // The question wizard, stepped key by key (`src/assistant/ask.ts`): `setQuestion`
+  // moves the state as it stands on screen, `answerQuestion` submits it. The FIRST
+  // submit settles the question and records one row for it; a second is stale.
+  setQuestion(id: string, state: import('../assistant/ask.js').AskState): void;
+  answerQuestion(id: string, state: import('../assistant/ask.js').AskState): void;
+  // A question a child parked for the person (`ask_parent`): the same step/submit pair,
+  // scoped by `node` as `answerConfirm` is; a submitted state settles the child's wait.
+  stepParentAsk(id: string, state: import('../assistant/ask.js').AskState, opts?: { node?: string }): void;
+  enqueue(id: string, text: string): void;
+  // A y/n the chat's own flows open on a conversation — the trust question of `/agent`
+  // and `/skill` (`Conversation.askAgentTrust`) — answered by the same y/n keys. The
+  // promise settles at the ask's end, however it ended: the person's key (true/false),
+  // or null — a dismissal or a close never grants consent.
+  askConfirm(id: string, request: { title: string; line: string; hint: string }, name?: 'agent' | 'skill'): Promise<boolean | null>;
+  // A question the chat's own flows open on a conversation (`Conversation.askUser`), the
+  // person's answers as the wizard ends. The daemon does not carry this verb yet and
+  // answers with its name; the in-process client asks its brain.
+  askUser(id: string, questions: import('../assistant/ask.js').AskQuestion[]): Promise<import('../assistant/ask.js').AskState>;
+}
+
+// ─── the wire ───────────────────────────────────────────────────────────────
+// One JSON line each way, for the daemon that speaks this door over a socket
+// (`./daemon.ts`, `./client.ts`). A request names a verb and its arguments; the daemon
+// answers its `n` once — with what the verb returns, or with a readable `error` naming
+// the verb the wire cannot carry — and pushes what the read side reports. A verb added
+// later (`attach`) is one more `op`, so both ends grow without a version. A refusal that
+// answers an ask is marked `stale`: the ask was settled by an earlier answer (first
+// submit wins) or has gone away, and whatever the caller sent changed nothing.
+export interface WireRequest {
+  n: number;
+  op: string;
+  [k: string]: unknown;
+}
+
+export interface WireReply {
+  n: number;
+  ok: boolean;
+  error?: string;
+  stale?: true;
+  [k: string]: unknown;
+}
+
+export type WirePush =
+  | { push: 'snapshot'; snapshot: BrainSnapshot }
+  | { push: 'event'; event: BrainEvent };

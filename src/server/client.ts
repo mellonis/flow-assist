@@ -1,0 +1,451 @@
+// The brain client over a daemon's unix socket (`flow-assist serve`, ./daemon.ts): the
+// same surface as the in-process client (`./local.ts`), spoken as JSON lines. The read
+// side belongs to the daemon: it pushes a snapshot when the list changes and an event
+// when a conversation works. A dropped connection is retried with a bounded backoff, and
+// every reconnect asks again for what it missed — the read side is stateless, so
+// `snapshot()` answers from the last snapshot the daemon sent and `attach()` asks the
+// brain for the conversations and the rows a client that was away needs.
+//
+// The wire itself is `./protocol.ts` (the request/reply/push frames): a verb added later
+// is one more `op`, so both ends grow without a version.
+import fs from 'node:fs';
+import { LineSplitter } from '@flow-assist/remote';
+import type { AskQuestion, AskState } from '../assistant/ask.js';
+import type { Attached, BrainClient, BrainEvent, BrainSnapshot, ConvDraw, ConversationInfo, RowData } from './protocol.js';
+import { emptyDraw, NO_ROWS } from './protocol.js';
+
+// Bun's unix-connect API — the one call this file needs; its full type definitions are
+// not part of the typecheck (the same convention as `src/remote/transport-socket.ts`).
+declare const Bun: {
+  connect(opts: {
+    unix: string;
+    socket: { data(socket: unknown, data: Uint8Array): void; open(): void; close(): void; error(socket: unknown, error: Error): void; drain(): void };
+  }): Promise<{ write(chunk: Uint8Array): number; end(): void; unref?(): void }>;
+};
+
+// How long a reconnect waits: the first retry at once, then doubling to the cap. Bounded
+// so a daemon that went away is not hammered and one that comes back is noticed quickly.
+export const RETRY_MIN_MS = 100;
+export const RETRY_MAX_MS = 2_000;
+
+// What a connection gives the client, and the callbacks it is handed. The seam a test
+// replaces with a scripted connection (`SocketBrainClient`'s second argument).
+export interface ClientSocket { write(chunk: Uint8Array): number; end(): void; unref?(): void }
+export interface ClientHandlers {
+  data(socket: unknown, data: Uint8Array): void;
+  open(): void;
+  close(): void;
+  error(socket: unknown, error: Error): void;
+  drain(): void;
+}
+export type ConnectFn = (opts: { unix: string; socket: ClientHandlers }) => Promise<ClientSocket>;
+const bunConnect: ConnectFn = (opts) => Bun.connect(opts);
+
+const emptySnapshot = (): BrainSnapshot => ({ conversations: [] });
+
+// Whether a rebuilt screen says nothing the one it stands for does not: the transcript is
+// compared by identity (the `rows` channel moves it exactly when the list is replaced),
+// the rest by content — so a push about one conversation leaves every other view's object
+// standing.
+const sameDraw = (a: ConvDraw, b: ConvDraw): boolean =>
+  a.messages === b.messages && a.status === b.status && a.busy === b.busy && a.autoMode === b.autoMode
+  && a.continueOffer === b.continueOffer && a.emptyAnswer === b.emptyAnswer && a.version === b.version
+  && JSON.stringify([a.activity, a.pendingConfirm, a.pendingQuestion, a.queued, a.ask, a.tree])
+    === JSON.stringify([b.activity, b.pendingConfirm, b.pendingQuestion, b.queued, b.ask, b.tree]);
+
+// Whether a daemon answers on `socketPath` right now. A live listener accepts the probe;
+// a stale file (or no file at all) refuses it.
+export async function daemonAnswers(socketPath: string): Promise<boolean> {
+  if (!fs.existsSync(socketPath)) return false;
+  try {
+    const probe = await Bun.connect({ unix: socketPath, socket: { data() {}, open() {}, close() {}, error() {}, drain() {} } });
+    probe.end();
+    return true;
+  } catch { return false; }
+}
+
+// One outbound frame and how much of it the connection took. `n` is the request number a
+// reply is matched by (a read's, or the handshake snapshot's).
+interface Frame { bytes: Uint8Array; sent: number; handshake: boolean; n?: number }
+
+const frame = (body: Record<string, unknown>, opts: { handshake?: boolean } = {}): Frame => ({
+  bytes: Buffer.from(`${JSON.stringify(body)}\n`),
+  sent: 0,
+  handshake: opts.handshake === true,
+  ...(typeof body.n === 'number' ? { n: body.n } : {}),
+});
+
+// What a reply means to the caller that waits for it: `take` reads what the verb's answer
+// carried (`attach`'s conversations and rows; the rest answer as accepted), `fail` is the
+// daemon's readable refusal — a verb it cannot carry, or a stale answer. A `read` is asked
+// again on a reconnect (a read's answer belongs to the brain); anything else goes out ONCE
+// (a verb that must never run twice). A reply that dies with the connection never comes, so
+// `lost` settles the caller — the at-most-once trade-off: the frame was whole on the wire or
+// it was not, and a verb already sent is never repeated.
+interface Pending {
+  body: Record<string, unknown>;
+  take: (got: Record<string, unknown>) => void;
+  fail: (e: Error) => void;
+  read?: true;
+  // Settled by an event, not by its reply (`askConfirm`): the reply only says the ask
+  // parked, and the daemon's `ask-done` settles it — a whole frame already parked survives
+  // the connection, so a drop must not resolve it as nobody's consent.
+  eventSettled?: true;
+  lost?: () => void;
+}
+
+export class SocketBrainClient implements BrainClient {
+  private conn: ClientSocket | null = null;
+  // Outbound frames not yet taken by the kernel. `sent` says how much of a frame the
+  // connection took: a frame half on the wire cannot be continued by another connection,
+  // and no verb can be repeated for it (a verb answers at acceptance, not at an ack) — the
+  // hardening for later is an idempotent request id on the wire. A frame that never
+  // started waits here and goes out whole on the next connection; a frame already whole on
+  // the wire had its caller settled when the connection went.
+  //
+  // A `handshake` frame (the connection's own `subscribe`/`events`/`snapshot`) is not a
+  // verb and is not kept across a drop: every connection asks for what the read side
+  // needs of its own, ahead of whatever was queued while the client was down.
+  private queue: Frame[] = [];
+  // The reads whose answers callers wait for, by request number. An `attach` is a READ:
+  // its answer belongs to the brain, not to the connection that carried the ask, so every
+  // connection asks again for what is still wanted.
+  private readonly pending = new Map<number, Pending>();
+  // Who waits for each host ask this client parked (`askConfirm`), per conversation, in
+  // the order they were parked: the daemon says the settling of each on `ask-done`, and
+  // the oldest one for that conversation takes it.
+  private readonly hostAsks = new Map<string, Array<(ok: boolean | null) => void>>();
+  private retry: ReturnType<typeof setTimeout> | null = null;
+  private delay = RETRY_MIN_MS;
+  private seq = 0;
+  // Which connection is the live one: a close or an error from a superseded connection
+  // says nothing about the one that replaced it.
+  private generation = 0;
+  private ending = false;
+  private snap: BrainSnapshot = emptySnapshot();
+  // The transcript each conversation carries, as the `rows` pushes and `attach` say it:
+  // the cache `draw` reads by identity (a list replaced when the conversation replaces
+  // it — or when the brain's answer refills it after a gap). `draws` remembers each screen
+  // so a rebuilt one stands for its predecessor when nothing in it moved (`sameDraw`).
+  private readonly rowsById = new Map<string, RowData[]>();
+  private readonly draws = new Map<string, ConvDraw>();
+  // The refill every connection asks for (below): one at a time, so a flap asks again
+  // rather than piling reads up.
+  private refreshing = false;
+  private readonly readListeners = new Set<() => void>();
+  private readonly eventListeners = new Set<(ev: BrainEvent) => void>();
+  private readonly splitter = new LineSplitter((line) => this.heard(line));
+  private readonly decoder = new TextDecoder();
+
+  constructor(private readonly socketPath: string, private readonly connect: ConnectFn = bunConnect) {
+    this.open();
+  }
+
+  // ── the read side
+  // The last snapshot the daemon sent — the same object until something drawn in it
+  // moves, as `useSyncExternalStore` needs.
+  snapshot(): BrainSnapshot { return this.snap; }
+
+  // What one conversation draws: the rows the stream carried, under the list's read side
+  // of the same conversation. The object stands until something in it moves (that is what
+  // `sameDraw` reads). What a client that was away missed is refilled by the brain's own
+  // answer — every connection re-asks `attach`, and the daemon replays the transcript on
+  // the `events` handshake — never by counting on a line pushed while it was there (R21).
+  draw(id: string): ConvDraw {
+    return this.buildDraw(id);
+  }
+
+  private buildDraw(id: string): ConvDraw {
+    const info = this.snap.conversations.find((c) => c.id === id);
+    const next: ConvDraw = info
+      ? { id, ...info.snap, messages: this.rowsById.get(id) ?? NO_ROWS, ask: info.ask, tree: info.tree, status: info.status }
+      : emptyDraw(id);
+    const prev = this.draws.get(id);
+    const kept = prev && sameDraw(prev, next) ? prev : next;
+    this.draws.set(id, kept);
+    return kept;
+  }
+
+  subscribe(fn: () => void): () => void {
+    this.readListeners.add(fn);
+    return () => { this.readListeners.delete(fn); };
+  }
+
+  events(fn: (ev: BrainEvent) => void): () => void {
+    this.eventListeners.add(fn);
+    return () => { this.eventListeners.delete(fn); };
+  }
+
+  // The daemon's answer, asked again: a read never dropped, so a reconnect carries it to
+  // the next connection and the caller gets what the brain holds now, not what was last
+  // pushed to this process. The snapshot the client holds moves with it.
+  attach(): Promise<Attached> {
+    if (this.ending) return Promise.reject(new Error('the daemon client is closed'));
+    return new Promise<Attached>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'attach' };
+      this.pending.set(n, { body, read: true, take: (got) => resolve(this.applyAttached(got)), fail: reject });
+      this.push(body);
+    });
+  }
+
+  // The brain's answer to a read: its conversations and the rows each holds, taken into
+  // the caches `draw` serves. The transcript entries are the answer's own lists — a
+  // screen's array moves with them exactly when the brain replaces the list it names.
+  private applyAttached(got: Record<string, unknown>): Attached {
+    const attached: Attached = { conversations: (got.conversations as ConversationInfo[]) ?? [], rows: (got.rows as Array<{ id: string; rows: RowData[] }>) ?? [] };
+    this.snap = { conversations: attached.conversations };
+    for (const entry of attached.rows) this.rowsById.set(entry.id, entry.rows);
+    this.tell();
+    return attached;
+  }
+
+  // ── the write side
+  // Fire and turn: the promise answers as the turn is ACCEPTED (never at its end) — true
+  // when the daemon took it up; false when it refused (something already running, a daemon
+  // that is stopping) or when the reply died with the connection, so nothing says the turn
+  // began. Its end arrives as an event.
+  send(id: string, text: string, opts?: { steered?: boolean; fromInbox?: boolean; skill?: { id: string; source: string; path: string; hash: string; framed: string } }): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'send', id, text, ...(opts ? { opts } : {}) };
+      this.pending.set(n, {
+        body,
+        take: (got) => resolve(got.accepted !== false),
+        fail: () => resolve(false),
+        // Its reply died with the connection: nothing says the daemon took the turn up, so
+        // the truthful answer is that nothing was sent — the chat gives the typed line back.
+        lost: () => resolve(false),
+      });
+      this.push(body);
+    });
+  }
+
+  stop(id: string, key: string): void { this.push({ op: 'stop', id, key }); }
+  answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string }): void {
+    this.push({ op: 'answerConfirm', id, ok, ...(opts?.by ? { by: opts.by } : {}), ...(opts?.node ? { node: opts.node } : {}) });
+  }
+  answerAsk(id: string, text: string): void { this.push({ op: 'answerAsk', id, text }); }
+  setQuestion(id: string, state: AskState): void { this.push({ op: 'setQuestion', id, state }); }
+  answerQuestion(id: string, state: AskState): void { this.push({ op: 'answerQuestion', id, state }); }
+  stepParentAsk(id: string, state: AskState, opts?: { node?: string }): void {
+    this.push({ op: 'stepParentAsk', id, state, ...(opts?.node ? { node: opts.node } : {}) });
+  }
+  enqueue(id: string, text: string): void { this.push({ op: 'enqueue', id, text }); }
+
+  // A y/n the chat's own flows open on a conversation. The ask is parked on the daemon;
+  // whatever settles it — this client's key or another's — arrives as `ask-done` and
+  // settles the oldest waiter here. A refusal (the daemon stopping, a malformed ask)
+  // says why and never parks anything.
+  askConfirm(id: string, request: { title: string; line: string; hint: string }, name: 'agent' | 'skill' = 'agent'): Promise<boolean | null> {
+    return new Promise<boolean | null>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'askConfirm', id, request, name };
+      const queue = this.hostAsks.get(id) ?? [];
+      queue.push(resolve);
+      this.hostAsks.set(id, queue);
+      this.pending.set(n, {
+        body,
+        eventSettled: true,
+        take: () => { /* parked: the ask-done event settles this one */ },
+        fail: (e) => {
+          const q = this.hostAsks.get(id);
+          const at = q ? q.indexOf(resolve) : -1;
+          if (at >= 0) q!.splice(at, 1);
+          reject(e);
+        },
+        // The ask goes out once (a re-send would park it twice); a frame lost with a dying
+        // connection was never answered for — the flow it held is told nobody consented.
+        lost: () => {
+          const q = this.hostAsks.get(id);
+          const at = q ? q.indexOf(resolve) : -1;
+          if (at >= 0) q!.splice(at, 1);
+          resolve(null);
+        },
+      });
+      this.push(body);
+    });
+  }
+
+  // The chat's own question wizard is not carried over the daemon yet: the request is
+  // refused with that in so many words (the flow that asked may show it), never dropped.
+  askUser(id: string, questions: AskQuestion[]): Promise<AskState> {
+    return new Promise<AskState>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'askUser', id, questions };
+      this.pending.set(n, {
+        body,
+        take: (got) => resolve(got.state as AskState),
+        fail: reject,
+        lost: () => reject(new Error('askUser: the request was lost with the connection')),
+      });
+      this.push(body);
+    });
+  }
+
+  // Ends the connection for good — a TUI closing, a test finishing. The interface has no
+  // such verb (a client disappears the way a process does); this one lets a caller be
+  // tidy about it.
+  close(): void {
+    this.ending = true;
+    if (this.retry) { clearTimeout(this.retry); this.retry = null; }
+    this.queue.length = 0;
+    // A read still waiting has no daemon to answer it: say so instead of leaving the
+    // caller's promise waiting on a connection this client will not open again.
+    for (const [, waiting] of this.pending) waiting.fail(new Error('the daemon client is closed'));
+    this.pending.clear();
+    for (const [, queue] of this.hostAsks) for (const waiter of queue.splice(0)) waiter(null);
+    this.hostAsks.clear();
+    const conn = this.conn;
+    this.conn = null;
+    conn?.end();
+  }
+
+  // ── the connection
+  private open(): void {
+    if (this.ending) return;
+    const gen = ++this.generation;
+    this.connect({ unix: this.socketPath, socket: {
+      open: () => {},
+      data: (_s, d) => this.splitter.feed(this.decoder.decode(d, { stream: true })),
+      drain: () => this.flush(),
+      close: () => this.dropped(gen),
+      error: () => this.dropped(gen),
+    } }).then((conn) => {
+      if (this.ending || gen !== this.generation) { conn.end(); return; }
+      conn.unref?.();
+      this.conn = conn;
+      this.delay = RETRY_MIN_MS;
+      // The subscription is the connection's own: the daemon pushes snapshots and events
+      // to it, and re-asks the snapshot first, so a reconnect has what it missed — ahead
+      // of whatever was queued while the connection was down.
+      this.queue.unshift(
+        frame({ op: 'subscribe' }, { handshake: true }),
+        frame({ op: 'events' }, { handshake: true }),
+        frame({ n: ++this.seq, op: 'snapshot' }, { handshake: true }),
+      );
+      // Every connection re-asks what the view draws: `attach`'s answer is the brain's
+      // transcript as of now, so a screen never counts on having caught a pushed line
+      // while it was there (R21) nor on the replay the `events` handshake carries — the
+      // draw's own channel refills it. One refill at a time: a flap with one still waiting
+      // sends that one again (it is a read), never a stack of them.
+      if (!this.refreshing) {
+        this.refreshing = true;
+        const n = ++this.seq;
+        const body = { n, op: 'attach' };
+        this.pending.set(n, {
+          body,
+          read: true,
+          take: (got) => { this.refreshing = false; this.applyAttached(got); },
+          fail: () => { this.refreshing = false; },
+          lost: () => { this.refreshing = false; },
+        });
+        this.queue.push(frame(body));
+      }
+      // A read whose answer is still wanted goes out on this connection too, whatever the
+      // last one took of it: the answer is the brain's, asked again. An action waits in the
+      // queue it was pushed with — sent once — and one already queued is not asked twice.
+      const queued = new Set(this.queue.map((f) => f.n));
+      for (const [n, waiting] of this.pending) if (waiting.read === true && !queued.has(n)) this.queue.push(frame(waiting.body));
+      this.flush();
+    }, () => this.dropped(gen));
+  }
+
+  // A connection's own word: one a newer connection superseded says nothing.
+  private dropped(gen: number): void {
+    if (gen !== this.generation) return;
+    this.conn = null;
+    // A half-written action is not an action: the next connection carries whole lines
+    // only, so the rest of it dies here rather than reaching a daemon as a fragment it
+    // would refuse. An action goes out ONCE — whole and shifted off the queue, or cut with
+    // this connection — and a reply that dies with it is never coming, so its caller is
+    // told (`lost`) rather than left waiting for an answer that cannot arrive. A frame
+    // never begun is kept and goes out whole on the next connection; a read is kept too,
+    // its answer belonging to the brain and asked again by `open`.
+    for (const f of this.queue) {
+      if (f.handshake || f.sent === 0 || f.n === undefined) continue;
+      const waiting = this.pending.get(f.n);
+      if (waiting && waiting.read !== true) {
+        this.pending.delete(f.n);
+        waiting.lost?.();
+      }
+    }
+    this.queue = this.queue.filter((f) => !f.handshake && f.sent === 0 && (f.n === undefined || this.pending.get(f.n)?.read !== true));
+    for (const f of this.queue) f.sent = 0;
+    // An action whose frame already left the queue — written whole before the connection
+    // died — is settled the same way: its reply cannot come, and waiting would hang until
+    // `close()`.
+    const queued = new Set(this.queue.map((f) => f.n));
+    for (const [n, waiting] of this.pending) {
+      if (waiting.read === true || waiting.eventSettled === true || queued.has(n)) continue;
+      this.pending.delete(n);
+      waiting.lost?.();
+    }
+    if (this.ending) return;
+    if (this.retry) return;
+    const retry = setTimeout(() => { this.retry = null; this.open(); }, this.delay);
+    (retry as unknown as { unref?(): void }).unref?.();
+    this.retry = retry;
+    this.delay = Math.min(this.delay * 2, RETRY_MAX_MS);
+  }
+
+  private push(body: Record<string, unknown>, opts: { handshake?: boolean } = {}): void {
+    if (this.ending) return;
+    this.queue.push(frame(body, opts));
+    this.flush();
+  }
+
+  private flush(): void {
+    while (!this.ending && this.conn && this.queue.length) {
+      const head = this.queue[0]!;
+      const n = this.conn.write(head.sent > 0 ? head.bytes.subarray(head.sent) : head.bytes);
+      head.sent += n;
+      if (head.sent >= head.bytes.length) { this.queue.shift(); continue; }
+      return;
+    }
+  }
+
+  // ── what the daemon says
+  private heard(line: string): void {
+    let got: {
+      push?: string; snapshot?: BrainSnapshot; event?: BrainEvent;
+      n?: number; ok?: boolean; error?: string; conversations?: ConversationInfo[]; rows?: Array<{ id: string; rows: RowData[] }>; state?: AskState;
+    };
+    try { got = JSON.parse(line) as typeof got; } catch { return; }
+    if (got.push === 'snapshot' && got.snapshot) { this.snap = got.snapshot; this.tell(); return; }
+    if (got.push === 'event' && got.event) {
+      // The transcript a conversation now carries — the list the screen's rows are,
+      // replaced as one whenever the conversation replaces it (`draw` reads it back by
+      // identity, so the memo the rows key on sees exactly those moves).
+      if (got.event.type === 'rows') { this.rowsById.set(got.event.id, got.event.rows); this.tell(); }
+      // A host ask this client parked is settled: the oldest waiter for that conversation
+      // takes the outcome (its own flow goes on — a dismissal resolves nobody's consent).
+      if (got.event.type === 'ask-done') {
+        const queue = this.hostAsks.get(got.event.id);
+        const waiter = queue?.shift();
+        waiter?.(got.event.ok ?? null);
+        if (queue && !queue.length) this.hostAsks.delete(got.event.id);
+      }
+      for (const fn of [...this.eventListeners]) {
+        try { fn(got.event); } catch { /* a listener is never fatal */ }
+      }
+      return;
+    }
+    // The answer to a request a caller waits for: the daemon answers each `n` once.
+    const waiting = got.n !== undefined ? this.pending.get(got.n) : undefined;
+    if (waiting) {
+      this.pending.delete(got.n!);
+      if (got.ok === true) waiting.take(got);
+      else waiting.fail(new Error(got.error ?? 'the daemon refused the request'));
+      return;
+    }
+    // The answer to the snapshot request: the read side's first state.
+    if (got.ok === true && got.snapshot) { this.snap = got.snapshot; this.tell(); }
+  }
+
+  private tell(): void {
+    for (const fn of [...this.readListeners]) {
+      try { fn(); } catch { /* a listener is never fatal */ }
+    }
+  }
+}

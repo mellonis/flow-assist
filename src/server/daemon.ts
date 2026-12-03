@@ -1,0 +1,428 @@
+// `flow-assist serve`: the session brain as a daemon (plan: the brain apart, wagon 1).
+// One brain, one process: the registry every conversation is made through, the mirror a
+// menu-bar watcher reads, and the session locks — held here, never by a client. The door
+// is a unix socket in the host state dir (`flow-assist.sock`, 0600), speaking the shapes
+// of `./protocol.ts` as JSON lines: a request per verb, a reply to each, and the read
+// side pushed as it moves.
+//
+// One daemon per state dir. A second `serve` finds the lock beside the socket and
+// refuses to start (`<socket>.lock`, the session lock's stale-takeover rules —
+// src/assistant/sessions.ts); the process that holds it is the one the sessions belong
+// to. The daemon's brain asks (canAsk: true): a y/n parks in the conversation and is
+// answered by whichever client holds the ask, and one with nobody attached simply waits.
+//
+// One way out: a termination signal (SIGTERM, SIGHUP, SIGINT) runs the brain's ordered
+// shutdown once — jobs killed, sessions saved and unlocked, journals closed, runs aborted
+// with their stop key, the mirror stopped last — and the process then ends by that signal
+// (src/assistant/brain.ts). A connection closing is a client leaving, never the work ending.
+//
+// The daemon runs the host's whole tool world (the plugins the install enables), and its
+// services carry the toast channels into the wire: what the host would show a person the
+// daemon sends a client, redacted at the boundary — a socket leaves this process.
+import fs from 'node:fs';
+import path from 'node:path';
+import { LineSplitter } from '@flow-assist/remote';
+import { hostStateDir, loadConfig } from '../config/load.js';
+import { createBrain } from '../assistant/brain.js';
+import type { Conversation } from '../assistant/conversation.js';
+import { acquireLock, makeLockToken, releaseLock, sessionsDir } from '../assistant/sessions.js';
+import { redactDeep, redactSecrets } from '../assistant/secrets.js';
+import type { AskState } from '../assistant/ask.js';
+import { LocalBrainClient, servicesForBrain } from './local.js';
+import { createServices } from '../runtime/services.js';
+import { loadPlugins } from '../loader/build.js';
+import { assembleToolRegistry } from '../loader/tools.js';
+import { createPluginRepo, type PluginRepo } from '../loader/repo.js';
+import { fetchPluginFromRegistry } from '../loader/registry-download.js';
+import { projectRoot, availableDir, enabledDir } from '../install.js';
+import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../views/modals.js';
+import type { AnswerOutcome, BrainEvent, SkillSend, WirePush, WireReply, WireRequest } from './protocol.js';
+
+// The built-in modal renderers, as `main` hands them to the loader: a plugin whose shape
+// draws a view reads them, and a daemon loads plugins the same way the TUI does.
+const renders = { chat: renderChatModal, help: renderHelp, log: renderLogModal, reminder: renderReminder };
+
+// Bun's unix-socket API — the two calls this file needs; its full type definitions are
+// not part of the typecheck (the same convention as `packages/remote/src/serve.ts`).
+interface WireSocket { data: PeerState | undefined; write(chunk: Uint8Array): number; end(): void }
+interface PeerState { feed(d: Uint8Array): void; flush(): void; leave(): void }
+declare const Bun: {
+  listen(opts: {
+    unix: string;
+    socket: {
+      open(socket: WireSocket): void;
+      data(socket: WireSocket, data: Uint8Array): void;
+      close(socket: WireSocket): void;
+      error(socket: WireSocket, error: Error): void;
+      drain(socket: WireSocket): void;
+    };
+  }): { stop(force?: boolean): void };
+};
+
+export const DAEMON_SOCKET = 'flow-assist.sock';
+
+// How long the daemon's exit gives a run it aborted to write its closing journal lines.
+// The wait is polled because unwinding is not always a microtask: a model request's is,
+// but a turn inside a command writes its `call` line and its `end` line only once the
+// child is reaped, and a child that outlives the process-group kill holds the output pipe
+// until `runShell`'s close grace expires. It is bounded, so a run that cannot unwind never
+// holds the exit.
+const SETTLE_POLL_MS = 25;
+const SETTLE_MAX_MS = 1_000;
+
+// Where the daemon listens: the host state dir's own file, resolved on every call (under
+// `bun test` a temp dir of the process, never the person's).
+export const daemonSocketPath = (): string => path.join(hostStateDir(), DAEMON_SOCKET);
+
+export interface ServeDeps {
+  // The config and the plugin repository `main` already read; a standalone call reads its
+  // own (a test that drives `serve` directly).
+  config?: Record<string, unknown>;
+  repo?: PluginRepo;
+}
+
+// A client as the daemon writes to it: the connection's line queue, and what of the read
+// side it asked for (`subscribe`, `events`). `send` is a push and is dropped once the
+// daemon is stopping; `reply` answers a request the client waits on, so a peer still
+// connected is written to whatever the daemon's state — an honest refusal beats a line the
+// client never hears.
+interface Peer { send(line: string): void; reply(line: string): void; wants: { snapshot: boolean; events: boolean } }
+
+export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<void> {
+  const socket = path.join(stateDir, DAEMON_SOCKET);
+  const config = deps.config ?? loadConfig();
+  const repo = deps.repo ?? createPluginRepo({
+    availableDir,
+    enabledDir,
+    projectRoot,
+    fetchPlugin: fetchPluginFromRegistry({
+      baseUrl: process.env.FLOW_ASSIST_PLUGIN_REGISTRY_URL,
+      projectId: process.env.FLOW_ASSIST_PLUGIN_REGISTRY_PROJECT,
+      token: process.env.FLOW_ASSIST_PLUGIN_REGISTRY_TOKEN ?? process.env.GITLAB_TOKEN,
+      availableDir,
+    }),
+  });
+  // One lock per daemon, held for its life: a live holder refuses this start; a dead one
+  // (a pid no longer alive on this host) is taken over, as a session lock is.
+  const token = makeLockToken();
+  const lock = acquireLock(stateDir, DAEMON_SOCKET, token);
+  if (lock.status === 'held') {
+    console.error(`flow-assist serve: ${socket} is held by another daemon (pid ${lock.holder.pid}, since ${lock.holder.at}) — nothing started`);
+    process.exitCode = 1;
+    return;
+  }
+  try {
+    // We own the name: a socket file a dead daemon left behind is removed before binding.
+    try { fs.unlinkSync(socket); } catch { /* nothing stale to remove */ }
+    const plugins = await loadPlugins({ config, repo, renders, enabledDir });
+    const tools = assembleToolRegistry({ plugins, config, repo: repo as never });
+    const services = createServices({ config, tools, repo, onExit: () => {} });
+    // The host's channels into one brain: a toast the services raise (a session left
+    // waiting, a background shell's end, the registry's failed park) reaches the wire; the
+    // host side is the base services' own no-ops — nothing here draws.
+    let hub: LocalBrainClient | null = null;
+    const daemonServices = servicesForBrain(services as unknown as Record<string, unknown>, (text) => hub?.toast(text));
+    const brain = createBrain({
+      config: () => config,
+      services: () => daemonServices,
+      // Nothing draws here: a client redraws from the stream it is pushed.
+      notify: () => { /* the wire is the redraw */ },
+      sessionsDir: () => sessionsDir(config),
+      // R7: a y/n round-trips to a client and waits; with none attached it stays parked.
+      canAsk: true,
+      // The daemon is the process that owns its sessions: it flushes them at exit.
+      exitHook: true,
+    });
+    hub = new LocalBrainClient(brain);
+
+    const peers = new Set<Peer>();
+    // Set by the first termination signal: from that moment nothing new is let into the
+    // brain — a frame is not pushed to a client, and a request is answered, never started.
+    let stopping = false;
+    const broadcast = (frame: WirePush): void => {
+      const line = JSON.stringify(frame);
+      for (const peer of peers) if (frame.push === 'snapshot' ? peer.wants.snapshot : peer.wants.events) peer.send(line);
+    };
+    // Every channel the socket carries leaves this process: a secret is taken out before
+    // it is written, `rows`, `turn-end` and `toast` alike (R17).
+    hub.subscribe(() => broadcast({ push: 'snapshot', snapshot: redactDeep(hub!.snapshot()) }));
+    hub.events((ev) => broadcast({ push: 'event', event: redactDeep(ev) }));
+
+    // The rows a conversation already holds, for a client that arrives mid-session: the
+    // hub says them once to a listener that is dropped at once.
+    const backlog = (): BrainEvent[] => {
+      const got: BrainEvent[] = [];
+      const off = hub!.events((ev) => got.push(ev));
+      off();
+      return got.map((ev) => redactDeep(ev));
+    };
+
+    const answer = (peer: Peer, n: number, body: Record<string, unknown> = {}): void => {
+      peer.reply(JSON.stringify({ n, ok: true, ...body } satisfies WireReply));
+    };
+    const refuse = (peer: Peer, n: number, error: string, extra: Record<string, unknown> = {}): void => {
+      peer.reply(JSON.stringify({ n, ok: false, error, ...extra } satisfies WireReply));
+    };
+    // What an answer verb says when the ask it names is already settled or gone: first
+    // submit wins, and the refusal is marked `stale` for a machine reading it.
+    const STALE_ANSWER = 'stale: the ask is already answered or has gone away';
+    const settle = (peer: Peer, n: number, outcome: AnswerOutcome): void => {
+      if (outcome === 'settled') answer(peer, n);
+      else refuse(peer, n, STALE_ANSWER, { stale: true });
+    };
+    // The wizard state an answer verb carries: plain data the brain applies its own rules
+    // to. A request that is not an object is refused by the verb that wanted it.
+    const askState = (raw: unknown): AskState | null =>
+      raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as AskState : null;
+
+    const handle = async (peer: Peer, line: string): Promise<void> => {
+      let req: WireRequest;
+      try { req = JSON.parse(line) as WireRequest; } catch {
+        refuse(peer, 0, 'the daemon reads one JSON request per line');
+        return;
+      }
+      const n = typeof req?.n === 'number' ? req.n : 0;
+      const id = typeof req.id === 'string' ? req.id : '';
+      // The brain is closing: a verb that would start, continue or answer work is refused
+      // by name — a conversation must not be born into a brain that is already shut.
+      if (stopping) { refuse(peer, n, 'the daemon is stopping'); return; }
+      try {
+        switch (req.op) {
+          case 'snapshot':
+            answer(peer, n, { snapshot: redactDeep(hub!.snapshot()) });
+            return;
+          case 'attach': {
+            // A client's re-answer: the running conversations and their rows, read from the
+            // brain now — a client that reattached shows what it missed from this answer,
+            // never from a line it had to catch.
+            const attached = redactDeep(await hub!.attach());
+            answer(peer, n, { conversations: attached.conversations, rows: attached.rows });
+            return;
+          }
+          case 'subscribe':
+            peer.wants.snapshot = true;
+            answer(peer, n);
+            peer.send(JSON.stringify({ push: 'snapshot', snapshot: redactDeep(hub!.snapshot()) } satisfies WirePush));
+            return;
+          case 'events':
+            peer.wants.events = true;
+            answer(peer, n);
+            for (const ev of backlog()) peer.send(JSON.stringify({ push: 'event', event: ev } satisfies WirePush));
+            return;
+          case 'send': {
+            if (!id) { refuse(peer, n, 'send: an id is required'); return; }
+            const opts = sendOpts(req.opts);
+            if (typeof opts === 'string') { refuse(peer, n, opts); return; }
+            // R18: an id nobody names yet begins a conversation of its own, kept under the
+            // client's name; one already known continues. The reply is the acceptance —
+            // the turn's end rides the event stream.
+            hub!.start(id);
+            const accepted = await hub!.send(id, typeof req.text === 'string' ? req.text : '', opts);
+            answer(peer, n, { id, accepted });
+            return;
+          }
+          case 'stop':
+            hub!.stop(id, typeof req.key === 'string' ? req.key : '');
+            answer(peer, n);
+            return;
+          case 'answerConfirm': {
+            // The wire settles the conversation's own wait or the one a watched node
+            // offers (`node`) — the two scopes the chat's keys answer. `by` carries the
+            // two settlements the wire knows: the person's key, and a dismissal — which
+            // never grants consent, whatever `ok` says. A `by` it does not carry is
+            // refused by name rather than half-applied.
+            const by = req.by === undefined ? 'person' : String(req.by);
+            if (by !== 'person' && by !== 'dismiss') { refuse(peer, n, `answerConfirm by ${by} is unavailable over the daemon`); return; }
+            const opts: { by?: 'person' | 'dismiss'; node?: string } = {};
+            if (by === 'dismiss') opts.by = 'dismiss';
+            if (typeof req.node === 'string' && req.node) opts.node = req.node;
+            settle(peer, n, hub!.answerConfirm(id, req.ok === true, opts));
+            return;
+          }
+          case 'answerAsk':
+            settle(peer, n, hub!.answerAsk(id, typeof req.text === 'string' ? req.text : ''));
+            return;
+          case 'setQuestion': {
+            const state = askState(req.state);
+            if (!state) { refuse(peer, n, 'setQuestion: the wizard state is required'); return; }
+            settle(peer, n, hub!.setQuestion(id, state));
+            return;
+          }
+          case 'answerQuestion': {
+            const state = askState(req.state);
+            if (!state) { refuse(peer, n, 'answerQuestion: the wizard state is required'); return; }
+            settle(peer, n, hub!.answerQuestion(id, state));
+            return;
+          }
+          case 'stepParentAsk': {
+            const state = askState(req.state);
+            if (!state) { refuse(peer, n, 'stepParentAsk: the wizard state is required'); return; }
+            const opts: { node?: string } = {};
+            if (typeof req.node === 'string' && req.node) opts.node = req.node;
+            settle(peer, n, hub!.stepParentAsk(id, state, opts));
+            return;
+          }
+          case 'askConfirm': {
+            // A y/n the chat's own flows open (the `/agent` and `/skill` trust question):
+            // parked here, settled by whichever client holds the ask, and told to every
+            // client on the `ask-done` event so the flow that asked goes on wherever the
+            // answer came from.
+            const request = req.request as { title?: unknown; line?: unknown; hint?: unknown } | undefined;
+            if (!request || (['title', 'line', 'hint'] as const).some((f) => typeof request[f] !== 'string')) {
+              refuse(peer, n, 'askConfirm: its title, line and hint are required'); return;
+            }
+            const name = req.name === 'skill' ? 'skill' : 'agent';
+            // Nothing waits on the promise tail here: the flow that asked is told when the
+            // ask settles — `ask-done`, whoever settles it — while a park that cannot even
+            // begin (a conversation nothing names) is refused on the reply, above.
+            void hub!.askConfirm(id, { title: request.title as string, line: request.line as string, hint: request.hint as string }, name)
+              .catch(() => {});
+            answer(peer, n);
+            return;
+          }
+          case 'askUser':
+            // The chat's own question wizard is not carried over the daemon yet: refused
+            // by name — the flow that wanted it may say so — never a silent no-op.
+            refuse(peer, n, 'askUser is unavailable over the daemon');
+            return;
+          case 'enqueue':
+            hub!.enqueue(id, typeof req.text === 'string' ? req.text : '');
+            answer(peer, n);
+            return;
+          default:
+            // A verb the wire does not carry is answered by name — never dropped in silence.
+            refuse(peer, n, `${String(req.op ?? 'that')} is unavailable over the daemon`);
+        }
+      } catch (e) {
+        refuse(peer, n, redactSecrets(e instanceof Error ? e.message : String(e)));
+      }
+    };
+
+    const server = Bun.listen({
+      unix: socket,
+      socket: {
+        open(conn) {
+          const queue: Uint8Array[] = [];
+          let gone = false;
+          const flush = (): void => {
+            while (!gone && queue.length) {
+              const head = queue[0]!;
+              const written = conn.write(head);
+              if (written >= head.length) { queue.shift(); continue; }
+              if (written > 0) queue[0] = head.subarray(written);
+              return;
+            }
+          };
+          const peer: Peer = {
+            wants: { snapshot: false, events: false },
+            // A push is dropped once the daemon is stopping; a reply to a request is not.
+            send: (line) => { if (gone || stopping) return; queue.push(Buffer.from(`${line}\n`)); flush(); },
+            reply: (line) => { if (gone) return; queue.push(Buffer.from(`${line}\n`)); flush(); },
+          };
+          peers.add(peer);
+          // One streaming decoder here too: a character split across two chunks is
+          // completed by the next one rather than read as two broken halves.
+          const decoder = new TextDecoder();
+          const splitter = new LineSplitter((line) => { void handle(peer, line); });
+          conn.data = {
+            feed: (d) => splitter.feed(decoder.decode(d, { stream: true })),
+            flush,
+            // A connection leaving is a CLIENT leaving, never the work ending: its frames,
+            // its queue and its place in the broadcast go; the brain runs on — its turns,
+            // its mirror and its sessions' locks stay — and nothing of it is closed here.
+            leave: () => { gone = true; queue.length = 0; peers.delete(peer); },
+          };
+        },
+        data(conn, d) { conn.data?.feed(d); },
+        drain(conn) { conn.data?.flush(); },
+        close(conn) { conn.data?.leave(); },
+        error(conn) { conn.data?.leave(); },
+      },
+    });
+    // The person's own account only, as every file the host keeps: the socket is 0600.
+    fs.chmodSync(socket, 0o600);
+    console.error(`flow-assist serve: listening on ${socket}`);
+
+    // ── the one way out
+    // A termination signal runs the brain's ordered shutdown once and then ends this
+    // process; nothing else here ends it (a client's death is a client's). The handlers stay
+    // until the shutdown has run, and the signal is re-raised at the end, so the wait status
+    // names it and nothing is swallowed.
+    const signals = ['SIGTERM', 'SIGHUP', 'SIGINT'] as const;
+    const handlers = Object.fromEntries(signals.map((sig) => [sig, () => shutdown(sig)])) as Record<(typeof signals)[number], () => void>;
+    function shutdown(signal: (typeof signals)[number]): void {
+      // A second signal, or one of another kind, lands on the same one shutdown. Our
+      // listeners stay until it has run — a signal arriving while it runs is absorbed, not
+      // left to take the process mid-shutdown — and go just before the signal is re-raised.
+      if (stopping) return;
+      stopping = true;
+      // What is running now, read before the close empties the registry: a turn, a
+      // `!command`, a slash command — a child's as well as a session's. A run parked on a
+      // y/n or on an answer from its parent never unwinds (the shutdown answers neither),
+      // so waiting on it would only burn the deadline.
+      const settling: Conversation[] = [];
+      const walk = (c: Conversation): void => {
+        if (c.busy && !c.confirm && !c.parentAsk) settling.push(c);
+        for (const child of c.children) walk(child);
+      };
+      for (const c of brain.registry.live()) walk(c);
+      // The ordered shutdown of the one brain (src/assistant/brain.ts): every background
+      // shell killed, every session saved and its lock released, each child's stop-line
+      // written, every run in flight aborted with `exit` as its stop key, and the mirror
+      // stopped last. A pending y/n is left pending — it is nobody's to answer here.
+      brain.closeAll('server');
+      const deadline = Date.now() + SETTLE_MAX_MS;
+      const finish = (): void => {
+        for (const sig of signals) process.off(sig, handlers[sig]);
+        // The name goes with the daemon: the next `serve` binds afresh, and no lock is
+        // left behind to be taken over as stale.
+        try { server.stop(true); } catch { /* the listener is already down */ }
+        try { fs.unlinkSync(socket); } catch { /* already gone */ }
+        releaseLock(stateDir, DAEMON_SOCKET, token);
+        // Not swallowed: with no listener of ours left the signal ends the process and the
+        // wait status names it; a listener someone else still holds makes the exit plain.
+        if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
+        else process.exit(0);
+      };
+      // A run the abort cut off writes its closing lines as it unwinds: a model request's
+      // in a microtask, a command's once its child is reaped (or after `runShell`'s close
+      // grace). Let them land before the signal takes the process, and stop waiting at the
+      // deadline so a run that cannot unwind never holds the exit.
+      const settle = (): void => {
+        if (settling.some((c) => c.busy) && Date.now() < deadline) { setTimeout(settle, SETTLE_POLL_MS); return; }
+        finish();
+      };
+      settle();
+    }
+    for (const sig of signals) process.on(sig, handlers[sig]);
+  } catch (e) {
+    releaseLock(stateDir, DAEMON_SOCKET, token);
+    try { fs.unlinkSync(socket); } catch { /* never bound */ }
+    throw e;
+  }
+}
+
+// What a `send` may carry besides the text: the two flags the surface names and the
+// `/skill` body (plain data, the model reads it as the message) — R20. Anything else a
+// host-only call site passes is refused by name, never dropped in silence.
+function sendOpts(raw: unknown): { steered?: boolean; fromInbox?: boolean; skill?: SkillSend } | string {
+  if (raw === undefined) return {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'send: opts must be an object';
+  const opts: { steered?: boolean; fromInbox?: boolean; skill?: SkillSend } = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (key === 'steered' || key === 'fromInbox') {
+      if (value === true) opts[key] = true;
+      continue;
+    }
+    if (key === 'skill') {
+      const skill = value as Record<string, unknown> | null;
+      if (!skill || ['id', 'source', 'path', 'hash', 'framed'].some((f) => typeof skill[f] !== 'string')) {
+        return 'send: skill must carry its id, source, path, hash and framed body';
+      }
+      opts.skill = { id: skill.id as string, source: skill.source as string, path: skill.path as string, hash: skill.hash as string, framed: skill.framed as string };
+      continue;
+    }
+    return `send opts.${key} is unavailable over the daemon`;
+  }
+  return opts;
+}

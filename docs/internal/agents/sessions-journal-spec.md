@@ -550,7 +550,8 @@
   loaded and locked until they end) —
   reads `ours` from its lock; the chat marks it `here` (a `LockState` `lockState`
   never returns: `pickerRows` sets it for a row that is not the session on screen and
-  that `registry.statusOf` finds live here), with that status — `working` while its
+  that the read side finds live here (the client's `snapshot`, the same status
+  `registry.statusOf` answers), with that status — `working` while its
   tasks run, even when a result that already landed is unseen (it reads `done` from
   its file once put away), unless a y/n or a question waits — drawn `here · working`, or
   `here · waiting` for the left session's own y/n or question, or one a subagent below it

@@ -1,0 +1,337 @@
+// The local brain client: the read/write surface the chat sits behind, in process over a
+// live brain (src/server/protocol.ts). A message sent through the client runs a turn on
+// the brain, what the chat draws comes back as data events, and a y/n round-trips through
+// the same door.
+import { afterEach, expect, test } from 'bun:test';
+import { closeRigs, conversationRig } from '../../__tests__/helpers/conversation.ts';
+import { ScriptedModel, type RecordedRequest } from '../../__tests__/helpers/scripted.ts';
+import { askKey } from '../../assistant/ask.ts';
+import { createBrain, type Brain } from '../../assistant/brain.ts';
+import { scheduleChild } from '../../assistant/child-schedule.ts';
+import type { Conversation } from '../../assistant/conversation.ts';
+import type { ChildSpec } from '../../assistant/conversation-types.ts';
+import { LocalBrainClient, servicesForBrain } from '../local.ts';
+import type { BrainEvent, RowData } from '../protocol.ts';
+
+const brains: Brain[] = [];
+const children: Conversation[] = [];
+afterEach(() => {
+  for (const c of children.splice(0)) c.close('exit');
+  for (const b of brains.splice(0)) b.closeAll('exit');
+  closeRigs();
+});
+
+// A brain on the rig's host — its scripted model, its config and services, its own
+// sessions directory — and the client the chat would drive it through, over one fresh
+// conversation.
+function clientOn(model: ScriptedModel) {
+  const rig = conversationRig(model);
+  const brain = createBrain({
+    config: () => rig.config,
+    services: () => rig.services as unknown as Record<string, unknown>,
+    notify: () => {},
+    sessionsDir: () => rig.sessionsDir,
+    canAsk: true,
+    exitHook: false,
+  });
+  brains.push(brain);
+  const client = new LocalBrainClient(brain);
+  const conv = brain.registry.fresh({ kind: 'session', policy: { kind: 'ask' } });
+  // The list the read side answers: the one live conversation, under its id.
+  const [info] = client.snapshot().conversations;
+  return { rig, brain, client, conv, id: info!.id };
+}
+
+// The rows the last `rows` event of a conversation carried, and their text.
+const rowsOf = (events: BrainEvent[], id: string): RowData[] => {
+  const last = events.filter((e) => e.type === 'rows' && e.id === id).at(-1);
+  return last?.type === 'rows' ? last.rows : [];
+};
+const textOf = (rows: RowData[]): string => rows.map((r) => String(r.content ?? '')).join('\n');
+
+// The scripted model's answer to the subagent the held child starts: the child's prompt is
+// its system, as the ask-parent tests route theirs.
+const systemOf = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
+const subScript = (model: ScriptedModel) =>
+  model.when((req) => systemOf(req).includes("The person's task: job") && (req as { stream?: boolean }).stream === true);
+
+// A child of `conv` whose question stays parked, as a route that settles it later leaves
+// it: the session offers the ask with the child's label as its path.
+function holding(brain: Brain, conv: Conversation, spec: ChildSpec = { kind: 'subagent', label: 'maker', prompt: 'job', by: 'person' }): Conversation {
+  const journalId = conv.journal({ t: 'row', role: 'user', text: 'q' }, { person: true });
+  const r = scheduleChild(spec, 0, {
+    startChild: (sp) => conv.startChild(sp, journalId),
+    slots: brain.registry.children,
+    showMessage: () => {},
+    pushLog: () => {},
+  });
+  if ('refused' in r) throw new Error(`refused: ${r.refused}`);
+  children.push(r.child);
+  r.child.routeParentAsk = () => null;
+  return r.child;
+}
+
+// The tool results a request carried, without the `OK: ` the loop puts in front of one.
+const resultsOf = (req: RecordedRequest | undefined): string[] =>
+  (req?.messages ?? []).filter((m) => m.role === 'tool').map((m) => String(m.content).replace(/^OK: /, ''));
+
+test('LocalBrainClient round-trips: send runs a turn on the brain and rows arrive as data events', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the brain answers' }]);
+  const { rig, client, conv, id } = clientOn(model);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+
+  await client.send(id, 'hello brain');
+  // The verb answers as the turn is ACCEPTED: the brain still runs it.
+  expect(conv.busy).toBe(true);
+  await rig.until(() => !conv.busy);
+
+  expect(textOf(rowsOf(events, id))).toContain('hello brain');
+  expect(textOf(rowsOf(events, id))).toContain('the brain answers');
+  expect(events.some((e) => e.type === 'turn-end' && e.id === id && e.end.outcome === 'answer')).toBe(true);
+  // The read side lists the conversation the rows belong to, and what waits in it.
+  const [info] = client.snapshot().conversations;
+  expect(info!.id).toBe(id);
+  // Nobody has read the answer, so the picker would say it is there (`done`).
+  expect(info!.status).toBe('done');
+  expect(info!.queue).toEqual([]);
+  expect(info!.ask).toBeNull();
+});
+
+test('a confirm ask arrives as an ask event and answerConfirm resolves it', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'run_command', args: { command: 'echo ask-round-trip' } }], [{ text: 'not run' }]);
+  const { rig, client, conv, id } = clientOn(model);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+
+  await client.send(id, 'run the command');
+  await rig.until(() => events.some((e) => e.type === 'ask'));
+  const ask = events.find((e) => e.type === 'ask')!;
+  expect(ask).toMatchObject({ type: 'ask', id, kind: 'confirm' });
+  expect(ask.type === 'ask' ? ask.body : '').toContain('echo ask-round-trip');
+  expect(conv.confirm).not.toBeNull();
+  // The read side shows the question waiting in the conversation.
+  expect(client.snapshot().conversations[0]!.ask).toMatchObject({ kind: 'confirm' });
+
+  client.answerConfirm(id, false);
+  expect(conv.confirm).toBeNull();
+  await rig.until(() => !conv.busy);
+  expect(conv.lastEnd?.outcome).toBe('answer');
+  // The model read the declined call: the answer finished a whole turn.
+  expect(model.requests).toHaveLength(2);
+});
+
+test('a child’s tree move and parked question invalidate the cached snapshot and reach the client', async () => {
+  const model = new ScriptedModel();
+  subScript(model).script([{ tool: 'ask_parent', args: { question: 'which one?' } }], [{ text: 'done' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  // A snapshot read while the session is alone: this is what a stale cache would keep.
+  const before = client.snapshot();
+  expect(before.conversations[0]!.tree).toEqual([]);
+  expect(before.conversations[0]!.status).toBe('idle');
+  let told = 0;
+  client.subscribe(() => told++);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+
+  const child = holding(brain, conv);
+  await rig.until(() => child.parentAsk !== null, 5_000);
+  // The ask is heard as it is parked, with the child's words.
+  await rig.until(() => events.some((e) => e.type === 'ask' && e.id === id && e.kind === 'user' && e.body === 'which one?'), 2_000);
+  // The subscription was told, the cached list was dropped, and the fresh read carries
+  // the child's tree and the wait (a session with a waiting child reads `waiting`).
+  expect(told).toBeGreaterThan(0);
+  const now = client.snapshot();
+  expect(now).not.toBe(before);
+  const info = now.conversations.find((c) => c.id === id)!;
+  expect(info.status).toBe('waiting');
+  expect(info.ask).toMatchObject({ kind: 'user', body: 'which one?', path: ['maker'] });
+  expect(info.tree).toMatchObject([{ label: 'maker', status: 'asks' }]);
+
+  // A conversation joining the brain is read-side news too, even though `create`/`fresh`
+  // never call the registry's own notify.
+  told = 0;
+  brain.registry.fresh({ kind: 'session', policy: { kind: 'ask' } });
+  await rig.until(() => told > 0, 500);
+  expect(client.snapshot().conversations).toHaveLength(2);
+});
+
+test('a child’s parked question and y/n are answered through the client by its offered path', async () => {
+  const model = new ScriptedModel();
+  subScript(model).script([{ tool: 'ask_parent', args: { question: 'which one?' } }], [{ text: 'done' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  const child = holding(brain, conv);
+  await rig.until(() => child.parentAsk !== null, 5_000);
+
+  // The snapshot names the child as the ask's owner; the client's verb walks that path.
+  expect(client.snapshot().conversations.find((c) => c.id === id)!.ask).toMatchObject({ kind: 'user', body: 'which one?', path: ['maker'] });
+  client.answerAsk(id, 'the blue one');
+  await rig.until(() => child.parentAsk === null, 5_000);
+  await rig.until(() => model.requests.some((r) => resultsOf(r).some((t) => t.includes('the blue one'))), 5_000);
+  // The child is between turns now; a y/n parked there is offered by the session and the
+  // same client id answers it at its owner.
+  await rig.until(() => !child.busy, 5_000);
+  const seen: { answered: boolean | null } = { answered: null };
+  const request = { name: 'run_command', args: 'echo hi', at: Date.now() };
+  child.confirm = { name: 'run_command', args: 'echo hi', resolve: (ok) => { seen.answered = ok; } };
+  child.drawConfirm(request);
+  child.emit({ type: 'confirm', request });
+  expect(client.snapshot().conversations.find((c) => c.id === id)!.ask).toMatchObject({ kind: 'confirm', path: ['maker'] });
+
+  client.answerConfirm(id, false);
+  expect(seen.answered).toBe(false);
+  expect(child.confirm).toBeNull();
+});
+
+test('a send to the id a closed conversation held starts a fresh conversation and runs its turn', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the first one answers' }], [{ text: 'from the fresh one' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  await client.send(id, 'hello');
+  await rig.until(() => !conv.busy);
+
+  // The conversation the id was born to dies: a client's id is only a name, and the name
+  // is free again.
+  conv.close('exit');
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  client.start(id);
+  await client.send(id, 'again');
+
+  // The re-pinned conversation runs its turn and reports under the same name — never a
+  // send into the closed one, which answers nothing back and would wait forever.
+  await rig.until(() => events.some((e) => e.type === 'turn-end' && e.id === id), 5_000);
+  expect(textOf(rowsOf(events, id))).toContain('from the fresh one');
+  const live = brain.registry.live().filter((c) => !c.closed);
+  expect(live).toHaveLength(1);
+  expect(live[0]).not.toBe(conv);
+  expect(model.requests).toHaveLength(2);
+});
+
+test('resolve never names a closed conversation a registry still lists', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'from the fresh one' }]);
+  const { rig, brain, client, conv } = clientOn(model);
+  // The state the resolver must survive: a registry that answers `live()` with a closed
+  // conversation still listed beside the live ones — a closed object is dead, whatever a
+  // registry happens to hold.
+  const registry = brain.registry as unknown as { live: () => Conversation[] };
+  const realLive = registry.live;
+  const name = conv.key;
+  conv.close('exit');
+  registry.live = () => [conv, ...realLive.call(brain.registry).filter((c) => c !== conv)];
+
+  client.start(name);
+  const fresh = brain.registry.live().find((c) => !c.closed && c !== conv)!;
+  await client.send(name, 'hello');
+
+  // The re-pinned conversation is the one that runs — never the closed one, whose turn
+  // nothing hears and whose answer would go nowhere.
+  expect(fresh.busy).toBe(true);
+  expect(conv.busy).toBe(false);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  await rig.until(() => !fresh.busy, 5_000);
+  expect(textOf(rowsOf(events, name))).toContain('from the fresh one');
+});
+
+test('the brain’s services send its toasts and the registry’s failed park to the stream, and a chat log line only to the log', () => {
+  const said: string[] = [];
+  const logged: string[] = [];
+  const toasts: string[] = [];
+  const host: Record<string, unknown> = {
+    live: 'inherited',
+    showMessage: (t: string) => said.push(`msg:${t}`),
+    alert: (t: string, body?: string) => said.push(`alert:${t}:${body ?? ''}`),
+    pushLog: (line: string) => logged.push(line),
+  };
+  const view = servicesForBrain(host, (t) => toasts.push(t));
+  const call = (name: string, ...args: unknown[]) => (view[name] as (...a: unknown[]) => void)(...args);
+
+  call('showMessage', 'saved');
+  call('alert', 'flow-assist', 'the body');
+  call('pushLog', '[chat] a message → 3 chars');
+  call('pushLog', 'registry.park: s1: the disk is full');
+
+  // The host's own channels still ran — the view is the host's object as its prototype.
+  expect(said).toEqual(['msg:saved', 'alert:flow-assist:the body']);
+  expect(logged).toEqual(['[chat] a message → 3 chars', 'registry.park: s1: the disk is full']);
+  expect(view.live).toBe('inherited');
+  // Only the toasts and the plan's one log line reached the client; the chat log did not.
+  expect(toasts).toEqual(['saved', 'the body', 'registry.park: s1: the disk is full']);
+});
+
+test('a node-scoped step settles the wait it names, and a second submit is stale', async () => {
+  const model = new ScriptedModel();
+  subScript(model).script([{ tool: 'ask_parent', args: { question: 'which one?' } }], [{ text: 'done' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  const child = holding(brain, conv);
+  await rig.until(() => child.parentAsk !== null, 5_000);
+
+  // The ask the read side names carries the node whose wait it is and the wizard to step —
+  // what a scoped answer (the chat's watch) settles.
+  const info = client.snapshot().conversations.find((c) => c.id === id)!;
+  expect(info.ask!.owner).toBe(child.key);
+  const state = info.ask!.state!;
+  expect(state.questions[0]?.question).toBe('which one?');
+  const submitted = askKey(askKey(state, { name: 'paste', text: 'the other one' }), { name: 'return' });
+  expect(submitted.done).toBe(true);
+
+  expect(client.stepParentAsk(id, submitted, { node: child.key })).toBe('settled');
+  await rig.until(() => model.requests.some((r) => resultsOf(r).some((t) => t.includes('The person answered: the other one'))), 5_000);
+  // First submit wins: the wait it settled is gone, and a second submit settles nothing.
+  expect(client.stepParentAsk(id, submitted, { node: child.key })).toBe('stale');
+  // A scope nothing waits in is stale too — never a silent no-op.
+  expect(client.answerConfirm(id, true, { node: 'a-node-that-is-not-there' })).toBe('stale');
+});
+
+test('a screen stands while nothing in it moves: another conversation’s work touches only its own', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the brain answers' }], [{ text: 'the other one' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  // The screen of a conversation nothing names is one object too.
+  expect(client.draw('nothing-here')).toBe(client.draw('nothing-here'));
+
+  const first = client.draw(id);
+  expect(client.draw(id)).toBe(first);
+  // Its transcript is the conversation's own list — never a copy the rows' memo would
+  // re-key — until the conversation replaces it.
+  expect(first.messages).toBe(conv.getSnapshot().messages as readonly unknown[] as typeof first.messages);
+
+  // Another conversation's work moves its own screen and nobody else's — not even when
+  // one joins the list beside it.
+  const other = brain.registry.fresh({ kind: 'session', policy: { kind: 'ask' } });
+  expect(client.draw(id)).toBe(first);
+  void client.send(other.key, 'carry on there');
+  await rig.until(() => other.busy, 2_000);
+  expect(client.draw(id)).toBe(first);
+  await rig.until(() => !other.busy, 5_000);
+
+  await client.send(id, 'hello brain');
+  await rig.until(() => !conv.busy);
+  const after = client.draw(id);
+  expect(after).not.toBe(first);
+  expect(after.messages).toBe(conv.getSnapshot().messages as readonly unknown[] as typeof after.messages);
+  expect(client.draw(id)).toBe(after);
+}, 15_000);
+
+test('a dismissal settles a y/n as nobody consented — whatever the key said', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'kept' }]);
+  const { rig, client, conv, id } = clientOn(model);
+  const settled: Array<boolean | null> = [];
+  void client.askConfirm(id, { title: 'skill «demo»', line: '/skill demo', hint: 'the person may load it' }, 'skill').then((ok) => settled.push(ok));
+  await rig.until(() => conv.confirm !== null, 2_000);
+  expect(conv.confirm?.name).toBe('skill');
+
+  // A dismissal arrives with `y` still on the key: the promise the flow waits on resolves
+  // nobody's consent (null), never true.
+  expect(client.answerConfirm(id, true, { by: 'dismiss' })).toBe('settled');
+  await rig.until(() => settled.length > 0, 2_000);
+  expect(settled[0]).toBeNull();
+  // First submit wins here as well: the wait is gone.
+  expect(client.answerConfirm(id, true)).toBe('stale');
+  await rig.until(() => !conv.busy);
+});

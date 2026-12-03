@@ -1,0 +1,265 @@
+// The wire client's queue across a dropped connection (src/server/client.ts). A frame is
+// written to one connection whole or not at all: a half-written head is not a frame and
+// dies with its connection — the next one carries whole lines only — while a frame never
+// begun waits and goes out on it. And what the client does NOT promise: a VERB written into
+// a connection that then dies is lost for good (at-most-once per connection); the hardening
+// for later is an idempotent request id on the wire. An `attach` is a read and is the one
+// frame a drop carries again, whose answer the caller waits for.
+import { afterEach, expect, test } from 'bun:test';
+import { SocketBrainClient, type ClientSocket, type ConnectFn } from '../client.ts';
+
+const waitUntil = async (ok: () => boolean, ms = 2_000, what = 'the condition'): Promise<void> => {
+  const until = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > until) throw new Error(`waitUntil: ${what} never held`);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+};
+
+// A scripted connection: what reaches `write` is recorded, and a `partial` cap makes the
+// next writes short — as a full kernel buffer does — so a frame can end half sent.
+class FakeConn implements ClientSocket {
+  readonly written: Uint8Array[] = [];
+  partial = Number.POSITIVE_INFINITY;
+  ended = false;
+  constructor(private readonly handlers: Parameters<ConnectFn>[0]['socket']) {}
+  open(): void { this.handlers.open(); }
+  drop(): void { this.handlers.close(); }
+  say(frame: unknown): void { this.handlers.data(this, Buffer.from(`${JSON.stringify(frame)}\n`)); }
+  write(chunk: Uint8Array): number {
+    const n = Math.min(this.partial, chunk.length);
+    this.written.push(chunk.subarray(0, n));
+    return n;
+  }
+  end(): void { this.ended = true; }
+  unref(): void {}
+  lines(): string[] { return Buffer.concat(this.written).toString('utf8').split('\n').filter((l) => l.length); }
+}
+
+const clients: SocketBrainClient[] = [];
+afterEach(() => { for (const c of clients.splice(0)) c.close(); });
+
+function wire(): { conns: FakeConn[]; connect: ConnectFn } {
+  const conns: FakeConn[] = [];
+  const connect: ConnectFn = (opts) => {
+    const conn = new FakeConn(opts.socket);
+    conns.push(conn);
+    conn.open();
+    return Promise.resolve(conn);
+  };
+  return { conns, connect };
+}
+
+test('a half-written frame dies with its connection; the next one carries whole lines only', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+
+  // The handshake goes out whole; then the kernel full, the big frame is only half taken
+  // when the connection dies. The frame behind it was never begun. Neither send is
+  // awaited: what these pins hold is the frames' path, and a send's promise answers with
+  // the acceptance the daemon gives — which the scripted connection here never does.
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+  conns[0]!.partial = 12;
+  void client.send('big', 'x'.repeat(200));
+  void client.send('big', 'after the loss');
+  // The connection died mid-frame: what it held is cut, no line of it complete.
+  expect(conns[0]!.lines().at(-1)!.endsWith('}')).toBe(false);
+  conns[0]!.drop();
+
+  await waitUntil(() => conns.length === 2, 2_000, 'the reconnect');
+  const lines = conns[1]!.lines();
+  // Every line the new connection is handed is one whole frame — no fragment of the half
+  // frame ever reaches a daemon, where it would be refused and lost. The frame that never
+  // started is still queued and goes out on this connection, behind the new handshake.
+  const frames = lines.map((l) => JSON.parse(l) as { n?: number; op?: string; id?: string; text?: string });
+  expect(frames.map((f) => f.op)).toEqual(['subscribe', 'events', 'snapshot', 'send', 'attach']);
+  const send = frames.find((f) => f.op === 'send')!;
+  expect(send.text).toBe('after the loss');
+  expect(send.id).toBe('big');
+});
+
+test('a frame written while the connection is down waits and goes out whole on the next one', async () => {
+  let calls = 0;
+  const conns: FakeConn[] = [];
+  const connect: ConnectFn = (opts) => {
+    calls++;
+    if (calls === 1) return Promise.reject(new Error('nothing there yet'));
+    const conn = new FakeConn(opts.socket);
+    conns.push(conn);
+    conn.open();
+    return Promise.resolve(conn);
+  };
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+
+  // Written while there is no connection at all: the frame waits in the queue and goes out
+  // whole on the first connection there is (the promise's acceptance waits for a daemon
+  // that can answer — this pin does not wait on it).
+  void client.send('desk', 'queued while down');
+  await waitUntil(() => conns.length === 1, 2_000, 'the reconnect');
+  const frames = conns[0]!.lines().map((l) => JSON.parse(l) as { op?: string; text?: string });
+  expect(frames.map((f) => f.op)).toEqual(['subscribe', 'events', 'snapshot', 'send', 'attach']);
+  expect(frames.find((f) => f.op === 'send')!.text).toBe('queued while down');
+});
+
+test('an attach is a read: a drop before its answer carries it to the next connection, whose answer resolves it', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const read = client.attach();
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'attach'), 2_000, 'the attach');
+  // Its request number now: the handshake carries a refill `attach` of its own, and the
+  // caller's read keeps its own number wherever it travels.
+  const n0 = conns[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).filter((f) => f.op === 'attach').at(-1)!.n!;
+  // The connection dies before the daemon answers. The answer is the brain's, not this
+  // connection's, so the read goes out again whole on the next one — same request number.
+  conns[0]!.drop();
+  await waitUntil(() => conns.length === 2, 2_000, 'the reconnect');
+  const read2 = (): Array<{ n?: number; op?: string }> => conns[1]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string });
+  await waitUntil(() => read2().some((f) => f.op === 'attach'), 2_000, 'the attach on the new connection');
+  const frames = read2();
+  expect(frames.map((f) => f.op)).toEqual(['subscribe', 'events', 'snapshot', 'attach', 'attach']);
+
+  const attached = frames.find((f) => f.op === 'attach' && f.n === n0)!;
+  conns[1]!.say({
+    n: attached.n,
+    ok: true,
+    conversations: [{ id: 'desk', status: 'working' }],
+    rows: [{ id: 'desk', rows: [{ role: 'user', content: 'begin' }] }],
+  });
+  const got = await read;
+  expect(got.conversations).toMatchObject([{ id: 'desk', status: 'working' }]);
+  expect(got.rows).toMatchObject([{ id: 'desk', rows: [{ role: 'user', content: 'begin' }] }]);
+  // The snapshot the client holds is the one the answer carried, not a line pushed to a
+  // process that may have missed it.
+  expect(client.snapshot().conversations).toMatchObject([{ id: 'desk', status: 'working' }]);
+});
+
+// A verb whose whole frame was written and whose reply dies with the connection: the caller
+// is settled when the connection goes, never left waiting for `close()`.
+test('a dropped connection settles an unanswered send and askUser: send says false', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const sent = client.send('desk', 'go');
+  const asked = client.askUser('desk', [{ question: 'value?', options: [] }]);
+  await waitUntil(() => {
+    const ops = conns[0]!.lines().map((l) => (JSON.parse(l) as { op?: string }).op);
+    return ops.includes('send') && ops.includes('askUser');
+  }, 2_000, 'both verbs on the wire');
+  // The connection dies before the daemon answers either. Both frames are whole on it, so
+  // neither is asked again; the callers are told instead of hanging.
+  conns[0]!.drop();
+  const settled = <T>(p: Promise<T>): Promise<T | 'waiting'> =>
+    Promise.race([p, new Promise<'waiting'>((r) => setTimeout(() => r('waiting'), 1_000))]);
+  // Nothing says the daemon took the turn up, so the truthful answer is that nothing was
+  // sent — the chat gives the typed line back.
+  expect(await settled(sent)).toBe(false);
+  expect(await settled(asked.catch((e: Error) => `rejected: ${e.message}`)))
+    .toBe('rejected: askUser: the request was lost with the connection');
+});
+
+// A connection the client has replaced says nothing about the one that replaced it: a late
+// `close`/`error` from the old socket must not clobber the live connection.
+test('a superseded connection’s late close leaves the live one alone', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  conns[0]!.drop();
+  await waitUntil(() => conns.length === 2, 2_000, 'the reconnect');
+  await waitUntil(() => conns[1]!.lines().length >= 3, 2_000, 'the new handshake');
+  // The dead connection reports itself again, after the new one is live.
+  conns[0]!.drop();
+  // The live connection is still the one the client writes to, and no third one is opened.
+  client.stop('desk', 'esc');
+  await waitUntil(() => conns[1]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'stop'), 2_000, 'the stop on the live connection');
+  await new Promise((r) => setTimeout(r, 150));
+  expect(conns).toHaveLength(2);
+});
+
+// The drawn screen's identity (`draw`): a view holding one re-renders exactly when
+// something in it moves — the contract chat-spec.md pins for `useSyncExternalStore`. The
+// same for an id nothing draws: the screen of a conversation that has not begun is ONE
+// object too, whatever else the connection carries.
+test('a screen is one object until something in it moves, empty ids included', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  // The screen of a conversation that has not begun is the same object between reads and
+  // across pushes about anything else — a store handed a fresh object per read would
+  // re-render (and re-layout) forever.
+  const empty = client.draw('never-begun');
+  expect(client.draw('never-begun')).toBe(empty);
+  conns[0]!.say({ push: 'snapshot', snapshot: { conversations: [] } });
+  expect(client.draw('never-begun')).toBe(empty);
+
+  conns[0]!.say({ push: 'snapshot', snapshot: { conversations: [{ id: 'desk', title: 'desk', status: 'working', tree: [], queue: [], ask: null, snap: C.snap }] } });
+  const first = client.draw('desk');
+  expect(client.draw('desk')).toBe(first);
+  // A push about ANOTHER conversation leaves this one standing.
+  conns[0]!.say({ push: 'event', event: { type: 'rows', id: 'other', rows: [{ role: 'user', content: 'x' }] } });
+  expect(client.draw('desk')).toBe(first);
+  // The transcript is the rows channel's list: it moves exactly when the channel replaces
+  // it, and once.
+  conns[0]!.say({ push: 'event', event: { type: 'rows', id: 'desk', rows: [{ role: 'user', content: 'hi' }] } });
+  const second = client.draw('desk');
+  expect(second).not.toBe(first);
+  expect(second.messages).toHaveLength(1);
+  expect(client.draw('desk')).toBe(second);
+});
+
+// A y/n the chat's own flow opened (`askConfirm`) is settled by the `ask-done` EVENT, not
+// by its reply: a whole frame is parked on the daemon and survives the connection. A drop
+// must keep the waiter — with it gone the flow would read "nobody consented" while the ask
+// is still on the brain, and answer the one guard without the person.
+test('a drop with a parked y/n keeps the waiter, and a later ask-done settles it', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const asked = client.askConfirm('desk', { title: 'skill «demo»', line: '/skill demo', hint: 'the person may load it' }, 'skill');
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'askConfirm'), 2_000, 'the ask on the wire');
+  // The daemon has parked it; its `ok` reply dies with the connection.
+  conns[0]!.drop();
+  await waitUntil(() => conns.length === 2, 2_000, 'the reconnect');
+  await waitUntil(() => conns[1]!.lines().length >= 3, 2_000, 'the new handshake');
+  // The same ask offered to the reattached client is answered, and the flow that asked
+  // takes the outcome — never a silent null.
+  conns[1]!.say({ push: 'event', event: { type: 'ask-done', id: 'desk', ok: true } });
+  const settled = await Promise.race([asked, new Promise<'waiting'>((r) => setTimeout(() => r('waiting'), 1_000))]);
+  expect(settled).toBe(true);
+});
+
+// An ask whose frame never reached the daemon (cut with the connection) is not parked
+// anywhere: nobody can consent, and the waiter is told so.
+test('a drop with an ask that never landed settles as nobody consented', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  conns[0]!.partial = 12;
+  const asked = client.askConfirm('desk', { title: 'skill «demo»', line: '/skill demo', hint: 'the person may load it' }, 'skill');
+  await waitUntil(() => conns[0]!.written.some((c) => !Buffer.from(c).toString('utf8').includes('\n')), 2_000, 'a half-written ask');
+  conns[0]!.drop();
+  const settled = await Promise.race([asked, new Promise<'waiting'>((r) => setTimeout(() => r('waiting'), 1_000))]);
+  expect(settled).toBeNull();
+});
+
+// What `snap` is on the wire when a test cares nothing for its fields.
+const C = {
+  snap: {
+    version: 1, busy: null, activity: { label: '', phase: 'thinking', verb: '', toolCount: 0, turnTokens: 0 },
+    pendingConfirm: null, pendingQuestion: null, queued: [], autoMode: 'ask', continueOffer: false, emptyAnswer: false,
+  },
+};
