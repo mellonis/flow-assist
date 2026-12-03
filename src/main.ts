@@ -1,8 +1,10 @@
 // The CLI. Classifies argv into a subcommand (`parseCli`), then `main` dispatches: no
-// args → interactive TUI (`renderApp`), `config …` → the config subcommand
+// args → interactive TUI (`renderApp`), `--daemon` → the shared brain raised (or found)
+// and then the same TUI on it, `config …` → the config subcommand
 // (get/set/unset/help on the host schema), `plugins ls|install|trust|remove|update` →
-// the plugin repo, any other argv → a one-shot `<prompt>`: one headless conversation
-// (src/assistant/oneshot.ts), and `--help`/`--version`.
+// the plugin repo, `serve …` → the brain daemon, any other argv → a one-shot `<prompt>`:
+// one headless conversation (src/assistant/oneshot.ts), and `--help`/`--version`. `--daemon`
+// beside anything else is a usage refusal.
 //
 // The program's entry point is `cli.ts`, which sets NODE_ENV only while it imports this
 // module (see there); this one is never run directly, so a test imports its pure
@@ -50,7 +52,7 @@ import { Conversation } from './assistant/conversation.js';
 import { oneShotOutcome } from './assistant/oneshot.js';
 import { createBrain } from './assistant/brain.js';
 import { daemonAnswers, SocketBrainClient } from './server/client.js';
-import { daemonSocketPath, serve } from './server/daemon.js';
+import { daemonSocketPath, serve, startDetachedDaemon, stopDaemon, type DetachOutcome, type StopOutcome } from './server/daemon.js';
 import { exitOnSignals, runExitHooks } from './assistant/sessions.js';
 import { ONESHOT_WITHHELD } from './assistant/conversation-turn.js';
 import { createServices } from './runtime/services.js';
@@ -91,25 +93,32 @@ async function missingPluginsNote(repo: PluginRepo): Promise<string | null> {
 }
 
 // The classified command. `prompt` keeps the full argv so `main` can join it into
-// the user's prompt text; `config`/`plugins` keep the subcommand args.
+// the user's prompt text; `config`/`plugins` keep the subcommand args. `usage` is argv
+// carrying `--daemon` beside anything else — a refusal, never a prompt.
 export type ParseResult =
   | { cmd: 'interactive'; args: string[] }
+  | { cmd: 'daemon'; args: string[] }
   | { cmd: 'config'; args: string[] }
   | { cmd: 'plugins'; args: string[] }
   | { cmd: 'serve'; args: string[] }
   | { cmd: 'prompt'; args: string[]; allowWrites?: true }
+  | { cmd: 'usage'; args: string[] }
   | { cmd: 'help'; args: string[] }
   | { cmd: 'version'; args: string[] };
 
 // Maps argv to a subcommand. Pure: no I/O, no config reads — easy to unit-test.
-// The first word, case-insensitively, names `help`/`version`/`config`/`plugins`/`serve`
-// (with `--help`/`-h`/`--version`/`-v` as their short forms); an empty argv starts the
-// interactive TUI; ANY other argv is a prompt. `--allow-writes` counts only before the
-// prompt: once the prompt has begun, it is a word of it.
+// `--daemon` (in any case) alone starts the interactive TUI on the shared brain; any other argv carrying
+// it is a usage refusal, so the flag is never read as a prompt's text and never passed to
+// someone else's subcommand. Then the first word, case-insensitively, names
+// `help`/`version`/`config`/`plugins`/`serve` (with `--help`/`-h`/`--version`/`-v` as their
+// short forms); an empty argv starts the interactive TUI; ANY other argv is a prompt.
+// `--allow-writes` counts only before the prompt: once the prompt has begun, it is a word
+// of it.
 export function parseCli(argv: string[]): ParseResult {
   const args = argv ?? [];
   const first = (args[0] ?? '').toLowerCase();
 
+  if (args.some((a) => a.toLowerCase() === '--daemon')) return args.length === 1 ? { cmd: 'daemon', args: [] } : { cmd: 'usage', args };
   if (first === '--help' || first === '-h' || first === 'help') return { cmd: 'help', args };
   if (first === '--version' || first === '-v' || first === 'version') return { cmd: 'version', args };
   if (first === 'config') return { cmd: 'config', args: args.slice(1) };
@@ -120,8 +129,22 @@ export function parseCli(argv: string[]): ParseResult {
   return { cmd: 'prompt', args };
 }
 
+// What `serve` does with the words after it: `--stop` stops the one daemon, `-d`/`--detach`
+// raises it detached, nothing runs it in the foreground, and every other word — a bare
+// `stop`, a misspelled flag, an extra flag — is a usage refusal, never a silent start.
+export function parseServeArgs(args: string[]): 'serve' | 'stop' | 'detach' | 'usage' {
+  if (args.length === 0) return 'serve';
+  if (args.length > 1) return 'usage';
+  switch (args[0]) {
+    case '--stop': return 'stop';
+    case '-d':
+    case '--detach': return 'detach';
+    default: return 'usage';
+  }
+}
+
 // ─── main ─────────────────────────────────────────────────────────────────────
-export async function main(argv: string[]): Promise<void> {
+export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<void> {
   const parsed = parseCli(argv);
   const config = loadConfig();
   // The secrets this config and the environment name, taken out of every text the
@@ -136,10 +159,16 @@ export async function main(argv: string[]): Promise<void> {
 
   switch (parsed.cmd) {
     case 'help':
-      printUsage();
+      printUsage(io.out);
       return;
     case 'version':
       console.log(hostVersion());
+      return;
+    case 'usage':
+      // A refusal is a failure: the usage text goes to stderr with exit 2, as the serve
+      // flags' own refusal does.
+      printUsage(io.err);
+      process.exitCode = 2;
       return;
     case 'config':
       await runConfig(parsed.args, config, repo);
@@ -160,13 +189,107 @@ export async function main(argv: string[]): Promise<void> {
       gateLlmConfig(config);
       await runInteractive(config, repo);
       return;
-    case 'serve':
-      // The brain apart: one daemon per state dir, its socket beside the settings. Its
-      // config and the plugin repository are the ones this process just read.
+    case 'daemon':
+      // The shared brain first, the TUI on it after — and no local brain when the daemon
+      // does not come up (runDaemonTui says the honest line and stops).
+      gateLlmConfig(config);
+      await runDaemonTui(hostStateDir(), io, () => runInteractive(config, repo));
+      return;
+    case 'serve': {
+      // The brain apart: one daemon per state dir, its socket beside the settings. `--stop`
+      // and `--detach` are thin commands of their own and need no LLM config; nothing after
+      // `serve` but the flags this build knows is a refusal.
+      const action = parseServeArgs(parsed.args);
+      if (action === 'stop') { await runServeStop(hostStateDir(), io); return; }
+      if (action === 'detach') { await runServeDetach(hostStateDir(), io); return; }
+      // A refusal is a failure: the usage text goes to stderr with exit 2, while a daemon
+      // that could not start exits 1 with its log.
+      if (action !== 'serve') { printUsage(io.err); process.exitCode = 2; return; }
+      // Its config and the plugin repository are the ones this process just read.
       gateLlmConfig(config);
       await serve(hostStateDir(), { config, repo });
       return;
+    }
   }
+}
+
+// `serve --stop`'s lines, in the CLI family's words: a stop and nothing-to-stop are both
+// goal states (exit 0) and go to stdout; a daemon still holding its lock, or a stop that
+// failed, is a failure (exit 1) and goes to stderr, redacted as every stderr line is.
+// `stopDaemon` catches its own throws and redacts them into `failed`; `stop` is the seam a
+// test drives the outcomes through.
+export async function runServeStop(
+  stateDir: string,
+  io: ConfigIo = consoleIo,
+  stop: (dir: string) => Promise<StopOutcome> = stopDaemon,
+): Promise<void> {
+  const outcome = await stop(stateDir);
+  switch (outcome.kind) {
+    case 'stopped':
+      io.out(`stopped (pid ${outcome.pid})`);
+      return;
+    case 'none':
+      io.out('no daemon is running');
+      return;
+    case 'timeout':
+      io.err('the daemon did not stop');
+      process.exitCode = 1;
+      return;
+    case 'failed':
+      io.err(redactSecrets(outcome.error));
+      process.exitCode = 1;
+      return;
+  }
+}
+
+// The one line a daemon that did not come up is said with, by both `serve --detach` and
+// `--daemon`: it names the log the child's own words are in and never quotes them, as the
+// log can carry a secret. Not coming up is a failure, so the exit is 1.
+function daemonNotUp(io: ConfigIo, log: string): void {
+  io.err(redactSecrets(`the daemon did not come up — see ${log}`));
+  process.exitCode = 1;
+}
+
+// `serve --detach`'s lines, in the CLI family's words: a raised daemon and one already
+// running are both goal states (exit 0) and go to stdout; a raise that did not come up is
+// a failure (exit 1) and goes to stderr, naming the log the child's own words are in —
+// never quoting it, as it can carry a secret. `raise` is the seam a test drives the
+// outcomes through.
+export async function runServeDetach(
+  stateDir: string,
+  io: ConfigIo = consoleIo,
+  raise: (dir: string) => Promise<DetachOutcome> = startDetachedDaemon,
+): Promise<void> {
+  const outcome = await raise(stateDir);
+  switch (outcome.kind) {
+    case 'started':
+      io.out(redactSecrets(`flow-assist serve: listening on ${outcome.socket} (pid ${outcome.pid})`));
+      return;
+    case 'running':
+      io.out(`a daemon is already running (pid ${outcome.pid})`);
+      return;
+    case 'failed':
+      daemonNotUp(io, outcome.log);
+      return;
+  }
+}
+
+// `--daemon`'s dispatch: the shared brain is raised (or found already up) FIRST, and the
+// interactive entry runs only on it — `'started'` and `'running'` are the same happy path,
+// so nothing is said before the screen takes over. A raise that did not come up stops
+// here: the honest line names the log (never quoting it, as it can carry a secret), the
+// exit is 1, and no TUI starts on a local brain the person did not ask for. `io` is where
+// the lines go, `tui` is the interactive entry and `raise` is the seam a test drives the
+// outcomes through.
+export async function runDaemonTui(
+  stateDir: string,
+  io: ConfigIo = consoleIo,
+  tui: () => Promise<void>,
+  raise: (dir: string) => Promise<DetachOutcome> = startDetachedDaemon,
+): Promise<void> {
+  const outcome = await raise(stateDir);
+  if (outcome.kind === 'failed') return daemonNotUp(io, outcome.log);
+  await tui();
 }
 
 // ─── config subcommand ────────────────────────────────────────────────────────
@@ -610,8 +733,8 @@ async function runInteractive(config: Record<string, unknown>, repo: PluginRepo)
 }
 
 // ─── help text ────────────────────────────────────────────────────────────────
-function printUsage(): void {
-  console.log(
+function printUsage(out: (line: string) => void = consoleIo.out): void {
+  out(
     [
       'flow-assist',
       '',
@@ -621,6 +744,9 @@ function printUsage(): void {
       '  flow-assist plugins <cmd> ...     ls|install|trust|remove|update plugins',
       '  flow-assist serve                 Run the session brain as a daemon (the TUI',
       '                                    attaches to it when its socket answers)',
+      '  flow-assist serve --stop          Stop the running session brain',
+      '  flow-assist serve --detach        Raise the daemon detached (-d)',
+      '  flow-assist --daemon              Start the TUI on the shared brain (raises the daemon)',
       '  flow-assist <prompt>              One-shot chat with the loaded tool registry;',
       '                                    it declines every write, as it cannot ask',
       '  flow-assist --allow-writes <prompt>',

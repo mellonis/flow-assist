@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
-import { interactiveRefusal, mouseEnabled, mouseOption, parseCli } from '../../main';
+import { interactiveRefusal, mouseEnabled, mouseOption, parseCli, runDaemonTui } from '../../main';
 import { hostConfigSchema } from '../../config/schema';
 import { validateConfigWriteValue } from '../../config/load';
+import type { DetachOutcome } from '../../server/daemon';
 
 test('the wheel is reported unless ui.mouse is explicitly false, and the key can be set', () => {
   expect(mouseEnabled({})).toBe(true);
@@ -31,6 +32,109 @@ test('parseCli maps argv to a subcommand', () => {
   expect(parseCli(['plugins', 'update', 'tracker'])).toEqual({ cmd: 'plugins', args: ['update', 'tracker'] });
   expect(parseCli([])).toEqual({ cmd: 'interactive', args: [] });
   expect(parseCli(['what is the status of ABC-123'])).toEqual({ cmd: 'prompt', args: ['what is the status of ABC-123'] });
+});
+
+// `--daemon` is accepted only as the sole argument: any other argv carrying it is a
+// refusal, never a prompt whose text is a flag. The check sits before the one-shot path,
+// which would otherwise swallow `--daemon` as the message.
+test('--daemon with any other argument is a usage refusal before the one-shot path', () => {
+  expect(parseCli(['--daemon'])).toEqual({ cmd: 'daemon', args: [] });
+  // The flag is matched in any case, as `--help` and the subcommand words are: a capital
+  // spelling must not become a prompt whose text is the flag.
+  expect(parseCli(['--DAEMON'])).toEqual({ cmd: 'daemon', args: [] });
+  for (const argv of [
+    ['--daemon', 'hello'],
+    ['hello', '--daemon'],
+    ['--allow-writes', '--daemon'],
+    ['--DAEMON', 'hello'],
+    // A flag of someone else's subcommand is the same refusal, not that subcommand's args.
+    ['config', '--daemon'],
+  ]) {
+    const parsed = parseCli(argv);
+    expect(parsed.cmd).toBe('usage');
+    expect(parsed.args).toEqual(argv);
+  }
+});
+
+// The refusal is the real process's: the usage text on stderr, nothing on stdout, and the
+// exit code 2 the brief promises — not only the classifier's `usage`. The child gets its
+// own `XDG_CONFIG_HOME`, as every test that starts the CLI does: with `NODE_ENV` out of
+// `test` the state dir is `configDir()`, so without one the start would read the person's
+// settings and mint the guard's record beside them.
+test('argv carrying --daemon exits 2 with the usage text on stderr', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const xdg = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-cli-daemon-usage-'));
+  try {
+    const cli = path.join(import.meta.dir, '..', '..', 'cli.ts');
+    const env = { ...process.env, XDG_CONFIG_HOME: xdg, NODE_ENV: 'production' };
+    const run = spawnSync('bun', [cli, '--daemon', 'hello'], { env, encoding: 'utf8' });
+    expect(run.status).toBe(2);
+    expect(run.stdout).toBe('');
+    expect(run.stderr).toContain('Usage:');
+    expect(run.stderr).toContain('flow-assist --daemon');
+    // The start's one write — the guard's record — lands in the temp dir the test pointed
+    // the child at, so the pin leaves the person's own state untouched.
+    expect(fs.existsSync(path.join(xdg, 'flow-assist', 'config.accepted.json'))).toBe(true);
+  } finally {
+    fs.rmSync(xdg, { recursive: true, force: true });
+  }
+});
+
+// `--daemon` is the TUI on the shared brain: the daemon is raised (or found) FIRST, and
+// only then does the interactive entry run. A raise that did not come up stops there —
+// the honest line naming the log, exit 1 — and the TUI never starts on a local brain the
+// person did not ask for. `runDaemonTui`'s two seams stand in for the daemon and the
+// screen, so this needs neither a terminal nor a running process.
+test('flow-assist --daemon alone raises the daemon then runs the TUI', async () => {
+  const socket = '/state/flow-assist.sock';
+  const before = process.exitCode;
+  try {
+    for (const kind of ['started', 'running'] as const) {
+      const order: string[] = [];
+      const out: string[] = [];
+      const err: string[] = [];
+      // A daemon raised here and one already up are the same happy path: the screen runs,
+      // and the CLI says nothing before the screen takes over.
+      const raised: DetachOutcome = kind === 'started'
+        ? { kind: 'started', pid: 42, socket }
+        : { kind: 'running', pid: 42, socket };
+      await runDaemonTui(
+        '/state',
+        { out: (l: string) => out.push(l), err: (l: string) => err.push(l) },
+        async () => { order.push('tui'); },
+        async () => { order.push('raise'); return raised; },
+      );
+      // The raised daemon is awaited before the screen: the reverse order reads
+      // ['tui', 'raise'].
+      expect(order).toEqual(['raise', 'tui']);
+      expect(out).toEqual([]);
+      expect(err).toEqual([]);
+      expect(process.exitCode).toBe(before);
+    }
+
+    // A raise that did not come up: the honest line names the log, the exit is 1, and the
+    // interactive entry is never reached — no local brain the person did not ask for.
+    const out: string[] = [];
+    const err: string[] = [];
+    let screens = 0;
+    await runDaemonTui(
+      '/state',
+      { out: (l: string) => out.push(l), err: (l: string) => err.push(l) },
+      async () => { screens++; },
+      async () => ({ kind: 'failed', error: 'sk-daemon-raise-secret', log: '/state/flow-assist.serve.log' }),
+    );
+    expect(screens).toBe(0);
+    expect(out).toEqual([]);
+    // The outcome's own words are never printed: the log it names can carry a secret.
+    expect(err).toEqual(['the daemon did not come up — see /state/flow-assist.serve.log']);
+    expect(process.exitCode).toBe(1);
+  } finally {
+    // Bun keeps a 1 through `= undefined`: put back 0 when nothing was set before.
+    process.exitCode = before ?? 0;
+  }
 });
 test('the interactive screen is refused without a terminal, in a sentence — not a stack trace', () => {
   const yes = () => true;

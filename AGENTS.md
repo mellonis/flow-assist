@@ -944,11 +944,15 @@ past incident may motivate a rule; keep the rule, drop the incident.
   `plugins ls|install|trust|remove|update` (install takes a name or an
   archive — member list checked before extraction: no links, no `..`, one
   top-level `<name>/`; what it installs is trusted; `trust` trusts a plugin put
-  in another way; there is no separate `enable`); any other arg is a one-shot
+  in another way; there is no separate `enable`); `serve` (the session brain as
+  a daemon in the foreground), `serve --stop` (stop it), `serve --detach`/`-d`
+  (raise it detached and return), `--daemon` (the TUI on the shared brain,
+  raising the daemon first); any other arg is a one-shot
   `<prompt>` — ONE headless conversation, `canAsk: false` (it declines every
   write; `--allow-writes` lets them run, each said on stderr), no journal, no
-  session, no screen, nothing streamed. Exit codes: 0 an answer, 2 a limit or
-  nothing kept, 1 a failure or anything that fails before the turn. Every
+  session, no screen, nothing streamed. Exit codes: 0 an answer or a goal state
+  (a stop, a daemon already up), 2 a usage refusal or a one-shot limit / nothing
+  kept, 1 a failure — a daemon that cannot be raised or stopped included. Every
   stderr line about the turn passes `redactSecrets`.
 
 ## Git

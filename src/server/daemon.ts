@@ -22,15 +22,17 @@
 // daemon sends a client, redacted at the boundary — a socket leaves this process.
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
 import { LineSplitter } from '@flow-assist/remote';
 import { WIRE_V } from '@flow-assist/wire';
 import { hostStateDir, loadConfig } from '../config/load.js';
 import { createBrain } from '../assistant/brain.js';
 import type { Conversation } from '../assistant/conversation.js';
-import { acquireLock, makeLockToken, releaseLock, sessionsDir } from '../assistant/sessions.js';
+import { acquireLock, defaultPidAlive, lockPath, makeLockToken, readLock, releaseLock, sessionsDir } from '../assistant/sessions.js';
 import { redactDeep, redactSecrets } from '../assistant/secrets.js';
 import type { AskState } from '../assistant/ask.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
+import { daemonAnswers } from './client.js';
 import { createServices } from '../runtime/services.js';
 import { loadPlugins } from '../loader/build.js';
 import { assembleToolRegistry } from '../loader/tools.js';
@@ -62,6 +64,9 @@ declare const Bun: {
 };
 
 export const DAEMON_SOCKET = 'flow-assist.sock';
+// The daemon's own words when it is raised detached: a file in the state dir, appended to
+// across raises and never truncated by the parent that spawned it.
+export const DAEMON_SERVE_LOG = 'flow-assist.serve.log';
 
 // How long the daemon's exit gives a run it aborted to write its closing journal lines.
 // The wait is polled because unwinding is not always a microtask: a model request's is,
@@ -455,6 +460,213 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     releaseLock(stateDir, DAEMON_SOCKET, token);
     try { fs.unlinkSync(socket); } catch { /* never bound */ }
     throw e;
+  }
+}
+
+// ─── the stop
+// `flow-assist serve --stop` stops the one daemon by name: the lock names its pid, a name
+// guard keeps a reused pid from being signalled, and the wait for the lock's release is
+// bounded. SIGTERM is the whole mechanism — the daemon's own ordered shutdown does the
+// stopping (see `serve` above). The lock is never written or unlinked here: a stale one
+// stays for the next `serve`'s takeover rules.
+export type StopOutcome =
+  | { kind: 'stopped'; pid: number }
+  | { kind: 'none' }
+  | { kind: 'timeout'; pid: number }
+  | { kind: 'failed'; error: string };
+
+export interface StopOptions {
+  // The name a pid carries, for the guard before any signal; a test's own seam.
+  procName?: (pid: number) => string | null;
+  // How long the lock's release is waited for, in ~50 ms polls.
+  waitMs?: number;
+}
+
+// The daemon's ordered shutdown saves and unlocks its sessions before it exits, so the
+// lock's release lags the signal by about a second.
+const STOP_WAIT_MS = 2_000;
+const STOP_POLL_MS = 50;
+
+// The name a pid carries: its executable's name and the command line beside it. A program
+// run from source is the runtime's pid (Bun's `comm` is `bun`), so its entry script is what
+// names it there. A pid `ps` cannot read answers null, and no signal follows.
+function processName(pid: number): string | null {
+  const r = spawnSync('ps', ['-p', String(pid), '-o', 'comm=', '-o', 'args='], { encoding: 'utf8', timeout: 2_000 });
+  if (r.error || r.status !== 0) return null;
+  const line = (r.stdout ?? '').trim();
+  return line || null;
+}
+
+// The daemon's program as the guard reads it. The FIRST word is the executable's name: a
+// compiled `flow-assist` names itself there. A source run is the runtime's pid and is named
+// by the entry script only beside the `serve` word it was started with. An argument that
+// merely spells either name (`vim src/cli.ts`, `tool --prefix=/x/flow-assist`) does not
+// make the pid a daemon.
+const DAEMON_BINARY = /(^|\/)flow-assist$/;
+const DAEMON_ENTRY = /(^|\/)src\/cli\.ts$/;
+
+function namesDaemon(name: string): boolean {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  return DAEMON_BINARY.test(words[0] ?? '')
+    || (words.includes('serve') && words.some((word) => DAEMON_ENTRY.test(word)));
+}
+
+export async function stopDaemon(stateDir: string, opts: StopOptions = {}): Promise<StopOutcome> {
+  const file = lockPath(stateDir, DAEMON_SOCKET);
+  const procName = opts.procName ?? processName;
+  try {
+    const holder = readLock(file);
+    if (!holder || !Number.isInteger(holder.pid) || holder.pid <= 0) return { kind: 'none' };
+    const pid = holder.pid;
+    // The lock's pid is the only identity: this very process, a dead one, or one that does
+    // not name this program is not a daemon this command may stop (a reused pid is left
+    // alone, and no signal ever reaches the stop itself).
+    if (pid === process.pid) return { kind: 'none' };
+    if (!defaultPidAlive(pid)) return { kind: 'none' };
+    const name = procName(pid);
+    if (!name || !namesDaemon(name)) return { kind: 'none' };
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch (e) {
+      // Gone between the liveness check and the signal: nothing is running.
+      if ((e as NodeJS.ErrnoException).code === 'ESRCH') return { kind: 'none' };
+      throw e;
+    }
+    // The release is the lock's disappearance or a holder pid change — never a re-write
+    // and never an unlink of our own.
+    const deadline = Date.now() + (opts.waitMs ?? STOP_WAIT_MS);
+    for (;;) {
+      const now = readLock(file);
+      if (!now || now.pid !== pid) return { kind: 'stopped', pid };
+      if (Date.now() >= deadline) return { kind: 'timeout', pid };
+      await new Promise((r) => setTimeout(r, STOP_POLL_MS));
+    }
+  } catch (e) {
+    return { kind: 'failed', error: redactSecrets(e instanceof Error ? e.message : String(e)) };
+  }
+}
+
+// ─── the detached raise
+// `flow-assist serve --detach` raises the one daemon and returns: the same program is
+// re-executed with `serve` as a detached child (its own session, so the terminal's SIGHUP
+// never reaches it) whose stdio is APPENDED to `<stateDir>/flow-assist.serve.log` — a pipe
+// to a parent that is leaving would kill the writer. The parent reports only once the
+// socket answers, so "listening" is never a guess. A live holder of the lock that names a
+// daemon and answers its socket already is the goal state: no second daemon is raised. Any
+// other holder — a recycled pid, a daemon still binding its socket — falls through to the
+// spawn, whose own lock refusal is the honest failure.
+export type DetachOutcome =
+  | { kind: 'started'; pid: number; socket: string }
+  | { kind: 'running'; pid: number; socket: string }
+  | { kind: 'failed'; error: string; log: string };
+
+export interface DetachOptions {
+  // How long the socket is waited for, in milliseconds (`DETACH_POLL_MS` is the poll).
+  deadlineMs?: number;
+  // The socket probe, the spawn and the child's environment: a test drives the outcomes
+  // without a real daemon.
+  answers?: (socket: string) => Promise<boolean>;
+  spawnChild?: (argv: string[], log: string) => DetachChild;
+  env?: NodeJS.ProcessEnv;
+  // The held lock's pid name, as `stopDaemon` reads it: a test drives a name without
+  // depending on this host's processes.
+  procName?: (pid: number) => string | null;
+}
+
+// The child a raise hands back: only what the wait reads — its pid, `unref` (the child
+// must not keep this program alive) and the two events that end the wait early.
+// `node:child_process`'s ChildProcess fits it as is; a test's fake has the same shape.
+export interface DetachChild {
+  readonly pid?: number;
+  unref(): void;
+  on(event: 'exit' | 'error', listener: (...args: any[]) => void): unknown;
+}
+
+export interface DetachSpawnOptions {
+  detached: true;
+  stdio: ['ignore', 'ignore', number];
+  env: NodeJS.ProcessEnv;
+}
+
+export type DetachSpawn = (command: string, args: string[], options: DetachSpawnOptions) => DetachChild;
+
+const DETACH_DEADLINE_MS = 5_000;
+const DETACH_POLL_MS = 50;
+
+// The virtual filesystem a compiled binary's modules live in (`src/loader/install-root.ts`).
+const inBundle = (dir: string): boolean => dir.includes('bunfs') || dir.includes('~BUN');
+
+// The command that raises a daemon of the SAME program: a compiled binary re-runs itself
+// with `serve`; a source run is its runtime (`bun`) with the entry script and `serve`. Both
+// carry the `serve` word the stop's name guard reads.
+export function detachArgv(program: { execPath: string; dirname: string } = { execPath: process.execPath, dirname: import.meta.dirname }): string[] {
+  if (inBundle(program.dirname)) return [program.execPath, 'serve'];
+  return [program.execPath, path.resolve(program.dirname, '../cli.ts'), 'serve'];
+}
+
+// The detached child: the log is opened for appending (0600) and closed in this process
+// once the child has its own copy; nothing here truncates it, so what a daemon said before
+// it died is still there to read.
+export function spawnDetached(argv: string[], log: string, opts: { env?: NodeJS.ProcessEnv; spawn?: DetachSpawn } = {}): DetachChild {
+  // The state dir is made first: on a fresh machine (a first start from the model's shell)
+  // the log's directory may not exist yet, and a daemon that failed would have no log to
+  // name. It is the host's own directory: 0700, as every directory the host keeps.
+  fs.mkdirSync(path.dirname(log), { recursive: true, mode: 0o700 });
+  const fd = fs.openSync(log, 'a', 0o600);
+  try {
+    try { fs.fchmodSync(fd, 0o600); } catch { /* platform without chmod semantics */ }
+    return (opts.spawn ?? spawn)(argv[0]!, argv.slice(1), { detached: true, stdio: ['ignore', 'ignore', fd], env: opts.env ?? process.env });
+  } finally {
+    fs.closeSync(fd); // the child has its own copy
+  }
+}
+
+export async function startDetachedDaemon(stateDir: string, opts: DetachOptions = {}): Promise<DetachOutcome> {
+  const socket = path.join(stateDir, DAEMON_SOCKET);
+  const log = path.join(stateDir, DAEMON_SERVE_LOG);
+  const answers = opts.answers ?? daemonAnswers;
+  const procName = opts.procName ?? processName;
+  try {
+    // A live holder of the lock is a daemon only when it is one by name AND its socket
+    // answers: a recycled pid or a daemon still taking its first breath (the lock is taken
+    // before the socket is bound) is not "already running". Both fall through to the
+    // spawn, whose own lock refusal is the honest failure — never a TUI on a local brain.
+    const held = readLock(lockPath(stateDir, DAEMON_SOCKET));
+    if (held && Number.isInteger(held.pid) && held.pid > 0 && defaultPidAlive(held.pid)) {
+      const name = procName(held.pid);
+      if (name && namesDaemon(name) && await answers(socket)) {
+        return { kind: 'running', pid: held.pid, socket };
+      }
+    }
+    const spawnChild = opts.spawnChild ?? ((argv: string[], logPath: string) => spawnDetached(argv, logPath, opts.env === undefined ? {} : { env: opts.env }));
+    const child = spawnChild(detachArgv(), log);
+    // A child that ends before the socket answers is the honest failure, said at once
+    // instead of holding the wait for the whole deadline: `error` is a command that never
+    // started, `exit` a process that ended.
+    let ended: string | null = null;
+    child.on('exit', (code: number | null, signal: NodeJS.Signals | null) => { ended ??= signal ? `exited (${signal})` : `exited (exit ${code ?? 0})`; });
+    child.on('error', (e: Error) => { ended ??= `could not start (${e.message})`; });
+    // The child outlives this program: the wait below is this parent's, never a handle the
+    // child needs to stay alive.
+    child.unref();
+    const deadline = Date.now() + (opts.deadlineMs ?? DETACH_DEADLINE_MS);
+    for (;;) {
+      // "Listening" means the socket answered.
+      if (await answers(socket)) {
+        // The pid is the lock's (the holder that answered), the child's own while the lock
+        // is not readable yet, and 0 only when neither names one.
+        const holder = readLock(lockPath(stateDir, DAEMON_SOCKET));
+        const pid = holder && Number.isInteger(holder.pid) && holder.pid > 0 ? holder.pid : child.pid ?? 0;
+        return { kind: 'started', pid, socket };
+      }
+      if (ended) return { kind: 'failed', error: redactSecrets(`the daemon ${ended} before answering on ${socket}`), log };
+      if (Date.now() >= deadline) return { kind: 'failed', error: redactSecrets(`the daemon did not answer on ${socket} within ${opts.deadlineMs ?? DETACH_DEADLINE_MS} ms`), log };
+      await new Promise((r) => setTimeout(r, DETACH_POLL_MS));
+    }
+  } catch (e) {
+    // A log that cannot be opened, a probe that throws: the failure in its own words, never
+    // a success. The log is named, its contents never quoted.
+    return { kind: 'failed', error: redactSecrets(e instanceof Error ? e.message : String(e)), log };
   }
 }
 
