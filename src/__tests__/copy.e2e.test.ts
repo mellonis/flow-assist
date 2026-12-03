@@ -362,3 +362,27 @@ test('a click does not dismiss the reminder banner or close the log', async () =
   expect(ui.backend.lastFrame).toContain('Esc close');
   ui.app.unmount();
 });
+
+// The log window is a selection scope of its own, like the chat's frame: a drag inside
+// it copies the log lines under the drag, timestamps and all.
+test('a drag inside the log window copies the log line under it', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'ok' }]);
+  const ui = await bootApp(model, 120, 30);
+  await ui.press('F');
+  await ui.type('hello');
+  await ui.press('return');
+  await settle(20);
+  // The keys to the plugin: the chat keeps `L` for typing while it has them.
+  await ui.press('escape', 'escape');
+  await ui.press('L');
+  expect(ui.backend.lastFrame).toMatch(/Log ·/);
+  const rows = ui.backend.lastFrame.split('\n');
+  const row = rows.findIndex((l) => /\d\d:\d\d/.test(l));
+  expect(row).toBeGreaterThan(0);
+  const start = cellOf(ui, rows[row]!.trim().slice(0, 8));
+  await drag(ui, { x: start.x + 2, y: row }, { x: start.x + 16, y: row });
+  expect(ui.backend.clipboard!.at(-1)).toContain('[');
+  expect(ui.backend.clipboard!.at(-1)).toMatch(/^\d\d:\d\d:\d\d /);
+  ui.app.unmount();
+});

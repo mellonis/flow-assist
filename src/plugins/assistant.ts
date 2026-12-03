@@ -41,7 +41,7 @@ import { appliesOnRestart, modelMaySave, modelMaySet } from '../config/schema.js
 import { endedWord, watchPath, watchState } from '../assistant/watch.js';
 import { agentsPanelRows, stopQuestion } from '../assistant/agent-tree.js';
 import { anchorRow, askFieldWidth, blockRows, chatFieldWidth, chatRoom, chatRows, chatSplitWrap, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, renderBtwDialog, renderDiffFull, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
-import { CHAT_MODES, PLUGIN_MIN_ROWS, chatModeOf, inRect, type ChatMode, type PanelLayout } from '../runtime/panel-layout.js';
+import { CHAT_MODES, PLUGIN_MIN_ROWS, chatModeOf, inRect, type ChatMode, type PanelLayout, type Rect } from '../runtime/panel-layout.js';
 import { recalledFolds, rememberView, type ViewMemory } from '../assistant/view-memory.js';
 import { allFolded, isClicked, isOpen, openInFull, toggleFold, type FoldState } from '../assistant/folds.js';
 import { groupOpen, toggleGroup } from '../assistant/view-groups.js';
@@ -392,18 +392,23 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // to start with, `/mode` for the session.
           const [mode, setModeState] = ui.useState<ChatMode>(chatModeOf(assistantConfig(host)));
           const modeRef = ui.useRef(mode); modeRef.current = mode;
-          // Which side has the keyboard while the chat is docked and open. In the other
-          // modes an open chat has it, as a window over the screen always had.
-          const [focus, setFocusState] = ui.useState<'chat' | 'plugin'>('plugin');
-          const focusRef = ui.useRef(focus); focusRef.current = focus;
+          // Which side has the keyboard: the pointer's last press decides it (`pointer`
+          // below), and Ctrl+] answers it wherever the two sides are.
+          const [focus, setFocusState] = ui.useState<'chat' | 'plugin'>('plugin');          const focusRef = ui.useRef(focus); focusRef.current = focus;
           // Where the App docked the chat, this frame (null unless it is a panel).
           const dock = (host.services as { chatDock?: PanelLayout | null }).chatDock ?? null;
+          // Where the chat's frame is at the last draw, in the terminal's coordinates:
+          // a press tells which pane it landed in (`pointer`, below) and the keyboard
+          // follows it. Filled by every draw of the chat.
+          const chatRectRef = ui.useRef<Rect | null>(null);
           // How the chat is DRAWN, which is the mode — except a panel on a terminal too
           // small to dock on (src/runtime/panel-layout.ts, `fits`): the App gives it no
           // dock, and it is a window for as long as the terminal stays that small. Every
           // check of how the chat behaves reads this; `mode` stays what was asked for.
           const layout: ChatMode = mode === 'panel' && !dock ? 'window' : mode;
           const layoutRef = ui.useRef(layout); layoutRef.current = layout;
+          // Which side has the keyboard while the chat is docked and open. In the other
+          // modes an open chat has it, as a window over the screen always had.
           const focused = open && (layout !== 'panel' || focus === 'chat');
           const focusedRef = ui.useRef(focused); focusedRef.current = focused;
           // The window fills its area — the panel, or the whole terminal — rather than a
@@ -930,6 +935,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const down = pressRef.current;
             pressRef.current = null;
             if (!down || down.x !== Number(key.x) || down.y !== Number(key.y) || Date.now() - down.at > CLICK_MS) return false;
+            // A CLICK outside a window's frame takes the window away (the screen it
+            // steps back is what the press meant) — the same verb Ctrl+] has here. A
+            // drag never is this: it is a selection, and it may start outside the frame.
+            if (layoutRef.current === 'window' && chatRectRef.current && !inRect(chatRectRef.current, down.x, down.y)) {
+              closeChat();
+              return true;
+            }
             const row = foldRow(down.x, down.y);
             const id = row?.fold;
             if (id == null) return false;
@@ -3166,12 +3178,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             setFocus(focusRef.current === 'chat' ? 'plugin' : 'chat');
             return true;
           };
-          // A press on the screen: the keyboard goes to the pane it landed in, as a click
-          // into a window does anywhere else.
+          // A press on the screen tells the chat which pane it landed in: a docked
+          // panel's keys follow it — inside the panel the chat's, outside it the
+          // plugin's. A window over the screen has no such handoff: its frame is the
+          // whole of it, and a CLICK outside takes the window away (`mouse`, below).
           const pointer = (x: number, y: number) => {
-            const d = (host.services as { chatDock?: PanelLayout | null }).chatDock;
-            if (layoutRef.current !== 'panel' || !openRef.current || !d || d.collapsed) return;
-            const next = inRect(d.panel, x, y) ? 'chat' : 'plugin';
+            const at = chatRectRef.current;
+            if (!openRef.current || !at || layoutRef.current !== 'panel') return;
+            const next = inRect(at, x, y) ? 'chat' : 'plugin';
             if (next !== focusRef.current) setFocus(next);
           };
 
@@ -4356,6 +4370,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The measures the keys read: whether `/diff`'s panel is drawn, and the width the
           // conversation's rows are laid out at.
           const room = chatRoom(chatProps as unknown as Parameters<typeof chatRoom>[0]);
+          // The chat's frame in terminal coordinates, for the pointer's press (above).
+          chatRectRef.current = layout === 'panel'
+            ? (dock && !dock.collapsed ? dock.panel : null)
+            : layout === 'window'
+              ? { left: Math.max(0, Math.round((width - room.boxW) / 2)), top: Math.max(0, Math.round((height - room.boxH) / 2)), width: room.boxW, height: room.boxH }
+              : { left: 0, top: 0, width, height };
           // Whether the panel is drawn: the split the layout gave, which the key handlers read.
           diffShownRef.current = !!room.split && (room.split.mode === 'side' || room.split.diff.height > 0);
           // The rows the panel's body draws in this layout — the pane's height less its

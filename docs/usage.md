@@ -906,7 +906,9 @@ kept. They do nothing while the `:` line is open.
 `/mode window` puts the chat in a window over the screen instead, and Esc Esc closes
 it; `/mode full` gives it the whole terminal — code, tables and diffs get every
 column. A chat with the keys wears the accent frame — the window, the whole terminal,
-or a docked panel with them; `/mode panel` docks it again. The choice is remembered:
+or a docked panel with them; a press outside a window's frame takes the window away,
+as Ctrl+] does there. `/mode panel` docks it again.
+The choice is remembered:
 `/mode` saves it as `plugins.assistant.mode` (to `config.local.json`), so the chat
 opens that way next time — `config set plugins.assistant.mode window` (or `full`)
 does the same by hand. Where the panel goes and how big it is:

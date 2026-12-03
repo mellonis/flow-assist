@@ -123,14 +123,17 @@ there is no `/fullscreen`.
   side's too (`ctrlKey` answers nothing). The focused side is marked: the panel's frame
   in `accent`, `idleBorder` when not; the title bar in `accent` when the plugin has it.
   The whole terminal is the chat's alone, so in `full` its frame keeps the accent; a
-  `window` over the screen has the keys too, and wears the same accent.
+  `window` wears the same accent while it is open.
   Ctrl+] in `window`/`full` opens or closes the chat, and the collapse key is nobody's.
   Ctrl+] arrives as `{ name: ']', ctrl: true }` — the decoder names the control bytes
   0x1c–0x1f as chords.
 - **The mouse goes by the pointer.** A press anywhere tells the chat which pane it
   landed in (`store.chat.pointer`) and the keyboard follows it; the button then goes on
   its usual path — the chat's `mouse: true` handler folds by the conversation's own rect, so
-  a click on a fold in the panel works whichever side has the keys. A press on a box with
+  a click on a fold in the panel works whichever side has the keys. The pane is the
+  frame's own wherever the chat is: a docked panel's — outside it the screen behind has
+  the keys — a `window`'s frame, outside which the window is taken away as Ctrl+] takes
+  it, and the whole terminal in `full`, which has no outside. A press on a box with
   `onClick` — flowtty's pickers, checkboxes and fields declare one on their own box — is
   taken by flowtty's mouse controller before any input handler, `HostChords` included,
   and never reaches step 1: `hostKeyed` tells the chat where it landed all the same

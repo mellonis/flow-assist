@@ -317,6 +317,35 @@ test('/mode window gives the window, /mode full the whole terminal — and a tur
   ui.app.unmount();
 });
 
+test('a click outside a window closes it and gives the keyboard to the plugin; a press inside keeps the chat', async () => {
+  const g = guest({ take: ['z'] });
+  const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: 'window' });
+  await ui.press('F');
+  const f = chatFrame(ui);
+  expect(f.top).toBeGreaterThanOrEqual(0);
+  expect(g.host().store.chat.focus).toBe('chat');
+  // A press outside the window's frame: the plugin's screen is drawn behind it.
+  ui.backend.mouse('down', 1, 39);
+  ui.backend.mouse('up', 1, 39);
+  await settle();
+  expect(chatFrame(ui).top).toBe(-1);
+  expect(g.host().store.chat.focus).toBe('plugin');
+  await ui.press('z');
+  expect(g.seen).toEqual(['z']);
+  // Brought back, a press inside is the chat's; the next key is the field's.
+  await ui.press('F');
+  const back = chatFrame(ui);
+  expect(back.top).toBeGreaterThanOrEqual(0);
+  ui.backend.mouse('down', back.left + 2, back.top + 2);
+  ui.backend.mouse('up', back.left + 2, back.top + 2);
+  await settle();
+  expect(g.host().store.chat.focus).toBe('chat');
+  await ui.press('z');
+  expect(g.seen).toEqual(['z']);
+  expect(ui.backend.lastFrame).toContain('❯ z');
+  ui.app.unmount();
+});
+
 // `/mode <word>` moves the chat now and saves the word as `config set` would — to
 // config.local.json — so the next start opens in it. A typo and the bare command save nothing.
 const savedMode = (): unknown => {
