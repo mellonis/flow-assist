@@ -833,7 +833,8 @@ past incident may motivate a rule; keep the rule, drop the incident.
   (before `acceptData`), command output (inside `runShell`, before `onOutput`
   or the kept tail), the model's answer and reasoning (a stream per round,
   flushed in a `finally`), view text (`sanitizeViewText`), the log, what a
-  plugin says and every toast, the system prompt (`withSystemPrompt`), and the
+  plugin says and every toast, the system prompt (`withSystemPrompt`), the
+  outcome's note row (`redactSecrets` where the row is made), and the
   backstop (`appendJournal` and `saveSession` write `redactDeep`) — at write
   time only: what a call runs is what the model wrote. The backstop makes no
   exceptions — even a patch write that touches one field goes through it.

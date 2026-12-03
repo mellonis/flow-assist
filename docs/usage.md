@@ -78,6 +78,10 @@ left behind and is not in the branch. Mid-turn is allowed. A `/btw` fork does th
 at a side question, but its session takes the question as its title — not `… (fork)`
 (A side question: `/btw`).
 
+The branch carries what came before as it was said — a copied `Outcome:` line is the
+parent's own work ended — but the BRANCH's outcome is undeclared until the work in the
+branch declares one itself (`How the work ends: the outcome`).
+
 ### Where sessions live, the journal and `/export`
 
 Sessions live in `sessions/` in the
