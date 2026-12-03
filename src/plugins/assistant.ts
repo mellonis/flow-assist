@@ -930,10 +930,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               applyFolds(next, groupOpen(next, g) ? id : null);
               return true;
             }
-            // Which way this click goes: for a block that follows the global state,
-            // away from it; for the trail's cap, which never does, and for a stretch's
-            // record, which is its own level inside the stretch, simply on.
-            const opensByClick = id.endsWith(':calls') || !!row?.record;
+            // Which way this click goes: for a block that reads the room — a record
+            // included, which is a fold like any other — away from it; for the trail's
+            // cap, which follows none of this, simply on.
+            const opensByClick = id.endsWith(':calls');
             const opening = opensByClick ? !isClicked(foldsRef.current, id) : !isOpen(foldsRef.current, id);
             // A block taller than the rows the conversation has for it — measured whole,
             // as the pager would show it, and at the conversation's own width, since the

@@ -1,0 +1,100 @@
+// The arrival latch at the rig level: the transcript's real rows laid out turn by turn,
+// so each draw brings the blocks it has never seen. What the room read at that moment is
+// what the block keeps — a peek lights what arrives next, closing it darkens what arrives
+// after, and what already arrived stays as it is. Frames are not needed for any of it
+// (`fold-inherit.e2e.test.ts` shows the same on screen).
+import { afterEach, expect, test } from 'bun:test';
+import { allFolded, flipFolds, toggleFold, type FoldState } from '../assistant/folds';
+import { chatRows, type RowOpts } from '../views/modals';
+import { ScriptedModel } from './helpers/scripted';
+import { closeRigs, conversationRig } from './helpers/conversation';
+
+import { nativeFetch } from './helpers/test-setup.ts';
+const realFetch = nativeFetch;
+afterEach(() => { globalThis.fetch = realFetch; closeRigs(); });
+
+type Row = { spans?: { text?: unknown }[]; open?: boolean; group?: unknown; fold?: string };
+const rowText = (r: Row) => (r.spans ?? []).map((s) => String(s.text ?? '')).join('');
+
+test('a block latches its fold state at arrival and keeps it', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'datetime', args: {} }], [{ text: 'It is Tuesday.' }],
+    [{ tool: 'datetime', args: {} }], [{ text: 'Still Tuesday.' }],
+    [{ tool: 'datetime', args: {} }], [{ text: 'Always Tuesday.' }],
+  );
+  const rig = conversationRig(model);
+  await rig.conv.send('what day is it?');
+  await rig.idle();
+  const afterOne = rig.conv.messages.length;
+  await rig.conv.send('and now?');
+  await rig.idle();
+  const afterTwo = rig.conv.messages.length;
+  await rig.conv.send('and again?');
+  await rig.idle();
+  const all = rig.conv.messages;
+
+  // One fold state across the draws; `adopt` latches into it as each block is first
+  // drawn, exactly as the chat's own state gains them.
+  let folds: FoldState = allFolded();
+  const opts: RowOpts = { wrap: 100, folds, viewLines: 20, notes: 'step', detailsKey: '^o', renderers: {}, now: Date.now(), palette: {} };
+  const draw = (n: number): Row[] => {
+    opts.folds = folds;
+    return chatRows(all.slice(0, n) as never, opts) as Row[];
+  };
+  const stretches = (rows: Row[]) => rows.filter((r) => r.group);
+  const bodies = (rows: Row[]) => rows.filter((r) => rowText(r).includes('→ ok'));
+
+  // Turn 1 arrives into a folded room: its stretch line is one folded line and no body
+  // is out.
+  const first = draw(afterOne);
+  expect(stretches(first)).toHaveLength(1);
+  expect(stretches(first)[0]!.open).toBe(false);
+  expect(bodies(first)).toHaveLength(0);
+
+  // A peek at that stretch is a block open in the room — the only one. Its own record
+  // body latched shut in the dark and keeps that latch; the peek opens the stretch.
+  const gid = String(stretches(first)[0]!.fold ?? '');
+  expect(gid).not.toBe('');
+  folds = toggleFold(folds, gid);
+
+  // Turn 2 arrives while the peek is open: it latches open — stretch AND body — however
+  // dark the rest of the screen is.
+  const second = draw(afterTwo);
+  expect(stretches(second).map((r) => r.open)).toEqual([true, true]);
+  expect(bodies(second)).toHaveLength(1);
+  // The body out is the new turn's: it stands under the second call line, and the
+  // first turn's body — latched shut in the dark — never opened.
+  expect(rowsAfter(second, bodies(second)[0]!)).toBe(false);
+
+  // Closing the peek leaves what already arrived open…
+  folds = toggleFold(folds, gid);
+  const closed = draw(afterTwo);
+  expect(stretches(closed).map((r) => r.open)).toEqual([false, true]);
+  expect(bodies(closed)).toHaveLength(1);
+
+  // …and darkens what arrives after it: the mode is the global state or a peek, and
+  // the peek is gone. The latched-open body keeps its state all the same.
+  const third = draw(all.length);
+  expect(stretches(third).map((r) => r.open)).toEqual([false, true, false]);
+  expect(bodies(third)).toHaveLength(1);
+
+  // The fold-all way back (the master switch's final level) clears the exceptions and
+  // the latches with the global state: what arrived open folds too.
+  const foldAll: FoldState = { open: false, except: new Set(), settled: new Set() };
+  opts.folds = foldAll;
+  const rows = chatRows(all as never, opts) as Row[];
+  expect(stretches(rows).map((r) => r.open)).toEqual([false, false, false]);
+  expect(bodies(rows)).toHaveLength(0);
+  // The whole-way key is the clearing itself: no exception and no latch crosses it, so
+  // what the folds read after it is the global state alone.
+  const cleared = flipFolds({ open: false, except: new Set(['x']), settled: new Set(['x']) });
+  expect([...cleared.except]).toHaveLength(0);
+  expect([...(cleared.settled ?? [])]).toHaveLength(0);
+});
+
+// Whether any call line is drawn after this row — the body the assertions pick is the
+// LAST turn's, standing under its own call line and no earlier one's.
+function rowsAfter(rows: Row[], target: Row): boolean {
+  return rows.slice(rows.indexOf(target) + 1).some((r) => rowText(r).includes('⌁ datetime'));
+}

@@ -165,15 +165,16 @@ test('a thought still being written reads thinking, and becomes thought once the
   await settleUntil(() => model.held);
   await settle(10);
   // The thought is a record inside the stretch: one press opens that level, and there
-  // its label is read.
+  // its label is read. The thought is still arriving when the level lands — it latches
+  // in a room that is reading, so its body is under its line and keeps that latch.
   ui.backend.press({ name: 'o', ctrl: true });
   await settle();
-  expect(ui.backend.lastFrame).toMatch(/▸ thinking/);
+  expect(ui.backend.lastFrame).toMatch(/▾ thinking/);
   expect(ui.backend.lastFrame).not.toMatch(/▸ thought/);
   model.release();
   await settleUntil(() => ui.backend.lastFrame.includes('It is noon.'));
   await settle(10);
-  expect(ui.backend.lastFrame).toMatch(/▸ thought/);
+  expect(ui.backend.lastFrame).toMatch(/▾ thought/);
   expect(ui.backend.lastFrame).not.toMatch(/▸ thinking/);
   ui.app.unmount();
 });

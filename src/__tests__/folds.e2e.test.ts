@@ -144,8 +144,9 @@ test('with everything open a new turn arrives open, and /clear goes back to fold
   ui.backend.press({ name: 'o', ctrl: true });
   await settle(6);
   expect(ui.backend.lastFrame).toMatch(/▾ \+ 1 tool/);
-  // The next turn's trail follows the global state: it arrives open — its call one line,
-  // its body still one click away.
+  // The next turn's trail arrives into the room as it is reading — the stretch line
+  // open and its call's body with it (the level's hold is on the records drawn before
+  // the press, not on what arrives after).
   await ui.type('and now?');
   await ui.press('return');
   await settleUntil(() => ui.backend.lastFrame.includes('Still Tuesday.'));

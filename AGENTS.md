@@ -588,9 +588,14 @@ past incident may motivate a rule; keep the rule, drop the incident.
   PgUp/PgDn scroll.
 - **What is open and what is folded** (`folds.ts`): ONE global state (all
   folded / all open — where a conversation starts) plus the blocks a CLICK
-  made an exception of; `details` (`^o`) is the master switch and clears the
-  exceptions; a block that did not exist yet follows the global state; the cap
-  on an open tool trail does NOT follow it. A click (press + release on the
+  made an exception of; a block latches its state at arrival to the chat's
+  reading mode — open while anything is open (the global state or a peek),
+  folded while everything is folded — and it keeps it: a click touches the
+  block it clicks and nothing else. `details` (`^o`) and the whole-way key
+  flip the global state and clear the exceptions and latches; what arrives
+  after a fold-all is folded. Closing the block you peeked at leaves what
+  already arrived open and darkens only what arrives after it. The cap on an
+  open tool trail follows none of this. A click (press + release on the
   same cell, no drag between, ~250 ms) opens the block under it, or closes an
   open block — and must not dismiss the reminder, close the log or answer a
   y/n. A block taller than the conversation opens in the pager. Row ids

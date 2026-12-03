@@ -22,7 +22,7 @@ import { END_LINES } from '../assistant/job-text.js';
 import { todoMarker } from '../assistant/plan.js';
 import { cellWidth, cutLeft, cutStep, headClusters } from '../cells.js';
 import { answerText, readParts, reasoningSummary, shownText, trailTone, turnSegments, type NotesMode, type TrailTone } from '../assistant/step.js';
-import { isClicked, isOpen, isRecordId, foldId, openInFull, toggleFold, type FoldState } from '../assistant/folds.js';
+import { adopt, isClicked, isOpen, isRecordId, foldId, openInFull, toggleFold, type FoldState } from '../assistant/folds.js';
 import { imageTokenRanges, splitTokens } from '../assistant/images.js';
 import { markText, type ImageMark } from '../assistant/tool-images.js';
 import { changeCounts, changeMarkdown, diffRows, diffRowGroups, drawnDiff, fileDiffCounts, type ChangeView } from '../assistant/diff.js';
@@ -798,20 +798,27 @@ export function chatRows(messages: ChatMsg[], o: RowOpts): ChatRow[] {
 }
 
 // The fold key's next state — ONE level down from where the screen is, never the whole
-// way: with anything folded it opens the next level (a stretch into its records, then
-// each record into its body, a block a click shut included — the level, not the block),
-// and with nothing folded it closes everything. Records never follow the global flag
-// (`isClicked`), so the level a person is reading is always the one they opened.
+// way: with anything folded it opens the stretches and holds every record's body for
+// the next level (the level, not the block), the press after that opens the bodies, and
+// with nothing folded it closes everything. Every level is a fresh set — the exceptions
+// and the latches go — so the state a person is left in is one they can describe. A
+// trail's cap follows none of this (`isClicked`): it is never what a level is about.
 export function nextFoldLevel(folds: FoldState, rows: readonly ChatRow[]): FoldState {
   const lines = rows.filter((r) => r.foldLine === true && !!r.fold);
-  const shut = (r: ChatRow) => (r.record ? !isClicked(folds, r.fold!) : !isOpen(folds, r.fold!));
+  const cap = (r: ChatRow) => String(r.fold ?? '').split(':')[1] === 'calls';
+  const shut = (r: ChatRow) => !isOpen(folds, r.fold!);
+  // Every record body the level holds back, by id: the records drawn one line each, and
+  // those still inside a closed stretch — the same numbering `recordRows` draws them
+  // with (`stretchRecordIds`).
+  const recordIds = (r: ChatRow): string[] => (r.record ? [r.fold!] : r.group ? stretchRecordIds(r) : []);
   // A block — a stretch, a trail, a view — still folded while the global state is open:
-  // opening that is the level, and the records keep their own state under it.
-  if (!folds.open || lines.some((r) => !r.record && shut(r))) return { open: true, except: new Set() };
-  // Every block open: the next level is the records' own bodies.
-  const records = lines.flatMap((r) => (r.record && shut(r) ? [r.fold!] : []));
-  if (records.length) return { open: true, except: new Set([...folds.except, ...records]) };
-  return { open: false, except: new Set() };
+  // opening that is the level, and the records wait beneath it.
+  if (!folds.open || lines.some((r) => !cap(r) && !r.record && shut(r))) {
+    return { open: true, except: new Set(lines.filter((r) => !cap(r)).flatMap(recordIds)), settled: new Set() };
+  }
+  // Every block open but the records' bodies: those are the next level.
+  if (lines.some((r) => !cap(r) && shut(r))) return { open: true, except: new Set(), settled: new Set() };
+  return { open: false, except: new Set(), settled: new Set() };
 }
 
 // The clock a turn ended at, local 24-hour: `14:32` on the day of `now`, `27 Nov 14:32`
@@ -1073,9 +1080,10 @@ function recordBody(kind: RecordKind, run: ToolRun | undefined, head: ChatRow, i
 // A stretch's members as the levelled list: one record line per thought, call and
 // console block, each with its body under it only while its own fold is open. The gaps
 // between the members go — a list of records is read a line at a time, not a block at a
-// time — and a row that is not a record (narration) stays where it was, dim. A record's
-// own fold is a click's exception only: closing the stretch keeps it, so reopening the
-// stretch brings back exactly the bodies that were open.
+// time — and a row that is not a record (narration) stays where it was, dim. A record
+// body resolves like every other block (folds.ts) and latches at arrival like one;
+// closing the stretch keeps its records' entries, so reopening the stretch brings back
+// exactly the bodies that were open.
 function recordRows(covered: readonly { at: number; row: ChatRow }[], groupId: string, o: RowOpts, layout: (at: number, folds: FoldState) => ChatRow[]): { at: number; row: ChatRow }[] {
   const out: { at: number; row: ChatRow }[] = [];
   let n = 0;
@@ -1105,7 +1113,10 @@ function recordRows(covered: readonly { at: number; row: ChatRow }[], groupId: s
       // Air between the records of an open group.
       if (n > 0) out.push({ at, row: { gap: true } });
       const id = `${groupId}:${++n}`;
-      const open = isClicked(o.folds, id);
+      // A record body reads the fold state like any other block (folds.ts); its latch
+      // came with the stretch it belongs to (`stretchRecordIds` in groupedRows), so the
+      // stretch opening never re-decides it.
+      const open = isOpen(o.folds, id);
       const head = rec.kind === 'console' ? consoleHead(row, at) : row;
       // The tone reads the trail from this call on, so a recovered failure is yellow here
       // exactly as it is on the group's own line.
@@ -1115,6 +1126,15 @@ function recordRows(covered: readonly { at: number; row: ChatRow }[], groupId: s
     i = end - 1;
   }
   return out;
+}
+
+// A stretch's records, by the ids `recordRows` gives them: `<group id>:<n>`, one per
+// record the stretch counts (one thought, one console block or one call each). The
+// bodies latch with the stretch (groupedRows) and the key's hold level reads the same
+// list, so the numbering is decided in one place.
+function stretchRecordIds(group: ChatRow): string[] {
+  const count = GROUP_KINDS.reduce((t, k) => t + (group.group?.counts[k] ?? 0), 0);
+  return Array.from({ length: count }, (_v, i) => `${group.group!.id}:${i + 1}`);
 }
 
 // The rows with every stretch of the work folded to its summary: the summary stands
@@ -1146,17 +1166,24 @@ function groupedRows(per: ChatRow[][], drawn: readonly ChatMsg[], o: RowOpts, la
       for (let i = start; i < end; i++) placed.push(flat[i]!);
       continue;
     }
-    const open = isOpen(o.folds, id);
     const durationMs = groupDuration(covered, drawn, o.now);
     const { marks, tone } = groupMarks(members, flat.slice(end).find((r) => !r.row.gap)?.row);
-    placed.push({ at: first.at, row: {
-      role: first.row.role, fold: id, foldLine: true, open,
+    // A stretch and its records' bodies are ONE arriving block (folds.ts): they latch
+    // together, at the stretch's first draw — never when the stretch happens to open
+    // under a peek. A stretch whose id the state already knows has been decided (a
+    // click's entry, or an earlier latch) and nothing under it adopts again.
+    const summary: ChatRow = {
+      role: first.row.role, fold: id, foldLine: true,
       group: { id, counts, ...(durationMs ? { durationMs } : {}), ...(running ? { busy: true } : {}), marks },
       spans: [
         { text: groupLabel(counts, durationMs, running), dim: true },
         ...(marks ? [{ text: ` ${marks}`, mark: tone }] : []),
       ],
-    } });
+    };
+    const known = (o.folds.settled ?? new Set()).has(id) || o.folds.except.has(id);
+    if (!known) adopt(o.folds, [id, ...stretchRecordIds(summary)]);
+    const open = isOpen(o.folds, id);
+    placed.push({ at: first.at, row: { ...summary, open } });
     if (open) placed.push(...recordRows(covered, id, o, layout));
   }
   for (let i = from; i < flat.length; i++) placed.push(flat[i]!);

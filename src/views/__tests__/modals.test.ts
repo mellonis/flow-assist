@@ -4,7 +4,7 @@ import { render, stringWidth } from '@flowtty/react';
 import { TestBackend } from '@flowtty/core/testing';
 import { buildModels, resolveAppTheme } from '../../playback/theme.js';
 import { CHAT_KEYS } from '../../playback/palette-defaults.js';
-import { pageable } from '../../assistant/folds.js';
+import { pageable, toggleFold } from '../../assistant/folds.js';
 import { blockRows, chatMarkdownOptions, chatRows, condenseRuns, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelBody, diffPanelFileKeys, diffPanelItems, helpEntries, toolSummary, inputVisualRows, mdLines, chatRoom, nextFoldLevel, pagerTitle, pendingChatRows, renderChatModal, renderCommandPanel, renderDiffPanel, renderHelp, renderLogModal, renderReminder, typedLines, type CommandPanelView, type DiffCursor, type RowOpts } from '../modals.js';
 import { renderConsole } from '../../assistant/console-view.js';
 import { changeView, unifiedDiff, CHANGE_DIFF_MAX_BYTES, CHANGE_DRAW_MAX_LINES, fileDiffCounts, type ChangeView } from '../../assistant/diff.js';
@@ -1495,7 +1495,7 @@ test("a group line's ✗ carries the trail's tone: warn when the same tool recov
 // What the model says between actions is drawn in full, in the normal colour, where it
 // said it; only the work between texts folds. The round being written is drawn the
 // same way from its first token, so nothing it drew is hidden once it turns out a step.
-const stepOpts = (folds: { open: boolean; except: Set<string> } = { open: false, except: new Set() }): RowOpts => ({
+const stepOpts = (folds: { open: boolean; except: ReadonlySet<string>; settled?: Set<string> } = { open: false, except: new Set() }): RowOpts => ({
   wrap: 60, folds, viewLines: 20, notes: 'step', detailsKey: '^o', renderers: {}, now: 0, palette: {},
 });
 const twoSteps = {
@@ -1537,11 +1537,14 @@ test("a blank row stands between a step's text and the fold of its calls, and ne
 });
 
 test("each step's calls are a fold of their own: a click opens one and leaves the other folded", () => {
-  const rows = chatRows([twoSteps] as never, stepOpts());
-  const ids = rows.filter((r) => r.group).map((r) => r.group!.id);
+  // Both stretches arrive into a dark first (the latches shut them), and the click then
+  // opens one of them — the order the screen sees them in.
+  const folds = { open: false, except: new Set<string>(), settled: new Set<string>() };
+  const arrived = chatRows([twoSteps] as never, stepOpts(folds));
+  const ids = arrived.filter((r) => r.group).map((r) => r.group!.id);
   expect(ids).toHaveLength(2);
   expect(new Set(ids).size).toBe(2);
-  const opened = chatRows([twoSteps] as never, stepOpts({ open: false, except: new Set([ids[0]!]) }));
+  const opened = chatRows([twoSteps] as never, stepOpts(toggleFold(folds, ids[0]!)));
   expect(opened.filter((r) => r.group).map((r) => r.open)).toEqual([true, false]);
   expect(opened.filter((r) => r.record).map(rowText)).toEqual(['⌁ read_file · ok']);
 });
@@ -1746,7 +1749,7 @@ test('a dim hostAsk row does not join the steer answer', async () => {
 // grammar), how long its commands took, and the worst state it holds. Any bright row
 // ends the stretch before it, and so does a row of the person's: nothing of theirs is
 // ever hidden in a fold.
-const groupOpts = (folds: { open: boolean; except: Set<string> } = { open: false, except: new Set() }): RowOpts => ({
+const groupOpts = (folds: { open: boolean; except: ReadonlySet<string>; settled?: Set<string> } = { open: false, except: new Set() }): RowOpts => ({
   wrap: 60, folds, viewLines: 20, notes: 'step', detailsKey: '^o', renderers: {}, now: 0, palette: {},
 });
 
@@ -1761,7 +1764,10 @@ test('a stretch of dim rows collapses to one line counting its tools and thought
       { kind: 'tools', runs: [{ name: 'git_log', outcome: 'ok' }] },
     ],
   };
-  const rows = chatRows([msg] as never, groupOpts());
+  // Both stretches arrive into the dark first — the latches shut them — and the click
+  // then opens the first of them, the order a person sees them in.
+  const folds = { open: false, except: new Set<string>(), settled: new Set<string>() };
+  const rows = chatRows([msg] as never, groupOpts(folds));
   // One line where the stretch began — opencode's kind order, thought before tool.
   const summary = rows.find((r) => r.group);
   expect(rowText(summary!)).toBe('+ 1 thought, 2 tools');
@@ -1771,7 +1777,7 @@ test('a stretch of dim rows collapses to one line counting its tools and thought
   expect(folded.lines.some((l) => l.includes('▸ + 1 thought, 2 tools'))).toBe(true);
   // A click opens it: the same line, now `▾`, over its records — one line per thought
   // and one per call, each opening to its own body.
-  const opened = chatRows([msg] as never, groupOpts({ open: false, except: new Set(['group:0:reasoning:0']) }));
+  const opened = chatRows([msg] as never, groupOpts(toggleFold(folds, 'group:0:reasoning:0')));
   expect(rowText(opened.find((r) => r.group)!)).toBe('+ 1 thought, 2 tools');
   expect(opened.filter((r) => r.record?.kind === 'thought').map(rowText)).toEqual(['thought']);
   expect(opened.filter((r) => r.record?.kind === 'tool').map(rowText)).toEqual(['⌁ git_status · ok', '⌁ git_diff · ok']);

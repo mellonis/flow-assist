@@ -672,21 +672,28 @@ there is no `/fullscreen`.
     toggles that block alone: opening one command's output must not become a sticky
     "expand mode", which is the verbosity this is meant to remove.
   - **`details` is the master switch, and it works one LEVEL at a time**: with anything
-    folded it opens the next level — every stretch, each into one line per record — the
-    press after that opens every record's own body, and the press after that closes it
-    all. Opening the stretches clears the exceptions (a fresh set, as the key always
-    did); opening the records adds theirs, keeping what the level above needed. So
-    there is always a way back to a state a person can describe. It is `^o` (`^r` kept
-    as an alias) and a BOUND action, so `config.keys.details` moves it and every hint
-    draws from the binding.
-  - **A block that did not exist yet follows the global state**: with everything open,
-    the next turn's tool calls and command output arrive open. `/clear` and `/resume`
-    both go back to everything folded with no exceptions — the state
-    is the CONVERSATION's and is never saved.
-  - One block does NOT follow it (`isClicked`): the **cap on an open tool trail** and a
-    **record's own body**. A key meaning "open everything" is asking for the trail, not
-    for sixty rows of it, and the cap is what keeps an open trail readable; a record is
-    a level below the stretch the key has just opened.
+    folded it opens the stretches and holds every record's body for the level below,
+    the press after that opens the bodies, and the press after that closes it all.
+    Every level is a fresh set — a block a click shut is included; the level, not the
+    block — so there is always a way back to a state a person can describe. It is `^o`
+    (`^r` kept as an alias) and a BOUND action, so `config.keys.details` moves it and
+    every hint draws from the binding.
+  - **A block latches its state at arrival** (`adopt`) to the chat's reading mode —
+    open while anything is open (the global state or a peek), folded while everything
+    is folded — and it keeps it: a click touches the block it clicks and nothing else,
+    and later arrivals change nothing that is drawn. Record bodies and trail entries
+    join this resolution (they are not click-only): with everything open the next
+    turn's tool calls and command output arrive open, with everything folded they
+    arrive folded. Closing the block a person peeked at leaves what already arrived
+    open and darkens only what arrives after it. `details` and the whole-way key
+    (`flipFolds`) flip the global state and clear the exceptions AND the latches;
+    what arrives after a fold-all is folded. `/clear` and `/resume` both go back to
+    everything folded with no exceptions — the state is the CONVERSATION's and is
+    never saved.
+  - One block follows none of it (`isClicked`): the **cap on an open tool trail** — the
+    `… N earlier calls` row, and likewise the `… +N lines` of a call's record body. A
+    key meaning "open everything" is asking for the trail, not for sixty rows of it,
+    and the cap is what keeps an open trail readable; only a click lifts it.
   - A stretch's open state is its own fold id, derived from its first member row's fold
     (`group:<fold>`), so it does not move as the stretch grows. Closing a stretch keeps
     its records' exceptions, so reopening it brings back exactly the bodies that were

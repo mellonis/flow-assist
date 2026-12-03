@@ -17,60 +17,100 @@
 //     stretch, then its records, then their bodies — and with nothing folded it closes
 //     everything. Opening the stretches clears the exceptions; opening the records adds
 //     theirs, so there is always a way back to a known state;
-//   - a block that did not exist yet follows the global state: with everything open,
-//     the next turn's tool calls and command output arrive open.
+//   - a block whose state nobody has decided latches at ARRIVAL to the chat's reading
+//     mode (`adopt`, below): open while anything is open — the global state, or a peek
+//     the person opened and has not closed — and folded while everything is folded. The
+//     latch is the block's own afterwards: a click touches the block it clicks and
+//     nothing else, and later arrivals change nothing that is drawn. Closing the block
+//     a person peeked at leaves what already arrived open and darkens only what arrives
+//     after it, once no peek remains. A master switch clears the exceptions AND the
+//     latches, so what arrives after a fold-all is folded.
 //
-// Pure: no React, no clock. The chat owns the state and resets it with `/clear`, as it
+// No React, no clock. The chat owns the state and resets it with `/clear`, as it
 // resets the auto mode and the narration mode.
 
 export interface FoldState {
   // Everything is open unless a click said otherwise (and the other way round).
   open: boolean;
-  // The blocks a click has turned away from the global state, by their ids.
+  // The blocks a click or a latch has turned away from the global state, by their ids.
   except: ReadonlySet<string>;
+  // The blocks whose state is decided — a latch taken at arrival, or a click after one.
+  // Optional so a state a caller built by hand reads as "nothing latched yet"; the sets
+  // this module hands out always carry one.
+  settled?: Set<string>;
 }
 
 // Where a conversation starts, and where `/clear` puts it back.
 export function allFolded(): FoldState {
-  return { open: false, except: new Set() };
+  return { open: false, except: new Set(), settled: new Set() };
 }
 
-// Is this block open? A block nobody has clicked follows the global state.
+// Is this block open? A block with no entry decides nothing here: it reads the global
+// state. An entry — a click's exception, or a latch that arrived open while the room was
+// dark — reads the flip of it. Arrival is where a first state is latched (`adopt`), so
+// this is the whole question once the drawn order has stamped what it knows.
 export function isOpen(state: FoldState, id: string): boolean {
   return state.except.has(id) ? !state.open : state.open;
 }
 
-// A click on one block: it alone changes, whatever the rest of the screen is doing.
+// A click on one block: it alone changes, whatever the rest of the screen is doing —
+// and it DECIDES that block. An open-in-the-dark click is a peek: the reading mode
+// counts it and it stops being a latch. Anything else keeps the decision down for
+// good, so no later draw adopts the block again.
 export function toggleFold(state: FoldState, id: string): FoldState {
   const except = new Set(state.except);
   if (!except.delete(id)) except.add(id);
-  return { open: state.open, except };
+  const settled = new Set(state.settled ?? []);
+  if (except.has(id) && !state.open) settled.delete(id);
+  else settled.add(id);
+  return { open: state.open, except, settled };
 }
 
 // The whole-way key: anything folded → open everything; nothing folded → close
-// everything. The exceptions go either way, which is what makes the result a state a
-// person can see the whole of. The chat's `^o` no longer goes this way — it opens one
-// level per press (`nextFoldLevel`) — so what reads this today is `folds.test.ts`.
+// everything. The exceptions and the latches go either way, which is what makes the
+// result a state a person can see the whole of — and what darkens what arrives after a
+// fold-all. The chat's `^o` works one level per press instead (`nextFoldLevel`);
+// `folds.test.ts` reads this one.
 export function flipFolds(state: FoldState): FoldState {
-  return { open: !state.open || state.except.size > 0, except: new Set() };
+  return { open: !state.open || state.except.size > 0, except: new Set(), settled: new Set() };
 }
 
-// A block that does NOT follow the global state: it stays folded until a click opens
-// it, and the key that clears the exceptions puts it back. Two blocks are like this —
-// the earlier calls of an open tool trail and a stretch's record bodies. The trail is
-// capped because sixty dim lines are a sheet of grey with the end of the turn lost in
-// the middle of it, and a key meaning "open everything" is asking for the trail, not for
-// all sixty rows of it. Whoever wants them clicks the line that stands for them.
+// The blocks a draw meets for the first time latch here, once — `settled` stamps the
+// decision: while anything is open they arrive open, while everything is folded they
+// arrive folded. A block already settled, and one carrying an entry of its own (a
+// click's), is left exactly as it is: its state is its own for good. A latch that
+// arrives open in a dark room is recorded as an exception — it is the flip of the
+// global state, which is what `isOpen` already reads. The mode is read BEFORE the new
+// ids are stamped, so a block never opens on its own presence. Mutating is deliberate:
+// the row builders draw with the chat's own state object, and what a draw stamps is
+// what the next draw sees.
+export function adopt(state: FoldState, ids: Iterable<string>): void {
+  const roomOpen = state.open || [...state.except].some((id) => !(state.settled ?? new Set()).has(id));
+  const settled = state.settled ?? (state.settled = new Set<string>());
+  for (const id of ids) {
+    if (settled.has(id) || state.except.has(id)) continue;
+    settled.add(id);
+    if (roomOpen && !state.open) (state.except as Set<string>).add(id);
+  }
+}
+
+// A block that does NOT follow the room: the cap on an open tool trail — the earlier
+// calls — which stays folded until a click lifts it, and the key that clears the
+// exceptions puts it back. The trail is capped because sixty dim lines are a sheet of
+// grey with the end of the turn lost in the middle of it, and a key meaning "open
+// everything" is asking for the trail, not for all sixty rows of it. Whoever wants them
+// clicks the line that stands for them.
 export function isClicked(state: FoldState, id: string): boolean {
   return state.except.has(id);
 }
 
 // A block the person OPENED with a click — not merely one that is open because
-// everything is. `view-groups.ts` reads it so a group that formed around a member the
-// person had opened folds nothing of theirs away; no drawn row carries that group's id
-// any more, so the rule stands with the retired head.
+// everything is, and not one that arrived open (`adopt` latched it): the reading mode
+// counts a peek, and a latch is not one. `view-groups.ts` reads it so a group that
+// formed around a member the person had opened folds nothing of theirs away; no drawn
+// row carries that group's id any more, so the rule stands with the retired head.
 export function clickedOpen(state: FoldState, id: string): boolean {
-  return state.except.has(id) && isOpen(state, id);
+  return state.except.has(id) && !(state.settled ?? new Set()).has(id) && isOpen(state, id);
 }
 
 // The blocks a click may open in the chat's pager rather than into the conversation,
@@ -90,19 +130,22 @@ export function pageable(id: string, recordKind?: string): boolean {
   return PAGEABLE.has(id.split(':')[1] ?? '');
 }
 
-// Whether an id names a record a stretch's summary opens into, rather than a block that
-// follows the global fold state. A record is clicked-only: it is open when its id is one
-// of the exceptions, never merely because everything else is.
+// Whether an id names a record a stretch's summary opens into (`<group id>:<n>`), a fold
+// one level down inside the stretch's own fold. A record body reads the same fold state
+// as any other block (`isOpen`, and a latch of its own at arrival); what sets a record
+// apart is its place in the nesting and how the pager finds it.
 export function isRecordId(id: string): boolean {
   return id.startsWith('group:') && id.split(':').length >= 5;
 }
 
 // The fold state a block is laid out with to be read WHOLE — how the pager draws it and
 // how tall it is measured to be: the block open, and for a trail its cap on earlier
-// calls lifted too. A view's own cap is the caller's (`RowOpts.viewLines`).
+// calls lifted too. The answer is always a state of its own (never the caller's
+// untouched), so nothing a measurement stamps in passing reaches the chat's own latches.
+// A view's own cap is the caller's (`RowOpts.viewLines`).
 export function openInFull(state: FoldState, id: string): FoldState {
-  const open = isRecordId(id) ? isClicked(state, id) : isOpen(state, id);
-  let next = open ? state : toggleFold(state, id);
+  const open = isOpen(state, id);
+  let next = open ? { open: state.open, except: new Set(state.except), settled: new Set(state.settled ?? []) } : toggleFold(state, id);
   const m = /^(\d+):tools:(\d+)$/.exec(id);
   if (m) {
     const calls = foldId(Number(m[1]), 'calls', Number(m[2]));

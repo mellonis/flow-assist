@@ -4,7 +4,7 @@
 // `src/views/modals.ts`), so the whole-way `flipFolds` this file still covers is a
 // retained helper.
 import { expect, test } from 'bun:test';
-import { allFolded, flipFolds, foldId, isClicked, isOpen, openInFull, pageable, toggleFold } from '../folds';
+import { adopt, allFolded, flipFolds, foldId, isClicked, isOpen, openInFull, pageable, toggleFold } from '../folds';
 
 const a = foldId(0, 'tools');
 const b = foldId(1, 'tools');
@@ -44,11 +44,37 @@ test('the key opens everything — the block clicked shut included — and close
   expect(isOpen(closed, a)).toBe(false);
 });
 
-test('a block that did not exist yet follows the global state', () => {
+test('a block latches its state at arrival — open while anything is open, folded while everything is', () => {
   const open = flipFolds(allFolded());
   // A turn that arrives while everything is open arrives open.
   expect(isOpen(open, foldId(7, 'view', 2))).toBe(true);
   expect(isOpen(allFolded(), foldId(7, 'view', 2))).toBe(false);
+  // The mixed room: everything folded but one peek. What arrives beside the peek
+  // latches open…
+  const peek = toggleFold(allFolded(), a);
+  const arrived = foldId(7, 'view', 2);
+  adopt(peek, [arrived]);
+  expect(isOpen(peek, arrived)).toBe(true);
+  // …and keeps it after the peek closes, while the arrival after that is folded again:
+  // the mode is the global state or a peek, and no peek is left.
+  const closed = toggleFold(peek, a);
+  expect(isOpen(closed, arrived)).toBe(true);
+  const later = foldId(8, 'view', 2);
+  adopt(closed, [later]);
+  expect(isOpen(closed, later)).toBe(false);
+  expect(isOpen(closed, arrived)).toBe(true);
+  // A master switch clears the exceptions and the latches on the way through: the
+  // whole-way key opens everything first (anything was folded), and the press after
+  // that folds it all — what arrived open keeps nothing of its latch and folds too.
+  const allOpen = flipFolds(closed);
+  expect(allOpen.except.size).toBe(0);
+  expect((allOpen.settled ?? new Set()).size).toBe(0);
+  const foldedAgain = flipFolds(allOpen);
+  expect(foldedAgain.open).toBe(false);
+  expect(isOpen(foldedAgain, arrived)).toBe(false);
+  // And after a fold-all the reading mode is dark again: what arrives next is folded.
+  adopt(foldedAgain, [foldId(9, 'view', 0)]);
+  expect(isOpen(foldedAgain, foldId(9, 'view', 0))).toBe(false);
 });
 
 test('each reasoning block of a message has its own id', () => {
