@@ -241,6 +241,11 @@ interface ChatRow {
   toolRun?: boolean;
   spans?: Span[];
   gap?: boolean;
+  // The row's indent, as chrome on its left: one cell per open nesting level — an open
+  // group's records one cell right of its summary line, a record's body one cell right
+  // of the record. It is painted like the gutters and never copied by a drag, never a
+  // wrapped cell; the summary line itself carries none and stays at its column.
+  indent?: number;
   // What a drag-selection needs of a content row — see `Line`.
   continues?: WrapContinuation;
   chrome?: number;
@@ -1124,7 +1129,10 @@ function recordRows(covered: readonly { at: number; row: ChatRow }[], groupId: s
       // The tone reads the trail from this call on, so a recovered failure is yellow here
       // exactly as it is on the group's own line.
       out.push({ at, row: recordLine(rec.kind, rec.run, head, id, open, o.wrap, (row.runs ?? []).slice(j)) });
-      if (open) for (const body of recordBody(rec.kind, rec.run, head, id, at, o, layout)) out.push({ at, row: body });
+      // One cell of indent per open nesting level (chrome, never copied): a record's
+      // body starts one cell right of the record's line — the group's own level over
+      // all of this is added in `groupedRows`.
+      if (open) for (const body of recordBody(rec.kind, rec.run, head, id, at, o, layout)) out.push({ at, row: { ...body, indent: (body.indent ?? 0) + 1 } });
     }
     i = end - 1;
   }
@@ -1187,7 +1195,10 @@ function groupedRows(per: ChatRow[][], drawn: readonly ChatMsg[], o: RowOpts, la
     if (!known) adopt(o.folds, [id, ...stretchRecordIds(summary)]);
     const open = isOpen(o.folds, id);
     placed.push({ at: first.at, row: { ...summary, open } });
-    if (open) placed.push(...recordRows(covered, id, o, layout));
+    // One cell of indent per open nesting level (chrome, never copied): what an open
+    // group draws beneath its summary line — its records and anything kept beside them
+    // — starts one cell right of the line; `recordRows` takes a record's body one more.
+    if (open) placed.push(...recordRows(covered, id, o, layout).map(({ at, row }) => ({ at, row: { ...row, indent: (row.indent ?? 0) + 1 } })));
   }
   for (let i = from; i < flat.length; i++) placed.push(flat[i]!);
   const out: ChatRow[][] = per.map(() => []);
@@ -1613,8 +1624,11 @@ function chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover = fal
   // question and its answer share a ground of their own, so the pair reads as one band.
   const groundOf = (role?: string) => (role === 'user' || role === 'shell' ? m.userBg : role === 'bg' ? m.bgBg : role === 'ask' ? m.askBg : undefined);
   // The gutter is frame, never copied: a drag across an answer returns its text
-  // without the `ƒ ` (or `❯ `, `! `/`‼ `, `◆ `) in front of it.
-  const gutter = (row: ChatRow) => h(Box, { selectable: false, flexShrink: 0 }, marker(row));
+  // without the `ƒ ` (or `❯ `, `! `/`‼ `, `◆ `) in front of it. A row's indent (one
+  // cell per open nesting level) sits in front of the marker as the same frame —
+  // layout padding, so it is no text run at all: never copied, never a wrapped cell.
+  const gutter = (row: ChatRow) =>
+    h(Box, { selectable: false, flexShrink: 0, ...(row.indent ? { paddingLeft: row.indent } : {}) }, marker(row));
   const marker = (row: ChatRow) => {
     if (row.first && row.role === 'user') return row.quiet ? h(Text, { dim: true, color: m.accent }, '❯ ') : h(Text, { bold: true, color: m.accent }, '❯ ');
     // Same colour as the shell-mode prompt below while it runs — a command reads as
@@ -1723,14 +1737,14 @@ function chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover = fal
             : { dim: true };
           parts.push(h(Text, { key: j, wrap: 'truncate', underline: lit && j === 0, ...ink }, String(s.text ?? '')));
         });
-        return h(Box, { key, ...hp, flexDirection: 'row', flexShrink: 0, selectable: false },
+        return h(Box, { key, ...hp, flexDirection: 'row', flexShrink: 0, selectable: false, ...(row.indent ? { paddingLeft: row.indent } : {}) },
           h(Text, null, ' '.repeat(GUTTER)), ...parts);
       }
       if (row.reasonHeader) return h(Text, { key, ...hp, dim: true, underline: lit, color: m.thought, selectable: false, wrap: 'truncate' }, `${' '.repeat(GUTTER)}${row.open ? '▾' : '▸'} ${row.label}`);
       if (row.reason) return h(Box, { key, flexDirection: 'row', flexShrink: 0, ...frameRow(row) },
         gutter(row),
         content(row, (s, j) => h(Text, { key: j, dim: true, bold: s.bold, underline: s.underline, color: s.color, backgroundColor: s.background, selectable: j < (row.chrome ?? 0) ? false : undefined }, String(s.text ?? ''))));
-      if (row.toolRun) return h(Box, { key, ...hp, flexDirection: 'row', flexShrink: 0 },
+      if (row.toolRun) return h(Box, { key, ...hp, flexDirection: 'row', flexShrink: 0, ...(row.indent ? { paddingLeft: row.indent } : {}) },
         h(Text, null, ' '.repeat(GUTTER)),
         (row.spans || []).map((s, j) => h(Text, { key: j, dim: true, underline: lit, wrap: 'truncate' }, String(s.text ?? ''))));
       // The turn ran out of rounds: said in the warn colour, where the answer it never

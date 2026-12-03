@@ -665,7 +665,12 @@ there is no `/fullscreen`.
   folds to ONE line per stretch: consecutive dim rows — calls, thoughts, a command's
   block — counted by kind and opened into one line per record, each of those opening to
   its own body (`groupedRows` / `recordRows`, `src/views/modals.ts`; `docs/usage.md` says
-  how the line reads). A step contributes its calls but not its own text, which is drawn
+  how the line reads). Each open level indents what it draws beneath it ONE cell — a
+  record one cell right of the stretch's summary line, a record's body one cell right of
+  the record — squeezed into the row's left as chrome (`indent`, drawn as the gutter box's
+  padding): never part of what a drag copies (like the gutters), never a wrapped cell.
+  The summary line itself stays at its column; the `GUTTER` and the `→` steer column
+  keep their geometry. A step contributes its calls but not its own text, which is drawn
   in full and ends the stretch before it. The model, so that a click and the key cannot disagree:
   - **ONE global state** — everything folded (where a conversation starts) or
     everything open — plus the blocks a CLICK has made an exception of. A click
