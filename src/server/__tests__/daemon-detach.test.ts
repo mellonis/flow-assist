@@ -16,6 +16,7 @@ import {
   type DetachSpawn,
 } from '../daemon';
 import { runServeDetach } from '../../main';
+import { refreshSecrets, setSecretsEnv } from '../../assistant/secrets';
 
 const dirs: string[] = [];
 
@@ -43,6 +44,18 @@ function fakeChild(pid: number, exit: { code: number | null; signal: NodeJS.Sign
       if (event === 'exit') listener(exit.code, exit.signal);
       return child;
     },
+  };
+  return { child, unrefs: () => unrefs };
+}
+
+// A child that never fires `exit` or `error`: its daemon leaks no ending, so only the
+// deadline can stop the wait.
+function liveChild(pid: number): { child: DetachChild; unrefs: () => number } {
+  let unrefs = 0;
+  const child: DetachChild = {
+    pid,
+    unref: () => { unrefs++; },
+    on: () => child,
   };
   return { child, unrefs: () => unrefs };
 }
@@ -87,15 +100,80 @@ test('a child that exits at once reports failed with the log path', async () => 
   expect(outcome.kind).toBe('failed');
   if (outcome.kind !== 'failed') return;
   expect(outcome.error).toContain('exit 1');
+  // The error names the file; it never quotes the log's contents (which can hold a secret).
   expect(outcome.error).not.toContain(secret);
   expect(outcome.log).toBe(serveLog(dir));
   expect(unrefs()).toBe(1);
 });
 
+test('a child that stays alive but never answers fails at the deadline — the socket is not assumed', async () => {
+  const dir = tempDir();
+  const { child, unrefs } = liveChild(4242);
+  let asked = 0;
+  const outcome = await startDetachedDaemon(dir, {
+    deadlineMs: 100,
+    answers: async () => { asked++; return false; },
+    spawnChild: () => child,
+  });
+
+  expect(outcome.kind).toBe('failed');
+  if (outcome.kind !== 'failed') return;
+  expect(outcome.log).toBe(serveLog(dir));
+  expect(outcome.error).toContain(DAEMON_SOCKET);
+  expect(outcome.error).toContain('within 100 ms');
+  expect(asked).toBeGreaterThan(0);
+  expect(unrefs()).toBe(1);
+});
+
+test('a deadline failure redacts its words and never quotes the log', async () => {
+  const secret = 'sk-detach-deadline-secret-1234';
+  setSecretsEnv(() => ({ DETACH_TEST_TOKEN: secret }));
+  refreshSecrets(undefined);
+  const before = process.exitCode;
+  try {
+    // The socket path carries the secret, so the deadline error is the path it redacts.
+    const dir = path.join(tempDir(), secret);
+    const { child } = liveChild(4242);
+    const outcome = await startDetachedDaemon(dir, {
+      deadlineMs: 50,
+      answers: async () => false,
+      spawnChild: (argv, logPath) => spawnDetached(argv, logPath, { spawn: () => child }),
+    });
+
+    expect(outcome.kind).toBe('failed');
+    if (outcome.kind !== 'failed') return;
+    expect(outcome.error).not.toContain(secret);
+    expect(outcome.error).toContain('‹secret DETACH_TEST_TOKEN›');
+    expect(outcome.log).toBe(serveLog(dir));
+    expect(process.exitCode).toBe(before);
+  } finally {
+    setSecretsEnv(null);
+    refreshSecrets(undefined);
+    process.exitCode = before;
+  }
+});
+
+test('a fresh state dir is made, so the serve log exists before the daemon answers', async () => {
+  const stateDir = path.join(tempDir(), 'state', 'flow-assist');
+  const { child } = liveChild(4242);
+  expect(fs.existsSync(stateDir)).toBe(false);
+
+  const outcome = await startDetachedDaemon(stateDir, {
+    deadlineMs: 100,
+    answers: async () => false,
+    spawnChild: (argv, logPath) => spawnDetached(argv, logPath, { spawn: () => child }),
+  });
+
+  expect(outcome.kind).toBe('failed');
+  expect(fs.existsSync(serveLog(stateDir))).toBe(true);
+  expect(fs.statSync(stateDir).mode & 0o777).toBe(0o700);
+});
+
 test('the spawn is detached and unreffed — the flags are pinned, not assumed', async () => {
   const dir = tempDir();
   const log = serveLog(dir);
-  fs.writeFileSync(log, 'earlier run\n', { mode: 0o600 });
+  // Created 0644 so a 0600 result proves the spawn's chmod, not the fixture.
+  fs.writeFileSync(log, 'earlier run\n', { mode: 0o644 });
   let seen: Parameters<DetachSpawn>[2] | null = null;
   const { child, unrefs } = fakeChild(4242, { code: 0, signal: null });
   const spawn: DetachSpawn = (command, args, options) => {

@@ -559,7 +559,7 @@ export type DetachOutcome =
   | { kind: 'failed'; error: string; log: string };
 
 export interface DetachOptions {
-  // How long the socket is waited for, in `DETACH_POLL_MS` polls.
+  // How long the socket is waited for, in milliseconds (`DETACH_POLL_MS` is the poll).
   deadlineMs?: number;
   // The socket probe, the spawn and the child's environment: a test drives the outcomes
   // without a real daemon.
@@ -603,6 +603,10 @@ export function detachArgv(program: { execPath: string; dirname: string } = { ex
 // once the child has its own copy; nothing here truncates it, so what a daemon said before
 // it died is still there to read.
 export function spawnDetached(argv: string[], log: string, opts: { env?: NodeJS.ProcessEnv; spawn?: DetachSpawn } = {}): DetachChild {
+  // The state dir is made first: on a fresh machine (a first start from the model's shell)
+  // the log's directory may not exist yet, and a daemon that failed would have no log to
+  // name. It is the host's own directory: 0700, as every directory the host keeps.
+  fs.mkdirSync(path.dirname(log), { recursive: true, mode: 0o700 });
   const fd = fs.openSync(log, 'a', 0o600);
   try {
     try { fs.fchmodSync(fd, 0o600); } catch { /* platform without chmod semantics */ }
@@ -646,7 +650,7 @@ export async function startDetachedDaemon(stateDir: string, opts: DetachOptions 
         return { kind: 'started', pid, socket };
       }
       if (ended) return { kind: 'failed', error: redactSecrets(`the daemon ${ended} before answering on ${socket}`), log };
-      if (Date.now() >= deadline) return { kind: 'failed', error: `the daemon did not answer on ${socket} within ${opts.deadlineMs ?? DETACH_DEADLINE_MS} ms`, log };
+      if (Date.now() >= deadline) return { kind: 'failed', error: redactSecrets(`the daemon did not answer on ${socket} within ${opts.deadlineMs ?? DETACH_DEADLINE_MS} ms`), log };
       await new Promise((r) => setTimeout(r, DETACH_POLL_MS));
     }
   } catch (e) {

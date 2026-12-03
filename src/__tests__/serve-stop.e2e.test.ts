@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DAEMON_SERVE_LOG, DAEMON_SOCKET, startDetachedDaemon, stopDaemon } from '../server/daemon';
 import { daemonAnswers } from '../server/client';
-import { readLock } from '../assistant/sessions';
+import { readLock, defaultPidAlive } from '../assistant/sessions';
 
 const ROOT = process.cwd();
 const dirs: string[] = [];
@@ -30,10 +30,6 @@ async function waitFor(ok: () => boolean, ms: number): Promise<boolean> {
   while (!ok() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
   return ok();
 }
-
-const pidAlive = (pid: number): boolean => {
-  try { process.kill(pid, 0); return true; } catch { return false; }
-};
 
 // The daemon's own files are the temp dir's: nothing of this test reaches the person's
 // state or workspace.
@@ -122,7 +118,7 @@ test('serve --detach raises a real daemon that then stops through --stop', async
   expect(await stopDaemon(stateDir)).toEqual({ kind: 'stopped', pid });
 
   // The child is gone, not merely unlocked: the pid the parent reported no longer exists.
-  expect(await waitFor(() => !pidAlive(pid), 10_000)).toBe(true);
+  expect(await waitFor(() => !defaultPidAlive(pid), 10_000)).toBe(true);
   expect(fs.existsSync(path.join(stateDir, `${DAEMON_SOCKET}.lock`))).toBe(false);
   expect(fs.existsSync(path.join(stateDir, DAEMON_SOCKET))).toBe(false);
   expect(await stopDaemon(stateDir)).toEqual({ kind: 'none' });
