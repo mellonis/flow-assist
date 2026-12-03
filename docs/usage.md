@@ -1349,3 +1349,24 @@ key to the screen, the time the frame itself took, and how much of the screen wa
 out again. A frame slower than 50 ms leaves a `[perf] slow frame` line in the log as it
 happens — at most one a second, counting the slow frames in between — so a lag you felt
 a minute ago can still be found there.
+
+## The brain apart: `serve`, `serve --stop`, `--daemon`
+
+The chat's brain — the sessions, the model loop, the work that runs beside it — can run
+as a daemon of its own, one per state directory, its socket and lock beside your
+settings. The screen then attaches to it as a client:
+
+- `flow-assist serve --detach` (`-d`) raises the daemon detached and returns. It says
+  `flow-assist serve: listening on <socket> (pid N)` once the socket answers, or
+  `a daemon is already running (pid N)` when one that answers is up.
+- `flow-assist --daemon` starts the TUI on the shared brain, raising the daemon first.
+  With no terminal it says `the interactive screen needs a terminal` and exits 1.
+- `flow-assist serve --stop` stops it — `stopped (pid N)`, or `no daemon is running`;
+  a daemon that does not stop in time is `the daemon did not stop`, exit 1.
+- `flow-assist serve` runs it in the foreground.
+
+A daemon that does not come up is a failure: `the daemon did not come up — see
+<state dir>/flow-assist.serve.log`, exit 1 — never a silent local brain behind your
+back. A lock held by a live process that is not flow-assist is left alone: the raise is
+refused by the lock's own words (`held by another daemon (pid N, since …)`), and
+`serve --stop` says `no daemon is running`.
