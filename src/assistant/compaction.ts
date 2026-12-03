@@ -9,13 +9,15 @@
 
 import { estimateTokens } from './context-meter.js';
 
-export const HANDOFF_SECTIONS = ['Goal', 'Done', 'In progress', 'Open decisions', 'Facts learned'] as const;
+export const HANDOFF_SECTIONS = ['Goal', 'Done (verified)', 'Claims', 'In progress', 'Open decisions', 'Facts learned'] as const;
 
 // How each heading is recognised: at the start of a line, after any `#`, `*`, `_`
-// or list mark, in any case. "Open questions" counts for "Open decisions".
+// or list mark, in any case. "Done" answers for "Done (verified)" and "Open
+// questions" counts for "Open decisions".
 const HEADING: Record<(typeof HANDOFF_SECTIONS)[number], RegExp> = {
   'Goal': /^[\s#*_>-]*goals?\b/im,
-  'Done': /^[\s#*_>-]*done\b/im,
+  'Done (verified)': /^[\s#*_>-]*done\b/im,
+  'Claims': /^[\s#*_>-]*claims?\b/im,
   'In progress': /^[\s#*_>-]*in progress\b/im,
   'Open decisions': /^[\s#*_>-]*open (?:decisions|questions)\b/im,
   'Facts learned': /^[\s#*_>-]*facts\b/im,
@@ -39,13 +41,40 @@ export function compactionInstruction(compactedTokens = 0): string {
     '',
     'Use exactly these sections, each under its own heading, in this order:',
     '## Goal — what the person wants overall, in their terms.',
-    '## Done — what is finished: commits (hash and subject), file paths, the commands that worked, verbatim.',
+    '## Done (verified) — what is finished and was seen to be so. Every line names the result behind it: the commit (hash and subject) and the file path, the command and what it answered ("bun test — 137 pass", "`pmt deploy` — Declined"), the write that returned success.',
+    '## Claims — what is believed but not verified: capabilities, what "should work", promises not yet checked. This lane is legal and honorable, never a punishment — a task that produced nothing observable is closed here honestly. Write "none" when there is nothing in it.',
     '## In progress — what was being done when the conversation was cut, and the exact next step.',
     '## Open decisions — questions waiting for the person and choices not yet made; "none" when there are none.',
     '## Facts learned — pitfalls hit, conventions of this repository or project, commands and flags that work or fail, names and values that matter.',
     '',
     `When a previous handoff is given, yours REPLACES it: carry forward everything in it that still holds, and drop what was settled or went stale. Keep the specifics — names, paths, numbers, error texts — the next model cannot recover them. Plain text under the headings; never write a tool call. Scale the length to the work: a long session needs a long handoff — this one is about ${Math.round(compactedTokens / 100) / 10}k tokens, so write at least about ${handoffWords(compactedTokens).toLocaleString('en-US')} words.`,
   ].join('\n');
+}
+
+// The result behind a Done line: a number with a pass/fail word ("137 pass"), or a
+// tool or command named — a code span, an identifier, a work verb — with an outcome
+// word ("`pmt deploy` — Declined"). "Ran the tests" and "Implemented the widget"
+// carry none of it; a negative result is a result.
+const RESULT_COUNT = /\b\d[\d,_]*(?:\.\d+)?[ \t]+(?:tests?|checks?|specs?|cases?)?[ \t]*(?:pass(?:ed)?|fail(?:ed|ures?)?)\b|\b(?:pass(?:ed)?|fail(?:ed|ures?)?)\s*[:=#]?\s*\d/i;
+const OUTCOME_WORD = /\b(?:pass(?:ed)?|fail(?:ed|ures?)?|ok|succe(?:ss|eded)\w*|errors?|declin\w*|reject\w*|refus\w*|worked)\b/i;
+const NAMED_WORK = /`[^`\n]+`|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|\b(?:writ\w*|read\w*|run\w*|ran|test\w*|build\w*|check\w*|command\w*|call\w*|todo|tool\w*|deploy\w*|lint\w*|install\w*)\b/i;
+const hasResult = (line: string) => RESULT_COUNT.test(line) || (NAMED_WORK.test(line) && OUTCOME_WORD.test(line));
+
+// The Done lane's claim lines: what sits under a Done heading until the next
+// heading, one line each, list marks aside. The lane may stand empty or say "none"
+// — nothing was seen here — and say so honestly.
+function doneClaims(text: string): string[] {
+  const claims: string[] = [];
+  let inDone = false;
+  for (const raw of text.split('\n')) {
+    const head = HANDOFF_SECTIONS.find((s) => HEADING[s].test(raw));
+    if (head) { inDone = head === 'Done (verified)'; continue; }
+    if (!inDone) continue;
+    const claim = raw.replace(/^[\s#*_>\u2013\u2014-]*(?:\d+[.)]\s*)?/, '').trim();
+    if (!claim || /^\(?none\)?[.!]?$/i.test(claim)) continue;
+    claims.push(claim);
+  }
+  return claims;
 }
 
 // Why a summary is not a usable handoff, or null when it is.
@@ -58,12 +87,15 @@ export function summaryProblem(summary: string, compactedTokens: number): string
   if (text && text.length < SHORT_CHARS && estimateTokens(text) < SHORT_SHARE * compactedTokens) {
     problems.push(`it is too short — ${text.length} characters for ~${Math.round(compactedTokens / 1000)}k tokens compacted`);
   }
+  for (const claim of doneClaims(text)) {
+    if (!hasResult(claim)) problems.push(`its Done line "${claim}" carries no result behind it`);
+  }
   return problems.length ? problems.join('; ') : null;
 }
 
 // What the second attempt is told about the first.
 export function retryNote(problem: string): string {
-  return `Your first answer was not a usable handoff: ${problem}. Write it again — all five sections under their headings, with the specifics that let the work go on.`;
+  return `Your first answer was not a usable handoff: ${problem}. Write it again — all six sections under their headings, with the specifics that let the work go on. A Done line carries the result behind it; one with no result is a claim — move the line to \`Claims\` rather than dressing it up.`;
 }
 
 // ── Automatic compaction (`ai.autoCompact`) ──

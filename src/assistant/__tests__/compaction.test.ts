@@ -7,12 +7,51 @@ import { hasToolMarkup, markupToolNames, stripToolMarkup } from '../tool-markup.
 
 const handoff = (extra = '') => [
   '## Goal', 'Port the engine to the new toolchain.',
-  '## Done', '- commit a1b2c3d "engine: moves" — src/engine.pm; `pmt build` works.',
+  '## Done (verified)', '- commit a1b2c3d "engine: moves" — src/engine.pm; `pmt build` passed.',
+  '## Claims', '- `pmt test castling` should work on the new toolchain.',
   '## In progress', 'Castling. Next step: run `pmt test castling`.',
   '## Open decisions', 'none',
   '## Facts learned', '- `pmt` needs `--std 2`.',
   extra,
 ].join('\n');
+
+// A handoff whose Done and Claims lanes say these lines.
+const lanes = (done: string[], claims: string[] = []) => [
+  '## Goal', 'Port the engine to the new toolchain.',
+  '## Done (verified)', ...done.map((l) => `- ${l}`),
+  '## Claims', ...claims.map((l) => `- ${l}`),
+  '## In progress', 'Castling. Next step: run `pmt test castling`.',
+  '## Open decisions', 'none',
+  '## Facts learned', '- `pmt` needs `--std 2`.',
+].join('\n');
+
+test('a done line without a result is refused', () => {
+  const p = summaryProblem(lanes(['Implemented the widget']), 100);
+  expect(p).toMatch(/Done line/);
+  expect(p).toContain('Implemented the widget');
+  expect(summaryProblem(lanes(['Ran the tests']), 100)).toContain('Ran the tests');
+});
+
+test('a done line with its result passes', () => {
+  expect(summaryProblem(lanes(['Ran bun test — 137 pass']), 100)).toBeNull();
+  // A negative result is a result: a declined call and an error are receipts too.
+  expect(summaryProblem(lanes(['`pmt deploy` — Declined', 'the write to src/api.ts returned Error']), 100)).toBeNull();
+});
+
+test('a claims line needs no receipt', () => {
+  const p = summaryProblem(lanes(['none'], ['The w key probably switches views.']), 100);
+  expect(p).toBeNull();
+  // And an empty Done lane — nothing was verified here — says so silently.
+  expect(summaryProblem(lanes([], ['The w key probably switches views.']), 100)).toBeNull();
+});
+
+test('the sections carry both lanes', () => {
+  const text = compactionInstruction();
+  expect(text).toContain('## Done (verified)');
+  expect(text).toContain('## Claims');
+  expect(text).toMatch(/legal and honorable/);
+  expect(text).toMatch(/never a punishment/);
+});
 
 test('the instruction names every section, and asks for no question and no pleasantries', () => {
   const text = compactionInstruction();
@@ -27,7 +66,7 @@ test('a handoff with every section and a sensible size passes', () => {
 });
 
 test('headings are found loosely: bold, a colon, another case', () => {
-  const loose = '**Goal:** x\n**done**: y\nIN PROGRESS — z\nOpen questions: none\nFacts learned:\n- w';
+  const loose = '**Goal:** x\n**done**: y\nClaims: The w key probably switches views.\nIN PROGRESS — z\nOpen questions: none\nFacts learned:\n- w';
   expect(summaryProblem(loose, 100)).toBeNull();
 });
 
@@ -56,6 +95,9 @@ test('short is under 1% of the compacted tokens AND under the character floor', 
 test('the retry note says what was wrong', () => {
   expect(retryNote('it is too short')).toContain('it is too short');
   expect(retryNote('x')).toMatch(/again/);
+  // A Done line with no result moves to `Claims` — never dressed up.
+  expect(retryNote('its Done line "Ran the tests" carries no result behind it')).toContain('move the line to `Claims`');
+  expect(retryNote('x')).toMatch(/rather than dressing it up/);
 });
 
 test('tool-call markup is detected and stripped, closed or cut off', () => {

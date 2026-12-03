@@ -408,7 +408,7 @@ test('the journal keeps an automatic compaction with its summary, and a turn end
   const base = Math.ceil(JSON.stringify(model.requests[0]).length / 4);
   model.script([{ text: `BIG ${longText(Math.ceil((window * 0.85 - base) * 4))}` }]);
   await rig.conv.send('tell me everything');
-  const summary = `## Goal\nJOURNALED ${'f'.repeat(1500)}\n## Done\n-\n## In progress\n-\n## Open decisions\nnone\n## Facts learned\n-`;
+  const summary = `## Goal\nJOURNALED ${'f'.repeat(1500)}\n## Done (verified)\n-\n## Claims\n-\n## In progress\n-\n## Open decisions\nnone\n## Facts learned\n-`;
   model.usage = { prompt_tokens: 50, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 0 } };
   model.script([{ text: summary }], [{ tool: 'datetime', args: {} }], [{ text: 'never' }]);
   await rig.conv.send('go on');

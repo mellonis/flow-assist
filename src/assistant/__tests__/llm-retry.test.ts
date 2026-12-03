@@ -403,7 +403,7 @@ test('a refused thinking block is resent once without it, and that is not a retr
 
 // ─── compaction ───────────────────────────────────────────────────────────────
 
-const HANDOFF = '## Goal\ng\n## Done\nd\n## In progress\np\n## Open decisions\nnone\n## Facts learned\nf';
+const HANDOFF = '## Goal\ng\n## Done (verified)\nnone\n## Claims\nd\n## In progress\np\n## Open decisions\nnone\n## Facts learned\nf';
 const history: ChatMessage[] = [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }];
 
 test('compaction repeats a failed request on the OpenAI wire', async () => {

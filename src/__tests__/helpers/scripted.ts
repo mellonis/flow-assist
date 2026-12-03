@@ -512,7 +512,8 @@ export async function bootApp(model: ScriptedModel, cols = 100, rows = 28, guest
 // section under its heading, `mark` in the goal so a test can tell two apart.
 export const handoff = (mark: string): string => [
   `## Goal\n${mark}`,
-  '## Done\n- nothing committed yet',
+  '## Done (verified)\nnone',
+  '## Claims\n- nothing committed yet',
   '## In progress\nNext step: answer the next question.',
   '## Open decisions\nnone',
   '## Facts learned\n- none yet',

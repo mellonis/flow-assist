@@ -44,7 +44,10 @@
   chat reply ("…which next step do you prefer?"), and the model reading it later loses
   its place. So the instruction asks for fixed sections, written for the model that
   continues and never for the person (no question, no pleasantries): `## Goal`,
-  `## Done` (commits, paths, commands that worked), `## In progress` (and its exact next
+  `## Done (verified)` (every line names the result behind it — commits,
+  paths, the command and what it answered), `## Claims` (believed but unverified —
+  capabilities, what "should work", promises not yet checked; a legal and honorable
+  lane, never a punishment), `## In progress` (and its exact next
   step), `## Open decisions`, `## Facts learned` (pitfalls, conventions of the project),
   at least about N words, N in proportion to what is compacted (`handoffWords`: 2% of
   its tokens, 150 to 3000).
@@ -54,8 +57,11 @@
   the conversation's `summary` (the session's `summary`) — never appended: appended, every later system
   context carried each old summary, stale questions included. An answer that is not a
   handoff (`summaryProblem`: a section heading missing — matched loosely, any case, `#`
-  or `**` or a colon — or too short: under 1% of the compacted tokens AND under 1500
-  characters) is asked for ONCE more, told why (`retryNote`); if that fails too, the
+  or `**` or a colon; a `Done` line with no result behind it — a number with pass/fail,
+  or a tool or command named with an outcome word — while a `Claims` line needs none;
+  or too short: under 1% of the compacted tokens AND under 1500
+  characters) is asked for ONCE more, told why (`retryNote`: the line with no result
+  moves to `Claims`, never dressed up); if that fails too, the
   previous summary stays with the new text after it, and the row ends `· incomplete,
   previous kept`. Tool-call markup written as text (`stripToolMarkup`: DeepSeek's DSML
   `<｜DSML｜…>`, `<tool_call>`, `<function_calls>`, `<invoke …>`, closed or cut off) is
