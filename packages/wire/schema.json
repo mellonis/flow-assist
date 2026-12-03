@@ -790,6 +790,37 @@
       ],
       "type": "object"
     },
+    "MoveToProjectRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "moveToProject",
+          "type": "string"
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "project"
+      ],
+      "type": "object"
+    },
     "OkReply": {
       "additionalProperties": {},
       "properties": {
@@ -821,6 +852,12 @@
           },
           "type": "array"
         },
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/SessionRow"
+          },
+          "type": "array"
+        },
         "snapshot": {
           "$ref": "#/$defs/BrainSnapshot"
         },
@@ -831,6 +868,33 @@
       "required": [
         "n",
         "ok"
+      ],
+      "type": "object"
+    },
+    "Outcome": {
+      "additionalProperties": {},
+      "description": "How a session's work ended, as the model's set_outcome declared it.",
+      "properties": {
+        "artifact": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "done",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "at"
       ],
       "type": "object"
     },
@@ -964,6 +1028,58 @@
         "n",
         "ok",
         "error"
+      ],
+      "type": "object"
+    },
+    "RemoveRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "remove",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "RenameRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "rename",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "title"
       ],
       "type": "object"
     },
@@ -1134,6 +1250,89 @@
         "op",
         "id",
         "text"
+      ],
+      "type": "object"
+    },
+    "SessionRow": {
+      "additionalProperties": {},
+      "description": "One session as the brain lists it for the picker.",
+      "properties": {
+        "bytes": {
+          "type": "number"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lock": {
+          "enum": [
+            "free",
+            "ours",
+            "held",
+            "here"
+          ],
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/Outcome"
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "working",
+            "waiting",
+            "done",
+            "held",
+            "idle"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "turns": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "project",
+        "status",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "SessionsRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "sessions",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
       ],
       "type": "object"
     },
@@ -1712,6 +1911,18 @@
         },
         {
           "$ref": "#/$defs/MarkReadRequest"
+        },
+        {
+          "$ref": "#/$defs/SessionsRequest"
+        },
+        {
+          "$ref": "#/$defs/RenameRequest"
+        },
+        {
+          "$ref": "#/$defs/MoveToProjectRequest"
+        },
+        {
+          "$ref": "#/$defs/RemoveRequest"
         },
         {
           "$ref": "#/$defs/AskConfirmRequest"

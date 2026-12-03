@@ -258,6 +258,11 @@ export class ConversationRegistry {
 
   live(): readonly Conversation[] { return [...this.convs]; }
 
+  // Where this host's sessions live; null — kept in memory. The brain's session list
+  // reads disk under it with this registry's own lock token, so a live session's lock
+  // reads as the brain's own, never another process's.
+  sessionRoot(): string | null { return this.init.sessionsDir(); }
+
   // ── a session the chat leaves while it has work of its own
   // The open conversation holding session `id`, if one is live here.
   bySession(id: string): Conversation | undefined {

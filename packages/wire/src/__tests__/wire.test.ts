@@ -63,6 +63,10 @@ const requests: Record<string, Record<string, unknown>> = {
   answerQuestion: { op: 'answerQuestion', id: 's1', state: askState },
   stepParentAsk: { op: 'stepParentAsk', id: 's1', state: askState, node: 'n1' },
   markRead: { op: 'markRead', id: 's1' },
+  sessions: { n: 26, op: 'sessions' },
+  rename: { n: 27, op: 'rename', id: 's1', title: 'A new name' },
+  moveToProject: { n: 28, op: 'moveToProject', id: 's1', project: '/project/b' },
+  remove: { n: 29, op: 'remove', id: 's1' },
   askConfirm: { op: 'askConfirm', id: 's1', request: { title: 'Skill', line: 'Trust it?', hint: 'y/n' }, name: 'skill' },
   askUser: { op: 'askUser', id: 's1', questions: [{ question: 'Which?', options: [{ label: 'One' }, { label: 'Two' }] }] },
   enqueue: { op: 'enqueue', id: 's1', text: 'later' },
@@ -84,6 +88,7 @@ const replies: Record<string, Record<string, unknown>> = {
   stale: { n: 6, ok: false, error: 'stale: the ask is already answered or has gone away', stale: true, outcome: { ok: 'stale' } },
   refused: { n: 7, ok: false, error: 'askUser is unavailable over the daemon' },
   'refused-answer': { n: 8, ok: false, error: 'setQuestion: the wizard state is required', outcome: { ok: 'refused', error: 'setQuestion: the wizard state is required' } },
+  sessions: { n: 9, ok: true, sessions: [{ id: 's1', title: 'A conversation', project: null, status: 'done', outcome: { status: 'done', artifact: '!1', summary: 'shipped', at: '2026-12-04T10:00:00.000Z' }, updatedAt: '2026-12-04T10:00:00.000Z', lock: 'ours', bytes: 10, turns: 2, text: '', dir: '/sessions' }] },
 };
 
 test("the wire source describes today's frames 1:1: every op name and frame key survives", () => {

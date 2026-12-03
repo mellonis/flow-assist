@@ -1124,7 +1124,8 @@ test('the session picker draws one row per session — title, whose it is, size,
 test("each row says its status in a word: this chat's while it works or waits, done for an answer not seen, nothing when idle", async () => {
   for (const own of ['working', 'waiting'] as const) {
     const backend = new TestBackend(100, 24);
-    const handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: pickerStart(PICKER_ROWS), pickerOwn: own }), backend);
+    const rows = PICKER_ROWS.map((r, i) => (i === 0 ? { ...r, status: own } : r));
+    const handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: pickerStart(rows) }), backend);
     expect(backend.lastFrame).toMatch(new RegExp(`› The current one\\s+this chat · ${own}\\s`));
     expect(backend.lastFrame).toMatch(/An idle one\s+done\s/);
     handle.unmount();
@@ -1137,7 +1138,7 @@ test("each row says its status in a word: this chat's while it works or waits, d
   handle.unmount();
   // Narrow, the title keeps its half and the word is cut, never the row pushed off.
   const narrow = new TestBackend(42, 24);
-  const h2 = await render(h(renderChatModal, { ...baseChat, width: 42, docked: true, fullscreen: true, picker: pickerStart(PICKER_ROWS), pickerOwn: 'working' }), narrow);
+  const h2 = await render(h(renderChatModal, { ...baseChat, width: 42, docked: true, fullscreen: true, picker: pickerStart(PICKER_ROWS.map((r, i) => (i === 0 ? { ...r, status: 'working' as const } : r))) }), narrow);
   for (const line of narrow.lastFrame!.split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(42);
   expect(narrow.lastFrame).toMatch(/› The current/);
   h2.unmount();

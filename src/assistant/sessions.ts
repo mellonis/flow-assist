@@ -523,15 +523,14 @@ export function dropEmptyDirs(dir: string, root: string): void {
 // lower-cased — at most SEARCH_TEXT_MAX characters per session, the NEWEST kept, since
 // the word a person looks for is most often one said lately.
 export const SEARCH_TEXT_MAX = 64 * 1024;
-export interface SessionRow { id: string; title: string; updatedAt: string; turns: number; bytes: number; lock: LockState; status: SessionStatus; text: string; dir: string; project: string | null }
+export interface SessionRow { id: string; title: string; updatedAt: string; turns: number; bytes: number; lock: LockState; status: SessionStatus; outcome?: Outcome; text: string; dir: string; project: string | null }
 
-// What a session is doing, for the picker to say — from what is on disk and in this
-// process, nothing running in the background: `working` and `waiting` are this chat's
-// own session while a turn or a `!command` runs, or while a y/n or a question waits
-// (the chat says, session-picker.ts `rowStatus`), and a session this process still
-// holds for its background tasks while they run (the chat's registry says); `held` —
-// another live process has its lock; `done` — its last message is an answer or a
-// background result no chat has shown since it came (`unseenAnswer`); `idle` otherwise.
+// What a session is doing, for the picker to say — the brain's own reading of its live
+// conversations and of what is on disk: `working` and `waiting` are a live conversation
+// while a turn or a `!command` runs, or while a y/n or a question waits, and a session
+// the brain holds for its background tasks while they run; `held` — another live process
+// has its lock; `done` — its last message is an answer or a background result no chat has
+// shown since it came (`unseenAnswer`); `idle` otherwise.
 export type SessionStatus = 'working' | 'waiting' | 'held' | 'done' | 'idle';
 
 // Whether a session ends in an answer nobody has seen: the last thing said in it — by
@@ -581,9 +580,11 @@ export function sessionRows(root: string, token: string, deps: LockDeps = {}): S
       if (!s || s.version !== SESSION_VERSION || !Array.isArray(s.messages) || !Array.isArray(s.api)) continue;
       const messages = (s.messages as unknown[]).filter((m): m is Record<string, unknown> => !!m && typeof m === 'object');
       const lock = lockState(dir, id, token, deps);
+      const outcome = outcomeRead(s.outcome);
       out.push({
         id, title: (typeof s.title === 'string' && s.title) || sessionTitle(messages), updatedAt: String(s.updatedAt ?? ''),
         turns: messages.filter(bySomeone).length, bytes, lock, text: searchText(messages),
+        ...(outcome ? { outcome } : {}),
         status: lock === 'held' ? 'held' : unseenAnswer(messages, typeof s.answeredAt === 'string' ? s.answeredAt : '', typeof s.seenAt === 'string' ? s.seenAt : '') ? 'done' : 'idle',
         dir, project: projectRead(s.project),
       });

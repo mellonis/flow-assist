@@ -15,6 +15,7 @@ import { LineSplitter } from '@flow-assist/remote';
 import { WIRE_V } from '@flow-assist/wire';
 import { inModelShell } from '../config/load.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
+import type { SessionRow } from '../assistant/sessions.js';
 import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConnectionState, ConvDraw, ConversationInfo, MarkReadOutcome, RowData, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
@@ -296,6 +297,53 @@ export class SocketBrainClient implements BrainClient {
       this.push(body);
     });
   }
+
+  // The brain's session list is a READ: a drop asks the daemon again on the next
+  // connection, and the answer is whatever the brain holds then.
+  sessions(): Promise<SessionRow[]> {
+    return new Promise<SessionRow[]>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'sessions' };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => resolve((got.sessions as SessionRow[] | undefined) ?? []),
+        fail: reject,
+        lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
+  }
+
+  // The picker's writes are actions: each goes out once, and a refusal — a session
+  // another live process holds, a file gone — rejects with the brain's own words.
+  rename(id: string, title: string): Promise<void> {
+    return this.actionOp('rename', { op: 'rename', id, title });
+  }
+
+  moveToProject(id: string, project: string | null): Promise<void> {
+    return this.actionOp('moveToProject', { op: 'moveToProject', id, project });
+  }
+
+  remove(id: string): Promise<void> {
+    return this.actionOp('remove', { op: 'remove', id });
+  }
+
+  // One action verb's frame and its answer: applied or refused; a frame lost with the
+  // connection is never repeated, and its caller hears that it was lost.
+  private actionOp(verb: string, body: Record<string, unknown>): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const n = ++this.seq;
+      const frameBody = { n, ...body };
+      this.pending.set(n, {
+        body: frameBody,
+        take: () => resolve(),
+        fail: reject,
+        lost: () => reject(new Error(`${verb}: the request was lost with the connection`)),
+      });
+      this.push(frameBody);
+    });
+  }
   enqueue(id: string, text: string): void {
     this.push({ op: 'enqueue', id, text, origin: inModelShell() ? 'model-shell' : 'person' });
   }
@@ -536,7 +584,7 @@ export class SocketBrainClient implements BrainClient {
   private heard(line: string): void {
     let got: {
       push?: string; snapshot?: BrainSnapshot; event?: BrainEvent;
-      n?: number; ok?: boolean; error?: string; stale?: true; outcome?: AnswerOutcome; conversations?: ConversationInfo[]; rows?: Array<{ id: string; rows: RowData[] }>; state?: AskState;
+      n?: number; ok?: boolean; error?: string; stale?: true; outcome?: AnswerOutcome; conversations?: ConversationInfo[]; rows?: Array<{ id: string; rows: RowData[] }>; state?: AskState; sessions?: SessionRow[];
     };
     try { got = JSON.parse(line) as typeof got; } catch { return; }
     if (got.push === 'snapshot' && got.snapshot) { this.snap = got.snapshot; this.tell(); return; }

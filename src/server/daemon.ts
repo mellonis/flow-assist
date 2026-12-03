@@ -344,6 +344,32 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             else refuse(peer, n, read.error);
             return;
           }
+          case 'sessions': {
+            // The picker's list and its statuses are the brain's: read over the socket,
+            // redacted like every line that leaves this process.
+            answer(peer, n, { sessions: redactDeep(await hub!.sessions()) });
+            return;
+          }
+          case 'rename': {
+            if (!id) { refuse(peer, n, 'rename: an id is required'); return; }
+            if (typeof req.title !== 'string') { refuse(peer, n, 'rename: a title is required'); return; }
+            await hub!.rename(id, req.title);
+            answer(peer, n);
+            return;
+          }
+          case 'moveToProject': {
+            if (!id) { refuse(peer, n, 'moveToProject: an id is required'); return; }
+            const project = typeof req.project === 'string' && req.project ? req.project : null;
+            await hub!.moveToProject(id, project);
+            answer(peer, n);
+            return;
+          }
+          case 'remove': {
+            if (!id) { refuse(peer, n, 'remove: an id is required'); return; }
+            await hub!.remove(id);
+            answer(peer, n);
+            return;
+          }
           case 'askConfirm': {
             // A y/n the chat's own flows open (the `/agent` and `/skill` trust question):
             // parked here, settled by whichever client holds the ask, and told to every

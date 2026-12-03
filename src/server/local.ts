@@ -12,6 +12,7 @@ import type { Brain } from '../assistant/brain.js';
 import type { Conversation } from '../assistant/conversation.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { ChatMsg, PendingConfirm } from '../assistant/conversation-types.js';
+import { bySomeone, cutTitle, dropEmptyDirs, listSessions, moveSessionToProject, removeSession, renameSession, searchText, sessionRows, sessionTitle, type SessionInfo, type SessionRow } from '../assistant/sessions.js';
 import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, MarkReadOutcome, RowData, SnapData, WriteOrigin, WriteOutcome } from './protocol.js';
 import { emptyDraw } from './protocol.js';
 
@@ -256,6 +257,108 @@ export class LocalBrainClient implements BrainClient {
     c.markRead();
     this.tell(c);
     return { ok: true };
+  }
+
+  // The brain's session list: what the picker draws, read from disk with this registry's
+  // own lock token and from the live conversations it holds. A live session's status is
+  // the brain's own (a turn, a `!command`, a child at work, a y/n or question waiting),
+  // never the disk's last write; `held` is a genuinely foreign lock; `done` is the
+  // brain's seen-mark as the file carries it. A live conversation whose file is not
+  // written yet is listed too — the brain knows it before disk does.
+  async sessions(): Promise<SessionRow[]> {
+    const root = this.brain.registry.sessionRoot();
+    if (!root) return [];
+    const rows = sessionRows(root, this.brain.registry.lockToken);
+    const at = new Map(rows.map((r, i) => [r.id, i]));
+    for (const c of this.brain.registry.live()) {
+      const id = c.sessionId;
+      if (c.closed || !id) continue;
+      const status = this.brain.registry.statusOf(id) ?? c.status;
+      const i = at.get(id);
+      if (i !== undefined) {
+        rows[i] = { ...rows[i]!, status, lock: 'ours', ...(c.outcome ? { outcome: c.outcome } : {}) };
+        continue;
+      }
+      const messages = (c.getSnapshot().messages as unknown[]).filter((m): m is Record<string, unknown> => !!m && typeof m === 'object');
+      rows.push({
+        id, title: c.title || sessionTitle(messages), updatedAt: new Date().toISOString(),
+        turns: messages.filter(bySomeone).length, bytes: 0, lock: 'ours', status,
+        ...(c.outcome ? { outcome: c.outcome } : {}),
+        text: searchText(messages), dir: c.homes.get(id) ?? root, project: c.sessionProject ?? null,
+      });
+    }
+    return rows.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+  }
+
+  // A picker write names a session no conversation here runs: its file and lock are the
+  // brain's own domain, and a refusal is this verb's own words — a session another live
+  // process holds, or one this brain's lock still covers, is never written under it.
+  async rename(id: string, title: string): Promise<void> {
+    const live = this.brain.registry.bySession(id);
+    if (live) {
+      // The conversation's own save carries the new title, so its later writes keep it.
+      live.title = cutTitle(title);
+      live.save();
+      return;
+    }
+    const root = this.rootOf('rename');
+    const info = this.parked('rename', root, id);
+    const outcome = renameSession(info.dir, id, title, this.brain.registry.lockToken);
+    if (outcome === 'renamed') return;
+    throw new Error(this.sessionRefusal('rename', info, outcome));
+  }
+
+  async moveToProject(id: string, project: string | null): Promise<void> {
+    const live = this.brain.registry.bySession(id);
+    if (live) throw new Error(this.heldLive(live, 'moved'));
+    const root = this.rootOf('moveToProject');
+    const info = this.parked('moveToProject', root, id);
+    const outcome = moveSessionToProject(info.dir, id, root, project, this.brain.registry.lockToken);
+    if (outcome === 'moved') {
+      dropEmptyDirs(info.dir, root); // the project's last session there, its mirror dir too
+      return;
+    }
+    throw new Error(this.sessionRefusal('moveToProject', info, outcome));
+  }
+
+  async remove(id: string): Promise<void> {
+    const live = this.brain.registry.bySession(id);
+    if (live) throw new Error(this.heldLive(live, 'deleted'));
+    const root = this.rootOf('remove');
+    const info = this.parked('remove', root, id);
+    const outcome = removeSession(info.dir, id, this.brain.registry.lockToken);
+    if (outcome === 'deleted') {
+      dropEmptyDirs(info.dir, root);
+      return;
+    }
+    throw new Error(this.sessionRefusal('remove', info, outcome));
+  }
+
+  private rootOf(verb: string): string {
+    const root = this.brain.registry.sessionRoot();
+    if (!root) throw new Error(`${verb}: sessions are not saved here (no sessions directory)`);
+    return root;
+  }
+
+  private parked(verb: string, root: string, id: string): SessionInfo {
+    const info = listSessions(root).find((s) => s.id === id);
+    if (!info) throw new Error(`${verb}: no session ${id}`);
+    return info;
+  }
+
+  private heldLive(c: Conversation, verb: 'moved' | 'deleted'): string {
+    const name = `"${c.title || c.sessionId}"`;
+    return `${name} is still open here — it cannot be ${verb} until it is put away (when its turn, its children and its background shells have ended, and any subagent you started is stopped)`;
+  }
+
+  private sessionRefusal(verb: string, info: SessionInfo, outcome: string): string {
+    const name = `"${info.title || info.id}"`;
+    if (outcome === 'held') return `${name} is open in another flow-assist process — it cannot be ${verb === 'rename' ? 'renamed here' : verb === 'remove' ? 'deleted' : 'moved'}`;
+    if (outcome === 'ours') return `${name} is still open here — it cannot be ${verb === 'rename' ? 'renamed' : verb === 'remove' ? 'deleted' : 'moved'} until it is put away`;
+    if (outcome === 'missing') return `${name} is gone — its file was removed`;
+    if (outcome === 'here') return `${name} is already in this project`;
+    if (outcome === 'exists') return `${name} could not be moved — a session already exists there`;
+    return `${verb}: ${outcome}`;
   }
 
   enqueue(id: string, text: string): void {

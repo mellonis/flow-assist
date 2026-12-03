@@ -9,6 +9,7 @@
 // `TurnEnd`, the registry's list and tree): same fields, same names, so a row or an end
 // taken here is the object the chat draws, all of it data. A client that answers a
 // reconnect needs the list and the questions; the transcript rides the event stream.
+import type { SessionRow } from '../assistant/sessions.js';
 
 // ─── what the chat draws ────────────────────────────────────────────────────
 
@@ -309,6 +310,21 @@ export interface BrainClient {
   // it came) moves to `idle`. The answer, its time and the transcript are untouched — the
   // read mark is only `seenAt` moving past `answeredAt`.
   markRead(id: string): Promise<MarkReadOutcome>;
+  // The brain's session list: every session it can find, newest first, with the picker's
+  // statuses as the BRAIN reads them — its live conversations' own work (`working`,
+  // `waiting`), a genuine foreign lock (`held`), the brain's seen-mark (`done`), else
+  // `idle` — and the outcome a session declared (`outcome`), which changes no status.
+  sessions(): Promise<SessionRow[]>;
+  // The picker's writes, carried out by the brain that holds the sessions' locks. A
+  // session a live process holds is refused in the brain's own words, and a session this
+  // brain still runs (or one of its own locks) is never renamed away from under it.
+  // `rename` sets a live conversation's title through the conversation, so its own saves
+  // keep it; `moveToProject` moves a parked session into `project`'s mirror (`null` — the
+  // top level); `remove` deletes a parked session and its journal. A refusal is a
+  // rejected promise carrying the brain's words.
+  rename(id: string, title: string): Promise<void>;
+  moveToProject(id: string, project: string | null): Promise<void>;
+  remove(id: string): Promise<void>;
   enqueue(id: string, text: string): void;
   // The person's own words into a LIVING session, from another process: idle → a turn,
   // working → the person's queue, a closed or unknown session → an honest refusal. A

@@ -32,7 +32,7 @@ import { VIEW_CAPS, frameView, isConsoleKind, viewRevision, type ViewRecord, typ
 import { viewGroups, type GroupMsg, type ViewGroup } from '../assistant/view-groups.js';
 import { renderConsole } from '../assistant/console-view.js';
 import { CELL_FREE, CELL_FULL, CONTEXT_WARN_AT, GRID_COLS, GRID_ROWS, contextFootnote, contextGrid, contextHeading, contextLegend, tokensBadge, type ContextReading, type GridCell } from '../assistant/context-meter.js';
-import { formatBytes, pickerGroups, pickerSelected, rowStatus, type OwnStatus, type PickerState } from '../assistant/session-picker.js';
+import { formatBytes, pickerGroups, pickerSelected, rowStatus, type PickerState } from '../assistant/session-picker.js';
 import { runMark, tildePath } from '../assistant/shell.js';
 import { formatDuration } from '../assistant/duration.js';
 import { sessionWhen, type SessionRow } from '../assistant/sessions.js';
@@ -2496,7 +2496,6 @@ export function renderChatModal({
   pager = null,
   watch = null,
   picker = null,
-  pickerOwn = 'idle',
   panel = null,
   diffPanel = null,
   diffBody,
@@ -2660,8 +2659,6 @@ export function renderChatModal({
   imagesOn?: boolean;
   // `/sessions`: the picker, drawn in the conversation's place (null — closed).
   picker?: PickerState | null;
-  // What this chat's conversation is doing, for its own row in the picker.
-  pickerOwn?: OwnStatus;
   // A plugin command's panel, drawn in the conversation's place (null — none).
   panel?: CommandPanelView | null;
   // `/diff`: the working tree in a panel of its own — beside the conversation, or below
@@ -2673,7 +2670,7 @@ export function renderChatModal({
 }) {
   // A y/n or a question that arrives while the picker is up wins: the chat is drawn with
   // it, and the picker comes back once it is answered. So for a plugin's panel.
-  if (picker && !pendingQuestion && !pendingConfirm) return renderSessionPicker({ width, height, theme, picker, own: pickerOwn, now, error, fullscreen, docked, focused, hover, onPickRow });
+  if (picker && !pendingQuestion && !pendingConfirm) return renderSessionPicker({ width, height, theme, picker, now, error, fullscreen, docked, focused, hover, onPickRow });
   // A panel in the window look takes the conversation's place. A bottom strip does not: it
   // is composed over the chat at the end of this render, so everything above keeps drawing.
   if (panel && panel.look !== 'bottom' && !pendingQuestion && !pendingConfirm) return renderCommandPanel({ width, height, theme, panel, error, fullscreen, docked, focused, hover, onPickRow });
@@ -3061,12 +3058,11 @@ const pickerField = (prompt: string, value: string, caret: number, m: Record<str
     h(Text, { wrap: 'truncate' }, value.slice(caret + at.length)));
 };
 
-export function renderSessionPicker({ width, height, theme, picker, own = 'idle', now = Date.now(), error = null, fullscreen = false, docked = false, focused = true, hover = false, onPickRow }: {
+export function renderSessionPicker({ width, height, theme, picker, now = Date.now(), error = null, fullscreen = false, docked = false, focused = true, hover = false, onPickRow }: {
   width: number;
   height: number;
   theme: Theme | undefined;
   picker: PickerState;
-  own?: OwnStatus;
   now?: number;
   error?: string | null;
   fullscreen?: boolean;
@@ -3102,7 +3098,7 @@ export function renderSessionPicker({ width, height, theme, picker, own = 'idle'
     // Whose it is and what it is doing, in a word: this chat's own (and what it is
     // doing), one held here for its background tasks (and what it is doing), another
     // process's, an answer not seen yet; nothing when it is idle.
-    const status = rowStatus(r, own);
+    const status = rowStatus(r);
     const mark = status === 'held' ? { text: 'in use elsewhere', style: { color: m.warn } }
       : r.lock === 'ours' ? { text: status === 'idle' ? 'this chat' : `this chat · ${status}`, style: status === 'waiting' ? { color: m.warn } : { dim: true } }
       : r.lock === 'here' ? { text: status === 'idle' ? 'here' : `here · ${status}`, style: status === 'waiting' ? { color: m.warn } : { dim: true } }

@@ -1,13 +1,12 @@
 // The session picker (`/sessions`, the assistant's `sessions` key): the saved sessions of
 // the current project, newest first — Tab shows every session, grouped by project, the
 // current one first — filtered as the person types. A pure state machine, as ./ask.ts is: the
-// chat owns the disk and the pause, this file only what a key does to what is shown and
+// brain owns the disk and the pause, this file only what a key does to what is shown and
 // which action the chat must carry out. The two one-line fields — the filter and a new
 // name — are flowtty's `editorReducer`, the chat's own field, so caret motion, the kill
 // bindings and paste behave as they do there.
 import { editorReducer } from '@flowtty/core';
 import { keyGlyph } from '../playback/keys.js';
-import type { ConversationStatus } from './conversation-types.js';
 import type { SessionRow, SessionStatus } from './sessions.js';
 
 export type PickerKey = { name?: string; ctrl?: boolean; meta?: boolean; shift?: boolean; text?: string };
@@ -15,7 +14,7 @@ export type PickerMode = 'list' | 'rename' | 'delete';
 // `project` — the current project's sessions; `all` — every session, grouped by project.
 export type PickerScope = 'project' | 'all';
 export interface PickerState {
-  rows: SessionRow[];    // as `sessionRows` read them, newest first
+  rows: SessionRow[];    // as the brain lists them, newest first
   project: string | null; // the current project (null — none: the sessions at the top level)
   scope: PickerScope;
   filter: string;
@@ -71,13 +70,11 @@ export function pickerReload(state: PickerState, rows: SessionRow[], notice = ''
   return { ...next, cursor: at >= 0 ? at : Math.min(state.cursor, Math.max(0, matches.length - 1)) };
 }
 
-// A row's status as drawn: this chat's own session is its conversation's status — `done`
-// too, for an answer or a result that came while the picker covered the chat's end; a
-// session held here for its background tasks is the status the chat gives its row; any
-// other's is what `sessionRows` read from its file and lock (sessions.ts,
-// `SessionStatus`).
-export type OwnStatus = ConversationStatus;
-export const rowStatus = (row: SessionRow, own: OwnStatus): SessionStatus => (row.lock === 'ours' ? own : row.status ?? 'idle');
+// A row's status as drawn is the brain's own: its live conversations' work, a genuine
+// foreign lock (`held`), its seen-mark (`done`), else `idle` (sessions.ts, `SessionStatus`).
+// This chat's own session and one it holds for its background tasks are not special here —
+// the brain already says what they are doing; only their lock word is the client's (`here`).
+export const rowStatus = (row: SessionRow): SessionStatus => row.status ?? 'idle';
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;

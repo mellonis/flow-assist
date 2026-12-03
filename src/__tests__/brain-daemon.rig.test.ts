@@ -11,7 +11,7 @@ import path from 'node:path';
 import { SocketBrainClient, type ConnectFn } from '../server/client';
 import type { BrainEvent } from '../server/protocol';
 import { askKey } from '../assistant/ask';
-import { acquireLock } from '../assistant/sessions';
+import { acquireLock, newSessionId, releaseLock } from '../assistant/sessions';
 import { settleUntil as settleUntilShared } from './helpers/scripted';
 import { homeIn, listTree, sessionFiles, sessionIdOf } from './helpers/session-files';
 
@@ -1665,4 +1665,55 @@ test('post a working session over the wire: it waits outside the turn and lands 
   expect(sent).toContain('<plugin-message');
   expect(sent).toContain('outside while working');
   await settleUntil(() => ends.length === 2, 20_000);
+}, 30_000);
+
+
+test('the session list and its statuses cross the daemon wire, and its writes are the brain\'s', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'the listed answer' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  await listening(daemon);
+  await client.send('desk', 'the listed question');
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'), 20_000);
+  await settleUntil(() => sessionFiles(daemon.sessions).length > 0, 10_000);
+
+  // The list is the daemon's own: the answer is unread (`done`), the lock the brain's.
+  const sid = sessionIdOf(sessionFiles(daemon.sessions)[0]!);
+  let row = (await client.sessions()).find((r) => r.id === sid)!;
+  expect(row).toMatchObject({ id: sid, title: 'the listed question', status: 'done', lock: 'ours' });
+
+  // A rename is the brain's, and a live conversation's own saves keep it.
+  await client.rename(sid, 'renamed over the wire');
+  const home = homeIn(daemon.sessions, sid);
+  await settleUntil(() => {
+    try { return JSON.parse(fs.readFileSync(path.join(home, `${sid}.json`), 'utf8')).title === 'renamed over the wire'; } catch { return false; }
+  }, 10_000);
+
+  // The read mark is the one seen-mark, over the socket; the outcome stays untouched.
+  expect(await client.markRead(sid)).toEqual({ ok: true });
+  row = (await client.sessions()).find((r) => r.id === sid)!;
+  expect(row.status).toBe('idle');
+
+  // A session another live process holds is `held`, and every write is refused in the
+  // brain's own words; released, the brain moves it and deletes it.
+  const other = newSessionId();
+  const source = JSON.parse(fs.readFileSync(path.join(home, `${sid}.json`), 'utf8')) as Record<string, unknown>;
+  fs.writeFileSync(path.join(home, `${other}.json`), JSON.stringify({ ...source, id: other, title: 'a foreign session' }), { mode: 0o600 });
+  expect(acquireLock(home, other, 'another-process').status).toBe('acquired');
+  expect((await client.sessions()).find((r) => r.id === other)).toMatchObject({ status: 'held', lock: 'held' });
+  const dest = path.join(daemon.dir, 'project-b');
+  await expect(client.rename(other, 'too late')).rejects.toThrow(/open in another flow-assist process/);
+  await expect(client.moveToProject(other, dest)).rejects.toThrow(/open in another flow-assist process/);
+  await expect(client.remove(other)).rejects.toThrow(/open in another flow-assist process/);
+  releaseLock(home, other, 'another-process');
+
+  await client.moveToProject(other, dest);
+  const movedHome = homeIn(daemon.sessions, other);
+  expect(JSON.parse(fs.readFileSync(path.join(movedHome, `${other}.json`), 'utf8')).project).toBe(dest);
+  await client.remove(other);
+  expect(fs.existsSync(path.join(movedHome, `${other}.json`))).toBe(false);
 }, 30_000);

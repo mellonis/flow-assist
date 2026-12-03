@@ -22,8 +22,8 @@ import { copyTarget, copyToClipboard } from '../assistant/copy.js';
 import { cdChatTarget, realOf, shellAutoRun, shellRoots, startNote, tildePath } from '../assistant/shell.js';
 import {
   JOURNAL_DAYS, KEEP_SESSIONS, acquireLock, closeSession, cutTitle, journalPath, subJournalPath, listSessions, loadSession, lockPath,
-  dropEmptyDirs, moveSessionToProject, pickToContinue, projectHome, projectSessions, pruneSessions, removeSession, renameSession, sessionFingerprint,
-  sessionRows, sessionTitle, sessionWhen, sessionsDir, sweepJournals, type Session, type SessionRow,
+  pickToContinue, projectSessions, pruneSessions, sessionFingerprint,
+  sessionTitle, sessionWhen, sessionsDir, sweepJournals, type Session, type SessionRow,
 } from '../assistant/sessions.js';
 import { exportMarkdown, readJournal, rowOf, type JournalEvent } from '../assistant/journal.js';
 import { pickerKey, pickerReload, pickerStart, type PickerAction, type PickerState } from '../assistant/session-picker.js';
@@ -694,14 +694,53 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // mode (`pickerRows`, through a ref — it is defined further down).
           const missedRef = ui.useRef(false);
           const pickerRowsRef = ui.useRef<(() => SessionRow[]) | null>(null);
+          const pickerRowsCache = ui.useRef<SessionRow[]>([]);
+          // A list read started before the picker closes must not open it again.
+          const pickerOpenSeq = ui.useRef(0);
           const setPicker = (value: PickerState | null) => {
             let next = value;
-            if (!next) missedRef.current = false;
+            if (!next) { missedRef.current = false; pickerOpenSeq.current++; }
             else if (next.mode === 'list' && missedRef.current && pickerRowsRef.current) {
               missedRef.current = false;
               next = pickerReload(next, pickerRowsRef.current(), next.notice);
             }
             pickerRef.current = next; setPickerState(next); if (!next) markSeenRef.current(); host.notify();
+          };
+          // The list as the picker draws it, as the BRAIN lists it (`client.sessions`): the
+          // brain's statuses (its live conversations' work, a genuine foreign lock, its
+          // seen-mark) and the outcome a session declared. The only thing this process adds
+          // is the lock word `here` — a session the brain runs that is not the one on screen.
+          const mapPickerRows = (read: SessionRow[]): SessionRow[] => {
+            // A session put away unread that another process holds now, or whose file reads
+            // as read, is no longer owed here, nor is one whose file is gone (`forget` and
+            // `keepUnseen` redraw only when they dropped one). The read covers every project.
+            for (const r of read) if (r.lock === 'held' || (r.lock === 'free' && r.status !== 'done')) registryRef.current!.forget(r.id);
+            registryRef.current!.keepUnseen(read.map((r) => r.id));
+            return read.map((r) => (r.lock === 'ours' && r.id !== convRef.current!.sessionId ? { ...r, lock: 'here' } : r));
+          };
+          // What a synchronous reader sees (`setPicker`'s catch-up on returning to the list);
+          // every action that changes the list replaces it with a fresh read.
+          const pickerRows = (): SessionRow[] => pickerRowsCache.current;
+          const refreshPickerRows = async (): Promise<SessionRow[]> => {
+            const rows = mapPickerRows(await client.sessions());
+            pickerRowsCache.current = rows;
+            return rows;
+          };
+          pickerRowsRef.current = pickerRows;
+          // The statuses of the sessions the brain runs now, from its read side — the
+          // cached list is read when the picker opens and after a write, but a turn that
+          // ends while the picker covers the chat must move its row at once.
+          const pickerLive = (state: PickerState): PickerState => {
+            const live = new Map(client.snapshot().conversations.map((c) => [c.id, c.status]));
+            if (!live.size) return state;
+            let moved = false;
+            const rows = state.rows.map((r) => {
+              const status = live.get(r.id);
+              if (!status || status === r.status) return r;
+              moved = true;
+              return { ...r, status };
+            });
+            return moved ? { ...state, rows } : state;
           };
           // A plugin command's panel (`ctx.openPanel`, src/assistant/command-panel.ts),
           // drawn in the conversation's place as the picker is; null — none. Its rows are
@@ -1745,9 +1784,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // The question took the picker's place; the switch was refused after it (the
               // session is open in another process): the picker comes back with the notice.
               if (!fromPicker) return;
-              const rows = pickerRows();
-              const now = rows.find((r) => r.id === id);
-              setPicker(pickerReload(pickerStart(rows, conv.currentProject()), rows, now?.lock === 'held' ? `"${title || id}" is open in another flow-assist process — it cannot be opened here` : ''));
+              void refreshPickerRows().then((rows) => {
+                const cur = pickerRef.current;
+                if (!cur) return;
+                const now = rows.find((r) => r.id === id);
+                setPicker(pickerReload(pickerStart(rows, convRef.current!.currentProject()), rows, now?.lock === 'held' ? `"${title || id}" is open in another flow-assist process — it cannot be opened here` : ''));
+              });
             });
           };
           // A session left while it works or waits is still loaded here, holding its lock: the
@@ -1799,27 +1841,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             host.notify();
             return true;
           };
-          // The list as the picker draws it: a session this process holds that is not the one
-          // on screen — left while it works or waits — reads `here`, with what the
-          // registry says it is doing (`working` while it runs). It reads through refs
-          // only, so the listener below, bound once, reads what is current.
-          const pickerRows = (): SessionRow[] => {
-            const read = sessionRows(sessDirRef.current!, registryRef.current!.lockToken);
-            // A session put away unread that another process holds now, or whose file reads
-            // as read, is no longer owed here, nor is one whose file is gone (`forget` and
-            // `keepUnseen` redraw only when they dropped one). The read covers every project.
-            for (const r of read) if (r.lock === 'held' || (r.lock === 'free' && r.status !== 'done')) registryRef.current!.forget(r.id);
-            registryRef.current!.keepUnseen(read.map((r) => r.id));
-            return read.map((r) => {
-              if (r.lock !== 'ours' || r.id === convRef.current!.sessionId) return r;
-              // What the session is doing comes from the read side's list (the client's
-              // snapshot), never from this process's own registry — a daemon's conversations
-              // say `working` and `waiting` the same way.
-              const status = client.snapshot().conversations.find((c) => c.id === r.id)?.status;
-              return status ? { ...r, lock: 'here', status } : r;
-            });
-          };
-          pickerRowsRef.current = pickerRows;
           // An open picker follows the registry: when a session held here is put away (or
           // one is left to run headless), the list is read again — in its list mode only,
           // since a reload returns to it and would drop a rename being typed or a delete
@@ -1829,7 +1850,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const p = pickerRef.current;
             if (!p || !sessDirRef.current) return;
             if (p.mode !== 'list') { missedRef.current = true; return; }
-            setPicker(pickerReload(p, pickerRows(), p.notice));
+            void refreshPickerRows().then((rows) => {
+              const cur = pickerRef.current;
+              if (cur) setPicker(pickerReload(cur, rows, cur.notice));
+            });
           }), []);
           // The picker: the list is read here, after a rename or a delete, and when the
           // registry changes (above) — never per keystroke; the filter runs over what was
@@ -1851,7 +1875,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             setPager(null);
             dropPanel();
             closeDiff();
-            setPicker(pickerStart(pickerRows(), conv.currentProject()));
+            // The list is the brain's, read when it opens — never per keystroke; the
+            // filter runs over what was read. A picker closed before the answer comes
+            // back stays closed.
+            const seq = pickerOpenSeq.current;
+            void refreshPickerRows().then((rows) => {
+              if (pickerOpenSeq.current === seq) setPicker(pickerStart(rows, convRef.current!.currentProject()));
+            });
           };
           // What a picker key asked for (session-picker.ts' `PickerAction`).
           const pickerAction = (a: PickerAction) => {
@@ -1859,6 +1889,19 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             if (!sessDir || !p) return;
             const titleOf = (id: string) => p.rows.find((r) => r.id === id)?.title || id;
             const dirOf = (id: string) => p.rows.find((r) => r.id === id)?.dir ?? sessDir;
+            // The list the brain changed, read again, then drawn with what happened.
+            const showPickerNotice = (notice: string) => {
+              void refreshPickerRows().then((rows) => {
+                const cur = pickerRef.current;
+                if (cur) setPicker(pickerReload(cur, rows, notice));
+              });
+            };
+            // The brain names no session it cannot find; the picker's row still knows the
+            // title, so a file gone reads as one sentence rather than a bare id.
+            const refusal = (e: unknown, title: string): string => {
+              const message = e instanceof Error ? e.message : String(e);
+              return /: no session /.test(message) ? `"${title}" is gone — its file was removed` : message;
+            };
             switch (a.kind) {
               case 'close': setPicker(null); return;
               case 'new': if (startNew()) setPicker(null); return;
@@ -1866,59 +1909,42 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (openSession(a.id, titleOf(a.id), dirOf(a.id), true)) { setPicker(null); return; }
                 // Taken by another process since the list was read: the picker stays,
                 // re-read.
-                const rows = pickerRows();
-                const now = rows.find((r) => r.id === a.id);
-                setPicker(pickerReload(p, rows, now?.lock === 'held' ? `"${titleOf(a.id)}" is open in another flow-assist process — it cannot be opened here` : ''));
+                void refreshPickerRows().then((rows) => {
+                  const cur = pickerRef.current;
+                  if (!cur) return;
+                  const now = rows.find((r) => r.id === a.id);
+                  setPicker(pickerReload(cur, rows, now?.lock === 'held' ? `"${titleOf(a.id)}" is open in another flow-assist process — it cannot be opened here` : ''));
+                });
                 return;
               }
               case 'rename': {
+                // The brain owns the title: a live session's own conversation carries it,
+                // a parked session's file is written under its lock. A refusal is the
+                // brain's own words, drawn as the notice.
                 const title = cutTitle(a.title);
-                // A session a conversation here holds — this chat's, or one held for its
-                // background tasks — is renamed through that conversation, so its own saves
-                // keep the new title; any other through its file.
-                const live = registryRef.current!.bySession(a.id);
-                let outcome = 'renamed';
-                if (live) { live.title = title; live.save(); }
-                else outcome = renameSession(dirOf(a.id), a.id, title, lockToken);
-                const notice = outcome === 'held' ? `"${titleOf(a.id)}" is open in another flow-assist process — it cannot be renamed here`
-                  : outcome === 'missing' ? `"${titleOf(a.id)}" is gone — its file was removed`
-                  : outcome === 'ours' ? `"${titleOf(a.id)}" could not be renamed here — this process holds its lock`
-                  : `Renamed to «${title}»`;
-                setPicker(pickerReload(p, pickerRows(), notice));
+                void client.rename(a.id, title).then(
+                  () => showPickerNotice(`Renamed to «${title}»`),
+                  (e: unknown) => showPickerNotice(refusal(e, titleOf(a.id))),
+                );
                 return;
               }
               case 'delete': {
-                const done = removeSession(dirOf(a.id), a.id, lockToken);
-                if (done === 'deleted') dropEmptyDirs(dirOf(a.id), sessDir); // a project's last one
-                const notice = done === 'deleted' ? `Deleted «${titleOf(a.id)}»`
-                  : done === 'held' ? `"${titleOf(a.id)}" is open in another flow-assist process — it cannot be deleted`
-                  : a.id !== conv.sessionId ? `"${titleOf(a.id)}" is still open here — it cannot be deleted until it is put away (when its turn, its children and its background shells have ended, and any subagent you started is stopped)`
-                  : `"${titleOf(a.id)}" is the session in this chat — it cannot be deleted from here`;
-                setPicker(pickerReload(p, pickerRows(), notice));
+                void client.remove(a.id).then(
+                  () => showPickerNotice(`Deleted «${titleOf(a.id)}»`),
+                  (e: unknown) => showPickerNotice(refusal(e, titleOf(a.id))),
+                );
                 return;
               }
               case 'move': {
                 // The picker itself already refused a held row, this chat's own, and one
-                // already here (session-picker.ts, purely, off the row it read); this
+                // already here (session-picker.ts, purely, off the row it read); the brain
                 // re-checks all three with the lock, since that row can be stale by the
-                // time the key lands, and does the actual move (sessions.ts).
-                const from = dirOf(a.id);
-                const dest = conv.currentProject();
-                const outcome = moveSessionToProject(from, a.id, sessDir, dest, lockToken);
-                if (outcome === 'moved') {
-                  dropEmptyDirs(from, sessDir); // the project's last session there, its mirror dir too
-                  // A background task, or a fork, still writing to this id by its OLD home
-                  // would otherwise miss it (sessions-journal-spec.md, "sessions per project" — `conv.homes`).
-                  if (conv.homes.has(a.id)) conv.homes.set(a.id, projectHome(sessDir, dest));
-                }
-                const notice = outcome === 'moved' ? `Moved «${titleOf(a.id)}» to ${dest ? tildePath(dest) : 'no project'}`
-                  : outcome === 'held' ? `"${titleOf(a.id)}" is open in another flow-assist process — it cannot be moved`
-                  : outcome === 'ours' && a.id !== conv.sessionId ? `"${titleOf(a.id)}" is still open here — it cannot be moved until it is put away (when its turn, its children and its background shells have ended, and any subagent you started is stopped)`
-                  : outcome === 'ours' ? `"${titleOf(a.id)}" is the session in this chat — switch away first`
-                  : outcome === 'here' ? `"${titleOf(a.id)}" is already in this project`
-                  : outcome === 'missing' ? `"${titleOf(a.id)}" is gone — its file was removed`
-                  : `"${titleOf(a.id)}" could not be moved — a session already exists there`;
-                setPicker(pickerReload(p, pickerRows(), notice));
+                // time the key lands, and does the actual move.
+                const dest = convRef.current!.currentProject();
+                void client.moveToProject(a.id, dest).then(
+                  () => showPickerNotice(`Moved «${titleOf(a.id)}» to ${dest ? tildePath(dest) : 'no project'}`),
+                  (e: unknown) => showPickerNotice(refusal(e, titleOf(a.id))),
+                );
                 return;
               }
             }
@@ -4281,7 +4307,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 : `⏸ ${tooSmall(shownChild)}`)
               : null,
             pendingQuestion: ownHeldNow ? null : pendingQuestion ?? (!watching && shownChild?.kind === 'ask' && shownShape === 'block' && !childHeld ? shownChild.request.state : null),
-            picker,
+            picker: picker ? pickerLive(picker) : null,
             // A plugin command's panel: its rows as the plugin gives them now, its keys
             // with their caps.
             panel: panel ? (() => {
@@ -4358,10 +4384,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (top.onCursor) observe(panelRows(q).rows[index]?.id);
               }
             },
-            // What this chat's conversation is doing, for its own row: a y/n or a question
-            // waits, a turn or a `!command` runs, or an answer or a result came while the
-            // picker covered the chat's end (`done`).
-            pickerOwn: conv.status,
             queued: queued.map((m) => m.text),
             // What the last queued message waits for: the turn's next step, or its end
             // (held, ⇥) — none outside a turn, where it goes when the command ends.

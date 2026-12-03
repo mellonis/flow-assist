@@ -243,6 +243,33 @@ const ConfirmPrompt = z.looseObject({
 const WriteOrigin = z.enum(['person', 'plugin', 'model-shell'])
   .meta({ id: 'WriteOrigin', description: 'Who wrote a message into a living session.' });
 
+// How a session's work ended, as `set_outcome` declared it: the same object the session
+// file carries. Additive: a reader that knows no outcome ignores the key.
+const Outcome = z.looseObject({
+  status: z.enum(['done', 'failed']),
+  artifact: z.string().optional(),
+  summary: z.string().optional(),
+  at: z.string(),
+}).meta({ id: 'Outcome', description: "How a session's work ended, as the model's set_outcome declared it." });
+
+// One session as the brain lists it for the picker: the file's own fields and the brain's
+// status. `status` is the five-value vocabulary the picker already draws; `held` is a
+// genuinely foreign lock, `done` the brain's seen-mark. `outcome` rides along and changes
+// no status.
+const SessionRow = z.looseObject({
+  id: z.string(),
+  title: z.string(),
+  project: z.string().nullable(),
+  status: z.enum(['working', 'waiting', 'done', 'held', 'idle']),
+  outcome: Outcome.optional(),
+  updatedAt: z.string(),
+  lock: z.enum(['free', 'ours', 'held', 'here']).optional(),
+  bytes: z.number().optional(),
+  turns: z.number().optional(),
+  text: z.string().optional(),
+  dir: z.string().optional(),
+}).meta({ id: 'SessionRow', description: 'One session as the brain lists it for the picker.' });
+
 // What an answer verb did: the ask it named was settled, it was already settled (first
 // submit wins), or the verb refused in its own words. The daemon carries this object under
 // a reply's `outcome`, beside the `ok`/`stale`/`error` words a wagon-1 client reads.
@@ -282,6 +309,12 @@ const SetQuestionRequest = request({ op: z.literal('setQuestion'), id: z.string(
 const AnswerQuestionRequest = request({ op: z.literal('answerQuestion'), id: z.string(), state: AskState }).meta({ id: 'AnswerQuestionRequest' });
 const StepParentAskRequest = request({ op: z.literal('stepParentAsk'), id: z.string(), state: AskState, node: z.string().optional() }).meta({ id: 'StepParentAskRequest' });
 const MarkReadRequest = request({ op: z.literal('markRead'), id: z.string() }).meta({ id: 'MarkReadRequest' });
+// The picker's session list and its writes: the brain reads the list and holds the
+// sessions' locks; `moveToProject` names the project's mirror or null for the top level.
+const SessionsRequest = request({ op: z.literal('sessions') }).meta({ id: 'SessionsRequest' });
+const RenameRequest = request({ op: z.literal('rename'), id: z.string(), title: z.string() }).meta({ id: 'RenameRequest' });
+const MoveToProjectRequest = request({ op: z.literal('moveToProject'), id: z.string(), project: z.string().nullable() }).meta({ id: 'MoveToProjectRequest' });
+const RemoveRequest = request({ op: z.literal('remove'), id: z.string() }).meta({ id: 'RemoveRequest' });
 const AskConfirmRequest = request({ op: z.literal('askConfirm'), id: z.string(), request: ConfirmPrompt, name: z.enum(['agent', 'skill']).optional() }).meta({ id: 'AskConfirmRequest' });
 const AskUserRequest = request({ op: z.literal('askUser'), id: z.string(), questions: z.array(AskQuestion) }).meta({ id: 'AskUserRequest' });
 const EnqueueRequest = request({ op: z.literal('enqueue'), id: z.string(), text: z.string(), origin: WriteOrigin.optional() }).meta({ id: 'EnqueueRequest' });
@@ -296,6 +329,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   SnapshotRequest, AttachRequest, SubscribeRequest, EventsRequest,
   SendRequest, StopRequest, AnswerConfirmRequest, AnswerAskRequest,
   SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest,
+  SessionsRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
   AskConfirmRequest, AskUserRequest, EnqueueRequest, ResumeRequest, PostRequest,
 ]).meta({ id: 'WireRequest', description: 'One request: a verb and its arguments, matched to its reply by `n`.' });
 
@@ -309,6 +343,7 @@ const OkReply = z.looseObject({
   snapshot: BrainSnapshot.optional(),
   conversations: z.array(ConversationInfo).optional(),
   rows: z.array(AttachedRows).optional(),
+  sessions: z.array(SessionRow).optional(),
   state: AskState.optional(),
   outcome: AnswerOutcome.optional(),
 }).meta({ id: 'OkReply' });
@@ -338,4 +373,4 @@ export const WireFrame = z.union([WireRequest, WireReply, WirePush]).meta({ id: 
 /** The frame schemas, under the names a consumer asks for them. */
 export const wireSchemas = { frame: WireFrame, request: WireRequest, reply: WireReply, push: WirePush } as const;
 
-export { Attached, BrainEvent, BrainSnapshot, ConversationInfo, EndData, RowData };
+export { Attached, BrainEvent, BrainSnapshot, ConversationInfo, EndData, Outcome, RowData, SessionRow };
