@@ -109,7 +109,7 @@ async function run(model: string, mode: ToolLoading, task: { ask: string; expect
   const runs = res.toolRuns;
   const found = runs.some((r) => r.name === task.expect && r.outcome !== 'error');
   if (show) {
-    console.log(`    you   › ${task.ask}`);
+    console.log(`    you   ❯ ${task.ask}`);
     for (const r of runs) console.log(`    tool  ⚙ ${r.name}(${JSON.stringify(r.args).slice(0, 80)}) → ${r.outcome}`);
     console.log(`    model ‹ ${res.content.replace(/\s+/g, ' ').slice(0, 120)}\n`);
   }

@@ -1,11 +1,13 @@
 // The `/btw` aside: a one-shot side question about the conversation, answered from it
 // without entering its history. `btwWrap` frames the question under the fixed
 // instructions below; `btwAnswer` sends ONE completion request over the messages it is
-// handed — no tools offered, no tool loop, no silent retry (`retries: 0`). Which wire
-// answers is the provider's own, and a caller may hand its own `round` (the seam a test
-// injects, the same shape as `AgentOpts.chatRound`). `btwMode` reads `ui.btw` — where
-// the answer is presented. The question row keeps the cut the ask saw (`BtwCut`), and
-// `cleanCutApi`/`closeOpenTurn` shape the history a branch of this conversation copies.
+// handed — no tools offered, no tool loop, no silent retry (`retries: 0`). The
+// provider's own wire sends it; a caller may hand its own `round` (the seam a test
+// injects, the same shape as `AgentOpts.chatRound`). An ask's limit and the words a
+// failed ask lands as stand here too (`BTW_TIMEOUT_MS`, `btwTimeoutError`,
+// `BTW_CLOSED_ERROR`). `btwMode` reads `ui.btw` — where the answer is presented. The
+// question row keeps the cut the ask saw (`BtwCut`), and `cleanCutApi`/`closeOpenTurn`
+// shape the history a branch of this conversation copies.
 
 import type { ToolDef } from '../loader/tools.js';
 import type { ChatMessage, ChatRoundResult, TokenUsage } from './agent.js';

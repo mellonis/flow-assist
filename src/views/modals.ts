@@ -823,9 +823,10 @@ export function nextFoldLevel(folds: FoldState, rows: readonly ChatRow[]): FoldS
   const lines = rows.filter((r) => r.foldLine === true && !!r.fold);
   const cap = (r: ChatRow) => String(r.fold ?? '').split(':')[1] === 'calls';
   const shut = (r: ChatRow) => !isOpen(folds, r.fold!);
-  // Every record body the level holds back, by id: the records drawn one line each, and
-  // those still inside a closed stretch — the same numbering `recordRows` draws them
-  // with (`stretchRecordIds`).
+  // Every record body the level holds back, by id: the records the draw numbered
+  // (`recordIdsOf` — what the draw latches each at) and those still inside a closed
+  // stretch (`stretchRecordIds` — the counts' own list, which drifts with the counts
+  // where counts and `rowRecords` disagree).
   const recordIds = (r: ChatRow): string[] => (r.record ? [r.fold!] : r.group ? stretchRecordIds(r) : []);
   // A block — a stretch, a trail, a view — still folded while the global state is open:
   // opening that is the level, and the records wait beneath it.
@@ -1095,8 +1096,9 @@ function recordBody(kind: RecordKind, run: ToolRun | undefined, head: ChatRow, i
 
 // Whether a stretch's family has ever latched (the summary's id, its arrival anchor
 // `<group id>:0`, or one of its records' ids is in `settled`): the mark of a real
-// arrival on an earlier draw. A peek removes only the id it presses (`toggleFold`), so
-// an arrived family always keeps its anchor — while a state a caller built by hand, its
+// arrival on an earlier draw. A peek removes only the id it presses (`toggleFold`) and
+// leaves the family its anchor; a latch (`flipFolds`, `nextFoldLevel`) throws every
+// anchor away and the next draw stamps them again. A state a caller built by hand, its
 // `except` naming a summary nothing has stamped, holds no mark and draws no arrivals of
 // its own.
 function familySettled(folds: RowOpts['folds'], groupId: string): boolean {

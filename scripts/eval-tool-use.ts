@@ -91,7 +91,7 @@ async function trial(model: string, variant: Variant, show = false): Promise<Tur
     const res = await agentChat(messages, { baseUrl, model, token: token || 'fake', maxRounds: 8, toolCtx: { plan: trialPlan }, onLive: () => {}, onLiveCommit: () => {}, ...(FAKE ? { chatRound: fakeRound } : {}) });
     history = [...history, { role: 'user', content: text }, ...(variant === 'api' ? res.transcript : [{ role: 'assistant', content: res.content }])];
     if (show) {
-      console.log(`    you   › ${text.length > 90 ? `${text.slice(0, 90)}…` : text}`);
+      console.log(`    you   ❯ ${text.length > 90 ? `${text.slice(0, 90)}…` : text}`);
       for (const r of res.toolRuns) console.log(`    tool  ⚙ ${r.name}(${JSON.stringify(r.args).slice(0, 110)}) → ${r.outcome}`);
       if (!res.toolRuns.length) console.log('    tool  · (none called)');
       console.log(`    model ‹ ${res.content.replace(/\s+/g, ' ').slice(0, 160)}`);
