@@ -6,7 +6,9 @@
 // for later is an idempotent request id on the wire. An `attach` is a read and is the one
 // frame a drop carries again, whose answer the caller waits for.
 import { afterEach, expect, test } from 'bun:test';
+import fs from 'node:fs';
 import { WIRE_V } from '@flow-assist/wire';
+import { WRITE_ORIGINS } from '../../assistant/conversation-types.ts';
 import { SocketBrainClient, type ClientSocket, type ConnectFn } from '../client.ts';
 
 const waitUntil = async (ok: () => boolean, ms = 2_000, what = 'the condition'): Promise<void> => {
@@ -326,3 +328,12 @@ const C = {
     pendingConfirm: null, pendingQuestion: null, queued: [], autoMode: 'ask', continueOffer: false, emptyAnswer: false,
   },
 };
+
+test('the host and the wire name one origin vocabulary', () => {
+  const artifact = JSON.parse(fs.readFileSync(new URL('../../../packages/wire/schema.json', import.meta.url), 'utf8')) as {
+    $defs: { WriteOrigin: { enum: string[] } };
+  };
+  // One list, two faces: the host's runtime vocabulary and the artifact a client generates
+  // from. A value added to one without the other fails here.
+  expect([...artifact.$defs.WriteOrigin.enum].sort()).toEqual([...WRITE_ORIGINS].sort());
+});

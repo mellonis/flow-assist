@@ -56,6 +56,8 @@ import { realOf, runMark, within } from './shell.js';
 import { addCalls, callRun, readChange, readParts, type CallRun, type TurnPart } from './step.js';
 import type { ChangeView } from './diff.js';
 import type { TokenUsage } from './agent.js';
+import type { Outcome } from './conversation-types.js';
+import { OUTCOME_AT, outcomeInput } from './outcome.js';
 
 export const SESSION_VERSION = 1;
 // What the state file keeps of a long conversation: the summary plus this many latest
@@ -81,6 +83,9 @@ export interface Session {
   effort?: string;                      // the thinking level it names (../thinking.ts); absent — the model's own
   // `id` is `t3`, or a number in an older file, which `Plan.load` reads as `t3`.
   plan: { id: number | string; text: string; status: string }[];
+  // How the session's work ended, declared by `set_outcome`; absent — it has not said.
+  // Additive: `version` stays 1, and a reader that knows no outcome ignores the key.
+  outcome?: Outcome;
   usage: TokenUsage | null;
   prompts: string[];                   // ↑/↓ history of the field
   draft: string;                       // what was typed and not sent
@@ -364,6 +369,26 @@ export function saveSession(dir: string, s: Session): SessionFingerprint {
 // A saved subject; an old session may hold a number there.
 const subjectOf = (v: unknown): string | null => (typeof v === 'string' || typeof v === 'number' ? String(v) : null);
 
+// A saved outcome, held to the closed status union and the declaration's own shape
+// (src/assistant/outcome.ts): a value a reader could not name (a hand edit, a file from a
+// future host) reads as no outcome at all — a session is never dropped for it. A break a
+// hand wrote becomes a space, exactly as the writer cleaned it; a value over the cap or a
+// stamp that is not the conversation's ISO instant reads as no declaration. The stamp is
+// the conversation's, and only one in its shape counts.
+const outcomeRead = (v: unknown): Outcome | undefined => {
+  if (!v || typeof v !== 'object') return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o.at !== 'string' || !OUTCOME_AT.test(o.at)) return undefined;
+  const made = outcomeInput({ status: o.status, artifact: o.artifact, summary: o.summary });
+  if (typeof made === 'string') return undefined;
+  return {
+    status: made.status,
+    at: o.at,
+    ...(made.artifact ? { artifact: made.artifact } : {}),
+    ...(made.summary ? { summary: made.summary } : {}),
+  };
+};
+
 // Views as a session keeps them: records — the renderer's kind and the tool's data —
 // never drawn rows. Two readings on the way in: a view saved while its tool still ran
 // (the process ended mid-command) is `failed`, or its clock would tick forever after
@@ -428,6 +453,7 @@ export function loadSession(dir: string, id: string): Session | null {
       messages: normalizeViews(normalizeParts(s.messages)),
       summary: typeof s.summary === 'string' ? s.summary : '',
       plan: Array.isArray(s.plan) ? s.plan : [],
+      outcome: outcomeRead(s.outcome),
       usage: s.usage ?? null,
       prompts: Array.isArray(s.prompts) ? s.prompts.map(String) : [],
       draft: typeof s.draft === 'string' ? s.draft : '',

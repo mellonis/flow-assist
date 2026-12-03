@@ -31,7 +31,7 @@ import { SKILL_TOOL } from './skill-file.js';
 import { maxAutoOf } from './agent-start.js';
 import { RESTART_NOTE, type ConfigChange } from '../config/load.js';
 import { keyGlyph } from '../playback/keys.js';
-import { answerAt, frameItem, frameSteered, type ChatMsg, type ChildSpec, type ConversationKind, type InboxItem, type Queued, type SendOptions } from './conversation-types.js';
+import { answerAt, frameItem, frameSteered, type ChatMsg, type ChildSpec, type ConversationKind, type InboxItem, type OutcomeInput, type Queued, type SendOptions } from './conversation-types.js';
 import type { Conversation } from './conversation.js';
 
 // A plain object holding every enumerable service, inherited ones included.
@@ -67,12 +67,15 @@ export interface TurnShape {
   taskCap?: boolean;
   withholdTools: readonly string[];
 }
-export const ONESHOT_WITHHELD: readonly string[] = ['subagent', 'remind', 'ask_parent', 'answer_child'];
+// What is withheld per kind. `set_outcome` is a session's bookkeeping: a child's word
+// about its own work is its result and a one-shot run keeps no session, so the tool is
+// withheld in all three kinds — a tool that can never work is not offered.
+export const ONESHOT_WITHHELD: readonly string[] = ['subagent', 'remind', 'ask_parent', 'answer_child', 'set_outcome'];
 // A session has nobody above it to ask.
 export const SESSION_WITHHELD: readonly string[] = ['ask_parent'];
 // A child cannot put a question to anyone, so `ask_user` is not offered to it.
-export const TASK_WITHHELD: readonly string[] = ['ask_user', 'answer_child'];
-export const SUBAGENT_WITHHELD: readonly string[] = ['remind', 'ask_user'];
+export const TASK_WITHHELD: readonly string[] = ['ask_user', 'answer_child', 'set_outcome'];
+export const SUBAGENT_WITHHELD: readonly string[] = ['remind', 'ask_user', 'set_outcome'];
 // A child whose writes are `deny` is offered no write tools at all: these names join the
 // `withholdTools` `startChild` merges — the child's own turns and every run a tool starts
 // for it alike. Withholding is presentation, not the fence: the child's `always-no` policy
@@ -530,6 +533,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       withholdTools: shape.withholdTools,
       toolCtx: {
         plan: c.plan,
+        // How the model's work ended, recorded on THIS session: the conversation stamps
+        // the time, journals one note row and saves the session. A child's word about its
+        // own work is its result — never the session's outcome.
+        setOutcome: c.kind === 'session' ? (o: OutcomeInput) => c.setOutcome(o) : undefined,
         shell: c.shell,
         // The background shells of this conversation: started, read and ended by the model's
         // tools (src/loader/tools-shell.ts), and by no other conversation's.

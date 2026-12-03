@@ -78,6 +78,10 @@ left behind and is not in the branch. Mid-turn is allowed. A `/btw` fork does th
 at a side question, but its session takes the question as its title — not `… (fork)`
 (A side question: `/btw`).
 
+The branch carries what came before as it was said — a copied `Outcome:` line is the
+parent's own work ended — but the BRANCH's outcome is undeclared until the work in the
+branch declares one itself (`How the work ends: the outcome`).
+
 ### Where sessions live, the journal and `/export`
 
 Sessions live in `sessions/` in the
@@ -1374,3 +1378,23 @@ A daemon that does not come up is a failure: `the daemon did not come up — see
 back. A lock held by a live process that is not flow-assist is left alone: the raise is
 refused by the lock's own words (`held by another daemon (pid N, since …)`), and
 `serve --stop` says `no daemon is running`.
+
+## How the work ends: the outcome
+
+The assistant can declare how its work ended with the `set_outcome` tool — `done` or
+`failed`, with an artifact and one line of summary. **"Done" is an artifact**: a draft MR,
+a ticket, a URL — something you can look at outside the process — not a feeling about the
+work. The declaration is not a gate: the chat goes on if you write again, and a later
+declaration replaces the earlier one whole. You read it as one note line, `Outcome: done ·
+draft MR !123`. A session that declares nothing stays unresolved — the honest "I do not
+know" — and is the one a resume is for.
+
+## Acting on a session from outside: `resume` and `post`
+
+The daemon's clients can write into a living session over its socket. `resume` sends your
+own words — the standard recovery line is "No outcome is set — read your journal, check
+what is already done, finish, and set an outcome." — and follows the chat's queue: an idle
+session starts a turn, a working one queues. `post` is data from another system, a plugin:
+it lands framed as a plugin's message and never as your words. A `resume` queued onto a
+turn that fails waits with your other queued messages instead of starting a turn of its
+own.

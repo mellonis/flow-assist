@@ -230,6 +230,12 @@ const ConfirmPrompt = z.looseObject({
   hint: z.string(),
 }).meta({ id: 'ConfirmPrompt', description: "A y/n the chat's own flows open." });
 
+// Who wrote a message into a living session: the person's own voice, a plugin's (data,
+// framed as such), or a process a model's command started. `send`, `enqueue`, `resume` and
+// `post` carry it; the daemon refuses a voice the verb does not take.
+const WriteOrigin = z.enum(['person', 'plugin', 'model-shell'])
+  .meta({ id: 'WriteOrigin', description: 'Who wrote a message into a living session.' });
+
 // What an answer verb did: the ask it named was settled, it was already settled (first
 // submit wins), or the verb refused in its own words. The daemon carries this object under
 // a reply's `outcome`, beside the `ok`/`stale`/`error` words a wagon-1 client reads.
@@ -253,7 +259,9 @@ const SnapshotRequest = request({ op: z.literal('snapshot') }).meta({ id: 'Snaps
 const AttachRequest = request({ op: z.literal('attach') }).meta({ id: 'AttachRequest' });
 const SubscribeRequest = request({ op: z.literal('subscribe') }).meta({ id: 'SubscribeRequest' });
 const EventsRequest = request({ op: z.literal('events') }).meta({ id: 'EventsRequest' });
-const SendRequest = request({ op: z.literal('send'), id: z.string(), text: z.string(), opts: SendOpts.optional() }).meta({ id: 'SendRequest' });
+// `send` and `enqueue` are person-voiced: `origin` is optional (absent is a wagon-1 client
+// and today's behaviour), and a declared one that is not the person's is refused.
+const SendRequest = request({ op: z.literal('send'), id: z.string(), text: z.string(), opts: SendOpts.optional(), origin: WriteOrigin.optional() }).meta({ id: 'SendRequest' });
 const StopRequest = request({ op: z.literal('stop'), id: z.string(), key: z.string() }).meta({ id: 'StopRequest' });
 const AnswerConfirmRequest = request({
   op: z.literal('answerConfirm'),
@@ -269,13 +277,19 @@ const StepParentAskRequest = request({ op: z.literal('stepParentAsk'), id: z.str
 const MarkReadRequest = request({ op: z.literal('markRead'), id: z.string() }).meta({ id: 'MarkReadRequest' });
 const AskConfirmRequest = request({ op: z.literal('askConfirm'), id: z.string(), request: ConfirmPrompt, name: z.enum(['agent', 'skill']).optional() }).meta({ id: 'AskConfirmRequest' });
 const AskUserRequest = request({ op: z.literal('askUser'), id: z.string(), questions: z.array(AskQuestion) }).meta({ id: 'AskUserRequest' });
-const EnqueueRequest = request({ op: z.literal('enqueue'), id: z.string(), text: z.string() }).meta({ id: 'EnqueueRequest' });
+const EnqueueRequest = request({ op: z.literal('enqueue'), id: z.string(), text: z.string(), origin: WriteOrigin.optional() }).meta({ id: 'EnqueueRequest' });
+// The person's own words into a living session; the daemon reads `origin` and refuses a
+// voice that is not the person's.
+const ResumeRequest = request({ op: z.literal('resume'), id: z.string(), text: z.string(), origin: WriteOrigin }).meta({ id: 'ResumeRequest' });
+// Outside data into a living session, framed as a plugin's message and never the person's
+// words; also refused when `origin` is a model-run process.
+const PostRequest = request({ op: z.literal('post'), id: z.string(), text: z.string(), origin: WriteOrigin }).meta({ id: 'PostRequest' });
 
 export const WireRequest = z.discriminatedUnion('op', [
   SnapshotRequest, AttachRequest, SubscribeRequest, EventsRequest,
   SendRequest, StopRequest, AnswerConfirmRequest, AnswerAskRequest,
   SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest,
-  AskConfirmRequest, AskUserRequest, EnqueueRequest,
+  AskConfirmRequest, AskUserRequest, EnqueueRequest, ResumeRequest, PostRequest,
 ]).meta({ id: 'WireRequest', description: 'One request: a verb and its arguments, matched to its reply by `n`.' });
 
 // ─── the answer ─────────────────────────────────────────────────────────────

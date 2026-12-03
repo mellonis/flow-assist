@@ -103,6 +103,7 @@ export function snapshotSession(c: Conversation): Session {
     version: SESSION_VERSION, id: c.sessionId, title: c.title, createdAt: c.createdAt, updatedAt: new Date().toISOString(),
     messages: rows, api: c.api as unknown as Record<string, unknown>[],
     summary: c.summary, plan: c.plan.snapshot(), usage: c.usage,
+    ...(c.outcome ? { outcome: c.outcome } : {}),
     // What the field holds, as a session keeps it: a /command, a !command or a bang
     // level is being run, not drafted (the chat's `ViewPort.draft`).
     prompts: c.prompts.slice(-100), draft: c.port ? c.port.draft() : c.keptDraft,
@@ -362,6 +363,7 @@ export function applySession(c: Conversation, s: Session, fingerprint: SessionFi
   // later system context.
   c.summary = stripToolMarkup(s.summary ?? '');
   c.plan.load(s.plan);
+  c.outcome = s.outcome;                 // how the session's work ended; absent — it has not said
   c.toolSet.load(s.tools);
   c.resetLiveViews(); // no live view tracked: the session's views are as saved
   c.resetImages(s.images ?? [], s.imageSeq ?? 0);

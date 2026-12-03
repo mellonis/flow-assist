@@ -25,6 +25,28 @@ The answer verbs (`answerConfirm`, `answerAsk`, `setQuestion`, `answerQuestion`,
 submit wins) or `refused` in its own words. `markRead` moves a session's `done` to `idle`,
 changing nothing else.
 
+`send`, `enqueue` and `resume` are PERSON-VOICED: they write what the person writes —
+except `send` with `opts.fromInbox`, which lands the text as a `bg` DATA row for the inbox
+(the follow-up turn), not as the person's words. `send` and `enqueue` carry an OPTIONAL
+`origin`; absent means a wagon-1 client and today's behaviour. `resume` writes the
+person's own words into a living session (idle → a turn, working → the person's queue; a
+closed one is refused) and requires `origin`. On every
+person-voiced verb a declared `origin` must be `person`: `plugin` is refused (post the data
+with `post`), and `model-shell` is refused. `post` is outside data only: `origin` is
+required and must be `plugin`; `person` is refused (use `resume`), and `model-shell` is
+refused.
+
+A `resume` queued onto a running turn follows that turn's queue policy: when the turn
+fails, the queued text is parked exactly as the person's own queued message is, and starts
+no turn of its own.
+
+The `origin` is a CLAIM, not a proof. A same-user process can forge it — it could write the
+session files themselves. The socket is `0600` in the host state dir, so the boundary is the
+machine's user by construction. What the marking stops is the accident:
+`FLOW_ASSIST_MODEL_SHELL=1` marks a process spawned from a model-run command, its client
+declares `model-shell`, and the person-voiced verbs refuse it. A client that cannot
+establish the person's voice writes `post`, never `resume`, `send` or `enqueue`.
+
 ## Writing a client from the artifact
 
 Vendor `schema.json` into your repository and generate the client from it — never from

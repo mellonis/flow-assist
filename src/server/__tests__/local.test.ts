@@ -390,3 +390,153 @@ test('a dismissal settles a y/n as nobody consented — whatever the key said', 
   expect(await client.answerConfirm(id, true)).toEqual({ ok: 'stale' });
   await rig.until(() => !conv.busy);
 });
+
+// The text a request carried as the person's own message: the last `user` message, framed
+// or not.
+const lastUser = (req: RecordedRequest | undefined): string => {
+  const m = [...(req?.messages ?? [])].reverse().find((x) => x.role === 'user');
+  return typeof m?.content === 'string' ? m.content : JSON.stringify(m?.content ?? '');
+};
+
+test('resume an idle session: the text runs as the person\'s own turn', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the resumed answer' }]);
+  const { rig, client, conv, id } = clientOn(model);
+
+  expect(await client.resume(id, 'carry on from outside')).toEqual({ ok: true });
+  await rig.until(() => !conv.busy);
+
+  // The model reads the person's own words, and the screen draws them as the person's.
+  expect(lastUser(model.requests[0])).toBe('carry on from outside');
+  expect(conv.messages.some((m) => m.role === 'user' && m.content === 'carry on from outside')).toBe(true);
+  // The journal says which origin wrote: one note row, never a fake turn.
+  const notes = rig.journal(conv.sessionId).filter((e) => e.role === 'note' && String(e.text).includes('asked to resume from outside'));
+  expect(notes).toHaveLength(1);
+  expect(String(notes[0]!.text)).toContain('origin: person');
+  expect(String(notes[0]!.text)).not.toContain('queued');
+});
+
+test('resume a working session: the text queues and follows the run (plan-queue policy)', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the first answer' }, { hold: true }], [{ text: 'the queued answer' }]);
+  const { rig, client, conv, id } = clientOn(model);
+
+  await client.send(id, 'begin');
+  await rig.until(() => conv.busy && model.held, 5_000);
+  expect(await client.resume(id, 'the follow-up')).toEqual({ ok: true });
+
+  // A working session takes the text into the person's queue; no second turn starts now.
+  expect(conv.queue.map((q) => q.text)).toEqual(['the follow-up']);
+  expect(model.requests).toHaveLength(1);
+
+  model.release();
+  await rig.until(() => model.requests.length === 2, 10_000);
+  await rig.until(() => !conv.busy);
+  expect(lastUser(model.requests[1])).toContain('the follow-up');
+  const notes = rig.journal(conv.sessionId).filter((e) => e.role === 'note' && String(e.text).includes('asked to resume from outside'));
+  expect(notes).toHaveLength(1);
+  // The note says what actually happened: the request is queued, not run yet.
+  expect(String(notes[0]!.text)).toContain('queued');
+});
+
+test('resume a closed session: an honest refusal, nothing half-started, no journal row', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the answer before the close' }]);
+  const { rig, client, conv, id } = clientOn(model);
+  await client.send(id, 'begin');
+  await rig.until(() => !conv.busy);
+  conv.close('park');
+  const journalBefore = rig.journal(conv.sessionId).length;
+
+  const refused = await client.resume(id, 'anyone home?');
+  expect('refused' in refused).toBe(true);
+  const why = String((refused as { refused: string }).refused);
+  expect(why).toContain('resume: no live conversation');
+  expect(why).toContain(id);
+  // Nothing was started, nothing reached the model, and no note claims a write.
+  expect(model.requests).toHaveLength(1);
+  expect(rig.journal(conv.sessionId)).toHaveLength(journalBefore);
+  expect(rig.journal(conv.sessionId).some((e) => e.role === 'note' && String(e.text).includes('resume'))).toBe(false);
+});
+
+test('post lands as framed plugin data and never as the person\'s words', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'read the data' }]);
+  const { rig, client, conv, id } = clientOn(model);
+
+  expect(await client.post(id, 'outside data, not the person')).toEqual({ ok: true });
+  await rig.until(() => !conv.busy);
+
+  // The model reads it inside the plugin frame — data, not the person's message.
+  const sent = lastUser(model.requests[0]);
+  expect(sent).toContain('[A message from a plugin');
+  expect(sent).toContain('<plugin-message');
+  expect(sent).toContain('outside data, not the person');
+  expect(sent).not.toBe('outside data, not the person');
+  // The screen keeps it on a background row, never on the person's.
+  expect(conv.messages.some((m) => m.role === 'bg' && m.content === 'outside data, not the person')).toBe(true);
+  expect(conv.messages.some((m) => m.role === 'user' && m.content === 'outside data, not the person')).toBe(false);
+  // The journal names the origin that wrote, once.
+  const notes = rig.journal(conv.sessionId).filter((e) => e.role === 'note' && String(e.text).includes('posted from outside'));
+  expect(notes).toHaveLength(1);
+  expect(String(notes[0]!.text)).toContain('origin: plugin');
+});
+
+test('post a working session waits for its end and never enters the running turn', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the first answer' }, { hold: true }], [{ text: 'read the data' }]);
+  const { rig, client, conv, id } = clientOn(model);
+
+  await client.send(id, 'begin');
+  await rig.until(() => conv.busy && model.held, 5_000);
+  expect(await client.post(id, 'outside while working')).toEqual({ ok: true });
+
+  // It waits outside the running turn: the open request never carries the data.
+  expect(model.requests).toHaveLength(1);
+  expect(lastUser(model.requests[0])).not.toContain('outside while working');
+
+  model.release();
+  await rig.until(() => model.requests.length === 2, 10_000);
+  // The follow-up turn reads it framed as a plugin's message, never as the person's.
+  const sent = lastUser(model.requests[1]);
+  expect(sent).toContain('[A message from a plugin');
+  expect(sent).toContain('<plugin-message');
+  expect(sent).toContain('outside while working');
+  await rig.until(() => !conv.busy);
+});
+
+test('post a closed session: an honest refusal, no row of any kind', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the answer before the close' }]);
+  const { rig, client, conv, id } = clientOn(model);
+  await client.send(id, 'begin');
+  await rig.until(() => !conv.busy);
+  conv.close('park');
+  const journalBefore = rig.journal(conv.sessionId).length;
+
+  const refused = await client.post(id, 'outside after close');
+  expect('refused' in refused).toBe(true);
+  const why = String((refused as { refused: string }).refused);
+  expect(why).toContain('post: no live conversation');
+  expect(why).toContain(id);
+  expect(model.requests).toHaveLength(1);
+  expect(rig.journal(conv.sessionId)).toHaveLength(journalBefore);
+  expect(rig.journal(conv.sessionId).some((e) => e.role === 'note' && String(e.text).includes('posted'))).toBe(false);
+});
+
+test('resume and post name a session, never another kind of conversation', async () => {
+  const model = new ScriptedModel();
+  const { brain, client } = clientOn(model);
+  const others = [
+    brain.registry.fresh({ kind: 'task', policy: { kind: 'ask' } }),
+    // A subagent is the child branch of `Conversation.receive`: without the session guard
+    // it would take the message with no outside origin at all.
+    brain.registry.fresh({ kind: 'subagent', policy: { kind: 'ask' } }),
+  ];
+
+  for (const other of others) {
+    expect(await client.resume(other.key, 'hello')).toEqual({ refused: `resume: ${other.key} is not a session` });
+    expect(await client.post(other.key, 'data')).toEqual({ refused: `post: ${other.key} is not a session` });
+  }
+  expect(model.requests).toHaveLength(0);
+});

@@ -13,7 +13,7 @@ import type { BrainEvent } from '../server/protocol';
 import { askKey } from '../assistant/ask';
 import { acquireLock } from '../assistant/sessions';
 import { settleUntil as settleUntilShared } from './helpers/scripted';
-import { listTree } from './helpers/session-files';
+import { homeIn, listTree, sessionFiles, sessionIdOf } from './helpers/session-files';
 
 const settleUntil = (ok: () => boolean, ms = 20_000) => settleUntilShared(ok, { ms });
 const ROOT = process.cwd();
@@ -327,6 +327,19 @@ const lastUser = (body: { messages: Array<{ role: string; content?: unknown }> }
 const journalLines = (file: string): Array<Record<string, unknown>> =>
   fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
 
+// The daemon's session journal on disk, as it stands now.
+const journalOf = (daemon: Daemon, id: string): Array<Record<string, unknown>> => {
+  const file = path.join(homeIn(daemon.sessions, id), `${id}.log.jsonl`);
+  return fs.existsSync(file) ? journalLines(file) : [];
+};
+
+// The id of the one session a daemon runs, as its saved state file names it.
+const sessionIdNow = (daemon: Daemon): string => {
+  const file = sessionFiles(daemon.sessions)[0];
+  if (!file) throw new Error('no session state yet');
+  return sessionIdOf(file);
+};
+
 // The daemon's exit, awaited with a deadline: a shutdown that hangs fails the pin instead
 // of hanging the rig.
 async function exitWithin(proc: Proc, ms = 8_000): Promise<number | 'timeout'> {
@@ -415,6 +428,98 @@ test('serve: a client sends a message and sees rows stream back over the socket'
   await settleUntil(() => client.snapshot().conversations.some((c) => c.id === 'desk'));
   expect(client.snapshot().conversations.map((c) => c.id)).toEqual(['desk']);
 });
+
+test('a declared outcome rides the mirror a menubar reads, within a tick of the turn\'s end', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script(
+    [{ tool: 'set_outcome', args: { status: 'done', artifact: '!123', summary: 'shipped it' } }],
+    [{ text: 'Declared.' }],
+  );
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  await listening(daemon);
+  await client.send('desk', 'finish the job');
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'), 20_000);
+
+  // The session declares an outcome through the real `set_outcome` tool, and the daemon's
+  // mirror — the one snapshot an external reader (the menubar) reads — carries it within a
+  // tick of the turn's end, in the same shape the session file holds. Both halves of the
+  // settled state are polled together: a mirror holding the outcome while the turn still
+  // runs (its `status` reads `working`) is not the settled one. Contract v1 grows by an
+  // optional field only: the version and every old field keep their shape.
+  let found: { file: string; state: Record<string, unknown> } | undefined;
+  await settleUntil(() => !!(found = mirrors(daemon).find((m) => m.state.outcome !== undefined && m.state.status === 'done')), 10_000);
+  expect(found!.state.outcome).toMatchObject({ status: 'done', artifact: '!123', summary: 'shipped it' });
+  const at = (found!.state.outcome as { at: unknown }).at;
+  expect(String(at)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  const id = path.basename(found!.file).replace(/\.state\.json$/, '');
+  expect(found!.state).toMatchObject({ version: 1, id, status: 'done', pid: daemon.proc.pid, title: 'finish the job' });
+}, 30_000);
+
+test('a pipeline left working with no outcome is resumed over the socket and finishes with set_outcome', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  const RECOVERY = 'No outcome is set — read your journal, check what is already done, finish, and set an outcome.';
+  model.script([{ text: 'Checked the ticket; the draft MR is not ready yet.' }]).holdNext();
+  model.script(
+    [{ tool: 'set_outcome', args: { status: 'done', artifact: 'draft MR !123', summary: 'resumed and finished' } }],
+    [{ text: 'Finished the draft and declared it.' }],
+  );
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+
+  // Step 1: the pipeline runs and is left working, with no outcome. The request is held
+  // at the stub, so the mirror an external reader sees names the session `working`.
+  await client.send('desk', 'begin the boiler pipeline');
+  await settleUntil(() => model.requests.length === 1, 20_000);
+  let working: { file: string; state: Record<string, unknown> } | undefined;
+  await settleUntil(() => !!(working = mirrors(daemon).find((m) => m.state.status === 'working')), 10_000);
+  expect(working!.state.outcome).toBeUndefined();
+
+  // The model stops short of a declaration: the turn ends after its work, no outcome.
+  model.release();
+  await settleUntil(() => ends.length === 1, 20_000);
+  // The session is now idle-but-unresolved — the state a crashed pipeline is found in
+  // after its turn ended. Its mirror may still carry the last `working` tick; the verb
+  // must read the session, not that snapshot.
+  await settleUntil(() => {
+    const c = client.snapshot().conversations.find((x) => x.id === 'desk');
+    return !!c && c.status !== 'working';
+  }, 10_000);
+
+  // Step 2: the person resumes the same session over the socket with the standard line.
+  expect(await client.resume('desk', RECOVERY)).toEqual({ ok: true });
+  await settleUntil(() => model.requests.length === 2, 20_000);
+
+  // Step 3: the resumed run reads what it already did — its history carries the first
+  // turn — and declares the outcome through the real `set_outcome` tool.
+  expect(lastUser(model.requests[1]!)).toBe(RECOVERY);
+  expect(JSON.stringify(model.requests[1]!.messages)).toContain('Checked the ticket; the draft MR is not ready yet.');
+  await settleUntil(() => ends.length === 2, 20_000);
+
+  // Step 4: the mirror the menubar reads carries the SETTLED outcome within its tick —
+  // both halves together: the outcome, and a status that is not the `working` tick.
+  let settled: { file: string; state: Record<string, unknown> } | undefined;
+  await settleUntil(() => !!(settled = mirrors(daemon).find((m) => m.state.outcome !== undefined && m.state.status === 'done')), 10_000);
+  await settleUntil(() => sessionFiles(daemon.sessions).length > 0, 10_000);
+  const id = sessionIdNow(daemon);
+  expect(settled!.state.outcome).toMatchObject({ status: 'done', artifact: 'draft MR !123', summary: 'resumed and finished' });
+  expect(settled!.state).toMatchObject({ version: 1, id, status: 'done', pid: daemon.proc.pid, title: 'begin the boiler pipeline' });
+
+  // What the run did is in the session's own journal: the person's resume, the real
+  // declaration, and the one outcome note — no fake turn and no second declaration.
+  const journal = journalOf(daemon, id);
+  const declarations = journal.filter((line) => line.t === 'call' && line.name === 'set_outcome');
+  expect(declarations).toHaveLength(1);
+  expect(JSON.stringify(declarations[0]!.args)).toContain('draft MR !123');
+  expect(journal.filter((line) => line.t === 'row' && line.role === 'note' && String(line.text).startsWith('Outcome: done'))).toHaveLength(1);
+  expect(journal.some((line) => line.t === 'row' && line.role === 'note' && String(line.text).includes('asked to resume from outside'))).toBe(true);
+}, 30_000);
 
 test('a send to an unknown id starts a conversation, and a send to the same id continues it', async () => {
   const model = new StubModel().start();
@@ -1341,4 +1446,204 @@ test('a drop mid-turn costs the screen nothing: after the wire returns, draw sho
   expect(screen.busy).toBeNull();
   expect(screen.status).toBe('done');
   await settleUntil(() => client.snapshot().conversations.some((c) => c.id === 'desk'), 10_000);
+}, 30_000);
+
+test('resume an idle session over the wire: the text runs as the person\'s own turn', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'the first answer' }], [{ text: 'the resumed answer' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+
+  await client.send('desk', 'begin');
+  await settleUntil(() => ends.length === 1, 20_000);
+  expect(await client.resume('desk', 'the recovery line')).toEqual({ ok: true });
+  await settleUntil(() => model.requests.length === 2, 20_000);
+  // The model reads the person's own words; the second turn is the same session.
+  expect(lastUser(model.requests[1]!)).toBe('the recovery line');
+  expect(JSON.stringify(model.requests[1]!.messages)).toContain('the first answer');
+  await settleUntil(() => ends.length === 2, 20_000);
+
+  // The journal says which origin wrote, once.
+  await settleUntil(() => sessionFiles(daemon.sessions).length > 0, 10_000);
+  const notes = journalOf(daemon, sessionIdNow(daemon)).filter((line) => line.role === 'note' && String(line.text).includes('asked to resume from outside'));
+  expect(notes).toHaveLength(1);
+  expect(String(notes[0]!.text)).toContain('origin: person');
+}, 30_000);
+
+test('resume a working session over the wire: the text queues and follows the run', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'the first answer' }]).holdNext();
+  model.script([{ text: 'the queued answer' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+
+  await client.send('desk', 'begin');
+  await settleUntil(() => model.requests.length === 1, 20_000);
+  expect(await client.resume('desk', 'the follow-up')).toEqual({ ok: true });
+  // A working session takes the text into the person's queue: no second request now.
+  expect(model.requests).toHaveLength(1);
+  const queued = client.snapshot().conversations.find((c) => c.id === 'desk')?.queue ?? [];
+  expect(queued.map((q) => q.text)).toEqual(['the follow-up']);
+
+  model.release();
+  await settleUntil(() => model.requests.length === 2, 20_000);
+  expect(lastUser(model.requests[1]!)).toContain('the follow-up');
+  await settleUntil(() => ends.length === 2, 20_000);
+}, 30_000);
+
+test('resume a session no live conversation holds: an honest refusal, nothing started', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  const daemon = startDaemon(model);
+  await listening(daemon);
+  const client = connect(daemon);
+
+  // A closed or retired session is never a new one: the verb refuses in its own words.
+  const refused = await client.resume('nothing-here', 'anyone home?');
+  expect('refused' in refused).toBe(true);
+  expect(String((refused as { refused: string }).refused)).toContain('resume: no live conversation nothing-here');
+  expect(model.requests).toHaveLength(0);
+
+  // The origin travels on the frame: one that names no origin is refused by name, and an
+  // empty id before any lookup.
+  const bare = await rawLine(daemon.socket, { n: 91, op: 'resume', id: 'nothing-here', text: 'hi' });
+  expect(bare).toMatchObject({ n: 91, ok: false });
+  expect(String(bare.error)).toContain('origin');
+  expect(await rawLine(daemon.socket, { n: 92, op: 'resume', text: 'hi', origin: 'person' }))
+    .toEqual({ n: 92, ok: false, error: 'resume: an id is required' });
+}, 30_000);
+
+test('post lands as framed plugin data over the wire and never as the person\'s words', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'the first answer' }], [{ text: 'read the data' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+
+  await client.send('desk', 'begin');
+  await settleUntil(() => ends.length === 1, 20_000);
+  expect(await client.post('desk', 'outside data over the wire')).toEqual({ ok: true });
+  await settleUntil(() => model.requests.length === 2, 20_000);
+
+  const sent = lastUser(model.requests[1]!);
+  expect(sent).toContain('[A message from a plugin');
+  expect(sent).toContain('<plugin-message');
+  expect(sent).toContain('outside data over the wire');
+  expect(sent).not.toBe('outside data over the wire');
+  // The screen keeps it on a background row, never the person's.
+  await settleUntil(() => client.draw('desk').messages.some((r) => r.role === 'bg' && r.content === 'outside data over the wire'), 10_000);
+  expect(client.draw('desk').messages.some((r) => r.role === 'user' && r.content === 'outside data over the wire')).toBe(false);
+  await settleUntil(() => ends.length === 2, 20_000);
+
+  await settleUntil(() => sessionFiles(daemon.sessions).length > 0, 10_000);
+  const notes = journalOf(daemon, sessionIdNow(daemon)).filter((line) => line.role === 'note' && String(line.text).includes('posted from outside'));
+  expect(notes).toHaveLength(1);
+  expect(String(notes[0]!.text)).toContain('origin: plugin');
+}, 30_000);
+
+test('a model-shell origin is refused: the model cannot pose as the person', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'the first answer' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+
+  await client.send('desk', 'begin');
+  await settleUntil(() => ends.length === 1, 20_000);
+
+  // A frame that says it comes from a model-run process is refused on every person-voiced
+  // verb — resume, send and enqueue — and on post: it cannot write the person's words, and
+  // it is refused by name, not dropped.
+  for (const [n, op] of [[95, 'resume'], [96, 'post'], [97, 'send'], [98, 'enqueue']] as const) {
+    const posed = await rawLine(daemon.socket, { n, op, id: 'desk', text: 'pose as the person', origin: 'model-shell' });
+    expect(posed).toMatchObject({ n, ok: false });
+    expect(String(posed.error)).toContain('model');
+  }
+
+  // A client process marked the same way says so itself: the seam is its own environment
+  // (`FLOW_ASSIST_MODEL_SHELL=1`, src/config/load.ts), so the daemon reads the marking
+  // from the origin the client can establish on its own.
+  process.env.FLOW_ASSIST_MODEL_SHELL = '1';
+  try {
+    const refused = await client.resume('desk', 'pose as the person');
+    expect('refused' in refused).toBe(true);
+    expect(String((refused as { refused: string }).refused)).toContain('model');
+    // The send verb carries the same origin and is refused the same way.
+    expect(await client.send('desk', 'pose as the person')).toBe(false);
+  } finally {
+    delete process.env.FLOW_ASSIST_MODEL_SHELL;
+  }
+  // Nothing was started by any refusal.
+  expect(model.requests).toHaveLength(1);
+}, 30_000);
+
+test('the voice each verb carries: plugin resume and person post are refused, absent origin is today', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'the first answer' }], [{ text: 'the legacy answer' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+
+  await client.send('desk', 'begin');
+  await settleUntil(() => ends.length === 1, 20_000);
+
+  // `resume` is the person's voice only: a plugin is told to post its data instead.
+  const byPlugin = await rawLine(daemon.socket, { n: 101, op: 'resume', id: 'desk', text: 'a plugin speaks', origin: 'plugin' });
+  expect(byPlugin).toMatchObject({ n: 101, ok: false });
+  expect(String(byPlugin.error)).toContain('post outside data');
+  // `post` is outside data only: a person is told to resume.
+  const byPerson = await rawLine(daemon.socket, { n: 102, op: 'post', id: 'desk', text: 'the person speaks', origin: 'person' });
+  expect(byPerson).toMatchObject({ n: 102, ok: false });
+  expect(String(byPerson.error)).toContain('resume writes');
+  // Every person-voiced verb carries the same rule for a declared plugin voice.
+  for (const [n, op] of [[104, 'send'], [105, 'enqueue']] as const) {
+    const byPluginVoice = await rawLine(daemon.socket, { n, op, id: 'desk', text: 'a plugin speaks', origin: 'plugin' });
+    expect(byPluginVoice).toMatchObject({ n, ok: false });
+    expect(String(byPluginVoice.error)).toContain('post outside data');
+  }
+
+  // A wagon-1 client states no origin: today's behaviour stands, and the send runs.
+  const legacy = await rawLine(daemon.socket, { n: 103, op: 'send', id: 'desk', text: 'a legacy sender' });
+  expect(legacy).toMatchObject({ n: 103, ok: true, accepted: true });
+  await settleUntil(() => model.requests.length === 2, 20_000);
+  expect(lastUser(model.requests[1]!)).toBe('a legacy sender');
+  await settleUntil(() => ends.length === 2, 20_000);
+}, 30_000);
+
+test('post a working session over the wire: it waits outside the turn and lands framed after', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'the first answer' }]).holdNext();
+  model.script([{ text: 'read the data' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+
+  await client.send('desk', 'begin');
+  await settleUntil(() => model.requests.length === 1, 20_000);
+  expect(await client.post('desk', 'outside while working')).toEqual({ ok: true });
+  // It never enters the running turn.
+  expect(model.requests).toHaveLength(1);
+  expect(lastUser(model.requests[0]!)).not.toContain('outside while working');
+
+  model.release();
+  await settleUntil(() => model.requests.length === 2, 20_000);
+  const sent = lastUser(model.requests[1]!);
+  expect(sent).toContain('[A message from a plugin');
+  expect(sent).toContain('<plugin-message');
+  expect(sent).toContain('outside while working');
+  await settleUntil(() => ends.length === 2, 20_000);
 }, 30_000);

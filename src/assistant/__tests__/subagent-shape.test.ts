@@ -25,7 +25,7 @@ test('the subagent row: worker-shaped prompt, a boundary and recall, no screens,
   const row = turnShape('subagent');
   expect(row).toEqual({ system: 'subagent', screen: false, boundary: true, recall: true, askUser: false, askParent: true, answerChild: true, images: false, withholdTools: SUBAGENT_WITHHELD });
   expect(row).not.toHaveProperty('maxRounds');
-  expect(SUBAGENT_WITHHELD).toEqual(['remind', 'ask_user']);
+  expect(SUBAGENT_WITHHELD).toEqual(['remind', 'ask_user', 'set_outcome']);
   expect(subagentPrompt('x')).toContain('Where the task leaves something open, make a reasonable assumption, carry on, and name each assumption in your result.');
 });
 
@@ -46,7 +46,7 @@ test('a subagent turn: the framed task, the language directive, no tail, the bou
   expect(typeof o.beforeRequest).toBe('function');
   expect(o.toolCtx.recall).toBeDefined();
   expect(o.toolCtx.askUser).toBeUndefined();
-  expect(o.withholdTools).toEqual(['remind', 'ask_user']);
+  expect(o.withholdTools).toEqual(['remind', 'ask_user', 'set_outcome']);
   expect(await o.confirmWrite('run_command', {}, '')).toBe(false);
 });
 
@@ -115,15 +115,15 @@ test('a run a child\'s tool starts through ctx.chatLLM is offered what the child
     await seen[0]!.toolCtx.chatLLM([{ role: 'user', content: 'nested' }], {});
     expect(seen).toHaveLength(2);
     // A nested run is never offered `ask_parent` or `answer_child` either.
-    const expected = kind === 'subagent' ? ['remind', 'ask_user', 'ask_parent', 'answer_child'] : ['ask_user', 'answer_child', 'ask_parent'];
+    const expected = kind === 'subagent' ? ['remind', 'ask_user', 'set_outcome', 'ask_parent', 'answer_child'] : ['ask_user', 'answer_child', 'set_outcome', 'ask_parent'];
     expect(seen[1]!.withholdTools).toEqual(expected);
     // The caller's own list is kept, once.
     await seen[0]!.toolCtx.chatLLM([{ role: 'user', content: 'nested' }], { withholdTools: ['x', 'remind'] });
-    expect(seen[2]!.withholdTools).toEqual(kind === 'subagent' ? ['remind', 'ask_user', 'ask_parent', 'answer_child', 'x'] : ['ask_user', 'answer_child', 'ask_parent', 'x', 'remind']);
+    expect(seen[2]!.withholdTools).toEqual(kind === 'subagent' ? ['remind', 'ask_user', 'set_outcome', 'ask_parent', 'answer_child', 'x'] : ['ask_user', 'answer_child', 'set_outcome', 'ask_parent', 'x', 'remind']);
   }
 });
 
-test('a run a session\'s or a one-shot\'s tool starts is offered neither ask_parent nor answer_child', async () => {
+test('a run a session\'s or a one-shot\'s tool starts is offered neither ask_parent, answer_child nor set_outcome', async () => {
   const seen: Record<string, any>[] = [];
   const chatLLM = (async (_wire: unknown[], o: Record<string, any> = {}) => {
     seen.push({ ...o });
@@ -134,6 +134,7 @@ test('a run a session\'s or a one-shot\'s tool starts is offered neither ask_par
     const c = new Conversation(fakeDeps({ chatLLM }), kind === 'oneshot' ? { kind, policy: { kind: 'none' } } : { kind });
     await c.send('go');
     await seen[0]!.toolCtx.chatLLM([{ role: 'user', content: 'nested' }], {});
-    expect(seen[1]!.withholdTools).toEqual(expect.arrayContaining(['ask_parent', 'answer_child']));
+    // The exact list: the next tool withheld from a nested run has to be deliberate.
+    expect(seen[1]!.withholdTools).toEqual(['ask_parent', 'answer_child', 'set_outcome']);
   }
 });

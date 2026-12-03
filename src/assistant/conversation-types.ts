@@ -240,6 +240,14 @@ export interface ConversationDeps {
   forkOf?: (prev: Conversation, parts: { title: string; messages: ChatMsg[]; api: ChatMessage[] }) => Conversation;
 }
 
+// How a session's work ended, as the `set_outcome` tool declares it: a field of the
+// session, never a new status value (a reader's status enum is closed, and an unknown
+// value drops the session). `at` is the conversation's own ISO stamp — the model has no
+// way to set a time.
+export type Outcome = { status: 'done' | 'failed'; artifact?: string; summary?: string; at: string };
+// What the model may declare: the conversation stamps `at` itself.
+export type OutcomeInput = Omit<Outcome, 'at'>;
+
 // A child a conversation starts: the `subagent` tool's task, or a subagent. `summary` is
 // the parent's summary handed to a subagent as the start of its own.
 // `writes`: what the child may change (`TaskWrites`), absent reads as `'ask'`; the child's
@@ -296,6 +304,12 @@ export function childResultBody(r: ChildResult): string {
 export function childResultText(label: string, r: ChildResult): string {
   return `${label} ${r.outcome === 'failed' ? 'failed' : r.outcome === 'stopped' ? 'stopped' : 'finished'}:\n${childResultBody(r)}`;
 }
+// Who wrote a message into a living session from another process: the person's own voice,
+// a plugin's (data, framed as such), or a process a model's command started — which never
+// writes the person's words. One runtime list, so the type and the daemon's validation
+// cannot drift apart; the wire's `WriteOrigin` enum is pinned to it by a test.
+export const WRITE_ORIGINS = ['person', 'plugin', 'model-shell'] as const;
+export type WriteOrigin = (typeof WRITE_ORIGINS)[number];
 // One thing that reaches a conversation's inbox from outside: a child's result, a child's
 // question, or a plugin's post. `from` says who wrote it; `quiet` lands it as a row with no
 // follow-up turn. `askId`: a question's id, which `answer_child` names. A background
@@ -313,8 +327,10 @@ export interface InboxItem {
   job?: { id: string; command: string; lines?: number };
 }
 // Tool names a run a tool starts through the host's model service is never offered: a nested
-// run has no parent to ask and no child to answer.
-export const NESTED_WITHHELD: readonly string[] = ['ask_parent', 'answer_child'];
+// run has no parent to ask, no child to answer, and no session of its own to declare an
+// outcome in (it is handed the caller's tool context, whose `setOutcome` may be absent or
+// may belong to a conversation the nested run does not own).
+export const NESTED_WITHHELD: readonly string[] = ['ask_parent', 'answer_child', 'set_outcome'];
 // A plugin's post as an inbox item.
 export function pluginItem(text: string, quiet = false): InboxItem {
   return { kind: 'message', from: { key: 'plugin', label: 'a plugin', what: 'plugin' }, text, quiet };

@@ -4,11 +4,11 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { TreeNode } from '../conversation-types.ts';
+import type { Outcome, TreeNode } from '../conversation-types.ts';
 import type { Conversation } from '../conversation.ts';
 import { buildSecretSet, setActiveSecrets } from '../secrets.ts';
 import { closeSession, newSessionId, pruneSessions, SESSION_VERSION } from '../sessions.ts';
-import { buildStateFile, removeStateFile, startStateFiles, stateStamp, stateSources } from '../state-file.ts';
+import { buildStateFile, removeStateFile, startStateFiles, stateInputOf, stateStamp, stateSources } from '../state-file.ts';
 import type { StateFileInput, StateFileV1, StateStamps } from '../state-file.ts';
 
 const dirs: string[] = [];
@@ -70,6 +70,59 @@ test('a snapshot mirrors the tree under a root row for the chat itself', () => {
   expect(file.updatedAt).toBe(new Date(1000).toISOString());
 });
 
+test('an outcome rides the snapshot as a new field; version stays 1 and every old field is untouched', () => {
+  const at = new Date(7000).toISOString();
+  const file = buildStateFile(
+    input({
+      own: { status: 'idle', latest: '', answered: false },
+      nodes: [node('a', { label: 'maker' })],
+      outcome: { status: 'done', artifact: '!123', summary: 'shipped it', at },
+    }),
+    new Map(),
+    9000,
+  );
+  // The declaration is the session's own field, in the SAME shape the session file holds.
+  expect(file.outcome).toEqual({ status: 'done', artifact: '!123', summary: 'shipped it', at });
+  // Contract v1 grows by an optional field only: the version and every old field are what a
+  // reader that knows nothing of an outcome already reads.
+  expect(file.version).toBe(1);
+  expect(file).toMatchObject({
+    id: 'ses-1',
+    project: '/tmp/project',
+    title: 'a chat',
+    pid: 1,
+    status: 'working',
+    writtenAt: new Date(9000).toISOString(),
+    updatedAt: new Date(1000).toISOString(),
+  });
+  expect(file.tree[0]).toMatchObject({ key: 'root', kind: 'chat', label: 'you', depth: 0, status: 'idle' });
+  expect(file.tree[1]).toMatchObject({ key: 'a', label: 'maker', status: 'working', depth: 1 });
+});
+
+test('no outcome — the field is absent, byte-shape compatible with a reader that knows nothing of it', () => {
+  const file = buildStateFile(input(), new Map(), 9000);
+  // Not `null` and not an empty object: the key is not there at all, so a reader that never
+  // heard of an outcome reads exactly the value it always read.
+  expect('outcome' in file).toBe(false);
+  expect(JSON.stringify(file)).not.toContain('outcome');
+});
+
+test('an empty value in a declaration is left out of the mirror, the rule a declaration is held to', () => {
+  const at = new Date(7000).toISOString();
+  const file = buildStateFile(input({ outcome: { status: 'done', artifact: '', summary: '', at } }), new Map(), 9000);
+  // `outcomeInput` drops an empty line before a declaration is kept (outcome.ts); the
+  // mirror drops it the same way, so one declaration reads one way through every path.
+  expect(file.outcome).toEqual({ status: 'done', at });
+});
+
+test("stateInputOf carries the conversation's own outcome into the mirror input", () => {
+  const outcome: Outcome = { status: 'done', artifact: '!123', summary: 'shipped it', at: new Date(7000).toISOString() };
+  // The hop from the conversation to the mirror input is its own spread: a mistake there is
+  // otherwise caught only at rig cost.
+  expect(stateInputOf(conv('ses-9', { outcome }), 'working', 7, 1000).outcome).toBe(outcome);
+  expect('outcome' in stateInputOf(conv('ses-9'), 'working', 7, 1000)).toBe(false);
+});
+
 test('a delayed node carries its until as a ms epoch', () => {
   const file = buildStateFile(input({ nodes: [node('a', { status: 'delayed', until: 5000 })] }), new Map(), 1000);
   expect(file.tree[1]).toMatchObject({ status: 'delayed', until: 5000 });
@@ -97,6 +150,7 @@ test('a shell node carries the four fields of its job', () => {
 test('labels, latest text and commands are redacted', () => {
   const token = 'TESTTOKEN-1234567890';
   setActiveSecrets(buildSecretSet({}, { TEST_TOKEN: token }));
+  const at = new Date(6000).toISOString();
   const file = buildStateFile(
     input({
       project: `/Users/me/${token}`,
@@ -110,6 +164,7 @@ test('labels, latest text and commands are redacted', () => {
           shell: { id: 'sh-1', command: `echo ${token}`, state: `killed ${token}`, running: false, ms: 1, lines: 1 },
         }),
       ],
+      outcome: { status: 'done', artifact: `!${token}`, summary: `shipped ${token}`, at },
     }),
     new Map(),
     1000,
@@ -117,8 +172,10 @@ test('labels, latest text and commands are redacted', () => {
   const json = JSON.stringify(file);
   expect(json).not.toContain(token);
   expect(json).toContain('‹secret');
-  // Every string in the file is redacted, the session's own project path included.
+  // Every string in the file is redacted, the session's own project path included — and the
+  // declaration's own two lines, which the model wrote, are strings like any other.
   expect(file.project).toBe('/Users/me/‹secret TEST_TOKEN›');
+  expect(file.outcome).toEqual({ status: 'done', artifact: '!‹secret TEST_TOKEN›', summary: 'shipped ‹secret TEST_TOKEN›', at });
 });
 
 test('stateStamp re-stamps only when the status changes', () => {
@@ -180,6 +237,38 @@ test('a state file is written only when the snapshot changes', () => {
   const second = fs.readFileSync(file, 'utf8');
   expect(second).not.toBe(first);
   expect(read(file)).toMatchObject({ version: 1, id: 'ses-1', status: 'waiting' });
+});
+
+test('an outcome appearing or changing is a change worth a write', () => {
+  const dir = tmp();
+  let source = input();
+  let clock = 1000;
+  const w = writer({ dir, sources: () => [source], now: () => ++clock });
+  const file = path.join(dir, 'ses-1.state.json');
+
+  w.flushNow();
+  const first = fs.readFileSync(file, 'utf8');
+  expect('outcome' in read(file)).toBe(false);
+
+  // A declaration appears: the snapshot changed, so the file is rewritten with the field.
+  const at = new Date(2000).toISOString();
+  source = input({ outcome: { status: 'done', artifact: '!123', at } });
+  w.flushNow();
+  const second = fs.readFileSync(file, 'utf8');
+  expect(second).not.toBe(first);
+  expect(read(file)).toMatchObject({ version: 1, outcome: { status: 'done', artifact: '!123', at } });
+
+  // The clock moved, the declaration did not: nothing is written.
+  w.flushNow();
+  expect(fs.readFileSync(file, 'utf8')).toBe(second);
+
+  // The last declaration wins, and that too is a change.
+  const later = new Date(3000).toISOString();
+  source = input({ outcome: { status: 'failed', summary: 'npm login refused', at: later } });
+  w.flushNow();
+  const third = fs.readFileSync(file, 'utf8');
+  expect(third).not.toBe(second);
+  expect(read(file)).toMatchObject({ version: 1, outcome: { status: 'failed', summary: 'npm login refused', at: later } });
 });
 
 test('a session that leaves is its state file removed', () => {

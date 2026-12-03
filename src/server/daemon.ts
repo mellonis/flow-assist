@@ -28,6 +28,7 @@ import { WIRE_V } from '@flow-assist/wire';
 import { hostStateDir, loadConfig } from '../config/load.js';
 import { createBrain } from '../assistant/brain.js';
 import type { Conversation } from '../assistant/conversation.js';
+import { WRITE_ORIGINS } from '../assistant/conversation-types.js';
 import { acquireLock, defaultPidAlive, lockPath, makeLockToken, readLock, releaseLock, sessionsDir } from '../assistant/sessions.js';
 import { redactDeep, redactSecrets } from '../assistant/secrets.js';
 import type { AskState } from '../assistant/ask.js';
@@ -40,7 +41,7 @@ import { createPluginRepo, type PluginRepo } from '../loader/repo.js';
 import { fetchPluginFromRegistry } from '../loader/registry-download.js';
 import { projectRoot, availableDir, enabledDir } from '../install.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../views/modals.js';
-import type { AnswerOutcome, BrainEvent, SkillSend, WirePush, WireReply, WireRequest } from './protocol.js';
+import type { AnswerOutcome, BrainEvent, SkillSend, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
 
 // The built-in modal renderers, as `main` hands them to the loader: a plugin whose shape
 // draws a view reads them, and a daemon loads plugins the same way the TUI does.
@@ -202,6 +203,31 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // to. A request that is not an object is refused by the verb that wanted it.
     const askState = (raw: unknown): AskState | null =>
       raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as AskState : null;
+    // Who wrote a message into a living session, as the wire states it. This is a CLAIM,
+    // not a proof: a same-user process can forge it (the socket is 0600 in the host state
+    // dir, so the boundary is the machine's user by construction). What the check stops is
+    // the accident: a host process spawned from a model-run command carries
+    // `FLOW_ASSIST_MODEL_SHELL=1`, its client declares `model-shell`, and every
+    // person-voiced verb (`send`, `enqueue`, `resume`) refuses it. `post` takes a plugin's
+    // data only. An absent origin is today's behaviour (a wagon-1 client) and is accepted
+    // on `send`/`enqueue`.
+    const writeOrigin = (raw: unknown): WriteOrigin | null =>
+      typeof raw === 'string' && (WRITE_ORIGINS as readonly string[]).includes(raw) ? raw as WriteOrigin : null;
+    const personVoice = (verb: string, raw: unknown): string | null => {
+      if (raw === undefined) return null;
+      const origin = writeOrigin(raw);
+      if (!origin) return `${verb}: origin must be person, plugin or model-shell`;
+      if (origin === 'model-shell') return `${verb}: a model-run process cannot write as the person — post the data instead`;
+      if (origin !== 'person') return `${verb}: only the person writes these words — post outside data instead`;
+      return null;
+    };
+    const dataVoice = (verb: string, raw: unknown): string | null => {
+      const origin = writeOrigin(raw);
+      if (!origin) return `${verb}: origin must be person, plugin or model-shell`;
+      if (origin === 'model-shell') return `${verb}: a model-run process cannot write into a session`;
+      if (origin !== 'plugin') return `${verb}: outside data is posted by a plugin — resume writes the person's words`;
+      return null;
+    };
 
     const handle = async (peer: Peer, line: string): Promise<void> => {
       let req: WireRequest;
@@ -252,6 +278,8 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             return;
           case 'send': {
             if (!id) { refuse(peer, n, 'send: an id is required'); return; }
+            const voice = personVoice('send', req.origin);
+            if (voice) { refuse(peer, n, voice); return; }
             const opts = sendOpts(req.opts);
             if (typeof opts === 'string') { refuse(peer, n, opts); return; }
             // R18: an id nobody names yet begins a conversation of its own, kept under the
@@ -340,10 +368,39 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // by name — the flow that wanted it may say so — never a silent no-op.
             refuse(peer, n, 'askUser is unavailable over the daemon');
             return;
-          case 'enqueue':
+          case 'enqueue': {
+            const voice = personVoice('enqueue', req.origin);
+            if (voice) { refuse(peer, n, voice); return; }
             hub!.enqueue(id, typeof req.text === 'string' ? req.text : '');
             answer(peer, n);
             return;
+          }
+          case 'resume': {
+            // The person's own words into a LIVING session: idle → a turn, working → the
+            // queue, and a closed or unknown session is refused in the verb's own words.
+            // The origin is the caller's, but the answer is the daemon's: only the
+            // person's voice resumes, never a plugin's and never a model-run process's.
+            if (!id) { refuse(peer, n, 'resume: an id is required'); return; }
+            if (req.origin === undefined) { refuse(peer, n, 'resume: origin must be person, plugin or model-shell'); return; }
+            const voice = personVoice('resume', req.origin);
+            if (voice) { refuse(peer, n, voice); return; }
+            const resumed = await hub!.resume(id, typeof req.text === 'string' ? req.text : '', 'person');
+            if ('refused' in resumed) refuse(peer, n, redactSecrets(resumed.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'post': {
+            // Outside data into a living session: framed as a plugin's message by the
+            // conversation itself (`frameItem`), never the person's words. A plugin writes
+            // it; a model-run process is refused, as it is for `resume`.
+            if (!id) { refuse(peer, n, 'post: an id is required'); return; }
+            const voice = dataVoice('post', req.origin);
+            if (voice) { refuse(peer, n, voice); return; }
+            const posted = await hub!.post(id, typeof req.text === 'string' ? req.text : '', 'plugin');
+            if ('refused' in posted) refuse(peer, n, redactSecrets(posted.refused));
+            else answer(peer, n);
+            return;
+          }
           default:
             // A verb the wire does not carry is answered by name — never dropped in silence.
             refuse(peer, n, `${String(req.op ?? 'that')} is unavailable over the daemon`);

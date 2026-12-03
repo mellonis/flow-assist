@@ -235,6 +235,15 @@ export type AnswerOutcome = { ok: 'applied' } | { ok: 'stale' } | { ok: 'refused
 // verb could not run, in its own words.
 export type MarkReadOutcome = { ok: true } | { ok: 'refused'; error: string };
 
+// Who wrote a message into a living session: the person's own voice, a plugin's (data,
+// framed as such), or a process a model's command started — which never writes the
+// person's words and is refused by both write verbs.
+export type { WriteOrigin } from '../assistant/conversation-types.js';
+
+// What a verb that writes into a living session did: taken up under the voice its verb
+// carries, or refused in the failing verb's own words.
+export type WriteOutcome = { ok: true } | { refused: string };
+
 export interface BrainClient {
   // The read side: the conversation list, and a subscription to its changes. The snapshot
   // is the same object until something drawn in it moves.
@@ -281,6 +290,14 @@ export interface BrainClient {
   // read mark is only `seenAt` moving past `answeredAt`.
   markRead(id: string): Promise<MarkReadOutcome>;
   enqueue(id: string, text: string): void;
+  // The person's own words into a LIVING session, from another process: idle → a turn,
+  // working → the person's queue, a closed or unknown session → an honest refusal. A
+  // process that cannot establish the person's voice posts data with `post` instead; the
+  // daemon refuses its `resume` by name rather than letting it speak as the person.
+  resume(id: string, text: string): Promise<WriteOutcome>;
+  // Outside data into a living session: the inbox's framing (`deliver(pluginItem(…))`, so
+  // `frameItem` keeps it data), never the person's words and never inside a running turn.
+  post(id: string, text: string): Promise<WriteOutcome>;
   // A y/n the chat's own flows open on a conversation — the trust question of `/agent`
   // and `/skill` (`Conversation.askAgentTrust`) — answered by the same y/n keys. The
   // promise settles at the ask's end, however it ended: the person's key (true/false),

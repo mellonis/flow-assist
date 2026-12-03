@@ -689,6 +689,9 @@
           "const": "enqueue",
           "type": "string"
         },
+        "origin": {
+          "$ref": "#/$defs/WriteOrigin"
+        },
         "text": {
           "type": "string"
         },
@@ -848,6 +851,38 @@
       ],
       "type": "object"
     },
+    "PostRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "post",
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/$defs/WriteOrigin"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "text",
+        "origin"
+      ],
+      "type": "object"
+    },
     "QueuedData": {
       "additionalProperties": {},
       "description": "A message the person sent while something ran, and whether it was held to the turn end.",
@@ -890,6 +925,38 @@
         "n",
         "ok",
         "error"
+      ],
+      "type": "object"
+    },
+    "ResumeRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "resume",
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/$defs/WriteOrigin"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "text",
+        "origin"
       ],
       "type": "object"
     },
@@ -1009,6 +1076,9 @@
         },
         "opts": {
           "$ref": "#/$defs/SendOpts"
+        },
+        "origin": {
+          "$ref": "#/$defs/WriteOrigin"
         },
         "text": {
           "type": "string"
@@ -1596,8 +1666,23 @@
         },
         {
           "$ref": "#/$defs/EnqueueRequest"
+        },
+        {
+          "$ref": "#/$defs/ResumeRequest"
+        },
+        {
+          "$ref": "#/$defs/PostRequest"
         }
       ]
+    },
+    "WriteOrigin": {
+      "description": "Who wrote a message into a living session.",
+      "enum": [
+        "person",
+        "plugin",
+        "model-shell"
+      ],
+      "type": "string"
     }
   },
   "$id": "https://flow-assist.dev/wire/v1/schema.json",
