@@ -563,6 +563,61 @@ test('an answer’s raw reply states the ask’s fate: applied, stale, refused �
   expect(JSON.stringify(model.requests[1]!.messages)).toContain('alpha please');
 }, 30_000);
 
+test('a malformed y/n answer is refused by name, and the call behind it never runs', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  const marker = path.join(os.tmpdir(), `fa-malformed-consent-${process.pid}-${Date.now()}`);
+  model.script(
+    [{ tool: 'run_command', args: { command: `touch '${marker}'` } }],
+    [{ text: 'the call ran' }],
+  );
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+
+  await client.send('work', 'run it');
+  await settleUntil(() => events.some((ev) => ev.type === 'ask' && ev.id === 'work' && ev.kind === 'confirm'), 20_000);
+
+  // A raw client's `"true"` is not the person's yes. It is refused in the verb's own
+  // words, with a fate on the line — never coerced into a `no` the reply calls `applied`.
+  const malformed = await rawLine(daemon.socket, { n: 71, op: 'answerConfirm', id: 'work', ok: 'true' });
+  expect(malformed).toMatchObject({ n: 71, ok: false, outcome: { ok: 'refused', error: 'answerConfirm: ok must be true or false' } });
+  // The y/n is still the person's: nothing ran, and the turn still waits for a real key.
+  expect(fs.existsSync(marker)).toBe(false);
+  expect(events.some((ev) => ev.type === 'turn-end' && ev.id === 'work')).toBe(false);
+
+  // The real key settles it, and the call behind it runs exactly once.
+  const applied = await rawLine(daemon.socket, { n: 72, op: 'answerConfirm', id: 'work', ok: true });
+  expect(applied).toMatchObject({ n: 72, ok: true, outcome: { ok: 'applied' } });
+  await settleUntil(() => fs.existsSync(marker), 10_000);
+  await settleUntil(() => model.requests.length === 2, 20_000);
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'work'), 20_000);
+  fs.rmSync(marker, { force: true });
+}, 30_000);
+
+test('a verb with no conversation names itself: stop, enqueue and askConfirm', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  const daemon = startDaemon(model);
+  await listening(daemon);
+  const request = { title: 'skill «demo»', line: '/skill demo', hint: 'the person may load it' };
+
+  // An empty id is refused before any lookup, in the verb's own words — never
+  // `no live conversation ` with a trailing space.
+  expect(await rawLine(daemon.socket, { n: 81, op: 'stop', key: 'Esc' }))
+    .toEqual({ n: 81, ok: false, error: 'stop: an id is required' });
+  expect(await rawLine(daemon.socket, { n: 82, op: 'enqueue', text: 'next' }))
+    .toEqual({ n: 82, ok: false, error: 'enqueue: an id is required' });
+  expect(await rawLine(daemon.socket, { n: 83, op: 'askConfirm', request }))
+    .toEqual({ n: 83, ok: false, error: 'askConfirm: an id is required' });
+  // A named conversation no live one holds says so, naming the verb as well.
+  expect(await rawLine(daemon.socket, { n: 84, op: 'stop', id: 'nothing-here', key: 'Esc' }))
+    .toEqual({ n: 84, ok: false, error: 'stop: no live conversation nothing-here' });
+  expect(await rawLine(daemon.socket, { n: 85, op: 'askConfirm', id: 'nothing-here', request }))
+    .toEqual({ n: 85, ok: false, error: 'askConfirm: no live conversation nothing-here' });
+}, 30_000);
+
 test('mark read over the wire turns a done session idle and keeps its answer', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());

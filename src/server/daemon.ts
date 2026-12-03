@@ -265,14 +265,17 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // The wire settles the conversation's own wait or the one a watched node
             // offers (`node`) — the two scopes the chat's keys answer. `by` carries the
             // two settlements the wire knows: the person's key, and a dismissal — which
-            // never grants consent, whatever `ok` says. A `by` it does not carry is
-            // refused by name rather than half-applied.
+            // never grants consent, whatever `ok` says. `ok` is the person's key itself: a
+            // value that is not a boolean is refused by name, never coerced into a `no`
+            // the reply would call `applied`. A `by` the wire does not carry is refused
+            // the same way.
+            if (typeof req.ok !== 'boolean') { refuseAnswer(peer, n, 'answerConfirm: ok must be true or false'); return; }
             const by = req.by === undefined ? 'person' : String(req.by);
             if (by !== 'person' && by !== 'dismiss') { refuseAnswer(peer, n, `answerConfirm by ${by} is unavailable over the daemon`); return; }
             const opts: { by?: 'person' | 'dismiss'; node?: string } = {};
             if (by === 'dismiss') opts.by = 'dismiss';
             if (typeof req.node === 'string' && req.node) opts.node = req.node;
-            await settle(peer, n, hub!.answerConfirm(id, req.ok === true, opts));
+            await settle(peer, n, hub!.answerConfirm(id, req.ok, opts));
             return;
           }
           case 'answerAsk':
@@ -320,7 +323,8 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             const name = req.name === 'skill' ? 'skill' : 'agent';
             // Nothing waits on the promise tail here: the flow that asked is told when the
             // ask settles — `ask-done`, whoever settles it — while a park that cannot even
-            // begin (a conversation nothing names) is refused on the reply, above.
+            // begin (a conversation nothing names) is refused on the reply, in the verb's
+            // own words.
             void hub!.askConfirm(id, { title: request.title as string, line: request.line as string, hint: request.hint as string }, name)
               .catch(() => {});
             answer(peer, n);

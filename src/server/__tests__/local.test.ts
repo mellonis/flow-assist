@@ -350,6 +350,28 @@ test('a screen stands while nothing in it moves: another conversation’s work t
   expect(client.draw(id)).toBe(after);
 }, 15_000);
 
+test('every local verb names itself when it names no conversation', () => {
+  const model = new ScriptedModel();
+  const { client } = clientOn(model);
+  const refusal = (run: () => unknown): string => {
+    try { run(); return 'did not throw'; } catch (e) { return e instanceof Error ? e.message : String(e); }
+  };
+  const request = { title: 'skill «demo»', line: '/skill demo', hint: 'the person may load it' };
+
+  // An empty id is refused before any lookup, in the verb's own name — never
+  // `no live conversation ` with a trailing space.
+  expect(refusal(() => client.send('', 'hello'))).toBe('send: an id is required');
+  expect(refusal(() => client.stop('', 'Esc'))).toBe('stop: an id is required');
+  expect(refusal(() => client.enqueue('', 'next'))).toBe('enqueue: an id is required');
+  expect(refusal(() => client.askConfirm('', request))).toBe('askConfirm: an id is required');
+  expect(refusal(() => client.askUser('', []))).toBe('askUser: an id is required');
+  // A named conversation no live one holds says so, naming the verb as well.
+  expect(refusal(() => client.stop('nothing-here', 'Esc'))).toBe('stop: no live conversation nothing-here');
+  expect(refusal(() => client.enqueue('nothing-here', 'next'))).toBe('enqueue: no live conversation nothing-here');
+  expect(refusal(() => client.askConfirm('nothing-here', request))).toBe('askConfirm: no live conversation nothing-here');
+  expect(refusal(() => client.askUser('nothing-here', []))).toBe('askUser: no live conversation nothing-here');
+});
+
 test('a dismissal settles a y/n as nobody consented — whatever the key said', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'kept' }]);

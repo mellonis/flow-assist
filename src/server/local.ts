@@ -155,7 +155,7 @@ export class LocalBrainClient implements BrainClient {
 
   // ── the write side
   send(id: string, text: string, opts?: { steered?: boolean; fromInbox?: boolean; skill?: { id: string; source: string; path: string; hash: string; framed: string } }): Promise<boolean> {
-    const c = this.resolve(id);
+    const c = this.resolve('send', id);
     // `Conversation.send` starts the turn synchronously and its promise settles at the
     // turn's end; this verb answers as the turn is accepted, and the end arrives as an
     // event. A turn that fails says so in its own end, never as a rejected verb. The
@@ -171,7 +171,7 @@ export class LocalBrainClient implements BrainClient {
   }
 
   stop(id: string, key: string): void {
-    this.resolve(id).stop(key);
+    this.resolve('stop', id).stop(key);
   }
 
   // The y/n the person settled. `by: 'dismiss'` settles it as a dismissal: whatever the
@@ -255,14 +255,14 @@ export class LocalBrainClient implements BrainClient {
   }
 
   enqueue(id: string, text: string): void {
-    this.resolve(id).enqueue(text);
+    this.resolve('enqueue', id).enqueue(text);
   }
 
   // A y/n the chat's own flows open on a conversation (the `/agent` and `/skill` trust
   // question). It settles however the person's y/n ends it — a dismissal resolves nobody's
   // consent (null), never true.
   askConfirm(id: string, request: { title: string; line: string; hint: string }, name: 'agent' | 'skill' = 'agent'): Promise<boolean | null> {
-    const c = this.resolve(id);
+    const c = this.resolve('askConfirm', id);
     return c.askAgentTrust(request, name).then((ok) => {
       this.fire({ type: 'ask-done', id: this.idOf(c), ok });
       return ok;
@@ -272,7 +272,7 @@ export class LocalBrainClient implements BrainClient {
   // A question the chat's own flows open on a conversation (`/agent`'s missing value),
   // the wizard the person answers as the state its `askUser` resolves with.
   askUser(id: string, questions: AskQuestion[]): Promise<AskState> {
-    return this.resolve(id).askUser(questions);
+    return this.resolve('askUser', id).askUser(questions);
   }
 
   // The wire's way to begin work: an id nobody names yet starts a conversation of its
@@ -292,10 +292,12 @@ export class LocalBrainClient implements BrainClient {
 
   // The conversation an id names: its pinned id, its session id or its process key, among
   // the LIVE ones — a closed conversation is dead and holds no name, whatever a registry
-  // still lists. When several live ones match, the newest wins (`live()` lists them in the
+  // still lists. An empty id names nothing: a session that has none yet is never "the one
+  // with no id". When several live ones match, the newest wins (`live()` lists them in the
   // order they were made). `start` and every verb answer from the same search, so a verb
   // can never land in a conversation `start` would not have named.
   private find(id: string): Conversation | undefined {
+    if (!id) return undefined;
     const matches = this.brain.registry.live().filter((x) => !x.closed
       && (this.ids.get(x) === id || x.sessionId === id || x.key === id));
     return matches.at(-1);
@@ -341,11 +343,12 @@ export class LocalBrainClient implements BrainClient {
     return id;
   }
 
-  // The live conversation an id names — the one search `start` makes.
-  private resolve(id: string): Conversation {
+  // The live conversation a verb names — the one search `start` makes — refused in the
+  // verb's own words: an empty id before any lookup, a named one it cannot find after.
+  private resolve(verb: string, id: string): Conversation {
     this.sync();
     const c = this.find(id);
-    if (!c) throw new Error(`no live conversation ${id}`);
+    if (!c) throw new Error(notLive(verb, id).error);
     return c;
   }
 
