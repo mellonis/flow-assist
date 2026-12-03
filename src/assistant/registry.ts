@@ -55,8 +55,8 @@ export interface RegistryInit extends Omit<DepsSource, 'lockToken' | 'current'> 
   jobsFile?: string | null;
 }
 
-// The fork note's text: a branch opens on where it came from (a fork is never silent).
-const forkNoteText = (title: string): string => `Forked from "${title}"`;
+// The branch note's text: a branch opens on where it came from (a fork is never silent).
+const branchNoteText = (title: string): string => `Forked from "${title}"`;
 // What the person is told when a fork branches the conversation.
 const FORK_TOAST = 'Forked — /sessions lists both.';
 
@@ -246,7 +246,7 @@ export class ConversationRegistry {
     // session's journal, so the rows the branch carries are never imported into this one.
     c.journalImport = null;
     journalTo(c, id, { t: 'start', id, parent: snap.id });
-    pushNote(c, forkNoteText(snap.title));
+    pushNote(c, branchNoteText(snap.title));
     const svc = this.init.services() as { showMessage?: (t: string) => void };
     try { svc.showMessage?.(FORK_TOAST); } catch { /* a toast is never fatal */ }
     return c;
