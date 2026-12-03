@@ -33,10 +33,13 @@ export interface FoldState {
   // Everything is open unless a click said otherwise (and the other way round).
   open: boolean;
   // The blocks a click or a latch has turned away from the global state, by their ids.
-  except: ReadonlySet<string>;
+  // A `Set`, not a read-only view: `adopt` writes an arriving block's entry in place.
+  except: Set<string>;
   // The blocks whose state is decided — a latch taken at arrival, or a click after one.
   // Optional so a state a caller built by hand reads as "nothing latched yet"; the sets
-  // this module hands out always carry one.
+  // this module hands out always carry one. Ids are positional (`foldId` — a block's
+  // place among the drawn rows), so a history trim can alias later blocks onto an
+  // earlier decision: the pre-existing `except` aliasing, widened.
   settled?: Set<string>;
 }
 
@@ -90,7 +93,7 @@ export function adopt(state: FoldState, ids: Iterable<string>): void {
   for (const id of ids) {
     if (settled.has(id) || state.except.has(id)) continue;
     settled.add(id);
-    if (roomOpen && !state.open) (state.except as Set<string>).add(id);
+    if (roomOpen && !state.open) state.except.add(id);
   }
 }
 

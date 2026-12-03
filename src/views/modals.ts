@@ -1217,6 +1217,8 @@ function groupedRows(per: ChatRow[][], drawn: readonly ChatMsg[], o: RowOpts, la
       ],
     };
     const known = (o.folds.settled ?? new Set()).has(id) || o.folds.except.has(id);
+    // Stamping the latch is a layout side effect: a draw the chat discards still
+    // commits its latches (accepted).
     if (!known) adopt(o.folds, [id, ...stretchRecordIds(summary)]);
     const open = isOpen(o.folds, id);
     placed.push({ at: first.at, row: { ...summary, open } });

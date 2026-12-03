@@ -1495,7 +1495,7 @@ test("a group line's ✗ carries the trail's tone: warn when the same tool recov
 // What the model says between actions is drawn in full, in the normal colour, where it
 // said it; only the work between texts folds. The round being written is drawn the
 // same way from its first token, so nothing it drew is hidden once it turns out a step.
-const stepOpts = (folds: { open: boolean; except: ReadonlySet<string>; settled?: Set<string> } = { open: false, except: new Set() }): RowOpts => ({
+const stepOpts = (folds: { open: boolean; except: Set<string>; settled?: Set<string> } = { open: false, except: new Set() }): RowOpts => ({
   wrap: 60, folds, viewLines: 20, notes: 'step', detailsKey: '^o', renderers: {}, now: 0, palette: {},
 });
 const twoSteps = {
@@ -1749,7 +1749,7 @@ test('a dim hostAsk row does not join the steer answer', async () => {
 // grammar), how long its commands took, and the worst state it holds. Any bright row
 // ends the stretch before it, and so does a row of the person's: nothing of theirs is
 // ever hidden in a fold.
-const groupOpts = (folds: { open: boolean; except: ReadonlySet<string>; settled?: Set<string> } = { open: false, except: new Set() }): RowOpts => ({
+const groupOpts = (folds: { open: boolean; except: Set<string>; settled?: Set<string> } = { open: false, except: new Set() }): RowOpts => ({
   wrap: 60, folds, viewLines: 20, notes: 'step', detailsKey: '^o', renderers: {}, now: 0, palette: {},
 });
 
