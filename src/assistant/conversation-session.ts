@@ -201,7 +201,7 @@ export function journalRowsTo(c: Conversation, from: string): JournalEvent[] {
   try {
     const file = journalFileOf(c, from);
     return (file ? readJournal(file) : null) ?? [];
-  } catch { return []; }
+  } catch (e) { c.deps.pushLog(`[session] journal not read: ${(e as Error).message}`); return []; }
 }
 
 // The journal file a conversation's own lines land in at `from`: a subagent's own file

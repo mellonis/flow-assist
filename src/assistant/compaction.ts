@@ -119,3 +119,8 @@ export function overThreshold(tokens: number, window: number, limits: AutoCompac
 // What the person's message says to the model once the work on it so far was folded
 // into the handoff mid-turn: the question alone would read as not yet begun.
 export const RESUMED_NOTE = '[The work on this message so far was compacted into the handoff in the system context — continue from its next step; do not start over.]';
+
+// The anchor note carried with every handoff presented to the model — in the summary
+// block (./system-prompt.ts) and beside RESUMED_NOTE on a mid-turn fold. It says whose
+// account the handoff is and how its two lanes are read.
+export const HANDOFF_NOTE = '[The handoff is the previous model\'s own account of itself — verify its Done (verified) lines only as far as their receipts and the working tree confirm them, and treat its Claims lines as unchecked statements, not facts.]';

@@ -4,6 +4,7 @@
 // (src/assistant/conversation.ts, `memoryLists`) and handed in.
 import { chatUser } from '../loader/registry.js';
 import { chatLanguage } from './agent.js';
+import { HANDOFF_NOTE } from './compaction.js';
 import { memoryPromptBlock, type Fact } from './memory-store.js';
 import { describePlan, type TodoItem } from './plan.js';
 import { instructionsBlock, type ProjectInstructions } from './project-instructions.js';
@@ -107,9 +108,10 @@ export function planBlock(plan: readonly TodoItem[]): string {
 
 // The compacted part of the conversation, as the system context carries it —
 // read fresh wherever it is used: an automatic compaction mid-turn changes it
-// between two rounds of one message.
+// between two rounds of one message. Every handoff as it is presented carries the
+// anchor note (./compaction.ts) after it: whose account the handoff is.
 export const summaryBlock = (summary: string): string =>
-  (summary ? `Summary of the conversation so far (older turns were compacted):\n${summary}` : '');
+  (summary ? `Summary of the conversation so far (older turns were compacted):\n${summary}\n\n${HANDOFF_NOTE}` : '');
 
 export const projectBlock = (project: ProjectInstructions): string => instructionsBlock(project);
 

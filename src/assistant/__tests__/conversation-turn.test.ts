@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,8 +10,13 @@ import { readJournal } from '../journal.ts';
 import { journalPath } from '../sessions.ts';
 import { firstStart } from '../memory-trust.ts';
 import { workspaceRoot } from '../workspace.ts';
+import { HANDOFF_NOTE, RESUMED_NOTE } from '../compaction.js';
 import type { ConversationEvent } from '../conversation-types.ts';
+import { ScriptedModel, handoff } from '../../__tests__/helpers/scripted';
+import { closeRigs, conversationRig } from '../../__tests__/helpers/conversation';
 import { fakeDeps, resultItem } from './conversation-deps.ts';
+
+afterEach(() => closeRigs());
 
 const answering = (text: string) => (async (_wire: unknown, o: Record<string, any>) => {
   o.onLive?.(text);
@@ -318,4 +323,53 @@ test('a burst of streamed deltas is one redraw, and the round keeps every charac
   expect(answer.content).toBe('Hello, world.');   // no character left in the buffer
   expect(answer.live ?? '').toBe('');             // and the row is no longer provisional
   expect(drawn.length).toBeLessThan(parts.length);
+});
+
+// ─── Every presented handoff carries the anchor note (./compaction.ts) ─────────
+
+// An automatic compaction mid-turn folds the work so far into a handoff; the message
+// continues from it, and the notes appended to it say how the handoff is read.
+test('a resumed message carries the handoff note', async () => {
+  const WINDOW = 20_000;
+  const model = new ScriptedModel();
+  const rig = conversationRig(model, { ai: { contextWindow: WINDOW } });
+  // The provider reports what a request weighs: its body in tokens. The round after the
+  // heavy one asks for a request past `ai.autoCompact.threshold` — and folds first.
+  const scripted = globalThis.fetch;
+  globalThis.fetch = (async (url: unknown, init: RequestInit) => {
+    const i = model.requests.length;
+    model.usage = { prompt_tokens: Math.ceil(String(init.body).length / 4), completion_tokens: i === 0 ? Math.ceil(WINDOW * 0.85) : 5 };
+    return scripted(url as string, init);
+  }) as typeof fetch;
+  try {
+    model.script(
+      [{ text: 'Let me look that up.', tool: 'datetime', args: {} }],
+      [{ text: handoff(`AUTO-HANDOFF ${'f'.repeat(1500)}`) }],
+      [{ text: 'Done.' }],
+    );
+    await rig.conv.send('fix the thing');
+    await rig.until(() => model.requests.length === 3);
+    await rig.idle();
+    const continued = String(rig.sent(2).at(-1)!.content);
+    expect(continued).toContain('fix the thing');
+    expect(continued).toContain(RESUMED_NOTE);
+    expect(continued).toContain(HANDOFF_NOTE);
+  } finally { globalThis.fetch = scripted; }
+});
+
+test('an explicit compact leaves the note behind', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'The first answer.' }], [{ text: handoff('HANDED-OFF') }], [{ text: 'The second answer.' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('the first question');
+  await rig.idle();
+  rig.conv.compact();
+  await rig.until(() => model.requests.length === 2);
+  await rig.idle();
+  await rig.conv.send('the second question');
+  await rig.idle();
+  // The summary the compact left behind reaches the next message with the note.
+  const system = String(rig.messages(2).find((m) => m.role === 'system')?.content ?? '');
+  expect(system).toContain('HANDED-OFF');
+  expect(system).toContain(HANDOFF_NOTE);
 });

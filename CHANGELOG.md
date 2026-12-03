@@ -32,6 +32,13 @@ What each version of flow-assist brought, newest first. The version is the one i
   `Done` line with no result behind it, and its retry asks for the line moved to
   `Claims`, not dressed up.
 
+- **Every presented handoff says whose account it is.** Wherever a handoff summary
+  reaches the model — the summary block of every message after a compaction, a
+  restarted session, a message folded mid-turn — it carries a fixed note: the handoff
+  is the previous model's own account of itself. Its `Done (verified)` lines are
+  verified only as far as their receipts and the working tree confirm them; its
+  `Claims` lines are unchecked statements, not facts.
+
 - **`/btw` — a quick side question over the conversation — and `/fork`.** `/btw
   <question>` gets one answer from what the conversation already holds, without the
   exchange ever entering it, and runs beside whatever the conversation is doing. An ask
