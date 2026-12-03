@@ -1,0 +1,320 @@
+// The socket wire as a contract, authored once: the request/reply/push frames the daemon
+// and its clients exchange (`src/server/protocol.ts` is the host's own reading of them).
+// One frame is one JSON line; `n` matches a reply to its request, and a fire-and-forget
+// verb may go without one. Every object is loose: the wire only grows inside a version,
+// and a field a newer peer adds rides past an older one instead of failing it.
+//
+// The dialect number is the package's MAJOR (`WIRE_V`), and the artifact's `version`.
+import { z } from 'zod';
+
+/** The wire dialect this package describes. The package's MAJOR equals it. */
+export const WIRE_V = 1;
+
+// ─── the read side: what a snapshot and an attach carry ─────────────────────
+
+const ShellData = z.looseObject({
+  id: z.string(),
+  command: z.string(),
+  state: z.string(),
+  running: z.boolean(),
+  ms: z.number(),
+  lines: z.number(),
+}).meta({ id: 'ShellData', description: 'What a background shell adds to its tree node.' });
+
+const TreeNodeData = z.looseObject({
+  key: z.string(),
+  label: z.string(),
+  kind: z.enum(['task', 'subagent', 'shell']),
+  depth: z.number(),
+  status: z.enum(['working', 'waiting', 'asks', 'queued', 'delayed', 'idle']),
+  latest: z.string(),
+  startedAt: z.number().nullable(),
+  until: z.number().nullable(),
+  below: z.number(),
+  answered: z.boolean().optional(),
+  model: z.string().optional(),
+  shell: ShellData.optional(),
+}).meta({ id: 'TreeNodeData', description: 'One live descendant of a conversation: a task, a subagent, or a background shell.' });
+
+const QueuedData = z.looseObject({
+  text: z.string(),
+  hold: z.boolean().optional(),
+}).meta({ id: 'QueuedData', description: 'A message the person sent while something ran, and whether it was held to the turn end.' });
+
+const AskOption = z.looseObject({
+  label: z.string(),
+  description: z.string().optional(),
+}).meta({ id: 'AskOption' });
+
+const AskQuestion = z.looseObject({
+  question: z.string(),
+  header: z.string().optional(),
+  options: z.array(AskOption),
+  multiSelect: z.boolean().optional(),
+}).meta({ id: 'AskQuestion' });
+
+const AskDraft = z.looseObject({
+  cursor: z.number(),
+  picked: z.array(z.number()),
+  typing: z.boolean(),
+  text: z.string(),
+  caret: z.number(),
+}).meta({ id: 'AskDraft', description: 'One page of the question wizard as the person left it.' });
+
+const AskAnswer = z.looseObject({
+  question: z.string(),
+  labels: z.array(z.string()),
+  other: z.string().optional(),
+}).meta({ id: 'AskAnswer' });
+
+const AskState = z.looseObject({
+  questions: z.array(AskQuestion),
+  index: z.number(),
+  drafts: z.array(AskDraft),
+  answers: z.array(AskAnswer),
+  done: z.boolean(),
+  cancelled: z.boolean(),
+}).meta({ id: 'AskState', description: "The question wizard's state, stepped key by key." });
+
+// A y/n waiting on a write, as its block draws it.
+const PendingConfirm = z.looseObject({
+  name: z.string(),
+  args: z.string(),
+  command: z.string().optional(),
+  line: z.string().optional(),
+  input: z.string().optional(),
+  title: z.string().optional(),
+  hint: z.string().optional(),
+  whole: z.boolean().optional(),
+  at: z.number(),
+}).meta({ id: 'PendingConfirm', description: 'A y/n waiting on a write, as its block draws it.' });
+
+// What waits for the person: a y/n, the model's `ask_user`, or a child's question.
+const AskData = z.looseObject({
+  kind: z.enum(['confirm', 'question', 'user']),
+  body: z.string(),
+  path: z.array(z.string()),
+  owner: z.string(),
+  request: PendingConfirm.optional(),
+  state: AskState.optional(),
+}).meta({ id: 'AskData', description: 'What waits for the person in a conversation.' });
+
+const Activity = z.looseObject({
+  label: z.string(),
+  phase: z.enum(['thinking', 'writing']),
+  verb: z.string(),
+  toolCount: z.number(),
+  turnTokens: z.number(),
+}).meta({ id: 'Activity', description: 'What runs now, as the status line draws it.' });
+
+const SnapData = z.looseObject({
+  version: z.number(),
+  busy: z.enum(['turn', 'shell', 'interactive', 'command']).nullable(),
+  activity: Activity,
+  pendingConfirm: PendingConfirm.nullable(),
+  pendingQuestion: AskState.nullable(),
+  queued: z.array(QueuedData),
+  autoMode: z.enum(['ask', 'reads', 'all']),
+  continueOffer: z.boolean(),
+  emptyAnswer: z.boolean(),
+}).meta({ id: 'SnapData', description: 'The drawn state of a conversation beyond its transcript and its list fields.' });
+
+const ConversationInfo = z.looseObject({
+  id: z.string(),
+  title: z.string(),
+  status: z.enum(['working', 'waiting', 'done', 'idle']),
+  tree: z.array(TreeNodeData),
+  queue: z.array(QueuedData),
+  ask: AskData.nullable(),
+  snap: SnapData,
+}).meta({ id: 'ConversationInfo', description: 'One conversation as the read side lists it.' });
+
+const BrainSnapshot = z.looseObject({
+  conversations: z.array(ConversationInfo),
+}).meta({ id: 'BrainSnapshot', description: 'Every conversation the brain runs, as it stands now.' });
+
+const TurnPart = z.looseObject({
+  kind: z.enum(['text', 'reasoning', 'tools', 'change']),
+  text: z.string().optional(),
+  runs: z.array(z.unknown()).optional(),
+  change: z.unknown().optional(),
+}).meta({ id: 'TurnPart', description: "One piece of a turn, in the order it happened." });
+
+const ViewRecord = z.looseObject({
+  kind: z.string(),
+  data: z.unknown(),
+  phase: z.enum(['live', 'done', 'failed', 'discarded']),
+  startedAt: z.number(),
+  callId: z.string().optional(),
+  seq: z.number().optional(),
+  turn: z.number().optional(),
+  rows: z.number().optional(),
+}).meta({ id: 'ViewRecord', description: "A block a tool asked the host to draw." });
+
+const RowData = z.looseObject({
+  role: z.string(),
+  content: z.string().nullable().optional(),
+  live: z.string().optional(),
+  liveQuiet: z.boolean().optional(),
+  reasoning: z.string().optional(),
+  parts: z.array(TurnPart).optional(),
+  jobLines: z.number().optional(),
+  duration: z.number().optional(),
+  stopped: z.boolean().optional(),
+  views: z.array(ViewRecord).optional(),
+  discardedCallId: z.string().optional(),
+  midTurn: z.boolean().optional(),
+  answer: z.string().optional(),
+  dismissed: z.boolean().optional(),
+}).meta({ id: 'RowData', description: 'One row of a conversation as the wire carries it.' });
+
+const TurnLimit = z.looseObject({
+  rounds: z.number(),
+  lastStep: z.string(),
+  by: z.literal('tokens').optional(),
+  turnTokens: z.number().optional(),
+}).meta({ id: 'TurnLimit' });
+
+const EndData = z.looseObject({
+  kind: z.enum(['turn', 'shell', 'interactive', 'command']),
+  outcome: z.enum(['answer', 'empty', 'limit', 'stopped', 'failed', 'done']),
+  stoppedBy: z.string().optional(),
+  error: z.string().optional(),
+  limit: TurnLimit.optional(),
+  looped: z.number().optional(),
+  ms: z.number(),
+  tokens: z.number().optional(),
+  cached: z.number().optional(),
+}).meta({ id: 'EndData', description: 'How a piece of work ended: the quiet line under an answer.' });
+
+const AttachedRows = z.looseObject({
+  id: z.string(),
+  rows: z.array(RowData),
+}).meta({ id: 'AttachedRows', description: 'The transcript one conversation already holds.' });
+
+const Attached = z.looseObject({
+  conversations: z.array(ConversationInfo),
+  rows: z.array(AttachedRows),
+}).meta({ id: 'Attached', description: 'What a client reclaims when it (re)connects.' });
+
+// ─── the live stream ────────────────────────────────────────────────────────
+
+const RowsEvent = z.looseObject({ type: z.literal('rows'), id: z.string(), rows: z.array(RowData) }).meta({ id: 'RowsEvent' });
+const TurnEndEvent = z.looseObject({ type: z.literal('turn-end'), id: z.string(), end: EndData }).meta({ id: 'TurnEndEvent' });
+const AskEvent = z.looseObject({ type: z.literal('ask'), id: z.string(), kind: z.enum(['confirm', 'question', 'user']), body: z.string() }).meta({ id: 'AskEvent' });
+const AskDoneEvent = z.looseObject({ type: z.literal('ask-done'), id: z.string(), ok: z.boolean().nullable() }).meta({ id: 'AskDoneEvent' });
+const ToastEvent = z.looseObject({ type: z.literal('toast'), text: z.string() }).meta({ id: 'ToastEvent' });
+
+const BrainEvent = z.discriminatedUnion('type', [RowsEvent, TurnEndEvent, AskEvent, AskDoneEvent, ToastEvent])
+  .meta({ id: 'BrainEvent', description: 'What a client hears as the brain works.' });
+
+// ─── the write side: one request per verb ───────────────────────────────────
+
+const SkillSend = z.looseObject({
+  id: z.string(),
+  source: z.string(),
+  path: z.string(),
+  hash: z.string(),
+  framed: z.string(),
+}).meta({ id: 'SkillSend', description: "A skill's framed body, as `/skill` sends it." });
+
+const SendOpts = z.strictObject({
+  steered: z.boolean().optional(),
+  fromInbox: z.boolean().optional(),
+  skill: SkillSend.optional(),
+}).meta({ id: 'SendOpts', description: 'What a `send` may carry besides its text; the daemon refuses any other key.' });
+
+const ConfirmPrompt = z.looseObject({
+  title: z.string(),
+  line: z.string(),
+  hint: z.string(),
+}).meta({ id: 'ConfirmPrompt', description: "A y/n the chat's own flows open." });
+
+// What an answer verb did: the ask it named was settled, it was already settled (first
+// submit wins), or the verb refused in its own words. The daemon carries this object under
+// a reply's `outcome`, beside the `ok`/`stale`/`error` words a wagon-1 client reads.
+const AnswerOutcome = z.discriminatedUnion('ok', [
+  z.looseObject({ ok: z.literal('applied') }),
+  z.looseObject({ ok: z.literal('stale') }),
+  z.looseObject({ ok: z.literal('refused'), error: z.string() }),
+]).meta({ id: 'AnswerOutcome', description: 'What a y/n or question verb did: applied, stale, or refused in its own words.' });
+
+const envelope = {
+  n: z.number().optional(),
+  // The dialect a client speaks, on the connection's FIRST frame only; absent means 1 (a
+  // wagon-1 client). Another value is refused by name and the connection ends.
+  v: z.number().optional().meta({
+    description: "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+  }),
+};
+const request = (shape: z.ZodRawShape) => z.looseObject({ ...envelope, ...shape });
+
+const SnapshotRequest = request({ op: z.literal('snapshot') }).meta({ id: 'SnapshotRequest' });
+const AttachRequest = request({ op: z.literal('attach') }).meta({ id: 'AttachRequest' });
+const SubscribeRequest = request({ op: z.literal('subscribe') }).meta({ id: 'SubscribeRequest' });
+const EventsRequest = request({ op: z.literal('events') }).meta({ id: 'EventsRequest' });
+const SendRequest = request({ op: z.literal('send'), id: z.string(), text: z.string(), opts: SendOpts.optional() }).meta({ id: 'SendRequest' });
+const StopRequest = request({ op: z.literal('stop'), id: z.string(), key: z.string() }).meta({ id: 'StopRequest' });
+const AnswerConfirmRequest = request({
+  op: z.literal('answerConfirm'),
+  id: z.string(),
+  ok: z.boolean(),
+  by: z.enum(['person', 'dismiss']).optional(),
+  node: z.string().optional(),
+}).meta({ id: 'AnswerConfirmRequest' });
+const AnswerAskRequest = request({ op: z.literal('answerAsk'), id: z.string(), text: z.string() }).meta({ id: 'AnswerAskRequest' });
+const SetQuestionRequest = request({ op: z.literal('setQuestion'), id: z.string(), state: AskState }).meta({ id: 'SetQuestionRequest' });
+const AnswerQuestionRequest = request({ op: z.literal('answerQuestion'), id: z.string(), state: AskState }).meta({ id: 'AnswerQuestionRequest' });
+const StepParentAskRequest = request({ op: z.literal('stepParentAsk'), id: z.string(), state: AskState, node: z.string().optional() }).meta({ id: 'StepParentAskRequest' });
+const MarkReadRequest = request({ op: z.literal('markRead'), id: z.string() }).meta({ id: 'MarkReadRequest' });
+const AskConfirmRequest = request({ op: z.literal('askConfirm'), id: z.string(), request: ConfirmPrompt, name: z.enum(['agent', 'skill']).optional() }).meta({ id: 'AskConfirmRequest' });
+const AskUserRequest = request({ op: z.literal('askUser'), id: z.string(), questions: z.array(AskQuestion) }).meta({ id: 'AskUserRequest' });
+const EnqueueRequest = request({ op: z.literal('enqueue'), id: z.string(), text: z.string() }).meta({ id: 'EnqueueRequest' });
+
+export const WireRequest = z.discriminatedUnion('op', [
+  SnapshotRequest, AttachRequest, SubscribeRequest, EventsRequest,
+  SendRequest, StopRequest, AnswerConfirmRequest, AnswerAskRequest,
+  SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest,
+  AskConfirmRequest, AskUserRequest, EnqueueRequest,
+]).meta({ id: 'WireRequest', description: 'One request: a verb and its arguments, matched to its reply by `n`.' });
+
+// ─── the answer ─────────────────────────────────────────────────────────────
+
+const OkReply = z.looseObject({
+  n: z.number(),
+  ok: z.literal(true),
+  id: z.string().optional(),
+  accepted: z.boolean().optional(),
+  snapshot: BrainSnapshot.optional(),
+  conversations: z.array(ConversationInfo).optional(),
+  rows: z.array(AttachedRows).optional(),
+  state: AskState.optional(),
+  outcome: AnswerOutcome.optional(),
+}).meta({ id: 'OkReply' });
+
+const RefusedReply = z.looseObject({
+  n: z.number(),
+  ok: z.literal(false),
+  error: z.string(),
+  stale: z.literal(true).optional(),
+  outcome: AnswerOutcome.optional(),
+}).meta({ id: 'RefusedReply', description: 'A refusal, in the failing verb\'s own words; `stale` marks an ask already settled or gone.' });
+
+export const WireReply = z.discriminatedUnion('ok', [OkReply, RefusedReply])
+  .meta({ id: 'WireReply', description: 'The answer to one request: what the verb returned, or a readable refusal.' });
+
+// ─── what the read side pushes ──────────────────────────────────────────────
+
+const SnapshotPush = z.looseObject({ push: z.literal('snapshot'), snapshot: BrainSnapshot }).meta({ id: 'SnapshotPush' });
+const EventPush = z.looseObject({ push: z.literal('event'), event: BrainEvent }).meta({ id: 'EventPush' });
+
+export const WirePush = z.discriminatedUnion('push', [SnapshotPush, EventPush])
+  .meta({ id: 'WirePush', description: 'A frame the daemon pushes without a request.' });
+
+/** Any frame of the wire: a request, a reply, or a push. */
+export const WireFrame = z.union([WireRequest, WireReply, WirePush]).meta({ id: 'WireFrame', description: 'Any frame of the flow-assist socket wire.' });
+
+/** The frame schemas, under the names a consumer asks for them. */
+export const wireSchemas = { frame: WireFrame, request: WireRequest, reply: WireReply, push: WirePush } as const;
+
+export { Attached, BrainEvent, BrainSnapshot, ConversationInfo, EndData, RowData };

@@ -1,0 +1,171 @@
+import { readFileSync } from 'node:fs';
+import { expect, test } from 'bun:test';
+import { z } from 'zod';
+import pkg from '../../package.json';
+import { renderSchema } from '../../scripts/gen';
+import { WIRE_V, WirePush, WireReply, WireRequest, wireSchemas } from '../wire';
+
+// One AskState as the chat writes it: the wizard state a setQuestion/answerQuestion frame
+// carries, and the snapshot's `ask.state` / `pendingQuestion` draw.
+const askState = {
+  questions: [{ question: 'Which?', header: 'Pick', options: [{ label: 'One' }, { label: 'Two', description: 'second' }], multiSelect: false }],
+  index: 0,
+  drafts: [{ cursor: 0, picked: [], typing: false, text: '', caret: 0 }],
+  answers: [],
+  done: false,
+  cancelled: false,
+};
+
+const row = {
+  role: 'assistant',
+  content: 'hi',
+  parts: [{ kind: 'text', text: 'hi' }],
+  views: [{ kind: 'shell', data: { text: 'out' }, phase: 'done', startedAt: 1 }],
+};
+
+const ask = { kind: 'confirm', body: 'run it?', path: [], owner: 'n1', request: { name: 'run_command', args: '{}', at: 1 } };
+
+const conversation = {
+  id: 's1',
+  title: 'A conversation',
+  status: 'working',
+  tree: [{ key: 'n1', label: 'task', kind: 'task', depth: 0, status: 'working', latest: 'read_file', startedAt: 1, until: null, below: 0, shell: { id: 'j1', command: 'bun test', state: 'running', running: true, ms: 10, lines: 2 } }],
+  queue: [{ text: 'next', hold: true }],
+  ask,
+  snap: {
+    version: 3,
+    busy: 'turn',
+    activity: { label: '⚙ read_file(…)', phase: 'thinking', verb: 'Reading', toolCount: 1, turnTokens: 42 },
+    pendingConfirm: null,
+    pendingQuestion: null,
+    queued: [{ text: 'next', hold: true }],
+    autoMode: 'ask',
+    continueOffer: false,
+    emptyAnswer: false,
+  },
+};
+
+// Every request the socket client pushes today (src/server/client.ts): the handshake
+// verbs and the write side, with the keys each one carries.
+const requests: Record<string, Record<string, unknown>> = {
+  subscribe: { op: 'subscribe' },
+  // The first frame of a connection states the dialect; a wagon-1 client sends none.
+  'subscribe/preamble': { v: WIRE_V, op: 'subscribe' },
+  events: { op: 'events' },
+  snapshot: { n: 1, op: 'snapshot' },
+  attach: { n: 2, op: 'attach' },
+  send: { n: 3, op: 'send', id: 's1', text: 'hello', opts: { steered: true, fromInbox: true } },
+  'send/skill': { n: 4, op: 'send', id: 's1', text: 'run the skill', opts: { skill: { id: 'k1', source: 'project', path: '/x/SKILL.md', hash: 'abc', framed: 'body' } } },
+  stop: { op: 'stop', id: 's1', key: 'Esc' },
+  answerConfirm: { op: 'answerConfirm', id: 's1', ok: true, by: 'dismiss', node: 'n1' },
+  answerAsk: { op: 'answerAsk', id: 's1', text: 'in my own words' },
+  setQuestion: { op: 'setQuestion', id: 's1', state: askState },
+  answerQuestion: { op: 'answerQuestion', id: 's1', state: askState },
+  stepParentAsk: { op: 'stepParentAsk', id: 's1', state: askState, node: 'n1' },
+  markRead: { op: 'markRead', id: 's1' },
+  askConfirm: { op: 'askConfirm', id: 's1', request: { title: 'Skill', line: 'Trust it?', hint: 'y/n' }, name: 'skill' },
+  askUser: { op: 'askUser', id: 's1', questions: [{ question: 'Which?', options: [{ label: 'One' }, { label: 'Two' }] }] },
+  enqueue: { op: 'enqueue', id: 's1', text: 'later' },
+};
+
+// Every reply the daemon writes today (src/server/daemon.ts): one per answer shape.
+const replies: Record<string, Record<string, unknown>> = {
+  accepted: { n: 1, ok: true },
+  snapshot: { n: 2, ok: true, snapshot: { conversations: [conversation] } },
+  attach: { n: 3, ok: true, conversations: [conversation], rows: [{ id: 's1', rows: [row] }] },
+  send: { n: 4, ok: true, id: 's1', accepted: true },
+  applied: { n: 5, ok: true, outcome: { ok: 'applied' } },
+  stale: { n: 6, ok: false, error: 'stale: the ask is already answered or has gone away', stale: true, outcome: { ok: 'stale' } },
+  refused: { n: 7, ok: false, error: 'askUser is unavailable over the daemon' },
+  'refused-answer': { n: 8, ok: false, error: 'setQuestion: the wizard state is required', outcome: { ok: 'refused', error: 'setQuestion: the wizard state is required' } },
+};
+
+test("the wire source describes today's frames 1:1: every op name and frame key survives", () => {
+  for (const [name, frame] of Object.entries(requests)) {
+    const parsed = WireRequest.safeParse(frame);
+    expect({ name, ok: parsed.success, issues: parsed.success ? [] : parsed.error.issues }).toEqual({ name, ok: true, issues: [] });
+    expect(parsed.data as unknown).toEqual(frame);
+  }
+  for (const [name, frame] of Object.entries(replies)) {
+    const parsed = WireReply.safeParse(frame);
+    expect({ name, ok: parsed.success, issues: parsed.success ? [] : parsed.error.issues }).toEqual({ name, ok: true, issues: [] });
+    expect(parsed.data as unknown).toEqual(frame);
+  }
+  const pushes: Record<string, Record<string, unknown>> = {
+    snapshot: { push: 'snapshot', snapshot: { conversations: [conversation] } },
+    rows: { push: 'event', event: { type: 'rows', id: 's1', rows: [row] } },
+    'turn-end': { push: 'event', event: { type: 'turn-end', id: 's1', end: { kind: 'turn', outcome: 'answer', ms: 1200, tokens: 30 } } },
+    ask: { push: 'event', event: { type: 'ask', id: 's1', kind: 'question', body: 'which?' } },
+    'ask-done': { push: 'event', event: { type: 'ask-done', id: 's1', ok: null } },
+    toast: { push: 'event', event: { type: 'toast', text: 'saved' } },
+  };
+  for (const [name, frame] of Object.entries(pushes)) {
+    const parsed = WirePush.safeParse(frame);
+    expect({ name, ok: parsed.success, issues: parsed.success ? [] : parsed.error.issues }).toEqual({ name, ok: true, issues: [] });
+    expect(parsed.data as unknown).toEqual(frame);
+  }
+  // The op vocabulary is exactly the verbs the daemon switches on: a schema that lost one
+  // would still parse the rest, so name every op and check it is offered.
+  expect(opNamesOf(WireRequest)).toEqual(Object.keys(requests).filter((k) => !k.includes('/')).sort());
+});
+
+test('the checked-in schema.json is what gen produces from the source', () => {
+  const generated = renderSchema();
+  expect(renderSchema()).toBe(generated);
+  const checkedIn = readFileSync(new URL('../../schema.json', import.meta.url), 'utf8');
+  expect(checkedIn).toBe(generated);
+  const document = JSON.parse(generated) as { version?: unknown };
+  expect(document.version).toBe(WIRE_V);
+});
+
+test("the package version's major matches the wire dialect", () => {
+  const major = Number(pkg.version.split('.')[0]);
+  expect(major).toBe(WIRE_V);
+  expect(wireSchemas.request).toBe(WireRequest);
+  expect(wireSchemas.reply).toBe(WireReply);
+  expect(wireSchemas.push).toBe(WirePush);
+});
+
+test('the package ships every file its exports name', () => {
+  // `files` is what the tarball holds; an export target outside it resolves in the
+  // checkout and fails for the person who installed the package.
+  const targets = [
+    pkg.exports['.'].bun,
+    pkg.exports['.'].types,
+    pkg.exports['.'].default,
+    pkg.exports['./schema.json'],
+  ];
+  for (const target of targets) {
+    const path = target.replace(/^\.\//, '');
+    const covered = pkg.files.some((entry) => !entry.startsWith('!') && (path === entry || path.startsWith(`${entry}/`)));
+    expect({ target, covered }).toEqual({ target, covered: true });
+  }
+  expect(pkg.files).toContain('!src/**/__tests__');
+});
+
+
+// The op names a request schema offers, read from its JSON Schema: each union member is
+// a `$ref` to a named definition whose `op` property carries the verb.
+function opNamesOf(schema: z.ZodType): string[] {
+  const json = z.toJSONSchema(schema) as JsonSchema;
+  const root = resolve(json, json);
+  const variants = (root.oneOf ?? root.anyOf ?? []) as JsonSchema[];
+  return variants
+    .map((variant) => resolve(variant, json).properties?.op?.const)
+    .filter((op): op is string => typeof op === 'string')
+    .sort();
+}
+
+interface JsonSchema {
+  $ref?: string;
+  oneOf?: unknown[];
+  anyOf?: unknown[];
+  properties?: Record<string, { const?: unknown } | undefined>;
+  $defs?: Record<string, JsonSchema>;
+}
+
+function resolve(schema: JsonSchema, document: JsonSchema): JsonSchema {
+  if (!schema.$ref) return schema;
+  const name = schema.$ref.split('/').pop() ?? '';
+  return document.$defs?.[name] ?? schema;
+}

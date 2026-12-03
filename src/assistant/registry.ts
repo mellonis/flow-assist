@@ -234,6 +234,17 @@ export class ConversationRegistry {
     if (own === 'waiting' || c.subtreeWaiting) return 'waiting';
     return c.hasWorkingChildren ? 'working' : own;
   }
+  // A client read a live session's end: the picker's `done` moves to `idle`, and the read
+  // side is told. The answer, its time and the transcript are untouched — only `seenAt`
+  // moves past `answeredAt`. A session this process does not hold is refused by name; the
+  // daemon answers for the sessions it runs.
+  markRead(id: string): { ok: true } | { ok: 'refused'; error: string } {
+    const c = this.bySession(id);
+    if (!c) return { ok: 'refused', error: `markRead: no live session ${id}` };
+    c.markRead();
+    this.notifyChange();
+    return { ok: true };
+  }
   // Nothing of its own is left (sessions-journal-spec.md (a host makes its conversations through one
   // registry)), clause by clause:
   // - `busy`: a turn, a `!command`, a `!!` ask's hop or a slash command runs;

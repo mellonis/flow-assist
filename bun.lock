@@ -6,6 +6,7 @@
       "name": "flow-assist",
       "dependencies": {
         "@flow-assist/remote": "workspace:*",
+        "@flow-assist/wire": "workspace:*",
         "@flowtty/core": "^1.0.0-alpha.42",
         "@flowtty/react": "^1.0.0-alpha.42",
         "@flowtty/tty-backend": "^1.0.0-alpha.42",
@@ -23,9 +24,18 @@
       "name": "@flow-assist/remote",
       "version": "0.1.0",
     },
+    "packages/wire": {
+      "name": "@flow-assist/wire",
+      "version": "1.0.0",
+      "dependencies": {
+        "zod": "^4.6.5",
+      },
+    },
   },
   "packages": {
     "@flow-assist/remote": ["@flow-assist/remote@workspace:packages/remote"],
+
+    "@flow-assist/wire": ["@flow-assist/wire@workspace:packages/wire"],
 
     "@flowtty/core": ["@flowtty/core@1.0.0-alpha.42", "", { "dependencies": { "yoga-layout": "^3.2.1" } }, "sha512-1CatLS0QWTgBKouSw3D5pYoaLjj6iRO7xRugpOnoDnpO0O248lbs0ekc1hJ/jDXn4X1Z8cit7dezDcUFd4ZN9g=="],
 

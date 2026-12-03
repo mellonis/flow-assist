@@ -3,7 +3,8 @@
 // menu-bar watcher reads, and the session locks — held here, never by a client. The door
 // is a unix socket in the host state dir (`flow-assist.sock`, 0600), speaking the shapes
 // of `./protocol.ts` as JSON lines: a request per verb, a reply to each, and the read
-// side pushed as it moves.
+// side pushed as it moves. A connection's first frame states the wire's dialect
+// (`WIRE_V`); another one is refused by name and the connection ends behind the line.
 //
 // One daemon per state dir. A second `serve` finds the lock beside the socket and
 // refuses to start (`<socket>.lock`, the session lock's stale-takeover rules —
@@ -22,6 +23,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { LineSplitter } from '@flow-assist/remote';
+import { WIRE_V } from '@flow-assist/wire';
 import { hostStateDir, loadConfig } from '../config/load.js';
 import { createBrain } from '../assistant/brain.js';
 import type { Conversation } from '../assistant/conversation.js';
@@ -85,8 +87,16 @@ export interface ServeDeps {
 // side it asked for (`subscribe`, `events`). `send` is a push and is dropped once the
 // daemon is stopping; `reply` answers a request the client waits on, so a peer still
 // connected is written to whatever the daemon's state — an honest refusal beats a line the
-// client never hears.
-interface Peer { send(line: string): void; reply(line: string): void; wants: { snapshot: boolean; events: boolean } }
+// client never hears. `close` ends the connection behind the one line a refused handshake
+// earns; `greeted` says whether the connection has stated the wire it speaks — its first
+// frame does, and absence means this daemon's own.
+interface Peer {
+  send(line: string): void;
+  reply(line: string): void;
+  close(): void;
+  greeted: boolean;
+  wants: { snapshot: boolean; events: boolean };
+}
 
 export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<void> {
   const socket = path.join(stateDir, DAEMON_SOCKET);
@@ -166,9 +176,22 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // What an answer verb says when the ask it names is already settled or gone: first
     // submit wins, and the refusal is marked `stale` for a machine reading it.
     const STALE_ANSWER = 'stale: the ask is already answered or has gone away';
-    const settle = (peer: Peer, n: number, outcome: AnswerOutcome): void => {
-      if (outcome === 'settled') answer(peer, n);
-      else refuse(peer, n, STALE_ANSWER, { stale: true });
+    // An answer verb's reply carries the ask's fate under `outcome` (the wire's own
+    // vocabulary), beside the `ok`/`stale`/`error` words a wagon-1 client reads. Every
+    // string that leaves this process is redacted first.
+    const settle = async (peer: Peer, n: number, outcome: AnswerOutcome | Promise<AnswerOutcome>): Promise<void> => {
+      const fate = redactDeep(await outcome);
+      if (fate.ok === 'applied') answer(peer, n, { outcome: fate });
+      else if (fate.ok === 'stale') refuse(peer, n, STALE_ANSWER, { stale: true, outcome: fate });
+      else refuse(peer, n, fate.error, { outcome: fate });
+    };
+    // An answer verb refused before it reached the brain (a missing wizard state, a
+    // settlement the wire does not carry): the reply names the verb and carries the same
+    // fate object a settled answer would.
+    const refuseAnswer = (peer: Peer, n: number, error: string): void => {
+      const clean = redactSecrets(error);
+      const fate: AnswerOutcome = { ok: 'refused', error: clean };
+      refuse(peer, n, clean, { outcome: fate });
     };
     // The wizard state an answer verb carries: plain data the brain applies its own rules
     // to. A request that is not an object is refused by the verb that wanted it.
@@ -183,6 +206,19 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       }
       const n = typeof req?.n === 'number' ? req.n : 0;
       const id = typeof req.id === 'string' ? req.id : '';
+      // The first frame states the wire its client speaks; a wagon-1 client states
+      // nothing, which means this daemon's own. Another dialect is refused by name on
+      // `n: 0` — the frame was never taken up — and the connection ends behind the line:
+      // a peer that cannot read our answers is not handed a stream it would misread.
+      if (!peer.greeted) {
+        peer.greeted = true;
+        const stated = (req as { v?: unknown } | null)?.v;
+        if (stated !== undefined && stated !== WIRE_V) {
+          refuse(peer, 0, `the daemon speaks wire ${WIRE_V}`);
+          peer.close();
+          return;
+        }
+      }
       // The brain is closing: a verb that would start, continue or answer work is refused
       // by name — a conversation must not be born into a brain that is already shut.
       if (stopping) { refuse(peer, n, 'the daemon is stopping'); return; }
@@ -229,37 +265,50 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // The wire settles the conversation's own wait or the one a watched node
             // offers (`node`) — the two scopes the chat's keys answer. `by` carries the
             // two settlements the wire knows: the person's key, and a dismissal — which
-            // never grants consent, whatever `ok` says. A `by` it does not carry is
-            // refused by name rather than half-applied.
+            // never grants consent, whatever `ok` says. `ok` is the person's key itself: a
+            // value that is not a boolean is refused by name, never coerced into a `no`
+            // the reply would call `applied`. A `by` the wire does not carry is refused
+            // the same way.
+            if (typeof req.ok !== 'boolean') { refuseAnswer(peer, n, 'answerConfirm: ok must be true or false'); return; }
             const by = req.by === undefined ? 'person' : String(req.by);
-            if (by !== 'person' && by !== 'dismiss') { refuse(peer, n, `answerConfirm by ${by} is unavailable over the daemon`); return; }
+            if (by !== 'person' && by !== 'dismiss') { refuseAnswer(peer, n, `answerConfirm by ${by} is unavailable over the daemon`); return; }
             const opts: { by?: 'person' | 'dismiss'; node?: string } = {};
             if (by === 'dismiss') opts.by = 'dismiss';
             if (typeof req.node === 'string' && req.node) opts.node = req.node;
-            settle(peer, n, hub!.answerConfirm(id, req.ok === true, opts));
+            await settle(peer, n, hub!.answerConfirm(id, req.ok, opts));
             return;
           }
           case 'answerAsk':
-            settle(peer, n, hub!.answerAsk(id, typeof req.text === 'string' ? req.text : ''));
+            await settle(peer, n, hub!.answerAsk(id, typeof req.text === 'string' ? req.text : ''));
             return;
           case 'setQuestion': {
             const state = askState(req.state);
-            if (!state) { refuse(peer, n, 'setQuestion: the wizard state is required'); return; }
-            settle(peer, n, hub!.setQuestion(id, state));
+            if (!state) { refuseAnswer(peer, n, 'setQuestion: the wizard state is required'); return; }
+            await settle(peer, n, hub!.setQuestion(id, state));
             return;
           }
           case 'answerQuestion': {
             const state = askState(req.state);
-            if (!state) { refuse(peer, n, 'answerQuestion: the wizard state is required'); return; }
-            settle(peer, n, hub!.answerQuestion(id, state));
+            if (!state) { refuseAnswer(peer, n, 'answerQuestion: the wizard state is required'); return; }
+            await settle(peer, n, hub!.answerQuestion(id, state));
             return;
           }
           case 'stepParentAsk': {
             const state = askState(req.state);
-            if (!state) { refuse(peer, n, 'stepParentAsk: the wizard state is required'); return; }
+            if (!state) { refuseAnswer(peer, n, 'stepParentAsk: the wizard state is required'); return; }
             const opts: { node?: string } = {};
             if (typeof req.node === 'string' && req.node) opts.node = req.node;
-            settle(peer, n, hub!.stepParentAsk(id, state, opts));
+            await settle(peer, n, hub!.stepParentAsk(id, state, opts));
+            return;
+          }
+          case 'markRead': {
+            // A client read a session's end: the picker's `done` moves to `idle`, and the
+            // answer it carries is untouched. A session the daemon does not run is refused
+            // in the verb's own name.
+            if (!id) { refuse(peer, n, 'markRead: an id is required'); return; }
+            const read = redactDeep(await hub!.markRead(id));
+            if (read.ok === true) answer(peer, n);
+            else refuse(peer, n, read.error);
             return;
           }
           case 'askConfirm': {
@@ -274,7 +323,8 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             const name = req.name === 'skill' ? 'skill' : 'agent';
             // Nothing waits on the promise tail here: the flow that asked is told when the
             // ask settles — `ask-done`, whoever settles it — while a park that cannot even
-            // begin (a conversation nothing names) is refused on the reply, above.
+            // begin (a conversation nothing names) is refused on the reply, in the verb's
+            // own words.
             void hub!.askConfirm(id, { title: request.title as string, line: request.line as string, hint: request.hint as string }, name)
               .catch(() => {});
             answer(peer, n);
@@ -304,6 +354,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
         open(conn) {
           const queue: Uint8Array[] = [];
           let gone = false;
+          // A refused handshake's line is the last thing this connection hears or says:
+          // once it is written the socket ends, and no frame behind it is read.
+          let refused = false;
           const flush = (): void => {
             while (!gone && queue.length) {
               const head = queue[0]!;
@@ -312,18 +365,21 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
               if (written > 0) queue[0] = head.subarray(written);
               return;
             }
+            if (refused && !gone) { gone = true; peers.delete(peer); conn.end(); }
           };
           const peer: Peer = {
             wants: { snapshot: false, events: false },
+            greeted: false,
             // A push is dropped once the daemon is stopping; a reply to a request is not.
-            send: (line) => { if (gone || stopping) return; queue.push(Buffer.from(`${line}\n`)); flush(); },
+            send: (line) => { if (gone || refused || stopping) return; queue.push(Buffer.from(`${line}\n`)); flush(); },
             reply: (line) => { if (gone) return; queue.push(Buffer.from(`${line}\n`)); flush(); },
+            close: () => { refused = true; flush(); },
           };
           peers.add(peer);
           // One streaming decoder here too: a character split across two chunks is
           // completed by the next one rather than read as two broken halves.
           const decoder = new TextDecoder();
-          const splitter = new LineSplitter((line) => { void handle(peer, line); });
+          const splitter = new LineSplitter((line) => { if (!refused) void handle(peer, line); });
           conn.data = {
             feed: (d) => splitter.feed(decoder.decode(d, { stream: true })),
             flush,

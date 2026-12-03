@@ -1,0 +1,58 @@
+# @flow-assist/wire
+
+The flow-assist daemon's socket wire as a versioned contract. One frame is one JSON line;
+`src/server/protocol.ts` is the host's own reading of the same frames.
+
+- `WIRE_V` — the wire dialect, and the package's MAJOR: `1.x.y` speaks wire 1. A client
+  states it as `v` on its connection's first frame; absent means 1 (a wagon-1 client), and
+  another value is refused by name (`the daemon speaks wire 1`) before the connection ends.
+- `wireSchemas` — the zod schemas (`frame`, `request`, `reply`, `push`) the daemon and its
+  clients exchange.
+- `schema.json` — the artifact a client in another language generates its stubs from.
+  The checked-in file is what `bun run gen` renders from the zod source, byte for byte.
+  Its `$id` (`https://flow-assist.dev/wire/v1/schema.json`) is an identifier, not a
+  served address: nothing hosts it, and a consumer reads the file it vendored.
+- `breakingDiff(before, after)` — the compatibility check over two artifacts: an empty
+  list means compatible. Additions are compatible inside a dialect; a breaking change
+  belongs to a `WIRE_V` bump.
+
+Inside a dialect the wire only grows: new ops and new optional properties are additive;
+removing or renaming a property, changing a type, tightening `required`, or shrinking an
+`enum` is breaking.
+
+The answer verbs (`answerConfirm`, `answerAsk`, `setQuestion`, `answerQuestion`,
+`stepParentAsk`) carry the ask's fate under a reply's `outcome`: `applied`, `stale` (first
+submit wins) or `refused` in its own words. `markRead` moves a session's `done` to `idle`,
+changing nothing else.
+
+## Writing a client from the artifact
+
+Vendor `schema.json` into your repository and generate the client from it — never from
+this package's TypeScript, which is the authoring side of the same document. A client
+that reads the document at run time (or generates stubs from it once) stays honest
+without importing anything from the host.
+
+1. Read the document's `version`: it is the dialect to state as `v` on the connection's
+   first frame, and the version the client was generated for.
+2. One request type per `$defs/WireRequest` variant, from its `op` tag and its
+   `required` keys; one reply and one push type per `$defs/WireReply` and
+   `$defs/WirePush` variant. An event is the `$defs/BrainEvent` variant its `type` tag
+   names.
+3. Validate what the daemon writes against the reply and push unions. Inside a dialect
+   the wire only grows, so an unrecognised field is data, not an error; an unrecognised
+   verb or event tag is a contract the client was not generated for.
+4. Read an answer verb's fate off the reply's `outcome` (`applied`, `stale`, or
+   `refused` with its `error`), never from the bare `ok` word alone.
+
+One op the document offers is not carried by the daemon yet: `askUser` answers
+`askUser is unavailable over the daemon`, by name, so the stub can say so before the
+first call.
+
+**Pin the vendored file.** Record its SHA-256 beside the generated client, or run
+`breakingDiff(old, new)` in CI. A re-vendor whose `version` changed needs a regenerated
+client; one inside the same dialect is compatible, while a hash change still says the
+contract moved, even when the diff is easy to miss.
+
+`src/__tests__/third-party.test.ts` in this package is the reference consumer: it imports
+nothing from this package, reads the artifact from disk, derives the verbs, the dialect,
+the event tags and the fate words from it, and drives a real daemon over a raw socket.

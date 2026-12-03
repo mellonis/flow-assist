@@ -225,10 +225,15 @@ export interface SkillSend {
   framed: string;
 }
 
-// What a y/n or question verb settled: the ask it named, or `stale` — first submit wins,
-// and an answer to an ask that is already answered (or gone) settles nothing. A wire
-// refusal says `stale` in its error; the in-process client answers the same word.
-export type AnswerOutcome = 'settled' | 'stale';
+// What a y/n or question verb did: `applied` — the ask it named was settled by this call;
+// `stale` — first submit wins, and the ask was already answered (or is gone), so nothing
+// moved; `refused` — the verb could not run, in its own words. A wire refusal carries the
+// same object under `outcome`, so a client reads one shape however the door answered.
+export type AnswerOutcome = { ok: 'applied' } | { ok: 'stale' } | { ok: 'refused'; error: string };
+
+// What a read mark did: the session's `done` moved to `idle` (or was never `done`), or the
+// verb could not run, in its own words.
+export type MarkReadOutcome = { ok: true } | { ok: 'refused'; error: string };
 
 export interface BrainClient {
   // The read side: the conversation list, and a subscription to its changes. The snapshot
@@ -257,20 +262,24 @@ export interface BrainClient {
   // grants consent — whatever `ok` says, the call behind it does not run (the skill y/n's
   // Esc gives the person's line back). `node` scopes the answer the way the chat's watch
   // does: the oldest y/n parked in that tree node or below it (the whole tree without
-  // `node`).
-  answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string }): void;
+  // `node`). The outcome says what happened to the ask: first submit wins.
+  answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string }): Promise<AnswerOutcome>;
   // The person's words instead of a step through the keys: the conversation's own
   // question (the model's `ask_user`), else the question a child parked below it, else —
   // when the conversation itself is the one asking — its own parent ask.
-  answerAsk(id: string, text: string): void;
+  answerAsk(id: string, text: string): Promise<AnswerOutcome>;
   // The question wizard, stepped key by key (`src/assistant/ask.ts`): `setQuestion`
   // moves the state as it stands on screen, `answerQuestion` submits it. The FIRST
   // submit settles the question and records one row for it; a second is stale.
-  setQuestion(id: string, state: import('../assistant/ask.js').AskState): void;
-  answerQuestion(id: string, state: import('../assistant/ask.js').AskState): void;
+  setQuestion(id: string, state: import('../assistant/ask.js').AskState): Promise<AnswerOutcome>;
+  answerQuestion(id: string, state: import('../assistant/ask.js').AskState): Promise<AnswerOutcome>;
   // A question a child parked for the person (`ask_parent`): the same step/submit pair,
   // scoped by `node` as `answerConfirm` is; a submitted state settles the child's wait.
-  stepParentAsk(id: string, state: import('../assistant/ask.js').AskState, opts?: { node?: string }): void;
+  stepParentAsk(id: string, state: import('../assistant/ask.js').AskState, opts?: { node?: string }): Promise<AnswerOutcome>;
+  // A client read a session's end: the picker's `done` (an answer nobody has shown since
+  // it came) moves to `idle`. The answer, its time and the transcript are untouched — the
+  // read mark is only `seenAt` moving past `answeredAt`.
+  markRead(id: string): Promise<MarkReadOutcome>;
   enqueue(id: string, text: string): void;
   // A y/n the chat's own flows open on a conversation — the trust question of `/agent`
   // and `/skill` (`Conversation.askAgentTrust`) — answered by the same y/n keys. The
@@ -287,10 +296,12 @@ export interface BrainClient {
 // One JSON line each way, for the daemon that speaks this door over a socket
 // (`./daemon.ts`, `./client.ts`). A request names a verb and its arguments; the daemon
 // answers its `n` once — with what the verb returns, or with a readable `error` naming
-// the verb the wire cannot carry — and pushes what the read side reports. A verb added
-// later (`attach`) is one more `op`, so both ends grow without a version. A refusal that
-// answers an ask is marked `stale`: the ask was settled by an earlier answer (first
-// submit wins) or has gone away, and whatever the caller sent changed nothing.
+// the verb the wire cannot carry — and pushes what the read side reports. The connection's
+// first frame states its dialect (`v`; absent means 1, a wagon-1 client), and inside a
+// dialect the wire only grows: a verb added later (`attach`, `markRead`) is one more `op`.
+// An answer verb's reply carries the ask's fate under `outcome` — `applied`, `stale` or
+// `refused` with its error — while `ok` says whether the verb ran at all and `stale` marks
+// an ask settled by an earlier answer (first submit wins) or gone away.
 export interface WireRequest {
   n: number;
   op: string;
@@ -302,6 +313,7 @@ export interface WireReply {
   ok: boolean;
   error?: string;
   stale?: true;
+  outcome?: AnswerOutcome;
   [k: string]: unknown;
 }
 

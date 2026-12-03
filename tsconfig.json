@@ -16,6 +16,6 @@
     "forceConsistentCasingInFileNames": true,
     "jsx": "react-jsx"
   },
-  "include": ["src/**/*.ts", "packages/remote/src/**/*.ts"],
-  "exclude": ["node_modules", "dist", "src/**/__tests__", "packages/remote/src/**/__tests__"]
+  "include": ["src/**/*.ts", "packages/remote/src/**/*.ts", "packages/wire/src/**/*.ts", "packages/wire/scripts/**/*.ts"],
+  "exclude": ["node_modules", "dist", "src/**/__tests__", "packages/remote/src/**/__tests__", "packages/wire/src/**/__tests__"]
 }
