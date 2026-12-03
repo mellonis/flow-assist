@@ -1265,6 +1265,41 @@ test('a question drawn over the fullscreen is answered first', async () => {
   ui.app.unmount();
 }, 20_000);
 
+test('a /btw dialog answer arriving over the fullscreen takes the screen alone', async () => {
+  const root = scratchTree();
+  const model = new ScriptedModel();
+  const aside = model.when((req) => String(req.messages.at(-1)?.content ?? '').includes('why the fixture races'));
+  aside.script([{ hold: true }, { text: 'It shares a file in step two.' }]);
+  const ui = await bootApp(model, 160, 40, undefined, { shell: { roots: [root] } }, { startDir: root });
+  await ui.press(':');
+  await ui.type('config set --session ui.btw dialog');
+  await ui.press('return');
+  await settle();
+  await ui.press('F');
+  await ui.type('/btw why the fixture races?');
+  await ui.press('return');
+  await settleUntil(() => (ui.backend.lastFrame ?? '').includes('‡ btw'));
+  await ui.type('/diff');
+  await ui.press('return');
+  await settleUntil(() => (ui.backend.lastFrame ?? '').includes('diff · 1 file'));
+  await ui.press('f');
+  await settle(4);
+  expect(ui.backend.lastFrame).toContain('╭─ Diff');
+  // The answer lands while the fullscreen is up: the dialog takes the screen alone —
+  // the viewer's frame is gone under it, never painted at the same zIndex.
+  aside.release();
+  await settleUntil(() => (ui.backend.lastFrame ?? '').includes('It shares a file in step two.'));
+  const dialog = ui.backend.lastFrame ?? '';
+  expect(dialog).toContain('It shares a file in step two.');
+  expect(dialog).toContain('why the fixture races?');
+  expect(dialog).not.toContain('╭─ Diff');
+  // Closing the dialog brings the fullscreen back — it was never closed by the answer.
+  await ui.press('escape');
+  await settle(4);
+  expect(ui.backend.lastFrame).toContain('╭─ Diff');
+  ui.app.unmount();
+}, 20_000);
+
 test('? opens the help and q closes the viewer', async () => {
   const root = scratchTree();
   const ui = await bootApp(new ScriptedModel(), 160, 40, undefined, { shell: { roots: [root] } }, { startDir: root });

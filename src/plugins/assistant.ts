@@ -4344,8 +4344,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // `f`'s fullscreen grown over the chat's whole area — with the rows of a pending
           // y/n or question drawn over it at a higher zIndex. The viewer's own dialog
           // takes the screen instead of it while it is up, as it takes the chat's place
-          // in the split.
-          const diffFullDrawn = diffOpenRef.current && diffFullRef.current && !panel;
+          // in the split — and so does the `/btw` dialog (`ui.btw dialog`), which holds
+          // the keyboard while it is open. Modals at one zIndex paint one over the
+          // other, so they are exclusive: the dialog draws, the fullscreen draws again
+          // when the dialog closes.
+          const diffFullDrawn = diffOpenRef.current && diffFullRef.current && !panel && !conv.btwDialog;
           // Core's help is drawn in the host's own layer (the plugin side), which the
           // chat's slot is painted over — with the chat up its help would open behind the
           // chat. While its flag is set the chat draws the very render the help is made
