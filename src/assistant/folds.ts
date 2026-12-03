@@ -39,7 +39,7 @@ export interface FoldState {
   // Optional so a state a caller built by hand reads as "nothing latched yet"; the sets
   // this module hands out always carry one. Ids are positional (`foldId` — a block's
   // place among the drawn rows), so a history trim can alias later blocks onto an
-  // earlier decision: the pre-existing `except` aliasing, widened.
+  // earlier decision — `except` aliases the same way.
   settled?: Set<string>;
 }
 

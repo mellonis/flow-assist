@@ -218,6 +218,61 @@ test("a record joining a peeked stretch arrives in the peek's light and keeps it
   expect(bodies(draw())).toHaveLength(1);
 });
 
+// A peek takes only the ids it presses (`toggleFold`): a family whose every mark met a
+// peek — the summary's, then its record's body — has arrived all the same, and a record
+// landing after that reads the room those peeks lit. The family's LATCHES are gone from
+// `settled` at that moment, which is the one thing the state shares with a caller's own
+// `except`: what separates them is the family's arrival anchor, a mark stamped with the
+// summary that no peek takes and a hand-built state never gains.
+test("a record landing after every family mark was peeked joins in the peek's light", async () => {
+  const model = new ScriptedModel();
+  // One turn in two rounds: the first call's rows are drawn while the second round is
+  // held, so the person can open the stretch and its first record before the second
+  // call lands with it.
+  model.script(
+    [{ tool: 'datetime', args: {} }], [{ hold: true }, { tool: 'datetime', args: {} }], [{ text: 'Two calls.' }],
+  );
+  const rig = conversationRig(model);
+  let folds: FoldState = allFolded();
+  const opts: RowOpts = { wrap: 100, folds, viewLines: 20, notes: 'step', detailsKey: '^o', renderers: {}, now: Date.now(), palette: {} };
+  const draw = (): Row[] => {
+    opts.folds = folds;
+    return chatRows(rig.conv.messages as never, opts) as Row[];
+  };
+  const stretches = (rows: Row[]) => rows.filter((r) => r.group);
+  const bodies = (rows: Row[]) => rows.filter((r) => rowText(r).includes('→ ok'));
+
+  const running = rig.conv.send('what day is it?');
+  await rig.until(() => model.held);
+  // The stretch arrives with one record in a dark room and latches shut.
+  const first = draw();
+  expect(stretches(first)).toHaveLength(1);
+  expect(bodies(first)).toHaveLength(0);
+
+  // The person opens the stretch and then its first record's body — one peek per id.
+  // Every mark the family held is what those peeks took; the room they lit is the read
+  // mode the family's records arrive to.
+  const gid = String(stretches(first)[0]!.fold ?? '');
+  folds = toggleFold(folds, gid);
+  const recordId = String(draw().find((r) => String(r.fold ?? '').startsWith(`${gid}:`))?.fold ?? '');
+  expect(recordId).not.toBe('');
+  folds = toggleFold(folds, recordId);
+  const opened = draw();
+  expect(stretches(opened)[0]!.open).toBe(true);
+  expect(bodies(opened)).toHaveLength(1);
+
+  // The call that lands after all of that is its own arrival, into the peek-lit room:
+  // its body arrives OPEN and keeps it.
+  model.release();
+  await running;
+  await rig.idle();
+  const joined = draw();
+  expect(stretches(joined)[0]!.open).toBe(true);
+  expect(bodies(joined)).toHaveLength(2);
+  // A later draw does not flip it.
+  expect(bodies(draw())).toHaveLength(2);
+});
+
 // Whether any call line is drawn after this row — the body the assertions pick is the
 // LAST turn's, standing under its own call line and no earlier one's.
 function rowsAfter(rows: Row[], target: Row): boolean {

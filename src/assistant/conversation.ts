@@ -1590,7 +1590,7 @@ export class Conversation {
     // model's history, whose cut recorded the same point. The two rows of the exchange
     // are the drawn pair in `chat` mode and the dialog's own in `dialog` mode, carried
     // as `chat` draws them: the two modes make one branch. With the rows holding no
-    // such question, the gate above has proved the dialog is the one up — its row
+    // such question, the gate above proves the dialog is the one up — its row
     // count is the only answer left.
     const at = qi >= 0 ? qi : dialog!.rowsAt;
     const branch = this.deps.forkOf(this, {

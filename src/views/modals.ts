@@ -1093,11 +1093,12 @@ function recordBody(kind: RecordKind, run: ToolRun | undefined, head: ChatRow, i
   return kept.map((r) => ({ ...r, fold: id, first: false, foldLine: false, consoleMark: undefined }));
 }
 
-// Whether a stretch's family has ever latched (the summary's id or one of its records'
-// ids is in `settled`): the mark of a real arrival on an earlier draw. A peek removes
-// only the summary's id from `settled` (`toggleFold`), so a peeked stretch keeps the
-// mark on its records — while a state a caller built by hand, its `except` naming a
-// summary nothing has settled, holds no mark and draws no arrivals of its own.
+// Whether a stretch's family has ever latched (the summary's id, its arrival anchor
+// `<group id>:0`, or one of its records' ids is in `settled`): the mark of a real
+// arrival on an earlier draw. A peek removes only the id it presses (`toggleFold`), so
+// an arrived family always keeps its anchor — while a state a caller built by hand, its
+// `except` naming a summary nothing has stamped, holds no mark and draws no arrivals of
+// its own.
 function familySettled(folds: RowOpts['folds'], groupId: string): boolean {
   const settled = folds.settled ?? new Set<string>();
   return settled.has(groupId) || [...settled].some((id) => id.startsWith(`${groupId}:`));
@@ -1180,10 +1181,11 @@ function recordRows(covered: readonly { at: number; row: ChatRow }[], groupId: s
   return out;
 }
 
-// A stretch's records, by the ids `recordRows` gives them: `<group id>:<n>`, one per
-// record the stretch counts (one thought, one console block or one call each). The
-// bodies latch with the stretch (groupedRows) and the key's hold level reads the same
-// list, so the numbering is decided in one place.
+// The record ids a stretch's COUNTS name: `<group id>:<n>`, one per record the stretch
+// counts (one thought, one console block or one call each) — the list `nextFoldLevel`'s
+// hold level reads. The draw latches and numbers from the covered rows instead
+// (`recordIdsOf`, `groupedRows`); where counts and `rowRecords` disagree the two lists
+// drift apart, and this one drifts with the counts.
 function stretchRecordIds(group: ChatRow): string[] {
   const count = GROUP_KINDS.reduce((t, k) => t + (group.group?.counts[k] ?? 0), 0);
   return Array.from({ length: count }, (_v, i) => `${group.group!.id}:${i + 1}`);
@@ -1233,15 +1235,20 @@ function groupedRows(per: ChatRow[][], drawn: readonly ChatMsg[], o: RowOpts, la
     // reads on that draw — while a record whose rows reach the covered set on a LATER
     // draw is its own arrival and latches on THAT draw, to the room as it reads then: a
     // dark room shuts it (its record line's click opens it), a peek holding its stretch
-    // open lights the room like any open block. The joiner's latch needs a family with
-    // arrival history (`familySettled`): a state whose `except` names a summary nothing
-    // has settled is the caller's own, and draws no arrivals. Stamping the latch is a
-    // layout side effect: a draw the chat discards still commits its latches, and
-    // `adopt` leaves what is already decided as it is.
+    // open lights the room like any open block. The family's ARRIVAL ANCHOR is stamped
+    // with the summary (`<group id>:0`, never a record's — the numbering runs from 1),
+    // a settled-only mark that is never an exception and never a row's fold. A peek
+    // takes only the ids it presses, so the anchor is what a family that has arrived
+    // keeps once its every latch is peeked away — and what a state a caller built by
+    // hand, its `except` naming a summary nothing stamped, never gains. Stamping the
+    // latch is a layout side effect: a draw the chat discards still commits its
+    // latches, and `adopt` leaves what is already decided as it is.
     const recordIds = recordIdsOf(covered, id);
     const known = (o.folds.settled ?? new Set()).has(id) || o.folds.except.has(id);
-    if (!known) adopt(o.folds, [id, ...recordIds]);
-    else if (familySettled(o.folds, id)) adopt(o.folds, recordIds);
+    if (!known) {
+      (o.folds.settled ?? (o.folds.settled = new Set<string>())).add(`${id}:0`);
+      adopt(o.folds, [id, ...recordIds]);
+    } else if (familySettled(o.folds, id)) adopt(o.folds, recordIds);
     const open = isOpen(o.folds, id);
     placed.push({ at: first.at, row: { ...summary, open } });
     // One cell of indent per open nesting level (chrome, never copied): what an open
