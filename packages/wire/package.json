@@ -1,0 +1,24 @@
+{
+  "name": "@flow-assist/wire",
+  "version": "1.0.0",
+  "description": "The flow-assist socket wire as a versioned contract: zod schemas, the JSON Schema artifact, and the compatibility check.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "bun": "./src/index.ts", "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./schema.json": "./schema.json"
+  },
+  "files": ["dist", "schema.json", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "gen": "bun ./scripts/gen.ts",
+    "prepublishOnly": "tsc -p tsconfig.json",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "zod": "^4.6.5"
+  },
+  "publishConfig": { "access": "public" }
+}

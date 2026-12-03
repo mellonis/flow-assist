@@ -1,0 +1,1471 @@
+{
+  "$defs": {
+    "Activity": {
+      "additionalProperties": {},
+      "description": "What runs now, as the status line draws it.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "phase": {
+          "enum": [
+            "thinking",
+            "writing"
+          ],
+          "type": "string"
+        },
+        "toolCount": {
+          "type": "number"
+        },
+        "turnTokens": {
+          "type": "number"
+        },
+        "verb": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "phase",
+        "verb",
+        "toolCount",
+        "turnTokens"
+      ],
+      "type": "object"
+    },
+    "AnswerAskRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "answerAsk",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "AnswerConfirmRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "by": {
+          "enum": [
+            "person",
+            "dismiss"
+          ],
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "node": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "op": {
+          "const": "answerConfirm",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "ok"
+      ],
+      "type": "object"
+    },
+    "AnswerQuestionRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "answerQuestion",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/AskState"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "state"
+      ],
+      "type": "object"
+    },
+    "AskAnswer": {
+      "additionalProperties": {},
+      "properties": {
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "other": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "labels"
+      ],
+      "type": "object"
+    },
+    "AskConfirmRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "enum": [
+            "agent",
+            "skill"
+          ],
+          "type": "string"
+        },
+        "op": {
+          "const": "askConfirm",
+          "type": "string"
+        },
+        "request": {
+          "$ref": "#/$defs/ConfirmPrompt"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "request"
+      ],
+      "type": "object"
+    },
+    "AskData": {
+      "additionalProperties": {},
+      "description": "What waits for the person in a conversation.",
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "confirm",
+            "question",
+            "user"
+          ],
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "request": {
+          "$ref": "#/$defs/PendingConfirm"
+        },
+        "state": {
+          "$ref": "#/$defs/AskState"
+        }
+      },
+      "required": [
+        "kind",
+        "body",
+        "path",
+        "owner"
+      ],
+      "type": "object"
+    },
+    "AskDoneEvent": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "type": {
+          "const": "ask-done",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "ok"
+      ],
+      "type": "object"
+    },
+    "AskDraft": {
+      "additionalProperties": {},
+      "description": "One page of the question wizard as the person left it.",
+      "properties": {
+        "caret": {
+          "type": "number"
+        },
+        "cursor": {
+          "type": "number"
+        },
+        "picked": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        },
+        "typing": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cursor",
+        "picked",
+        "typing",
+        "text",
+        "caret"
+      ],
+      "type": "object"
+    },
+    "AskEvent": {
+      "additionalProperties": {},
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "confirm",
+            "question",
+            "user"
+          ],
+          "type": "string"
+        },
+        "type": {
+          "const": "ask",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "kind",
+        "body"
+      ],
+      "type": "object"
+    },
+    "AskOption": {
+      "additionalProperties": {},
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
+    "AskQuestion": {
+      "additionalProperties": {},
+      "properties": {
+        "header": {
+          "type": "string"
+        },
+        "multiSelect": {
+          "type": "boolean"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/AskOption"
+          },
+          "type": "array"
+        },
+        "question": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "options"
+      ],
+      "type": "object"
+    },
+    "AskState": {
+      "additionalProperties": {},
+      "description": "The question wizard's state, stepped key by key.",
+      "properties": {
+        "answers": {
+          "items": {
+            "$ref": "#/$defs/AskAnswer"
+          },
+          "type": "array"
+        },
+        "cancelled": {
+          "type": "boolean"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "drafts": {
+          "items": {
+            "$ref": "#/$defs/AskDraft"
+          },
+          "type": "array"
+        },
+        "index": {
+          "type": "number"
+        },
+        "questions": {
+          "items": {
+            "$ref": "#/$defs/AskQuestion"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "questions",
+        "index",
+        "drafts",
+        "answers",
+        "done",
+        "cancelled"
+      ],
+      "type": "object"
+    },
+    "AskUserRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "askUser",
+          "type": "string"
+        },
+        "questions": {
+          "items": {
+            "$ref": "#/$defs/AskQuestion"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "questions"
+      ],
+      "type": "object"
+    },
+    "AttachRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "attach",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "AttachedRows": {
+      "additionalProperties": {},
+      "description": "The transcript one conversation already holds.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/RowData"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "BrainEvent": {
+      "description": "What a client hears as the brain works.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/RowsEvent"
+        },
+        {
+          "$ref": "#/$defs/TurnEndEvent"
+        },
+        {
+          "$ref": "#/$defs/AskEvent"
+        },
+        {
+          "$ref": "#/$defs/AskDoneEvent"
+        },
+        {
+          "$ref": "#/$defs/ToastEvent"
+        }
+      ]
+    },
+    "BrainSnapshot": {
+      "additionalProperties": {},
+      "description": "Every conversation the brain runs, as it stands now.",
+      "properties": {
+        "conversations": {
+          "items": {
+            "$ref": "#/$defs/ConversationInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "conversations"
+      ],
+      "type": "object"
+    },
+    "ConfirmPrompt": {
+      "additionalProperties": {},
+      "description": "A y/n the chat's own flows open.",
+      "properties": {
+        "hint": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "line",
+        "hint"
+      ],
+      "type": "object"
+    },
+    "ConversationInfo": {
+      "additionalProperties": {},
+      "description": "One conversation as the read side lists it.",
+      "properties": {
+        "ask": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskData"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "queue": {
+          "items": {
+            "$ref": "#/$defs/QueuedData"
+          },
+          "type": "array"
+        },
+        "snap": {
+          "$ref": "#/$defs/SnapData"
+        },
+        "status": {
+          "enum": [
+            "working",
+            "waiting",
+            "done",
+            "idle"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "tree": {
+          "items": {
+            "$ref": "#/$defs/TreeNodeData"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "status",
+        "tree",
+        "queue",
+        "ask",
+        "snap"
+      ],
+      "type": "object"
+    },
+    "EndData": {
+      "additionalProperties": {},
+      "description": "How a piece of work ended: the quiet line under an answer.",
+      "properties": {
+        "cached": {
+          "type": "number"
+        },
+        "error": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "turn",
+            "shell",
+            "interactive",
+            "command"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "$ref": "#/$defs/TurnLimit"
+        },
+        "looped": {
+          "type": "number"
+        },
+        "ms": {
+          "type": "number"
+        },
+        "outcome": {
+          "enum": [
+            "answer",
+            "empty",
+            "limit",
+            "stopped",
+            "failed",
+            "done"
+          ],
+          "type": "string"
+        },
+        "stoppedBy": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "outcome",
+        "ms"
+      ],
+      "type": "object"
+    },
+    "EnqueueRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "enqueue",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "EventPush": {
+      "additionalProperties": {},
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/BrainEvent"
+        },
+        "push": {
+          "const": "event",
+          "type": "string"
+        }
+      },
+      "required": [
+        "push",
+        "event"
+      ],
+      "type": "object"
+    },
+    "EventsRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "events",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "OkReply": {
+      "additionalProperties": {},
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        },
+        "conversations": {
+          "items": {
+            "$ref": "#/$defs/ConversationInfo"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/AttachedRows"
+          },
+          "type": "array"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/BrainSnapshot"
+        },
+        "state": {
+          "$ref": "#/$defs/AskState"
+        }
+      },
+      "required": [
+        "n",
+        "ok"
+      ],
+      "type": "object"
+    },
+    "PendingConfirm": {
+      "additionalProperties": {},
+      "description": "A y/n waiting on a write, as its block draws it.",
+      "properties": {
+        "args": {
+          "type": "string"
+        },
+        "at": {
+          "type": "number"
+        },
+        "command": {
+          "type": "string"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "input": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "whole": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "args",
+        "at"
+      ],
+      "type": "object"
+    },
+    "QueuedData": {
+      "additionalProperties": {},
+      "description": "A message the person sent while something ran, and whether it was held to the turn end.",
+      "properties": {
+        "hold": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "RefusedReply": {
+      "additionalProperties": {},
+      "description": "A refusal, in the failing verb's own words; `stale` marks an ask already settled or gone.",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "ok": {
+          "const": false,
+          "type": "boolean"
+        },
+        "stale": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "n",
+        "ok",
+        "error"
+      ],
+      "type": "object"
+    },
+    "RowData": {
+      "additionalProperties": {},
+      "description": "One row of a conversation as the wire carries it.",
+      "properties": {
+        "answer": {
+          "type": "string"
+        },
+        "content": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "discardedCallId": {
+          "type": "string"
+        },
+        "dismissed": {
+          "type": "boolean"
+        },
+        "duration": {
+          "type": "number"
+        },
+        "jobLines": {
+          "type": "number"
+        },
+        "live": {
+          "type": "string"
+        },
+        "liveQuiet": {
+          "type": "boolean"
+        },
+        "midTurn": {
+          "type": "boolean"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/TurnPart"
+          },
+          "type": "array"
+        },
+        "reasoning": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "stopped": {
+          "type": "boolean"
+        },
+        "views": {
+          "items": {
+            "$ref": "#/$defs/ViewRecord"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "role"
+      ],
+      "type": "object"
+    },
+    "RowsEvent": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/RowData"
+          },
+          "type": "array"
+        },
+        "type": {
+          "const": "rows",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "SendOpts": {
+      "additionalProperties": false,
+      "description": "What a `send` may carry besides its text; the daemon refuses any other key.",
+      "properties": {
+        "fromInbox": {
+          "type": "boolean"
+        },
+        "skill": {
+          "$ref": "#/$defs/SkillSend"
+        },
+        "steered": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "SendRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "send",
+          "type": "string"
+        },
+        "opts": {
+          "$ref": "#/$defs/SendOpts"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "SetQuestionRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "setQuestion",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/AskState"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "state"
+      ],
+      "type": "object"
+    },
+    "ShellData": {
+      "additionalProperties": {},
+      "description": "What a background shell adds to its tree node.",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lines": {
+          "type": "number"
+        },
+        "ms": {
+          "type": "number"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "command",
+        "state",
+        "running",
+        "ms",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "SkillSend": {
+      "additionalProperties": {},
+      "description": "A skill's framed body, as `/skill` sends it.",
+      "properties": {
+        "framed": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "path",
+        "hash",
+        "framed"
+      ],
+      "type": "object"
+    },
+    "SnapData": {
+      "additionalProperties": {},
+      "description": "The drawn state of a conversation beyond its transcript and its list fields.",
+      "properties": {
+        "activity": {
+          "$ref": "#/$defs/Activity"
+        },
+        "autoMode": {
+          "enum": [
+            "ask",
+            "reads",
+            "all"
+          ],
+          "type": "string"
+        },
+        "busy": {
+          "anyOf": [
+            {
+              "enum": [
+                "turn",
+                "shell",
+                "interactive",
+                "command"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "continueOffer": {
+          "type": "boolean"
+        },
+        "emptyAnswer": {
+          "type": "boolean"
+        },
+        "pendingConfirm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PendingConfirm"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pendingQuestion": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "queued": {
+          "items": {
+            "$ref": "#/$defs/QueuedData"
+          },
+          "type": "array"
+        },
+        "version": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "version",
+        "busy",
+        "activity",
+        "pendingConfirm",
+        "pendingQuestion",
+        "queued",
+        "autoMode",
+        "continueOffer",
+        "emptyAnswer"
+      ],
+      "type": "object"
+    },
+    "SnapshotPush": {
+      "additionalProperties": {},
+      "properties": {
+        "push": {
+          "const": "snapshot",
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/BrainSnapshot"
+        }
+      },
+      "required": [
+        "push",
+        "snapshot"
+      ],
+      "type": "object"
+    },
+    "SnapshotRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "snapshot",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "StepParentAskRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "node": {
+          "type": "string"
+        },
+        "op": {
+          "const": "stepParentAsk",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/AskState"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "state"
+      ],
+      "type": "object"
+    },
+    "StopRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "stop",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "key"
+      ],
+      "type": "object"
+    },
+    "SubscribeRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "subscribe",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "ToastEvent": {
+      "additionalProperties": {},
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "const": "toast",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "type": "object"
+    },
+    "TreeNodeData": {
+      "additionalProperties": {},
+      "description": "One live descendant of a conversation: a task, a subagent, or a background shell.",
+      "properties": {
+        "answered": {
+          "type": "boolean"
+        },
+        "below": {
+          "type": "number"
+        },
+        "depth": {
+          "type": "number"
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "task",
+            "subagent",
+            "shell"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "latest": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "shell": {
+          "$ref": "#/$defs/ShellData"
+        },
+        "startedAt": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "working",
+            "waiting",
+            "asks",
+            "queued",
+            "delayed",
+            "idle"
+          ],
+          "type": "string"
+        },
+        "until": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "kind",
+        "depth",
+        "status",
+        "latest",
+        "startedAt",
+        "until",
+        "below"
+      ],
+      "type": "object"
+    },
+    "TurnEndEvent": {
+      "additionalProperties": {},
+      "properties": {
+        "end": {
+          "$ref": "#/$defs/EndData"
+        },
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "const": "turn-end",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "end"
+      ],
+      "type": "object"
+    },
+    "TurnLimit": {
+      "additionalProperties": {},
+      "properties": {
+        "by": {
+          "const": "tokens",
+          "type": "string"
+        },
+        "lastStep": {
+          "type": "string"
+        },
+        "rounds": {
+          "type": "number"
+        },
+        "turnTokens": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "rounds",
+        "lastStep"
+      ],
+      "type": "object"
+    },
+    "TurnPart": {
+      "additionalProperties": {},
+      "description": "One piece of a turn, in the order it happened.",
+      "properties": {
+        "change": {},
+        "kind": {
+          "enum": [
+            "text",
+            "reasoning",
+            "tools",
+            "change"
+          ],
+          "type": "string"
+        },
+        "runs": {
+          "items": {},
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "ViewRecord": {
+      "additionalProperties": {},
+      "description": "A block a tool asked the host to draw.",
+      "properties": {
+        "callId": {
+          "type": "string"
+        },
+        "data": {},
+        "kind": {
+          "type": "string"
+        },
+        "phase": {
+          "enum": [
+            "live",
+            "done",
+            "failed",
+            "discarded"
+          ],
+          "type": "string"
+        },
+        "rows": {
+          "type": "number"
+        },
+        "seq": {
+          "type": "number"
+        },
+        "startedAt": {
+          "type": "number"
+        },
+        "turn": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "data",
+        "phase",
+        "startedAt"
+      ],
+      "type": "object"
+    },
+    "WireFrame": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WireRequest"
+        },
+        {
+          "$ref": "#/$defs/WireReply"
+        },
+        {
+          "$ref": "#/$defs/WirePush"
+        }
+      ],
+      "description": "Any frame of the flow-assist socket wire."
+    },
+    "WirePush": {
+      "description": "A frame the daemon pushes without a request.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/SnapshotPush"
+        },
+        {
+          "$ref": "#/$defs/EventPush"
+        }
+      ]
+    },
+    "WireReply": {
+      "description": "The answer to one request: what the verb returned, or a readable refusal.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/OkReply"
+        },
+        {
+          "$ref": "#/$defs/RefusedReply"
+        }
+      ]
+    },
+    "WireRequest": {
+      "description": "One request: a verb and its arguments, matched to its reply by `n`.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/SnapshotRequest"
+        },
+        {
+          "$ref": "#/$defs/AttachRequest"
+        },
+        {
+          "$ref": "#/$defs/SubscribeRequest"
+        },
+        {
+          "$ref": "#/$defs/EventsRequest"
+        },
+        {
+          "$ref": "#/$defs/SendRequest"
+        },
+        {
+          "$ref": "#/$defs/StopRequest"
+        },
+        {
+          "$ref": "#/$defs/AnswerConfirmRequest"
+        },
+        {
+          "$ref": "#/$defs/AnswerAskRequest"
+        },
+        {
+          "$ref": "#/$defs/SetQuestionRequest"
+        },
+        {
+          "$ref": "#/$defs/AnswerQuestionRequest"
+        },
+        {
+          "$ref": "#/$defs/StepParentAskRequest"
+        },
+        {
+          "$ref": "#/$defs/AskConfirmRequest"
+        },
+        {
+          "$ref": "#/$defs/AskUserRequest"
+        },
+        {
+          "$ref": "#/$defs/EnqueueRequest"
+        }
+      ]
+    }
+  },
+  "$id": "https://flow-assist.dev/wire/v1/schema.json",
+  "$ref": "#/$defs/WireFrame",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "flow-assist wire 1",
+  "version": 1
+}
