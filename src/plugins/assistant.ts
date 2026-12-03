@@ -53,7 +53,7 @@ import { migrateMemoryJson, removeFact, writeIndex } from '../assistant/memory-s
 import { acceptFact, firstStart, firstStartPending } from '../assistant/memory-trust.js';
 import { memoryFilePath } from '../runtime/services/memory.js';
 import { ensureWorkspace, workspaceFor, workspaceNote, workspaceRoot } from '../assistant/workspace.js';
-import { CONTEXT_WARN_AT, cacheLine, contextBadge, short } from '../assistant/context-meter.js';
+import { CONTEXT_WARN_AT, cacheLine, contextBadge, short, type ContextReading } from '../assistant/context-meter.js';
 import { recallLine } from '../assistant/recall.js';
 import { contextTitle, type ContextItem } from '../assistant/screen-context.js';
 import {
@@ -231,6 +231,9 @@ type BuildAssistantParams = {
 
 // The pager of a background shell: the one block of the synthetic list its output stands in.
 const JOB_PAGER_ID = '0:view:0';
+// A draw of the chat slower than this says in the log what its work cost
+// (`[perf] chat draw: …`), so a lagging chat is measured and not guessed at.
+const DRAW_SLOW_MS = 50;
 // Every `/diff` viewer action the plugin's `keys` table binds. The dispatcher matches
 // them on their bindings alone (`isKey` — `config.keys.<action>` moves any) and the
 // caps the hint draws come from these same names (`host.keyCap`).
@@ -558,6 +561,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const contextOpenRef = ui.useRef(false);
           const [contextOpen, setContextOpenState] = ui.useState(false);
           const setContextOpen = (v: boolean) => { contextOpenRef.current = v; setContextOpenState(v); host.notify(); };
+          // The context reading (`ctx ~N%`, `/context`) kept across draws: it is built
+          // from the conversation's history, its tools and the plugins' screens, and a
+          // keystroke in the field draws the chat again with none of that moved. Built
+          // again when what it was made of differs — the drawn screen, the conversation's
+          // snapshot, its usage, or the panel's being open.
+          const contextReadingRef = ui.useRef<{ snap: unknown; usage: unknown; screenKey: string; open: boolean; read: ContextReading } | null>(null);
+          // The costs of the last draw's own work, and when a slow draw was last said:
+          // a frame's slow line names no part (`src/runtime/frame-stats.ts`), and this is
+          // only where the chat spends its half of it. At most one line a second.
+          const drawCosts = ui.useRef<{ screen: number; context: number; at: number }>({ screen: 0, context: 0, at: 0 });
           // `/diff`: the working tree in a panel of the chat's own, beside the conversation
           // or under the field. The refs are the key handler's and the walk's; the states are
           // the render's. The folded files are keyed `diffFileKey(root, path)`, the cursor is
@@ -4099,8 +4112,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return renderChatStrip({ width, theme: host.config.theme as never, status: statusRow, keyHint: cap ? `${cap} chat` : '', unread });
           }
           // What the screens show, asked once per draw: the title names it and the meter
-          // counts it, as the next request will carry it.
+          // counts it, as the next request will carry it. Timed, as the reading below is:
+          // the two cost every draw of the chat, a keystroke among them.
+          const drawStart = performance.now();
           const screen = screenNow();
+          drawCosts.current.screen = performance.now() - drawStart;
           // The field's completion: the part of the offer not typed yet right after the
           // caret and its label, and with two or more candidates the list over the field
           // (`listRef`) — a `/command`, its argument, or a path in shell mode
@@ -4314,7 +4330,19 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // one on screen never counts itself.
             ...(() => { const o = registryRef.current!.attention(); return { waitingElsewhere: o.waiting, unreadElsewhere: o.done }; })(),
             ...(() => {
-              const r = conv.contextReading(screen);
+              // The badge of how full the model's context is: the reading kept across
+              // draws (above), built again when its inputs moved.
+              const screenKey = screen.map((i) => `${i.label}\u0000${i.text}`).join('\u0001');
+              const kept = contextReadingRef.current;
+              const at = performance.now();
+              const r = kept && kept.snap === snap && kept.usage === conv.usage && kept.screenKey === screenKey && kept.open === contextOpen
+                ? kept.read
+                : (() => {
+                    const fresh = conv.contextReading(screen);
+                    contextReadingRef.current = { snap, usage: conv.usage, screenKey, open: contextOpen, read: fresh };
+                    return fresh;
+                  })();
+              drawCosts.current.context = performance.now() - at;
               // How many of the history's items go as stubs now — after /compact the
               // set still names ids, but the history holds none of them.
               const stubbedNow = () => conv.recallItems().filter((i) => conv.recall.stubbed.has(i.id)).length;
@@ -4342,6 +4370,17 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             ? chatSplitWrap(room.split.chat.width)
             : chatWrapWidth(width, fullscreenRef.current);
           const chatNode = (host.viewRegistry.chat as (p: Record<string, unknown>) => unknown)(chatProps);
+          // A draw slower than a frame's worth of work says where its time went: the
+          // screens' contexts and the context reading are the chat's own per-draw costs,
+          // the rest is the frame itself. Once a second, as one log line (`[perf]`, the
+          // log `L` shows) — a lagging chat is one line after another otherwise.
+          const drawMs = performance.now() - drawStart;
+          if (drawMs >= DRAW_SLOW_MS && performance.now() - drawCosts.current.at >= 1000) {
+            drawCosts.current.at = performance.now();
+            const { screen: screenMs, context: contextMs } = drawCosts.current;
+            const line = `[perf] chat draw: screen ${screenMs.toFixed(1)} · context ${contextMs.toFixed(1)} · rest ${(drawMs - screenMs - contextMs).toFixed(1)} · total ${drawMs.toFixed(1)} ms`;
+            queueMicrotask(() => (host.services as Record<string, any>).pushLog?.(line));
+          }
           // `f`'s fullscreen grown over the chat's whole area — with the rows of a pending
           // y/n or question drawn over it at a higher zIndex. The viewer's own dialog
           // takes the screen instead of it while it is up, as it takes the chat's place

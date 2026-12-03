@@ -4,6 +4,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { ScriptedModel, bootApp, settle } from './helpers/scripted';
 import { createFrameMeter } from '../runtime/frame-stats';
+import { Conversation } from '../assistant/conversation';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -158,4 +159,41 @@ test('typing while a turn runs draws no conversation row again either', async ()
   model.release();
   await settle(20);
   ui.app.unmount();
+});
+
+// The `ctx N%` badge measures the whole request the next turn would make — the system
+// prompt, its tools and the history — and is KEPT across draws: a keystroke in the field
+// moves none of it, so a draw of the chat builds it again when the conversation moves,
+// never on every key. (Before the cache a keystroke rebuilt it, and typing cost the
+// size of the conversation: the longer the chat, the slower typing.)
+test('typing in the chat field rebuilds nothing of the context reading', async () => {
+  const model = new ScriptedModel();
+  const original = Conversation.prototype.contextReading;
+  let calls = 0;
+  Conversation.prototype.contextReading = function (this: Conversation, ...args: Parameters<typeof original>) {
+    calls += 1;
+    return original.apply(this, args);
+  };
+  try {
+    const ui = await bootApp(model, 100, 30, undefined, {}, { chatMode: 'panel' });
+    await ui.press('F');
+    model.script([{ text: 'short' }]);
+    await ui.type('first');
+    await ui.press('return');
+    await settle(20);
+    const drawn = calls;
+    await ui.type('x');
+    await settle(2);
+    expect(calls).toBe(drawn);
+    await ui.press('backspace');
+    // An answer arriving moves the conversation, and the reading is built again.
+    model.script([{ text: 'short too' }]);
+    await ui.type('again');
+    await ui.press('return');
+    await settle(20);
+    expect(calls).toBeGreaterThan(drawn);
+    ui.app.unmount();
+  } finally {
+    Conversation.prototype.contextReading = original;
+  }
 });
