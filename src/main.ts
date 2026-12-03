@@ -135,7 +135,7 @@ export function parseServeArgs(args: string[]): 'serve' | 'stop' | 'detach' | 'u
 }
 
 // ─── main ─────────────────────────────────────────────────────────────────────
-export async function main(argv: string[]): Promise<void> {
+export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<void> {
   const parsed = parseCli(argv);
   const config = loadConfig();
   // The secrets this config and the environment name, taken out of every text the
@@ -150,7 +150,7 @@ export async function main(argv: string[]): Promise<void> {
 
   switch (parsed.cmd) {
     case 'help':
-      printUsage();
+      printUsage(io.out);
       return;
     case 'version':
       console.log(hostVersion());
@@ -180,8 +180,10 @@ export async function main(argv: string[]): Promise<void> {
       // flags this build knows is a refusal. The detached raise is Task 2's to build: until
       // then its parse result earns the usage text, never a foreground daemon in its place.
       const action = parseServeArgs(parsed.args);
-      if (action === 'stop') { await runServeStop(hostStateDir()); return; }
-      if (action !== 'serve') { printUsage(); process.exitCode = 2; return; }
+      if (action === 'stop') { await runServeStop(hostStateDir(), io); return; }
+      // A refusal is a failure: the usage text goes to stderr with exit 2, as every other
+      // failure of the family does.
+      if (action !== 'serve') { printUsage(io.err); process.exitCode = 2; return; }
       // Its config and the plugin repository are the ones this process just read.
       gateLlmConfig(config);
       await serve(hostStateDir(), { config, repo });
@@ -191,28 +193,29 @@ export async function main(argv: string[]): Promise<void> {
 }
 
 // `serve --stop`'s lines, in the CLI family's words: a stop and nothing-to-stop are both
-// goal states (exit 0), a daemon still holding its lock is a failure (exit 1), and a throw
-// out of the stop is reported in the stop's own words, redacted like every stderr line.
-async function runServeStop(stateDir: string): Promise<void> {
-  let outcome: StopOutcome;
-  try {
-    outcome = await stopDaemon(stateDir);
-  } catch (e) {
-    outcome = { kind: 'failed', error: redactSecrets(e instanceof Error ? e.message : String(e)) };
-  }
+// goal states (exit 0) and go to stdout; a daemon still holding its lock, or a stop that
+// failed, is a failure (exit 1) and goes to stderr, redacted as every stderr line is.
+// `stopDaemon` catches its own throws and redacts them into `failed`; `stop` is the seam a
+// test drives the outcomes through.
+export async function runServeStop(
+  stateDir: string,
+  io: ConfigIo = consoleIo,
+  stop: (dir: string) => Promise<StopOutcome> = stopDaemon,
+): Promise<void> {
+  const outcome = await stop(stateDir);
   switch (outcome.kind) {
     case 'stopped':
-      console.log(`stopped (pid ${outcome.pid})`);
+      io.out(`stopped (pid ${outcome.pid})`);
       return;
     case 'none':
-      console.log('no daemon is running');
+      io.out('no daemon is running');
       return;
     case 'timeout':
-      console.error('the daemon did not stop');
+      io.err('the daemon did not stop');
       process.exitCode = 1;
       return;
     case 'failed':
-      console.error(outcome.error);
+      io.err(redactSecrets(outcome.error));
       process.exitCode = 1;
       return;
   }
@@ -659,8 +662,8 @@ async function runInteractive(config: Record<string, unknown>, repo: PluginRepo)
 }
 
 // ─── help text ────────────────────────────────────────────────────────────────
-function printUsage(): void {
-  console.log(
+function printUsage(out: (line: string) => void = consoleIo.out): void {
+  out(
     [
       'flow-assist',
       '',

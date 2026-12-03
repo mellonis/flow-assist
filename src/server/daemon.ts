@@ -493,11 +493,19 @@ function processName(pid: number): string | null {
   return line || null;
 }
 
-// The daemon's program as the guard reads it: a compiled `flow-assist` names itself in
-// `comm`, and a source run names the entry script this command runs too.
-const DAEMON_NAME = /(^|\/)flow-assist$|(^|\/)src\/cli\.ts$/;
+// The daemon's program as the guard reads it. The FIRST word is the executable's name: a
+// compiled `flow-assist` names itself there. A source run is the runtime's pid and is named
+// by the entry script only beside the `serve` word it was started with. An argument that
+// merely spells either name (`vim src/cli.ts`, `tool --prefix=/x/flow-assist`) does not
+// make the pid a daemon.
+const DAEMON_BINARY = /(^|\/)flow-assist$/;
+const DAEMON_ENTRY = /(^|\/)src\/cli\.ts$/;
 
-const namesDaemon = (name: string): boolean => name.split(/\s+/).some((word) => DAEMON_NAME.test(word));
+function namesDaemon(name: string): boolean {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  return DAEMON_BINARY.test(words[0] ?? '')
+    || (words.includes('serve') && words.some((word) => DAEMON_ENTRY.test(word)));
+}
 
 export async function stopDaemon(stateDir: string, opts: StopOptions = {}): Promise<StopOutcome> {
   const file = lockPath(stateDir, DAEMON_SOCKET);
@@ -506,8 +514,10 @@ export async function stopDaemon(stateDir: string, opts: StopOptions = {}): Prom
     const holder = readLock(file);
     if (!holder || !Number.isInteger(holder.pid) || holder.pid <= 0) return { kind: 'none' };
     const pid = holder.pid;
-    // The lock's pid is the only identity: a dead one, or one that does not name this
-    // program, is not a daemon this command may stop (a reused pid is left alone).
+    // The lock's pid is the only identity: this very process, a dead one, or one that does
+    // not name this program is not a daemon this command may stop (a reused pid is left
+    // alone, and no signal ever reaches the stop itself).
+    if (pid === process.pid) return { kind: 'none' };
     if (!defaultPidAlive(pid)) return { kind: 'none' };
     const name = procName(pid);
     if (!name || !namesDaemon(name)) return { kind: 'none' };

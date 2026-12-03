@@ -9,7 +9,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DAEMON_SOCKET, stopDaemon } from '../daemon';
-import { parseServeArgs } from '../../main';
+import { main, parseServeArgs, runServeStop } from '../../main';
+import { refreshSecrets, setSecretsEnv } from '../../assistant/secrets';
 
 const dirs: string[] = [];
 const children: ChildProcess[] = [];
@@ -19,19 +20,26 @@ let signals: Array<{ pid: number; sig?: string | number }> = [];
 beforeEach(() => {
   signals = [];
   process.kill = ((pid: number, sig?: string | number) => {
-    signals.push({ pid, sig });
+    // A bare `kill(pid)` sends SIGTERM: record what the process receives, so a second
+    // signal cannot hide behind a default argument.
+    signals.push({ pid, sig: sig ?? 'SIGTERM' });
     return realKill(pid, sig);
   }) as typeof process.kill;
 });
 
 afterEach(() => {
   process.kill = realKill;
-  for (const child of children.splice(0)) { try { child.kill('SIGKILL'); } catch { /* gone */ } }
+  for (const child of children.splice(0)) {
+    // Each stand-in leads its own process group: killing the group takes the background
+    // `sleep` with the shell, so a run leaves no stray process behind.
+    if (child.pid !== undefined) { try { realKill(-child.pid, 'SIGKILL'); } catch { /* gone */ } }
+    try { child.kill('SIGKILL'); } catch { /* gone */ }
+  }
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
 // Every signal the stop sent, minus the `kill(pid, 0)` liveness probes.
-const sentSignals = () => signals.filter((s) => s.sig !== 0 && s.sig !== undefined);
+const sentSignals = () => signals.filter((s) => s.sig !== 0);
 
 function tempDir(): string {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-stop-')));
@@ -48,9 +56,10 @@ function holdLock(dir: string, pid: number): void {
 const quoted = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
 // A stand-in for the daemon: it installs its trap, marks itself ready (so a signal never
-// races the trap it means to exercise), and then waits.
+// races the trap it means to exercise), and then waits. It leads its own process group so
+// its background child is cleaned up with it.
 function standIn(script: string): ChildProcess {
-  const child = spawn('/bin/sh', ['-c', script], { stdio: 'ignore' });
+  const child = spawn('/bin/sh', ['-c', script], { stdio: 'ignore', detached: true });
   children.push(child);
   return child;
 }
@@ -112,13 +121,49 @@ test('a daemon that ignores the signal times out honestly', async () => {
   const armed = path.join(dir, 'armed');
   const child = standIn(`trap '' TERM; : > ${quoted(armed)}; sleep 30 & wait`);
   await waitFor(() => fs.existsSync(armed));
-  holdLock(dir, child.pid!);
+  const pid = child.pid!;
+  holdLock(dir, pid);
 
   const outcome = await stopDaemon(dir, { procName: () => 'flow-assist', waitMs: 200 });
 
-  expect(outcome).toEqual({ kind: 'timeout', pid: child.pid! });
-  expect(sentSignals().filter((s) => s.pid === child.pid && s.sig === 'SIGTERM')).toHaveLength(1);
+  expect(outcome).toEqual({ kind: 'timeout', pid });
+  expect(sentSignals().filter((s) => s.pid === pid)).toEqual([{ pid, sig: 'SIGTERM' }]);
   expect(child.exitCode).toBeNull();
+});
+
+test('the name guard reads the program, not any argument that names it', async () => {
+  const dir = tempDir();
+  const armed = path.join(dir, 'armed');
+  const child = standIn(`trap '' TERM; : > ${quoted(armed)}; sleep 30 & wait`);
+  await waitFor(() => fs.existsSync(armed));
+  holdLock(dir, child.pid!);
+
+  // An argument that merely spells the entry script, or a path named flow-assist, is not
+  // the daemon: a recycled pid running one of these is never signalled.
+  expect(await stopDaemon(dir, { procName: () => 'vim src/cli.ts', waitMs: 100 })).toEqual({ kind: 'none' });
+  expect(await stopDaemon(dir, { procName: () => 'tool --prefix=/x/flow-assist', waitMs: 100 })).toEqual({ kind: 'none' });
+
+  expect(child.exitCode).toBeNull();
+  expect(sentSignals()).toEqual([]);
+});
+
+test('a source run is named by its entry script and the serve word', async () => {
+  const dir = tempDir();
+  const armed = path.join(dir, 'armed');
+  const child = standIn(`trap "rm -f ${quoted(lockFile(dir))}; exit 0" TERM; : > ${quoted(armed)}; sleep 30 & wait`);
+  await waitFor(() => fs.existsSync(armed));
+  holdLock(dir, child.pid!);
+
+  expect(await stopDaemon(dir, { procName: () => 'bun /x/src/cli.ts serve', waitMs: 1_000 })).toEqual({ kind: 'stopped', pid: child.pid! });
+});
+
+test('a lock that names this very process reads as none', async () => {
+  const dir = tempDir();
+  holdLock(dir, process.pid);
+  // The guard is never asked: reading the name could only end in signalling ourselves.
+  const outcome = await stopDaemon(dir, { procName: () => { throw new Error('the name is not read'); } });
+  expect(outcome).toEqual({ kind: 'none' });
+  expect(sentSignals()).toEqual([]);
 });
 
 test('serve --stop parses; -d/--detach parse; any bare word or unknown flag after serve is a usage refusal', () => {
@@ -130,4 +175,71 @@ test('serve --stop parses; -d/--detach parse; any bare word or unknown flag afte
   expect(parseServeArgs(['--detatch'])).toBe('usage');
   expect(parseServeArgs(['foo'])).toBe('usage');
   expect(parseServeArgs(['--stop', '--detach'])).toBe('usage');
+});
+
+// The dispatch's own lines and exit codes, through the io seam the config subcommands
+// already use: a goal state on stdout with no failure, a failure on stderr with exit 1.
+type Sink = { out: string[]; err: string[]; io: { out: (line: string) => void; err: (line: string) => void } };
+
+function sink(): Sink {
+  const out: string[] = [];
+  const err: string[] = [];
+  return { out, err, io: { out: (line) => out.push(line), err: (line) => err.push(line) } };
+}
+
+test('serve --stop says its outcome on the right stream and exit code', async () => {
+  const before = process.exitCode;
+  try {
+    const stopped = sink();
+    await runServeStop('/none', stopped.io, async () => ({ kind: 'stopped', pid: 42 }));
+    expect(stopped.out).toEqual(['stopped (pid 42)']);
+    expect(stopped.err).toEqual([]);
+    expect(process.exitCode).toBe(before);
+
+    const none = sink();
+    await runServeStop('/none', none.io, async () => ({ kind: 'none' }));
+    expect(none.out).toEqual(['no daemon is running']);
+    expect(none.err).toEqual([]);
+    expect(process.exitCode).toBe(before);
+
+    const timeout = sink();
+    await runServeStop('/none', timeout.io, async () => ({ kind: 'timeout', pid: 42 }));
+    expect(timeout.out).toEqual([]);
+    expect(timeout.err).toEqual(['the daemon did not stop']);
+    expect(process.exitCode).toBe(1);
+  } finally {
+    process.exitCode = before;
+  }
+});
+
+test('a failed stop says its words on stderr, redacted', async () => {
+  const secret = 'sk-stop-test-secret-1234';
+  const before = process.exitCode;
+  setSecretsEnv(() => ({ STOP_TEST_TOKEN: secret }));
+  refreshSecrets(undefined);
+  try {
+    const failed = sink();
+    await runServeStop('/none', failed.io, async () => ({ kind: 'failed', error: `the stop failed: ${secret}` }));
+    expect(failed.out).toEqual([]);
+    expect(failed.err).toEqual(['the stop failed: ‹secret STOP_TEST_TOKEN›']);
+    expect(process.exitCode).toBe(1);
+  } finally {
+    setSecretsEnv(null);
+    refreshSecrets(undefined);
+    process.exitCode = before;
+  }
+});
+
+test('a bare word after serve prints the usage text on stderr and exits 2', async () => {
+  const before = process.exitCode;
+  try {
+    const usage = sink();
+    await main(['serve', 'foo'], usage.io);
+    expect(usage.out).toEqual([]);
+    expect(usage.err.join('\n')).toContain('Usage:');
+    expect(usage.err.join('\n')).toContain('flow-assist serve --stop');
+    expect(process.exitCode).toBe(2);
+  } finally {
+    process.exitCode = before;
+  }
 });
