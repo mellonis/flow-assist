@@ -684,17 +684,18 @@ past incident may motivate a rule; keep the rule, drop the incident.
   only when a conversation is **quiescent** (its six clauses), `park` THROWS
   on a conversation that still has work. **The fork a person asks for is
   `/fork`** (`forkOf`): the copy becomes a session of its own — `… (fork)` in
-  its title, `Forked from "…"` as its first row, its journal opening
+  its title, `Forked from "…"` as its newest row, its journal opening
   `parent: …` — and `/clear` and `/new` are not forks: what ran before them
   stays in the session it ran in. Under `bun test` with no
   `sessions.dir` **nothing touches disk** — `bootApp` gives every test a temp
   dir and a workspace root of its own.
 - **The journal is the record; the state file is what a restart restores** —
   one JSONL per session, appended AS IT HAPPENS (`journal.ts`): `start`, `row`,
-  `step`, `answer`, `call-start` (before its y/n), `confirm`, `call`, `shell`,
-  `shell-out` (whole, streamed), `shell-end`, `call-out`, `markup`, `compact`,
-  `end`, `task-end`, `subagent`, `task-start`, `skill-load`, `ask-parent`,
-  `ask-answer`, `child-answer`. **No tool writes to the journal** — it is the
+  `step`, `answer`, `btw` (one per `/btw` aside: `{ t: 'btw', id, q, a, ms?,
+  tokens?, error?, mode }`), `call-start` (before its y/n), `confirm`, `call`,
+  `shell`, `shell-out` (whole, streamed), `shell-end`, `call-out`, `markup`,
+  `compact`, `end`, `task-end`, `subagent`, `task-start`, `skill-load`,
+  `ask-parent`, `ask-answer`, `child-answer`. **No tool writes to the journal** — it is the
   host's record; a tool's ctx carries nothing that writes there. A subagent
   keeps its own journal under `<home>/<sessionId>.sub/`; a task's lines are
   tagged into its owner's. `/export` renders the journal as markdown (the

@@ -15,9 +15,11 @@ What each version of flow-assist brought, newest first. The version is the one i
   `chat` (the default) — the question and the answer as two `‡` rows where you asked —
   or `dialog` — one dialog at a time, the question as its title and the answer below
   it, `c` to copy the answer, Ctrl+F to fork at the question, Esc to close (what does
-  not fit scrolls). `/fork` branches the conversation from here: the tangent becomes a
-  session of its own (`… (fork)`), starting at the forked exchange, while what was said
-  after stays behind. These draw under the release's rules: the person's own rows carry
+  not fit scrolls). `/fork` branches the conversation from here: what is said and sent
+  so far becomes a session of its own, titled `… (fork)`, starting at the forked
+  exchange, while what was said after stays behind. A fork at a `/btw` side question is
+  titled with the question instead. These draw under the release's rules: the person's
+  own rows carry
   `❯`, a step's text is drawn in full and is never folded, the work folds between
   thoughts and step texts, a new block inherits the fold state it arrives into, and a
   block opens where it is — never in the pager.

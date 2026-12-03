@@ -70,12 +70,13 @@ project's saved sessions (the top level's when there is no project) and `/resume
 opens one; the others are a Tab away in `/sessions`.
 
 `/fork` branches the conversation from here: what is said and sent so far is copied
-into a session of its own — `… (fork)` in its title, `Forked from "…"` as its first
+into a session of its own — `… (fork)` in its title, `Forked from "…"` as its newest
 row — and you are switched to it, while the session you left goes on as it was (an
 answer still coming keeps coming there). The branch is a saved session of its own, and
 a restart continues it like any other; what comes after the fork stays with the session
 left behind and is not in the branch. Mid-turn is allowed. A `/btw` fork does the same
-at a side question (A side question: `/btw`).
+at a side question, but its session takes the question as its title — not `… (fork)`
+(A side question: `/btw`).
 
 ### Where sessions live, the journal and `/export`
 
@@ -854,8 +855,9 @@ live with `config set ui.btw dialog`. The two differ only in where you read it:
 
 **The fork.** Ctrl+F in the chat forks at the newest finished aside — its answer's
 quiet line names the key — or use the dialog's in `dialog` mode. The tangent becomes a
-session of its own (see the fork among the session commands) starting at the question
-and its answer, while what you said after the question stays behind. Only a finished
+session of its own, titled with your question (see the fork among the session
+commands), starting at the question and its answer, while what you said after the
+question stays behind. Only a finished
 aside can be forked, and only while its exchange is on screen: an answer still coming
 or a failed ask is refused, and a replaced dialog's exchange is gone. A session with no
 room to branch (the point the question was asked at has moved) is refused too, and the
