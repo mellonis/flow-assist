@@ -8,7 +8,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DAEMON_SOCKET, stopDaemon } from '../daemon';
+import { DAEMON_SOCKET, processName, stopDaemon } from '../daemon';
 import { main, parseServeArgs, runServeStop } from '../../main';
 import { refreshSecrets, setSecretsEnv } from '../../assistant/secrets';
 
@@ -146,14 +146,53 @@ test('the name guard reads the args line: the full exec path, or a runtime and t
   for (const fixture of ['vim src/cli.ts serve', 'tail -f /x/src/cli.ts serve', 'git diff src/cli.ts', 'tool --prefix=/x/flow-assist serve']) {
     expect(await stopDaemon(dir, { procName: () => fixture, waitMs: 100 })).toEqual({ kind: 'none' });
   }
+  // The binary's own path without `serve` is an interactive run on a stale lock, never a
+  // daemon: a stop must not signal the person's TUI or `config get`.
+  expect(await stopDaemon(dir, { procName: () => '/x/flow-assist', waitMs: 100 })).toEqual({ kind: 'none' });
   expect(child.exitCode).toBeNull();
   expect(sentSignals()).toEqual([]);
 
-  // A daemon by its first word: the signal is sent, and this stand-in ignores it.
-  for (const fixture of ['/Users/gilmullin.ruslan4/flow-assist/flow-assist serve', './flow-assist serve', 'bun /x/src/cli.ts serve']) {
+  // A daemon by its first word: the signal is sent, and this stand-in ignores it. A source
+  // run names its runtime first and may carry runtime flags before the entry script.
+  for (const fixture of [
+    '/Users/gilmullin.ruslan4/flow-assist/flow-assist serve',
+    './flow-assist serve',
+    '/x/flow-assist serve',
+    'bun /x/src/cli.ts serve',
+    'bun run /x/src/cli.ts serve',
+    'bun --watch /x/src/cli.ts serve',
+  ]) {
     expect(await stopDaemon(dir, { procName: () => fixture, waitMs: 100 })).toEqual({ kind: 'timeout', pid: child.pid! });
   }
-  expect(sentSignals().filter((s) => s.pid === child.pid)).toHaveLength(3);
+  expect(sentSignals().filter((s) => s.pid === child.pid)).toHaveLength(6);
+});
+
+// The read itself: `args=` names the pid's whole command line, `comm=` is cut to
+// MAXCOMLEN on macOS. A stand-in at a long path proves which column the rule saw.
+test('the name read takes the args column of a long path, never a truncated comm', async () => {
+  const dir = tempDir();
+  const binary = path.join(dir, 'a-long-flow-assist-stand-in');
+  fs.symlinkSync('/bin/sh', binary);
+  // `& wait` keeps the shell as the process: a lone `sleep` would exec and take its name.
+  const child = spawn(binary, ['-c', 'sleep 30 & wait'], { stdio: 'ignore', detached: true });
+  children.push(child);
+  await waitFor(() => processName(child.pid!) !== null);
+
+  const name = processName(child.pid!);
+
+  expect(name?.split(/\s+/)[0]).toBe(binary);
+});
+
+test('the name read asks ps for args= only, never comm=', () => {
+  const asked: string[][] = [];
+  const name = processName(process.pid, (_command, args) => {
+    asked.push(args);
+    return { status: 0, stdout: '/x/flow-assist serve\n' };
+  });
+
+  expect(asked).toEqual([['-p', String(process.pid), '-o', 'args=']]);
+  expect(asked[0]).not.toContain('comm=');
+  expect(name).toBe('/x/flow-assist serve');
 });
 
 test('a source run is named by its entry script and the serve word', async () => {

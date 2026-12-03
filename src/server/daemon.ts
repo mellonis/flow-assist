@@ -487,32 +487,36 @@ export interface StopOptions {
 const STOP_WAIT_MS = 2_000;
 const STOP_POLL_MS = 50;
 
+// What `ps` answers, as the part this module reads; the default is the real `ps`.
+type PsRun = (command: string, args: string[]) => { status: number | null; stdout?: string | Buffer | null; error?: Error };
+
 // The command line a pid was started with: the arguments `ps` reports (`args=`), never its
 // `comm=` — macOS cuts `comm` to `MAXCOMLEN` (16 characters), which truncates an installed
 // binary's path to something that proves nothing. The first word of `args=` is the full exec
 // path. A pid `ps` cannot read answers null, and no signal follows.
-function processName(pid: number): string | null {
-  const r = spawnSync('ps', ['-p', String(pid), '-o', 'args='], { encoding: 'utf8', timeout: 2_000 });
+export function processName(pid: number, read: PsRun = (command, args) => spawnSync(command, args, { encoding: 'utf8', timeout: 2_000 })): string | null {
+  const r = read('ps', ['-p', String(pid), '-o', 'args=']);
   if (r.error || r.status !== 0) return null;
-  const line = (r.stdout ?? '').trim();
+  const line = String(r.stdout ?? '').trim();
   return line || null;
 }
 
 // The daemon's program as the guard reads it. The FIRST word is the executable's path: a
-// compiled `flow-assist` names itself there. A source run is the runtime's pid, so it is
-// named by its runtime beside the entry script and the `serve` word it was started with.
-// An argument that merely spells either name (`vim src/cli.ts serve`,
-// `tool --prefix=/x/flow-assist serve`) does not make the pid a daemon.
+// compiled `flow-assist` names itself there, and the `serve` word it was started with says
+// it is the daemon rather than an interactive run on a stale lock. A source run is the
+// runtime's pid, which may carry its own flags before the entry script, so its runtime and
+// the entry script stand anywhere after the first word beside the `serve` word. A command
+// that merely spells either name (`vim src/cli.ts serve`, `tool --prefix=/x/flow-assist
+// serve`) never has a runtime first.
 const DAEMON_BINARY = /(^|\/)flow-assist$/;
 const DAEMON_ENTRY = /(^|\/)src\/cli\.ts$/;
 const DAEMON_RUNTIME = /(^|\/)(bun|node)$/;
 
 function namesDaemon(name: string): boolean {
   const words = name.trim().split(/\s+/).filter(Boolean);
+  if (!words.includes('serve')) return false;
   if (DAEMON_BINARY.test(words[0] ?? '')) return true;
-  return DAEMON_RUNTIME.test(words[0] ?? '')
-    && DAEMON_ENTRY.test(words[1] ?? '')
-    && words.includes('serve');
+  return DAEMON_RUNTIME.test(words[0] ?? '') && words.some((word) => DAEMON_ENTRY.test(word));
 }
 
 export async function stopDaemon(stateDir: string, opts: StopOptions = {}): Promise<StopOutcome> {
