@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import type { ToolRun } from './agent.js';
 import { confirmFor, type ConfirmWrite } from './confirm-policy.js';
-import { appendJournal, callEndEvent, callStartEvent, rowOf, type JournalEvent } from './journal.js';
+import { appendJournal, callEndEvent, callStartEvent, readJournal, rowOf, type JournalEvent } from './journal.js';
 import { createRecallState, saveRecallState } from './recall.js';
 import {
   SESSION_VERSION, acquireLock, journalPath, newSessionId, projectHome, projectOf, releaseLock, saveSession,
@@ -190,6 +190,36 @@ export function journalToOwnFile(c: Conversation, ev: JournalEvent | null): void
     }
     if (ev) appendJournal(file, ev);
   } catch (e) { rootOf(c).deps.pushLog(`[session] journal not written: ${(e as Error).message}`); }
+}
+
+// The rows of the journal a conversation's own lines land in — the file `journalTo`
+// writes to for `from`, or a subagent's own file — read as the file stands at the call:
+// a claim's receipt answers against the record as it was written (./receipts.ts). A
+// child that keeps no file routes its lines into a journal above and reads there; where
+// nothing journals there are no rows, and a reference resolves to nothing.
+export function journalRowsTo(c: Conversation, from: string): JournalEvent[] {
+  try {
+    const file = journalFileOf(c, from);
+    return (file ? readJournal(file) : null) ?? [];
+  } catch { return []; }
+}
+
+// The journal file a conversation's own lines land in at `from`: a subagent's own file
+// where it keeps one; else the file `journalTo` appends to (each id's home, a fork's old
+// id redirected to the fork); else — a child whose lines route into a journal above —
+// the file the routing conversation's own lines land in.
+function journalFileOf(c: Conversation, from: string): string | null {
+  if (c.subJournalId) {
+    const at = rootJournal(c);
+    return at ? subJournalPath(at.home, at.id, c.subJournalId) : null;
+  }
+  if (!c.journalRoute) {
+    let id = from;
+    for (let i = 0; i < 64 && c.forkedTo.has(id); i++) id = c.forkedTo.get(id)!;
+    const home = id && c.deps.sessionsDir() ? homeOf(c, id) : null;
+    return home ? journalPath(home, id) : null;
+  }
+  return c.parent ? journalFileOf(c.parent, c.parent.sessionId ?? '') : null;
 }
 
 // The closing line of a subagent stopped before it finished: what stopped it (`clear`,

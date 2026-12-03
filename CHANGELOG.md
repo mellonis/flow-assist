@@ -11,6 +11,14 @@ What each version of flow-assist brought, newest first. The version is the one i
   history does not. A call with no recorded result backs nothing and is refused; a
   failed or declined call's recorded result is a receipt like any other.
 
+- **A `todo` claim of `done` carries its evidence.** Marking a plan item done —
+  `complete`, or a `set` entry reaching `done` — names `evidence`: the ids of the
+  tool calls that finished the work. Each is answered against the session's
+  journal and the ids are kept on the item, saved with the session. Without
+  evidence, or naming a call no recorded result answers, the claim is refused and
+  the plan is left as it was — a `set` batch all-or-nothing. An item already done
+  needs no new evidence and keeps the refs it stands on.
+
 - **`/btw` — a quick side question over the conversation — and `/fork`.** `/btw
   <question>` gets one answer from what the conversation already holds, without the
   exchange ever entering it, and runs beside whatever the conversation is doing. An ask

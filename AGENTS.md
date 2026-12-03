@@ -776,7 +776,12 @@ past incident may motivate a rule; keep the rule, drop the incident.
 - **The plan (`todo`) belongs to a conversation** (`createPlan`), `ctx.plan`;
   ids `t1`, `t2`, … never reused within a plan; the drawing follows PLAN ORDER
   with flowtty's checkbox glyphs and **no number beside an item** (a number on
-  screen is what the person and the model each read as something else). The
+  screen is what the person and the model each read as something else). **A
+  transition into `done` carries evidence** — the ids of the tool calls that
+  finished the item, each answered against the session's journal
+  (`receipts.ts`: the record survives a compaction and a restart) — and is
+  refused without them; a `set` batch is all-or-nothing, and an already-`done`
+  item needs none and keeps the refs it stands on. The
   reminder (`PLAN_REMINDER`) goes on the round's last real work result, once
   per turn, after the result's cap — and the result's data is kept beside it
   first, so a later `stdinFrom` pipes the data without the reminder. **Tool

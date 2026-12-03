@@ -39,7 +39,7 @@ import { workspaceFor } from './workspace.js';
 import { asBackgroundWork, asConversationWork, asForegroundWork, outsideWork, workOwner } from '../runtime/background-work.js';
 import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type SendOptions, type TurnEnd, type TreeNode, type ViewPort } from './conversation-types.js';
 import {
-  applySession, closeOwnFile, currentProject, ensureSessionId, journal, journaledChatLLM, journalTo, journalToOwnFile, keepPersonWork, markRead, markSeen, newSubJournalId, persist, pushNote,
+  applySession, closeOwnFile, currentProject, ensureSessionId, journal, journaledChatLLM, journalRowsTo, journalTo, journalToOwnFile, keepPersonWork, markRead, markSeen, newSubJournalId, persist, pushNote,
   releaseLockOf, writeSession, NO_FILE,
 } from './conversation-session.js';
 import { agentsNowOf, askConfigChanges, compact, runTurn, skillsNowOf, systemPromptOf, turnShape, WRITE_TOOLS_WITHHELD } from './conversation-turn.js';
@@ -1149,6 +1149,7 @@ export class Conversation {
   keepPersonWork(line: string): string { return keepPersonWork(this, line); }
   journal(ev: JournalEvent, opts?: { person?: boolean }): string { return journal(this, ev, opts); }
   journalTo(from: string, ev: JournalEvent): void { journalTo(this, from, ev); }
+  journalRows(from: string): JournalEvent[] { return journalRowsTo(this, from); }
   journaledChatLLM(from: string) { return journaledChatLLM(this, from); }
   pushNote(content: string): void { pushNote(this, content); }
   save(opts?: { silent?: boolean }): void { writeSession(this, opts); }

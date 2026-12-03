@@ -783,7 +783,10 @@ test.each(['window', 'panel'] as const)('with the : line open, Ctrl+] and Ctrl+\
 test.each([[30, 'line'], [60, 'full']] as const)('a bottom panel on a %i-row terminal with a three-item plan: the field whole, the plan as %s', async (height, shape) => {
   const model = new ScriptedModel();
   model.script(
-    [{ tool: 'todo', args: { action: 'set', todos: [{ text: 'read the code', status: 'done' }, { text: 'write the fix', status: 'in_progress' }, { text: 'run the tests' }] } }],
+    // The set's claim of done cites a call the journal recorded, so the plan arrives in
+    // the round after this one (each scripted response numbers its calls from `call_0`).
+    [{ tool: 'datetime', args: {} }],
+    [{ tool: 'todo', args: { action: 'set', todos: [{ text: 'read the code', status: 'done', evidence: ['call_0'] }, { text: 'write the fix', status: 'in_progress' }, { text: 'run the tests' }] } }],
     [{ text: 'Planned.' }],
   );
   const g = guest();
@@ -791,7 +794,7 @@ test.each([[30, 'line'], [60, 'full']] as const)('a bottom panel on a %i-row ter
   await ui.press('F');
   await ui.type('plan it');
   await ui.press('return');
-  await settleUntil(() => model.requests.length >= 2, 50, 'the next request');
+  await settleUntil(() => model.requests.length >= 3, 50, 'the next request');
   await settle(10);
   const f = chatFrame(ui);
   expect(f.left).toBe(0); // docked at the bottom

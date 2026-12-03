@@ -1,7 +1,14 @@
 import { expect, test } from 'bun:test';
 import { createPlan, planReminder } from '../plan';
+import { journalReceipts } from '../receipts';
+import { callEndEvent } from '../journal';
 import { assembleToolRegistry, chatToolDefs, execChatTool } from '../../loader/tools';
 import { toolArgsError } from '../tool-args';
+
+// A claim's refs resolve against the rows a journal would hold (../receipts.ts): one
+// recorded call with its result per id.
+const recorded = (...ids: string[]) =>
+  journalReceipts(ids.map((id) => callEndEvent({ id, name: 'run_command', args: {}, outcome: 'ok', detail: 'ran' }, {})));
 
 test('a plan is its own: two of them never see each other', () => {
   const a = createPlan();
@@ -56,7 +63,7 @@ test('the todo tool writes to the plan in its context, not to a shared one', asy
 test('the model reads the plan in its own order, each item by its id and state', () => {
   const plan = createPlan();
   plan.exec({ action: 'add', items: ['read the diff', 'run the tests', 'write the summary'] });
-  plan.exec({ action: 'complete', id: 't3' });
+  plan.exec({ action: 'complete', id: 't3', evidence: ['call_1'] }, undefined, recorded('call_1'));
   plan.exec({ action: 'start', text: 'run the tests' });
   // Plan order, never grouped by state; ids, never a position on screen.
   expect(plan.exec({ action: 'list' })).toBe([
@@ -69,7 +76,7 @@ test('the model reads the plan in its own order, each item by its id and state',
 test('a replaced plan starts its ids fresh; items kept by text keep theirs', () => {
   const plan = createPlan();
   plan.exec({ action: 'add', items: ['a', 'b', 'c', 'd', 'e'] });
-  plan.exec({ action: 'set', todos: [{ text: 'b', status: 'done' }, { text: 'x' }] });
+  plan.exec({ action: 'set', todos: [{ text: 'b', status: 'done', evidence: ['call_1'] }, { text: 'x' }] }, undefined, recorded('call_1'));
   // b keeps t2; the new item takes the next id of THIS plan.
   expect(plan.snapshot().map((t) => t.id)).toEqual(['t2', 't6']);
   // A list that shares no item with the plan is a new plan: t1 again.
@@ -111,7 +118,7 @@ test('the reminder is due while work is pending and nothing is in progress', () 
   expect(planReminder(plan)).toContain('todo');
   plan.exec({ action: 'start', id: 't1' });
   expect(planReminder(plan)).toBeNull();
-  plan.exec({ action: 'set', todos: [{ text: 'a', status: 'done' }, { text: 'b', status: 'done' }] });
+  plan.exec({ action: 'set', todos: [{ text: 'a', status: 'done', evidence: ['call_1'] }, { text: 'b', status: 'done', evidence: ['call_1'] }] }, undefined, recorded('call_1'));
   expect(planReminder(plan)).toBeNull();
 });
 
@@ -122,7 +129,7 @@ test('the todo schema takes an id as a string or an integer, and a number n name
   expect(toolArgsError('todo', def.function.parameters, { action: 'complete', id: 5 })).toBeNull();
   const plan = createPlan();
   plan.exec({ action: 'add', items: ['a', 'b', 'c', 'd', 'e'] });
-  expect(plan.exec({ action: 'complete', id: 5 })).toContain('☑ t5 · e (done)');
+  expect(plan.exec({ action: 'complete', id: 5, evidence: ['call_1'] }, undefined, recorded('call_1'))).toContain('☑ t5 · e (done)');
 });
 
 test('a set that only re-cases an item keeps its id', () => {
@@ -130,9 +137,102 @@ test('a set that only re-cases an item keeps its id', () => {
   plan.exec({ action: 'add', items: ['plan it', 'read the diff', 'run the tests'] });
   // The first item dropped, the others re-cased: they are the same items, so this is
   // not a new plan and their ids stay.
-  plan.exec({ action: 'set', todos: [{ text: 'Read the diff', status: 'done' }, { text: 'Run the tests' }] });
+  plan.exec({ action: 'set', todos: [{ text: 'Read the diff', status: 'done', evidence: ['call_1'] }, { text: 'Run the tests' }] }, undefined, recorded('call_1'));
   expect(plan.snapshot()).toEqual([
-    { id: 't2', text: 'Read the diff', status: 'done' },
+    { id: 't2', text: 'Read the diff', status: 'done', evidence: ['call_1'] },
     { id: 't3', text: 'Run the tests', status: 'pending' },
   ]);
+});
+
+test('complete without evidence is refused', async () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', items: ['ship it'] });
+  // Evidence named but no resolver reached the call — a caller with no conversation's
+  // journal refuses `done` outright.
+  expect(plan.exec({ action: 'complete', id: 't1', evidence: ['call_1'] })).toBe(
+    `Plan item cannot be marked done without evidence — name the tool call that finished it.\n${plan.exec({ action: 'list' })}`,
+  );
+  // No evidence at all, resolver or not.
+  const withoutRefs = plan.exec({ action: 'complete', id: 't1' }, undefined, recorded('call_1'));
+  expect(withoutRefs).toContain('cannot be marked done without evidence');
+  expect(withoutRefs).toContain('☐ t1 · ship it (pending)'); // the plan rendered after the message
+  // A bare `todo` call — no conversation, no resolver — refuses `done` the same way.
+  assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as never });
+  await execChatTool('todo', { action: 'add', text: 'bare claim' }, {});
+  const bare = await execChatTool('todo', { action: 'complete', text: 'bare claim', evidence: ['call_1'] }, {});
+  expect(bare).toContain('cannot be marked done without evidence');
+  await execChatTool('todo', { action: 'clear' }, {});
+  expect(plan.snapshot()).toEqual([{ id: 't1', text: 'ship it', status: 'pending' }]);
+});
+
+test('an unresolvable reference refuses and leaves the plan untouched', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', items: ['ship it'] });
+  plan.exec({ action: 'start', id: 't1' });
+  const before = plan.snapshot();
+  const out = plan.exec({ action: 'complete', id: 't1', evidence: ['call_ghost'] }, undefined, recorded('call_1'));
+  // The refusal is in the resolver's own words, and the plan is rendered after it.
+  expect(out).toContain('no recorded tool call "call_ghost"');
+  expect(out).toContain('⊟ t1 · ship it (in progress)'); // the plan rendered after the message
+  expect(plan.snapshot()).toEqual(before);
+});
+
+test('a resolvable reference completes the item and stores it', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', items: ['ship it'] });
+  // A lone string reads as a list of one.
+  const out = plan.exec({ action: 'complete', id: 't1', evidence: 'call_1' }, undefined, recorded('call_1'));
+  expect(out).toContain('☑ t1 · ship it (done)');
+  expect(plan.snapshot()).toEqual([{ id: 't1', text: 'ship it', status: 'done', evidence: ['call_1'] }]);
+});
+
+test('a batch set with one bad reference changes nothing', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', items: ['a', 'b'] });
+  plan.exec({ action: 'start', id: 't1' });
+  const before = plan.snapshot();
+  const out = plan.exec({ action: 'set', todos: [
+    { text: 'a', status: 'done', evidence: ['call_1'] },
+    { text: 'b', status: 'done', evidence: ['call_ghost'] },
+  ] }, undefined, recorded('call_1'));
+  expect(out).toContain('no recorded tool call "call_ghost"');
+  expect(plan.snapshot()).toEqual(before);
+});
+
+test('an already-done item re-listed in set keeps its receipt', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', items: ['a', 'b'] });
+  plan.exec({ action: 'complete', id: 't1', evidence: ['call_1'] }, undefined, recorded('call_1'));
+  // A re-list is not a transition: the done item needs no new evidence and the refs it
+  // stands on survive.
+  plan.exec({ action: 'set', todos: [{ text: 'a', status: 'done' }, { text: 'b' }] }, undefined, recorded('call_1'));
+  expect(plan.snapshot()).toEqual([
+    { id: 't1', text: 'a', status: 'done', evidence: ['call_1'] },
+    { id: 't2', text: 'b', status: 'pending' },
+  ]);
+});
+
+test('evidence survives load', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', items: ['a'] });
+  plan.exec({ action: 'complete', id: 't1', evidence: ['call_1', 'call_2'] }, undefined, recorded('call_1', 'call_2'));
+  const saved = plan.snapshot();
+  const fresh = createPlan();
+  fresh.load(saved);
+  expect(fresh.snapshot()).toEqual(saved);
+  expect(fresh.snapshot()[0]!.evidence).toEqual(['call_1', 'call_2']);
+  // A saved plan's numeric ids carry their evidence too — and an already-done item
+  // loaded back needs no new one.
+  const fromDisk = createPlan();
+  fromDisk.load([{ id: 5, text: 'old five', status: 'done', evidence: ['call_9'] }]);
+  expect(fromDisk.snapshot()).toEqual([{ id: 't5', text: 'old five', status: 'done', evidence: ['call_9'] }]);
+  expect(fromDisk.exec({ action: 'list' })).toContain('☑ t5 · old five (done)');
+});
+
+test('the todo schema takes evidence as a list of ids or one id', () => {
+  assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as never });
+  const def = chatToolDefs().find((t) => t.function.name === 'todo')!;
+  expect(toolArgsError('todo', def.function.parameters, { action: 'complete', id: 't1', evidence: ['call_1'] })).toBeNull();
+  expect(toolArgsError('todo', def.function.parameters, { action: 'complete', id: 't1', evidence: 'call_1' })).toBeNull();
+  expect(toolArgsError('todo', def.function.parameters, { action: 'set', todos: [{ text: 'a', status: 'done', evidence: ['call_1'] }] })).toBeNull();
 });

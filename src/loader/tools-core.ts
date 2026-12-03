@@ -31,6 +31,7 @@ import { resolveIdentityToken } from '../runtime/plugin-identity.js';
 import { ROLES } from '../playback/palette.js';
 import { writtenKey } from '../playback/keys.js';
 import { createPlan, type Plan } from '../assistant/plan.js';
+import type { ReceiptResolver } from '../assistant/receipts.js';
 import type { ToolGroup, ToolDef } from './tools.js';
 import { WEB_DEFAULTS } from '../assistant/web-fetch.js';
 import { SHELL_DEFAULTS } from '../assistant/shell.js';
@@ -88,6 +89,11 @@ export interface CoreCtx {
   // Supplied to every conversation: the skills as they are now, read at each call
   // (src/assistant/skill-model.ts). Absent where there is none.
   skills?: () => FoundSkills;
+  // Supplied by a conversation's turn: a resolver over the journal's rows as they stand,
+  // built at each call (src/assistant/receipts.ts) — the turn journals its tool calls
+  // while it runs, and a claim's reference must see them. Absent where no conversation's
+  // journal backs the call; a `todo` claim of `done` is refused there.
+  receipts?: () => ReceiptResolver;
   // Set by `agentChat` for each call: true only when this call was put to the y/n and
   // answered yes. A caller's own `toolCtx` cannot set it.
   confirmedByPerson?: boolean;
@@ -477,15 +483,17 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
       type: 'function',
       function: {
         name: 'todo',
-        description: 'The task plan the chat renders as `▾ plan`, in its own order with checkboxes and no numbers. It changes only through this tool, so call it whenever the plan or an item\'s status should change: `start` the item you begin working on, `complete` it when it is done. Target an item by its `id` (`t1`, `t2`, … — given when the item is created, never reused within a plan) or by its exact `text`. Use `set` with the full list when several items change at once.',
+        description: 'The task plan the chat renders as `▾ plan`, in its own order with checkboxes and no numbers. It changes only through this tool, so call it whenever the plan or an item\'s status should change: `start` the item you begin working on, `complete` it when it is done — with `evidence`, the ids of the tool calls that finished it; a claim of done with no recorded call behind it is refused and the plan stays as it is. Target an item by its `id` (`t1`, `t2`, … — given when the item is created, never reused within a plan) or by its exact `text`. Use `set` with the full list when several items change at once.',
         parameters: { type: 'object', properties: {
-          action: { type: 'string', enum: ['list', 'set', 'add', 'start', 'complete', 'uncomplete', 'update', 'remove', 'clear'], description: 'list — read the plan; set — replace the whole plan with `todos`; add — append pending item(s); start / complete / uncomplete — mark in progress / done / pending; update — new `text` for an item (needs `id`); remove — delete an item; clear — empty the plan.' },
-          todos: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, status: { type: 'string', enum: ['pending', 'in_progress', 'done'] } }, required: ['text'] }, description: 'For `set`: the full plan, each item { text, status? } (status defaults to pending). An empty array empties the plan.' },
+          action: { type: 'string', enum: ['list', 'set', 'add', 'start', 'complete', 'uncomplete', 'update', 'remove', 'clear'], description: 'list — read the plan; set — replace the whole plan with `todos`; add — append pending item(s); start / complete / uncomplete — mark in progress / done / pending (a claim of done needs `evidence`); update — new `text` for an item (needs `id`); remove — delete an item; clear — empty the plan.' },
+          todos: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, status: { type: 'string', enum: ['pending', 'in_progress', 'done'] }, evidence: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], description: 'The ids of the tool calls that finished this item — required when the entry marks a not-yet-done item done.' } }, required: ['text'] }, description: 'For `set`: the full plan, each item { text, status?, evidence? } (status defaults to pending). An empty array empties the plan.' },
           items: { type: 'array', items: { type: 'string' }, description: 'For `add`: several pending items in one call.' },
           text: { type: 'string', description: 'For add/update: the item text. For start/complete/uncomplete/remove: the item to target — its whole text, matched exactly, then ignoring case.' },
           // A string (`t3`) or an integer: a model used to numbered plans sends `5`, and
           // refusing it would cost a round each time; `Plan` reads `5` and `"5"` as `t5`.
           id: { anyOf: [{ type: 'string' }, { type: 'integer' }], description: 'The item\'s id as the plan results show it (`t3`); an alternative to `text`. Never a position in the list.' },
+          // The ids run_command's `stdinFrom` takes; one string reads as a list of one.
+          evidence: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], description: 'For `complete` (and a `set` item marked done): the ids of the tool calls that finished the work. Each must be a call the journal recorded with its result. An item already done needs no new `evidence` and keeps the refs it stands on.' },
         }, required: ['action'] },
       },
     },
@@ -891,9 +899,12 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
       case 'todo': {
         // Not write-confirmed (like memory): a y/n pause on every `todo add` would
         // make the plan unusable, and it is a low-stakes reversible scratchpad. Every
-        // change calls ctx.notify() so the chat redraws the block.
-        const c = ctx as { plan?: Plan; notify?: () => void };
-        return (c.plan ?? processPlan).exec(args, c.notify);
+        // change calls ctx.notify() so the chat redraws the block. A claim of `done`
+        // carries `evidence`, checked through `ctx.receipts` — the resolver the
+        // conversation's journal builds at the call — and is refused where the call
+        // reaches no journal's record.
+        const c = ctx as { plan?: Plan; notify?: () => void; receipts?: () => ReceiptResolver };
+        return (c.plan ?? processPlan).exec(args, c.notify, c.receipts?.());
       }
       default:
         throw new Error(`Unknown tool: ${name}`);

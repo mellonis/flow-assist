@@ -6,12 +6,15 @@ import { z } from 'zod';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { assembleToolRegistry } from '../tools';
+import { assembleToolRegistry, execChatTool } from '../tools';
 import { hostConfigSchema } from '../../config/schema.js';
 import { makeFactory } from '../plugin';
 import { identityToken } from '../../runtime/plugin-identity.js';
 import { addFact, readFacts } from '../../assistant/memory-store.js';
 import { workspaceDir } from '../../assistant/workspace.js';
+import { createPlan } from '../../assistant/plan.js';
+import { journalReceipts } from '../../assistant/receipts.js';
+import { callEndEvent } from '../../assistant/journal.js';
 
 test('assembles built-in core + host + plugin groups, deduped by name', () => {
   const make = makeFactory({});
@@ -81,6 +84,10 @@ test('remind parses a duration/clock and delegates to the host setReminder', asy
 // resets the plan through the `clear` action to avoid leaking into the next test. The plan is a
 // scratchpad the assistant maintains: low-stakes, reversible, no write-confirm.
 
+// The resolver a conversation's journal builds (src/assistant/receipts.ts): one recorded
+// call, `call_1`, that a claim of `done` names.
+const oneReceipt = () => journalReceipts([callEndEvent({ id: 'call_1', name: 'run_command', args: {}, outcome: 'ok', detail: 'ran' }, {})]);
+
 test('todo add creates a pending item, assigns an id and notifies', async () => {
   const make = makeFactory({});
   const reg = assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
@@ -121,13 +128,13 @@ test('todo add accepts a whole batch of items in one call', async () => {
 test('todo set replaces the whole plan (full-replace) and keeps ids by text', async () => {
   const make = makeFactory({});
   const reg = assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
-  const ctx = { notify: () => {} } as any;
+  const ctx = { notify: () => {}, receipts: oneReceipt } as any;
   await reg.exec('todo', { action: 'set', todos: [{ text: 'a', status: 'in_progress' }, { text: 'b' }] }, ctx);
   let list = await reg.exec('todo', { action: 'list' }, ctx);
   expect(list).toContain('⊟ t1 · a');
   expect(list).toContain('☐ t2 · b');
   // Re-set: 'a' keeps t1 (now done), 'b' is dropped, new 'c' gets a fresh id.
-  await reg.exec('todo', { action: 'set', todos: [{ text: 'a', status: 'done' }, { text: 'c' }] }, ctx);
+  await reg.exec('todo', { action: 'set', todos: [{ text: 'a', status: 'done', evidence: ['call_1'] }, { text: 'c' }] }, ctx);
   list = await reg.exec('todo', { action: 'list' }, ctx);
   expect(list).toContain('☑ t1 · a');
   expect(list).toContain('☐ t3 · c');
@@ -138,8 +145,8 @@ test('todo set replaces the whole plan (full-replace) and keeps ids by text', as
 test('todo set with an empty array clears the plan (done task leaves no stale plan)', async () => {
   const make = makeFactory({});
   const reg = assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
-  const ctx = { notify: () => {} } as any;
-  await reg.exec('todo', { action: 'set', todos: [{ text: 'a', status: 'done' }, { text: 'b', status: 'done' }] }, ctx);
+  const ctx = { notify: () => {}, receipts: oneReceipt } as any;
+  await reg.exec('todo', { action: 'set', todos: [{ text: 'a', status: 'done', evidence: ['call_1'] }, { text: 'b', status: 'done', evidence: ['call_1'] }] }, ctx);
   expect(await reg.exec('todo', { action: 'list' }, ctx)).toContain('☑ t1 · a');
   // Full-replace semantics allow "no remaining plan": an empty list empties the
   // plan (same as clear), so a finished task doesn't leave a stale ▾ plan.
@@ -151,10 +158,10 @@ test('todo set with an empty array clears the plan (done task leaves no stale pl
 test('todo list reports the items in plan order, with ids', async () => {
   const make = makeFactory({});
   const reg = assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
-  const ctx = { notify: () => {} } as any;
+  const ctx = { notify: () => {}, receipts: oneReceipt } as any;
   await reg.exec('todo', { action: 'add', text: 'a' }, ctx);
   await reg.exec('todo', { action: 'add', text: 'b' }, ctx);
-  await reg.exec('todo', { action: 'complete', id: 1 }, ctx);
+  await reg.exec('todo', { action: 'complete', id: 1, evidence: ['call_1'] }, ctx);
   const list = await reg.exec('todo', { action: 'list' }, ctx);
   // The plan's own order, whatever the states: a done item stays where it was.
   expect(list).toBe('☑ t1 · a (done)\n☐ t2 · b (pending)');
@@ -164,9 +171,9 @@ test('todo list reports the items in plan order, with ids', async () => {
 test('todo complete/uncomplete toggles an item by id', async () => {
   const make = makeFactory({});
   const reg = assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
-  const ctx = { notify: () => {} } as any;
+  const ctx = { notify: () => {}, receipts: oneReceipt } as any;
   await reg.exec('todo', { action: 'add', text: 'a' }, ctx);
-  const done = await reg.exec('todo', { action: 'complete', id: 1 }, ctx);
+  const done = await reg.exec('todo', { action: 'complete', id: 1, evidence: ['call_1'] }, ctx);
   expect(done).toContain('☑');
   const undone = await reg.exec('todo', { action: 'uncomplete', id: 1 }, ctx);
   expect(undone).toContain('☐');
@@ -193,13 +200,13 @@ test('todo start marks an item in-progress (several may be in-progress)', async 
 test('todo targets an item by text, not only by id', async () => {
   const make = makeFactory({});
   const reg = assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
-  const ctx = { notify: () => {} } as any;
+  const ctx = { notify: () => {}, receipts: oneReceipt } as any;
   await reg.exec('todo', { action: 'add', text: '73' }, ctx);
   await reg.exec('todo', { action: 'add', text: '42' }, ctx);
   // The model names the item by its text ("73") — start/complete by text.
   const started = await reg.exec('todo', { action: 'start', text: '73' }, ctx);
   expect(started).toContain('⊟ t1 · 73');
-  const done = await reg.exec('todo', { action: 'complete', text: '73' }, ctx);
+  const done = await reg.exec('todo', { action: 'complete', text: '73', evidence: ['call_1'] }, ctx);
   expect(done).toContain('☑ t1 · 73');
   const other = await reg.exec('todo', { action: 'start', text: '42' }, ctx);
   expect(other).toContain('⊟ t2 · 42');
@@ -240,6 +247,41 @@ test('todo clear empties the plan', async () => {
   expect(out).toContain('cleared');
   const list = await reg.exec('todo', { action: 'list' }, ctx);
   expect(list).toContain('Plan is empty');
+});
+
+test('a chat tool call completes an item only with a receipt', async () => {
+  assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
+  const plan = createPlan();
+  // The resolver the wiring builds from the conversation's journal (src/assistant/
+  // receipts.ts): the rows of one call the journal recorded with its result.
+  const receipts = () => journalReceipts([callEndEvent({ id: 'call_1', name: 'run_command', args: {}, outcome: 'ok', detail: 'built' }, {})]);
+  await execChatTool('todo', { action: 'add', text: 'ship it' }, { plan } as any);
+  const refused = await execChatTool('todo', { action: 'complete', id: 't1' }, { plan, receipts } as any);
+  expect(refused).toContain('cannot be marked done without evidence');
+  expect(plan.snapshot()).toEqual([{ id: 't1', text: 'ship it', status: 'pending' }]);
+  const done = await execChatTool('todo', { action: 'complete', id: 't1', evidence: ['call_1'] }, { plan, receipts } as any);
+  expect(done).toContain('☑ t1 · ship it (done)');
+  expect(plan.snapshot()).toEqual([{ id: 't1', text: 'ship it', status: 'done', evidence: ['call_1'] }]);
+});
+
+test('the done gate holds outside the test runner: a bare bun in a foreign directory', () => {
+  // The same call as a tool call is run in the wild: its own bun process and module
+  // registry, no test preload, started in a directory of its own. The gate lives in the
+  // tool's own body — `Plan.exec`, behind `execChatTool` and the schema check — and is
+  // prepared by nothing.
+  const root = path.resolve(import.meta.dir, '..', '..');
+  const probe = [
+    `const { assembleToolRegistry, execChatTool } = await import(${JSON.stringify(`${root}/loader/tools.ts`)});`,
+    `const { createPlan } = await import(${JSON.stringify(`${root}/assistant/plan.ts`)});`,
+    'assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } });',
+    'const plan = createPlan();',
+    `await execChatTool('todo', { action: 'add', text: 'ship it' }, { plan });`,
+    `process.stdout.write(await execChatTool('todo', { action: 'complete', id: 't1' }, { plan }));`,
+  ].join('\n');
+  const out = Bun.spawnSync({ cmd: [process.execPath, '-e', probe], cwd: os.tmpdir(), stdout: 'pipe', stderr: 'pipe' });
+  const text = out.stdout.toString();
+  expect(text).toContain('Plan item cannot be marked done without evidence');
+  expect(text).toContain('☐ t1 · ship it (pending)');
 });
 
 test('background requires a task', async () => {

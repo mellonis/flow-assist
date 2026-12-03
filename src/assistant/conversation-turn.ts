@@ -10,6 +10,7 @@ import { CANNOT_ASK_DECLINE, READ_ONLY_TASK_DECLINE, confirmFor, parkedAt } from
 import { estimateTokens, short as shortTokens } from './context-meter.js';
 import { imagesInText, isImageRefusal, wireMessages, type ImageRef } from './images.js';
 import { callEndEvent, callStartEvent, outputJournal } from './journal.js';
+import { journalReceipts } from './receipts.js';
 import { answerCeiling, llmOpts, withModel } from './llm-endpoint.js';
 import { thinkingOf } from './thinking.js';
 import { baseModel, modelWindow } from './model-roles.js';
@@ -531,6 +532,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       toolCtx: {
         plan: c.plan,
         shell: c.shell,
+        // A claim's evidence answers against the journal's rows as they stand at the
+        // call (./receipts.ts): the turn journals its tool calls while it runs, and a
+        // `todo` claim of `done` must see the one it names.
+        receipts: () => journalReceipts(c.journalRows(journalId)),
         // The background shells of this conversation: started, read and ended by the model's
         // tools (src/loader/tools-shell.ts), and by no other conversation's.
         jobs: c.jobPort(),

@@ -79,8 +79,9 @@ export interface Session {
   summary: string;
   model?: string;                       // the model id this session runs; absent — ai.model
   effort?: string;                      // the thinking level it names (../thinking.ts); absent — the model's own
-  // `id` is `t3`, or a number in an older file, which `Plan.load` reads as `t3`.
-  plan: { id: number | string; text: string; status: string }[];
+  // `id` is `t3`, or a number in an older file, which `Plan.load` reads as `t3`. A
+  // `done` item carries `evidence` — the refs its claim stands on — which `load` keeps.
+  plan: { id: number | string; text: string; status: string; evidence?: string[] }[];
   usage: TokenUsage | null;
   prompts: string[];                   // ↑/↓ history of the field
   draft: string;                       // what was typed and not sent
