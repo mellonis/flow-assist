@@ -1667,7 +1667,6 @@ test('post a working session over the wire: it waits outside the turn and lands 
   await settleUntil(() => ends.length === 2, 20_000);
 }, 30_000);
 
-
 test('the session list and its statuses cross the daemon wire, and its writes are the brain\'s', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());
@@ -1687,7 +1686,7 @@ test('the session list and its statuses cross the daemon wire, and its writes ar
   expect(row).toMatchObject({ id: sid, title: 'the listed question', status: 'done', lock: 'ours' });
 
   // A rename is the brain's, and a live conversation's own saves keep it.
-  await client.rename(sid, 'renamed over the wire');
+  expect(await client.rename(sid, 'renamed over the wire')).toEqual({ ok: true });
   const home = homeIn(daemon.sessions, sid);
   await settleUntil(() => {
     try { return JSON.parse(fs.readFileSync(path.join(home, `${sid}.json`), 'utf8')).title === 'renamed over the wire'; } catch { return false; }
@@ -1706,14 +1705,18 @@ test('the session list and its statuses cross the daemon wire, and its writes ar
   expect(acquireLock(home, other, 'another-process').status).toBe('acquired');
   expect((await client.sessions()).find((r) => r.id === other)).toMatchObject({ status: 'held', lock: 'held' });
   const dest = path.join(daemon.dir, 'project-b');
-  await expect(client.rename(other, 'too late')).rejects.toThrow(/open in another flow-assist process/);
-  await expect(client.moveToProject(other, dest)).rejects.toThrow(/open in another flow-assist process/);
-  await expect(client.remove(other)).rejects.toThrow(/open in another flow-assist process/);
+  for (const refused of [
+    await client.rename(other, 'too late'),
+    await client.moveToProject(other, dest),
+    await client.remove(other),
+  ]) {
+    expect(refused).toMatchObject({ refused: expect.stringMatching(/open in another flow-assist process/) });
+  }
   releaseLock(home, other, 'another-process');
 
-  await client.moveToProject(other, dest);
+  expect(await client.moveToProject(other, dest)).toEqual({ ok: true });
   const movedHome = homeIn(daemon.sessions, other);
   expect(JSON.parse(fs.readFileSync(path.join(movedHome, `${other}.json`), 'utf8')).project).toBe(dest);
-  await client.remove(other);
+  expect(await client.remove(other)).toEqual({ ok: true });
   expect(fs.existsSync(path.join(movedHome, `${other}.json`))).toBe(false);
 }, 30_000);

@@ -178,8 +178,13 @@ export const emptyDraw = (id: string): ConvDraw => ({
 
 // One conversation as the read side lists it: the person's session, under a stable id.
 export interface ConversationInfo {
-  // The session's id, or — before the session has one — the conversation's process key.
+  // The name this client knows the conversation by: pinned at first sight, so it is the
+  // session's id when the client first met it after the session had one, and the
+  // conversation's process key otherwise. It never changes under a client.
   id: string;
+  // The session's own id, once it has one — the name the session list uses, whatever
+  // this client pinned as `id`. A conversation that has not kept anything yet has none.
+  sessionId?: string;
   title: string;
   status: ConversationStatus;
   tree: TreeNodeData[];
@@ -320,11 +325,12 @@ export interface BrainClient {
   // brain still runs (or one of its own locks) is never renamed away from under it.
   // `rename` sets a live conversation's title through the conversation, so its own saves
   // keep it; `moveToProject` moves a parked session into `project`'s mirror (`null` — the
-  // top level); `remove` deletes a parked session and its journal. A refusal is a
-  // rejected promise carrying the brain's words.
-  rename(id: string, title: string): Promise<void>;
-  moveToProject(id: string, project: string | null): Promise<void>;
-  remove(id: string): Promise<void>;
+  // top level); `remove` deletes a parked session and its journal. Each answers the write
+  // family's fate — `{ ok: true }` or `{ refused }` in the brain's own words — so a lost
+  // brain reads differently from a held session.
+  rename(id: string, title: string): Promise<WriteOutcome>;
+  moveToProject(id: string, project: string | null): Promise<WriteOutcome>;
+  remove(id: string): Promise<WriteOutcome>;
   enqueue(id: string, text: string): void;
   // The person's own words into a LIVING session, from another process: idle → a turn,
   // working → the person's queue, a closed or unknown session → an honest refusal. A

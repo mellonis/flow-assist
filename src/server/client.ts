@@ -315,34 +315,20 @@ export class SocketBrainClient implements BrainClient {
     });
   }
 
-  // The picker's writes are actions: each goes out once, and a refusal — a session
-  // another live process holds, a file gone — rejects with the brain's own words.
-  rename(id: string, title: string): Promise<void> {
-    return this.actionOp('rename', { op: 'rename', id, title });
+  // The picker's writes are actions: each goes out once, and its answer is the write
+  // family's fate — applied, or refused with the brain's own words (a session another
+  // live process holds, a file gone). A frame lost with the connection is never repeated;
+  // its `refused` says so, and the client's `connection` says the brain is gone.
+  rename(id: string, title: string): Promise<WriteOutcome> {
+    return this.writeOp('rename', { op: 'rename', id, title });
   }
 
-  moveToProject(id: string, project: string | null): Promise<void> {
-    return this.actionOp('moveToProject', { op: 'moveToProject', id, project });
+  moveToProject(id: string, project: string | null): Promise<WriteOutcome> {
+    return this.writeOp('moveToProject', { op: 'moveToProject', id, project });
   }
 
-  remove(id: string): Promise<void> {
-    return this.actionOp('remove', { op: 'remove', id });
-  }
-
-  // One action verb's frame and its answer: applied or refused; a frame lost with the
-  // connection is never repeated, and its caller hears that it was lost.
-  private actionOp(verb: string, body: Record<string, unknown>): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      const n = ++this.seq;
-      const frameBody = { n, ...body };
-      this.pending.set(n, {
-        body: frameBody,
-        take: () => resolve(),
-        fail: reject,
-        lost: () => reject(new Error(`${verb}: the request was lost with the connection`)),
-      });
-      this.push(frameBody);
-    });
+  remove(id: string): Promise<WriteOutcome> {
+    return this.writeOp('remove', { op: 'remove', id });
   }
   enqueue(id: string, text: string): void {
     this.push({ op: 'enqueue', id, text, origin: inModelShell() ? 'model-shell' : 'person' });

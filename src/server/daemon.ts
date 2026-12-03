@@ -353,21 +353,24 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           case 'rename': {
             if (!id) { refuse(peer, n, 'rename: an id is required'); return; }
             if (typeof req.title !== 'string') { refuse(peer, n, 'rename: a title is required'); return; }
-            await hub!.rename(id, req.title);
-            answer(peer, n);
+            const renamed = await hub!.rename(id, req.title);
+            if ('refused' in renamed) refuse(peer, n, redactSecrets(renamed.refused));
+            else answer(peer, n);
             return;
           }
           case 'moveToProject': {
             if (!id) { refuse(peer, n, 'moveToProject: an id is required'); return; }
             const project = typeof req.project === 'string' && req.project ? req.project : null;
-            await hub!.moveToProject(id, project);
-            answer(peer, n);
+            const moved = await hub!.moveToProject(id, project);
+            if ('refused' in moved) refuse(peer, n, redactSecrets(moved.refused));
+            else answer(peer, n);
             return;
           }
           case 'remove': {
             if (!id) { refuse(peer, n, 'remove: an id is required'); return; }
-            await hub!.remove(id);
-            answer(peer, n);
+            const removed = await hub!.remove(id);
+            if ('refused' in removed) refuse(peer, n, redactSecrets(removed.refused));
+            else answer(peer, n);
             return;
           }
           case 'askConfirm': {

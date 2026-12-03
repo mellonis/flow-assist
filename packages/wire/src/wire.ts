@@ -121,6 +121,7 @@ const SnapData = z.looseObject({
 
 const ConversationInfo = z.looseObject({
   id: z.string(),
+  sessionId: z.string().optional(),
   title: z.string(),
   status: z.enum(['working', 'waiting', 'done', 'idle']),
   tree: z.array(TreeNodeData),
@@ -263,6 +264,8 @@ const SessionRow = z.looseObject({
   status: z.enum(['working', 'waiting', 'done', 'held', 'idle']),
   outcome: Outcome.optional(),
   updatedAt: z.string(),
+  // `here` is the CLIENT's word for a session this process runs that is not the one on
+  // screen; the brain never sends it (its live sessions read `ours`).
   lock: z.enum(['free', 'ours', 'held', 'here']).optional(),
   bytes: z.number().optional(),
   turns: z.number().optional(),

@@ -4,7 +4,6 @@
 // the same door.
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { closeRigs, conversationRig } from '../../__tests__/helpers/conversation.ts';
 import { homeIn } from '../../__tests__/helpers/session-files.ts';
@@ -79,6 +78,33 @@ function holding(brain: Brain, conv: Conversation, spec: ChildSpec = { kind: 'su
 // The tool results a request carried, without the `OK: ` the loop puts in front of one.
 const resultsOf = (req: RecordedRequest | undefined): string[] =>
   (req?.messages ?? []).filter((m) => m.role === 'tool').map((m) => String(m.content).replace(/^OK: /, ''));
+
+test('a conversation named by its client still names its session id for the list', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'named by the brain' }]);
+  const rig = conversationRig(model);
+  const brain = createBrain({
+    config: () => rig.config,
+    services: () => rig.services as unknown as Record<string, unknown>,
+    notify: () => {},
+    sessionsDir: () => rig.sessionsDir,
+    canAsk: true,
+    exitHook: false,
+  });
+  brains.push(brain);
+  const client = new LocalBrainClient(brain);
+  // The client's own name for the conversation, as a daemon-side start pins it; the
+  // session's id is the brain's and only the list carries it.
+  client.start('desk');
+  expect(client.snapshot().conversations[0]!.id).toBe('desk');
+  await client.send('desk', 'the question');
+  const conv = brain.registry.live()[0]!;
+  await rig.until(() => !!conv.sessionId && !conv.busy);
+  const info = client.snapshot().conversations[0]!;
+  expect(info.id).toBe('desk');
+  expect(info.sessionId).toBe(conv.sessionId);
+  expect((await client.sessions()).map((r) => r.id)).toContain(info.sessionId!);
+});
 
 test('LocalBrainClient round-trips: send runs a turn on the brain and rows arrive as data events', async () => {
   const model = new ScriptedModel();
@@ -546,7 +572,6 @@ test('resume and post name a session, never another kind of conversation', async
   expect(model.requests).toHaveLength(0);
 });
 
-
 test("the picker's statuses come from the brain — held is the brain's lock truth", async () => {
   const model = new ScriptedModel();
   model.script([{ hold: true }, { text: 'the picker sees work' }], [{ tool: 'run_command', args: { command: 'echo brain-status' } }], [{ text: 'after the y/n' }]);
@@ -627,7 +652,7 @@ test('rename and move go through the brain and a locked busy session is refused'
   const sid = conv.sessionId!;
 
   // A live session is renamed through its conversation, so its own saves keep the title.
-  await client.rename(sid, 'renamed by the brain');
+  expect(await client.rename(sid, 'renamed by the brain')).toEqual({ ok: true });
   expect(conv.title).toBe('renamed by the brain');
   expect(rig.sessionFile(sid)?.title).toBe('renamed by the brain');
 
@@ -637,20 +662,25 @@ test('rename and move go through the brain and a locked busy session is refused'
   expect(brain.registry.bySession(sid)).toBeUndefined();
   const dest = path.join(rig.root, 'project-b');
   fs.mkdirSync(dest, { recursive: true });
-  await client.moveToProject(sid, dest);
+  expect(await client.moveToProject(sid, dest)).toEqual({ ok: true });
   const movedHome = projectHome(rig.sessionsDir!, dest);
   expect(fs.existsSync(path.join(movedHome, `${sid}.json`))).toBe(true);
   expect(JSON.parse(fs.readFileSync(path.join(movedHome, `${sid}.json`), 'utf8')).project).toBe(dest);
 
-  // A session another live process holds is refused by the brain, for every write.
+  // A session another live process holds is refused by the brain, for every write — the
+  // write family's fate, not a throw, so a lost brain stays distinguishable.
   expect(acquireLock(movedHome, sid, 'another-process').status).toBe('acquired');
-  await expect(client.rename(sid, 'too late')).rejects.toThrow(/open in another flow-assist process/);
-  await expect(client.moveToProject(sid, null)).rejects.toThrow(/open in another flow-assist process/);
-  await expect(client.remove(sid)).rejects.toThrow(/open in another flow-assist process/);
+  for (const refused of [
+    await client.rename(sid, 'too late'),
+    await client.moveToProject(sid, null),
+    await client.remove(sid),
+  ]) {
+    expect(refused).toMatchObject({ refused: expect.stringMatching(/open in another flow-assist process/) });
+  }
   expect(rig.sessionFile(sid)?.title).toBe('renamed by the brain');
 
   // Released, it is the brain's to delete — file and journal together.
   releaseLock(movedHome, sid, 'another-process');
-  await client.remove(sid);
+  expect(await client.remove(sid)).toEqual({ ok: true });
   expect(fs.existsSync(path.join(movedHome, `${sid}.json`))).toBe(false);
 });

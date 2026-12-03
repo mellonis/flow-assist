@@ -565,9 +565,9 @@ export function searchText(messages: unknown[]): string {
 
 // Every session under the root, newest first. One file is parsed at a time and dropped
 // once its row is made, so the list never holds every conversation at once — only each
-// one's bounded `text`. The picker reads it when it opens and after a rename or a
-// delete, never per keystroke. A file that does not parse is left out, as
-// `listSessions` leaves it.
+// one's bounded `text`. The brain reads it for the picker's list when that list is asked
+// for, and the files are scanned again on every ask. A file that does not parse is left
+// out, as `listSessions` leaves it.
 export function sessionRows(root: string, token: string, deps: LockDeps = {}): SessionRow[] {
   const out: SessionRow[] = [];
   for (const dir of sessionDirs(root)) for (const n of namesIn(dir)) {

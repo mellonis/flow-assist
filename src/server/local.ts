@@ -273,7 +273,7 @@ export class LocalBrainClient implements BrainClient {
     for (const c of this.brain.registry.live()) {
       const id = c.sessionId;
       if (c.closed || !id) continue;
-      const status = this.brain.registry.statusOf(id) ?? c.status;
+      const status = this.statusOf(c);
       const i = at.get(id);
       if (i !== undefined) {
         rows[i] = { ...rows[i]!, status, lock: 'ours', ...(c.outcome ? { outcome: c.outcome } : {}) };
@@ -293,45 +293,53 @@ export class LocalBrainClient implements BrainClient {
   // A picker write names a session no conversation here runs: its file and lock are the
   // brain's own domain, and a refusal is this verb's own words — a session another live
   // process holds, or one this brain's lock still covers, is never written under it.
-  async rename(id: string, title: string): Promise<void> {
-    const live = this.brain.registry.bySession(id);
-    if (live) {
-      // The conversation's own save carries the new title, so its later writes keep it.
-      live.title = cutTitle(title);
-      live.save();
-      return;
-    }
-    const root = this.rootOf('rename');
-    const info = this.parked('rename', root, id);
-    const outcome = renameSession(info.dir, id, title, this.brain.registry.lockToken);
-    if (outcome === 'renamed') return;
-    throw new Error(this.sessionRefusal('rename', info, outcome));
+  async rename(id: string, title: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      const live = this.brain.registry.bySession(id);
+      if (live) {
+        // The conversation's own save carries the new title, so its later writes keep it.
+        live.title = cutTitle(title);
+        live.save();
+        return { ok: true };
+      }
+      const root = this.rootOf('rename');
+      const info = this.parked('rename', root, id);
+      const outcome = renameSession(info.dir, id, title, this.brain.registry.lockToken);
+      return outcome === 'renamed' ? { ok: true } : { refused: this.sessionRefusal('rename', info, outcome) };
+    });
   }
 
-  async moveToProject(id: string, project: string | null): Promise<void> {
-    const live = this.brain.registry.bySession(id);
-    if (live) throw new Error(this.heldLive(live, 'moved'));
-    const root = this.rootOf('moveToProject');
-    const info = this.parked('moveToProject', root, id);
-    const outcome = moveSessionToProject(info.dir, id, root, project, this.brain.registry.lockToken);
-    if (outcome === 'moved') {
+  async moveToProject(id: string, project: string | null): Promise<WriteOutcome> {
+    return this.write(() => {
+      const live = this.brain.registry.bySession(id);
+      if (live) return { refused: this.heldLive(live, 'moved') };
+      const root = this.rootOf('moveToProject');
+      const info = this.parked('moveToProject', root, id);
+      const outcome = moveSessionToProject(info.dir, id, root, project, this.brain.registry.lockToken);
+      if (outcome !== 'moved') return { refused: this.sessionRefusal('moveToProject', info, outcome) };
       dropEmptyDirs(info.dir, root); // the project's last session there, its mirror dir too
-      return;
-    }
-    throw new Error(this.sessionRefusal('moveToProject', info, outcome));
+      return { ok: true };
+    });
   }
 
-  async remove(id: string): Promise<void> {
-    const live = this.brain.registry.bySession(id);
-    if (live) throw new Error(this.heldLive(live, 'deleted'));
-    const root = this.rootOf('remove');
-    const info = this.parked('remove', root, id);
-    const outcome = removeSession(info.dir, id, this.brain.registry.lockToken);
-    if (outcome === 'deleted') {
+  async remove(id: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      const live = this.brain.registry.bySession(id);
+      if (live) return { refused: this.heldLive(live, 'deleted') };
+      const root = this.rootOf('remove');
+      const info = this.parked('remove', root, id);
+      const outcome = removeSession(info.dir, id, this.brain.registry.lockToken);
+      if (outcome !== 'deleted') return { refused: this.sessionRefusal('remove', info, outcome) };
       dropEmptyDirs(info.dir, root);
-      return;
-    }
-    throw new Error(this.sessionRefusal('remove', info, outcome));
+      return { ok: true };
+    });
+  }
+
+  // A picker write's fate: the caller's answer, or the failure's own words. Nothing is
+  // half-applied behind a refusal — `renameSession`/`remove`/`moveSessionToProject` take
+  // the lock first and write nothing a held session owns.
+  private write(run: () => WriteOutcome): WriteOutcome {
+    try { return run(); } catch (e) { return { refused: e instanceof Error ? e.message : String(e) }; }
   }
 
   private rootOf(verb: string): string {
@@ -625,6 +633,7 @@ export class LocalBrainClient implements BrainClient {
   private info(c: Conversation): ConversationInfo {
     return {
       id: this.idOf(c),
+      ...(c.sessionId ? { sessionId: c.sessionId } : {}),
       title: c.title,
       status: this.statusOf(c),
       tree: c.tree(),
