@@ -551,8 +551,10 @@ export async function stopDaemon(stateDir: string, opts: StopOptions = {}): Prom
 // re-executed with `serve` as a detached child (its own session, so the terminal's SIGHUP
 // never reaches it) whose stdio is APPENDED to `<stateDir>/flow-assist.serve.log` — a pipe
 // to a parent that is leaving would kill the writer. The parent reports only once the
-// socket answers, so "listening" is never a guess. A live holder of the lock already is the
-// goal state: no second daemon is raised, and its own refusal is never raced.
+// socket answers, so "listening" is never a guess. A live holder of the lock that names a
+// daemon and answers its socket already is the goal state: no second daemon is raised. Any
+// other holder — a recycled pid, a daemon still binding its socket — falls through to the
+// spawn, whose own lock refusal is the honest failure.
 export type DetachOutcome =
   | { kind: 'started'; pid: number; socket: string }
   | { kind: 'running'; pid: number; socket: string }
@@ -566,6 +568,9 @@ export interface DetachOptions {
   answers?: (socket: string) => Promise<boolean>;
   spawnChild?: (argv: string[], log: string) => DetachChild;
   env?: NodeJS.ProcessEnv;
+  // The held lock's pid name, as `stopDaemon` reads it: a test drives a name without
+  // depending on this host's processes.
+  procName?: (pid: number) => string | null;
 }
 
 // The child a raise hands back: only what the wait reads — its pid, `unref` (the child
@@ -620,13 +625,18 @@ export async function startDetachedDaemon(stateDir: string, opts: DetachOptions 
   const socket = path.join(stateDir, DAEMON_SOCKET);
   const log = path.join(stateDir, DAEMON_SERVE_LOG);
   const answers = opts.answers ?? daemonAnswers;
+  const procName = opts.procName ?? processName;
   try {
-    // A live holder of the lock is a daemon: the goal state, and no second one is raised
-    // (it would only refuse its own start). A stale lock falls through — the child takes it
-    // over by `serve`'s own rules.
+    // A live holder of the lock is a daemon only when it is one by name AND its socket
+    // answers: a recycled pid or a daemon still taking its first breath (the lock is taken
+    // before the socket is bound) is not "already running". Both fall through to the
+    // spawn, whose own lock refusal is the honest failure — never a TUI on a local brain.
     const held = readLock(lockPath(stateDir, DAEMON_SOCKET));
     if (held && Number.isInteger(held.pid) && held.pid > 0 && defaultPidAlive(held.pid)) {
-      return { kind: 'running', pid: held.pid, socket };
+      const name = procName(held.pid);
+      if (name && namesDaemon(name) && await answers(socket)) {
+        return { kind: 'running', pid: held.pid, socket };
+      }
     }
     const spawnChild = opts.spawnChild ?? ((argv: string[], logPath: string) => spawnDetached(argv, logPath, opts.env === undefined ? {} : { env: opts.env }));
     const child = spawnChild(detachArgv(), log);

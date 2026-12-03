@@ -39,10 +39,14 @@ test('parseCli maps argv to a subcommand', () => {
 // which would otherwise swallow `--daemon` as the message.
 test('--daemon with any other argument is a usage refusal before the one-shot path', () => {
   expect(parseCli(['--daemon'])).toEqual({ cmd: 'daemon', args: [] });
+  // The flag is matched in any case, as `--help` and the subcommand words are: a capital
+  // spelling must not become a prompt whose text is the flag.
+  expect(parseCli(['--DAEMON'])).toEqual({ cmd: 'daemon', args: [] });
   for (const argv of [
     ['--daemon', 'hello'],
     ['hello', '--daemon'],
     ['--allow-writes', '--daemon'],
+    ['--DAEMON', 'hello'],
     // A flag of someone else's subcommand is the same refusal, not that subcommand's args.
     ['config', '--daemon'],
   ]) {

@@ -107,7 +107,7 @@ export type ParseResult =
   | { cmd: 'version'; args: string[] };
 
 // Maps argv to a subcommand. Pure: no I/O, no config reads — easy to unit-test.
-// `--daemon` alone starts the interactive TUI on the shared brain; any other argv carrying
+// `--daemon` (in any case) alone starts the interactive TUI on the shared brain; any other argv carrying
 // it is a usage refusal, so the flag is never read as a prompt's text and never passed to
 // someone else's subcommand. Then the first word, case-insensitively, names
 // `help`/`version`/`config`/`plugins`/`serve` (with `--help`/`-h`/`--version`/`-v` as their
@@ -118,7 +118,7 @@ export function parseCli(argv: string[]): ParseResult {
   const args = argv ?? [];
   const first = (args[0] ?? '').toLowerCase();
 
-  if (args.includes('--daemon')) return args.length === 1 ? { cmd: 'daemon', args: [] } : { cmd: 'usage', args };
+  if (args.some((a) => a.toLowerCase() === '--daemon')) return args.length === 1 ? { cmd: 'daemon', args: [] } : { cmd: 'usage', args };
   if (first === '--help' || first === '-h' || first === 'help') return { cmd: 'help', args };
   if (first === '--version' || first === '-v' || first === 'version') return { cmd: 'version', args };
   if (first === 'config') return { cmd: 'config', args: args.slice(1) };
@@ -202,8 +202,8 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
       const action = parseServeArgs(parsed.args);
       if (action === 'stop') { await runServeStop(hostStateDir(), io); return; }
       if (action === 'detach') { await runServeDetach(hostStateDir(), io); return; }
-      // A refusal is a failure: the usage text goes to stderr with exit 2, as every other
-      // failure of the family does.
+      // A refusal is a failure: the usage text goes to stderr with exit 2, while a daemon
+      // that could not start exits 1 with its log.
       if (action !== 'serve') { printUsage(io.err); process.exitCode = 2; return; }
       // Its config and the plugin repository are the ones this process just read.
       gateLlmConfig(config);
@@ -246,7 +246,7 @@ export async function runServeStop(
 // `--daemon`: it names the log the child's own words are in and never quotes them, as the
 // log can carry a secret. Not coming up is a failure, so the exit is 1.
 function daemonNotUp(io: ConfigIo, log: string): void {
-  io.err(`the daemon did not come up — see ${log}`);
+  io.err(redactSecrets(`the daemon did not come up — see ${log}`));
   process.exitCode = 1;
 }
 
@@ -263,7 +263,7 @@ export async function runServeDetach(
   const outcome = await raise(stateDir);
   switch (outcome.kind) {
     case 'started':
-      io.out(`flow-assist serve: listening on ${outcome.socket} (pid ${outcome.pid})`);
+      io.out(redactSecrets(`flow-assist serve: listening on ${outcome.socket} (pid ${outcome.pid})`));
       return;
     case 'running':
       io.out(`a daemon is already running (pid ${outcome.pid})`);
