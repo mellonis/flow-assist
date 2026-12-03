@@ -1094,14 +1094,37 @@ function recordBody(kind: RecordKind, run: ToolRun | undefined, head: ChatRow, i
 }
 
 // Whether a stretch's family has ever latched (the summary's id or one of its records'
-// ids is in `settled`): the mark left by the unit latch (`groupedRows` adopts the
-// stretch with `stretchRecordIds`) on any earlier draw. A peek removes only the
-// summary's id from `settled` (`toggleFold`), so a peeked stretch keeps the mark on
-// its records — and a record drawn into a stretch nobody has settled yet (a state a
-// caller built by hand) is not a joiner and never adopts here.
+// ids is in `settled`): the mark of a real arrival on an earlier draw. A peek removes
+// only the summary's id from `settled` (`toggleFold`), so a peeked stretch keeps the
+// mark on its records — while a state a caller built by hand, its `except` naming a
+// summary nothing has settled, holds no mark and draws no arrivals of its own.
 function familySettled(folds: RowOpts['folds'], groupId: string): boolean {
   const settled = folds.settled ?? new Set<string>();
   return settled.has(groupId) || [...settled].some((id) => id.startsWith(`${groupId}:`));
+}
+
+// A stretch's record ids, in the order `recordRows` walks its covered rows: one per
+// record the rows hold (`rowRecords`), a record's body rows counted as that record's
+// and not as records of their own (the same `recordCovers` walk). The draw latches with
+// these ids (`groupedRows`) and `recordRows` names its records with them, so the
+// numbering and the latch can never disagree.
+function recordIdsOf(covered: readonly { at: number; row: ChatRow }[], groupId: string): string[] {
+  const ids: string[] = [];
+  for (let i = 0; i < covered.length; i++) {
+    const row = covered[i]!.row;
+    if (row.gap) continue;
+    const recs = rowRecords(row);
+    if (!recs.length) continue;
+    let end = i + 1;
+    while (end < covered.length) {
+      const nextRow = covered[end]!.row;
+      if (nextRow.gap || !recordCovers(recs[0]!.kind, row, nextRow)) break;
+      end++;
+    }
+    for (let j = 0; j < recs.length; j++) ids.push(`${groupId}:${ids.length + 1}`);
+    i = end - 1;
+  }
+  return ids;
 }
 
 // A stretch's members as the levelled list: one record line per thought, call and
@@ -1113,6 +1136,7 @@ function familySettled(folds: RowOpts['folds'], groupId: string): boolean {
 // exactly the bodies that were open.
 function recordRows(covered: readonly { at: number; row: ChatRow }[], groupId: string, o: RowOpts, layout: (at: number, folds: FoldState) => ChatRow[]): { at: number; row: ChatRow }[] {
   const out: { at: number; row: ChatRow }[] = [];
+  const ids = recordIdsOf(covered, groupId);
   let n = 0;
   // A console block's record line is its FOLDED line — `! <command> · <status>` — even
   // when the block itself is open (a global `^o` draws it so): the record is the line its
@@ -1139,16 +1163,8 @@ function recordRows(covered: readonly { at: number; row: ChatRow }[], groupId: s
       const rec = recs[j]!;
       // Air between the records of an open group.
       if (n > 0) out.push({ at, row: { gap: true } });
-      const id = `${groupId}:${++n}`;
-      // A record body reads the fold state like any other block (folds.ts). A record
-      // JOINING a stretch the state has already settled — one its records' own latches
-      // mark as drawn before, whatever a peek did to the summary's id — is its own
-      // arrival and latches here, to the room as it reads on this draw: the global
-      // state, or the peek holding its stretch open (that peek lights the room like any
-      // open block). A record under a stretch nothing has settled yet arrives with it
-      // (`stretchRecordIds` in groupedRows settles that unit first) and is left as the
-      // unit latched it — opening a stretch opens one level, never its records' bodies.
-      if (familySettled(o.folds, groupId)) adopt(o.folds, [id]);
+      const id = ids[n]!;
+      n++;
       const open = isOpen(o.folds, id);
       const head = rec.kind === 'console' ? consoleHead(row, at) : row;
       // The tone reads the trail from this call on, so a recovered failure is yellow here
@@ -1204,10 +1220,6 @@ function groupedRows(per: ChatRow[][], drawn: readonly ChatMsg[], o: RowOpts, la
     }
     const durationMs = groupDuration(covered, drawn, o.now);
     const { marks, tone } = groupMarks(members, flat.slice(end).find((r) => !r.row.gap)?.row);
-    // A stretch and its records' bodies are ONE arriving block (folds.ts): they latch
-    // together, at the stretch's first draw — never when the stretch happens to open
-    // under a peek. A stretch whose id the state already knows has been decided (a
-    // click's entry, or an earlier latch) and nothing under it adopts again.
     const summary: ChatRow = {
       role: first.row.role, fold: id, foldLine: true,
       group: { id, counts, ...(durationMs ? { durationMs } : {}), ...(running ? { busy: true } : {}), marks },
@@ -1216,10 +1228,20 @@ function groupedRows(per: ChatRow[][], drawn: readonly ChatMsg[], o: RowOpts, la
         ...(marks ? [{ text: ` ${marks}`, mark: tone }] : []),
       ],
     };
+    // A stretch and its records latch where their rows arrive (folds.ts): one arriving
+    // block — the summary's line and its records together, one level, whatever the room
+    // reads on that draw — while a record whose rows reach the covered set on a LATER
+    // draw is its own arrival and latches on THAT draw, to the room as it reads then: a
+    // dark room shuts it (its record line's click opens it), a peek holding its stretch
+    // open lights the room like any open block. The joiner's latch needs a family with
+    // arrival history (`familySettled`): a state whose `except` names a summary nothing
+    // has settled is the caller's own, and draws no arrivals. Stamping the latch is a
+    // layout side effect: a draw the chat discards still commits its latches, and
+    // `adopt` leaves what is already decided as it is.
+    const recordIds = recordIdsOf(covered, id);
     const known = (o.folds.settled ?? new Set()).has(id) || o.folds.except.has(id);
-    // Stamping the latch is a layout side effect: a draw the chat discards still
-    // commits its latches (accepted).
-    if (!known) adopt(o.folds, [id, ...stretchRecordIds(summary)]);
+    if (!known) adopt(o.folds, [id, ...recordIds]);
+    else if (familySettled(o.folds, id)) adopt(o.folds, recordIds);
     const open = isOpen(o.folds, id);
     placed.push({ at: first.at, row: { ...summary, open } });
     // One cell of indent per open nesting level (chrome, never copied): what an open
