@@ -515,6 +515,17 @@ export function chatFieldWidth(width: number, fullscreen = false): number {
 export function chatWrapWidth(width: number, fullscreen = false): number {
   return Math.max(20, chatBoxWidth(width, fullscreen) - 6);
 }
+// The rows' wrap budget when the panel stands beside the conversation in `/diff`'s
+// split: the chat's half less the list's scrollbar and the deepest indent an open
+// group gives a member row — one cell per open level, the group's own and a record
+// body's, stacked (`groupedRows`, `recordRows`). A budget of the full half, with the
+// indent laid afterwards, draws the indented row 1–2 cells wide of the half and clips
+// its tail. The full chat keeps the wider `chatWrapWidth` above, which has room for
+// the indent.
+export function chatSplitWrap(chatWidth: number): number {
+  const slack = 2 + 2; // the list's scrollbar, and the deepest open-group indent
+  return Math.max(20, chatWidth - slack);
+}
 // `start` — where the row begins in `input`, so a piece of it can be matched against
 // ranges of the whole value (the image tokens).
 export function inputVisualRows(input: string, cur: number, fieldW: number): { before: string; caret: string; after: string; start: number }[] {
@@ -1546,8 +1557,14 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
           // row whose exchange the key branches at (`forkBtwId`, chosen among the
           // finished ones), so a drawn key promises exactly what pressing it does.
           const forkHint = o.forkKey && o.forkBtwId && o.forkBtwId === String(m.btwId ?? '') ? ` · ${o.forkKey} fork` : '';
-          const head = `‡ btw${duration ? ` · ${formatDuration(duration)}` : ''}${tokens ? ` · ${tokenCount(tokens)} tok` : ''}${forkHint}   `;
-          mdLines(live ?? String(m.content ?? ''), Math.max(10, inner - cellWidth(head)), o.palette).forEach((line, li) => rows.push({
+          // The head rides on the answer's first row and its chrome: head and text
+          // together never exceed the inner width. The head is cut — one row of
+          // chrome, ellipsis and all — to leave the answer at least one cell, and the
+          // answer is laid out in what is left. A head wide of the inner width or near
+          // it (under ~34 text columns) leaves the row no room: without both clamps it
+          // runs past the inner width and clips the answer's tail.
+          const head = cutStep(`‡ btw${duration ? ` · ${formatDuration(duration)}` : ''}${tokens ? ` · ${tokenCount(tokens)} tok` : ''}${forkHint}   `, Math.max(1, inner - 1));
+          mdLines(live ?? String(m.content ?? ''), Math.max(1, inner - cellWidth(head)), o.palette).forEach((line, li) => rows.push({
             role,
             spans: li === 0 ? [{ text: head, dim: true }, ...line.spans] : line.spans,
             ...(li === 0 ? (live ? { liveMark: true } : { first: true }) : {}),
@@ -2635,10 +2652,11 @@ export function renderChatModal({
   // (`diff.height === 0`) is not drawn — it stays open and comes back when room does.
   const split = base.split;
   const diffShown = !!split && (split.mode === 'side' || split.diff.height > 0);
-  // Side by side the conversation's rows are laid out at its half, less the list's
-  // scrollbar; the field strip below keeps the chat's full width. The panel's rows are
-  // cut to its own box less the border, the padding and the body's scrollbar.
-  const chatHalf = split && split.mode === 'side' ? Math.max(20, split.chat.width - 2) : wrap;
+  // Side by side the conversation's rows are laid out at its half, less the scrollbar
+  // and the deepest open-group indent (`chatSplitWrap`); the field strip below keeps
+  // the chat's full width. The panel's rows are cut to its own box less the border,
+  // the padding and the body's scrollbar.
+  const chatHalf = split && split.mode === 'side' ? chatSplitWrap(split.chat.width) : wrap;
   const panelWrap = split && split.mode === 'side' ? Math.max(10, split.diff.width - 6) : Math.max(10, boxW - 10);
   const panelBox = diffPanel && split && diffShown
     ? h(Box, {

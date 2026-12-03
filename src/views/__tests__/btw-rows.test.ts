@@ -8,6 +8,7 @@ import { createElement as h } from 'react';
 import { render } from '@flowtty/react';
 import { TestBackend } from '@flowtty/core/testing';
 import { chatRows, groupableRow, renderChatModal, splitGroups, type RowOpts } from '../modals.js';
+import { cellWidth } from '../../cells.js';
 
 const rowText = (r: { spans?: { text?: unknown }[] }) => (r.spans ?? []).map((sp) => String(sp.text ?? '')).join('');
 const opts = (now = 0): RowOpts => ({
@@ -166,6 +167,23 @@ test('the quiet head and the error head are chrome: a drag copies the answer, ne
   const copy2 = handle2.select({ x: line2.indexOf('‡'), y: y2 }, { x: line2.length, y: y2 });
   expect(copy2).toBe('the model sent no answer');
   handle2.unmount();
+});
+
+test('narrow width: the answer row never exceeds the inner width', () => {
+  const question = { role: 'btw', content: 'why?', btwId: 'btw-1', cut: { api: 0, mark: '' }, askedAt: 1000 };
+  const answer = { role: 'btw-answer', content: 'Because the fixture is late.', btwId: 'btw-1', duration: 1000, tokens: 1220 };
+  // The narrow case: `‡ btw · 1s · 1.2k tok   ` (24 cells) leaves under ten cells of
+  // the inner width — a wrap budget floored at ten draws the head row past the inner
+  // width and clips its tail. The row's text is head plus the answer's first
+  // line and may never exceed the inner width (wrap less the gutter).
+  const wrap = 32;
+  const inner = wrap - 2;
+  const rows = chatRows([question as never, answer as never], { ...opts(0), wrap });
+  for (const row of rows) expect(cellWidth(rowText(row))).toBeLessThanOrEqual(inner);
+  // Deeper narrow still: the head itself is cut to leave the answer one cell, and the
+  // row still fits the inner width.
+  const tiny = chatRows([question as never, answer as never], { ...opts(0), wrap: 20 });
+  for (const row of tiny) expect(cellWidth(rowText(row))).toBeLessThanOrEqual(18);
 });
 
 test('the hint strip spins ‡ btw while an aside runs', async () => {

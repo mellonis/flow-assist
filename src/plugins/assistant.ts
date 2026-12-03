@@ -40,7 +40,7 @@ import { z } from 'zod';
 import { appliesOnRestart, modelMaySave, modelMaySet } from '../config/schema.js';
 import { endedWord, watchPath, watchState } from '../assistant/watch.js';
 import { agentsPanelRows, stopQuestion } from '../assistant/agent-tree.js';
-import { anchorRow, askFieldWidth, blockRows, chatFieldWidth, chatRoom, chatRows, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, renderBtwDialog, renderDiffFull, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
+import { anchorRow, askFieldWidth, blockRows, chatFieldWidth, chatRoom, chatRows, chatSplitWrap, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, renderBtwDialog, renderDiffFull, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
 import { CHAT_MODES, PLUGIN_MIN_ROWS, chatModeOf, inRect, type ChatMode, type PanelLayout } from '../runtime/panel-layout.js';
 import { recalledFolds, rememberView, type ViewMemory } from '../assistant/view-memory.js';
 import { allFolded, isClicked, isOpen, openInFull, toggleFold, type FoldState } from '../assistant/folds.js';
@@ -4335,10 +4335,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // the chat's whole area: its frame and hint row take the same three rows.
           diffBodyRowsRef.current = diffFull ? height - 3 : room.split ? room.split.diff.height - 3 : 0;
           // The conversation's rows are laid out at its half while the panel stands beside
-          // them — the measure `renderChatModal` draws them at — so a click's row
-          // arithmetic, an anchor and the pager's `blockRows` act on what the screen shows.
+          // them — the measure `renderChatModal` draws them at (`chatSplitWrap`) — so a
+          // click's row arithmetic, an anchor and the pager's `blockRows` act on what the
+          // screen shows.
           chatWrapRef.current = room.split && room.split.mode === 'side'
-            ? Math.max(20, room.split.chat.width - 2)
+            ? chatSplitWrap(room.split.chat.width)
             : chatWrapWidth(width, fullscreenRef.current);
           const chatNode = (host.viewRegistry.chat as (p: Record<string, unknown>) => unknown)(chatProps);
           // `f`'s fullscreen grown over the chat's whole area — with the rows of a pending
