@@ -5,6 +5,12 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **A receipt resolves against the journal.** A claim's receipt is a reference to a
+  tool call; it backs the claim when the session's journal recorded that call's result —
+  the record that survives a compaction and a restart, where the live tool-result
+  history does not. A call with no recorded result backs nothing and is refused; a
+  failed or declined call's recorded result is a receipt like any other.
+
 - **`/btw` — a quick side question over the conversation — and `/fork`.** `/btw
   <question>` gets one answer from what the conversation already holds, without the
   exchange ever entering it, and runs beside whatever the conversation is doing. An ask
