@@ -4,11 +4,11 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { TreeNode } from '../conversation-types.ts';
+import type { Outcome, TreeNode } from '../conversation-types.ts';
 import type { Conversation } from '../conversation.ts';
 import { buildSecretSet, setActiveSecrets } from '../secrets.ts';
 import { closeSession, newSessionId, pruneSessions, SESSION_VERSION } from '../sessions.ts';
-import { buildStateFile, removeStateFile, startStateFiles, stateStamp, stateSources } from '../state-file.ts';
+import { buildStateFile, removeStateFile, startStateFiles, stateInputOf, stateStamp, stateSources } from '../state-file.ts';
 import type { StateFileInput, StateFileV1, StateStamps } from '../state-file.ts';
 
 const dirs: string[] = [];
@@ -105,6 +105,22 @@ test('no outcome — the field is absent, byte-shape compatible with a reader th
   // heard of an outcome reads exactly the value it always read.
   expect('outcome' in file).toBe(false);
   expect(JSON.stringify(file)).not.toContain('outcome');
+});
+
+test('an empty value in a declaration is left out of the mirror, the rule a declaration is held to', () => {
+  const at = new Date(7000).toISOString();
+  const file = buildStateFile(input({ outcome: { status: 'done', artifact: '', summary: '', at } }), new Map(), 9000);
+  // `outcomeInput` drops an empty line before a declaration is kept (outcome.ts); the
+  // mirror drops it the same way, so one declaration reads one way through every path.
+  expect(file.outcome).toEqual({ status: 'done', at });
+});
+
+test("stateInputOf carries the conversation's own outcome into the mirror input", () => {
+  const outcome: Outcome = { status: 'done', artifact: '!123', summary: 'shipped it', at: new Date(7000).toISOString() };
+  // The hop from the conversation to the mirror input is its own spread: a mistake there is
+  // otherwise caught only at rig cost.
+  expect(stateInputOf(conv('ses-9', { outcome }), 'working', 7, 1000).outcome).toBe(outcome);
+  expect('outcome' in stateInputOf(conv('ses-9'), 'working', 7, 1000)).toBe(false);
 });
 
 test('a delayed node carries its until as a ms epoch', () => {

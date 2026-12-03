@@ -116,14 +116,17 @@ function nodeOf(n: TreeNode, stamps: StateStamps, now: number): StateNode {
 }
 
 // The session's declaration as a watcher reads it: `Outcome`'s own shape with its two
-// model-written lines redacted. An absent value is left out whole, so a snapshot without
-// one carries no key at all.
+// model-written lines redacted. An absent or empty value is left out whole — the rule
+// `outcomeInput` holds a declaration to (outcome.ts) — so a snapshot without one carries
+// no key at all. The field-by-field rebuild is what makes redaction total: a `{...o}`
+// spread would leak a future string field, at the cost of dropping a future optional
+// field this rebuild does not name.
 function outcomeOf(o: Outcome | undefined): Outcome | undefined {
   if (!o) return undefined;
   return {
     status: o.status,
-    ...(o.artifact !== undefined ? { artifact: redactSecrets(o.artifact) } : {}),
-    ...(o.summary !== undefined ? { summary: redactSecrets(o.summary) } : {}),
+    ...(o.artifact ? { artifact: redactSecrets(o.artifact) } : {}),
+    ...(o.summary ? { summary: redactSecrets(o.summary) } : {}),
     at: o.at,
   };
 }
