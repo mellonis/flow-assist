@@ -104,6 +104,9 @@ test("the wire source describes today's frames 1:1: every op name and frame key 
     ask: { push: 'event', event: { type: 'ask', id: 's1', kind: 'question', body: 'which?' } },
     'ask-done': { push: 'event', event: { type: 'ask-done', id: 's1', ok: null } },
     toast: { push: 'event', event: { type: 'toast', text: 'saved' } },
+    up: { push: 'event', event: { type: 'up' } },
+    down: { push: 'event', event: { type: 'down' } },
+    refused: { push: 'event', event: { type: 'refused', dialect: '2' } },
   };
   for (const [name, frame] of Object.entries(pushes)) {
     const parsed = WirePush.safeParse(frame);

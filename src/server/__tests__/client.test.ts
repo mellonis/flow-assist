@@ -8,8 +8,11 @@
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import { WIRE_V } from '@flow-assist/wire';
+import { BRAIN_GONE, brainGoneLine } from '../../assistant/brain-lost.ts';
 import { WRITE_ORIGINS } from '../../assistant/conversation-types.ts';
 import { SocketBrainClient, type ClientSocket, type ConnectFn } from '../client.ts';
+import { LocalBrainClient } from '../local.ts';
+import type { BrainEvent } from '../protocol.ts';
 
 const waitUntil = async (ok: () => boolean, ms = 2_000, what = 'the condition'): Promise<void> => {
   const until = Date.now() + ms;
@@ -336,4 +339,82 @@ test('the host and the wire name one origin vocabulary', () => {
   // One list, two faces: the host's runtime vocabulary and the artifact a client generates
   // from. A value added to one without the other fails here.
   expect([...artifact.$defs.WriteOrigin.enum].sort()).toEqual([...WRITE_ORIGINS].sort());
+});
+
+test('a reconnect refreshes history and the line goes', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  // The daemon's handshake is what says `up`: a socket that merely opened is no brain.
+  conns[0]!.say({ n: 0, ok: true });
+  await waitUntil(() => client.connection === 'up', 2_000, 'the handshake up');
+  expect(brainGoneLine(client.connection)).toBeNull();
+
+  // What the brain held before the loss.
+  const before = client.attach();
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'attach'), 2_000, 'the first attach');
+  const n0 = conns[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).filter((f) => f.op === 'attach').at(-1)!.n!;
+  conns[0]!.say({ n: n0, ok: true, conversations: [{ id: 'desk', title: 'desk', status: 'working', tree: [], queue: [], ask: null, snap: C.snap }], rows: [{ id: 'desk', rows: [{ role: 'user', content: 'before' }] }] });
+  await before;
+  expect(client.draw('desk').messages).toMatchObject([{ content: 'before' }]);
+
+  // The loss: the connection is gone and the standing line stands until a NEW handshake.
+  conns[0]!.drop();
+  await waitUntil(() => client.connection === 'down', 2_000, 'the drop');
+  expect(brainGoneLine(client.connection)).toBe(BRAIN_GONE);
+  expect(events).toContainEqual({ type: 'down' });
+
+  // A reconnect is not an `up`: the client does not guess the brain is back.
+  await waitUntil(() => conns.length === 2, 2_000, 'the reconnect');
+  await waitUntil(() => conns[1]!.lines().length >= 3, 2_000, 'the new handshake');
+  expect(client.connection).toBe('down');
+
+  // The daemon answers again: the line goes, and `attach` replaces the history a client
+  // away missed with the brain's own.
+  conns[1]!.say({ n: 0, ok: true });
+  await waitUntil(() => client.connection === 'up', 2_000, 'the up after the return');
+  expect(brainGoneLine(client.connection)).toBeNull();
+  const again = client.attach();
+  await waitUntil(() => conns[1]!.lines().filter((l) => (JSON.parse(l) as { op?: string }).op === 'attach').length >= 2, 2_000, 'the reclaim');
+  const n1 = conns[1]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).filter((f) => f.op === 'attach').at(-1)!.n!;
+  conns[1]!.say({ n: n1, ok: true, conversations: [{ id: 'desk', title: 'desk', status: 'idle', tree: [], queue: [], ask: null, snap: C.snap }], rows: [{ id: 'desk', rows: [{ role: 'user', content: 'before' }, { role: 'assistant', content: 'after the return' }] }] });
+  await again;
+  expect(client.draw('desk').messages).toMatchObject([{ content: 'before' }, { content: 'after the return' }]);
+});
+
+test('the wire says up/down — a client never guesses', async () => {
+  // The in-process client is never away: the same shape, one honest word.
+  const local = new LocalBrainClient({ registry: { onChange() {}, live: () => [] } } as never);
+  expect(local.connection).toBe('up');
+
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  // A connection that has not answered its handshake is DOWN, not up: nothing about an
+  // open socket says the brain behind it is there.
+  expect(client.connection).toBe('down');
+
+  conns[0]!.say({ n: 0, ok: true });
+  await waitUntil(() => client.connection === 'up', 2_000, 'the daemon says up');
+  conns[0]!.drop();
+  await waitUntil(() => client.connection === 'down', 2_000, 'the daemon says down');
+  await waitUntil(() => conns.length === 2, 2_000, 'the reconnect');
+  await waitUntil(() => conns[1]!.lines().length >= 3, 2_000, 'the new handshake');
+  // The reconnected socket alone says nothing: only the daemon's handshake may.
+  expect(client.connection).toBe('down');
+
+  // A daemon of another dialect refuses the handshake by name: the client says so,
+  // rather than reading a refusal as a brain it can use.
+  conns[1]!.say({ n: 0, ok: false, error: 'the daemon speaks wire 2' });
+  await waitUntil(() => client.connection === 'refused(2)', 2_000, 'the refused dialect');
+  expect(events).toContainEqual({ type: 'refused', dialect: '2' });
+  expect(brainGoneLine(client.connection)).toBeNull();
 });

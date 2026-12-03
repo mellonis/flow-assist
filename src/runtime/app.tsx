@@ -200,6 +200,10 @@ export interface RenderAppInput {
   // see `daemonClient` in services.ts — so a daemon's sessions read `held` in the picker
   // (correct lock semantics, not breakage) until the chat draws from this stream.
   daemonClient?: () => import('../server/protocol.js').BrainClient;
+  // The client the chat draws and answers through, wrapping the in-process one: a
+  // client-mode app hands in the daemon's socket client, and a test a scripted one
+  // whose connection it controls. Absent, the chat drives its own brain.
+  brainClient?: (local: import('../server/protocol.js').BrainClient) => import('../server/protocol.js').BrainClient;
 }
 
 // Command-line state lives in a single stable `{ current }` object created in
@@ -398,7 +402,7 @@ const lineFieldWidth = (width: number): number => Math.max(1, width - 2);
 
 export async function renderApp(
   root: Backend,
-  { plugins, config, onExit, renders: _renders = {}, tools, toastMs, clipboardImage, pluginsNote, loadNotes = [], interactive, consoleLog, frameMeter, late: lateIn, untrusted: untrustedIn = [], trustNotes = [], site: siteIn, daemonClient }: RenderAppInput,
+  { plugins, config, onExit, renders: _renders = {}, tools, toastMs, clipboardImage, pluginsNote, loadNotes = [], interactive, consoleLog, frameMeter, late: lateIn, untrusted: untrustedIn = [], trustNotes = [], site: siteIn, daemonClient, brainClient: wrapBrainClient }: RenderAppInput,
 ) {
   // Plugins join the running app through one hub: the loader's, or one of the App's own
   // for a plugin the `:plugins` panel enables or restarts.
@@ -459,13 +463,14 @@ export async function renderApp(
   // (src/assistant/brain.ts, src/server/local.ts). Made when the chat first asks for it, so
   // an App with no chat starts no mirror and holds no lock; one for the App's life.
   let brain: Brain | null = null;
-  let brainClient: LocalBrainClient | null = null;
+  let localClient: LocalBrainClient | null = null;
+  let theClient: import('../server/protocol.js').BrainClient | null = null;
   function brainOf(): Brain {
     if (brain) return brain;
     // What the brain reads of the host: this App's services, live, with the channels that
     // are a toast copied into the client's stream (`servicesForBrain`). A log line is the
     // log's; the registry's failed park is the one line the plan sends to a client too.
-    const brainServices = servicesForBrain(services as unknown as Record<string, unknown>, (text) => clientOf().toast(text));
+    const brainServices = servicesForBrain(services as unknown as Record<string, unknown>, (text) => localClientOf().toast(text));
     brain = createBrain({
       config: () => config,
       services: () => brainServices,
@@ -478,7 +483,12 @@ export async function renderApp(
     });
     return brain;
   }
-  const clientOf = (): LocalBrainClient => (brainClient ??= new LocalBrainClient(brainOf()));
+  // The in-process client is what a brain's own toasts ride; the chat's client is the
+  // same object unless the app runs in client mode (or a test hands in its own), in
+  // which case every screen and verb already speaks through the wrap.
+  const localClientOf = (): LocalBrainClient => (localClient ??= new LocalBrainClient(brainOf()));
+  const clientOf = (): import('../server/protocol.js').BrainClient =>
+    (theClient ??= wrapBrainClient ? wrapBrainClient(localClientOf()) : localClientOf());
   const services = createServices({ config, tools, onExit, brain: brainOf, brainClient: clientOf, ...(daemonClient ? { daemonClient } : {}) });
   // A daemon's toasts reach the person through the App's own channel: the brain that runs
   // elsewhere raises what it would show a person (a session left waiting, a background

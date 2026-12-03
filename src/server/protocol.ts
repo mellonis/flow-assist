@@ -38,6 +38,9 @@ export interface RowData {
   // A question the person answered, as the chat keeps it (role 'ask').
   answer?: string;
   dismissed?: boolean;
+  // The answer a lost brain cut off: the row carries the client's quiet mark, never a
+  // claim about how the turn ended (the brain's own record replaces it on reconnect).
+  interrupted?: boolean;
   [k: string]: unknown;
 }
 
@@ -201,9 +204,18 @@ export interface Attached extends BrainSnapshot {
   rows: Array<{ id: string; rows: RowData[] }>;
 }
 
+// ─── the connection ─────────────────────────────────────────────────────────
+
+// What a client knows of the brain it is attached to: the socket is up, it is gone (the
+// ladder is reconnecting), or a daemon of another dialect refused the handshake. The
+// whole lost-brain contract is drawn from this state; a client never guesses an `up`.
+export type ConnectionState = 'up' | 'down' | `refused(${string})`;
+
 // ─── the live stream ────────────────────────────────────────────────────────
 
-// What a client hears as the brain works, each item data the client draws itself.
+// What a client hears as the brain works, each item data the client draws itself. The
+// connection events are the client's own view of the socket (`ConnectionState`), carried
+// on the same stream so a view subscribes once.
 export type BrainEvent =
   | { type: 'rows'; id: string; rows: RowData[] }
   | { type: 'turn-end'; id: string; end: EndData }
@@ -212,7 +224,10 @@ export type BrainEvent =
   // or reset that closed it. `ok`: the person's key, or null — nobody consented (a
   // dismissal or a close never grants consent).
   | { type: 'ask-done'; id: string; ok: boolean | null }
-  | { type: 'toast'; text: string };
+  | { type: 'toast'; text: string }
+  | { type: 'up' }
+  | { type: 'down' }
+  | { type: 'refused'; dialect: string };
 
 // ─── the door ───────────────────────────────────────────────────────────────
 
@@ -245,6 +260,11 @@ export type { WriteOrigin } from '../assistant/conversation-types.js';
 export type WriteOutcome = { ok: true } | { refused: string };
 
 export interface BrainClient {
+  // What this client knows of its brain right now. The in-process client is always `up`;
+  // a socket client starts `down` and says `up` only when the daemon answers its
+  // handshake. A view reads it synchronously to refuse work the brain cannot take, and
+  // hears it move on `events`.
+  readonly connection: ConnectionState;
   // The read side: the conversation list, and a subscription to its changes. The snapshot
   // is the same object until something drawn in it moves.
   snapshot(): BrainSnapshot;

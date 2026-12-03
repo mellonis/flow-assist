@@ -385,7 +385,7 @@ const testEnv = (): Record<string, string | undefined> =>
   Object.fromEntries(Object.entries(process.env).filter(([k, v]) => MACHINE_ENV[k] !== v));
 setSecretsEnv(testEnv);
 
-export async function bootApp(model: ScriptedModel, cols = 100, rows = 28, guests?: (make: Make) => Plugin[], extra: Record<string, unknown> = {}, opts: { toastMs?: number; scheme?: 'light' | 'dark' | 'unknown'; clipboardImage?: () => ClipboardImage; pluginsNote?: string; interactive?: InteractiveDeps; chatMode?: 'panel' | 'window' | 'full' | null; backend?: TestBackend; remote?: { manifest: Record<string, unknown>; transport: RestartingTransport }; startDir?: string; frameMeter?: FrameMeter; late?: boolean; untrusted?: import('../../loader/trust.ts').Untrusted[]; trustNotes?: string[]; dirs?: { available: string; enabled: string }; trustFile?: string } = {}) {
+export async function bootApp(model: ScriptedModel, cols = 100, rows = 28, guests?: (make: Make) => Plugin[], extra: Record<string, unknown> = {}, opts: { toastMs?: number; scheme?: 'light' | 'dark' | 'unknown'; clipboardImage?: () => ClipboardImage; pluginsNote?: string; interactive?: InteractiveDeps; chatMode?: 'panel' | 'window' | 'full' | null; backend?: TestBackend; remote?: { manifest: Record<string, unknown>; transport: RestartingTransport }; startDir?: string; frameMeter?: FrameMeter; late?: boolean; untrusted?: import('../../loader/trust.ts').Untrusted[]; trustNotes?: string[]; dirs?: { available: string; enabled: string }; trustFile?: string; brainClient?: (local: import('../../server/protocol.ts').BrainClient) => import('../../server/protocol.ts').BrainClient } = {}) {
   process.env.LLM_TOKEN = '^scripted-llm-token';
   model.install();
   // Sessions go to a fresh temp dir unless a test names one: a test must never write
@@ -479,7 +479,8 @@ export async function bootApp(model: ScriptedModel, cols = 100, rows = 28, guest
       // `!!command` never reaches the machine's own `script` or signals from a test: with
       // no `interactive` given, there is no `script`, the program "runs" at once and
       // exits 0, and the signal hold works on an emitter of its own.
-      interactive: opts.interactive ?? { detect: () => null, spawn: async () => ({ code: 0, signal: null }), signals: new EventEmitter() } });
+      interactive: opts.interactive ?? { detect: () => null, spawn: async () => ({ code: 0, signal: null }), signals: new EventEmitter() },
+      ...(opts.brainClient ? { brainClient: opts.brainClient } : {}) });
   } finally {
     setStartDirForTests(null);
   }

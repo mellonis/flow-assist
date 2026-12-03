@@ -12,7 +12,7 @@ import type { Brain } from '../assistant/brain.js';
 import type { Conversation } from '../assistant/conversation.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { ChatMsg, PendingConfirm } from '../assistant/conversation-types.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConversationInfo, ConversationStatus, ConvDraw, MarkReadOutcome, RowData, SnapData, WriteOrigin, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, MarkReadOutcome, RowData, SnapData, WriteOrigin, WriteOutcome } from './protocol.js';
 import { emptyDraw } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
@@ -96,6 +96,10 @@ export class LocalBrainClient implements BrainClient {
     // changes are watched below.
     brain.registry.onChange(() => { this.sync(); this.tell(); });
   }
+
+  // A brain in this process is never away: the seam says so for the one code path the
+  // chat and a socket client share, and no connection event is ever raised here.
+  get connection(): ConnectionState { return 'up'; }
 
   // ── the read side
   snapshot(): BrainSnapshot {

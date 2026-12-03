@@ -912,6 +912,25 @@ test('a y/n parked by a connection that ends stays offered, and the next client 
   expect((await next.attach()).conversations.find((c) => c.id === 'desk')!.ask).toBeNull();
 }, 30_000);
 
+test('a daemon says up on the handshake, and a lost socket says down', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'kept' }]);
+  const daemon = startDaemon(model);
+  const { client, drop, reconnect } = flappable(daemon);
+  await listening(daemon);
+
+  // The daemon's handshake is the `up`: a client on a connected socket does not guess it.
+  await settleUntil(() => client.connection === 'up', 5_000);
+  // The wire dying is the `down`, at once — the ladder may bring it back, but until the
+  // next handshake the client does not claim a brain.
+  drop();
+  await settleUntil(() => client.connection === 'down', 5_000);
+  // The daemon outlived the client, and says `up` again when the client returns.
+  reconnect();
+  await settleUntil(() => client.connection === 'up', 8_000);
+}, 30_000);
+
 test('a dropped connection reconnects and re-subscribes; the daemon that answers again takes over the stale lock', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());

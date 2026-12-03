@@ -71,7 +71,8 @@ import { pluginItem, type ChatMsg, type ConversationEvent, type ConversationSnap
 import { Conversation, workHome } from '../assistant/conversation.js';
 import { ConversationRegistry } from '../assistant/registry.js';
 import type { Brain } from '../assistant/brain.js';
-import type { BrainClient, ConvDraw } from '../server/protocol.js';
+import type { BrainClient, ConnectionState, ConvDraw } from '../server/protocol.js';
+import { BRAIN_GONE, brainGoneLine, markInterrupted } from '../assistant/brain-lost.js';
 import { cleanCutApi, closeOpenTurn, forkableBtwId } from '../assistant/btw.js';
 
 // Every chat's registry this module made, for a test's teardown. A component unmount
@@ -544,7 +545,20 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const watched = watching?.node ?? null;
           const watchLive = useSyncExternalStore((watched ?? conv).subscribe, (watched ?? conv).getSnapshot);
           const watchSnap = watching ? (watching.final ?? watchLive) : snap;
-          const messages = snap.messages as ChatMsg[];
+          // The brain's connection, read synchronously for what the field may do and heard
+          // on the stream for what the screen draws. A brain that went away while a turn
+          // ran leaves its answer marked; a reconnect's own rows replace the mark.
+          const [connection, setConnection] = ui.useState<ConnectionState>(client.connection);
+          const cutRef = ui.useRef<{ src: unknown; rows: ChatMsg[] } | null>(null);
+          const liveRows = snap.messages as ChatMsg[];
+          let messages = liveRows;
+          if (connection === 'down' && snap.busy) {
+            if (cutRef.current?.src !== snap.messages) {
+              cutRef.current = { src: snap.messages, rows: markInterrupted(snap.messages as never) as ChatMsg[] };
+            }
+            messages = cutRef.current.rows;
+          }
+          const standing = brainGoneLine(connection);
           const streaming = snap.busy !== null;
           const { label: toolLabel, phase, verb, toolCount, turnTokens } = snap.activity;
           const { continueOffer, queued, autoMode } = snap;
@@ -706,6 +720,24 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           }, [!!panel]);
           const [input, setInput] = ui.useState('');
           const [error, setError] = ui.useState<string | null>(null);
+          // The client's connection reaches the screen on its own stream: the standing
+          // line and the refusal are drawn from it, and a return clears the line it left.
+          ui.useEffect(() => {
+            setConnection(client.connection);
+            return client.events((ev) => {
+              if (ev.type === 'up') {
+                setConnection('up');
+                setError((said) => (said === BRAIN_GONE ? null : said));
+                host.notify();
+              } else if (ev.type === 'down') {
+                setConnection('down');
+                host.notify();
+              } else if (ev.type === 'refused') {
+                setConnection(`refused(${ev.dialect})`);
+                host.notify();
+              }
+            });
+          }, [client]);
           // What is open and what is folded (src/assistant/folds.ts): one global
           // state, plus the blocks a click has made an exception of. `details` (^o)
           // is the master switch; a click opens the block under it alone. The
@@ -1292,10 +1324,22 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return () => clearTimeout(t);
           }, []);
 
+          // A brain this client cannot reach refuses the person's work in ONE quiet line —
+          // the message stays in the field, and no local turn is ever started.
+          const refusedGone = (): boolean => {
+            if (!brainGoneLine(client.connection)) return false;
+            setError(BRAIN_GONE);
+            host.notify();
+            return true;
+          };
           // A message: the field's text, or the text a caller brings (the host's ask
           // after a `!!command`, `/log`, a queued message); the client starts the turn on
           // the brain and answers as it is accepted.
-          const send = (text: string | null = null, opts: SendOptions = {}) => client.send(conv.key, text ?? inputRef.current, opts);
+          const send = (text: string | null = null, opts: SendOptions = {}) => {
+            const said = text ?? inputRef.current;
+            if (said && refusedGone()) return Promise.resolve(false);
+            return client.send(conv.key, said, opts);
+          };
           // A verb the brain client refuses — a chat off a daemon that cannot carry it
           // says so in the field's place, never in silence.
           const refused = (e: unknown): void => {
@@ -3073,7 +3117,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     return;
                   }
                   const framed = `${frameSkill(skill, skill.body)}\n\n${line.text || SKILL_DEFAULT_TEXT}`;
-                  const sent = await client.send(conv.key, skillTyped(id, line.text), { skill: { id, source: skill.source.kind, path: skill.path, hash: skill.hash, framed } });
+                  const sent = await send(skillTyped(id, line.text), { skill: { id, source: skill.source.kind, path: skill.path, hash: skill.hash, framed } });
                   if (!sent) { setField(typed); setError('/skill: the send did not take — an answer is coming, or the connection went away'); host.notify(); }
                 })();
                 return;
@@ -3574,6 +3618,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (asked?.kind === 'confirm' && askArmed && watchAskShape(dock?.panel.width ?? width) === 'block' && (key.name === 'y' || key.name === 'n') && !key.ctrl && !key.meta) {
                   // The owner's y/n, settled through the client: the same scope the watch
                   // drew it from (`node`), answered in the brain that owns the wait.
+                  if (refusedGone()) return true;
                   client.answerConfirm(conv.key, key.name === 'y', { node: w.node.key });
                   return true;
                 }
@@ -3583,6 +3628,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   if (watchAskShape(dock?.panel.width ?? width) === 'block' && askTaken(asked.request, askArmed)) {
                     // The wizard the ask carries, stepped with the chat's own key machine
                     // and taken back to the brain in one verb.
+                    if (refusedGone()) return true;
                     client.stepParentAsk(conv.key, askKey(asked.request.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current))), { node: w.node.key });
                   }
                   return true;
@@ -3638,6 +3684,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // The wizard's own verbs over the client: a step redraws the block where
                 // the brain keeps it, a submit settles it — the first one (a later is
                 // refused `stale` at the wire and records nothing).
+                if (refusedGone()) return true;
                 if (next.done) client.answerQuestion(conv.key, next);
                 else client.setQuestion(conv.key, next);
                 return true;
@@ -3649,6 +3696,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               }
               if (conv.confirm) {
                 if (ownArmedAt.current !== null && askClock.now() - ownArmedAt.current < ASK_ARM_MS) return true;
+                if (refusedGone()) return true;
                 if (key.name === 'escape' && conv.confirm.name === 'skill') { client.answerConfirm(conv.key, false, { by: 'dismiss' }); return true; }
                 if (key.name === 'escape' || key.name === 'n') { client.answerConfirm(conv.key, false); return true; }
                 if (key.name === 'y' || key.name === 'return') { client.answerConfirm(conv.key, true); return true; }
@@ -3660,6 +3708,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // not count types its letter.
               const childAsk = childAskNow();
               if (childAsk?.kind === 'confirm' && askArmed && childShape(dock?.panel.width ?? width) === 'block' && (key.name === 'y' || key.name === 'n') && !key.ctrl && !key.meta) {
+                if (refusedGone()) return true;
                 client.answerConfirm(conv.key, key.name === 'y');
                 return true;
               }
@@ -3670,6 +3719,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // The wizard steps from the live offer (`childAskNow`'s own read of
                 // `c.offered()`, its `request.state`), and is answered where the brain
                 // keeps the wait — through the client.
+                if (refusedGone()) return true;
                 client.stepParentAsk(conv.key, askKey(childAsk.request.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current))));
                 return true;
               }
@@ -4088,8 +4138,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   void runShellCommand(decoded.trim(), level === 2);
                 }
                 else if (conv.busy) {
-                  // An answer is coming: queue instead of dropping the keypress.
-                  if (cmd) { client.enqueue(conv.key, cmd); setField(''); }
+                  // An answer is coming: queue instead of dropping the keypress. A gone
+                  // brain takes neither: the line is refused and the text stays.
+                  if (cmd && !refusedGone()) { client.enqueue(conv.key, cmd); setField(''); }
                 } else if (!cmd && conv.continueOffer) void send(CONTINUE_WORD);
                 else send();
                 return true;
@@ -4172,7 +4223,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // person — the hint's badge and the strip's rows come from the same walk.
           const chatWork = workRowsOf(conv);
           const chatProps: Record<string, unknown> = {
-            width, height, theme: host.config.theme, messages, input, streaming, error, toolLabel, phase, verb, cursor, escArmed,
+            width, height, theme: host.config.theme, messages, input, streaming, error, standing, toolLabel, phase, verb, cursor, escArmed,
             // An armed Ctrl+C / Ctrl+D / Ctrl+Z (the App's, `^c again to exit`) — drawn
             // where `Esc again to exit` is.
             armedHint: (host.services as { armedHint?: string }).armedHint ?? '',

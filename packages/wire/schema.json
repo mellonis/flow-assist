@@ -527,6 +527,15 @@
         },
         {
           "$ref": "#/$defs/ToastEvent"
+        },
+        {
+          "$ref": "#/$defs/UpEvent"
+        },
+        {
+          "$ref": "#/$defs/DownEvent"
+        },
+        {
+          "$ref": "#/$defs/RefusedEvent"
         }
       ]
     },
@@ -620,6 +629,19 @@
         "queue",
         "ask",
         "snap"
+      ],
+      "type": "object"
+    },
+    "DownEvent": {
+      "additionalProperties": {},
+      "properties": {
+        "type": {
+          "const": "down",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
       ],
       "type": "object"
     },
@@ -899,6 +921,23 @@
       ],
       "type": "object"
     },
+    "RefusedEvent": {
+      "additionalProperties": {},
+      "properties": {
+        "dialect": {
+          "type": "string"
+        },
+        "type": {
+          "const": "refused",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "dialect"
+      ],
+      "type": "object"
+    },
     "RefusedReply": {
       "additionalProperties": {},
       "description": "A refusal, in the failing verb's own words; `stale` marks an ask already settled or gone.",
@@ -981,6 +1020,9 @@
         },
         "duration": {
           "type": "number"
+        },
+        "interrupted": {
+          "type": "boolean"
         },
         "jobLines": {
           "type": "number"
@@ -1539,6 +1581,19 @@
       },
       "required": [
         "kind"
+      ],
+      "type": "object"
+    },
+    "UpEvent": {
+      "additionalProperties": {},
+      "properties": {
+        "type": {
+          "const": "up",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
       ],
       "type": "object"
     },

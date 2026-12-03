@@ -166,6 +166,7 @@ const RowData = z.looseObject({
   midTurn: z.boolean().optional(),
   answer: z.string().optional(),
   dismissed: z.boolean().optional(),
+  interrupted: z.boolean().optional(),
 }).meta({ id: 'RowData', description: 'One row of a conversation as the wire carries it.' });
 
 const TurnLimit = z.looseObject({
@@ -204,8 +205,14 @@ const TurnEndEvent = z.looseObject({ type: z.literal('turn-end'), id: z.string()
 const AskEvent = z.looseObject({ type: z.literal('ask'), id: z.string(), kind: z.enum(['confirm', 'question', 'user']), body: z.string() }).meta({ id: 'AskEvent' });
 const AskDoneEvent = z.looseObject({ type: z.literal('ask-done'), id: z.string(), ok: z.boolean().nullable() }).meta({ id: 'AskDoneEvent' });
 const ToastEvent = z.looseObject({ type: z.literal('toast'), text: z.string() }).meta({ id: 'ToastEvent' });
+// The client's own connection state, on the same stream a view already subscribes to:
+// `up` — the daemon answered the handshake; `down` — the socket is gone; `refused` —
+// a daemon of another dialect ended the connection, and `dialect` names it.
+const UpEvent = z.looseObject({ type: z.literal('up') }).meta({ id: 'UpEvent' });
+const DownEvent = z.looseObject({ type: z.literal('down') }).meta({ id: 'DownEvent' });
+const RefusedEvent = z.looseObject({ type: z.literal('refused'), dialect: z.string() }).meta({ id: 'RefusedEvent' });
 
-const BrainEvent = z.discriminatedUnion('type', [RowsEvent, TurnEndEvent, AskEvent, AskDoneEvent, ToastEvent])
+const BrainEvent = z.discriminatedUnion('type', [RowsEvent, TurnEndEvent, AskEvent, AskDoneEvent, ToastEvent, UpEvent, DownEvent, RefusedEvent])
   .meta({ id: 'BrainEvent', description: 'What a client hears as the brain works.' });
 
 // ─── the write side: one request per verb ───────────────────────────────────

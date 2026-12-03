@@ -15,7 +15,7 @@ import { LineSplitter } from '@flow-assist/remote';
 import { WIRE_V } from '@flow-assist/wire';
 import { inModelShell } from '../config/load.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConvDraw, ConversationInfo, MarkReadOutcome, RowData, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConnectionState, ConvDraw, ConversationInfo, MarkReadOutcome, RowData, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -137,6 +137,10 @@ export class SocketBrainClient implements BrainClient {
   private retry: ReturnType<typeof setTimeout> | null = null;
   private delay = RETRY_MIN_MS;
   private seq = 0;
+  // What the ladder knows of the brain. It starts `down`: a socket that has not answered
+  // its handshake is not a brain this client may claim. `up` arrives from the daemon's
+  // handshake, a broken socket says `down`, and a refusal names the dialect it speaks.
+  private state: ConnectionState = 'down';
   // Which connection is the live one: a close or an error from a superseded connection
   // says nothing about the one that replaced it.
   private generation = 0;
@@ -158,6 +162,17 @@ export class SocketBrainClient implements BrainClient {
 
   constructor(private readonly socketPath: string, private readonly connect: ConnectFn = bunConnect) {
     this.open();
+  }
+
+  // ── the connection
+  get connection(): ConnectionState { return this.state; }
+
+  private setConnection(next: ConnectionState, dialect?: string): void {
+    if (this.state === next) return;
+    this.state = next;
+    if (next === 'up') this.fire({ type: 'up' });
+    else if (next === 'down') this.fire({ type: 'down' });
+    else this.fire({ type: 'refused', dialect: dialect ?? next.slice('refused('.length, -1) });
   }
 
   // ── the read side
@@ -457,6 +472,9 @@ export class SocketBrainClient implements BrainClient {
   private dropped(gen: number): void {
     if (gen !== this.generation) return;
     this.conn = null;
+    // The brain is gone as of this moment: the ladder may bring it back, but until the
+    // next handshake says `up` this client does not know that it did.
+    if (this.state === 'up') this.setConnection('down');
     // A half-written action is not an action: the next connection carries whole lines
     // only, so the rest of it dies here rather than reaching a daemon as a fragment it
     // would refuse. An action goes out ONCE — whole and shifted off the queue, or cut with
@@ -516,6 +534,12 @@ export class SocketBrainClient implements BrainClient {
     try { got = JSON.parse(line) as typeof got; } catch { return; }
     if (got.push === 'snapshot' && got.snapshot) { this.snap = got.snapshot; this.tell(); return; }
     if (got.push === 'event' && got.event) {
+      // The connection's own news: the daemon's handshake says `up`; a state a view
+      // already holds is not said twice. Set before the listeners hear it, so a view
+      // that reads `connection` while handling the event sees the new state.
+      if (got.event.type === 'up') { this.setConnection('up'); return; }
+      if (got.event.type === 'down') { this.setConnection('down'); return; }
+      if (got.event.type === 'refused') { this.setConnection(`refused(${got.event.dialect})`, got.event.dialect); return; }
       // The transcript a conversation now carries — the list the screen's rows are,
       // replaced as one whenever the conversation replaces it (`draw` reads it back by
       // identity, so the memo the rows key on sees exactly those moves).
@@ -531,6 +555,21 @@ export class SocketBrainClient implements BrainClient {
       for (const fn of [...this.eventListeners]) {
         try { fn(got.event); } catch { /* a listener is never fatal */ }
       }
+      return;
+    }
+    // The handshake answers on `n: 0`, the frame no request number was given: a `true`
+    // is the daemon taking this client up — the only `up` a client may read — and a
+    // refusal names the dialect it speaks. The connection ends behind a refusal, so
+    // the client says `refused(<dialect>)` rather than pretending a brain it cannot
+    // talk to is there. A pushed `up`/`down`/`refused` event says the same thing for a
+    // peer that reports the connection on the stream.
+    if (got.n === 0 && got.ok === false) {
+      const dialect = /wire\s+(\S+)/.exec(String(got.error ?? ''))?.[1] ?? 'unknown';
+      this.setConnection(`refused(${dialect})`, dialect);
+      return;
+    }
+    if (got.n === 0 && got.ok === true) {
+      this.setConnection('up');
       return;
     }
     // The answer to a request a caller waits for: the daemon answers each `n` once.
@@ -549,6 +588,12 @@ export class SocketBrainClient implements BrainClient {
   private tell(): void {
     for (const fn of [...this.readListeners]) {
       try { fn(); } catch { /* a listener is never fatal */ }
+    }
+  }
+
+  private fire(ev: BrainEvent): void {
+    for (const fn of [...this.eventListeners]) {
+      try { fn(ev); } catch { /* a listener is never fatal */ }
     }
   }
 }
