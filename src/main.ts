@@ -50,7 +50,7 @@ import { Conversation } from './assistant/conversation.js';
 import { oneShotOutcome } from './assistant/oneshot.js';
 import { createBrain } from './assistant/brain.js';
 import { daemonAnswers, SocketBrainClient } from './server/client.js';
-import { daemonSocketPath, serve } from './server/daemon.js';
+import { daemonSocketPath, serve, stopDaemon, type StopOutcome } from './server/daemon.js';
 import { exitOnSignals, runExitHooks } from './assistant/sessions.js';
 import { ONESHOT_WITHHELD } from './assistant/conversation-turn.js';
 import { createServices } from './runtime/services.js';
@@ -120,6 +120,20 @@ export function parseCli(argv: string[]): ParseResult {
   return { cmd: 'prompt', args };
 }
 
+// What `serve` does with the words after it: `--stop` stops the one daemon, `-d`/`--detach`
+// raises it detached, nothing runs it in the foreground, and every other word — a bare
+// `stop`, a misspelled flag, an extra flag — is a usage refusal, never a silent start.
+export function parseServeArgs(args: string[]): 'serve' | 'stop' | 'detach' | 'usage' {
+  if (args.length === 0) return 'serve';
+  if (args.length > 1) return 'usage';
+  switch (args[0]) {
+    case '--stop': return 'stop';
+    case '-d':
+    case '--detach': return 'detach';
+    default: return 'usage';
+  }
+}
+
 // ─── main ─────────────────────────────────────────────────────────────────────
 export async function main(argv: string[]): Promise<void> {
   const parsed = parseCli(argv);
@@ -160,11 +174,46 @@ export async function main(argv: string[]): Promise<void> {
       gateLlmConfig(config);
       await runInteractive(config, repo);
       return;
-    case 'serve':
-      // The brain apart: one daemon per state dir, its socket beside the settings. Its
-      // config and the plugin repository are the ones this process just read.
+    case 'serve': {
+      // The brain apart: one daemon per state dir, its socket beside the settings. `--stop`
+      // is its own thin command and needs no LLM config; nothing after `serve` but the
+      // flags this build knows is a refusal. The detached raise is Task 2's to build: until
+      // then its parse result earns the usage text, never a foreground daemon in its place.
+      const action = parseServeArgs(parsed.args);
+      if (action === 'stop') { await runServeStop(hostStateDir()); return; }
+      if (action !== 'serve') { printUsage(); process.exitCode = 2; return; }
+      // Its config and the plugin repository are the ones this process just read.
       gateLlmConfig(config);
       await serve(hostStateDir(), { config, repo });
+      return;
+    }
+  }
+}
+
+// `serve --stop`'s lines, in the CLI family's words: a stop and nothing-to-stop are both
+// goal states (exit 0), a daemon still holding its lock is a failure (exit 1), and a throw
+// out of the stop is reported in the stop's own words, redacted like every stderr line.
+async function runServeStop(stateDir: string): Promise<void> {
+  let outcome: StopOutcome;
+  try {
+    outcome = await stopDaemon(stateDir);
+  } catch (e) {
+    outcome = { kind: 'failed', error: redactSecrets(e instanceof Error ? e.message : String(e)) };
+  }
+  switch (outcome.kind) {
+    case 'stopped':
+      console.log(`stopped (pid ${outcome.pid})`);
+      return;
+    case 'none':
+      console.log('no daemon is running');
+      return;
+    case 'timeout':
+      console.error('the daemon did not stop');
+      process.exitCode = 1;
+      return;
+    case 'failed':
+      console.error(outcome.error);
+      process.exitCode = 1;
       return;
   }
 }
@@ -621,6 +670,7 @@ function printUsage(): void {
       '  flow-assist plugins <cmd> ...     ls|install|trust|remove|update plugins',
       '  flow-assist serve                 Run the session brain as a daemon (the TUI',
       '                                    attaches to it when its socket answers)',
+      '  flow-assist serve --stop          Stop the running session brain',
       '  flow-assist <prompt>              One-shot chat with the loaded tool registry;',
       '                                    it declines every write, as it cannot ask',
       '  flow-assist --allow-writes <prompt>',

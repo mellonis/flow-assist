@@ -22,12 +22,13 @@
 // daemon sends a client, redacted at the boundary — a socket leaves this process.
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { LineSplitter } from '@flow-assist/remote';
 import { WIRE_V } from '@flow-assist/wire';
 import { hostStateDir, loadConfig } from '../config/load.js';
 import { createBrain } from '../assistant/brain.js';
 import type { Conversation } from '../assistant/conversation.js';
-import { acquireLock, makeLockToken, releaseLock, sessionsDir } from '../assistant/sessions.js';
+import { acquireLock, defaultPidAlive, lockPath, makeLockToken, readLock, releaseLock, sessionsDir } from '../assistant/sessions.js';
 import { redactDeep, redactSecrets } from '../assistant/secrets.js';
 import type { AskState } from '../assistant/ask.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
@@ -455,6 +456,79 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     releaseLock(stateDir, DAEMON_SOCKET, token);
     try { fs.unlinkSync(socket); } catch { /* never bound */ }
     throw e;
+  }
+}
+
+// ─── the stop
+// `flow-assist serve --stop` stops the one daemon by name: the lock names its pid, a name
+// guard keeps a reused pid from being signalled, and the wait for the lock's release is
+// bounded. SIGTERM is the whole mechanism — the daemon's own ordered shutdown does the
+// stopping (see `serve` above). The lock is never written or unlinked here: a stale one
+// stays for the next `serve`'s takeover rules.
+export type StopOutcome =
+  | { kind: 'stopped'; pid: number }
+  | { kind: 'none' }
+  | { kind: 'timeout'; pid: number }
+  | { kind: 'failed'; error: string };
+
+export interface StopOptions {
+  // The name a pid carries, for the guard before any signal; a test's own seam.
+  procName?: (pid: number) => string | null;
+  // How long the lock's release is waited for, in ~50 ms polls.
+  waitMs?: number;
+}
+
+// The daemon's ordered shutdown saves and unlocks its sessions before it exits, so the
+// lock's release lags the signal by about a second.
+const STOP_WAIT_MS = 2_000;
+const STOP_POLL_MS = 50;
+
+// The name a pid carries: its executable's name and the command line beside it. A program
+// run from source is the runtime's pid (Bun's `comm` is `bun`), so its entry script is what
+// names it there. A pid `ps` cannot read answers null, and no signal follows.
+function processName(pid: number): string | null {
+  const r = spawnSync('ps', ['-p', String(pid), '-o', 'comm=', '-o', 'args='], { encoding: 'utf8', timeout: 2_000 });
+  if (r.error || r.status !== 0) return null;
+  const line = (r.stdout ?? '').trim();
+  return line || null;
+}
+
+// The daemon's program as the guard reads it: a compiled `flow-assist` names itself in
+// `comm`, and a source run names the entry script this command runs too.
+const DAEMON_NAME = /(^|\/)flow-assist$|(^|\/)src\/cli\.ts$/;
+
+const namesDaemon = (name: string): boolean => name.split(/\s+/).some((word) => DAEMON_NAME.test(word));
+
+export async function stopDaemon(stateDir: string, opts: StopOptions = {}): Promise<StopOutcome> {
+  const file = lockPath(stateDir, DAEMON_SOCKET);
+  const procName = opts.procName ?? processName;
+  try {
+    const holder = readLock(file);
+    if (!holder || !Number.isInteger(holder.pid) || holder.pid <= 0) return { kind: 'none' };
+    const pid = holder.pid;
+    // The lock's pid is the only identity: a dead one, or one that does not name this
+    // program, is not a daemon this command may stop (a reused pid is left alone).
+    if (!defaultPidAlive(pid)) return { kind: 'none' };
+    const name = procName(pid);
+    if (!name || !namesDaemon(name)) return { kind: 'none' };
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch (e) {
+      // Gone between the liveness check and the signal: nothing is running.
+      if ((e as NodeJS.ErrnoException).code === 'ESRCH') return { kind: 'none' };
+      throw e;
+    }
+    // The release is the lock's disappearance or a holder pid change — never a re-write
+    // and never an unlink of our own.
+    const deadline = Date.now() + (opts.waitMs ?? STOP_WAIT_MS);
+    for (;;) {
+      const now = readLock(file);
+      if (!now || now.pid !== pid) return { kind: 'stopped', pid };
+      if (Date.now() >= deadline) return { kind: 'timeout', pid };
+      await new Promise((r) => setTimeout(r, STOP_POLL_MS));
+    }
+  } catch (e) {
+    return { kind: 'failed', error: redactSecrets(e instanceof Error ? e.message : String(e)) };
   }
 }
 

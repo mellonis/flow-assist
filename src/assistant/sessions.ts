@@ -759,7 +759,7 @@ export const UNREADABLE_HELD_MS = 5000;
 // but `LockOutcome`'s `held` case always carries one.
 const UNREADABLE_HOLDER: LockInfo = { pid: 0, host: '', token: '', at: '' };
 
-function readLock(file: string): LockInfo | null {
+export function readLock(file: string): LockInfo | null {
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<LockInfo>;
     if (raw && typeof raw.pid === 'number' && typeof raw.host === 'string' && typeof raw.token === 'string') return raw as LockInfo;
