@@ -93,6 +93,75 @@ test('a block latches its fold state at arrival and keeps it', async () => {
   expect([...(cleared.settled ?? [])]).toHaveLength(0);
 });
 
+// A record that joins a stretch it did not arrive with is its own arrival: it latches
+// on its own draw, to the room as it reads then. A live turn adding calls to the stretch
+// it started a moment ago is the case.
+test('a record joining a settled stretch latches on its own draw', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'datetime', args: {} }], [{ text: 'It is Tuesday.' }],
+    // Turn 2 runs in two rounds; the hold freezes the second round before its call, so
+    // the first call's rows are drawn — the stretch arrives with one record — before
+    // the second call joins it.
+    [{ tool: 'datetime', args: {} }], [{ hold: true }, { tool: 'datetime', args: {} }], [{ text: 'Two calls.' }],
+  );
+  const rig = conversationRig(model);
+  await rig.conv.send('what day is it?');
+  await rig.idle();
+  const afterOne = rig.conv.messages.length;
+  let folds: FoldState = allFolded();
+  const opts: RowOpts = { wrap: 100, folds, viewLines: 20, notes: 'step', detailsKey: '^o', renderers: {}, now: Date.now(), palette: {} };
+  const draw = (n: number): Row[] => {
+    opts.folds = folds;
+    return chatRows(rig.conv.messages.slice(0, n) as never, opts) as Row[];
+  };
+  const stretches = (rows: Row[]) => rows.filter((r) => r.group);
+  const bodies = (rows: Row[]) => rows.filter((r) => rowText(r).includes('→ ok'));
+
+  // Turn 1 arrives in the dark and latches shut; the peek at it is the room's one open
+  // block — a dark room the person is reading in.
+  const first = draw(afterOne);
+  folds = toggleFold(folds, String(stretches(first)[0]!.fold ?? ''));
+
+  // The live turn: its first call forms the stretch while the peek is showing, and
+  // latches open with it. The turn's promise resolves at the turn's end — which the
+  // hold owes — so it runs beside the waits here.
+  const running = rig.conv.send('and now?');
+  await rig.until(() => model.held);
+  const held = draw(rig.conv.messages.length);
+  expect(stretches(held)).toHaveLength(2);
+  expect(bodies(held)).toHaveLength(1);
+
+  // The call that joins the stretch is its own arrival — it latches to the lit room too.
+  model.release();
+  await running;
+  await rig.idle();
+  const joined = draw(rig.conv.messages.length);
+  expect(stretches(joined).map((r) => r.open)).toEqual([true, true]);
+  expect(bodies(joined)).toHaveLength(2);
+
+  // And the dark room is the other way: the same arrival with no peek anywhere is
+  // folded, stretch and records alike.
+  const other = conversationRig(new ScriptedModel());
+  other.model.script(
+    [{ tool: 'datetime', args: {} }], [{ text: 'It is Tuesday.' }],
+    [{ tool: 'datetime', args: {} }], [{ hold: true }, { tool: 'datetime', args: {} }], [{ text: 'Two calls.' }],
+  );
+  await other.conv.send('what day is it?');
+  await other.idle();
+  const dark = allFolded();
+  const darkOpts: RowOpts = { ...opts, folds: dark };
+  const darkRuns = other.conv.send('and now?');
+  await other.until(() => other.model.held);
+  expect((chatRows(other.conv.messages as never, darkOpts) as Row[]).filter((r) => rowText(r).includes('→ ok'))).toHaveLength(0);
+  other.model.release();
+  await darkRuns;
+  await other.idle();
+  const settled = chatRows(other.conv.messages as never, darkOpts) as Row[];
+  expect(stretches(settled).map((r) => r.open)).toEqual([false, false]);
+  expect(settled.filter((r) => rowText(r).includes('→ ok'))).toHaveLength(0);
+});
+
 // Whether any call line is drawn after this row — the body the assertions pick is the
 // LAST turn's, standing under its own call line and no earlier one's.
 function rowsAfter(rows: Row[], target: Row): boolean {

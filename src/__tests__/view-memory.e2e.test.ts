@@ -7,7 +7,7 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { allFolded } from '../assistant/folds.ts';
+import { adopt, allFolded, isOpen } from '../assistant/folds.ts';
 import { recalledFolds, rememberView } from '../assistant/view-memory.ts';
 import { ScriptedModel, bootApp, firstUser, settle, settleUntil } from './helpers/scripted';
 
@@ -145,6 +145,27 @@ test('an entry shares no exception set with the live folds: a click made after i
   (back.except as Set<string>).add('5:calls');
   expect([...entry.folds.except]).toEqual(['1:calls']);
   expect(allFolded().except.size).toBe(0);
+});
+
+test('a latched state survives a leave-and-return: the entry keeps the latches and nothing pops open', () => {
+  // A dark conversation the person left: two blocks latched shut at their arrival, and
+  // one that latched open while a peek was showing (the peek is closed by now — its
+  // exception is gone).
+  const live = { open: false, except: new Set(['3:tools:0']), settled: new Set(['1:tools:0', '2:tools:0', '3:tools:0']) };
+  const entry = rememberView(live, 'step', null, null);
+  const back = recalledFolds(entry);
+  // The remembered state carries the latches themselves…
+  expect([...(back.settled ?? [])].sort()).toEqual(['1:tools:0', '2:tools:0', '3:tools:0']);
+  // …and the first draw after the return re-admits nothing: the folds read exactly as
+  // they were left. Without the latches the one exception reads as a fresh peek, the
+  // room reads lit, and every block of the conversation pops open behind the person.
+  adopt(back, ['1:tools:0', '2:tools:0', '3:tools:0']);
+  expect(isOpen(back, '1:tools:0')).toBe(false);
+  expect(isOpen(back, '2:tools:0')).toBe(false);
+  expect(isOpen(back, '3:tools:0')).toBe(true);
+  // And what arrives after the return reads the room it returned to — dark here.
+  adopt(back, ['4:tools:0']);
+  expect(isOpen(back, '4:tools:0')).toBe(false);
 });
 
 // ─── The place in the list ────────────────────────────────────────────────────

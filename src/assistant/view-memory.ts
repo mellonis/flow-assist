@@ -19,13 +19,17 @@ export interface ViewMemory {
   caret: { text: string; at: number } | null;
 }
 
-// An entry that shares nothing with the live state: the exception set is copied, so a
-// click made in another conversation never reaches it.
+// An entry that shares nothing with the live state: the exception set and the latches
+// are copied, so a click — or a latch taken — in another conversation never reaches it.
+// The latches are what keep the folds on return: without them a restored exception reads
+// as a fresh peek, the room reads lit, and the next draw re-admits every block of the
+// conversation (`adopt`, folds.ts).
 export function rememberView(folds: FoldState, notes: NotesMode, place: ViewMemory['place'], caret: ViewMemory['caret']): ViewMemory {
-  return { folds: { open: folds.open, except: new Set(folds.except) }, notes, place, caret };
+  return { folds: { open: folds.open, except: new Set(folds.except), settled: new Set(folds.settled ?? []) }, notes, place, caret };
 }
 
-// The folds of an entry, as a state the chat may own and change.
+// The folds of an entry, as a state the chat may own and change — its latches included,
+// so what is drawn back keeps the states it latched with.
 export function recalledFolds(m: ViewMemory): FoldState {
-  return { open: m.folds.open, except: new Set(m.folds.except) };
+  return { open: m.folds.open, except: new Set(m.folds.except), settled: new Set(m.folds.settled ?? []) };
 }

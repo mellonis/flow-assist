@@ -672,8 +672,10 @@ there is no `/fullscreen`.
     toggles that block alone: opening one command's output must not become a sticky
     "expand mode", which is the verbosity this is meant to remove.
   - **`details` is the master switch, and it works one LEVEL at a time**: with anything
-    folded it opens the stretches and holds every record's body for the level below,
-    the press after that opens the bodies, and the press after that closes it all.
+    folded it opens the stretches and holds the records drawn at that press one level
+    down, the press after that opens the bodies, and the press after that closes it
+    all. (A record that arrives after the press is its own arrival and reads the room —
+    the level's hold is on what was drawn there.)
     Every level is a fresh set — a block a click shut is included; the level, not the
     block — so there is always a way back to a state a person can describe. It is `^o`
     (`^r` kept as an alias) and a BOUND action, so `config.keys.details` moves it and
@@ -690,10 +692,10 @@ there is no `/fullscreen`.
     what arrives after a fold-all is folded. `/clear` and `/resume` both go back to
     everything folded with no exceptions — the state is the CONVERSATION's and is
     never saved.
-  - One block follows none of it (`isClicked`): the **cap on an open tool trail** — the
-    `… N earlier calls` row, and likewise the `… +N lines` of a call's record body. A
-    key meaning "open everything" is asking for the trail, not for sixty rows of it,
-    and the cap is what keeps an open trail readable; only a click lifts it.
+  - One block follows none of it (`isClicked`): the **cap on an open tool trail**, the
+    `… N earlier calls` row. A key meaning "open everything" is asking for the trail, not
+    for sixty rows of it, and the cap is what keeps an open trail readable; only a click
+    lifts it.
   - A stretch's open state is its own fold id, derived from its first member row's fold
     (`group:<fold>`), so it does not move as the stretch grows. Closing a stretch keeps
     its records' exceptions, so reopening it brings back exactly the bodies that were

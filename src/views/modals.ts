@@ -1113,9 +1113,12 @@ function recordRows(covered: readonly { at: number; row: ChatRow }[], groupId: s
       // Air between the records of an open group.
       if (n > 0) out.push({ at, row: { gap: true } });
       const id = `${groupId}:${++n}`;
-      // A record body reads the fold state like any other block (folds.ts); its latch
-      // came with the stretch it belongs to (`stretchRecordIds` in groupedRows), so the
-      // stretch opening never re-decides it.
+      // A record body reads the fold state like any other block (folds.ts). A record of
+      // a stretch that arrived with it latched with the stretch (`stretchRecordIds` in
+      // groupedRows), so the stretch opening never re-decides it; one that JOINS a
+      // stretch the state already settled — a live turn adding calls — is its own
+      // arrival and latches here, to the room as it reads on this draw.
+      if ((o.folds.settled ?? new Set()).has(groupId)) adopt(o.folds, [id]);
       const open = isOpen(o.folds, id);
       const head = rec.kind === 'console' ? consoleHead(row, at) : row;
       // The tone reads the trail from this call on, so a recovered failure is yellow here

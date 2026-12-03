@@ -120,6 +120,40 @@ test('a peek lights what arrives next; closing it darkens what arrives after', a
   ui.app.unmount();
 });
 
+test('a call that joins a stretch mid-turn arrives in the room\'s mode', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'datetime', args: {} }],
+    [{ text: 'It is Tuesday.' }],
+    // Turn 2 runs in two rounds; the hold freezes the second round before its call, so
+    // the first call's rows are drawn before the second call joins the stretch.
+    [{ tool: 'datetime', args: {} }],
+    [{ hold: true }, { tool: 'datetime', args: {} }],
+    [{ text: 'Two calls.' }],
+  );
+  const ui = await bootApp(model, 100, 52);
+  await ui.press('F');
+  await ui.type('what day is it?');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('It is Tuesday.'));
+  await settle(6);
+  // The peek: the one block open in a dark room — a room the person is reading in.
+  await click(ui, rowOf(ui, '▸ + 1 tool'));
+  await ui.type('and now?');
+  await ui.press('return');
+  await settleUntil(() => model.held);
+  await settle(6);
+  // The live turn's first call forms the stretch beside the peek and latches open.
+  expect(count(ui, '→ ok')).toBe(1);
+  // The call that joins the stretch is its own arrival, and it lands in the lit room —
+  // open. (The rig suite pins the other end: an arrival in an unlit dark room folds.)
+  model.release();
+  await settleUntil(() => ui.backend.lastFrame.includes('Two calls.'));
+  await settle(8);
+  expect(count(ui, '→ ok')).toBe(2);
+  ui.app.unmount();
+});
+
 test('one click opens one block and leaves its neighbour as it was', async () => {
   const ui = await threeTurns();
   // Two turns on screen, both folded — a dark room latches both shut.
