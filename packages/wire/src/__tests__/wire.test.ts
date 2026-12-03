@@ -49,6 +49,8 @@ const conversation = {
 // verbs and the write side, with the keys each one carries.
 const requests: Record<string, Record<string, unknown>> = {
   subscribe: { op: 'subscribe' },
+  // The first frame of a connection states the dialect; a wagon-1 client sends none.
+  'subscribe/preamble': { v: WIRE_V, op: 'subscribe' },
   events: { op: 'events' },
   snapshot: { n: 1, op: 'snapshot' },
   attach: { n: 2, op: 'attach' },

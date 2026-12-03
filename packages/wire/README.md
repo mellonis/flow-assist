@@ -3,7 +3,9 @@
 The flow-assist daemon's socket wire as a versioned contract. One frame is one JSON line;
 `src/server/protocol.ts` is the host's own reading of the same frames.
 
-- `WIRE_V` — the wire dialect, and the package's MAJOR: `1.x.y` speaks wire 1.
+- `WIRE_V` — the wire dialect, and the package's MAJOR: `1.x.y` speaks wire 1. A client
+  states it as `v` on its connection's first frame; absent means 1 (a wagon-1 client), and
+  another value is refused by name (`the daemon speaks wire 1`) before the connection ends.
 - `wireSchemas` — the zod schemas (`frame`, `request`, `reply`, `push`) the daemon and its
   clients exchange.
 - `schema.json` — the artifact a client in another language generates its stubs from.

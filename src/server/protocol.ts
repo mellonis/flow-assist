@@ -287,9 +287,10 @@ export interface BrainClient {
 // One JSON line each way, for the daemon that speaks this door over a socket
 // (`./daemon.ts`, `./client.ts`). A request names a verb and its arguments; the daemon
 // answers its `n` once — with what the verb returns, or with a readable `error` naming
-// the verb the wire cannot carry — and pushes what the read side reports. A verb added
-// later (`attach`) is one more `op`, so both ends grow without a version. A refusal that
-// answers an ask is marked `stale`: the ask was settled by an earlier answer (first
+// the verb the wire cannot carry — and pushes what the read side reports. The connection's
+// first frame states its dialect (`v`; absent means 1, a wagon-1 client), and inside a
+// dialect the wire only grows: a verb added later (`attach`) is one more `op`. A refusal
+// that answers an ask is marked `stale`: the ask was settled by an earlier answer (first
 // submit wins) or has gone away, and whatever the caller sent changed nothing.
 export interface WireRequest {
   n: number;

@@ -3,7 +3,8 @@
 // menu-bar watcher reads, and the session locks — held here, never by a client. The door
 // is a unix socket in the host state dir (`flow-assist.sock`, 0600), speaking the shapes
 // of `./protocol.ts` as JSON lines: a request per verb, a reply to each, and the read
-// side pushed as it moves.
+// side pushed as it moves. A connection's first frame states the wire's dialect
+// (`WIRE_V`); another one is refused by name and the connection ends behind the line.
 //
 // One daemon per state dir. A second `serve` finds the lock beside the socket and
 // refuses to start (`<socket>.lock`, the session lock's stale-takeover rules —
@@ -22,6 +23,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { LineSplitter } from '@flow-assist/remote';
+import { WIRE_V } from '@flow-assist/wire';
 import { hostStateDir, loadConfig } from '../config/load.js';
 import { createBrain } from '../assistant/brain.js';
 import type { Conversation } from '../assistant/conversation.js';
@@ -85,8 +87,16 @@ export interface ServeDeps {
 // side it asked for (`subscribe`, `events`). `send` is a push and is dropped once the
 // daemon is stopping; `reply` answers a request the client waits on, so a peer still
 // connected is written to whatever the daemon's state — an honest refusal beats a line the
-// client never hears.
-interface Peer { send(line: string): void; reply(line: string): void; wants: { snapshot: boolean; events: boolean } }
+// client never hears. `close` ends the connection behind the one line a refused handshake
+// earns; `greeted` says whether the connection has stated the wire it speaks — its first
+// frame does, and absence means this daemon's own.
+interface Peer {
+  send(line: string): void;
+  reply(line: string): void;
+  close(): void;
+  greeted: boolean;
+  wants: { snapshot: boolean; events: boolean };
+}
 
 export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<void> {
   const socket = path.join(stateDir, DAEMON_SOCKET);
@@ -183,6 +193,19 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       }
       const n = typeof req?.n === 'number' ? req.n : 0;
       const id = typeof req.id === 'string' ? req.id : '';
+      // The first frame states the wire its client speaks; a wagon-1 client states
+      // nothing, which means this daemon's own. Another dialect is refused by name on
+      // `n: 0` — the frame was never taken up — and the connection ends behind the line:
+      // a peer that cannot read our answers is not handed a stream it would misread.
+      if (!peer.greeted) {
+        peer.greeted = true;
+        const stated = (req as { v?: unknown } | null)?.v;
+        if (stated !== undefined && stated !== WIRE_V) {
+          refuse(peer, 0, `the daemon speaks wire ${WIRE_V}`);
+          peer.close();
+          return;
+        }
+      }
       // The brain is closing: a verb that would start, continue or answer work is refused
       // by name — a conversation must not be born into a brain that is already shut.
       if (stopping) { refuse(peer, n, 'the daemon is stopping'); return; }
@@ -304,6 +327,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
         open(conn) {
           const queue: Uint8Array[] = [];
           let gone = false;
+          // A refused handshake's line is the last thing this connection hears or says:
+          // once it is written the socket ends, and no frame behind it is read.
+          let refused = false;
           const flush = (): void => {
             while (!gone && queue.length) {
               const head = queue[0]!;
@@ -312,18 +338,21 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
               if (written > 0) queue[0] = head.subarray(written);
               return;
             }
+            if (refused && !gone) { gone = true; peers.delete(peer); conn.end(); }
           };
           const peer: Peer = {
             wants: { snapshot: false, events: false },
+            greeted: false,
             // A push is dropped once the daemon is stopping; a reply to a request is not.
-            send: (line) => { if (gone || stopping) return; queue.push(Buffer.from(`${line}\n`)); flush(); },
+            send: (line) => { if (gone || refused || stopping) return; queue.push(Buffer.from(`${line}\n`)); flush(); },
             reply: (line) => { if (gone) return; queue.push(Buffer.from(`${line}\n`)); flush(); },
+            close: () => { refused = true; flush(); },
           };
           peers.add(peer);
           // One streaming decoder here too: a character split across two chunks is
           // completed by the next one rather than read as two broken halves.
           const decoder = new TextDecoder();
-          const splitter = new LineSplitter((line) => { void handle(peer, line); });
+          const splitter = new LineSplitter((line) => { if (!refused) void handle(peer, line); });
           conn.data = {
             feed: (d) => splitter.feed(decoder.decode(d, { stream: true })),
             flush,

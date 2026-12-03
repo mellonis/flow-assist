@@ -6,10 +6,13 @@
 // `snapshot()` answers from the last snapshot the daemon sent and `attach()` asks the
 // brain for the conversations and the rows a client that was away needs.
 //
-// The wire itself is `./protocol.ts` (the request/reply/push frames): a verb added later
-// is one more `op`, so both ends grow without a version.
+// The wire itself is `./protocol.ts` (the request/reply/push frames), one JSON line per
+// frame: the connection's first frame states the dialect it speaks (`WIRE_V`), a daemon of
+// another one refuses it by name and ends the connection, and inside a dialect a verb added
+// later is one more `op`.
 import fs from 'node:fs';
 import { LineSplitter } from '@flow-assist/remote';
+import { WIRE_V } from '@flow-assist/wire';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { Attached, BrainClient, BrainEvent, BrainSnapshot, ConvDraw, ConversationInfo, RowData } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
@@ -318,9 +321,11 @@ export class SocketBrainClient implements BrainClient {
       this.delay = RETRY_MIN_MS;
       // The subscription is the connection's own: the daemon pushes snapshots and events
       // to it, and re-asks the snapshot first, so a reconnect has what it missed — ahead
-      // of whatever was queued while the connection was down.
+      // of whatever was queued while the connection was down. The first frame states the
+      // dialect this client speaks; a daemon of another one refuses it by name and ends
+      // the connection.
       this.queue.unshift(
-        frame({ op: 'subscribe' }, { handshake: true }),
+        frame({ v: WIRE_V, op: 'subscribe' }, { handshake: true }),
         frame({ op: 'events' }, { handshake: true }),
         frame({ n: ++this.seq, op: 'snapshot' }, { handshake: true }),
       );

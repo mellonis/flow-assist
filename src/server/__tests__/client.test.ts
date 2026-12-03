@@ -6,6 +6,7 @@
 // for later is an idempotent request id on the wire. An `attach` is a read and is the one
 // frame a drop carries again, whose answer the caller waits for.
 import { afterEach, expect, test } from 'bun:test';
+import { WIRE_V } from '@flow-assist/wire';
 import { SocketBrainClient, type ClientSocket, type ConnectFn } from '../client.ts';
 
 const waitUntil = async (ok: () => boolean, ms = 2_000, what = 'the condition'): Promise<void> => {
@@ -77,6 +78,20 @@ test('a half-written frame dies with its connection; the next one carries whole 
   const send = frames.find((f) => f.op === 'send')!;
   expect(send.text).toBe('after the loss');
   expect(send.id).toBe('big');
+});
+
+// The connection's first frame states the dialect the client speaks, the one the wire
+// package names: a daemon reads it before the first op and refuses another by name.
+test('the first frame of a connection states the wire dialect', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const frames = conns[0]!.lines().map((l) => JSON.parse(l) as { v?: number; op?: string });
+  expect(frames[0]).toMatchObject({ v: WIRE_V, op: 'subscribe' });
+  // Stated once, on the frame that opens the connection: what follows needs it no more.
+  expect(frames.slice(1).every((f) => f.v === undefined)).toBe(true);
 });
 
 test('a frame written while the connection is down waits and goes out whole on the next one', async () => {

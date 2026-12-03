@@ -230,7 +230,14 @@ const ConfirmPrompt = z.looseObject({
   hint: z.string(),
 }).meta({ id: 'ConfirmPrompt', description: "A y/n the chat's own flows open." });
 
-const envelope = { n: z.number().optional() };
+const envelope = {
+  n: z.number().optional(),
+  // The dialect a client speaks, on the connection's FIRST frame only; absent means 1 (a
+  // wagon-1 client). Another value is refused by name and the connection ends.
+  v: z.number().optional().meta({
+    description: "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+  }),
+};
 const request = (shape: z.ZodRawShape) => z.looseObject({ ...envelope, ...shape });
 
 const SnapshotRequest = request({ op: z.literal('snapshot') }).meta({ id: 'SnapshotRequest' });

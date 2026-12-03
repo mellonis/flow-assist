@@ -241,6 +241,47 @@ async function rawLine(socket: string, request: unknown): Promise<Record<string,
   try { return await got; } finally { conn.end(); }
 }
 
+// One raw connection that reports both what the daemon writes and the moment the daemon
+// ends it: the shape a refused handshake takes — one line, then the socket closes. One
+// `line()` waits at a time; a refusal that never comes or never closes resolves `timeout`
+// instead of holding the test.
+interface RawSession { write(frame: unknown): void; line(ms?: number): Promise<Record<string, unknown> | 'closed' | 'timeout'>; end(): void }
+
+async function rawSession(socket: string): Promise<RawSession> {
+  const seen: Array<Record<string, unknown> | 'closed'> = [];
+  let wake: (() => void) | null = null;
+  let buffer = '';
+  const push = (item: Record<string, unknown> | 'closed'): void => {
+    seen.push(item);
+    const fire = wake;
+    wake = null;
+    fire?.();
+  };
+  const conn = await Bun.connect({ unix: socket, socket: {
+    data: (_s, d) => {
+      buffer += new TextDecoder().decode(d);
+      for (let at = buffer.indexOf('\n'); at >= 0; at = buffer.indexOf('\n')) {
+        const line = buffer.slice(0, at);
+        buffer = buffer.slice(at + 1);
+        push(JSON.parse(line) as Record<string, unknown>);
+      }
+    },
+    open: () => {},
+    close: () => push('closed'),
+    error: () => push('closed'),
+  } });
+  return {
+    write: (frame) => { conn.write(Buffer.from(`${JSON.stringify(frame)}\n`)); },
+    line: (ms = 5_000) => new Promise((resolve) => {
+      const head = seen.shift();
+      if (head !== undefined) { resolve(head); return; }
+      const timer = setTimeout(() => { wake = null; resolve('timeout'); }, ms);
+      wake = () => { clearTimeout(timer); resolve(seen.shift() ?? 'timeout'); };
+    }),
+    end: () => { try { conn.end(); } catch { /* already gone */ } },
+  };
+}
+
 // One client PROCESS of the daemon's own: a real `bun` child that attaches, sends and
 // stays alive until the rig kills it. Its death is the TUI's death, and what it proves is
 // the daemon's side — the child itself is never asked afterwards.
@@ -528,6 +569,43 @@ test('a /skill send crosses the wire, and a verb the wire cannot carry is answer
   const unsendable = await rawLine(daemon.socket, { n: 9, op: 'send', id: 'skillful', text: 'go', opts: { bogus: true } });
   expect(unsendable).toEqual({ n: 9, ok: false, error: 'send opts.bogus is unavailable over the daemon' });
 });
+
+test('a client that says v:2 is refused by name and the socket closes — no hang', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  const daemon = startDaemon(model);
+  await listening(daemon);
+  const peer = await rawSession(daemon.socket);
+  cleanups.push(() => peer.end());
+
+  // The first frame states the dialect its client speaks. Another dialect is refused in
+  // one readable line — under `n: 0`, the frame was never taken up — never a silent drop.
+  peer.write({ v: 2, n: 1, op: 'snapshot' });
+  expect(await peer.line()).toEqual({ n: 0, ok: false, error: 'the daemon speaks wire 1' });
+  // And the connection ends behind that line: the refusal is the whole answer, no hang.
+  expect(await peer.line()).toBe('closed');
+  // The daemon itself is unharmed: it answers the next client that speaks its wire.
+  expect((await rawLine(daemon.socket, { v: 1, n: 2, op: 'snapshot' })).ok).toBe(true);
+}, 30_000);
+
+test('a frame with no v preamble works as v1 (wagon-1 clients keep working)', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  const daemon = startDaemon(model);
+  await listening(daemon);
+
+  // A wagon-1 client states nothing on its first frame: it is taken as wire 1 and answered
+  // as any other read, with the version the daemon speaks never asked of it.
+  const silent = await rawLine(daemon.socket, { n: 5, op: 'snapshot' });
+  expect(silent.n).toBe(5);
+  expect(silent.ok).toBe(true);
+  expect(silent.snapshot).toEqual({ conversations: [] });
+
+  // A client that does state its dialect says 1 and reads the same answer.
+  const stated = await rawLine(daemon.socket, { v: 1, n: 6, op: 'snapshot' });
+  expect(stated.n).toBe(6);
+  expect(stated.ok).toBe(true);
+}, 30_000);
 
 test('a y/n parked by a connection that ends stays offered, and the next client settles it', async () => {
   const model = new StubModel().start();
