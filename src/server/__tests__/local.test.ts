@@ -527,9 +527,16 @@ test('post a closed session: an honest refusal, no row of any kind', async () =>
 test('resume and post name a session, never another kind of conversation', async () => {
   const model = new ScriptedModel();
   const { brain, client } = clientOn(model);
-  const task = brain.registry.fresh({ kind: 'task', policy: { kind: 'ask' } });
+  const others = [
+    brain.registry.fresh({ kind: 'task', policy: { kind: 'ask' } }),
+    // A subagent is the child branch of `Conversation.receive`: without the session guard
+    // it would take the message with no outside origin at all.
+    brain.registry.fresh({ kind: 'subagent', policy: { kind: 'ask' } }),
+  ];
 
-  expect(await client.resume(task.key, 'hello')).toEqual({ refused: `resume: ${task.key} is not a session` });
-  expect(await client.post(task.key, 'data')).toEqual({ refused: `post: ${task.key} is not a session` });
+  for (const other of others) {
+    expect(await client.resume(other.key, 'hello')).toEqual({ refused: `resume: ${other.key} is not a session` });
+    expect(await client.post(other.key, 'data')).toEqual({ refused: `post: ${other.key} is not a session` });
+  }
   expect(model.requests).toHaveLength(0);
 });

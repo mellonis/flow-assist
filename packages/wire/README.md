@@ -25,10 +25,12 @@ The answer verbs (`answerConfirm`, `answerAsk`, `setQuestion`, `answerQuestion`,
 submit wins) or `refused` in its own words. `markRead` moves a session's `done` to `idle`,
 changing nothing else.
 
-`send`, `enqueue` and `resume` are PERSON-VOICED: they write what the person writes.
-`send` and `enqueue` carry an OPTIONAL `origin`; absent means a wagon-1 client and today's
-behaviour. `resume` writes the person's own words into a living session (idle → a turn,
-working → the person's queue; a closed one is refused) and requires `origin`. On every
+`send`, `enqueue` and `resume` are PERSON-VOICED: they write what the person writes —
+except `send` with `opts.fromInbox`, which lands the text as a `bg` DATA row for the inbox
+(the follow-up turn), not as the person's words. `send` and `enqueue` carry an OPTIONAL
+`origin`; absent means a wagon-1 client and today's behaviour. `resume` writes the
+person's own words into a living session (idle → a turn, working → the person's queue; a
+closed one is refused) and requires `origin`. On every
 person-voiced verb a declared `origin` must be `person`: `plugin` is refused (post the data
 with `post`), and `model-shell` is refused. `post` is outside data only: `origin` is
 required and must be `plugin`; `person` is refused (use `resume`), and `model-shell` is

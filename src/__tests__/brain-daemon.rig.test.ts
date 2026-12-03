@@ -13,7 +13,7 @@ import type { BrainEvent } from '../server/protocol';
 import { askKey } from '../assistant/ask';
 import { acquireLock } from '../assistant/sessions';
 import { settleUntil as settleUntilShared } from './helpers/scripted';
-import { listTree } from './helpers/session-files';
+import { homeIn, listTree, sessionFiles, sessionIdOf } from './helpers/session-files';
 
 const settleUntil = (ok: () => boolean, ms = 20_000) => settleUntilShared(ok, { ms });
 const ROOT = process.cwd();
@@ -327,18 +327,17 @@ const lastUser = (body: { messages: Array<{ role: string; content?: unknown }> }
 const journalLines = (file: string): Array<Record<string, unknown>> =>
   fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
 
-// The daemon's first session journal on disk, as it stands now.
+// The daemon's session journal on disk, as it stands now.
 const journalOf = (daemon: Daemon, id: string): Array<Record<string, unknown>> => {
-  // The session's OWN journal, never merely the first one in the tree.
-  const file = listTree(daemon.sessions).find((name) => path.basename(name) === `${id}.log.jsonl`);
-  return file ? journalLines(path.join(daemon.sessions, file)) : [];
+  const file = path.join(homeIn(daemon.sessions, id), `${id}.log.jsonl`);
+  return fs.existsSync(file) ? journalLines(file) : [];
 };
 
-// The id of the one session a daemon runs, as its mirror names it.
+// The id of the one session a daemon runs, as its saved state file names it.
 const sessionIdNow = (daemon: Daemon): string => {
-  const file = mirrors(daemon)[0]?.file;
-  if (!file) throw new Error('no session mirror yet');
-  return path.basename(file).replace(/\.state\.json$/, '');
+  const file = sessionFiles(daemon.sessions)[0];
+  if (!file) throw new Error('no session state yet');
+  return sessionIdOf(file);
 };
 
 // The daemon's exit, awaited with a deadline: a shutdown that hangs fails the pin instead
@@ -1406,7 +1405,7 @@ test('resume an idle session over the wire: the text runs as the person\'s own t
   await settleUntil(() => ends.length === 2, 20_000);
 
   // The journal says which origin wrote, once.
-  await settleUntil(() => mirrors(daemon).length > 0, 10_000);
+  await settleUntil(() => sessionFiles(daemon.sessions).length > 0, 10_000);
   const notes = journalOf(daemon, sessionIdNow(daemon)).filter((line) => line.role === 'note' && String(line.text).includes('asked to resume from outside'));
   expect(notes).toHaveLength(1);
   expect(String(notes[0]!.text)).toContain('origin: person');
@@ -1482,7 +1481,7 @@ test('post lands as framed plugin data over the wire and never as the person\'s 
   expect(client.draw('desk').messages.some((r) => r.role === 'user' && r.content === 'outside data over the wire')).toBe(false);
   await settleUntil(() => ends.length === 2, 20_000);
 
-  await settleUntil(() => mirrors(daemon).length > 0, 10_000);
+  await settleUntil(() => sessionFiles(daemon.sessions).length > 0, 10_000);
   const notes = journalOf(daemon, sessionIdNow(daemon)).filter((line) => line.role === 'note' && String(line.text).includes('posted from outside'));
   expect(notes).toHaveLength(1);
   expect(String(notes[0]!.text)).toContain('origin: plugin');

@@ -231,7 +231,8 @@ const ConfirmPrompt = z.looseObject({
 }).meta({ id: 'ConfirmPrompt', description: "A y/n the chat's own flows open." });
 
 // Who wrote a message into a living session: the person's own voice, a plugin's (data,
-// framed as such), or a process a model's command started — refused by both write verbs.
+// framed as such), or a process a model's command started. `send`, `enqueue`, `resume` and
+// `post` carry it; the daemon refuses a voice the verb does not take.
 const WriteOrigin = z.enum(['person', 'plugin', 'model-shell'])
   .meta({ id: 'WriteOrigin', description: 'Who wrote a message into a living session.' });
 
