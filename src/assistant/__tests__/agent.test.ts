@@ -1033,6 +1033,25 @@ test('the plan reminder goes only to a result of work that ran, never to a faile
   expect(byId('c4')).not.toContain(PLAN_REMINDER);
 });
 
+test('the plan reminder never rides a set_outcome result: bookkeeping is not work', async () => {
+  assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
+  const plan = createPlan();
+  plan.exec({ action: 'add', items: ['a', 'b'] });
+  let n = 0;
+  const fakeRound = async () => (++n === 1
+    ? { content: '', toolCalls: [{ id: 'c1', name: 'set_outcome', arguments: '{"status":"done"}' }] }
+    : { content: 'done', toolCalls: [] });
+  const recorded: unknown[] = [];
+  const res = await agentChat([{ role: 'user', content: 'hi' }], {
+    baseUrl: 'http://x', model: 'm', token: 't', onLiveCommit: () => {}, onLive: () => {},
+    toolCtx: { plan, setOutcome: (o: unknown) => { recorded.push(o); } }, chatRound: fakeRound as any,
+  });
+  const result = res.transcript.find((m) => m.role === 'tool')!;
+  expect(String(result.content)).toContain('Outcome recorded');
+  expect(String(result.content)).not.toContain(PLAN_REMINDER);
+  expect(recorded).toHaveLength(1);
+});
+
 test('a known secret leaves a turn nowhere: not the result sent, the run, its raw data, a view, a change, the streamed answer or its reasoning', async () => {
   const { buildSecretSet, setActiveSecrets } = await import('../secrets');
   const token = 'agent-secret-value-1234567890';

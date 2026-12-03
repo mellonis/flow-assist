@@ -19,6 +19,7 @@ import { tildePath } from '../assistant/shell.js';
 import { openInBrowser } from '../runtime/services.js';
 import { inBackgroundWork, inUnattachedWork } from '../runtime/background-work.js';
 import { type ChildSpec, type ChildStart, type OutcomeInput, type TaskWrites } from '../assistant/conversation-types.js';
+import { outcomeInput } from '../assistant/outcome.js';
 import { planAgentStart, type AgentStarter } from '../assistant/agent-model.js';
 import { roleStart } from '../assistant/model-roles.js';
 import { SKILL_FILE_MAX_CHARS, skillToolResult } from '../assistant/skill-model.js';
@@ -279,11 +280,9 @@ export type { TodoItem, TodoStatus } from '../assistant/plan.js';
 const processPlan = createPlan();
 
 // ─── The model's outcome ──────────────────────────────────────────────────────
-// How long one line of a declaration may be: `summary` is one line and `artifact` a
-// reference, and both are held to the memory entry's rule (MEMORY_TEXT_MAX, 300 code
-// points) — an over-long value is REFUSED, named with its cap, never cut: the model
-// re-says it shorter instead of the session keeping half a sentence.
-export const OUTCOME_TEXT_MAX = 300;
+// The shape a declaration can take — one clean line per value within the memory entry's
+// cap and the conversation's own stamp — is held in src/assistant/outcome.ts, which the
+// conversation enforces on its own terms.
 
 // ─── The model's config write ─────────────────────────────────────────────────
 // `config_set` changes only a key its schema node marks (src/config/schema.ts), in the
@@ -923,25 +922,20 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
       case 'set_outcome': {
         // The declaration is the SESSION's: the conversation stamps the time, journals
         // one note row and saves the session (a tool never writes the journal itself).
-        // A task, a subagent and a one-shot run have no session to keep it in.
+        // A task, a subagent and a one-shot run keep no session — the tool is withheld
+        // from all three, and this is the word a bare call gets.
         const record = ctx.setOutcome;
         if (typeof record !== 'function') return 'set_outcome: there is no session here to record an outcome in.';
-        // The schema refuses either first; a caller that checks nothing gets the tool's
-        // own word rather than a session marked with a status the union does not hold.
-        const status = args.status;
-        if (status !== 'done' && status !== 'failed') return 'set_outcome: status must be "done" or "failed" — nothing was recorded.';
-        // One line each: a break the model wrote becomes a space (the note row and the
-        // mirror draw a line, not a paragraph).
-        const clean = (v: unknown): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
-        const artifact = clean(args.artifact);
-        const summary = clean(args.summary);
-        for (const [key, text] of [['artifact', artifact], ['summary', summary]] as const) {
-          const len = [...text].length;
-          if (len > OUTCOME_TEXT_MAX) return `set_outcome: ${key} is ${len} characters — ${OUTCOME_TEXT_MAX} at most. Nothing was recorded.`;
-        }
-        record({ status, ...(artifact ? { artifact } : {}), ...(summary ? { summary } : {}) });
-        const what = artifact || summary;
-        return `Outcome recorded: ${status}${what ? ` · ${what}` : ''}. It is saved with the session and replaces any earlier outcome.`;
+        // The shape is the conversation's to hold (src/assistant/outcome.ts); the tool
+        // speaks the same refusal and records only what the conversation would keep.
+        // The schema refuses an argument first; a caller that checks nothing gets the
+        // tool's own word rather than a session marked with a status the union does not
+        // hold.
+        const made = outcomeInput({ status: args.status, artifact: args.artifact, summary: args.summary });
+        if (typeof made === 'string') return made;
+        record(made);
+        const what = made.artifact || made.summary;
+        return `Outcome recorded: ${made.status}${what ? ` · ${what}` : ''}. It is saved with the session and replaces any earlier outcome.`;
       }
       default:
         throw new Error(`Unknown tool: ${name}`);

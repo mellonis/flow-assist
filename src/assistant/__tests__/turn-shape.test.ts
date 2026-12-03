@@ -36,13 +36,15 @@ test('a task turn: the worker prompt, twelve rounds, no tail, no boundary, no re
   expect(o.beforeRequest).toBeUndefined();
   expect(o.toolCtx.recall).toBeUndefined();
   expect(o.toolCtx.askUser).toBeUndefined();
-  expect(o.withholdTools).toEqual(['ask_user', 'answer_child']);
+  expect(o.withholdTools).toEqual(['ask_user', 'answer_child', 'set_outcome']);
   expect(await o.confirmWrite('run_command', {}, '')).toBe(false);
 });
 
 test('a task turn\'s prompt asks for its assumptions, and `ask_user` is not among its tools; the one-shot keeps it listed', () => {
   expect(workerPrompt('x')).toContain('Where the task leaves something open, make a reasonable assumption, carry on, and name each assumption in your result.');
-  expect(TASK_WITHHELD).toEqual(['ask_user', 'answer_child']);
+  // The session keeps the declaration's tool; a child and a one-shot record nothing.
+  expect(TASK_WITHHELD).toEqual(['ask_user', 'answer_child', 'set_outcome']);
+  expect(SESSION_WITHHELD).not.toContain('set_outcome');
   expect(ONESHOT_WITHHELD).not.toContain('ask_user');
 });
 

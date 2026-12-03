@@ -789,8 +789,8 @@ past incident may motivate a rule; keep the rule, drop the incident.
   session file as an additive `outcome?` field; `version` stays `1` and no
   `status` union grows a value (a reader's enum is closed). No y/n: it changes
   session state, never anything of the person's. A child's result is its report
-  and a one-shot run has no session — there the tool says it has nowhere to
-  record one.
+  and a one-shot run has no session, so where there is no session to record in
+  the tool is withheld — a tool that can never work is not offered.
 - **`!!command` runs an INTERACTIVE program and hands its recording to the
   model** — through `services.suspend`, under `script`, `$0` a neutral name
   (`!!`, never the temp file's path — bash errors for a SOURCED file name the

@@ -1421,7 +1421,7 @@ export async function agentChat(
         const sent = tc.name === SKILL_TOOL ? modelToolResult(outcome, detailStr) : capToolResult(modelToolResult(outcome, detailStr), resultCap);
         const kept = outcome === 'ok' || outcome === 'applied' ? keptRaw(sent, whole === undefined ? detailStr : whole) : {};
         current.push({ role: 'tool', tool_call_id: tc.id, content: sent, ...(outcome !== 'error' && attached.length ? { images: attached } : {}), ...kept });
-        if ((outcome === 'ok' || outcome === 'applied') && tc.name !== 'todo') workAt = current.length - 1;
+        if ((outcome === 'ok' || outcome === 'applied') && tc.name !== 'todo' && tc.name !== 'set_outcome') workAt = current.length - 1;
         logRun({ name: tc.name, write, outcome, detail: detailStr, args: parsed });
         const run: ToolRun = { id: tc.id, name: tc.name, args: parsed, write, outcome, detail: detailStr };
         if (outcome !== 'error' && changes.length) run.changes = changes;
@@ -1432,7 +1432,8 @@ export async function agentChat(
         opts.onToolRun?.(run);
       }
       // The plan says what the turn works on only when the model marks it. A round in
-      // which work ran (a call that came back ok or applied, any tool but `todo`) while
+      // which work ran (a call that came back ok or applied, any tool but the
+      // bookkeeping ones — `todo` and `set_outcome`) while
       // the plan has items pending and none in progress gets ONE reminder, once per
       // turn: appended to the last such result — never to a declined or failed one —
       // after the cap so it cannot be cut, and never shown to the person (`run.detail`

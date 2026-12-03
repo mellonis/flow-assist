@@ -271,7 +271,8 @@
   project is the chat's session's once it has one, else where the shell is
   (`currentProject`).
   A session is ONE object: the screen list, the conversation's `api` (what the model is sent),
-  its `summary`, the plan, the usage reading, the ↑/↓ prompts, the unsent draft, the
+  its `summary`, the plan, how its work ended (`outcome`, the `set_outcome` declaration,
+  absent — it has not said), the usage reading, the ↑/↓ prompts, the unsent draft, the
   loaded tools (`tools`), the model it runs (`model`, absent — `ai.model`) and the
   shell's directory (`shellCwd`, re-checked against the roots when used) —
   three views of one conversation, saved together or not at all. Not saved: an answer

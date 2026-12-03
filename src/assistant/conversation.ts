@@ -38,6 +38,7 @@ import type { ToolDef } from '../loader/tools.js';
 import { workspaceFor } from './workspace.js';
 import { asBackgroundWork, asConversationWork, asForegroundWork, outsideWork, workOwner } from '../runtime/background-work.js';
 import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type SendOptions, type TurnEnd, type TreeNode, type ViewPort } from './conversation-types.js';
+import { outcomeInput } from './outcome.js';
 import {
   applySession, closeOwnFile, currentProject, ensureSessionId, journal, journaledChatLLM, journalTo, journalToOwnFile, keepPersonWork, markRead, markSeen, newSubJournalId, persist, pushNote,
   releaseLockOf, writeSession, NO_FILE,
@@ -1174,12 +1175,16 @@ export class Conversation {
 
   // How this conversation's work ended: `set_outcome`'s declaration, recorded on the
   // session itself. One note row tells the person and the journal; the field rides the
-  // session file. The stamp is the conversation's own — a model cannot send a time.
+  // session file. The stamp is the conversation's own — a model cannot send a time —
+  // and the shape is the conversation's to hold (src/assistant/outcome.ts): one clean
+  // line within the cap, or a refusal and nothing recorded.
   setOutcome(o: OutcomeInput): void {
+    const made = outcomeInput(o);
+    if (typeof made === 'string') throw new Error(made);
     const outcome: Outcome = {
-      status: o.status,
-      ...(o.artifact ? { artifact: o.artifact } : {}),
-      ...(o.summary ? { summary: o.summary } : {}),
+      status: made.status,
+      ...(made.artifact ? { artifact: made.artifact } : {}),
+      ...(made.summary ? { summary: made.summary } : {}),
       at: new Date().toISOString(),
     };
     this.outcome = outcome;

@@ -57,6 +57,7 @@ import { addCalls, callRun, readChange, readParts, type CallRun, type TurnPart }
 import type { ChangeView } from './diff.js';
 import type { TokenUsage } from './agent.js';
 import type { Outcome } from './conversation-types.js';
+import { OUTCOME_AT, outcomeInput } from './outcome.js';
 
 export const SESSION_VERSION = 1;
 // What the state file keeps of a long conversation: the summary plus this many latest
@@ -368,18 +369,24 @@ export function saveSession(dir: string, s: Session): SessionFingerprint {
 // A saved subject; an old session may hold a number there.
 const subjectOf = (v: unknown): string | null => (typeof v === 'string' || typeof v === 'number' ? String(v) : null);
 
-// A saved outcome, held to the closed status union: a value a reader could not name
-// (a hand edit, a file from a future host) reads as no outcome at all — a session is
-// never dropped for it. The stamp is the conversation's, and only a non-empty one counts.
+// A saved outcome, held to the closed status union and the declaration's own shape
+// (src/assistant/outcome.ts): a value a reader could not name (a hand edit, a file from a
+// future host) reads as no outcome at all — a session is never dropped for it. A break a
+// hand wrote becomes a space, exactly as the writer cleaned it; a value over the cap or a
+// stamp that is not the conversation's ISO instant reads as no declaration. The stamp is
+// the conversation's, and only one in its shape counts.
 const outcomeRead = (v: unknown): Outcome | undefined => {
   if (!v || typeof v !== 'object') return undefined;
   const o = v as Record<string, unknown>;
-  if (o.status !== 'done' && o.status !== 'failed') return undefined;
-  if (typeof o.at !== 'string' || !o.at) return undefined;
-  const text = (k: 'artifact' | 'summary'): string | undefined => (typeof o[k] === 'string' && (o[k] as string).trim() ? (o[k] as string) : undefined);
-  const artifact = text('artifact');
-  const summary = text('summary');
-  return { status: o.status, at: o.at, ...(artifact ? { artifact } : {}), ...(summary ? { summary } : {}) };
+  if (typeof o.at !== 'string' || !OUTCOME_AT.test(o.at)) return undefined;
+  const made = outcomeInput({ status: o.status, artifact: o.artifact, summary: o.summary });
+  if (typeof made === 'string') return undefined;
+  return {
+    status: made.status,
+    at: o.at,
+    ...(made.artifact ? { artifact: made.artifact } : {}),
+    ...(made.summary ? { summary: made.summary } : {}),
+  };
 };
 
 // Views as a session keeps them: records — the renderer's kind and the tool's data —

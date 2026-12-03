@@ -7,9 +7,11 @@ import { afterEach, expect, test } from 'bun:test';
 import { execChatTool, assembleToolRegistry, chatToolDefs } from '../../loader/tools.ts';
 import { toolArgsError } from '../tool-args.ts';
 import { closeRigs, conversationRig } from '../../__tests__/helpers/conversation.ts';
-import { ScriptedModel } from '../../__tests__/helpers/scripted.ts';
+import { firstUser, type RecordedRequest, ScriptedModel } from '../../__tests__/helpers/scripted.ts';
 import { homeIn } from '../../__tests__/helpers/session-files.ts';
-import { saveSession } from '../sessions.ts';
+import { loadSession, saveSession } from '../sessions.ts';
+import { OUTCOME_TEXT_MAX } from '../outcome.ts';
+import { MEMORY_TEXT_MAX } from '../../runtime/services/memory.ts';
 
 afterEach(() => { closeRigs(); });
 
@@ -105,11 +107,106 @@ test('an artifact or a summary over the cap is refused, and nothing is recorded'
   const ran: unknown[] = [];
   const setOutcome = (o: unknown) => { ran.push(o); };
   const long = 'x'.repeat(301);
-  for (const args of [{ status: 'done', summary: long }, { status: 'done', artifact: long }]) {
+  // 151 emoji are 302 characters to the measure memory counts by and 151 code points:
+  // one measure of "one short line" runs through the host, and this holds the cap to it.
+  for (const args of [{ status: 'done', summary: long }, { status: 'done', artifact: long }, { status: 'done', summary: '👍'.repeat(151) }]) {
     const res = await execChatTool('set_outcome', args, { setOutcome });
     expect(String(res)).toContain('300');
   }
   expect(ran).toEqual([]);
   // A caller with no session to record in (a bare run) is told so, not left guessing.
   expect(String(await execChatTool('set_outcome', { status: 'done' }, {}))).toContain('no session');
+  // One measure of "one short line" runs through the host: the outcome's cap IS the
+  // memory entry's, so the two never drift apart.
+  expect(OUTCOME_TEXT_MAX).toBe(MEMORY_TEXT_MAX);
+});
+
+// The tool names a request offered the model — the wire is the boundary the
+// withholding draws (`withholdTools` keeps a name out of `toolByName`, the catalog
+// and the request).
+const offered = (req: RecordedRequest) => ((req.tools ?? []) as { function: { name: string } }[]).map((t) => t.function.name);
+
+test('a task child is not offered set_outcome at all, and records no outcome', async () => {
+  const model = new ScriptedModel();
+  const task = model.when((req) => firstUser(req).includes('TASK:'));
+  // The model tries to declare anyway; nothing may come of it.
+  task.script([{ tool: 'set_outcome', args: { status: 'done', artifact: '!123' } }], [{ text: 'Ran.' }]);
+  model.script([{ text: 'Starting.' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('start the task');
+  await rig.idle();
+  const started = rig.conv.startChild({ kind: 'task', label: 'job', prompt: 'TASK: run the linter', by: 'person' }, 'job');
+  if ('refused' in started) throw new Error(started.refused);
+  await started.child.send('TASK: run the linter');
+  await rig.until(() => !started.child.busy);
+  // The session the work is for keeps the declaration's tool; the child is offered
+  // none of it — a tool that can never work is not offered.
+  expect(offered(model.requests[0]!)).toContain('set_outcome');
+  expect(offered(task.requests[0]!)).not.toContain('set_outcome');
+  // A call the tool list never held answers so, without running.
+  const tried = started.child.api.find((m) => m.role === 'tool');
+  expect(String(tried?.content)).toContain('Unknown tool');
+  // A child's word about its work is its report — never the session's outcome.
+  expect(started.child.outcome).toBeUndefined();
+});
+
+test('a one-shot run is not offered set_outcome at all, and records no outcome', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', artifact: '!123' } }], [{ text: 'Ran.' }]);
+  const rig = conversationRig(model, { kind: 'oneshot', policy: { kind: 'none' } });
+  await rig.conv.send('run the linter once');
+  await rig.idle();
+  // A one-shot run keeps no session — there is nowhere to record one.
+  expect(offered(model.requests[0]!)).not.toContain('set_outcome');
+  expect(rig.conv.outcome).toBeUndefined();
+});
+
+test('the conversation owns the declaration\'s shape: one clean line within the cap', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'Hi.' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('go');
+  await rig.idle();
+  // A break the caller wrote becomes a space — the note row and the mirror draw a line.
+  rig.conv.setOutcome({ status: 'done', artifact: 'a\nb' });
+  expect(rig.conv.outcome).toMatchObject({ status: 'done', artifact: 'a b' });
+  expect(noteLines(rig)).toEqual(['Outcome: done · a b']);
+  // A value over the cap is refused whole, and the declaration earlier stands as it did.
+  expect(() => rig.conv.setOutcome({ status: 'failed', summary: 'x'.repeat(301) })).toThrow('300');
+  expect(rig.conv.outcome).toMatchObject({ status: 'done', artifact: 'a b' });
+  expect(rig.conv.outcome!.summary).toBeUndefined();
+});
+
+test('a saved outcome is read only where it holds the shape the mirror relies on', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'Hi.' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('go');
+  await rig.idle();
+  rig.conv.setOutcome({ status: 'done', artifact: '!123' });
+  rig.conv.save();
+  const id = rig.conv.sessionId;
+  const home = homeIn(rig.sessionsDir!, id)!;
+  const file = rig.sessionFile(id)!;
+  const at = new Date().toISOString();
+  // A break in a hand-edited line becomes a space — clean symmetrical with the writer.
+  saveSession(home, { ...file, outcome: { status: 'done', artifact: 'a\nb', at } });
+  expect(loadSession(home, id)!.outcome).toMatchObject({ status: 'done', artifact: 'a b', at });
+  // A value over the cap reads as no declaration at all...
+  saveSession(home, { ...file, outcome: { status: 'done', summary: 'x'.repeat(301), at } });
+  expect(loadSession(home, id)!.outcome).toBeUndefined();
+  // ...and one within it, kept.
+  saveSession(home, { ...file, outcome: { status: 'done', summary: 'x'.repeat(300), at } });
+  expect(loadSession(home, id)!.outcome).toMatchObject({ summary: 'x'.repeat(300) });
+  // The stamp is the conversation's own shape — any other reads as no declaration.
+  saveSession(home, { ...file, outcome: { status: 'done', artifact: '!123', at: 'yesterday' } });
+  expect(loadSession(home, id)!.outcome).toBeUndefined();
+});
+
+test('a fresh conversation starts with no outcome', async () => {
+  const { rig } = await declared({ status: 'done', artifact: '!123' });
+  expect(rig.conv.outcome).toBeDefined();
+  // A conversation of its own (/clear, /new) carries none: the declaration lives on
+  // its conversation, never in state riding into the next one.
+  expect(rig.fresh().outcome).toBeUndefined();
 });
