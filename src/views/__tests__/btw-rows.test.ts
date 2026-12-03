@@ -132,6 +132,42 @@ test('only the newest finished aside names the fork action', () => {
   expect(older).not.toContain('fork');
 });
 
+test('the quiet head and the error head are chrome: a drag copies the answer, never the ‡ btw head', async () => {
+  const question = { role: 'btw', content: 'why?', btwId: 'btw-1', cut: { api: 0, mark: '' }, askedAt: 1000 };
+  const answer = { role: 'btw-answer', content: 'Because.', btwId: 'btw-1', duration: 1000 };
+  const base = {
+    width: 80, height: 24,
+    theme: { chat: { userBg: undefined }, log: { bg: undefined }, base: { bg: undefined } },
+    input: '', streaming: false,
+  };
+  // The frame with the exchange: the copied text must start at the content — the
+  // `‡ btw · 1s` head is chrome (the row's first span), never part of a drag's copy.
+  const backend = new TestBackend(80, 24);
+  const handle = await render(h(renderChatModal, { ...base, messages: [question as never, answer as never] } as never), backend);
+  const lines = (backend.lastFrame ?? '').split('\n');
+  const y = lines.findIndex((l) => l.includes('Because.'));
+  expect(y).toBeGreaterThanOrEqual(0);
+  const line = lines[y]!;
+  const x = line.indexOf('‡');
+  expect(x).toBeGreaterThanOrEqual(0);
+  const copy = handle.select({ x, y }, { x: line.length, y });
+  expect(copy.startsWith('‡')).toBe(false);
+  expect(copy).toBe('Because.');
+  handle.unmount();
+
+  // The error row's `‡ btw ` head is chrome the same way.
+  const failed = { role: 'btw-answer', content: '', btwId: 'btw-2', duration: 1200, error: 'the model sent no answer' };
+  const backend2 = new TestBackend(80, 24);
+  const handle2 = await render(h(renderChatModal, { ...base, messages: [failed as never] } as never), backend2);
+  const lines2 = (backend2.lastFrame ?? '').split('\n');
+  const y2 = lines2.findIndex((l) => l.includes('the model sent no answer'));
+  expect(y2).toBeGreaterThanOrEqual(0);
+  const line2 = lines2[y2]!;
+  const copy2 = handle2.select({ x: line2.indexOf('‡'), y: y2 }, { x: line2.length, y: y2 });
+  expect(copy2).toBe('the model sent no answer');
+  handle2.unmount();
+});
+
 test('the hint strip spins ‡ btw while an aside runs', async () => {
   const boot = async (btwPending: number) => {
     const backend = new TestBackend(120, 30);

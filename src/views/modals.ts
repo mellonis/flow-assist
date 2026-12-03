@@ -1533,7 +1533,7 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
         // A failed ask draws `‡ btw` and the failing thing's own words in the error
         // colour, with no quiet line beside them.
         if (error) {
-          rows.push({ role, first: true, spans: [{ text: '‡ btw   ', dim: true }, { text: error, mark: 'error' }] });
+          rows.push({ role, first: true, chrome: 1, spans: [{ text: '‡ btw   ', dim: true }, { text: error, mark: 'error' }] });
         } else {
           // The answer row opens with its quiet line — `btw · 6s · 1.2k tok`, dim —
           // and the answer itself follows at the room that is left. A running answer
@@ -1552,7 +1552,10 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
             spans: li === 0 ? [{ text: head, dim: true }, ...line.spans] : line.spans,
             ...(li === 0 ? (live ? { liveMark: true } : { first: true }) : {}),
             continues: line.continues,
-            chrome: line.chrome ? line.chrome + 1 : line.chrome,
+            // The `‡ btw …` head spacing is chrome, one span of it (`chrome: 1` per the
+            // house rule) — never part of a drag's copy. Only the first row carries the
+            // head; the rest keep the markdown line's own chrome as it is.
+            chrome: li === 0 ? (line.chrome ?? 0) + 1 : line.chrome,
             frame: line.frame,
           }));
         }
