@@ -689,6 +689,9 @@
           "const": "enqueue",
           "type": "string"
         },
+        "origin": {
+          "$ref": "#/$defs/WriteOrigin"
+        },
         "text": {
           "type": "string"
         },
@@ -1073,6 +1076,9 @@
         },
         "opts": {
           "$ref": "#/$defs/SendOpts"
+        },
+        "origin": {
+          "$ref": "#/$defs/WriteOrigin"
         },
         "text": {
           "type": "string"

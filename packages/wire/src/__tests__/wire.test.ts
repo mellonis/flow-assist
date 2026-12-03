@@ -69,6 +69,9 @@ const requests: Record<string, Record<string, unknown>> = {
   resume: { n: 20, op: 'resume', id: 's1', text: 'carry on', origin: 'person' },
   post: { n: 21, op: 'post', id: 's1', text: 'outside data', origin: 'plugin' },
   'resume/model-shell': { n: 22, op: 'resume', id: 's1', text: 'pose', origin: 'model-shell' },
+  'send/voice': { n: 23, op: 'send', id: 's1', text: 'hello', origin: 'person' },
+  'send/model-shell': { n: 24, op: 'send', id: 's1', text: 'pose', origin: 'model-shell' },
+  'enqueue/voice': { n: 25, op: 'enqueue', id: 's1', text: 'later', origin: 'person' },
 };
 
 // Every reply the daemon writes today (src/server/daemon.ts): one per answer shape.

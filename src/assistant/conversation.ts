@@ -903,11 +903,15 @@ export class Conversation {
       if (this.isClosed || this.stopRequested) return { refused: 'the session has stopped' };
       if (origin === 'model-shell') return { refused: 'a model-run process cannot write as the person — post the data instead' };
       if (origin !== 'person') return { refused: 'only the person resumes a session — post outside data instead' };
-      // The record says which origin wrote; the text itself is the person's, by the same
-      // seam the chat's own message takes.
-      this.noteRow(`resumed from outside (origin: ${origin})`);
-      if (this.busy) { this.enqueue(q); return { sent: 'queued' }; }
+      // The record says which origin wrote, and what happened to the write: a queued one
+      // says so, and nothing is written before the queue or the turn has taken it.
+      if (this.busy) {
+        this.enqueue(q);
+        this.noteRow(`asked to resume from outside (origin: ${origin}) — queued`);
+        return { sent: 'queued' };
+      }
       void this.send(q);
+      this.noteRow(`asked to resume from outside (origin: ${origin})`);
       return { sent: 'started' };
     }
     if (!this.staying) return { refused: `${this.label} takes no messages — only a subagent you started does` };
@@ -930,8 +934,9 @@ export class Conversation {
     if (this.isClosed || this.stopRequested) return { refused: 'the session has stopped' };
     if (origin === 'model-shell') return { refused: 'a model-run process cannot write into a session' };
     if (origin !== 'plugin') return { refused: "outside data is posted by a plugin — resume writes the person's words" };
-    this.noteRow(`posted from outside (origin: ${origin})`);
     this.deliver(pluginItem(q));
+    // Only once the inbox has taken it: a refusal leaves no claim of a write.
+    this.noteRow(`posted from outside (origin: ${origin})`);
     return { ok: true };
   }
   // The end of an idle subagent: the parent's journal says it was stopped by the person,

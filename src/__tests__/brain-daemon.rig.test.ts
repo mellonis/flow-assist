@@ -328,9 +328,17 @@ const journalLines = (file: string): Array<Record<string, unknown>> =>
   fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
 
 // The daemon's first session journal on disk, as it stands now.
-const journalOf = (daemon: Daemon): Array<Record<string, unknown>> => {
-  const file = listTree(daemon.sessions).find((name) => name.endsWith('.log.jsonl'));
+const journalOf = (daemon: Daemon, id: string): Array<Record<string, unknown>> => {
+  // The session's OWN journal, never merely the first one in the tree.
+  const file = listTree(daemon.sessions).find((name) => path.basename(name) === `${id}.log.jsonl`);
   return file ? journalLines(path.join(daemon.sessions, file)) : [];
+};
+
+// The id of the one session a daemon runs, as its mirror names it.
+const sessionIdNow = (daemon: Daemon): string => {
+  const file = mirrors(daemon)[0]?.file;
+  if (!file) throw new Error('no session mirror yet');
+  return path.basename(file).replace(/\.state\.json$/, '');
 };
 
 // The daemon's exit, awaited with a deadline: a shutdown that hangs fails the pin instead
@@ -1398,7 +1406,8 @@ test('resume an idle session over the wire: the text runs as the person\'s own t
   await settleUntil(() => ends.length === 2, 20_000);
 
   // The journal says which origin wrote, once.
-  const notes = journalOf(daemon).filter((line) => line.role === 'note' && String(line.text).includes('resumed from outside'));
+  await settleUntil(() => mirrors(daemon).length > 0, 10_000);
+  const notes = journalOf(daemon, sessionIdNow(daemon)).filter((line) => line.role === 'note' && String(line.text).includes('asked to resume from outside'));
   expect(notes).toHaveLength(1);
   expect(String(notes[0]!.text)).toContain('origin: person');
 }, 30_000);
@@ -1473,7 +1482,8 @@ test('post lands as framed plugin data over the wire and never as the person\'s 
   expect(client.draw('desk').messages.some((r) => r.role === 'user' && r.content === 'outside data over the wire')).toBe(false);
   await settleUntil(() => ends.length === 2, 20_000);
 
-  const notes = journalOf(daemon).filter((line) => line.role === 'note' && String(line.text).includes('posted from outside'));
+  await settleUntil(() => mirrors(daemon).length > 0, 10_000);
+  const notes = journalOf(daemon, sessionIdNow(daemon)).filter((line) => line.role === 'note' && String(line.text).includes('posted from outside'));
   expect(notes).toHaveLength(1);
   expect(String(notes[0]!.text)).toContain('origin: plugin');
 }, 30_000);
@@ -1490,14 +1500,14 @@ test('a model-shell origin is refused: the model cannot pose as the person', asy
   await client.send('desk', 'begin');
   await settleUntil(() => ends.length === 1, 20_000);
 
-  // A frame that says it comes from a model-run process is refused for both verbs: it
-  // cannot write the person's words, and it is refused by name, not dropped.
-  const posed = await rawLine(daemon.socket, { n: 95, op: 'resume', id: 'desk', text: 'pose as the person', origin: 'model-shell' });
-  expect(posed).toMatchObject({ n: 95, ok: false });
-  expect(String(posed.error)).toContain('model');
-  const posted = await rawLine(daemon.socket, { n: 96, op: 'post', id: 'desk', text: 'wake the session', origin: 'model-shell' });
-  expect(posted).toMatchObject({ n: 96, ok: false });
-  expect(String(posted.error)).toContain('model');
+  // A frame that says it comes from a model-run process is refused on every person-voiced
+  // verb — resume, send and enqueue — and on post: it cannot write the person's words, and
+  // it is refused by name, not dropped.
+  for (const [n, op] of [[95, 'resume'], [96, 'post'], [97, 'send'], [98, 'enqueue']] as const) {
+    const posed = await rawLine(daemon.socket, { n, op, id: 'desk', text: 'pose as the person', origin: 'model-shell' });
+    expect(posed).toMatchObject({ n, ok: false });
+    expect(String(posed.error)).toContain('model');
+  }
 
   // A client process marked the same way says so itself: the seam is its own environment
   // (`FLOW_ASSIST_MODEL_SHELL=1`, src/config/load.ts), so the daemon reads the marking
@@ -1507,9 +1517,72 @@ test('a model-shell origin is refused: the model cannot pose as the person', asy
     const refused = await client.resume('desk', 'pose as the person');
     expect('refused' in refused).toBe(true);
     expect(String((refused as { refused: string }).refused)).toContain('model');
+    // The send verb carries the same origin and is refused the same way.
+    expect(await client.send('desk', 'pose as the person')).toBe(false);
   } finally {
     delete process.env.FLOW_ASSIST_MODEL_SHELL;
   }
   // Nothing was started by any refusal.
   expect(model.requests).toHaveLength(1);
+}, 30_000);
+
+test('the voice each verb carries: plugin resume and person post are refused, absent origin is today', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'the first answer' }], [{ text: 'the legacy answer' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+
+  await client.send('desk', 'begin');
+  await settleUntil(() => ends.length === 1, 20_000);
+
+  // `resume` is the person's voice only: a plugin is told to post its data instead.
+  const byPlugin = await rawLine(daemon.socket, { n: 101, op: 'resume', id: 'desk', text: 'a plugin speaks', origin: 'plugin' });
+  expect(byPlugin).toMatchObject({ n: 101, ok: false });
+  expect(String(byPlugin.error)).toContain('post outside data');
+  // `post` is outside data only: a person is told to resume.
+  const byPerson = await rawLine(daemon.socket, { n: 102, op: 'post', id: 'desk', text: 'the person speaks', origin: 'person' });
+  expect(byPerson).toMatchObject({ n: 102, ok: false });
+  expect(String(byPerson.error)).toContain('resume writes');
+  // Every person-voiced verb carries the same rule for a declared plugin voice.
+  for (const [n, op] of [[104, 'send'], [105, 'enqueue']] as const) {
+    const byPluginVoice = await rawLine(daemon.socket, { n, op, id: 'desk', text: 'a plugin speaks', origin: 'plugin' });
+    expect(byPluginVoice).toMatchObject({ n, ok: false });
+    expect(String(byPluginVoice.error)).toContain('post outside data');
+  }
+
+  // A wagon-1 client states no origin: today's behaviour stands, and the send runs.
+  const legacy = await rawLine(daemon.socket, { n: 103, op: 'send', id: 'desk', text: 'a legacy sender' });
+  expect(legacy).toMatchObject({ n: 103, ok: true, accepted: true });
+  await settleUntil(() => model.requests.length === 2, 20_000);
+  expect(lastUser(model.requests[1]!)).toBe('a legacy sender');
+  await settleUntil(() => ends.length === 2, 20_000);
+}, 30_000);
+
+test('post a working session over the wire: it waits outside the turn and lands framed after', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'the first answer' }]).holdNext();
+  model.script([{ text: 'read the data' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+
+  await client.send('desk', 'begin');
+  await settleUntil(() => model.requests.length === 1, 20_000);
+  expect(await client.post('desk', 'outside while working')).toEqual({ ok: true });
+  // It never enters the running turn.
+  expect(model.requests).toHaveLength(1);
+  expect(lastUser(model.requests[0]!)).not.toContain('outside while working');
+
+  model.release();
+  await settleUntil(() => model.requests.length === 2, 20_000);
+  const sent = lastUser(model.requests[1]!);
+  expect(sent).toContain('[A message from a plugin');
+  expect(sent).toContain('<plugin-message');
+  expect(sent).toContain('outside while working');
+  await settleUntil(() => ends.length === 2, 20_000);
 }, 30_000);

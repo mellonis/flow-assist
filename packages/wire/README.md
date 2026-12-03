@@ -23,11 +23,23 @@ removing or renaming a property, changing a type, tightening `required`, or shri
 The answer verbs (`answerConfirm`, `answerAsk`, `setQuestion`, `answerQuestion`,
 `stepParentAsk`) carry the ask's fate under a reply's `outcome`: `applied`, `stale` (first
 submit wins) or `refused` in its own words. `markRead` moves a session's `done` to `idle`,
-changing nothing else. `resume` writes the person's own words into a living session (idle →
-a turn, working → the person's queue; a closed one is refused), and `post` writes outside
-data framed as a plugin's message. Both carry an `origin` (`person`, `plugin`,
-`model-shell`), and the daemon refuses a model-run process so it never poses as the
-person.
+changing nothing else.
+
+`send`, `enqueue` and `resume` are PERSON-VOICED: they write what the person writes.
+`send` and `enqueue` carry an OPTIONAL `origin`; absent means a wagon-1 client and today's
+behaviour. `resume` writes the person's own words into a living session (idle → a turn,
+working → the person's queue; a closed one is refused) and requires `origin`. On every
+person-voiced verb a declared `origin` must be `person`: `plugin` is refused (post the data
+with `post`), and `model-shell` is refused. `post` is outside data only: `origin` is
+required and must be `plugin`; `person` is refused (use `resume`), and `model-shell` is
+refused.
+
+The `origin` is a CLAIM, not a proof. A same-user process can forge it — it could write the
+session files themselves. The socket is `0600` in the host state dir, so the boundary is the
+machine's user by construction. What the marking stops is the accident:
+`FLOW_ASSIST_MODEL_SHELL=1` marks a process spawned from a model-run command, its client
+declares `model-shell`, and the person-voiced verbs refuse it. A client that cannot
+establish the person's voice writes `post`, never `resume`, `send` or `enqueue`.
 
 ## Writing a client from the artifact
 

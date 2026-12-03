@@ -306,8 +306,10 @@ export function childResultText(label: string, r: ChildResult): string {
 }
 // Who wrote a message into a living session from another process: the person's own voice,
 // a plugin's (data, framed as such), or a process a model's command started — which never
-// writes the person's words.
-export type WriteOrigin = 'person' | 'plugin' | 'model-shell';
+// writes the person's words. One runtime list, so the type and the daemon's validation
+// cannot drift apart; the wire's `WriteOrigin` enum is pinned to it by a test.
+export const WRITE_ORIGINS = ['person', 'plugin', 'model-shell'] as const;
+export type WriteOrigin = (typeof WRITE_ORIGINS)[number];
 // One thing that reaches a conversation's inbox from outside: a child's result, a child's
 // question, or a plugin's post. `from` says who wrote it; `quiet` lands it as a row with no
 // follow-up turn. `askId`: a question's id, which `answer_child` names. A background

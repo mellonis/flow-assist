@@ -264,6 +264,7 @@ export class LocalBrainClient implements BrainClient {
   async resume(id: string, text: string, origin: WriteOrigin = 'person'): Promise<WriteOutcome> {
     const c = this.target(id);
     if (!c) return { refused: notLive('resume', id).error };
+    if (c.kind !== 'session') return { refused: `resume: ${id} is not a session` };
     const sent = c.receive(text, origin);
     return 'refused' in sent ? { refused: `resume: ${sent.refused}` } : { ok: true };
   }
@@ -272,6 +273,7 @@ export class LocalBrainClient implements BrainClient {
   async post(id: string, text: string, origin: WriteOrigin = 'plugin'): Promise<WriteOutcome> {
     const c = this.target(id);
     if (!c) return { refused: notLive('post', id).error };
+    if (c.kind !== 'session') return { refused: `post: ${id} is not a session` };
     const posted = c.post(text, origin);
     return 'refused' in posted ? { refused: `post: ${posted.refused}` } : { ok: true };
   }

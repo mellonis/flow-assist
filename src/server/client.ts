@@ -227,7 +227,8 @@ export class SocketBrainClient implements BrainClient {
   send(id: string, text: string, opts?: { steered?: boolean; fromInbox?: boolean; skill?: { id: string; source: string; path: string; hash: string; framed: string } }): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
       const n = ++this.seq;
-      const body = { n, op: 'send', id, text, ...(opts ? { opts } : {}) };
+      // The person's voice, unless this process is one a model's command started.
+      const body = { n, op: 'send', id, text, ...(opts ? { opts } : {}), origin: inModelShell() ? 'model-shell' : 'person' };
       this.pending.set(n, {
         body,
         take: (got) => resolve(got.accepted !== false),
@@ -275,7 +276,9 @@ export class SocketBrainClient implements BrainClient {
       this.push(body);
     });
   }
-  enqueue(id: string, text: string): void { this.push({ op: 'enqueue', id, text }); }
+  enqueue(id: string, text: string): void {
+    this.push({ op: 'enqueue', id, text, origin: inModelShell() ? 'model-shell' : 'person' });
+  }
 
   // The person's own words into a living session. The origin is what THIS process can
   // establish about itself, read from the same marker the model's commands carry
