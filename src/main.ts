@@ -50,7 +50,7 @@ import { Conversation } from './assistant/conversation.js';
 import { oneShotOutcome } from './assistant/oneshot.js';
 import { createBrain } from './assistant/brain.js';
 import { daemonAnswers, SocketBrainClient } from './server/client.js';
-import { daemonSocketPath, serve, stopDaemon, type StopOutcome } from './server/daemon.js';
+import { daemonSocketPath, serve, startDetachedDaemon, stopDaemon, type DetachOutcome, type StopOutcome } from './server/daemon.js';
 import { exitOnSignals, runExitHooks } from './assistant/sessions.js';
 import { ONESHOT_WITHHELD } from './assistant/conversation-turn.js';
 import { createServices } from './runtime/services.js';
@@ -176,11 +176,11 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
       return;
     case 'serve': {
       // The brain apart: one daemon per state dir, its socket beside the settings. `--stop`
-      // is its own thin command and needs no LLM config; nothing after `serve` but the
-      // flags this build knows is a refusal. The detached raise is Task 2's to build: until
-      // then its parse result earns the usage text, never a foreground daemon in its place.
+      // and `--detach` are thin commands of their own and need no LLM config; nothing after
+      // `serve` but the flags this build knows is a refusal.
       const action = parseServeArgs(parsed.args);
       if (action === 'stop') { await runServeStop(hostStateDir(), io); return; }
+      if (action === 'detach') { await runServeDetach(hostStateDir(), io); return; }
       // A refusal is a failure: the usage text goes to stderr with exit 2, as every other
       // failure of the family does.
       if (action !== 'serve') { printUsage(io.err); process.exitCode = 2; return; }
@@ -216,6 +216,31 @@ export async function runServeStop(
       return;
     case 'failed':
       io.err(redactSecrets(outcome.error));
+      process.exitCode = 1;
+      return;
+  }
+}
+
+// `serve --detach`'s lines, in the CLI family's words: a raised daemon and one already
+// running are both goal states (exit 0) and go to stdout; a raise that did not come up is
+// a failure (exit 1) and goes to stderr, naming the log the child's own words are in —
+// never quoting it, as it can carry a secret. `raise` is the seam a test drives the
+// outcomes through.
+export async function runServeDetach(
+  stateDir: string,
+  io: ConfigIo = consoleIo,
+  raise: (dir: string) => Promise<DetachOutcome> = startDetachedDaemon,
+): Promise<void> {
+  const outcome = await raise(stateDir);
+  switch (outcome.kind) {
+    case 'started':
+      io.out(`flow-assist serve: listening on ${outcome.socket} (pid ${outcome.pid})`);
+      return;
+    case 'running':
+      io.out(`a daemon is already running (pid ${outcome.pid})`);
+      return;
+    case 'failed':
+      io.err(`the daemon did not come up — see ${outcome.log}`);
       process.exitCode = 1;
       return;
   }
@@ -674,6 +699,7 @@ function printUsage(out: (line: string) => void = consoleIo.out): void {
       '  flow-assist serve                 Run the session brain as a daemon (the TUI',
       '                                    attaches to it when its socket answers)',
       '  flow-assist serve --stop          Stop the running session brain',
+      '  flow-assist serve --detach        Raise the daemon detached (-d)',
       '  flow-assist <prompt>              One-shot chat with the loaded tool registry;',
       '                                    it declines every write, as it cannot ask',
       '  flow-assist --allow-writes <prompt>',

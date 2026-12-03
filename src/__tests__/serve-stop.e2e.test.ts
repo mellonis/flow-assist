@@ -1,19 +1,26 @@
-// `flow-assist serve --stop` across a process boundary: a real `bun src/cli.ts serve`
-// child under a temp state dir of its own (`XDG_CONFIG_HOME`), stopped by `stopDaemon` —
-// the lock's pid, the name guard and the bounded wait against a real daemon. The lock and
-// the socket live under the temp dir, never the person's.
+// `flow-assist serve --stop` and `serve --detach` across a process boundary: a real
+// `bun src/cli.ts serve` under a temp state dir (`XDG_CONFIG_HOME`) — raised detached by
+// `startDetachedDaemon`, then stopped by `stopDaemon`: the lock's pid, the socket's
+// answer, the name guard and the bounded wait against a real daemon. The lock, the socket
+// and the serve log live under the temp dir, never the person's.
 import { afterEach, expect, test } from 'bun:test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DAEMON_SOCKET, stopDaemon } from '../server/daemon';
+import { DAEMON_SERVE_LOG, DAEMON_SOCKET, startDetachedDaemon, stopDaemon } from '../server/daemon';
+import { daemonAnswers } from '../server/client';
+import { readLock } from '../assistant/sessions';
 
 const ROOT = process.cwd();
 const dirs: string[] = [];
+const stateDirs: string[] = [];
 const children: ChildProcess[] = [];
 
-afterEach(() => {
+afterEach(async () => {
+  // A detached daemon the test did not reach its own stop for is stopped here; the
+  // parent's `stopDaemon` keeps the run from leaving a process behind.
+  for (const stateDir of stateDirs.splice(0)) await stopDaemon(stateDir);
   for (const child of children.splice(0)) { try { child.kill('SIGKILL'); } catch { /* gone */ } }
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -24,15 +31,17 @@ async function waitFor(ok: () => boolean, ms: number): Promise<boolean> {
   return ok();
 }
 
-test('serve --stop kills a real detached daemon and a second stop says there is none', async () => {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-serve-stop-')));
-  dirs.push(dir);
+const pidAlive = (pid: number): boolean => {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+};
+
+// The daemon's own files are the temp dir's: nothing of this test reaches the person's
+// state or workspace.
+function makeState(dir: string): { stateHome: string; stateDir: string } {
   const stateHome = path.join(dir, 'state');
   const stateDir = path.join(stateHome, 'flow-assist');
   fs.mkdirSync(stateDir, { recursive: true });
   fs.mkdirSync(path.join(dir, 'root'), { recursive: true });
-  // The daemon's own files are the temp dir's: nothing of this test reaches the person's
-  // state or workspace.
   fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({
     ai: { baseUrl: 'http://127.0.0.1:1', model: 'scripted', toolLoading: 'all' },
     sessions: { dir: path.join(dir, 'sessions') },
@@ -40,6 +49,13 @@ test('serve --stop kills a real detached daemon and a second stop says there is 
     memory: { file: path.join(dir, 'memory.json') },
     workspace: { dir: path.join(dir, 'workspace') },
   }));
+  return { stateHome, stateDir };
+}
+
+test('serve --stop kills a real detached daemon and a second stop says there is none', async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-serve-stop-')));
+  dirs.push(dir);
+  const { stateHome, stateDir } = makeState(dir);
 
   let err = '';
   const proc = spawn('bun', ['src/cli.ts', 'serve'], {
@@ -73,3 +89,41 @@ test('serve --stop kills a real detached daemon and a second stop says there is 
   expect(fs.existsSync(path.join(stateDir, DAEMON_SOCKET))).toBe(false);
   expect(await stopDaemon(stateDir)).toEqual({ kind: 'none' });
 }, 40_000);
+
+test('serve --detach raises a real daemon that then stops through --stop', async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-serve-detach-')));
+  dirs.push(dir);
+  const { stateHome, stateDir } = makeState(dir);
+  stateDirs.push(stateDir);
+  const log = path.join(stateDir, DAEMON_SERVE_LOG);
+  const logBefore = fs.existsSync(log) ? fs.statSync(log).size : 0;
+
+  const outcome = await startDetachedDaemon(stateDir, {
+    deadlineMs: 20_000,
+    env: { ...process.env, NODE_ENV: 'production', XDG_CONFIG_HOME: stateHome, LLM_TOKEN: 'sk-serve-detach-secret-1234' },
+  });
+  if (outcome.kind !== 'started') {
+    const why = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim() : '(no serve log)';
+    throw new Error(`the daemon did not start: ${JSON.stringify(outcome)} — ${why}`);
+  }
+  const pid = outcome.pid;
+
+  // The parent reports a listening daemon only once the socket answers, and the lock names
+  // the holder it reported.
+  expect(outcome.socket).toBe(path.join(stateDir, DAEMON_SOCKET));
+  expect(await daemonAnswers(outcome.socket)).toBe(true);
+  expect(readLock(path.join(stateDir, `${DAEMON_SOCKET}.lock`))?.pid).toBe(pid);
+  // The child's own words went into the serve log, appended behind whatever was there.
+  // The socket answers the instant the listener is up, a tick before the child writes its
+  // own line, so the log is waited for rather than read at that same instant.
+  expect(await waitFor(() => fs.existsSync(log) && fs.statSync(log).size > logBefore, 5_000)).toBe(true);
+  expect(await waitFor(() => fs.readFileSync(log, 'utf8').includes('listening'), 5_000)).toBe(true);
+
+  expect(await stopDaemon(stateDir)).toEqual({ kind: 'stopped', pid });
+
+  // The child is gone, not merely unlocked: the pid the parent reported no longer exists.
+  expect(await waitFor(() => !pidAlive(pid), 10_000)).toBe(true);
+  expect(fs.existsSync(path.join(stateDir, `${DAEMON_SOCKET}.lock`))).toBe(false);
+  expect(fs.existsSync(path.join(stateDir, DAEMON_SOCKET))).toBe(false);
+  expect(await stopDaemon(stateDir)).toEqual({ kind: 'none' });
+}, 60_000);

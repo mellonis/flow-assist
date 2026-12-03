@@ -1,0 +1,158 @@
+// `flow-assist serve --detach`'s thin raise (`startDetachedDaemon`): the same program is
+// re-executed detached, its stdio appended to the serve log, and the parent reports only
+// after the socket answers. The argv builder and the spawn flags are pinned here; the
+// live daemon is the e2e's.
+import { afterEach, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  DAEMON_SERVE_LOG,
+  DAEMON_SOCKET,
+  detachArgv,
+  spawnDetached,
+  startDetachedDaemon,
+  type DetachChild,
+  type DetachSpawn,
+} from '../daemon';
+import { runServeDetach } from '../../main';
+
+const dirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(): string {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-detach-')));
+  dirs.push(dir);
+  return dir;
+}
+
+const lockFile = (dir: string): string => path.join(dir, `${DAEMON_SOCKET}.lock`);
+const serveLog = (dir: string): string => path.join(dir, DAEMON_SERVE_LOG);
+
+// A fake child the seams hand back: its `on('exit')` fires the listener at once, so a
+// child that died before listening is an outcome the test reads without the deadline.
+function fakeChild(pid: number, exit: { code: number | null; signal: NodeJS.Signals | null }): { child: DetachChild; unrefs: () => number } {
+  let unrefs = 0;
+  const child: DetachChild = {
+    pid,
+    unref: () => { unrefs++; },
+    on: (event: 'exit' | 'error', listener: (...args: any[]) => void) => {
+      if (event === 'exit') listener(exit.code, exit.signal);
+      return child;
+    },
+  };
+  return { child, unrefs: () => unrefs };
+}
+
+test('detach re-executes the same program and the argv carries serve for both run modes', () => {
+  // Compiled: the binary re-runs itself; its modules live in the virtual bunfs.
+  expect(detachArgv({ execPath: '/opt/kit/flow-assist', dirname: '/$bunfs/root/src/server' }))
+    .toEqual(['/opt/kit/flow-assist', 'serve']);
+  // From source: the runtime runs the entry script.
+  expect(detachArgv({ execPath: '/usr/local/bin/bun', dirname: '/src/flow-assist/src/server' }))
+    .toEqual(['/usr/local/bin/bun', '/src/flow-assist/src/cli.ts', 'serve']);
+});
+
+test('a live lock holder answers as running and nothing is spawned', async () => {
+  const dir = tempDir();
+  fs.writeFileSync(lockFile(dir), JSON.stringify({ pid: process.pid, host: os.hostname(), token: 'detach-test', at: new Date().toISOString() }));
+  let spawned = 0;
+  let asked = 0;
+  const outcome = await startDetachedDaemon(dir, {
+    spawnChild: () => { spawned++; throw new Error('a second daemon must not be spawned'); },
+    answers: async () => { asked++; return true; },
+  });
+
+  expect(outcome).toEqual({ kind: 'running', pid: process.pid, socket: path.join(dir, DAEMON_SOCKET) });
+  expect(spawned).toBe(0);
+  expect(asked).toBe(0);
+});
+
+test('a child that exits at once reports failed with the log path', async () => {
+  const dir = tempDir();
+  const secret = 'sk-detach-log-secret-1234';
+  // The log can carry anything the child said — a secret included; the outcome names the
+  // file and never quotes it.
+  fs.writeFileSync(serveLog(dir), `${secret}\n`);
+  const { child, unrefs } = fakeChild(4242, { code: 1, signal: null });
+  const outcome = await startDetachedDaemon(dir, {
+    deadlineMs: 200,
+    answers: async () => false,
+    spawnChild: () => child,
+  });
+
+  expect(outcome.kind).toBe('failed');
+  if (outcome.kind !== 'failed') return;
+  expect(outcome.error).toContain('exit 1');
+  expect(outcome.error).not.toContain(secret);
+  expect(outcome.log).toBe(serveLog(dir));
+  expect(unrefs()).toBe(1);
+});
+
+test('the spawn is detached and unreffed — the flags are pinned, not assumed', async () => {
+  const dir = tempDir();
+  const log = serveLog(dir);
+  fs.writeFileSync(log, 'earlier run\n', { mode: 0o600 });
+  let seen: Parameters<DetachSpawn>[2] | null = null;
+  const { child, unrefs } = fakeChild(4242, { code: 0, signal: null });
+  const spawn: DetachSpawn = (command, args, options) => {
+    seen = options;
+    fs.writeSync(options.stdio[2] as number, `child ${command} ${args.join(' ')}\n`);
+    return child;
+  };
+
+  const outcome = await startDetachedDaemon(dir, {
+    answers: async () => true,
+    spawnChild: (argv, logPath) => spawnDetached(argv, logPath, { spawn }),
+  });
+
+  expect(outcome).toEqual({ kind: 'started', pid: 4242, socket: path.join(dir, DAEMON_SOCKET) });
+  expect(seen!.detached).toBe(true);
+  expect(seen!.stdio).toEqual(['ignore', 'ignore', expect.any(Number)]);
+  const text = fs.readFileSync(log, 'utf8');
+  // The file is appended to, never truncated by the parent.
+  expect(text.startsWith('earlier run\n')).toBe(true);
+  expect(text).toContain(process.execPath);
+  expect(text.trimEnd().endsWith('serve')).toBe(true);
+  expect(fs.statSync(log).mode & 0o777).toBe(0o600);
+  expect(unrefs()).toBe(1);
+});
+
+// The dispatch's own lines and exit codes, through the io seam the serve --stop family
+// already uses: a goal state on stdout with no failure, a failure on stderr with exit 1.
+type Sink = { out: string[]; err: string[]; io: { out: (line: string) => void; err: (line: string) => void } };
+
+function sink(): Sink {
+  const out: string[] = [];
+  const err: string[] = [];
+  return { out, err, io: { out: (line) => out.push(line), err: (line) => err.push(line) } };
+}
+
+test('serve --detach says its outcome on the right stream and exit code', async () => {
+  const before = process.exitCode;
+  try {
+    const started = sink();
+    await runServeDetach('/none', started.io, async () => ({ kind: 'started', pid: 42, socket: '/state/flow-assist.sock' }));
+    expect(started.out).toEqual(['flow-assist serve: listening on /state/flow-assist.sock (pid 42)']);
+    expect(started.err).toEqual([]);
+    expect(process.exitCode).toBe(before);
+
+    const running = sink();
+    await runServeDetach('/none', running.io, async () => ({ kind: 'running', pid: 42, socket: '/state/flow-assist.sock' }));
+    expect(running.out).toEqual(['a daemon is already running (pid 42)']);
+    expect(running.err).toEqual([]);
+    expect(process.exitCode).toBe(before);
+
+    const failed = sink();
+    // The outcome's own words are never printed: the log it names can carry a secret.
+    await runServeDetach('/none', failed.io, async () => ({ kind: 'failed', error: 'sk-detach-dispatch-secret', log: '/state/flow-assist.serve.log' }));
+    expect(failed.out).toEqual([]);
+    expect(failed.err).toEqual(['the daemon did not come up — see /state/flow-assist.serve.log']);
+    expect(process.exitCode).toBe(1);
+  } finally {
+    process.exitCode = before;
+  }
+});
