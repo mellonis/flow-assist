@@ -19,6 +19,11 @@ What each version of flow-assist brought, newest first. The version is the one i
   the plan is left as it was — a `set` batch all-or-nothing. An item already done
   needs no new evidence and keeps the refs it stands on.
 
+- **A done-list names its receipts.** A list presented as done, implemented or
+  verified names only items with a receipt in this conversation — the tool call or
+  command and the result seen. A checkbox or a task title is not a receipt; what has
+  none goes under "claimed, not verified" or into the list of what is not done.
+
 - **`/btw` — a quick side question over the conversation — and `/fork`.** `/btw
   <question>` gets one answer from what the conversation already holds, without the
   exchange ever entering it, and runs beside whatever the conversation is doing. An ask
