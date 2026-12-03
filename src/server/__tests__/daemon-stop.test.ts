@@ -78,7 +78,7 @@ test('a lock holding a live process we may stop is stopped and the lock clears',
   await waitFor(() => fs.existsSync(armed));
   holdLock(dir, child.pid!);
 
-  const outcome = await stopDaemon(dir, { procName: () => 'flow-assist', waitMs: 1_000 });
+  const outcome = await stopDaemon(dir, { procName: () => '/opt/flow-assist/flow-assist serve', waitMs: 1_000 });
 
   expect(outcome).toEqual({ kind: 'stopped', pid: child.pid! });
   expect(fs.existsSync(lockFile(dir))).toBe(false);
@@ -86,19 +86,19 @@ test('a lock holding a live process we may stop is stopped and the lock clears',
 
 test('no lock, a dead pid, or a pid that is not flow-assist reads as none and never signals', async () => {
   // No lock at all.
-  expect(await stopDaemon(tempDir(), { procName: () => 'flow-assist', waitMs: 50 })).toEqual({ kind: 'none' });
+  expect(await stopDaemon(tempDir(), { procName: () => '/opt/flow-assist/flow-assist serve', waitMs: 50 })).toEqual({ kind: 'none' });
 
   // A pid that is gone.
   const deadDir = tempDir();
   const dead = spawnSync('true');
   holdLock(deadDir, dead.pid!);
-  expect(await stopDaemon(deadDir, { procName: () => 'flow-assist', waitMs: 50 })).toEqual({ kind: 'none' });
+  expect(await stopDaemon(deadDir, { procName: () => '/opt/flow-assist/flow-assist serve', waitMs: 50 })).toEqual({ kind: 'none' });
 
   // A live pid the lock names, which is not this program: a reused pid is never signalled.
   const liveDir = tempDir();
   const child = standIn('sleep 30');
   holdLock(liveDir, child.pid!);
-  expect(await stopDaemon(liveDir, { procName: () => 'sleep', waitMs: 50 })).toEqual({ kind: 'none' });
+  expect(await stopDaemon(liveDir, { procName: () => 'sleep 30', waitMs: 50 })).toEqual({ kind: 'none' });
 
   // A name the guard cannot read is no name at all.
   const unreadableDir = tempDir();
@@ -112,7 +112,7 @@ test('no lock, a dead pid, or a pid that is not flow-assist reads as none and ne
 test('a malformed lock file reads as none', async () => {
   const dir = tempDir();
   fs.writeFileSync(lockFile(dir), '{"pid": 12');
-  expect(await stopDaemon(dir, { procName: () => 'flow-assist', waitMs: 50 })).toEqual({ kind: 'none' });
+  expect(await stopDaemon(dir, { procName: () => '/opt/flow-assist/flow-assist serve', waitMs: 50 })).toEqual({ kind: 'none' });
   expect(sentSignals()).toEqual([]);
 });
 
@@ -124,14 +124,17 @@ test('a daemon that ignores the signal times out honestly', async () => {
   const pid = child.pid!;
   holdLock(dir, pid);
 
-  const outcome = await stopDaemon(dir, { procName: () => 'flow-assist', waitMs: 200 });
+  const outcome = await stopDaemon(dir, { procName: () => '/opt/flow-assist/flow-assist serve', waitMs: 200 });
 
   expect(outcome).toEqual({ kind: 'timeout', pid });
   expect(sentSignals().filter((s) => s.pid === pid)).toEqual([{ pid, sig: 'SIGTERM' }]);
   expect(child.exitCode).toBeNull();
 });
 
-test('the name guard reads the program, not any argument that names it', async () => {
+// The guard reads the args line `ps` reports, in the shapes this host's daemons really
+// carry. The compiled shape is the observed one on macOS, whose `comm=` is cut to 16
+// characters and would name `/Users/gilmullin` instead of the binary.
+test('the name guard reads the args line: the full exec path, or a runtime and the entry script', async () => {
   const dir = tempDir();
   const armed = path.join(dir, 'armed');
   const child = standIn(`trap '' TERM; : > ${quoted(armed)}; sleep 30 & wait`);
@@ -140,11 +143,17 @@ test('the name guard reads the program, not any argument that names it', async (
 
   // An argument that merely spells the entry script, or a path named flow-assist, is not
   // the daemon: a recycled pid running one of these is never signalled.
-  expect(await stopDaemon(dir, { procName: () => 'vim src/cli.ts', waitMs: 100 })).toEqual({ kind: 'none' });
-  expect(await stopDaemon(dir, { procName: () => 'tool --prefix=/x/flow-assist', waitMs: 100 })).toEqual({ kind: 'none' });
-
+  for (const fixture of ['vim src/cli.ts serve', 'tail -f /x/src/cli.ts serve', 'git diff src/cli.ts', 'tool --prefix=/x/flow-assist serve']) {
+    expect(await stopDaemon(dir, { procName: () => fixture, waitMs: 100 })).toEqual({ kind: 'none' });
+  }
   expect(child.exitCode).toBeNull();
   expect(sentSignals()).toEqual([]);
+
+  // A daemon by its first word: the signal is sent, and this stand-in ignores it.
+  for (const fixture of ['/Users/gilmullin.ruslan4/flow-assist/flow-assist serve', './flow-assist serve', 'bun /x/src/cli.ts serve']) {
+    expect(await stopDaemon(dir, { procName: () => fixture, waitMs: 100 })).toEqual({ kind: 'timeout', pid: child.pid! });
+  }
+  expect(sentSignals().filter((s) => s.pid === child.pid)).toHaveLength(3);
 });
 
 test('a source run is named by its entry script and the serve word', async () => {

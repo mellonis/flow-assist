@@ -487,28 +487,32 @@ export interface StopOptions {
 const STOP_WAIT_MS = 2_000;
 const STOP_POLL_MS = 50;
 
-// The name a pid carries: its executable's name and the command line beside it. A program
-// run from source is the runtime's pid (Bun's `comm` is `bun`), so its entry script is what
-// names it there. A pid `ps` cannot read answers null, and no signal follows.
+// The command line a pid was started with: the arguments `ps` reports (`args=`), never its
+// `comm=` — macOS cuts `comm` to `MAXCOMLEN` (16 characters), which truncates an installed
+// binary's path to something that proves nothing. The first word of `args=` is the full exec
+// path. A pid `ps` cannot read answers null, and no signal follows.
 function processName(pid: number): string | null {
-  const r = spawnSync('ps', ['-p', String(pid), '-o', 'comm=', '-o', 'args='], { encoding: 'utf8', timeout: 2_000 });
+  const r = spawnSync('ps', ['-p', String(pid), '-o', 'args='], { encoding: 'utf8', timeout: 2_000 });
   if (r.error || r.status !== 0) return null;
   const line = (r.stdout ?? '').trim();
   return line || null;
 }
 
-// The daemon's program as the guard reads it. The FIRST word is the executable's name: a
-// compiled `flow-assist` names itself there. A source run is the runtime's pid and is named
-// by the entry script only beside the `serve` word it was started with. An argument that
-// merely spells either name (`vim src/cli.ts`, `tool --prefix=/x/flow-assist`) does not
-// make the pid a daemon.
+// The daemon's program as the guard reads it. The FIRST word is the executable's path: a
+// compiled `flow-assist` names itself there. A source run is the runtime's pid, so it is
+// named by its runtime beside the entry script and the `serve` word it was started with.
+// An argument that merely spells either name (`vim src/cli.ts serve`,
+// `tool --prefix=/x/flow-assist serve`) does not make the pid a daemon.
 const DAEMON_BINARY = /(^|\/)flow-assist$/;
 const DAEMON_ENTRY = /(^|\/)src\/cli\.ts$/;
+const DAEMON_RUNTIME = /(^|\/)(bun|node)$/;
 
 function namesDaemon(name: string): boolean {
   const words = name.trim().split(/\s+/).filter(Boolean);
-  return DAEMON_BINARY.test(words[0] ?? '')
-    || (words.includes('serve') && words.some((word) => DAEMON_ENTRY.test(word)));
+  if (DAEMON_BINARY.test(words[0] ?? '')) return true;
+  return DAEMON_RUNTIME.test(words[0] ?? '')
+    && DAEMON_ENTRY.test(words[1] ?? '')
+    && words.includes('serve');
 }
 
 export async function stopDaemon(stateDir: string, opts: StopOptions = {}): Promise<StopOutcome> {
