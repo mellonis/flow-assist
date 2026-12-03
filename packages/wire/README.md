@@ -44,6 +44,10 @@ without importing anything from the host.
 4. Read an answer verb's fate off the reply's `outcome` (`applied`, `stale`, or
    `refused` with its `error`), never from the bare `ok` word alone.
 
+One op the document offers is not carried by the daemon yet: `askUser` answers
+`askUser is unavailable over the daemon`, by name, so the stub can say so before the
+first call.
+
 **Pin the vendored file.** Record its SHA-256 beside the generated client, or run
 `breakingDiff(old, new)` in CI. A re-vendor whose `version` changed needs a regenerated
 client; one inside the same dialect is compatible, while a hash change still says the
