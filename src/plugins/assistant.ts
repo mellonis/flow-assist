@@ -729,7 +729,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const pagerShownRef = ui.useRef(false);
           // The background shell whose output the pager shows, if it is the pager of one.
           const jobPagerRef = ui.useRef<{ job: ShellJob; owner: Conversation } | null>(null);
-          const setPager = (id: string | null) => { pagerRef.current = id; if (!id) { pagerShownRef.current = false; jobPagerRef.current = null; } else if (id !== JOB_PAGER_ID) jobPagerRef.current = null; setPagerState(id); if (!id) markSeenRef.current(); };
+          const setPager = (id: string | null) => { pagerRef.current = id; if (!id) { pagerShownRef.current = false; jobPagerRef.current = null; } setPagerState(id); if (!id) markSeenRef.current(); };
           // Process indicator: spinner + the seconds of whatever is running NOW.
           // `conv.turnStartedAt` — when the turn started, which is what the finished answer's quiet
           // line says (`· 12.4s`). `conv.segmentStartedAt` — when the thing on the status line started:

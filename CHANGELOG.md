@@ -396,9 +396,8 @@ What each version of flow-assist brought, newest first. The version is the one i
   turn instead of one block at its top: two rounds that thought are two `▸ thought`
   headers with the tool call between them, in the order it happened. A thought's header
   is `thinking` while the turn still runs and `thought` once it moves on, a leading
-  bold `**Title**` line becomes the header's name, and the pager a tall thought opens
-  in is titled by that same header. A session saved before this change keeps drawing its
-  one reasoning block as it always did.
+  bold `**Title**` line becomes the header's name. A session saved before this change
+  keeps drawing its one reasoning block as it always did.
 
 - **Completion opens a list.** In the chat's field and in the `:` line, two or more candidates
   open a list over the line by themselves: each row is the name and what it is (a command's
@@ -954,8 +953,8 @@ What each version of flow-assist brought, newest first. The version is the one i
 - **What the assistant said between its tool calls opens in the conversation, however
   long.** A click on a folded run of steps taller than the conversation put it in the
   pager, in the conversation's place, until Esc; now it opens where it is, read beside
-  the rest. The pager stays for a command's output, a trail of calls, the reasoning and
-  a `/compact` summary.
+  the rest. The pager reads one thing: a background shell's kept output, opened with
+  `⏎` on its row in the work strip or `/agents`.
 - **Back to the end of the conversation in one step.** Scrolled up — or with a long
   answer resting at its first line — a `↓` sits in the conversation's bottom-right
   corner, `↓ new` once something has arrived since. A click on it or End brings the
@@ -1322,16 +1321,18 @@ What each version of flow-assist brought, newest first. The version is the one i
   named by the first line you wrote, and `/title <text>` renames it; the name is kept in
   the session's file. `/new` starts a fresh session and leaves the current one as it was,
   so a restart before you say anything continues it — where `/clear` also marks it done.
-- **A block taller than the chat's window opens in a pager, not into the
-  conversation.** A click on a command's output, a turn's tool calls, its steps,
-  its thinking or a /compact summary that would not fit the conversation's rows opens that block alone in
-  the conversation's place inside the chat's frame — docked, as a window or full — everything the block kept, every call of a long trail —
-  with its own scroll (PgUp/PgDn, the wheel); a drag copies from it, nothing typed
-  there reaches the field or the model, and Esc brings the conversation back exactly
-  where it was, the block still folded. A block that fits opens inline as before, and
-  `^o` still opens everything inline. A folded command that printed more than a click
+- **A block opens where it is — a tall one runs down under the scroll.** A click on a
+  command's output, a turn's tool calls, its steps, its thinking or a /compact summary
+  opens that block in the conversation, wherever it sits: its rows run down under the
+  scroll however tall, a drag copies from them wherever they are, and `^o` opens
+  everything inline. The pager reads one thing: a background shell's kept output,
+  opened with `⏎` on its row in the work strip or `/agents` — that output alone in the
+  conversation's place inside the chat's frame, docked, as a window or full — with its
+  own scroll (PgUp/PgDn, the wheel); a drag copies from it, nothing typed there reaches
+  the field or the model, and Esc brings the conversation back exactly where it was. A
+  y/n or a question arriving closes it. A folded command that printed more than a click
   shows now says how much it holds (`· 40 lines`, or `· last 200 of 300 lines` when
-  only the tail was kept). A y/n or a question arriving closes the pager.
+  only the tail was kept).
 - **The assistant can hand a tool's result to a command instead of re-typing it.**
   Asked how many non-breaking spaces a text holds, the model had the text in a tool's
   result and no way to give it to a command but to write it out again as an argument —

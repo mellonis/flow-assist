@@ -326,9 +326,14 @@ test('a pager open when the settings y/n is asked is still open under it', async
   guardConfigFiles();
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-leave-busy-root-')));
   const model = new ScriptedModel();
-  // Any user message, not the first: the background shell's end row is sent ahead of
-  // the question the sub-script matches on.
-  const sub = model.when((req) => req.messages.some((m) => m.role === 'user' && typeof m.content === 'string' && m.content.includes('count then wait')));
+  // What the fixture asserts about request ordering: the `&` end row lands into the
+  // request's history AHEAD of the question, so the shell's end is the first user
+  // message of every request this script sees and the question is the last one.
+  const userText = (m: { content?: unknown }) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? ''));
+  const sub = model.when((req) => {
+    const users = req.messages.filter((m) => m.role === 'user');
+    return users.length > 1 && userText(users[0]!).includes('sh-1') && userText(users.at(-1)!).includes('count then wait');
+  });
   // Round 1 is the command the model confirms; round 2 is held while the pager is
   // opened and the settings file is edited; round 3 follows the guard's y/n.
   sub.script([{ tool: 'run_command', args: { command: 'seq 1 300' } }], [{ hold: true }, { tool: 'datetime', args: {} }], [{ text: 'Configured.' }]);
