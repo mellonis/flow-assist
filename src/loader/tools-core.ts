@@ -18,7 +18,7 @@ import { markFacts } from '../assistant/memory-trust.js';
 import { tildePath } from '../assistant/shell.js';
 import { openInBrowser } from '../runtime/services.js';
 import { inBackgroundWork, inUnattachedWork } from '../runtime/background-work.js';
-import { type ChildSpec, type ChildStart, type TaskWrites } from '../assistant/conversation-types.js';
+import { type ChildSpec, type ChildStart, type OutcomeInput, type TaskWrites } from '../assistant/conversation-types.js';
 import { planAgentStart, type AgentStarter } from '../assistant/agent-model.js';
 import { roleStart } from '../assistant/model-roles.js';
 import { SKILL_FILE_MAX_CHARS, skillToolResult } from '../assistant/skill-model.js';
@@ -91,6 +91,10 @@ export interface CoreCtx {
   // Set by `agentChat` for each call: true only when this call was put to the y/n and
   // answered yes. A caller's own `toolCtx` cannot set it.
   confirmedByPerson?: boolean;
+  // Supplied to a session (not to a child or a one-shot run): records how the model's
+  // work ended — the conversation stamps the time, journals one note row and saves the
+  // session. A tool never writes the journal itself. Absent: there is no session to keep it.
+  setOutcome?: (o: OutcomeInput) => void;
 }
 
 // Renders a resolved hotkey map ({ action: [keys] }) compactly for tool output:
@@ -273,6 +277,13 @@ export function taskWritesOf(args: { write?: unknown; writes?: unknown }): { wri
 // `processPlan`, which lives as long as the process.
 export type { TodoItem, TodoStatus } from '../assistant/plan.js';
 const processPlan = createPlan();
+
+// ─── The model's outcome ──────────────────────────────────────────────────────
+// How long one line of a declaration may be: `summary` is one line and `artifact` a
+// reference, and both are held to the memory entry's rule (MEMORY_TEXT_MAX, 300 code
+// points) — an over-long value is REFUSED, named with its cap, never cut: the model
+// re-says it shorter instead of the session keeping half a sentence.
+export const OUTCOME_TEXT_MAX = 300;
 
 // ─── The model's config write ─────────────────────────────────────────────────
 // `config_set` changes only a key its schema node marks (src/config/schema.ts), in the
@@ -488,6 +499,20 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
           id: { anyOf: [{ type: 'string' }, { type: 'integer' }], description: 'The item\'s id as the plan results show it (`t3`); an alternative to `text`. Never a position in the list.' },
         }, required: ['action'] },
       },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'set_outcome',
+        description: 'Declare how your work ended, so the person and anything watching this session can see it. Call it when the job is finished (`done`) or cannot be finished (`failed`); a failed outcome is an honest answer, not a refusal — say in `summary` what stopped it. This is a declaration, not a check: the host records it as it is. `artifact`: what the person can look at — a URL, a merge request or issue reference, a path. `summary`: one line. The declaration is saved with the session and REPLACES an earlier one; the time is the session\'s own, so do not send one.',
+        parameters: { type: 'object', properties: {
+          status: { type: 'string', enum: ['done', 'failed'], description: 'done — the work is complete; failed — it is not, and `summary` says why.' },
+          artifact: { type: 'string', description: 'Optional: the thing the work produced, as a URL, a reference (`!123`, `#42`) or a path.' },
+          summary: { type: 'string', description: 'Optional: one line saying what was done, or why it could not be.' },
+        }, required: ['status'] },
+      },
+      // Not a confirming write: it changes the session's own state and nothing of the
+      // person's (no y/n, like `todo`).
     },
     {
       type: 'function',
@@ -894,6 +919,29 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         // change calls ctx.notify() so the chat redraws the block.
         const c = ctx as { plan?: Plan; notify?: () => void };
         return (c.plan ?? processPlan).exec(args, c.notify);
+      }
+      case 'set_outcome': {
+        // The declaration is the SESSION's: the conversation stamps the time, journals
+        // one note row and saves the session (a tool never writes the journal itself).
+        // A task, a subagent and a one-shot run have no session to keep it in.
+        const record = ctx.setOutcome;
+        if (typeof record !== 'function') return 'set_outcome: there is no session here to record an outcome in.';
+        // The schema refuses either first; a caller that checks nothing gets the tool's
+        // own word rather than a session marked with a status the union does not hold.
+        const status = args.status;
+        if (status !== 'done' && status !== 'failed') return 'set_outcome: status must be "done" or "failed" — nothing was recorded.';
+        // One line each: a break the model wrote becomes a space (the note row and the
+        // mirror draw a line, not a paragraph).
+        const clean = (v: unknown): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
+        const artifact = clean(args.artifact);
+        const summary = clean(args.summary);
+        for (const [key, text] of [['artifact', artifact], ['summary', summary]] as const) {
+          const len = [...text].length;
+          if (len > OUTCOME_TEXT_MAX) return `set_outcome: ${key} is ${len} characters — ${OUTCOME_TEXT_MAX} at most. Nothing was recorded.`;
+        }
+        record({ status, ...(artifact ? { artifact } : {}), ...(summary ? { summary } : {}) });
+        const what = artifact || summary;
+        return `Outcome recorded: ${status}${what ? ` · ${what}` : ''}. It is saved with the session and replaces any earlier outcome.`;
       }
       default:
         throw new Error(`Unknown tool: ${name}`);

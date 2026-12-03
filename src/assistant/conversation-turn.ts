@@ -31,7 +31,7 @@ import { SKILL_TOOL } from './skill-file.js';
 import { maxAutoOf } from './agent-start.js';
 import { RESTART_NOTE, type ConfigChange } from '../config/load.js';
 import { keyGlyph } from '../playback/keys.js';
-import { answerAt, frameItem, frameSteered, type ChatMsg, type ChildSpec, type ConversationKind, type InboxItem, type Queued, type SendOptions } from './conversation-types.js';
+import { answerAt, frameItem, frameSteered, type ChatMsg, type ChildSpec, type ConversationKind, type InboxItem, type OutcomeInput, type Queued, type SendOptions } from './conversation-types.js';
 import type { Conversation } from './conversation.js';
 
 // A plain object holding every enumerable service, inherited ones included.
@@ -530,6 +530,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       withholdTools: shape.withholdTools,
       toolCtx: {
         plan: c.plan,
+        // How the model's work ended, recorded on THIS session: the conversation stamps
+        // the time, journals one note row and saves the session. A child's word about its
+        // own work is its result — never the session's outcome.
+        setOutcome: c.kind === 'session' ? (o: OutcomeInput) => c.setOutcome(o) : undefined,
         shell: c.shell,
         // The background shells of this conversation: started, read and ended by the model's
         // tools (src/loader/tools-shell.ts), and by no other conversation's.

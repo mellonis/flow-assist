@@ -331,8 +331,8 @@ past incident may motivate a rule; keep the rule, drop the incident.
 > behaviour.
 
 - The `core` tool group: `memory`, `workspace_read`, `config_schema`,
-  `config_set`, `datetime`, `remind`, `subagent`, `skill`, `todo`, `ask_user`,
-  `open_url`, `recall`, `ui_open`, plus `host:plugins_list`; `workspace`
+  `config_set`, `datetime`, `remind`, `subagent`, `skill`, `todo`, `set_outcome`,
+  `ask_user`, `open_url`, `recall`, `ui_open`, plus `host:plugins_list`; `workspace`
   (`workspace_write`, `workspace_list`) and `web`, `shell` are on-demand
   groups off with `ai.disabledTools`. `core` is always on, so a tool that must
   be switchable per machine cannot live there.
@@ -782,6 +782,15 @@ past incident may motivate a rule; keep the rule, drop the incident.
   first, so a later `stdinFrom` pipes the data without the reminder. **Tool
   state that describes a conversation is never module-level** (as a module
   variable the plan outlived `/clear` and leaked into the next test).
+- **The outcome is a declaration, not a gate** (`set_outcome`):
+  `{ status: 'done' | 'failed', artifact?, summary? }` lives on the Conversation
+  (`outcome`), the conversation stamps `at` (ISO) and journals ONE note row —
+  a tool never writes the journal. The last declaration wins, and it rides the
+  session file as an additive `outcome?` field; `version` stays `1` and no
+  `status` union grows a value (a reader's enum is closed). No y/n: it changes
+  session state, never anything of the person's. A child's result is its report
+  and a one-shot run has no session — there the tool says it has nowhere to
+  record one.
 - **`!!command` runs an INTERACTIVE program and hands its recording to the
   model** — through `services.suspend`, under `script`, `$0` a neutral name
   (`!!`, never the temp file's path — bash errors for a SOURCED file name the

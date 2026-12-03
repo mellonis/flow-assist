@@ -240,6 +240,14 @@ export interface ConversationDeps {
   forkOf?: (prev: Conversation, parts: { title: string; messages: ChatMsg[]; api: ChatMessage[] }) => Conversation;
 }
 
+// How a session's work ended, as the `set_outcome` tool declares it: a field of the
+// session, never a new status value (a reader's status enum is closed, and an unknown
+// value drops the session). `at` is the conversation's own ISO stamp — the model has no
+// way to set a time.
+export type Outcome = { status: 'done' | 'failed'; artifact?: string; summary?: string; at: string };
+// What the model may declare: the conversation stamps `at` itself.
+export type OutcomeInput = Omit<Outcome, 'at'>;
+
 // A child a conversation starts: the `subagent` tool's task, or a subagent. `summary` is
 // the parent's summary handed to a subagent as the start of its own.
 // `writes`: what the child may change (`TaskWrites`), absent reads as `'ask'`; the child's

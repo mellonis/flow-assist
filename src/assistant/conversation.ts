@@ -37,7 +37,7 @@ import type { ViewRecord } from './views.js';
 import type { ToolDef } from '../loader/tools.js';
 import { workspaceFor } from './workspace.js';
 import { asBackgroundWork, asConversationWork, asForegroundWork, outsideWork, workOwner } from '../runtime/background-work.js';
-import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type SendOptions, type TurnEnd, type TreeNode, type ViewPort } from './conversation-types.js';
+import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type SendOptions, type TurnEnd, type TreeNode, type ViewPort } from './conversation-types.js';
 import {
   applySession, closeOwnFile, currentProject, ensureSessionId, journal, journaledChatLLM, journalTo, journalToOwnFile, keepPersonWork, markRead, markSeen, newSubJournalId, persist, pushNote,
   releaseLockOf, writeSession, NO_FILE,
@@ -161,6 +161,10 @@ export class Conversation {
   // emptied by /clear — never module state, which would outlive the conversation it
   // describes.
   plan: Plan = createPlan();
+  // How this conversation's work ended, declared by the model's `set_outcome`: a field
+  // of the session, saved with it and read by a mirror. The last declaration wins;
+  // `setOutcome` stamps `at`. A fresh conversation (/clear) carries none.
+  outcome: Outcome | undefined = undefined;
   // Setting the shell's directory reads the project's instructions again.
   onShellSet: () => void = () => this.refreshProject();
   // Where this conversation's shell commands run — `!command` and the model's
@@ -1166,6 +1170,21 @@ export class Conversation {
     if (this.autoMode === mode) return;
     this.draw('autoMode', mode, true);
     if (save) this.persist();
+  }
+
+  // How this conversation's work ended: `set_outcome`'s declaration, recorded on the
+  // session itself. One note row tells the person and the journal; the field rides the
+  // session file. The stamp is the conversation's own — a model cannot send a time.
+  setOutcome(o: OutcomeInput): void {
+    const outcome: Outcome = {
+      status: o.status,
+      ...(o.artifact ? { artifact: o.artifact } : {}),
+      ...(o.summary ? { summary: o.summary } : {}),
+      at: new Date().toISOString(),
+    };
+    this.outcome = outcome;
+    this.noteRow(outcomeLine(outcome));
+    this.persist();
   }
 
   // ── what runs, as the status line draws it
@@ -2359,4 +2378,11 @@ export function workHome(): Conversation | null {
   let home = owner instanceof Conversation ? owner : null;
   while (home?.parent) home = home.parent;
   return home;
+}
+
+// The line a declared outcome is drawn and journaled as: `Outcome: done · !123`, with
+// the summary after the artifact — one line for the person, whatever the model sent.
+function outcomeLine(o: Outcome): string {
+  const what = [o.artifact, o.summary].filter(Boolean).join(' — ');
+  return `Outcome: ${o.status}${what ? ` · ${what}` : ''}`;
 }
