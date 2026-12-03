@@ -1082,6 +1082,17 @@ function recordBody(kind: RecordKind, run: ToolRun | undefined, head: ChatRow, i
   return kept.map((r) => ({ ...r, fold: id, first: false, foldLine: false, consoleMark: undefined }));
 }
 
+// Whether a stretch's family has ever latched (the summary's id or one of its records'
+// ids is in `settled`): the mark left by the unit latch (`groupedRows` adopts the
+// stretch with `stretchRecordIds`) on any earlier draw. A peek removes only the
+// summary's id from `settled` (`toggleFold`), so a peeked stretch keeps the mark on
+// its records — and a record drawn into a stretch nobody has settled yet (a state a
+// caller built by hand) is not a joiner and never adopts here.
+function familySettled(folds: RowOpts['folds'], groupId: string): boolean {
+  const settled = folds.settled ?? new Set<string>();
+  return settled.has(groupId) || [...settled].some((id) => id.startsWith(`${groupId}:`));
+}
+
 // A stretch's members as the levelled list: one record line per thought, call and
 // console block, each with its body under it only while its own fold is open. The gaps
 // between the members go — a list of records is read a line at a time, not a block at a
@@ -1118,12 +1129,15 @@ function recordRows(covered: readonly { at: number; row: ChatRow }[], groupId: s
       // Air between the records of an open group.
       if (n > 0) out.push({ at, row: { gap: true } });
       const id = `${groupId}:${++n}`;
-      // A record body reads the fold state like any other block (folds.ts). A record of
-      // a stretch that arrived with it latched with the stretch (`stretchRecordIds` in
-      // groupedRows), so the stretch opening never re-decides it; one that JOINS a
-      // stretch the state already settled — a live turn adding calls — is its own
-      // arrival and latches here, to the room as it reads on this draw.
-      if ((o.folds.settled ?? new Set()).has(groupId)) adopt(o.folds, [id]);
+      // A record body reads the fold state like any other block (folds.ts). A record
+      // JOINING a stretch the state has already settled — one its records' own latches
+      // mark as drawn before, whatever a peek did to the summary's id — is its own
+      // arrival and latches here, to the room as it reads on this draw: the global
+      // state, or the peek holding its stretch open (that peek lights the room like any
+      // open block). A record under a stretch nothing has settled yet arrives with it
+      // (`stretchRecordIds` in groupedRows settles that unit first) and is left as the
+      // unit latched it — opening a stretch opens one level, never its records' bodies.
+      if (familySettled(o.folds, groupId)) adopt(o.folds, [id]);
       const open = isOpen(o.folds, id);
       const head = rec.kind === 'console' ? consoleHead(row, at) : row;
       // The tone reads the trail from this call on, so a recovered failure is yellow here
