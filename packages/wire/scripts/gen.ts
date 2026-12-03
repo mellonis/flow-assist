@@ -9,6 +9,7 @@ import { WireFrame, WIRE_V } from '../src/wire.js';
 /** The wire document, rendered from the source with sorted keys and a trailing newline. */
 export function renderSchema(): string {
   const body = z.toJSONSchema(WireFrame, { target: 'draft-2020-12' }) as Record<string, unknown>;
+  // `$id` names the document; nothing serves that address.
   const document = {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     $id: `https://flow-assist.dev/wire/v${WIRE_V}/schema.json`,

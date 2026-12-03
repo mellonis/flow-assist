@@ -33,6 +33,31 @@ test('an added optional field is not breaking; a renamed or removed one is', () 
   expect(breakingDiff({ oneOf: [op('send'), op('stop')] }, { oneOf: [op('send')] }).length).toBeGreaterThan(0);
 });
 
+test('an added restriction is breaking; loosening a restriction is not', () => {
+  // A restriction where the schema was open narrows what a consumer may send or receive.
+  expect(breakingDiff({}, { type: 'string' }).length).toBeGreaterThan(0);
+  expect(breakingDiff({ type: 'string' }, { type: 'string', maxLength: 80 }).length).toBeGreaterThan(0);
+  expect(breakingDiff(object({ a: {} }), object({ a: { type: 'string' } })).length).toBeGreaterThan(0);
+  expect(breakingDiff({}, { pattern: '^a' }).length).toBeGreaterThan(0);
+  expect(breakingDiff({}, { anyOf: [op('send')] }).length).toBeGreaterThan(0);
+  expect(breakingDiff({ type: 'string', uniqueItems: false }, { type: 'string', uniqueItems: true }).length).toBeGreaterThan(0);
+
+  // The opposite direction only widens: a dropped type, pattern or bound is compatible.
+  expect(breakingDiff({ type: 'string' }, {})).toEqual([]);
+  expect(breakingDiff({ type: 'string', pattern: '^a' }, { type: 'string' })).toEqual([]);
+  expect(breakingDiff({ type: 'string', maxLength: 80 }, { type: 'string' })).toEqual([]);
+  expect(breakingDiff({ type: 'string', maxLength: 80 }, { type: 'string', maxLength: 100 })).toEqual([]);
+  expect(breakingDiff({ type: 'string', minLength: 5 }, { type: 'string', minLength: 2 })).toEqual([]);
+  expect(breakingDiff({ type: 'string', uniqueItems: true }, { type: 'string', uniqueItems: false })).toEqual([]);
+
+  // A bound that tightens breaks; one that widens does not.
+  expect(breakingDiff({ type: 'string', maxLength: 80 }, { type: 'string', maxLength: 10 }).length).toBeGreaterThan(0);
+  expect(breakingDiff({ type: 'string', minLength: 2 }, { type: 'string', minLength: 5 }).length).toBeGreaterThan(0);
+  expect(breakingDiff({ type: 'number', minimum: 1 }, { type: 'number', minimum: 2 }).length).toBeGreaterThan(0);
+  expect(breakingDiff({ type: 'number', minimum: 2 }, { type: 'number', minimum: 1 })).toEqual([]);
+  expect(breakingDiff({ type: 'string', format: 'email' }, { type: 'string', format: 'uri' }).length).toBeGreaterThan(0);
+});
+
 test('a breaking artifact change is refused unless the version bumps', () => {
   // The guard a release runs: a breaking diff inside one wire version is refused; the
   // bump is the deliberate migration that lets the same change through.

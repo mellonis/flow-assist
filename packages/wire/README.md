@@ -8,6 +8,8 @@ The flow-assist daemon's socket wire as a versioned contract. One frame is one J
   clients exchange.
 - `schema.json` — the artifact a client in another language generates its stubs from.
   The checked-in file is what `bun run gen` renders from the zod source, byte for byte.
+  Its `$id` (`https://flow-assist.dev/wire/v1/schema.json`) is an identifier, not a
+  served address: nothing hosts it, and a consumer reads the file it vendored.
 - `breakingDiff(before, after)` — the compatibility check over two artifacts: an empty
   list means compatible. Additions are compatible inside a dialect; a breaking change
   belongs to a `WIRE_V` bump.

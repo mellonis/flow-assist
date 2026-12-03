@@ -10,7 +10,7 @@
     ".": { "bun": "./src/index.ts", "types": "./dist/index.d.ts", "default": "./dist/index.js" },
     "./schema.json": "./schema.json"
   },
-  "files": ["dist", "schema.json", "README.md"],
+  "files": ["dist", "src", "!src/**/__tests__", "schema.json", "README.md"],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "gen": "bun ./scripts/gen.ts",

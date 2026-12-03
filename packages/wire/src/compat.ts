@@ -18,6 +18,21 @@ export function breakingDiff(before: unknown, after: unknown): string[] {
 const ANNOTATIONS = new Set(['$schema', '$id', 'title', 'description', 'examples', 'default', 'deprecated', 'readOnly', 'writeOnly', '$comment', 'version']);
 const HANDLED = new Set(['$defs', '$ref', 'type', 'const', 'enum', 'required', 'properties', 'additionalProperties', 'items', 'oneOf', 'anyOf', 'allOf']);
 
+// Keywords that constrain a value, and so break when they are added or strengthened. A
+// keyword dropped or widened accepts more than before and is compatible.
+const RESTRICTIONS = new Set([
+  'pattern', 'format', 'multipleOf',
+  'minLength', 'maxLength', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum',
+  'minItems', 'maxItems', 'minContains', 'maxContains', 'uniqueItems',
+  'minProperties', 'maxProperties', 'propertyNames', 'prefixItems', 'not', 'contains',
+  'dependentRequired', 'dependentSchemas',
+]);
+// A lower bound that grows, and an upper bound that shrinks, refuse values the old
+// schema allowed; the opposite direction only widens.
+const LOWER_BOUNDS = new Set(['minLength', 'minItems', 'minContains', 'minimum', 'exclusiveMinimum', 'minProperties']);
+const UPPER_BOUNDS = new Set(['maxLength', 'maxItems', 'maxContains', 'maximum', 'exclusiveMaximum', 'maxProperties']);
+
+
 function walk(before: unknown, after: unknown, path: string, out: string[]): void {
   if (same(before, after)) return;
   if (isRecord(before) && isRecord(after)) { walkObject(before, after, path, out); return; }
@@ -42,16 +57,21 @@ function walkObject(before: Record<string, unknown>, after: Record<string, unkno
     }
   }
 
-  if ('$ref' in before || '$ref' in after) {
-    if (before.$ref !== after.$ref) out.push(`${path}/$ref: reference changed from ${show(before.$ref)} to ${show(after.$ref)}`);
+  if ('$ref' in after && before.$ref !== after.$ref) {
+    if (!('$ref' in before)) out.push(`${path}/$ref: reference added: ${show(after.$ref)}`);
+    else out.push(`${path}/$ref: reference changed from ${show(before.$ref)} to ${show(after.$ref)}`);
   }
 
-  // A type set only narrows when the schema stops accepting one it accepted.
-  if ('type' in before || 'type' in after) {
-    const accepted = typeSet(before.type);
-    const still = typeSet(after.type);
-    const lost = [...accepted].filter((t) => !still.has(t));
-    if (lost.length) out.push(`${path}/type: no longer accepts ${lost.join(', ')}`);
+  // A type only narrows when it is added where the schema accepted any, or stops
+  // accepting one it accepted. A dropped type is a widening.
+  if ('type' in after) {
+    if (!('type' in before)) out.push(`${path}/type: type added: ${show(after.type)}`);
+    else {
+      const accepted = typeSet(before.type);
+      const still = typeSet(after.type);
+      const lost = [...accepted].filter((t) => !still.has(t));
+      if (lost.length) out.push(`${path}/type: no longer accepts ${lost.join(', ')}`);
+    }
   }
 
   if ('const' in after) {
@@ -85,9 +105,11 @@ function walkObject(before: Record<string, unknown>, after: Record<string, unkno
     }
   }
 
-  if ('additionalProperties' in before || 'additionalProperties' in after) {
-    if (before.additionalProperties !== false && after.additionalProperties === false) {
+  if ('additionalProperties' in after) {
+    if (after.additionalProperties === false && before.additionalProperties !== false) {
       out.push(`${path}/additionalProperties: extra properties are now refused`);
+    } else if (isRecord(after.additionalProperties) && !isRecord(before.additionalProperties) && before.additionalProperties !== false) {
+      out.push(`${path}/additionalProperties: shape newly constrained`);
     } else if (isRecord(before.additionalProperties) && isRecord(after.additionalProperties)) {
       walk(before.additionalProperties, after.additionalProperties, `${path}/additionalProperties`, out);
     }
@@ -104,25 +126,69 @@ function walkObject(before: Record<string, unknown>, after: Record<string, unkno
   }
 
   // A union's variants are identified by their reference or their discriminant, never by
-  // position: an op added at the front leaves every other one alone.
+  // position: an op added at the front leaves every other one alone. A union that appears
+  // where the schema was open narrows what it accepts.
   for (const key of ['oneOf', 'anyOf'] as const) {
-    if (Array.isArray(before[key]) || Array.isArray(after[key])) {
-      walkVariants(Array.isArray(before[key]) ? before[key] : [], Array.isArray(after[key]) ? after[key] : [], `${path}/${key}`, out);
+    const had = Array.isArray(before[key]);
+    const has = Array.isArray(after[key]);
+    if (!had && has) out.push(`${path}/${key}: union newly constrained`);
+    if (had || has) {
+      walkVariants(had ? (before[key] as unknown[]) : [], has ? (after[key] as unknown[]) : [], `${path}/${key}`, out);
     }
   }
 
-  if (Array.isArray(before.allOf) && Array.isArray(after.allOf)) {
-    for (let i = 0; i < Math.min(before.allOf.length, after.allOf.length); i++) {
-      walk(before.allOf[i], after.allOf[i], `${path}/allOf/${i}`, out);
+  if (Array.isArray(after.allOf)) {
+    if (!Array.isArray(before.allOf)) out.push(`${path}/allOf: constraints added`);
+    else {
+      for (let i = 0; i < Math.min(before.allOf.length, after.allOf.length); i++) {
+        walk(before.allOf[i], after.allOf[i], `${path}/allOf/${i}`, out);
+      }
     }
   }
 
-  // A keyword the walk does not model: a change to it is breaking unless it is an annotation.
-  for (const key of Object.keys(before)) {
+  // A keyword the walk does not model: adding one restricts, dropping one widens, and a
+  // keyword that constrains a value breaks when it is strengthened. Annotations never do.
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const key of keys) {
     if (HANDLED.has(key) || ANNOTATIONS.has(key)) continue;
-    if (!(key in after)) { out.push(`${path}/${key}: keyword removed`); continue; }
-    walk(before[key], after[key], `${path}/${key}`, out);
+    if (!(key in before)) { out.push(`${path}/${key}: restriction added: ${show(after[key])}`); continue; }
+    if (!(key in after)) continue;
+    if (RESTRICTIONS.has(key)) walkRestriction(before[key], after[key], key, `${path}/${key}`, out);
+    else walk(before[key], after[key], `${path}/${key}`, out);
   }
+}
+
+// How a restriction keyword moved: a bound that tightens or a constraint that changes
+// breaks; a bound that loosens accepts more than before.
+function walkRestriction(before: unknown, after: unknown, keyword: string, path: string, out: string[]): void {
+  if (same(before, after)) return;
+  if (LOWER_BOUNDS.has(keyword) || UPPER_BOUNDS.has(keyword)) {
+    if (typeof before !== 'number' || typeof after !== 'number') {
+      out.push(`${path}: restriction changed from ${show(before)} to ${show(after)}`);
+      return;
+    }
+    const tightened = LOWER_BOUNDS.has(keyword) ? after > before : after < before;
+    if (tightened) out.push(`${path}: tightened from ${before} to ${after}`);
+    return;
+  }
+  if (keyword === 'uniqueItems') {
+    if (before !== true && after === true) out.push(`${path}: tightened from ${show(before)} to true`);
+    return;
+  }
+  if (keyword === 'propertyNames' || keyword === 'contains') {
+    walk(before, after, path, out);
+    return;
+  }
+  if (keyword === 'prefixItems') {
+    const was = Array.isArray(before) ? before : [];
+    const now = Array.isArray(after) ? after : [];
+    if (now.length > was.length) out.push(`${path}: ${now.length - was.length} more item(s) constrained`);
+    for (let i = 0; i < Math.min(was.length, now.length); i++) walk(was[i], now[i], `${path}/${i}`, out);
+    return;
+  }
+  // pattern, format, multipleOf, not, dependentRequired, dependentSchemas and the rest:
+  // any change may refuse a value the old restriction accepted.
+  out.push(`${path}: restriction changed from ${show(before)} to ${show(after)}`);
 }
 
 function walkVariants(before: unknown[], after: unknown[], path: string, out: string[]): void {

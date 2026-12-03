@@ -121,6 +121,24 @@ test("the package version's major matches the wire dialect", () => {
   expect(wireSchemas.push).toBe(WirePush);
 });
 
+test('the package ships every file its exports name', () => {
+  // `files` is what the tarball holds; an export target outside it resolves in the
+  // checkout and fails for the person who installed the package.
+  const targets = [
+    pkg.exports['.'].bun,
+    pkg.exports['.'].types,
+    pkg.exports['.'].default,
+    pkg.exports['./schema.json'],
+  ];
+  for (const target of targets) {
+    const path = target.replace(/^\.\//, '');
+    const covered = pkg.files.some((entry) => !entry.startsWith('!') && (path === entry || path.startsWith(`${entry}/`)));
+    expect({ target, covered }).toEqual({ target, covered: true });
+  }
+  expect(pkg.files).toContain('!src/**/__tests__');
+});
+
+
 // The op names a request schema offers, read from its JSON Schema: each union member is
 // a `$ref` to a named definition whose `op` property carries the verb.
 function opNamesOf(schema: z.ZodType): string[] {
