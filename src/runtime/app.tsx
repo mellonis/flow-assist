@@ -1328,7 +1328,13 @@ export async function renderApp(
       // A press anywhere tells the chat which pane it landed in (the keyboard follows
       // it). The button goes on its usual path: a click in the panel may open a fold, and a
       // drag still selects.
-      if (k.name === 'mousedown' && typeof k.x === 'number' && typeof k.y === 'number') chat?.pointer?.(k.x, k.y);
+      if (k.name === 'mousedown' && typeof k.x === 'number' && typeof k.y === 'number') {
+        // Where a press lands, in the log (`L`): which side takes the keyboard is the
+        // chat's decision (`store.chat.pointer`), and a press that makes no line here
+        // never arrived as a mouse report at all.
+        services.pushLog(`[pointer] press (${k.x},${k.y})`);
+        chat?.pointer?.(k.x, k.y);
+      }
       return undefined;
     };
     // A key taken here never reaches the chat's handler; the chat still notes it as the
@@ -1339,7 +1345,12 @@ export async function renderApp(
       return taken;
     };
     keyPath.pressed = (k) => {
-      if (typeof k.x === 'number' && typeof k.y === 'number') chatStore()?.pointer?.(k.x, k.y);
+      // A press a component's own box took (a picker's row, a checkbox) is withheld
+      // from the App's handlers — the log still says it arrived and where it landed.
+      if (typeof k.x === 'number' && typeof k.y === 'number') {
+        services.pushLog(`[pointer] press (${k.x},${k.y}) — taken by a box`);
+        chatStore()?.pointer?.(k.x, k.y);
+      }
     };
     // Step 3: the host's key path, for a key no component took. A handled key is
     // followed by a redraw: a plugin keeps its state in one component and draws it in a

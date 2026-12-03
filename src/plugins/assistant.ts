@@ -3184,9 +3184,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // whole of it, and a CLICK outside takes the window away (`mouse`, below).
           const pointer = (x: number, y: number) => {
             const at = chatRectRef.current;
-            if (!openRef.current || !at || layoutRef.current !== 'panel') return;
+            if (!openRef.current || !at || layoutRef.current !== 'panel') {
+              const why = !openRef.current ? 'the chat is closed' : !at ? 'no dock' : `drawn as a ${layoutRef.current}`;
+              (host.services as Record<string, any>).pushLog?.(`[pointer] (${x},${y}) ignored: ${why}`);
+              return;
+            }
             const next = inRect(at, x, y) ? 'chat' : 'plugin';
             if (next !== focusRef.current) setFocus(next);
+            (host.services as Record<string, any>).pushLog?.(`[pointer] (${x},${y}) → ${next}`);
           };
 
           // Ctrl+C / Ctrl+D / Ctrl+Z are the App's (src/runtime/exit-keys.ts: a second
