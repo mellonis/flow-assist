@@ -62,6 +62,7 @@ const requests: Record<string, Record<string, unknown>> = {
   setQuestion: { op: 'setQuestion', id: 's1', state: askState },
   answerQuestion: { op: 'answerQuestion', id: 's1', state: askState },
   stepParentAsk: { op: 'stepParentAsk', id: 's1', state: askState, node: 'n1' },
+  markRead: { op: 'markRead', id: 's1' },
   askConfirm: { op: 'askConfirm', id: 's1', request: { title: 'Skill', line: 'Trust it?', hint: 'y/n' }, name: 'skill' },
   askUser: { op: 'askUser', id: 's1', questions: [{ question: 'Which?', options: [{ label: 'One' }, { label: 'Two' }] }] },
   enqueue: { op: 'enqueue', id: 's1', text: 'later' },
@@ -73,8 +74,10 @@ const replies: Record<string, Record<string, unknown>> = {
   snapshot: { n: 2, ok: true, snapshot: { conversations: [conversation] } },
   attach: { n: 3, ok: true, conversations: [conversation], rows: [{ id: 's1', rows: [row] }] },
   send: { n: 4, ok: true, id: 's1', accepted: true },
-  stale: { n: 5, ok: false, error: 'stale: the ask is already answered or has gone away', stale: true },
-  refused: { n: 6, ok: false, error: 'askUser is unavailable over the daemon' },
+  applied: { n: 5, ok: true, outcome: { ok: 'applied' } },
+  stale: { n: 6, ok: false, error: 'stale: the ask is already answered or has gone away', stale: true, outcome: { ok: 'stale' } },
+  refused: { n: 7, ok: false, error: 'askUser is unavailable over the daemon' },
+  'refused-answer': { n: 8, ok: false, error: 'setQuestion: the wizard state is required', outcome: { ok: 'refused', error: 'setQuestion: the wizard state is required' } },
 };
 
 test("the wire source describes today's frames 1:1: every op name and frame key survives", () => {

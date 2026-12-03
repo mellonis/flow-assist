@@ -99,6 +99,39 @@ test('LocalBrainClient round-trips: send runs a turn on the brain and rows arriv
   expect(info!.ask).toBeNull();
 });
 
+test('mark read turns a done session idle and leaves its outcome alone', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the answer to read' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  await client.send(id, 'hello brain');
+  await rig.until(() => !conv.busy);
+
+  // The answer nobody has shown reads `done`, and the answer it carries is what the read
+  // mark must leave alone.
+  expect(client.snapshot().conversations[0]!.status).toBe('done');
+  const answeredAt = conv.answeredAt;
+  const messages = conv.messages;
+  const answer = conv.lastAnswer();
+
+  // A client that has read the end marks the session read: the picker's `done` moves to
+  // `idle` and the answer, its time and the transcript stay as they were.
+  expect(await client.markRead(id)).toEqual({ ok: true });
+  expect(client.snapshot().conversations[0]!.status).toBe('idle');
+  expect(brain.registry.statusOf(conv.sessionId)).toBe('idle');
+  expect(conv.answeredAt).toBe(answeredAt);
+  expect(conv.messages).toBe(messages);
+  expect(conv.lastAnswer()).toBe(answer);
+
+  // The session file says so too: seen past answered, and the answer's own time untouched.
+  await rig.until(() => {
+    const saved = rig.sessionFile(conv.sessionId);
+    return !!saved && !!saved.seenAt && saved.seenAt >= (saved.answeredAt ?? '') && saved.answeredAt === answeredAt;
+  }, 5_000);
+  const saved = rig.sessionFile(conv.sessionId)!;
+  expect(saved.answeredAt).toBe(answeredAt);
+  expect((saved.messages as Array<{ role?: string; content?: unknown }>).some((m) => m.role === 'assistant' && m.content === answer)).toBe(true);
+});
+
 test('a confirm ask arrives as an ask event and answerConfirm resolves it', async () => {
   const model = new ScriptedModel();
   model.script([{ tool: 'run_command', args: { command: 'echo ask-round-trip' } }], [{ text: 'not run' }]);
@@ -115,7 +148,7 @@ test('a confirm ask arrives as an ask event and answerConfirm resolves it', asyn
   // The read side shows the question waiting in the conversation.
   expect(client.snapshot().conversations[0]!.ask).toMatchObject({ kind: 'confirm' });
 
-  client.answerConfirm(id, false);
+  await client.answerConfirm(id, false);
   expect(conv.confirm).toBeNull();
   await rig.until(() => !conv.busy);
   expect(conv.lastEnd?.outcome).toBe('answer');
@@ -167,7 +200,7 @@ test('a child’s parked question and y/n are answered through the client by its
 
   // The snapshot names the child as the ask's owner; the client's verb walks that path.
   expect(client.snapshot().conversations.find((c) => c.id === id)!.ask).toMatchObject({ kind: 'user', body: 'which one?', path: ['maker'] });
-  client.answerAsk(id, 'the blue one');
+  await client.answerAsk(id, 'the blue one');
   await rig.until(() => child.parentAsk === null, 5_000);
   await rig.until(() => model.requests.some((r) => resultsOf(r).some((t) => t.includes('the blue one'))), 5_000);
   // The child is between turns now; a y/n parked there is offered by the session and the
@@ -180,7 +213,7 @@ test('a child’s parked question and y/n are answered through the client by its
   child.emit({ type: 'confirm', request });
   expect(client.snapshot().conversations.find((c) => c.id === id)!.ask).toMatchObject({ kind: 'confirm', path: ['maker'] });
 
-  client.answerConfirm(id, false);
+  await client.answerConfirm(id, false);
   expect(seen.answered).toBe(false);
   expect(child.confirm).toBeNull();
 });
@@ -279,12 +312,12 @@ test('a node-scoped step settles the wait it names, and a second submit is stale
   const submitted = askKey(askKey(state, { name: 'paste', text: 'the other one' }), { name: 'return' });
   expect(submitted.done).toBe(true);
 
-  expect(client.stepParentAsk(id, submitted, { node: child.key })).toBe('settled');
+  expect(await client.stepParentAsk(id, submitted, { node: child.key })).toEqual({ ok: 'applied' });
   await rig.until(() => model.requests.some((r) => resultsOf(r).some((t) => t.includes('The person answered: the other one'))), 5_000);
   // First submit wins: the wait it settled is gone, and a second submit settles nothing.
-  expect(client.stepParentAsk(id, submitted, { node: child.key })).toBe('stale');
+  expect(await client.stepParentAsk(id, submitted, { node: child.key })).toEqual({ ok: 'stale' });
   // A scope nothing waits in is stale too — never a silent no-op.
-  expect(client.answerConfirm(id, true, { node: 'a-node-that-is-not-there' })).toBe('stale');
+  expect(await client.answerConfirm(id, true, { node: 'a-node-that-is-not-there' })).toEqual({ ok: 'stale' });
 });
 
 test('a screen stands while nothing in it moves: another conversation’s work touches only its own', async () => {
@@ -328,10 +361,10 @@ test('a dismissal settles a y/n as nobody consented — whatever the key said', 
 
   // A dismissal arrives with `y` still on the key: the promise the flow waits on resolves
   // nobody's consent (null), never true.
-  expect(client.answerConfirm(id, true, { by: 'dismiss' })).toBe('settled');
+  expect(await client.answerConfirm(id, true, { by: 'dismiss' })).toEqual({ ok: 'applied' });
   await rig.until(() => settled.length > 0, 2_000);
   expect(settled[0]).toBeNull();
   // First submit wins here as well: the wait is gone.
-  expect(client.answerConfirm(id, true)).toBe('stale');
+  expect(await client.answerConfirm(id, true)).toEqual({ ok: 'stale' });
   await rig.until(() => !conv.busy);
 });

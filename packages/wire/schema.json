@@ -99,6 +99,54 @@
       ],
       "type": "object"
     },
+    "AnswerOutcome": {
+      "description": "What a y/n or question verb did: applied, stale, or refused in its own words.",
+      "oneOf": [
+        {
+          "additionalProperties": {},
+          "properties": {
+            "ok": {
+              "const": "applied",
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": {},
+          "properties": {
+            "ok": {
+              "const": "stale",
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": {},
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "ok": {
+              "const": "refused",
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "error"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "AnswerQuestionRequest": {
       "additionalProperties": {},
       "properties": {
@@ -693,6 +741,30 @@
       ],
       "type": "object"
     },
+    "MarkReadRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "markRead",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
     "OkReply": {
       "additionalProperties": {},
       "properties": {
@@ -714,6 +786,9 @@
         "ok": {
           "const": true,
           "type": "boolean"
+        },
+        "outcome": {
+          "$ref": "#/$defs/AnswerOutcome"
         },
         "rows": {
           "items": {
@@ -802,6 +877,9 @@
         "ok": {
           "const": false,
           "type": "boolean"
+        },
+        "outcome": {
+          "$ref": "#/$defs/AnswerOutcome"
         },
         "stale": {
           "const": true,
@@ -1506,6 +1584,9 @@
         },
         {
           "$ref": "#/$defs/StepParentAskRequest"
+        },
+        {
+          "$ref": "#/$defs/MarkReadRequest"
         },
         {
           "$ref": "#/$defs/AskConfirmRequest"

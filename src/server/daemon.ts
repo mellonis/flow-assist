@@ -176,9 +176,22 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // What an answer verb says when the ask it names is already settled or gone: first
     // submit wins, and the refusal is marked `stale` for a machine reading it.
     const STALE_ANSWER = 'stale: the ask is already answered or has gone away';
-    const settle = (peer: Peer, n: number, outcome: AnswerOutcome): void => {
-      if (outcome === 'settled') answer(peer, n);
-      else refuse(peer, n, STALE_ANSWER, { stale: true });
+    // An answer verb's reply carries the ask's fate under `outcome` (the wire's own
+    // vocabulary), beside the `ok`/`stale`/`error` words a wagon-1 client reads. Every
+    // string that leaves this process is redacted first.
+    const settle = async (peer: Peer, n: number, outcome: AnswerOutcome | Promise<AnswerOutcome>): Promise<void> => {
+      const fate = redactDeep(await outcome);
+      if (fate.ok === 'applied') answer(peer, n, { outcome: fate });
+      else if (fate.ok === 'stale') refuse(peer, n, STALE_ANSWER, { stale: true, outcome: fate });
+      else refuse(peer, n, fate.error, { outcome: fate });
+    };
+    // An answer verb refused before it reached the brain (a missing wizard state, a
+    // settlement the wire does not carry): the reply names the verb and carries the same
+    // fate object a settled answer would.
+    const refuseAnswer = (peer: Peer, n: number, error: string): void => {
+      const clean = redactSecrets(error);
+      const fate: AnswerOutcome = { ok: 'refused', error: clean };
+      refuse(peer, n, clean, { outcome: fate });
     };
     // The wizard state an answer verb carries: plain data the brain applies its own rules
     // to. A request that is not an object is refused by the verb that wanted it.
@@ -255,34 +268,44 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // never grants consent, whatever `ok` says. A `by` it does not carry is
             // refused by name rather than half-applied.
             const by = req.by === undefined ? 'person' : String(req.by);
-            if (by !== 'person' && by !== 'dismiss') { refuse(peer, n, `answerConfirm by ${by} is unavailable over the daemon`); return; }
+            if (by !== 'person' && by !== 'dismiss') { refuseAnswer(peer, n, `answerConfirm by ${by} is unavailable over the daemon`); return; }
             const opts: { by?: 'person' | 'dismiss'; node?: string } = {};
             if (by === 'dismiss') opts.by = 'dismiss';
             if (typeof req.node === 'string' && req.node) opts.node = req.node;
-            settle(peer, n, hub!.answerConfirm(id, req.ok === true, opts));
+            await settle(peer, n, hub!.answerConfirm(id, req.ok === true, opts));
             return;
           }
           case 'answerAsk':
-            settle(peer, n, hub!.answerAsk(id, typeof req.text === 'string' ? req.text : ''));
+            await settle(peer, n, hub!.answerAsk(id, typeof req.text === 'string' ? req.text : ''));
             return;
           case 'setQuestion': {
             const state = askState(req.state);
-            if (!state) { refuse(peer, n, 'setQuestion: the wizard state is required'); return; }
-            settle(peer, n, hub!.setQuestion(id, state));
+            if (!state) { refuseAnswer(peer, n, 'setQuestion: the wizard state is required'); return; }
+            await settle(peer, n, hub!.setQuestion(id, state));
             return;
           }
           case 'answerQuestion': {
             const state = askState(req.state);
-            if (!state) { refuse(peer, n, 'answerQuestion: the wizard state is required'); return; }
-            settle(peer, n, hub!.answerQuestion(id, state));
+            if (!state) { refuseAnswer(peer, n, 'answerQuestion: the wizard state is required'); return; }
+            await settle(peer, n, hub!.answerQuestion(id, state));
             return;
           }
           case 'stepParentAsk': {
             const state = askState(req.state);
-            if (!state) { refuse(peer, n, 'stepParentAsk: the wizard state is required'); return; }
+            if (!state) { refuseAnswer(peer, n, 'stepParentAsk: the wizard state is required'); return; }
             const opts: { node?: string } = {};
             if (typeof req.node === 'string' && req.node) opts.node = req.node;
-            settle(peer, n, hub!.stepParentAsk(id, state, opts));
+            await settle(peer, n, hub!.stepParentAsk(id, state, opts));
+            return;
+          }
+          case 'markRead': {
+            // A client read a session's end: the picker's `done` moves to `idle`, and the
+            // answer it carries is untouched. A session the daemon does not run is refused
+            // in the verb's own name.
+            if (!id) { refuse(peer, n, 'markRead: an id is required'); return; }
+            const read = redactDeep(await hub!.markRead(id));
+            if (read.ok === true) answer(peer, n);
+            else refuse(peer, n, read.error);
             return;
           }
           case 'askConfirm': {

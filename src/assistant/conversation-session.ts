@@ -319,6 +319,15 @@ export function markSeen(c: Conversation): void {
   persist(c);
 }
 
+// A client read the session's end — the picker's `done` moving to `idle` — though no chat
+// shows the conversation. Only `seenAt` moves past `answeredAt`; the answer, its time and
+// the transcript stay as they were. The file says so at the next save.
+export function markRead(c: Conversation): void {
+  if (!c.answeredAt || c.seenAt >= c.answeredAt) return;
+  c.seenAt = new Date().toISOString();
+  persist(c);
+}
+
 // The model half of opening a saved session — the chat does its own half after it.
 // `fingerprint` is the caller's — taken with a stat BEFORE the content in `s` was read,
 // never re-derived here. Reading it fresh off the disk at this point (after `s` was

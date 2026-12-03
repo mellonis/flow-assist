@@ -532,7 +532,9 @@
   process has the lock (`in use elsewhere`, `lockState`); `done` — the last thing said
   in it is an answer or a background result no chat has shown since it came
   (`unseenAnswer`); `idle` otherwise, drawn as nothing (this chat's own is
-  `this chat`). This chat's own row is its conversation's `status`, so it reads
+  `this chat`). A client that has read the end marks it read over the wire (`markRead`):
+  `seenAt` moves past `answeredAt`, so `done` reads `idle`, and the answer itself, its
+  time and the transcript are untouched. This chat's own row is its conversation's `status`, so it reads
   `this chat · done` when an answer or a result came while the picker covered the
   chat's end — its own turn's status only (working, waiting, done or nothing), never
   its tasks': those show in the hint row's `N in background`. **The other sessions** show

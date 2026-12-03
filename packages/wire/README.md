@@ -19,3 +19,8 @@ The flow-assist daemon's socket wire as a versioned contract. One frame is one J
 Inside a dialect the wire only grows: new ops and new optional properties are additive;
 removing or renaming a property, changing a type, tightening `required`, or shrinking an
 `enum` is breaking.
+
+The answer verbs (`answerConfirm`, `answerAsk`, `setQuestion`, `answerQuestion`,
+`stepParentAsk`) carry the ask's fate under a reply's `outcome`: `applied`, `stale` (first
+submit wins) or `refused` in its own words. `markRead` moves a session's `done` to `idle`,
+changing nothing else.

@@ -271,6 +271,54 @@ test('a drop with an ask that never landed settles as nobody consented', async (
   expect(settled).toBeNull();
 });
 
+test('an answer verb answers with its outcome, stale included — never a silent no-op', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  // The daemon's reply carries the answer's fate; the caller reads it as `AnswerOutcome`.
+  const answered = client.answerConfirm('desk', true);
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'answerConfirm'), 2_000, 'the answer');
+  const applied = conns[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).find((f) => f.op === 'answerConfirm')!;
+  conns[0]!.say({ n: applied.n, ok: true, outcome: { ok: 'applied' } });
+  expect(await answered).toEqual({ ok: 'applied' });
+
+  const again = client.answerAsk('desk', 'one more');
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'answerAsk'), 2_000, 'the second answer');
+  const stale = conns[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).find((f) => f.op === 'answerAsk')!;
+  conns[0]!.say({ n: stale.n, ok: false, error: 'stale: the ask is already answered or has gone away', stale: true, outcome: { ok: 'stale' } });
+  expect(await again).toEqual({ ok: 'stale' });
+});
+
+test('mark read answers applied or refused, and a lost frame names the verb', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const read = client.markRead('desk');
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'markRead'), 2_000, 'the read mark');
+  const frame = conns[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).find((f) => f.op === 'markRead')!;
+  conns[0]!.say({ n: frame.n, ok: true });
+  expect(await read).toEqual({ ok: true });
+
+  const refused = client.markRead('nothing-here');
+  await waitUntil(() => conns[0]!.lines()
+    .filter((l) => (JSON.parse(l) as { op?: string }).op === 'markRead').length >= 2, 2_000, 'the refused read mark');
+  const second = conns[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).filter((f) => f.op === 'markRead').at(-1)!;
+  conns[0]!.say({ n: second.n, ok: false, error: 'markRead: no live session nothing-here' });
+  expect(await refused).toEqual({ ok: 'refused', error: 'markRead: no live session nothing-here' });
+
+  // A frame the connection dies with never reaches the brain: the caller is told so, in
+  // the verb's own name, rather than left waiting.
+  const lost = client.markRead('desk');
+  await waitUntil(() => conns[0]!.lines()
+    .filter((l) => (JSON.parse(l) as { op?: string }).op === 'markRead').length >= 3, 2_000, 'the lost read mark');
+  conns[0]!.drop();
+  expect(await lost).toEqual({ ok: 'refused', error: 'markRead: the request was lost with the connection' });
+});
+
 // What `snap` is on the wire when a test cares nothing for its fields.
 const C = {
   snap: {

@@ -468,6 +468,90 @@ test('a run_command confirm round-trips: the ask event reaches the client, the a
   expect(events.some((ev) => ev.type === 'rows' && rowsText(ev).includes('the command ran'))).toBe(true);
 });
 
+test('two clients answer one y/n: the first is applied, the second reads stale — and nothing moves twice', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  const marker = path.join(os.tmpdir(), `fa-two-answers-${process.pid}-${Date.now()}`);
+  model.script(
+    [{ tool: 'run_command', args: { command: `printf 'once\\n' >> '${marker}'` } }],
+    [{ text: 'the command ran once' }],
+  );
+  const daemon = startDaemon(model);
+  const first = connect(daemon);
+  const second = connect(daemon);
+  const events: BrainEvent[] = [];
+  first.events((ev) => events.push(ev));
+
+  await first.send('work', 'run it');
+  await settleUntil(() => events.some((ev) => ev.type === 'ask' && ev.id === 'work' && ev.kind === 'confirm'), 20_000);
+  // Both clients hold the same wait; they answer at the same moment.
+  const outcomes = await Promise.all([
+    first.answerConfirm('work', true),
+    second.answerConfirm('work', true),
+  ]);
+  expect(outcomes.map((o) => o.ok).sort()).toEqual(['applied', 'stale']);
+
+  await settleUntil(() => model.requests.length === 2, 20_000);
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'work'), 20_000);
+  // The call behind the y/n ran exactly once: the second answer settled nothing.
+  expect(fs.readFileSync(marker, 'utf8')).toBe('once\n');
+  expect(JSON.stringify(model.requests[1]!.messages)).toContain('once');
+  fs.rmSync(marker, { force: true });
+}, 30_000);
+
+test('an answer to a question already answered says stale, in the reply, not in silence', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script(
+    [{ tool: 'ask_user', args: { questions: [{ question: 'which one?', options: [{ label: 'alpha' }, { label: 'beta' }] }] } }],
+    [{ text: 'the first answer stands' }],
+  );
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+
+  await client.send('desk', 'ask me');
+  await settleUntil(() => events.some((ev) => ev.type === 'ask' && ev.id === 'desk' && ev.kind === 'question'), 20_000);
+
+  const first = await client.answerAsk('desk', 'alpha please');
+  expect(first).toEqual({ ok: 'applied' });
+  // The question is settled; a second answer is told so in the reply, never dropped silently.
+  const second = await client.answerAsk('desk', 'beta please');
+  expect(second).toEqual({ ok: 'stale' });
+  // The wire's own reply carries the same word for a machine reading it.
+  const raw = await rawLine(daemon.socket, { n: 77, op: 'answerAsk', id: 'desk', text: 'gamma please' });
+  expect(raw).toMatchObject({ n: 77, ok: false, stale: true, outcome: { ok: 'stale' } });
+
+  await settleUntil(() => model.requests.length === 2, 20_000);
+  const history = JSON.stringify(model.requests[1]!.messages);
+  expect(history).toContain('alpha please');
+  expect(history).not.toContain('beta please');
+  expect(history).not.toContain('gamma please');
+}, 30_000);
+
+test('mark read over the wire turns a done session idle and keeps its answer', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'the answer a client reads' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+
+  await client.send('desk', 'begin');
+  await settleUntil(() => events.some((e) => e.type === 'turn-end' && e.id === 'desk'), 20_000);
+  await settleUntil(() => client.snapshot().conversations.some((c) => c.id === 'desk' && c.status === 'done'), 10_000);
+
+  // The client read the end: the session reads idle, and the answer it carries stays put.
+  expect(await client.markRead('desk')).toEqual({ ok: true });
+  await settleUntil(() => client.snapshot().conversations.some((c) => c.id === 'desk' && c.status === 'idle'), 10_000);
+  expect(client.draw('desk').messages.map((r) => String(r.content ?? '')).join('\n')).toContain('the answer a client reads');
+
+  // A session the daemon does not run is refused in the verb's own name.
+  expect(await client.markRead('nothing-here')).toEqual({ ok: 'refused', error: 'markRead: no live session nothing-here' });
+}, 30_000);
+
 test('the daemon holds the session lock; a second serve on the same state dir refuses to start', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());

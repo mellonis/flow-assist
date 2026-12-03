@@ -230,6 +230,15 @@ const ConfirmPrompt = z.looseObject({
   hint: z.string(),
 }).meta({ id: 'ConfirmPrompt', description: "A y/n the chat's own flows open." });
 
+// What an answer verb did: the ask it named was settled, it was already settled (first
+// submit wins), or the verb refused in its own words. The daemon carries this object under
+// a reply's `outcome`, beside the `ok`/`stale`/`error` words a wagon-1 client reads.
+const AnswerOutcome = z.discriminatedUnion('ok', [
+  z.looseObject({ ok: z.literal('applied') }),
+  z.looseObject({ ok: z.literal('stale') }),
+  z.looseObject({ ok: z.literal('refused'), error: z.string() }),
+]).meta({ id: 'AnswerOutcome', description: 'What a y/n or question verb did: applied, stale, or refused in its own words.' });
+
 const envelope = {
   n: z.number().optional(),
   // The dialect a client speaks, on the connection's FIRST frame only; absent means 1 (a
@@ -257,6 +266,7 @@ const AnswerAskRequest = request({ op: z.literal('answerAsk'), id: z.string(), t
 const SetQuestionRequest = request({ op: z.literal('setQuestion'), id: z.string(), state: AskState }).meta({ id: 'SetQuestionRequest' });
 const AnswerQuestionRequest = request({ op: z.literal('answerQuestion'), id: z.string(), state: AskState }).meta({ id: 'AnswerQuestionRequest' });
 const StepParentAskRequest = request({ op: z.literal('stepParentAsk'), id: z.string(), state: AskState, node: z.string().optional() }).meta({ id: 'StepParentAskRequest' });
+const MarkReadRequest = request({ op: z.literal('markRead'), id: z.string() }).meta({ id: 'MarkReadRequest' });
 const AskConfirmRequest = request({ op: z.literal('askConfirm'), id: z.string(), request: ConfirmPrompt, name: z.enum(['agent', 'skill']).optional() }).meta({ id: 'AskConfirmRequest' });
 const AskUserRequest = request({ op: z.literal('askUser'), id: z.string(), questions: z.array(AskQuestion) }).meta({ id: 'AskUserRequest' });
 const EnqueueRequest = request({ op: z.literal('enqueue'), id: z.string(), text: z.string() }).meta({ id: 'EnqueueRequest' });
@@ -264,7 +274,7 @@ const EnqueueRequest = request({ op: z.literal('enqueue'), id: z.string(), text:
 export const WireRequest = z.discriminatedUnion('op', [
   SnapshotRequest, AttachRequest, SubscribeRequest, EventsRequest,
   SendRequest, StopRequest, AnswerConfirmRequest, AnswerAskRequest,
-  SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest,
+  SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest,
   AskConfirmRequest, AskUserRequest, EnqueueRequest,
 ]).meta({ id: 'WireRequest', description: 'One request: a verb and its arguments, matched to its reply by `n`.' });
 
@@ -279,6 +289,7 @@ const OkReply = z.looseObject({
   conversations: z.array(ConversationInfo).optional(),
   rows: z.array(AttachedRows).optional(),
   state: AskState.optional(),
+  outcome: AnswerOutcome.optional(),
 }).meta({ id: 'OkReply' });
 
 const RefusedReply = z.looseObject({
@@ -286,6 +297,7 @@ const RefusedReply = z.looseObject({
   ok: z.literal(false),
   error: z.string(),
   stale: z.literal(true).optional(),
+  outcome: AnswerOutcome.optional(),
 }).meta({ id: 'RefusedReply', description: 'A refusal, in the failing verb\'s own words; `stale` marks an ask already settled or gone.' });
 
 export const WireReply = z.discriminatedUnion('ok', [OkReply, RefusedReply])

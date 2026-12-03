@@ -12,7 +12,7 @@ import type { Brain } from '../assistant/brain.js';
 import type { Conversation } from '../assistant/conversation.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { ChatMsg, PendingConfirm } from '../assistant/conversation-types.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConversationInfo, ConversationStatus, ConvDraw, RowData, SnapData } from './protocol.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConversationInfo, ConversationStatus, ConvDraw, MarkReadOutcome, RowData, SnapData } from './protocol.js';
 import { emptyDraw } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
@@ -170,63 +170,80 @@ export class LocalBrainClient implements BrainClient {
   // key said, the call behind it does not run — a dismissal is never consent. `node`
   // scopes the answer to one subtree (the chat's watch): the oldest y/n parked in that
   // node or below it; without it, the conversation's own y/n first, then the child y/n
-  // the snapshot names. Answers `stale` when nothing is waiting there — first submit
-  // wins, and a second answer settles nothing.
-  answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string }): AnswerOutcome {
+  // the snapshot names. First submit wins: an answer with nothing waiting there is
+  // `stale`, and a conversation this client cannot name is refused by it.
+  async answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string }): Promise<AnswerOutcome> {
     const dismiss = opts?.by === 'dismiss';
-    const c = this.resolve(id);
+    const c = this.target(id);
+    if (!c) return { ok: 'refused', error: `answerConfirm: no live conversation ${id}` };
     if (opts?.node !== undefined) {
       const asked = this.offeredNode(c, opts.node);
-      if (asked?.kind !== 'confirm') return 'stale';
+      if (asked?.kind !== 'confirm') return { ok: 'stale' };
       asked.owner.answerConfirm(dismiss ? false : ok, dismiss ? 'dismiss' : 'person');
-      return 'settled';
+      return { ok: 'applied' };
     }
-    if (c.confirm) { c.answerConfirm(dismiss ? false : ok, dismiss ? 'dismiss' : 'person'); return 'settled'; }
+    if (c.confirm) { c.answerConfirm(dismiss ? false : ok, dismiss ? 'dismiss' : 'person'); return { ok: 'applied' }; }
     // The y/n of a child, offered by the conversation: the owner settles it, and only the
     // oldest offered one — the same ask the snapshot names.
     const offered = c.offered();
-    if (offered?.kind !== 'confirm') return 'stale';
+    if (offered?.kind !== 'confirm') return { ok: 'stale' };
     offered.owner.answerConfirm(dismiss ? false : ok, dismiss ? 'dismiss' : 'person');
-    return 'settled';
+    return { ok: 'applied' };
   }
 
   // The person's words instead of a step through the keys: the conversation's own question
   // (the model's `ask_user`), else the question a child parked below it (the owner answers
   // it), else — when the conversation itself is the one asking — its own parent ask.
-  answerAsk(id: string, text: string): AnswerOutcome {
-    const c = this.resolve(id);
-    if (c.question) { c.answerQuestion(answeredBy(c.question.state, text)); return 'settled'; }
+  async answerAsk(id: string, text: string): Promise<AnswerOutcome> {
+    const c = this.target(id);
+    if (!c) return { ok: 'refused', error: `answerAsk: no live conversation ${id}` };
+    if (c.question) { c.answerQuestion(answeredBy(c.question.state, text)); return { ok: 'applied' }; }
     const offered = c.offered();
-    if (offered?.kind === 'ask') { offered.owner.stepParentAsk(answeredBy(offered.request.state, text)); return 'settled'; }
-    if (c.parentAsk) { c.stepParentAsk(answeredBy(c.parentAsk.state, text)); return 'settled'; }
-    return 'stale';
+    if (offered?.kind === 'ask') { offered.owner.stepParentAsk(answeredBy(offered.request.state, text)); return { ok: 'applied' }; }
+    if (c.parentAsk) { c.stepParentAsk(answeredBy(c.parentAsk.state, text)); return { ok: 'applied' }; }
+    return { ok: 'stale' };
   }
 
   // The question wizard, stepped by the person's keys on the state the read side carries:
   // an unfinished state redraws the block, a done one settles the question and records it
   // — the FIRST one; a question already settled answers `stale` and records nothing.
-  setQuestion(id: string, state: AskState): AnswerOutcome {
-    const c = this.resolve(id);
-    if (!c.question) return 'stale';
+  async setQuestion(id: string, state: AskState): Promise<AnswerOutcome> {
+    const c = this.target(id);
+    if (!c) return { ok: 'refused', error: `setQuestion: no live conversation ${id}` };
+    if (!c.question) return { ok: 'stale' };
     c.setQuestion(state);
-    return 'settled';
+    return { ok: 'applied' };
   }
 
-  answerQuestion(id: string, state: AskState): AnswerOutcome {
-    const c = this.resolve(id);
-    if (!c.question) return 'stale';
+  async answerQuestion(id: string, state: AskState): Promise<AnswerOutcome> {
+    const c = this.target(id);
+    if (!c) return { ok: 'refused', error: `answerQuestion: no live conversation ${id}` };
+    if (!c.question) return { ok: 'stale' };
     c.answerQuestion(state);
-    return 'settled';
+    return { ok: 'applied' };
   }
 
   // A question a child parked for the person: the owner node's own wait (`stepParentAsk`
   // settles a submitted state and steps the rest), scoped by `node` as `answerConfirm` is.
-  stepParentAsk(id: string, state: AskState, opts?: { node?: string }): AnswerOutcome {
-    const c = this.resolve(id);
+  async stepParentAsk(id: string, state: AskState, opts?: { node?: string }): Promise<AnswerOutcome> {
+    const c = this.target(id);
+    if (!c) return { ok: 'refused', error: `stepParentAsk: no live conversation ${id}` };
     const asked = opts?.node !== undefined ? this.offeredNode(c, opts.node) : c.offered();
-    if (asked?.kind !== 'ask') return 'stale';
+    if (asked?.kind !== 'ask') return { ok: 'stale' };
     asked.owner.stepParentAsk(state);
-    return 'settled';
+    return { ok: 'applied' };
+  }
+
+  // A client read a session's end: the picker's `done` moves to `idle`. The read mark is
+  // the registry's (a session's status is the read side's); the id here is this client's
+  // own name, so it is resolved first and the session id handed over.
+  async markRead(id: string): Promise<MarkReadOutcome> {
+    const c = this.target(id);
+    if (!c) return { ok: 'refused', error: `markRead: no live session ${id}` };
+    if (c.sessionId) return this.brain.registry.markRead(c.sessionId);
+    c.markRead();
+    this.tell(c);
+    return { ok: true };
   }
 
   enqueue(id: string, text: string): void {
@@ -274,6 +291,13 @@ export class LocalBrainClient implements BrainClient {
     const matches = this.brain.registry.live().filter((x) => !x.closed
       && (this.ids.get(x) === id || x.sessionId === id || x.key === id));
     return matches.at(-1);
+  }
+
+  // A verb's target: the client's own search over the brain's list as it stands now (a
+  // conversation that joined since the last read is watched and named before it is used).
+  private target(id: string): Conversation | undefined {
+    this.sync();
+    return this.find(id);
   }
 
   // The node within a conversation's tree whose key is `key` — the node a scoped answer

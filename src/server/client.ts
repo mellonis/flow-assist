@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import { LineSplitter } from '@flow-assist/remote';
 import { WIRE_V } from '@flow-assist/wire';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
-import type { Attached, BrainClient, BrainEvent, BrainSnapshot, ConvDraw, ConversationInfo, RowData } from './protocol.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConvDraw, ConversationInfo, MarkReadOutcome, RowData } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -56,6 +56,18 @@ const sameDraw = (a: ConvDraw, b: ConvDraw): boolean =>
   && JSON.stringify([a.activity, a.pendingConfirm, a.pendingQuestion, a.queued, a.ask, a.tree])
     === JSON.stringify([b.activity, b.pendingConfirm, b.pendingQuestion, b.queued, b.ask, b.tree]);
 
+// The outcome an answer verb's reply carries: the `outcome` object the daemon writes, else
+// the older bare words (`ok`, `stale`, `error`) a wagon-1 daemon answers with. One shape
+// reaches every caller however the door answered.
+function answerOutcomeOf(got: Record<string, unknown>): AnswerOutcome {
+  const outcome = got.outcome as AnswerOutcome | undefined;
+  if (outcome && (outcome.ok === 'applied' || outcome.ok === 'stale'
+    || (outcome.ok === 'refused' && typeof outcome.error === 'string'))) return outcome;
+  if (got.ok === true) return { ok: 'applied' };
+  if (got.stale === true) return { ok: 'stale' };
+  return { ok: 'refused', error: typeof got.error === 'string' ? got.error : 'the daemon refused the request' };
+}
+
 // Whether a daemon answers on `socketPath` right now. A live listener accepts the probe;
 // a stale file (or no file at all) refuses it.
 export async function daemonAnswers(socketPath: string): Promise<boolean> {
@@ -89,6 +101,9 @@ interface Pending {
   body: Record<string, unknown>;
   take: (got: Record<string, unknown>) => void;
   fail: (e: Error) => void;
+  // The reply was a refusal (`ok: false`): a verb that reports a fate (an answer verb's
+  // `stale`) reads the whole reply here instead of the error alone.
+  refused?: (got: Record<string, unknown>) => void;
   read?: true;
   // Settled by an event, not by its reply (`askConfirm`): the reply only says the ask
   // parked, and the daemon's `ask-done` settles it — a whole frame already parked survives
@@ -225,16 +240,59 @@ export class SocketBrainClient implements BrainClient {
   }
 
   stop(id: string, key: string): void { this.push({ op: 'stop', id, key }); }
-  answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string }): void {
-    this.push({ op: 'answerConfirm', id, ok, ...(opts?.by ? { by: opts.by } : {}), ...(opts?.node ? { node: opts.node } : {}) });
+  // The answer verbs: each goes out ONCE and its reply says the ask's fate. An answer
+  // frame the connection dies with is never repeated; its caller is told the verb was
+  // lost, in the verb's own name, rather than left waiting.
+  answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string }): Promise<AnswerOutcome> {
+    return this.answerOp('answerConfirm', { op: 'answerConfirm', id, ok, ...(opts?.by ? { by: opts.by } : {}), ...(opts?.node ? { node: opts.node } : {}) });
   }
-  answerAsk(id: string, text: string): void { this.push({ op: 'answerAsk', id, text }); }
-  setQuestion(id: string, state: AskState): void { this.push({ op: 'setQuestion', id, state }); }
-  answerQuestion(id: string, state: AskState): void { this.push({ op: 'answerQuestion', id, state }); }
-  stepParentAsk(id: string, state: AskState, opts?: { node?: string }): void {
-    this.push({ op: 'stepParentAsk', id, state, ...(opts?.node ? { node: opts.node } : {}) });
+  answerAsk(id: string, text: string): Promise<AnswerOutcome> {
+    return this.answerOp('answerAsk', { op: 'answerAsk', id, text });
+  }
+  setQuestion(id: string, state: AskState): Promise<AnswerOutcome> {
+    return this.answerOp('setQuestion', { op: 'setQuestion', id, state });
+  }
+  answerQuestion(id: string, state: AskState): Promise<AnswerOutcome> {
+    return this.answerOp('answerQuestion', { op: 'answerQuestion', id, state });
+  }
+  stepParentAsk(id: string, state: AskState, opts?: { node?: string }): Promise<AnswerOutcome> {
+    return this.answerOp('stepParentAsk', { op: 'stepParentAsk', id, state, ...(opts?.node ? { node: opts.node } : {}) });
+  }
+  // A client read a session's end: the picker's `done` moves to `idle`. The daemon's
+  // answer says applied or refused, in its own words.
+  markRead(id: string): Promise<MarkReadOutcome> {
+    return new Promise<MarkReadOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'markRead', id };
+      this.pending.set(n, {
+        body,
+        take: () => resolve({ ok: true }),
+        refused: (got) => resolve({ ok: 'refused', error: typeof got.error === 'string' ? got.error : 'markRead: the daemon refused the request' }),
+        fail: (e) => resolve({ ok: 'refused', error: `markRead: ${e.message}` }),
+        lost: () => resolve({ ok: 'refused', error: 'markRead: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
   }
   enqueue(id: string, text: string): void { this.push({ op: 'enqueue', id, text }); }
+
+  // One answer verb's frame and the fate its reply carries: `applied`, `stale` or
+  // `refused` with the daemon's words. The frame is an action, never a read — a drop
+  // settles it as lost, not as something to ask again.
+  private answerOp(verb: string, body: Record<string, unknown>): Promise<AnswerOutcome> {
+    return new Promise<AnswerOutcome>((resolve) => {
+      const n = ++this.seq;
+      const frameBody = { n, ...body };
+      this.pending.set(n, {
+        body: frameBody,
+        take: (got) => resolve(answerOutcomeOf(got)),
+        refused: (got) => resolve(answerOutcomeOf(got)),
+        fail: (e) => resolve({ ok: 'refused', error: `${verb}: ${e.message}` }),
+        lost: () => resolve({ ok: 'refused', error: `${verb}: the request was lost with the connection` }),
+      });
+      this.push(frameBody);
+    });
+  }
 
   // A y/n the chat's own flows open on a conversation. The ask is parked on the daemon;
   // whatever settles it — this client's key or another's — arrives as `ask-done` and
@@ -414,7 +472,7 @@ export class SocketBrainClient implements BrainClient {
   private heard(line: string): void {
     let got: {
       push?: string; snapshot?: BrainSnapshot; event?: BrainEvent;
-      n?: number; ok?: boolean; error?: string; conversations?: ConversationInfo[]; rows?: Array<{ id: string; rows: RowData[] }>; state?: AskState;
+      n?: number; ok?: boolean; error?: string; stale?: true; outcome?: AnswerOutcome; conversations?: ConversationInfo[]; rows?: Array<{ id: string; rows: RowData[] }>; state?: AskState;
     };
     try { got = JSON.parse(line) as typeof got; } catch { return; }
     if (got.push === 'snapshot' && got.snapshot) { this.snap = got.snapshot; this.tell(); return; }
@@ -441,6 +499,7 @@ export class SocketBrainClient implements BrainClient {
     if (waiting) {
       this.pending.delete(got.n!);
       if (got.ok === true) waiting.take(got);
+      else if (waiting.refused) waiting.refused(got);
       else waiting.fail(new Error(got.error ?? 'the daemon refused the request'));
       return;
     }
