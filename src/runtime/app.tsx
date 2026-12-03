@@ -1535,7 +1535,7 @@ export async function renderApp(
         h(Box, panelBox, chatComp ? h(chatComp.Comp as any, { key: chatComp.key }) : null)),
       // The runtime's panel, over the plugin's side — above the chat's window, which the
       // `:` line it was opened from could not have been typed into.
-      hostView ? renderCommandPanel({ width: region.width, height: region.height, theme: config.theme as ResolvedTheme, panel: hostView }) : null,
+      hostView ? renderCommandPanel({ width: region.width, height: region.height, theme: config.theme as ResolvedTheme, panel: hostView, plain: true }) : null,
       h(AreaContext.Provider, { value: { width: termWidth, height: termHeight } }, layer('topLeft'), layer('bottomRight')),
     );
   }

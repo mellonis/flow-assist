@@ -311,6 +311,12 @@ export const overlay = (width: number, height: number, zIndex = 10) => ({
   zIndex,
 });
 
+// The chat's own frames (the chat box, the session picker, a command panel): the side
+// with the keys wears the accent, and a docked panel without them the idle border. A
+// panel that is not the chat's own keeps the plain border.
+const chatFrameBorder = (m: Record<string, string | undefined>, focused: boolean, plain = false) =>
+  plain ? m.border : focused ? m.accent : m.idleBorder;
+
 const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 const spin = (ms: number) => SPINNER[Math.floor(ms / 120) % SPINNER.length];
 // A band of light travels along the running tool's label — movement says "still
@@ -2787,7 +2793,7 @@ export function renderChatModal({
         // terminal's foreground, a light terminal theme drew black on black.
         color: m.text,
         borderBackgroundColor: m.bg,
-        borderColor: docked ? (focused ? m.accent : m.idleBorder) : m.border,
+        borderColor: chatFrameBorder(m, focused),
         // What is on screen, after the name and the model — cut to the border, never
         // wrapped. With the pager up, what it holds.
         borderTitle: cutStep(watch ? `${chatName} · ${watch.path.join(' › ')}`
@@ -3139,7 +3145,7 @@ export function renderSessionPicker({ width, height, theme, picker, own = 'idle'
       backgroundColor: m.bg,
       color: m.text,
       borderBackgroundColor: m.bg,
-      borderColor: docked ? (focused ? m.accent : m.idleBorder) : m.border,
+      borderColor: chatFrameBorder(m, focused),
       borderTitle: cutStep(heading, headRoom),
       width: boxW,
       height: boxH,
@@ -3190,7 +3196,7 @@ export type CommandPanelView = {
 // shorter than this gives the strip its whole height, with the list window shrunk.
 const STRIP_ROWS = 12;
 
-export function renderCommandPanel({ width, height, theme, panel, error = null, fullscreen = false, docked = false, focused = true, hover = false, onPickRow }: {
+export function renderCommandPanel({ width, height, theme, panel, error = null, fullscreen = false, docked = false, focused = true, plain = false, hover = false, onPickRow }: {
   width: number;
   height: number;
   theme: Theme | undefined;
@@ -3199,6 +3205,9 @@ export function renderCommandPanel({ width, height, theme, panel, error = null, 
   fullscreen?: boolean;
   docked?: boolean;
   focused?: boolean;
+  // A panel that is not the chat's own (the `:` line's over the plugin's side): its
+  // frame keeps the plain border rather than the chat's accent.
+  plain?: boolean;
   hover?: boolean;
   // A click on a row: the cursor goes there.
   onPickRow?: (index: number) => void;
@@ -3274,7 +3283,7 @@ export function renderCommandPanel({ width, height, theme, panel, error = null, 
     backgroundColor: m.bg,
     color: m.text,
     borderBackgroundColor: m.bg,
-    borderColor: docked ? (focused ? m.accent : m.idleBorder) : m.border,
+    borderColor: chatFrameBorder(m, focused, plain),
     borderTitle: cutStep(heading, headRoom),
     width: boxW,
     height: boxH,

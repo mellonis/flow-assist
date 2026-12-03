@@ -905,10 +905,12 @@ kept. They do nothing while the `:` line is open.
 
 `/mode window` puts the chat in a window over the screen instead, and Esc Esc closes
 it; `/mode full` gives it the whole terminal — code, tables and diffs get every
-column; `/mode panel` docks it again. The choice is remembered: `/mode` saves it as
-`plugins.assistant.mode` (to `config.local.json`), so the chat opens that way next time —
-`config set plugins.assistant.mode window` (or `full`) does the same by hand. Where the panel goes and how
-big it is: `plugins.assistant.panel.side` (`right` or `bottom`) and
+column. A chat with the keys wears the accent frame — the window, the whole terminal,
+or a docked panel with them; `/mode panel` docks it again. The choice is remembered:
+`/mode` saves it as `plugins.assistant.mode` (to `config.local.json`), so the chat
+opens that way next time — `config set plugins.assistant.mode window` (or `full`)
+does the same by hand. Where the panel goes and how big it is:
+`plugins.assistant.panel.side` (`right` or `bottom`) and
 `plugins.assistant.panel.size` (percent of the width on the right, 35 by default; of
 the height at the bottom, 40). A config that still says
 `plugins.assistant.fullscreen: true` is read as `mode: full`.

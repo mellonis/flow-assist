@@ -271,6 +271,22 @@ test('in a docked chat Esc steps the bang level down first, and only then does E
   ui.app.unmount();
 });
 
+test('the chat frame is in the accent both as the whole terminal and as a window over the screen', async () => {
+  const g = guest();
+  const ui = await bootApp(new ScriptedModel(), 80, 24, g.make as never, {}, { chatMode: 'full' });
+  await ui.press('F');
+  const theme = g.host().config.theme.chat;
+  const corner = (x: number, y: number) => ui.backend.lastBuffer!.get(x, y).style.fg;
+  const full = chatFrame(ui);
+  expect(full).toEqual({ top: 0, bottom: 23, left: 0, width: 80 });
+  expect(corner(full.left, full.top)).toBe(theme.accent);
+  await command(ui, '/mode window');
+  const window = chatFrame(ui);
+  expect(window.top).toBeGreaterThan(0);
+  expect(corner(window.left, window.top)).toBe(theme.accent);
+  ui.app.unmount();
+});
+
 test('/mode window gives the window, /mode full the whole terminal — and a turn in flight goes on through both', async () => {
   const W = 80;
   const H = 24;

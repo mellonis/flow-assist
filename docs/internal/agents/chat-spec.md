@@ -122,6 +122,8 @@ there is no `/fullscreen`.
   `isActive: false`, so PgUp/PgDn are the plugin's; Ctrl+C / Ctrl+D are the plugin
   side's too (`ctrlKey` answers nothing). The focused side is marked: the panel's frame
   in `accent`, `idleBorder` when not; the title bar in `accent` when the plugin has it.
+  The whole terminal is the chat's alone, so in `full` its frame keeps the accent; a
+  `window` over the screen has the keys too, and wears the same accent.
   Ctrl+] in `window`/`full` opens or closes the chat, and the collapse key is nobody's.
   Ctrl+] arrives as `{ name: ']', ctrl: true }` — the decoder names the control bytes
   0x1c–0x1f as chords.
