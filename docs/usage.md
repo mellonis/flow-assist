@@ -833,9 +833,11 @@ question about the conversation so far and gets its answer without the exchange 
 becoming part of it: nothing of it is sent in a later turn — the model reads the
 conversation exactly as it stood. It is a single request with no tools and no retries
 (asking again is yours), and it runs beside whatever the conversation is doing — a turn
-does not wait on it. The exchange is recorded in the journal where it happened (the
-question, the answer, how long it took, what it cost), and `/export` shows it among the
-rest.
+does not wait on it. An answer is given two minutes to come back: one that never does
+fails with a timeout note of its own, and closing the session (or `/clear`) interrupts
+an ask still running — the pair lands as an error note instead of waiting forever. The
+exchange is recorded in the journal where it happened (the question, the answer, how
+long it took, what it cost), and `/export` shows it among the rest.
 
 **Where the answer is presented: `ui.btw`** — `chat` (the default) or `dialog`, set
 live with `config set ui.btw dialog`. The two differ only in where you read it:

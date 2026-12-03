@@ -7,8 +7,11 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 - **`/btw` — a quick side question over the conversation — and `/fork`.** `/btw
   <question>` gets one answer from what the conversation already holds, without the
-  exchange ever entering it, and runs beside whatever the conversation is doing. The
-  journal records it where it happened. `ui.btw` chooses where you read the answer:
+  exchange ever entering it, and runs beside whatever the conversation is doing. An ask
+  is given two minutes to come back — one that never does fails with a timeout note —
+  and closing the session interrupts one still running, its pair landing as an error
+  note instead of waiting forever. The journal records it where it happened. `ui.btw`
+  chooses where you read the answer:
   `chat` (the default) — the question and the answer as two `‡` rows where you asked —
   or `dialog` — one dialog at a time, the question as its title and the answer below
   it, `c` to copy the answer, Ctrl+F to fork at the question, Esc to close (what does

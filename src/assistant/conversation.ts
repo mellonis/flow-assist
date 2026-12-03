@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { apiHistory, requestTools, type ChatMessage, type TokenUsage } from './agent.js';
 import { askShown, askStart, type AskQuestion, type AskState } from './ask.js';
 import type { AutoMode } from './auto.js';
-import { btwAnswer, btwCutHolds, btwCutMark, btwMode, btwWrap, cleanCutApi, closeOpenTurn, type BtwCut } from './btw.js';
+import { btwAnswer, btwCutHolds, btwCutMark, btwMode, btwTimeoutError, btwWrap, cleanCutApi, closeOpenTurn, BTW_CLOSED_ERROR, BTW_TIMEOUT_MS, type BtwCut } from './btw.js';
 import { childPolicy, parkedAt, type ConfirmPolicy } from './confirm-policy.js';
 import { readContext, type ContextReading } from './context-meter.js';
 import { dataUrl, imageLimits, imagesInText, readImageData, type ImageRef, type LoadedOk, type ResolvedImage } from './images.js';
@@ -73,6 +73,13 @@ export const imageKey = (r: ImageRef) => `${r.path}\0${r.sha256}`;
 // The fields a chat draws, each written through `draw`.
 type Drawn = 'busyDrawn' | 'toolLabel' | 'phase' | 'verb' | 'toolCount' | 'turnTokens' | 'emptyAnswer'
   | 'continueOffer' | 'queuedDrawn' | 'autoMode' | 'confirmDrawn' | 'questionDrawn';
+
+// A `/btw` ask while it runs: the controller its one request goes out under, its
+// question and mode, when it started and its limit's timer (`BTW_TIMEOUT_MS`, or the
+// shorter `timeoutMs` a caller hands `askBtw`). An ask settles once — `endBtw` takes
+// the record — and `close` interrupts what is left, aborting with the words the pair
+// then lands as (the signal's own `reason`).
+type BtwAsk = { abort: AbortController; question: string; mode: 'chat' | 'dialog'; startedAt: number; timer: ReturnType<typeof setTimeout> };
 
 let keys = 0;
 
@@ -290,6 +297,9 @@ export class Conversation {
   // showing that id is up. An exchange goes from here when its dialog is replaced or
   // closed — a dialog already gone cannot be forked from, its state is gone.
   btwDialogRows = new Map<string, { question: ChatMsg; answer: ChatMsg; rowsAt: number }>();
+  // The `/btw` asks that run now, by id (`BtwAsk`): what `close` interrupts and what an
+  // ask's settle takes away.
+  private readonly btwAsks = new Map<string, BtwAsk>();
 
   // ── what waits
   queue: Queued[] = [];
@@ -631,6 +641,14 @@ export class Conversation {
   close(reason: CloseReason, by: StoppedBy = 'clear'): void {
     if (this.isClosed) return;
     this.closeReason = reason;
+    // A `/btw` ask still running is interrupted with the conversation: its request is
+    // aborted and the pair lands at once (`endBtw`) — the error row in `chat` mode, the
+    // exchange gone in `dialog` mode — its `btw` journal line carrying the error. No
+    // pair anywhere stays `live` behind a close.
+    for (const [id, ask] of [...this.btwAsks]) {
+      ask.abort.abort(new Error(BTW_CLOSED_ERROR));
+      this.endBtw(id, { text: '', error: BTW_CLOSED_ERROR });
+    }
     // The questions asked of it get no answer; a clear or a stop of its parent stops the
     // children that asked, which says so itself, and an exit leaves them as a pending y/n is left.
     if (reason !== 'clear' && reason !== 'parent' && reason !== 'exit') this.settleAsksTo(this);
@@ -1440,7 +1458,7 @@ export class Conversation {
   // untouched (btw.rig.test.ts). The row pair lands at once and the request runs beside
   // whatever the conversation is doing. It answers with the exchange's id at once; the
   // answer row, the journal line and `btwPending` follow when the request comes back.
-  askBtw(question: string): { btwId: string } {
+  askBtw(question: string, opts: { timeoutMs?: number } = {}): { btwId: string } {
     const btwId = `btw-${++btwAsks}`;
     // Where the answer is presented (./btw.ts), read at the ask — the journal entry's
     // `mode` records which it was. The two modes differ only in presentation: `chat`
@@ -1461,19 +1479,36 @@ export class Conversation {
     const rowsAt = this.messages.length;
     if (mode === 'dialog') this.btwDialogRows.set(btwId, { ...pair, rowsAt });
     else this.setRows((cur) => [...cur, pair.question, pair.answer]);
+    // The ask's own controller and limit (`BTW_TIMEOUT_MS` unless the caller hands a
+    // shorter `timeoutMs` — the seam a test moves, never a config key): the one request
+    // goes out under this signal, and the timer fails the ask at the limit — aborting
+    // the request and landing the pair at once, whether or not the round honors its
+    // signal. `close` interrupts it the same way; both abort with the words the pair
+    // lands as.
+    const abort = new AbortController();
+    const timeoutMs = opts.timeoutMs ?? BTW_TIMEOUT_MS;
+    const timedOut = btwTimeoutError(timeoutMs);
+    const ask: BtwAsk = {
+      abort, question, mode, startedAt: Date.now(),
+      timer: setTimeout(() => {
+        abort.abort(new Error(timedOut));
+        this.endBtw(btwId, { text: '', error: timedOut });
+      }, timeoutMs),
+    };
+    this.btwAsks.set(btwId, ask);
     this.btwPending += 1;
     this.persist();
     this.deps.notify();
-    void this.btwExchange(btwId, question, mode);
+    void this.btwExchange(btwId, ask);
     return { btwId };
   }
 
-  // One aside's request and everything it leaves behind: the answer row (or the failing
-  // thing's own words where there is no answer) and one `btw` journal line. The usage
-  // the request reported is the block's own (`tokens`) and the journal's — never the
-  // turn's cost and never the session's totals.
-  private async btwExchange(btwId: string, question: string, mode: 'chat' | 'dialog'): Promise<void> {
-    const startedAt = Date.now();
+  // One aside's request, and everything it leaves behind in `endBtw`. The request goes
+  // out under the ask's own `signal` — the limit's timer and `close` both abort it, in
+  // the words the pair then lands as (the signal's `reason`). The usage the request
+  // reported is the block's own (`tokens`) — never the turn's cost and never the
+  // session's totals.
+  private async btwExchange(btwId: string, ask: BtwAsk): Promise<void> {
     let text = '';
     let error: string | undefined;
     let tokens: number | undefined;
@@ -1483,7 +1518,7 @@ export class Conversation {
       const messages: ChatMessage[] = [
         ...(sys ? [{ role: 'system', content: sys } as ChatMessage] : []),
         ...this.sentHistory(),
-        { role: 'user', content: btwWrap(question) },
+        { role: 'user', content: btwWrap(ask.question) },
       ];
       // The request's options as a turn's round resolves them: the model this
       // conversation runs and its thinking level over what `llmOpts` reads from
@@ -1497,6 +1532,7 @@ export class Conversation {
         thinking: fields.provider === 'openai'
           ? thinkingOf(ai, this.effectiveModel(), this.thinkingOverride())
           : (budget as Parameters<typeof btwAnswer>[1]['thinking']),
+        signal: ask.abort.signal,
       };
       const result = await btwAnswer(messages, options);
       const usage = result.usage;
@@ -1506,25 +1542,51 @@ export class Conversation {
       // A reply that kept no text — a tool call, or reasoning alone — answers nothing.
       if (!text) error = 'the model sent no answer';
     } catch (e) {
-      error = redactSecrets(String((e as Error)?.message ?? e));
+      // What the ask's own abort failed it as — the time limit's words, or `close`'s —
+      // in the failing thing's own words otherwise.
+      const own = ask.abort.signal.reason;
+      error = own instanceof Error ? own.message : redactSecrets(String((e as Error)?.message ?? e));
     }
-    const ms = Date.now() - startedAt;
+    this.endBtw(btwId, { text, ...(tokens !== undefined ? { tokens } : {}), ...(error ? { error } : {}) });
+  }
+
+  // One place an aside's ask lands, whoever ends it: the answer row (or the failing
+  // thing's own words where there is no answer) and one `btw` journal line, the spin
+  // down beside them. Idempotent — the ask leaves `btwAsks` here, so a settle that
+  // follows `close`'s own does nothing. `BTW_CLOSED_ERROR` is a conversation closing
+  // under a live ask: the pair lands as that close reads it — the error row in `chat`
+  // mode, the exchange gone in `dialog` mode (a closed dialog takes its exchange with
+  // it) — with nothing saved and nothing drawn past the close. Every other outcome
+  // lands while its conversation is open: the error row (`chat`) or the dialog opened
+  // on the failing words (`dialog`).
+  private endBtw(btwId: string, out: { text: string; error?: string; tokens?: number }): void {
+    const ask = this.btwAsks.get(btwId);
+    if (!ask) return;
+    this.btwAsks.delete(btwId);
+    clearTimeout(ask.timer);
+    const ms = Date.now() - ask.startedAt;
     // The answer block: the answer, its quiet line's figure beside it — or the failing
     // thing's own words where there is no answer.
     const row: ChatMsg = {
-      role: 'btw-answer', content: text, btwId, duration: ms,
-      ...(tokens !== undefined ? { tokens } : {}),
-      ...(error ? { error } : {}),
+      role: 'btw-answer', content: out.text, btwId, duration: ms,
+      ...(out.tokens !== undefined ? { tokens: out.tokens } : {}),
+      ...(out.error ? { error: out.error } : {}),
     };
     this.journal({
-      t: 'btw', id: btwId, q: question, a: text, ms,
-      ...(tokens !== undefined ? { tokens } : {}),
-      ...(error ? { error } : {}),
-      mode,
+      t: 'btw', id: btwId, q: ask.question, a: out.text, ms,
+      ...(out.tokens !== undefined ? { tokens: out.tokens } : {}),
+      ...(out.error ? { error: out.error } : {}),
+      mode: ask.mode,
     }, { person: true });
     this.btwPending = Math.max(0, this.btwPending - 1);
+    if (out.error === BTW_CLOSED_ERROR) {
+      if (ask.mode === 'dialog') this.btwDialogRows.delete(btwId);
+      else this.setRows((cur) => cur.map((m) => (m.role === 'btw-answer' && m.btwId === btwId ? row : m)));
+      return;
+    }
+    // A closed conversation keeps nothing but its journal line.
     if (this.closed) return;
-    if (mode === 'dialog') {
+    if (ask.mode === 'dialog') {
       // Nothing joins the rows: the answer opens the dialog (`btwDialog`) — one at a
       // time, the next answer replaces it and takes the replaced exchange's state with
       // it — and the pair stays for a fork while its dialog is up. A failed ask opens
@@ -1532,7 +1594,7 @@ export class Conversation {
       const kept = this.btwDialogRows.get(btwId);
       if (kept) this.btwDialogRows.set(btwId, { ...kept, answer: row });
       this.closeBtwDialog();
-      this.btwDialog = { btwId, question, answer: text || error || '', duration: ms };
+      this.btwDialog = { btwId, question: ask.question, answer: out.text || out.error || '', duration: ms };
       this.persist();
       this.deps.notify();
       return;

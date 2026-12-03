@@ -11,6 +11,7 @@ import type { ToolDef } from '../loader/tools.js';
 import type { ChatMessage, ChatRoundResult, TokenUsage } from './agent.js';
 import { realChatRound } from './agent.js';
 import { anthropicChatRound } from './anthropic.js';
+import { formatDuration } from './duration.js';
 import type { LlmOpts } from './llm-endpoint.js';
 import { STOPPED_TURN } from './system-prompt.js';
 import type { Thinking } from './thinking.js';
@@ -42,6 +43,17 @@ export function btwMode(config: unknown): 'chat' | 'dialog' {
   const ui = (config as { ui?: { btw?: unknown } } | null | undefined)?.ui;
   return ui?.btw === 'dialog' ? 'dialog' : 'chat';
 }
+
+// How long an aside ask waits for its answer before it gives up: a slow model gets its
+// two minutes, and a hung one never pins `‡ btw` for good. A test hands a shorter one
+// per ask (`askBtw`'s `timeoutMs`) — never a config key: the config is the person's.
+export const BTW_TIMEOUT_MS = 120_000;
+// What a failed ask is called where it lands — its row and its `btw` journal line: the
+// time limit it gave up at, in the duration the person reads (./duration.ts) …
+export const btwTimeoutError = (ms: number): string => `the aside timed out — no answer in ${formatDuration(ms)}`;
+// … and a conversation closing under a live ask. `close` interrupts the ask with these
+// words, and the pair never stays `live` behind it.
+export const BTW_CLOSED_ERROR = 'the conversation ended before the answer came';
 
 // The aside's one request: `messages` is the history the next turn would replay with
 // `user(btwWrap(question))` last (the caller wraps). The request goes out with no tools

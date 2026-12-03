@@ -380,3 +380,95 @@ test('a session where nothing was said still saves nothing', async () => {
   rig.conv.save();
   expect(rig.stateFiles()).toEqual([]);
 });
+
+// ── the ask's limit and abort ─────────────────────────────────────────────────
+// A hung provider must never leave `‡ btw` pulsing and a pair `live` for good: `close`
+// interrupts a live ask, and an answer that never comes fails at the ask's limit
+// (`BTW_TIMEOUT_MS`, the caller's shorter `askBtw` seam in a test). Either way the pair
+// lands as the error and the journal line carries it. Esc stops turns only — an ask
+// arms no stop keys (`canStop`).
+
+test('close interrupts a hung ask: the error row lands and nothing stays live', async () => {
+  const model = new ScriptedModel();
+  const aside = model.when((req) => String(req.messages.at(-1)?.content ?? '').includes('why?'));
+  // Held for good: the model never answers.
+  aside.script([{ hold: true }, { text: 'Never.' }]);
+  const rig = conversationRig(model);
+  const ask = asked(rig, 'why?');
+  await rig.until(() => aside.requests.length > 0);
+  expect(answerRow(rig, ask.btwId)).toMatchObject({ live: '…' });
+
+  rig.conv.close('clear');
+  // The pair never stays live: the error row lands where the live one stood, at once.
+  expect(answerRow(rig, ask.btwId)).toMatchObject({ role: 'btw-answer', content: '', btwId: ask.btwId, error: 'the conversation ended before the answer came' });
+  expect(answerRow(rig, ask.btwId)!.live).toBeUndefined();
+  expect(rig.conv.btwPending).toBe(0);
+  expect(btwEvent(rig)).toMatchObject({ t: 'btw', q: 'why?', a: '', error: 'the conversation ended before the answer came', mode: 'chat' });
+});
+
+test('close interrupts a hung dialog-mode ask: the dialog closes and its pair goes with it', async () => {
+  const model = new ScriptedModel();
+  const aside = model.when((req) => String(req.messages.at(-1)?.content ?? '').includes('why?'));
+  aside.script([{ hold: true }, { text: 'Never.' }]);
+  const rig = conversationRig(model);
+  setConfigValue(rig.config, 'ui.btw', 'dialog', { scope: 'session' });
+  const { btwId } = rig.conv.askBtw('why?');
+  await rig.until(() => aside.requests.length > 0);
+  expect(rig.conv.btwDialogRows.get(btwId)?.answer).toMatchObject({ live: '…' });
+
+  rig.conv.close('clear');
+  // Dialog mode: no dialog opens on a conversation that closed — the exchange goes as a
+  // closed dialog takes it — and nothing anywhere stays live.
+  expect(rig.conv.btwDialog).toBeNull();
+  expect(rig.conv.btwDialogRows.has(btwId)).toBe(false);
+  expect(rig.conv.btwPending).toBe(0);
+  expect(btwEvent(rig)).toMatchObject({ t: 'btw', q: 'why?', a: '', error: 'the conversation ended before the answer came', mode: 'dialog' });
+});
+
+test('an ask that never answers gives up at its limit and the spin stops', async () => {
+  const model = new ScriptedModel();
+  const aside = model.when((req) => String(req.messages.at(-1)?.content ?? '').includes('why?'));
+  aside.script([{ hold: true }, { text: 'Never.' }]);
+  const rig = conversationRig(model);
+  // The limit's seam: `askBtw`'s `timeoutMs`, a tiny one so the test waits no
+  // `BTW_TIMEOUT_MS`.
+  const { btwId } = rig.conv.askBtw('why?', { timeoutMs: 20 });
+  expect(rig.conv.btwPending).toBe(1);
+  await rig.until(() => typeof answerRow(rig, btwId)?.error === 'string');
+
+  expect(answerRow(rig, btwId)).toMatchObject({ role: 'btw-answer', content: '', error: 'the aside timed out — no answer in <1s' });
+  expect(answerRow(rig, btwId)!.live).toBeUndefined();
+  // The `‡ btw` spin reads `btwPending`: with the ask over it is gone.
+  expect(rig.conv.btwPending).toBe(0);
+  expect(btwEvent(rig)).toMatchObject({ t: 'btw', q: 'why?', a: '', error: 'the aside timed out — no answer in <1s' });
+});
+
+test('a timed-out ask in dialog mode opens the dialog on the limit\'s own words', async () => {
+  const model = new ScriptedModel();
+  const aside = model.when((req) => String(req.messages.at(-1)?.content ?? '').includes('why?'));
+  aside.script([{ hold: true }, { text: 'Never.' }]);
+  const rig = conversationRig(model);
+  setConfigValue(rig.config, 'ui.btw', 'dialog', { scope: 'session' });
+  const { btwId } = rig.conv.askBtw('why?', { timeoutMs: 20 });
+  // A failed ask opens its dialog on the failing thing's own words — a timeout's are
+  // the limit's.
+  await rig.until(() => rig.conv.btwDialog?.btwId === btwId);
+  expect(rig.conv.btwDialog).toMatchObject({ btwId, question: 'why?', answer: 'the aside timed out — no answer in <1s' });
+  expect(rig.conv.btwPending).toBe(0);
+  expect(btwEvent(rig)).toMatchObject({ mode: 'dialog', error: 'the aside timed out — no answer in <1s' });
+});
+
+test('an aside arms no stop keys: canStop stays the turn\'s', async () => {
+  const model = new ScriptedModel();
+  const aside = model.when((req) => String(req.messages.at(-1)?.content ?? '').includes('why?'));
+  aside.script([{ hold: true }, { text: 'Never.' }]);
+  const rig = conversationRig(model);
+  const { btwId } = rig.conv.askBtw('why?');
+  await rig.until(() => aside.requests.length > 0);
+
+  // Esc / Ctrl+C stop a TURN. An ask running alone is neither's business — it goes on
+  // until it answers, gives up at its limit, or its conversation closes.
+  expect(rig.conv.canStop()).toBe(false);
+  expect(rig.conv.stop('')).toBe(false);
+  expect(answerRow(rig, btwId)).toMatchObject({ live: '…' });
+});
