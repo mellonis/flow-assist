@@ -441,7 +441,7 @@ The daemon's wire (`flow-assist serve`, `src/server/protocol.ts`, the artifact i
 `packages/wire`) is a contract of its own, separate from a remote plugin's: the brain is
 the server, and the TUI and any outside client (a menubar) are its clients. Inside wire 1
 it only grows, and every answer verb (`answerConfirm`, `answerAsk`, `setQuestion`,
-`answerQuestion`, `stepParentAsk`) answers the ask's fate under `outcome`: `applied`,
+`answerQuestion`, `stepParentAsk`) answers the ask's fate under a reply's `outcome`: `applied`,
 `stale` (first submit wins) or `refused` in its own words. `markRead` moves a session's
 `done` to `idle` (`seenAt` past `answeredAt`) and changes nothing else; a session the
 daemon does not run is refused by name.

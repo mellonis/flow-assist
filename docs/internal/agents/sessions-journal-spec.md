@@ -534,11 +534,12 @@
   (`unseenAnswer`); `idle` otherwise, drawn as nothing (this chat's own is
   `this chat`). A client that has read the end marks it read over the wire (`markRead`):
   `seenAt` moves past `answeredAt`, so `done` reads `idle`, and the answer itself, its
-  time and the transcript are untouched. This chat's own row is its conversation's `status`, so it reads
-  `this chat · done` when an answer or a result came while the picker covered the
-  chat's end — its own turn's status only (working, waiting, done or nothing), never
-  its tasks': those show in the hint row's `N in background`. **The other sessions** show
-  on the chat's hint row as `⏸ N` (left on a y/n or a question) and `● N` (put away with
+  time and the transcript are untouched. This chat's own row is its conversation's
+  `status`, so it reads `this chat · done` when an answer or a result came while the
+  picker covered the chat's end — its own turn's status only (working, waiting, done
+  or nothing), never its tasks': those show in the hint row's `N in background`.
+  **The other sessions** show on the chat's hint row as `⏸ N` (left on a y/n or a
+  question) and `● N` (put away with
   an answer nobody read; `registry.attention()`), a zero part omitted and nothing
   drawn when both are zero. They sit in the hint row's always-kept sibling cell beside the
   auto and context badges, never in its left cell, which is cut from the right and
