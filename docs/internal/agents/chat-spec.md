@@ -128,7 +128,12 @@ there is no `/fullscreen`.
   Ctrl+] arrives as `{ name: ']', ctrl: true }` — the decoder names the control bytes
   0x1c–0x1f as chords.
 - **The mouse goes by the pointer.** A press anywhere tells the chat which pane it
-  landed in (`store.chat.pointer`) and the keyboard follows it; the button then goes on
+  landed in (`store.chat.pointer`) and the keyboard follows it — over everything on
+  screen: with the log or the help up over the plugin's side, a press in the chat is
+  the chat's, `L` types into the field and the window reads on beside it. The window's
+  own keys — its scroll, its close key — come back with a press on its side. The chat's
+  consumer sits above a modal's catch-all for it (priority 150, the modal's 100) and
+  below the reminder banner (200), whose Esc dismisses it first. The button then goes on
   its usual path — the chat's `mouse: true` handler folds by the conversation's own rect, so
   a click on a fold in the panel works whichever side has the keys. The pane is the
   frame's own wherever the chat is: a docked panel's — outside it the screen behind has

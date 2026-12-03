@@ -893,7 +893,10 @@ or a y/n from the assistant is always shown whole: a bottom panel grows to fit i
 where that would squeeze the plugin's screen out, the chat is a window until you answer.
 **Ctrl+]** moves the keyboard between the chat and the plugin; the side that has it is
 marked (the panel's frame, or the title bar, in the accent colour), and a click in
-either side gives it the keyboard too. With the plugin at the keys the chat goes on
+either side gives it the keyboard too — even over the log or the help. The keyboard
+follows the click: with the log open beside the chat, a press in the chat types into the
+field while the log reads on, and a press on the log's side brings back its own keys —
+its scroll, `L`/`q`/Esc to close it. With the plugin at the keys the chat goes on
 answering in its panel. **Ctrl+\\** folds the panel away and brings it back: on the
 right it goes, and a running turn's spinner, seconds and word move to the plugin's
 bottom row; at the bottom it keeps one row saying the same. Esc Esc in the chat folds

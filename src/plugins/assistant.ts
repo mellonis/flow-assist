@@ -3504,14 +3504,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // what makes the channel host-reachable is the shared binding the App gives
           // `services.postToChat` (src/runtime/app.tsx), which asks this store's `post`.
           (host.services as Record<string, any>).postToChat = (text: string) => postHome().deliver(pluginItem(text));
-          // While the chat is open it owns the KEYBOARD: priority 100 (like log/tags).
-          // The host dims the overlay-detail via ui.modalActive, so its consumer (also
-          // 100) does not contend for 'r'/'c' etc.
+          // While the chat has the keyboard it owns every key: above a modal's
+          // catch-all (100 — the log, the help, a plugin's own), for the keyboard
+          // follows the pointer's last press and a press in the chat keeps it — `L`
+          // types into the field while the log reads on beside it. Below the reminder
+          // banner (200): its Esc dismisses it first, whatever is below.
           host.useInputHandler({
             mode: 'consume',
             // Docked with the plugin at the keys, the chat asks for none — only for what
             // nobody else took (priority 1), which is the wheel over its conversation.
-            priority: (ui) => ui.cmdOpen ? 0 : (focused ? 100 : open ? 1 : 0),
+            priority: (ui) => ui.cmdOpen ? 0 : (focused ? 150 : open ? 1 : 0),
             // A mouse button reaches THIS handler and no other (`twoPhaseDispatch`
             // drops one before every handler that was written for keys). It is read
             // here alone because the conversation is the only thing on screen that

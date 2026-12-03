@@ -346,6 +346,29 @@ test('a click outside a window closes it and gives the keyboard to the plugin; a
   ui.app.unmount();
 });
 
+// The keyboard follows the pointer's last press over everything on screen: with the
+// log open over the plugin's side, a press in the chat is the chat's — the next key
+// types into the field, and the log reads on.
+test('the log open takes nothing from a chat the pointer chose: the key types', async () => {
+  const g = guest({ take: ['z'] });
+  const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: 'panel' });
+  await ui.press('F');
+  // The keys to the plugin — `L` opens the log where the chat has no keyboard.
+  await press(ui, CTRL_RIGHT_BRACKET);
+  await ui.press('L');
+  expect(ui.backend.lastFrame).toMatch(/╭─ Log/);
+  // A press in the chat: the keyboard follows it, the log stays where it is.
+  const f = chatFrame(ui);
+  ui.backend.mouse('down', f.left + 2, f.top + 2);
+  ui.backend.mouse('up', f.left + 2, f.top + 2);
+  await settle();
+  expect(g.host().store.chat.focus).toBe('chat');
+  await ui.press('z');
+  expect(ui.backend.lastFrame).toContain('❯ z');
+  expect(ui.backend.lastFrame).toMatch(/╭─ Log/);
+  ui.app.unmount();
+});
+
 // `/mode <word>` moves the chat now and saves the word as `config set` would — to
 // config.local.json — so the next start opens in it. A typo and the bare command save nothing.
 const savedMode = (): unknown => {
