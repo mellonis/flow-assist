@@ -459,6 +459,68 @@ test('a declared outcome rides the mirror a menubar reads, within a tick of the 
   expect(found!.state).toMatchObject({ version: 1, id, status: 'done', pid: daemon.proc.pid, title: 'finish the job' });
 }, 30_000);
 
+test('a pipeline left working with no outcome is resumed over the socket and finishes with set_outcome', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  const RECOVERY = 'No outcome is set — read your journal, check what is already done, finish, and set an outcome.';
+  model.script([{ text: 'Checked the ticket; the draft MR is not ready yet.' }]).holdNext();
+  model.script(
+    [{ tool: 'set_outcome', args: { status: 'done', artifact: 'draft MR !123', summary: 'resumed and finished' } }],
+    [{ text: 'Finished the draft and declared it.' }],
+  );
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+
+  // Step 1: the pipeline runs and is left working, with no outcome. The request is held
+  // at the stub, so the mirror an external reader sees names the session `working`.
+  await client.send('desk', 'begin the boiler pipeline');
+  await settleUntil(() => model.requests.length === 1, 20_000);
+  let working: { file: string; state: Record<string, unknown> } | undefined;
+  await settleUntil(() => !!(working = mirrors(daemon).find((m) => m.state.status === 'working')), 10_000);
+  expect(working!.state.outcome).toBeUndefined();
+
+  // The model stops short of a declaration: the turn ends after its work, no outcome.
+  model.release();
+  await settleUntil(() => ends.length === 1, 20_000);
+  // The session is now idle-but-unresolved — the state a crashed pipeline is found in
+  // after its turn ended. Its mirror may still carry the last `working` tick; the verb
+  // must read the session, not that snapshot.
+  await settleUntil(() => {
+    const c = client.snapshot().conversations.find((x) => x.id === 'desk');
+    return !!c && c.status !== 'working';
+  }, 10_000);
+
+  // Step 2: the person resumes the same session over the socket with the standard line.
+  expect(await client.resume('desk', RECOVERY)).toEqual({ ok: true });
+  await settleUntil(() => model.requests.length === 2, 20_000);
+
+  // Step 3: the resumed run reads what it already did — its history carries the first
+  // turn — and declares the outcome through the real `set_outcome` tool.
+  expect(lastUser(model.requests[1]!)).toBe(RECOVERY);
+  expect(JSON.stringify(model.requests[1]!.messages)).toContain('Checked the ticket; the draft MR is not ready yet.');
+  await settleUntil(() => ends.length === 2, 20_000);
+
+  // Step 4: the mirror the menubar reads carries the SETTLED outcome within its tick —
+  // both halves together: the outcome, and a status that is not the `working` tick.
+  let settled: { file: string; state: Record<string, unknown> } | undefined;
+  await settleUntil(() => !!(settled = mirrors(daemon).find((m) => m.state.outcome !== undefined && m.state.status === 'done')), 10_000);
+  await settleUntil(() => sessionFiles(daemon.sessions).length > 0, 10_000);
+  const id = sessionIdNow(daemon);
+  expect(settled!.state.outcome).toMatchObject({ status: 'done', artifact: 'draft MR !123', summary: 'resumed and finished' });
+  expect(settled!.state).toMatchObject({ version: 1, id, status: 'done', pid: daemon.proc.pid, title: 'begin the boiler pipeline' });
+
+  // What the run did is in the session's own journal: the person's resume, the real
+  // declaration, and the one outcome note — no fake turn and no second declaration.
+  const journal = journalOf(daemon, id);
+  const declarations = journal.filter((line) => line.t === 'call' && line.name === 'set_outcome');
+  expect(declarations).toHaveLength(1);
+  expect(JSON.stringify(declarations[0]!.args)).toContain('draft MR !123');
+  expect(journal.filter((line) => line.t === 'row' && line.role === 'note' && String(line.text).startsWith('Outcome: done'))).toHaveLength(1);
+  expect(journal.some((line) => line.t === 'row' && line.role === 'note' && String(line.text).includes('asked to resume from outside'))).toBe(true);
+}, 30_000);
+
 test('a send to an unknown id starts a conversation, and a send to the same id continues it', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());
