@@ -1,5 +1,5 @@
-// The `/btw` aside where `ui.btw` is `dialog` (docs/usage.md (A question about the
-// conversation)): the ask enters no rows in the chat — the answer opens in a dialog of
+// The `/btw` aside where `ui.btw` is `dialog` (docs/usage.md (A side question:
+// `/btw`)): the ask enters no rows in the chat — the answer opens in a dialog of
 // its own, one at a time (a newer answer replaces it) — while the journal records the
 // exchange exactly as it does in `chat` mode. The dialog's fork branches at its
 // question; Esc closes the dialog. Assertions are on settled frames.
@@ -7,6 +7,7 @@ import { afterEach, expect, test } from 'bun:test';
 import path from 'node:path';
 import { resetSessionConfig } from '../config/load';
 import { readJournal, type JournalEvent } from '../assistant/journal';
+import { keyGlyph } from '../playback/keys';
 import { ScriptedModel, bootApp, settle, settleUntil } from './helpers/scripted';
 import { listTree } from './helpers/session-files';
 
@@ -21,6 +22,14 @@ afterEach(() => {
 
 type UI = Awaited<ReturnType<typeof bootApp>>;
 const frameOf = (ui: UI) => ui.backend.lastFrame ?? '';
+const rowsOf = (ui: UI) => frameOf(ui).split('\n');
+// The dialog's hint row, as the actions' bindings and the close key draw it — the caps
+// never spelled here beyond what `keyGlyph` makes of the keys themselves.
+const dialogHint = [
+  `${keyGlyph('c')} copy`,
+  `${keyGlyph({ name: 'f', ctrl: true })} fork`,
+  `${keyGlyph('escape')} close`,
+].join(' · ');
 
 // The `:` line's own command, as a person types one.
 async function command(ui: UI, line: string) {
@@ -60,11 +69,10 @@ test('a dialog-mode ask leaves no rows and opens its answer in a dialog', async 
   await settleUntil(() => frameOf(ui).includes('It shares a file in step two.'));
   const frame = frameOf(ui);
   // The dialog: the question as its title, the answer as markdown under it, and the
-  // actions' hints — `copy` and `fork` named beside their keys.
+  // hint row naming the actions beside their keys — one line, as drawn.
   expect(frame).toContain('why the fixture races?');
   expect(frame).toContain('It shares a file in step two.');
-  expect(frame).toContain('copy');
-  expect(frame).toContain('fork');
+  expect(rowsOf(ui).some((r) => r.includes(dialogHint))).toBe(true);
   expect(frame).not.toContain('❯ ‡ ');
   expect(frame).not.toContain('ƒ ‡ btw');
 

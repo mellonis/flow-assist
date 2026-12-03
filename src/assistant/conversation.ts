@@ -284,11 +284,12 @@ export class Conversation {
   // dialog up.
   btwPending = 0;
   btwDialog: { btwId: string; question: string; answer: string; duration: number } | null = null;
-  // The two rows of each `dialog`-mode aside, by its id: the pair `chat` mode enters in
-  // `messages` (the cut on its question row climbs the model's history), kept out of
-  // them here and read only by `btwFork` while the dialog showing that id is up — a
-  // dialog already replaced cannot be forked from, its state is gone.
-  btwDialogRows = new Map<string, { question: ChatMsg; answer: ChatMsg }>();
+  // The two rows of each `dialog`-mode aside and the row count its ask saw, by its id:
+  // the pair `chat` mode enters in `messages` (the cut on its question row climbs the
+  // model's history), kept out of them here and read only by `btwFork` while the dialog
+  // showing that id is up. An exchange goes from here when its dialog is replaced or
+  // closed — a dialog already gone cannot be forked from, its state is gone.
+  btwDialogRows = new Map<string, { question: ChatMsg; answer: ChatMsg; rowsAt: number }>();
 
   // ── what waits
   queue: Queued[] = [];
@@ -1455,7 +1456,10 @@ export class Conversation {
       // The answer block while the request runs: the live mark a streaming row shows.
       answer: { role: 'btw-answer', content: '', btwId, live: '…' } as ChatMsg,
     };
-    if (mode === 'dialog') this.btwDialogRows.set(btwId, pair);
+    // Where the exchange was asked in the display list — the rows `chat` mode puts the
+    // pair among, an empty place in `dialog` mode (`btwFork` slices at it).
+    const rowsAt = this.messages.length;
+    if (mode === 'dialog') this.btwDialogRows.set(btwId, { ...pair, rowsAt });
     else this.setRows((cur) => [...cur, pair.question, pair.answer]);
     this.btwPending += 1;
     this.persist();
@@ -1522,10 +1526,12 @@ export class Conversation {
     if (this.closed) return;
     if (mode === 'dialog') {
       // Nothing joins the rows: the answer opens the dialog (`btwDialog`) — one at a
-      // time, the next answer replaces it — and the pair stays for a fork while its
-      // dialog is up. A failed ask opens the dialog on the failing thing's own words.
+      // time, the next answer replaces it and takes the replaced exchange's state with
+      // it — and the pair stays for a fork while its dialog is up. A failed ask opens
+      // the dialog on the failing thing's own words.
       const kept = this.btwDialogRows.get(btwId);
       if (kept) this.btwDialogRows.set(btwId, { ...kept, answer: row });
+      this.closeBtwDialog();
       this.btwDialog = { btwId, question, answer: text || error || '', duration: ms };
       this.persist();
       this.deps.notify();
@@ -1534,6 +1540,13 @@ export class Conversation {
     this.setRows((cur) => cur.map((m) => (m.role === 'btw-answer' && m.btwId === btwId ? row : m)));
     this.persist();
     this.deps.notify();
+  }
+
+  // Put the `/btw` dialog away. Its exchange's state — the pair a fork reads — goes
+  // with it: what a replaced or closed dialog showed cannot be forked from.
+  closeBtwDialog(): void {
+    if (this.btwDialog) this.btwDialogRows.delete(this.btwDialog.btwId);
+    this.btwDialog = null;
   }
 
   // Branch the conversation at the question a `/btw` aside asked: the tangent becomes a
@@ -1570,12 +1583,17 @@ export class Conversation {
       || String(answer.content ?? '').trim() === '') return { ok: false, reason: 'unfinished' };
     const text = (m: ChatMsg) => String(m.content ?? '');
     if (!this.deps.forkOf) throw new Error('this conversation cannot fork — no registry behind it');
+    // Where the exchange was asked in the display list: its question row's place in
+    // `chat` mode, the row count the ask recorded in `dialog` mode (`btwDialogRows`).
+    // What the main line drew AFTER that place is left out with the question — in
+    // either mode — so the pair stands where it was asked and the branch follows the
+    // model's history, whose cut recorded the same point. The two rows of the exchange
+    // are the drawn pair in `chat` mode and the dialog's own in `dialog` mode, carried
+    // as `chat` draws them: the two modes make one branch.
+    const at = qi >= 0 ? qi : dialog?.rowsAt ?? rows.length;
     const branch = this.deps.forkOf(this, {
       title: cutTitle(text(question)),
-      // What the main line drew after the question is left out with it; the two rows of
-      // the exchange stand at the place they were asked (in `dialog` mode they are the
-      // pair the dialog showed, carried as `chat` mode draws them).
-      messages: [...rows.slice(0, qi >= 0 ? qi : rows.length), question, answer],
+      messages: [...rows.slice(0, at), question, answer],
       api: [
         ...closeOpenTurn(cleanCutApi(this.api.slice(0, cut.api))),
         { role: 'user', content: text(question) },

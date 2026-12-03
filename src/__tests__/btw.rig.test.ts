@@ -196,8 +196,61 @@ test('a dialog-mode aside forks from its dialog; one replaced is gone', async ()
     ['assistant', 'Two does.'],
   ]);
 
-  // The replaced dialog's exchange cannot be forked from — its state is gone.
+  // The replaced dialog's exchange cannot be forked from — its state is gone, and the
+  // map keeps only the open dialog's pair.
   expect(rig.conv.btwFork(first.btwId)).toEqual({ ok: false, reason: 'gone' });
+  expect([...rig.conv.btwDialogRows.keys()]).toEqual([second.btwId]);
+  // Closing the dialog puts its exchange away too.
+  rig.conv.closeBtwDialog();
+  expect(rig.conv.btwDialogRows.size).toBe(0);
+  expect(rig.conv.btwFork(second.btwId)).toEqual({ ok: false, reason: 'gone' });
+});
+
+// The branch a fork builds, over a timeline where the source conversation works on
+// after the ask: the pair stands at the place the question was asked, and nothing the
+// main line did after it rides along. Both `ui.btw` modes make the same branch — the
+// modes differ only in presentation.
+async function forkAtAsk(mode: 'chat' | 'dialog') {
+  const model = new ScriptedModel();
+  const aside = model.when((req) => String(req.messages.at(-1)?.content ?? '').includes('why one'));
+  aside.script([{ text: 'Aside does.' }]);
+  model.script([{ text: 'First.' }], [{ text: 'Second.' }]);
+  const rig = conversationRig(model);
+  if (mode === 'dialog') setConfigValue(rig.config, 'ui.btw', 'dialog', { scope: 'session' });
+  await rig.conv.send('first');
+  const pre = rig.conv.messages.map((m) => [m.role, String(m.content ?? '')]);
+  const ask = rig.conv.askBtw('why one?');
+  // The source conversation works on while the aside runs: its rows land after the ask.
+  await rig.conv.send('second');
+  await rig.until(mode === 'dialog'
+    ? () => rig.conv.btwDialog?.btwId === ask.btwId
+    : () => typeof answerRow(rig, ask.btwId)?.duration === 'number');
+  const fork = rig.conv.btwFork(ask.btwId);
+  if (!fork.ok) throw new Error(`btwFork refused: ${fork.reason}`);
+  expect(fork.branch.messages.filter((m) => m.role !== 'note').map((m) => [m.role, String(m.content ?? '')])).toEqual([
+    ...pre,
+    ['btw', 'why one?'],
+    ['btw-answer', 'Aside does.'],
+  ]);
+}
+
+test('a fork cuts the branch at the ask — rows after the question stay behind', async () => {
+  await forkAtAsk('chat');
+  await forkAtAsk('dialog');
+});
+
+test('a dialog-mode failed aside opens on the failing words and is never forked', async () => {
+  const model = new ScriptedModel();
+  // A call and no text: the round answers with a tool call and the aside has no answer.
+  model.script([{ tool: 'datetime', args: {} }]);
+  const rig = conversationRig(model);
+  setConfigValue(rig.config, 'ui.btw', 'dialog', { scope: 'session' });
+  const ask = rig.conv.askBtw('what time is it?');
+  await rig.until(() => rig.conv.btwDialog?.btwId === ask.btwId);
+  // The failing thing's own words are all the answer there is: they open the dialog.
+  expect(rig.conv.btwDialog).toMatchObject({ btwId: ask.btwId, question: 'what time is it?', answer: 'the model sent no answer' });
+  // And a branch seeded with them would end on an empty assistant half — refused.
+  expect(rig.conv.btwFork(ask.btwId)).toEqual({ ok: false, reason: 'unfinished' });
 });
 
 test('an empty reply fails with the model\'s own word', async () => {

@@ -3658,14 +3658,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const d = conv.btwDialog;
                 if (isKey(host.keys.btwFork ?? [], key)) { forkAside(d.btwId); return true; }
                 if (isKey(host.keys.btwCopy ?? [], key)) {
-                  const out = (host.services as { copy?: (t: string) => { ok: boolean; error?: string } }).copy?.(d.answer);
-                  if (out && !out.ok) setError(redactSecrets(out.error ?? 'copy failed'));
+                  const out = (host.services as Pick<HostServices, 'copy'>).copy(d.answer);
+                  if (!out.ok) setError(redactSecrets(out.error));
                   return true;
                 }
                 const closeKey = key.name === 'escape' || isKey(host.keys.back ?? [], key);
                 if (!closeKey) return true;
                 if (!(key.name === 'escape' && conv.canStop())) {
-                  conv.btwDialog = null;
+                  conv.closeBtwDialog();
                   host.notify();
                   return true;
                 }
