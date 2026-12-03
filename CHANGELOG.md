@@ -1330,7 +1330,7 @@ What each version of flow-assist brought, newest first. The version is the one i
   conversation's place inside the chat's frame, docked, as a window or full — with its
   own scroll (PgUp/PgDn, the wheel); a drag copies from it, nothing typed there reaches
   the field or the model, and Esc brings the conversation back exactly where it was. A
-  y/n or a question arriving closes it. A folded command that printed more than a click
+  y/n or a question arriving closes the pager. A folded command that printed more than a click
   shows now says how much it holds (`· 40 lines`, or `· last 200 of 300 lines` when
   only the tail was kept).
 - **The assistant can hand a tool's result to a command instead of re-typing it.**
