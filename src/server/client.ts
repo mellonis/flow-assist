@@ -141,6 +141,11 @@ export class SocketBrainClient implements BrainClient {
   // its handshake is not a brain this client may claim. `up` arrives from the daemon's
   // handshake, a broken socket says `down`, and a refusal names the dialect it speaks.
   private state: ConnectionState = 'down';
+  // Whether THIS connection's handshake has been answered. The handshake frames carry no
+  // request number and the daemon answers them on `n: 0`, the same number a reply to a
+  // fire-and-forget verb has: only an answer heard before the greeting may be read as
+  // the handshake's, and only a refusal that names a wire is a dialect refusal.
+  private greeted = false;
   // Which connection is the live one: a close or an error from a superseded connection
   // says nothing about the one that replaced it.
   private generation = 0;
@@ -430,6 +435,7 @@ export class SocketBrainClient implements BrainClient {
       if (this.ending || gen !== this.generation) { conn.end(); return; }
       conn.unref?.();
       this.conn = conn;
+      this.greeted = false;
       this.delay = RETRY_MIN_MS;
       // The subscription is the connection's own: the daemon pushes snapshots and events
       // to it, and re-asks the snapshot first, so a reconnect has what it missed — ahead
@@ -472,6 +478,7 @@ export class SocketBrainClient implements BrainClient {
   private dropped(gen: number): void {
     if (gen !== this.generation) return;
     this.conn = null;
+    this.greeted = false;
     // The brain is gone as of this moment: the ladder may bring it back, but until the
     // next handshake says `up` this client does not know that it did.
     if (this.state === 'up') this.setConnection('down');
@@ -537,9 +544,9 @@ export class SocketBrainClient implements BrainClient {
       // The connection's own news: the daemon's handshake says `up`; a state a view
       // already holds is not said twice. Set before the listeners hear it, so a view
       // that reads `connection` while handling the event sees the new state.
-      if (got.event.type === 'up') { this.setConnection('up'); return; }
+      if (got.event.type === 'up') { this.greeted = true; this.setConnection('up'); return; }
       if (got.event.type === 'down') { this.setConnection('down'); return; }
-      if (got.event.type === 'refused') { this.setConnection(`refused(${got.event.dialect})`, got.event.dialect); return; }
+      if (got.event.type === 'refused') { this.greeted = true; this.setConnection(`refused(${got.event.dialect})`, got.event.dialect); return; }
       // The transcript a conversation now carries — the list the screen's rows are,
       // replaced as one whenever the conversation replaces it (`draw` reads it back by
       // identity, so the memo the rows key on sees exactly those moves).
@@ -552,24 +559,22 @@ export class SocketBrainClient implements BrainClient {
         waiter?.(got.event.ok ?? null);
         if (queue && !queue.length) this.hostAsks.delete(got.event.id);
       }
-      for (const fn of [...this.eventListeners]) {
-        try { fn(got.event); } catch { /* a listener is never fatal */ }
-      }
+      this.fire(got.event);
       return;
     }
-    // The handshake answers on `n: 0`, the frame no request number was given: a `true`
-    // is the daemon taking this client up — the only `up` a client may read — and a
-    // refusal names the dialect it speaks. The connection ends behind a refusal, so
-    // the client says `refused(<dialect>)` rather than pretending a brain it cannot
-    // talk to is there. A pushed `up`/`down`/`refused` event says the same thing for a
-    // peer that reports the connection on the stream.
-    if (got.n === 0 && got.ok === false) {
-      const dialect = /wire\s+(\S+)/.exec(String(got.error ?? ''))?.[1] ?? 'unknown';
-      this.setConnection(`refused(${dialect})`, dialect);
-      return;
-    }
-    if (got.n === 0 && got.ok === true) {
-      this.setConnection('up');
+    // The handshake answers on `n: 0`, the frame no request number was given — the same
+    // number a reply to `stop`/`enqueue` has, so only an answer heard BEFORE this
+    // connection's greeting may be read as the handshake's. A `true` is the daemon
+    // taking this client up — the only `up` a client may read. A refusal is a dialect
+    // one only when it names a wire (`the daemon speaks wire N`); a daemon stopping or
+    // a malformed line is just a handshake that did not take, and the socket's death
+    // then says `down` like any other. The connection ends behind either refusal.
+    if (!this.greeted && got.n === 0) {
+      this.greeted = true;
+      if (got.ok === true) { this.setConnection('up'); return; }
+      const dialect = /wire\s+(\S+)/.exec(String(got.error ?? ''))?.[1];
+      if (dialect) { this.setConnection(`refused(${dialect})`, dialect); return; }
+      if (this.state === 'up') this.setConnection('down');
       return;
     }
     // The answer to a request a caller waits for: the daemon answers each `n` once.

@@ -8,7 +8,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import { WIRE_V } from '@flow-assist/wire';
-import { BRAIN_GONE, brainGoneLine } from '../../assistant/brain-lost.ts';
+import { BRAIN_GONE, BRAIN_REFUSED, brainLostLine } from '../../assistant/brain-lost.ts';
 import { WRITE_ORIGINS } from '../../assistant/conversation-types.ts';
 import { SocketBrainClient, type ClientSocket, type ConnectFn } from '../client.ts';
 import { LocalBrainClient } from '../local.ts';
@@ -352,7 +352,7 @@ test('a reconnect refreshes history and the line goes', async () => {
   // The daemon's handshake is what says `up`: a socket that merely opened is no brain.
   conns[0]!.say({ n: 0, ok: true });
   await waitUntil(() => client.connection === 'up', 2_000, 'the handshake up');
-  expect(brainGoneLine(client.connection)).toBeNull();
+  expect(brainLostLine(client.connection)).toBeNull();
 
   // What the brain held before the loss.
   const before = client.attach();
@@ -365,7 +365,7 @@ test('a reconnect refreshes history and the line goes', async () => {
   // The loss: the connection is gone and the standing line stands until a NEW handshake.
   conns[0]!.drop();
   await waitUntil(() => client.connection === 'down', 2_000, 'the drop');
-  expect(brainGoneLine(client.connection)).toBe(BRAIN_GONE);
+  expect(brainLostLine(client.connection)).toBe(BRAIN_GONE);
   expect(events).toContainEqual({ type: 'down' });
 
   // A reconnect is not an `up`: the client does not guess the brain is back.
@@ -377,7 +377,7 @@ test('a reconnect refreshes history and the line goes', async () => {
   // away missed with the brain's own.
   conns[1]!.say({ n: 0, ok: true });
   await waitUntil(() => client.connection === 'up', 2_000, 'the up after the return');
-  expect(brainGoneLine(client.connection)).toBeNull();
+  expect(brainLostLine(client.connection)).toBeNull();
   const again = client.attach();
   await waitUntil(() => conns[1]!.lines().filter((l) => (JSON.parse(l) as { op?: string }).op === 'attach').length >= 2, 2_000, 'the reclaim');
   const n1 = conns[1]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).filter((f) => f.op === 'attach').at(-1)!.n!;
@@ -416,5 +416,48 @@ test('the wire says up/down — a client never guesses', async () => {
   conns[1]!.say({ n: 0, ok: false, error: 'the daemon speaks wire 2' });
   await waitUntil(() => client.connection === 'refused(2)', 2_000, 'the refused dialect');
   expect(events).toContainEqual({ type: 'refused', dialect: '2' });
-  expect(brainGoneLine(client.connection)).toBeNull();
+  expect(brainLostLine(client.connection)).toBe(BRAIN_REFUSED);
+});
+
+test('a stopping daemon on n:0 is a lost brain, not a strange wire', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+  conns[0]!.say({ n: 0, ok: true });
+  await waitUntil(() => client.connection === 'up', 2_000, 'the handshake up');
+
+  // `stop` and `enqueue` go without a request number, and the daemon answers them on
+  // `n: 0` too. A shutdown's refusal on that number is not a dialect: the client stays
+  // up until the socket dies, then says the brain is gone — the standing line stands.
+  conns[0]!.say({ n: 0, ok: false, error: 'the daemon is stopping' });
+  await new Promise((r) => setTimeout(r, 10));
+  expect(client.connection).toBe('up');
+  conns[0]!.drop();
+  await waitUntil(() => client.connection === 'down', 2_000, 'the drop');
+  expect(brainLostLine(client.connection)).toBe(BRAIN_GONE);
+
+  // A malformed line answers on `n: 0` the same way and is just as little a dialect.
+  await waitUntil(() => conns.length === 2, 2_000, 'the reconnect');
+  await waitUntil(() => conns[1]!.lines().length >= 3, 2_000, 'the new handshake');
+  conns[1]!.say({ n: 0, ok: false, error: 'the daemon reads one JSON request per line' });
+  conns[1]!.drop();
+  await waitUntil(() => client.connection === 'down', 2_000, 'the second drop');
+  expect(brainLostLine(client.connection)).toBe(BRAIN_GONE);
+});
+
+test('a handshake refused while the daemon stops ends down, never refused(unknown)', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  // The reconnect landed in the shutdown window: the greeting itself is refused with the
+  // daemon's stopping words. That is not a wire mismatch, and the dead socket must leave
+  // the client `down` — never stuck `refused(unknown)` with no line and no refusal.
+  conns[0]!.say({ n: 0, ok: false, error: 'the daemon is stopping' });
+  conns[0]!.drop();
+  await waitUntil(() => client.connection === 'down', 2_000, 'the stopped handshake');
+  expect(brainLostLine(client.connection)).toBe(BRAIN_GONE);
+  expect(String(client.connection)).not.toContain('refused');
 });

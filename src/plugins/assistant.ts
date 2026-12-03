@@ -72,7 +72,7 @@ import { Conversation, workHome } from '../assistant/conversation.js';
 import { ConversationRegistry } from '../assistant/registry.js';
 import type { Brain } from '../assistant/brain.js';
 import type { BrainClient, ConnectionState, ConvDraw } from '../server/protocol.js';
-import { BRAIN_GONE, brainGoneLine, markInterrupted } from '../assistant/brain-lost.js';
+import { brainLostLine, interruptedRows } from '../assistant/brain-lost.js';
 import { cleanCutApi, closeOpenTurn, forkableBtwId } from '../assistant/btw.js';
 
 // Every chat's registry this module made, for a test's teardown. A component unmount
@@ -551,14 +551,18 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const [connection, setConnection] = ui.useState<ConnectionState>(client.connection);
           const cutRef = ui.useRef<{ src: unknown; rows: ChatMsg[] } | null>(null);
           const liveRows = snap.messages as ChatMsg[];
+          const cut = interruptedRows(connection, snap.busy, snap.messages);
           let messages = liveRows;
-          if (connection === 'down' && snap.busy) {
+          if (cut !== snap.messages) {
             if (cutRef.current?.src !== snap.messages) {
-              cutRef.current = { src: snap.messages, rows: markInterrupted(snap.messages as never) as ChatMsg[] };
+              cutRef.current = { src: snap.messages, rows: cut as ChatMsg[] };
             }
             messages = cutRef.current.rows;
           }
-          const standing = brainGoneLine(connection);
+          // What a lost brain says on screen is a line of the host's, redacted like every
+          // other line it draws from something outside.
+          const lostLine = brainLostLine(connection);
+          const standing = lostLine ? redactSecrets(lostLine) : null;
           const streaming = snap.busy !== null;
           const { label: toolLabel, phase, verb, toolCount, turnTokens } = snap.activity;
           const { continueOffer, queued, autoMode } = snap;
@@ -727,7 +731,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return client.events((ev) => {
               if (ev.type === 'up') {
                 setConnection('up');
-                setError((said) => (said === BRAIN_GONE ? null : said));
                 host.notify();
               } else if (ev.type === 'down') {
                 setConnection('down');
@@ -1324,21 +1327,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return () => clearTimeout(t);
           }, []);
 
-          // A brain this client cannot reach refuses the person's work in ONE quiet line —
-          // the message stays in the field, and no local turn is ever started.
-          const refusedGone = (): boolean => {
-            if (!brainGoneLine(client.connection)) return false;
-            setError(BRAIN_GONE);
-            host.notify();
-            return true;
-          };
+          // A brain this client cannot reach refuses the person's work. The standing line
+          // already says it in the contract's words (drawn above), so the refusal is one
+          // line: the message stays in the field and no local turn is ever started.
+          const refusedGone = (): boolean => brainLostLine(client.connection) !== null;
           // A message: the field's text, or the text a caller brings (the host's ask
           // after a `!!command`, `/log`, a queued message); the client starts the turn on
           // the brain and answers as it is accepted.
           const send = (text: string | null = null, opts: SendOptions = {}) => {
-            const said = text ?? inputRef.current;
-            if (said && refusedGone()) return Promise.resolve(false);
-            return client.send(conv.key, said, opts);
+            if (refusedGone()) return Promise.resolve(false);
+            return client.send(conv.key, text ?? inputRef.current, opts);
           };
           // A verb the brain client refuses — a chat off a daemon that cannot carry it
           // says so in the field's place, never in silence.
@@ -3118,7 +3116,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   }
                   const framed = `${frameSkill(skill, skill.body)}\n\n${line.text || SKILL_DEFAULT_TEXT}`;
                   const sent = await send(skillTyped(id, line.text), { skill: { id, source: skill.source.kind, path: skill.path, hash: skill.hash, framed } });
-                  if (!sent) { setField(typed); setError('/skill: the send did not take — an answer is coming, or the connection went away'); host.notify(); }
+                  if (!sent) {
+                    setField(typed);
+                    // A lost brain already says its own line above: the dictated words are
+                    // not overwritten by this path's own account of the send.
+                    if (!brainLostLine(client.connection)) setError('/skill: the send did not take — an answer is coming, or the connection went away');
+                    host.notify();
+                  }
                 })();
                 return;
               }

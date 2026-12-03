@@ -2343,8 +2343,9 @@ export interface ChatRoomInput {
   height: number;
   fullscreen?: boolean;
   error?: string | null;
-  // The quiet standing line of a lost brain (`BRAIN_GONE`): one row above the field,
-  // in the strip, never a marker or a colour.
+  // The quiet standing line of a lost brain (`BRAIN_GONE` / `BRAIN_REFUSED`): ONE row
+  // above the field, in the strip, never a marker or a colour. It is cut to the width,
+  // so it measures as one row and draws as one.
   standing?: string | null;
   input: string;
   cursor?: number;
@@ -2414,7 +2415,9 @@ export function chatRoom(p: ChatRoomInput) {
   const stripHolds = !(pager || (watch && !confirmAsk && !watch.question));
   const bottomRow = pager ? 1 : watch ? (watch.notice ? 2 : 1) : 1;
   const fieldStrip = stripHolds ? fieldPlace + 1 + bottomRow : bottomRow;
-  const besides = [error ? textRows(`⚠ ${error}`, boxW - 4) : 0, standing ? textRows(standing, boxW - 4) : 0, queued.length ? 1 : 0, fieldStrip]
+  // The standing line is cut to the width, never wrapped: it measures as the one row the
+  // strip draws.
+  const besides = [error ? textRows(`⚠ ${error}`, boxW - 4) : 0, standing ? 1 : 0, queued.length ? 1 : 0, fieldStrip]
     .filter((n) => n > 0).reduce((a, n) => a + n + 1, 0);
   const planFull = planBlockRows({ shown: planShown, summary: planSummary });
   const hidden = !!(pager || watch || picker || panel || contextPanel || pendingQuestion || pendingConfirm);
