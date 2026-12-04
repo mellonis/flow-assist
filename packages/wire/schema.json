@@ -2510,6 +2510,9 @@
           "const": "reload",
           "type": "string"
         },
+        "origin": {
+          "$ref": "#/$defs/WriteOrigin"
+        },
         "v": {
           "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
           "type": "number"

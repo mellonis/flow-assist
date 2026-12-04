@@ -2207,6 +2207,9 @@ export class Conversation {
     // rule reads `headless`, not the port: `/clear` closes a conversation, port and all,
     // before its stopped turn gets here, and that turn still drops what it deferred.
     if (!this.headless) this.deps.screens()?.afterTurn(ok && !failed && !stopped);
+    // A session the chat left, its record gone missing while the run went on: the note
+    // is said in its own rows once, so the person finds it on returning.
+    if (this.headless) this.sayMissingMemory();
     // A conversation the chat left has no view to put its queue back into the field (the
     // chat's `restoreQueue` is unbound with the view) and nobody to show a take-up turn
     // to: however the run ended, the texts go ahead of the kept draft, the order the view
@@ -2345,22 +2348,23 @@ export class Conversation {
   // facts as read now. `say` is false for a LOOK at the context (`contextReading`, the
   // meter and `/context`): a reading never plants a row in the conversation it reads.
   memoryBlock(say = true): string {
-    // A record gone missing while the app runs sends nothing, and says so once for the
-    // host, and once in each conversation that has not said it. A conversation the chat
-    // left says it in its own rows only: nobody draws them, so the host's flag stays for
-    // the one on screen.
-    // A child draws its rows for nobody: it says nothing and spends nobody's flag.
-    const missing = say ? memoryRecordNotes('later') : [];
-    if (say) {
-      if (missing.length && !this.parent && !this.memoryMissingSaid && !this.memoryNoteHere) {
-        this.memoryNoteHere = true;
-        if (!this.headless) this.memoryMissingSaid = true;
-        for (const n of missing) this.pluginNote(n);
-      }
-      if (!missing.length) { this.memoryMissingSaid = false; this.memoryNoteHere = false; }
-    }
+    if (say) this.sayMissingMemory();
     const l = this.memoryLists();
     return memoryBlock(l.project, l.global);
+  }
+  // The record gone missing while the app runs sends nothing, and is said once for the
+  // host and once in each conversation that has not said it. A conversation the chat
+  // left says it in its own rows only: nobody draws them, so the host's flag stays for
+  // the one on screen. A child draws its rows for nobody: it says nothing and spends
+  // nobody's flag.
+  private sayMissingMemory(): void {
+    const missing = memoryRecordNotes('later');
+    if (missing.length && !this.parent && !this.memoryMissingSaid && !this.memoryNoteHere) {
+      this.memoryNoteHere = true;
+      if (!this.headless) this.memoryMissingSaid = true;
+      for (const n of missing) this.pluginNote(n);
+    }
+    if (!missing.length) { this.memoryMissingSaid = false; this.memoryNoteHere = false; }
   }
   // A note is said once: not again when the list already ends in the same one
   // (a continued session that said it before the restart).

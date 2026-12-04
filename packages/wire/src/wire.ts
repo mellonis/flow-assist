@@ -666,8 +666,9 @@ const AttachImageRequest = request({ op: z.literal('attachImage'), id: z.string(
 // `flip: 1`. The dialect number stays 1 — this is an additive verb.
 const HelloRequest = request({ op: z.literal('hello') }).meta({ id: 'HelloRequest', description: 'Is this daemon the flip\'s brain — one that carries the client\'s verbs?' });
 // `serve --reload`: the daemon re-reads its settings and answers what took effect now and
-// what waits for a new process.
-const ReloadRequest = request({ op: z.literal('reload') }).meta({ id: 'ReloadRequest', description: 'Re-read config*.json; ai.* applies live, structural keys need a restart.' });
+// what waits for a new process. The reload is the person's command; `origin` is optional
+// (absent is a wagon-1 client), and a declared model-shell voice is refused.
+const ReloadRequest = request({ op: z.literal('reload'), origin: WriteOrigin.optional() }).meta({ id: 'ReloadRequest', description: 'Re-read config*.json; ai.* applies live, structural keys need a restart.' });
 
 export const WireRequest = z.discriminatedUnion('op', [
   SnapshotRequest, AttachRequest, SubscribeRequest, EventsRequest,

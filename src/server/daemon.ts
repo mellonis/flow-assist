@@ -451,6 +451,16 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       if (origin !== 'person') return `${verb}: only the person writes these words — post outside data instead`;
       return null;
     };
+    // A reload approves `ai.*`: a model-run process never does that for the person, and
+    // a plugin never writes the person's settings — the person's own command is the path.
+    const reloadVoice = (raw: unknown): string | null => {
+      if (raw === undefined) return null;
+      const origin = writeOrigin(raw);
+      if (!origin) return 'reload: origin must be person, plugin or model-shell';
+      if (origin === 'model-shell') return 'reload: a model-run process cannot reload the person\'s settings — the person runs `flow-assist serve --reload`';
+      if (origin !== 'person') return 'reload: only the person reloads the settings — run `flow-assist serve --reload`';
+      return null;
+    };
     const dataVoice = (verb: string, raw: unknown): string | null => {
       const origin = writeOrigin(raw);
       if (!origin) return `${verb}: origin must be person, plugin or model-shell`;
@@ -497,7 +507,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // reads it per request), every structural key named for the person's restart.
             // A turn in flight is never touched. The origin is the person's claim, as on
             // `send`: this command approves `ai.*`, and the model never approves it.
-            const no = personVoice('reload', (req as { origin?: unknown }).origin);
+            const no = reloadVoice((req as { origin?: unknown }).origin);
             if (no) { refuse(peer, n, no); return; }
             const report = await hub!.reload();
             if ('refused' in report) refuse(peer, n, redactSecrets(report.refused));

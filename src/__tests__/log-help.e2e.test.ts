@@ -39,6 +39,22 @@ test('what happened is in the log, with the time it happened', async () => {
   ui.app.unmount();
 });
 
+test('/log takes its own command out of the field when it shares the log', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'hello' }], [{ text: 'read the log' }]);
+  const ui = await bootApp(model, 100, 26);
+  await ui.press(':');
+  await ui.type('ask hi');
+  await ui.press('return');
+  await settle(16);
+  await ui.type('/log');
+  await ui.press('return');
+  await settle(4);
+  const field = ui.backend.lastFrame.split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '';
+  expect(field).not.toContain('/log');
+  ui.app.unmount();
+});
+
 test(':help shows keys and commands, inside the screen, each command once', async () => {
   const ui = await bootApp(new ScriptedModel(), 100, 22);
   await ui.press(':');

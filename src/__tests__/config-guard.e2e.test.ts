@@ -2,10 +2,11 @@
 // config.local.json; the running config does not change, and the chat asks. Yes applies
 // the change, no keeps the old config until restart.
 import { afterEach, expect, test } from 'bun:test';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { acceptedConfigPath, guardConfigFiles, hostStateDir, loadConfig, resetSessionConfig, unguardConfigFiles } from '../config/load.ts';
+import { acceptedConfigPath, checkConfigFiles, guardConfigFiles, hostStateDir, loadConfig, resetSessionConfig, unguardConfigFiles } from '../config/load.ts';
 import { ScriptedModel, bootApp, settle, settleUntil as settleUntilShared } from './helpers/scripted';
 
 import { nativeFetch } from './helpers/test-setup.ts';
@@ -129,7 +130,6 @@ test('the question shows every leash key however many there are, the others cut 
 
 test('a plugin\'s own setConfig is the host\'s write: accepted, never asked about, and kept at a restart', async () => {
   const { z } = await import('zod');
-  const { checkConfigFiles } = await import('../config/load.ts');
   fs.mkdirSync(hostStateDir(), { recursive: true });
   fs.rmSync(acceptedConfigPath(), { force: true });
   fs.writeFileSync(local(), '{}');
@@ -146,4 +146,26 @@ test('a plugin\'s own setConfig is the host\'s write: accepted, never asked abou
   expect(checkConfigFiles()).toEqual([]);
   unguardConfigFiles();
   expect((loadConfig().plugins as { srv?: { flag?: boolean } }).srv?.flag).toBe(true);
+});
+
+test('the host\'s own write in another process is not asked about, and no answer can revert it', async () => {
+  fs.mkdirSync(hostStateDir(), { recursive: true });
+  fs.rmSync(acceptedConfigPath(), { force: true });
+  fs.writeFileSync(local(), '{}');
+  loadConfig();
+  guardConfigFiles();
+  // Another process — the screen's client — writes through the host's own path
+  // (`:config set`): the file and the accepted record move together; this process's
+  // SEEN, the daemon's, does not.
+  const content = { shell: { autoRun: true } };
+  const text = JSON.stringify(content, null, 2);
+  fs.writeFileSync(local(), text);
+  fs.writeFileSync(acceptedConfigPath(), JSON.stringify({
+    'config.local.json': { hash: crypto.createHash('sha256').update(text).digest('hex'), content },
+  }, null, 2));
+  // Not a change: no question, and nothing to answer no to.
+  expect(checkConfigFiles()).toEqual([]);
+  expect(autoRun(loadConfig())).toBe(true);
+  expect(fs.readFileSync(local(), 'utf8')).toBe(text);
+  expect(fs.readdirSync(hostStateDir()).filter((f) => f.includes('.rejected-'))).toEqual([]);
 });

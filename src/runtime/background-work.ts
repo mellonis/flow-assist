@@ -44,3 +44,20 @@ export const outsideWork = <T>(fn: () => T): T => owner.exit(fn);
 // A session's work while no view draws it — the person is in another one. Asked at the
 // call, not at the turn's start: a turn may be left, or taken back, midway.
 export const inUnattachedWork = (): boolean => { const o = owner.getStore(); return !!o && o.kind === 'session' && !o.attached; };
+
+// The hint's registry-wide background count: the work of the conversations the chat
+// left — each shell still running, each child still arming, queued or running, and the
+// session's own turn while one runs. The chat's own door rows are counted by the caller.
+export interface BackgroundWorkRow {
+  readonly id: string;
+  readonly tree: readonly { readonly kind: string; readonly status: string }[];
+  readonly snap: { readonly busy: string | null };
+}
+export function backgroundInFlight(conversations: readonly BackgroundWorkRow[], onScreen: string): number {
+  return conversations.filter((c) => c.id !== onScreen).reduce((n, c) => {
+    const shells = c.tree.filter((t) => t.kind === 'shell' && t.status === 'working').length;
+    const children = c.tree.filter((t) => t.kind !== 'shell' && (t.status === 'working' || t.status === 'queued' || t.status === 'delayed')).length;
+    const own = c.snap.busy === 'turn' ? 1 : 0;
+    return n + shells + children + own;
+  }, 0);
+}

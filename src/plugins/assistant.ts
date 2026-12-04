@@ -59,7 +59,7 @@ import { recallLine } from '../assistant/recall.js';
 import { contextTitle, type ContextItem } from '../assistant/screen-context.js';
 import { replyForOpen } from '../runtime/screens.js';
 import { ChatTarget } from '../runtime/chat-target.js';
-import { workOwner } from '../runtime/background-work.js';
+import { backgroundInFlight, workOwner } from '../runtime/background-work.js';
 import {
   imageLimits, imagesNamed, insertToken, loadImageFile, pastedPaths, readClipboardImage, removeTokenAt,
   type ClipboardImage,
@@ -1724,9 +1724,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           };
           // A message: the field's text, or the text a caller brings (the host's ask
           // after a `!!command`, `/log`, a queued message); the client starts the turn on
-          // the brain and answers as it is accepted. A field message leaves the field as
-          // the turn starts, as a sent message does; a follow-up turn from outside leaves
-          // whatever is being typed.
+          // the brain and answers as it is accepted. The field goes as the turn starts,
+          // the person's line and a caller's alike, while a follow-up from outside
+          // (`fromInbox`/`hostAsk`) leaves whatever is being typed.
           const send = (text: string | null = null, opts: SendOptions = {}) => {
             if (refusedGone()) return Promise.resolve(false);
             const fromField = text === null;
@@ -1734,6 +1734,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             if (fromField) {
               histAt.current = null;
               histShown.current = '';
+            }
+            if (fromField || (!opts.fromInbox && !opts.hostAsk)) {
               setInput(''); inputRef.current = ''; setCursor(0);
             }
             setError(null);
@@ -5150,21 +5152,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             viewRenderers,
             now: Date.now(),
             onViewFail,
-            // Background work in flight: this chat's own rows, the shells a session left
-            // behind keeps running, and the turns of sessions the brain still runs. The
-            // count outlives `/new` and a switch.
-            bgCount: chatWork.rows.length + (() => {
-              const others = client.snapshot().conversations.filter((c) => c.id !== convId());
-              return others.reduce((n, c) => {
-                // The work of a session the chat left: its shells, each child still
-                // arming, queued or running, and its own turn while one runs. A
-                // session whose only work is a shell is counted once, by the shell.
-                const shells = c.tree.filter((t) => t.kind === 'shell' && t.status === 'working').length;
-                const children = c.tree.filter((t) => t.kind !== 'shell' && (t.status === 'working' || t.status === 'queued' || t.status === 'delayed')).length;
-                const own = c.snap.busy === 'turn' ? 1 : 0;
-                return n + shells + children + own;
-              }, 0);
-            })(),
+            // Background work in flight: this chat's own rows, and the work of the
+            // conversations it left (`backgroundInFlight`). The count outlives `/new`
+            // and a switch.
+            bgCount: chatWork.rows.length + backgroundInFlight(client.snapshot().conversations, convId()),
             // This chat's own work — the same walk the `↓` key opens on (`workRowsOf`):
             // the door's rows, and how many of them wait on the PERSON (the strip's own
             // `asking` — a question a task put to its parent's chain is not one). The hint's

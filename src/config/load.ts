@@ -290,6 +290,17 @@ function checkFile(p: string): ConfigChange | null {
     PENDING.delete(p);
     return null;
   }
+  // Another host process may have written the file through the host's own path — the
+  // screen's `config set` writes it in the client while the daemon holds the guard. The
+  // accepted record on disk is the shared word; a model-shell write records nothing
+  // there, so its change is still asked about.
+  const accepted = readAccepted()[path.basename(p)];
+  if (accepted && accepted.hash === hash) {
+    SEEN.set(p, { ...st, hash, content: parseObject(raw) });
+    PENDING.delete(p);
+    DECLINED.delete(p);
+    return null;
+  }
   if (declined?.hash === hash) { DECLINED.set(p, { ...st, hash }); return null; }
   const content = parseObject(raw);
   const keys = changedKeys(seen.content ?? {}, content ?? {});

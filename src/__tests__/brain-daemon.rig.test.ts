@@ -1181,8 +1181,9 @@ test('openSession and show: a saved session is opened on the brain, and the on-s
   expect(await client.openSession(saved)).toEqual({ ok: true });
   await settleUntil(() => client.snapshot().conversations.some((c) => c.id === saved), 10_000);
   expect(await client.show(saved)).toEqual({ ok: true });
-  // A second open of a live session is not a second conversation.
-  expect(await client.openSession(saved)).toEqual({ ok: true });
+  // A second open of a live session is not a second conversation: it is taken back as
+  // it stands, and the answer carries the take-back and the brain's kept draft.
+  expect(await client.openSession(saved)).toEqual({ ok: true, takenBack: true, draft: '' });
 
   // An id no session holds, and one no live conversation holds, are refused by name.
   expect(await client.openSession('no-such-session')).toEqual({ refused: 'openSession: no session no-such-session' });
@@ -2307,7 +2308,7 @@ test('reload is the person\'s claim: a model-shell origin is refused, and the pe
 
   const posed = await rawLine(daemon.socket, { n: 120, op: 'reload', origin: 'model-shell' });
   expect(posed).toMatchObject({ n: 120, ok: false });
-  expect(String(posed.error)).toContain('model');
+  expect(String(posed.error)).toBe('reload: a model-run process cannot reload the person\'s settings — the person runs `flow-assist serve --reload`');
   // A frame with no origin is a wagon-1 client: today's behaviour stands, the reload runs.
   const asked = await rawLine(daemon.socket, { n: 121, op: 'reload' });
   expect(asked).toMatchObject({ n: 121, ok: true });
