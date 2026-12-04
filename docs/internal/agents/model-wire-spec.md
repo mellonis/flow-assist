@@ -58,7 +58,10 @@
   context carried each old summary, stale questions included. An answer that is not a
   handoff (`summaryProblem`: a section heading missing — matched loosely, any case, `#`
   or `**` or a colon; a `Done` line with no result behind it — a number with pass/fail,
-  or a tool or command named with an outcome word — while a `Claims` line needs none;
+  a tool or command named with an outcome word, or a commit abbreviation (a hex run
+  with digits and a–f letters) beside a work word — while a `Claims` line needs none
+  (a heading carrying its statement in its tail answers in the lane the heading names;
+  only a heading on its own moves between lanes);
   or too short: under 1% of the compacted tokens AND under 1500
   characters) is asked for ONCE more, told why (`retryNote`: the line with no result
   moves to `Claims`, never dressed up); if that fails too, the

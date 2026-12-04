@@ -60,22 +60,71 @@ export function compactionInstruction(compactedTokens = 0): string {
 const RESULT_COUNT = /\b\d[\d,_]*(?:\.\d+)?[ \t]+(?:tests?|checks?|specs?|cases?)?[ \t]*(?:pass(?:ed)?|fail(?:ed|ures?)?)\b|\b(?:pass(?:ed)?|fail(?:ed|ures?)?)\s*[:=#]?\s*\d/i;
 const OUTCOME_WORD = /\b(?:pass(?:ed)?|fail(?:ed|ures?)?|ok|succe(?:ss|eded)\w*|errors?|declin\w*|reject\w*|refus\w*|worked)\b/i;
 const NAMED_WORK = /`[^`\n]+`|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|\b(?:writ\w*|read\w*|run\w*|ran|test\w*|build\w*|check\w*|command\w*|call\w*|todo|tool\w*|deploy\w*|lint\w*|install\w*|commit\w*|fix\w*|shipp\w*|merg\w*|land\w*)\b/i;
-const COMMIT_HASH = /\b[0-9a-f]{6,40}\b/i;
-const hasResult = (line: string) => RESULT_COUNT.test(line) || (NAMED_WORK.test(line) && (OUTCOME_WORD.test(line) || COMMIT_HASH.test(line)));
+// A commit named by its abbreviation: a word of hex, 7–40 characters, holding a digit
+// and an a–f letter together. "4f2a9c1" names one; "decade", "123456" and "20261203"
+// name nothing.
+const HEX_WORD = /\b[0-9a-f]{7,40}\b/gi;
+const hasCommitHash = (line: string) => {
+  for (const m of line.matchAll(HEX_WORD)) if (/\d/.test(m[0]) && /[a-f]/i.test(m[0])) return true;
+  return false;
+};
+const hasResult = (line: string) => RESULT_COUNT.test(line) || (NAMED_WORK.test(line) && (OUTCOME_WORD.test(line) || hasCommitHash(line)));
 
-// The Done lane's claim lines: what sits under a Done heading until the next
-// heading, one line each, list marks aside. The lane may stand empty or say "none"
-// — nothing was seen here — and say so honestly.
+// A line's content after its marks: the leading `#`, `*`, `_`, `>`, dash and list marks
+// go first, as they do for a claim.
+const MARKS = /^[\s#*_>\u2013\u2014-]*(?:\d+[.)]\s*)?/;
+
+// What each heading begins with — its whole spelling, longest first — matched at the
+// start of a line's content. "Done" answers for "Done (verified)" and "Open questions"
+// counts for "Open decisions", as HEADING reads them.
+const SPELLING: Record<(typeof HANDOFF_SECTIONS)[number], RegExp> = {
+  'Goal': /^goals?(?![a-z])/i,
+  'Done (verified)': /^(?:done \(verified\)|done)(?![a-z])/i,
+  'Claims': /^claims?(?![a-z])/i,
+  'In progress': /^in progress(?![a-z])/i,
+  'Open decisions': /^open (?:decisions|questions)(?![a-z])/i,
+  'Facts learned': /^facts(?: learned)?(?![a-z])/i,
+};
+
+// The heading a line carries, when it starts with one: which section, and what the line
+// says past the spelling — a tail when it says more than the heading itself.
+function headingShape(stripped: string): { section: (typeof HANDOFF_SECTIONS)[number]; tail: string } | null {
+  for (const section of HANDOFF_SECTIONS) {
+    const m = SPELLING[section].exec(stripped);
+    if (!m) continue;
+    const rest = stripped.slice(m[0].length);
+    if (/^[\s:*_]*$/.test(rest)) return { section, tail: '' };
+    return { section, tail: rest.replace(/^[\s:,.\u2013\u2014*_]+/, '').trim() };
+  }
+  return null;
+}
+
+// The Done lane's claim lines: what sits under a Done heading until the next heading
+// that is the heading itself, one line each, list marks aside — and the tail a
+// Done-shaped heading carries, which is that lane's first claim. The lane may stand
+// empty or say "none" — nothing was seen here — and say so honestly.
 function doneClaims(text: string): string[] {
   const claims: string[] = [];
+  const push = (claim: string) => { if (claim && !/^\(?none\)?[.!]?$/i.test(claim)) claims.push(claim); };
   let inDone = false;
   for (const raw of text.split('\n')) {
-    const head = HANDOFF_SECTIONS.find((s) => HEADING[s].test(raw));
-    if (head) { inDone = head === 'Done (verified)'; continue; }
+    const stripped = raw.replace(MARKS, '').trim();
+    const shape = headingShape(stripped);
+    if (shape) {
+      if (!shape.tail) { inDone = shape.section === 'Done (verified)'; continue; }
+      // A line that says more than its heading is prose, never a boundary: only the
+      // heading on its own moves between lanes, or a section word written inside the
+      // Done lane would let every line after it out of the gate. Its tail answers in the
+      // lane the heading names — a Done tail is checked like any Done line, a Claims
+      // tail carries no result — and a Done-shaped line opens the lane where it lands.
+      if (shape.section === 'Done (verified)') {
+        inDone = true;
+        push(shape.tail);
+      }
+      continue;
+    }
     if (!inDone) continue;
-    const claim = raw.replace(/^[\s#*_>\u2013\u2014-]*(?:\d+[.)]\s*)?/, '').trim();
-    if (!claim || /^\(?none\)?[.!]?$/i.test(claim)) continue;
-    claims.push(claim);
+    push(stripped);
   }
   return claims;
 }
@@ -98,7 +147,7 @@ export function summaryProblem(summary: string, compactedTokens: number): string
 
 // What the second attempt is told about the first.
 export function retryNote(problem: string): string {
-  return `Your first answer was not a usable handoff: ${problem}. Write it again — all six sections under their headings, with the specifics that let the work go on. A Done line carries the result behind it; one with no result is a claim — move the line to \`Claims\` rather than dressing it up.`;
+  return `Your first answer was not a usable handoff: ${problem}. Write it again — all ${HANDOFF_SECTIONS.length} sections under their headings, with the specifics that let the work go on. A Done line carries the result behind it; one with no result is a claim — move the line to \`Claims\` rather than dressing it up.`;
 }
 
 // ── Automatic compaction (`ai.autoCompact`) ──

@@ -357,6 +357,43 @@ test('a resumed message carries the handoff note', async () => {
   } finally { globalThis.fetch = scripted; }
 });
 
+// A `todo` claim right after a mid-turn compaction: the fold resets the live
+// tool-result history, and the claim's evidence resolves anyway — against the journal
+// (./receipts.ts), where the pre-fold calls were recorded as they ran.
+test('after a fold a claim on a pre-fold call resolves from the journal', async () => {
+  const WINDOW = 20_000;
+  const model = new ScriptedModel();
+  const rig = conversationRig(model, { ai: { contextWindow: WINDOW } });
+  const scripted = globalThis.fetch;
+  globalThis.fetch = (async (url: unknown, init: RequestInit) => {
+    const i = model.requests.length;
+    model.usage = { prompt_tokens: Math.ceil(String(init.body).length / 4), completion_tokens: i === 0 ? Math.ceil(WINDOW * 0.85) : 5 };
+    return scripted(url as string, init);
+  }) as typeof fetch;
+  try {
+    // The first round numbers its calls `call_0`, `call_1`; both are pre-fold, and only
+    // `call_1` names one — the calls after the fold all take `call_0` of their own round.
+    model.script(
+      [{ tool: 'datetime', args: {} }, { tool: 'todo', args: { action: 'add', items: ['check the time', 'chase a ghost'] } }],
+      [{ text: handoff(`AUTO-HANDOFF ${'f'.repeat(1500)}`) }],
+      [{ tool: 'todo', args: { action: 'complete', id: 't1', evidence: ['call_1'] } }],
+      [{ tool: 'todo', args: { action: 'complete', id: 't2', evidence: ['call_ghost'] } }],
+      [{ text: 'Done.' }],
+    );
+    await rig.conv.send('do the work');
+    await rig.until(() => model.requests.length === 5);
+    await rig.idle();
+    // The pre-fold ref resolves and completes the item, its refs kept on the claim.
+    expect(rig.conv.plan.snapshot()).toEqual([
+      { id: 't1', text: 'check the time', status: 'done', evidence: ['call_1'] },
+      { id: 't2', text: 'chase a ghost', status: 'pending' },
+    ]);
+    // A ref no call answers is refused in the words the model reads back.
+    const toolTexts = (model.requests.at(-1)!.messages as { role: string; content?: unknown }[]).filter((m) => m.role === 'tool').map((m) => String(m.content)).join('\n');
+    expect(toolTexts).toContain('no recorded tool call "call_ghost"');
+  } finally { globalThis.fetch = scripted; }
+});
+
 test('an explicit compact leaves the note behind', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'The first answer.' }], [{ text: handoff('HANDED-OFF') }], [{ text: 'The second answer.' }]);

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Conversation } from '../conversation.ts';
+import { journalRowsTo } from '../conversation-session.ts';
 import { readJournal } from '../journal.ts';
 import { SESSION_VERSION, journalPath, loadSession, newSessionId, projectHome, saveSession, sessionFingerprint, type Session } from '../sessions.ts';
 import { systemPromptOf } from '../conversation-turn.ts';
@@ -41,6 +42,20 @@ test('nothing said: no id, no file, and journal lines wait for the first thing k
   const lines = readJournal(journalPath(c.homes.get(id)!, id))!;
   expect(lines.map((l) => l.t)).toEqual(['start', 'row', 'row']);
   expect(lines[1]!.text).toBe('held');
+});
+
+test('a journal that exists but does not read is reported in the log', () => {
+  const dir = tmp();
+  const deps = fakeDeps({ sessionsDir: () => dir });
+  const c = new Conversation(deps);
+  const id = c.journal({ t: 'row', role: 'user', text: 'first' }, { person: true });
+  // Not a journal sits where the journal should be: the read fails, and a read that
+  // fails is a line in the log — never silence.
+  const file = journalPath(c.homes.get(id)!, id);
+  fs.rmSync(file);
+  fs.mkdirSync(file, { recursive: true });
+  expect(journalRowsTo(c, id)).toEqual([]);
+  expect(deps.log).toEqual([`[session] journal not read: ${file}`]);
 });
 
 test('an opened session saves with the field\'s draft and its prompts, and keeps its id', () => {

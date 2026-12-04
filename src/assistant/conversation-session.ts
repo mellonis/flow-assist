@@ -200,7 +200,12 @@ export function journalToOwnFile(c: Conversation, ev: JournalEvent | null): void
 export function journalRowsTo(c: Conversation, from: string): JournalEvent[] {
   try {
     const file = journalFileOf(c, from);
-    return (file ? readJournal(file) : null) ?? [];
+    const rows = file ? readJournal(file) : null;
+    // `readJournal` answers null only when the read failed; a journal that is simply
+    // not there yet is nothing to report. A read that fails says so in the log, as a
+    // write that fails does.
+    if (file && rows === null && fs.existsSync(file)) c.deps.pushLog(`[session] journal not read: ${file}`);
+    return rows ?? [];
   } catch (e) { c.deps.pushLog(`[session] journal not read: ${(e as Error).message}`); return []; }
 }
 

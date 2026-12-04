@@ -38,6 +38,49 @@ test('a done line with its result passes', () => {
   expect(summaryProblem(lanes(['`pmt deploy` — Declined', 'the write to src/api.ts returned Error']), 100)).toBeNull();
 });
 
+test('the claim riding a heading tail is checked like any Done line', () => {
+  // The tail is the lane's first claim: `## Done (verified): …` is not a way to state
+  // something unverified without answering for it.
+  const tails = (doneHead: string) => [
+    '## Goal', 'Port the engine to the new toolchain.',
+    doneHead,
+    '## Claims', '- `pmt test castling` should work on the new toolchain.',
+    '## In progress', 'Castling. Next step: run `pmt test castling`.',
+    '## Open decisions', 'none',
+    '## Facts learned', '- `pmt` needs `--std 2`.',
+  ].join('\n');
+  const p = summaryProblem(tails('## Done (verified): implemented the widget'), 100);
+  expect(p).toMatch(/Done line/);
+  expect(p).toContain('implemented the widget');
+  expect(summaryProblem(tails('## Done (verified): implemented the widget — bun test, 137 pass'), 100)).toBeNull();
+});
+
+test('a Done line that begins with a section word claims instead of hiding', () => {
+  // `- Done, implemented the widget` is a claim of the Done lane, checked like any —
+  // never a heading nothing sits under.
+  const p = summaryProblem(lanes(['Done, implemented the widget']), 100);
+  expect(p).toMatch(/Done line/);
+  expect(p).toContain('implemented the widget');
+});
+
+test('a section word inside the Done lane exempts no line but its own tail', () => {
+  // `- Claims: …` and `**Facts learned:** …` mid-lane read as prose, never as a lane
+  // switch: every later Done line still answers for its result.
+  expect(summaryProblem(lanes(['Claims: implemented the widget', 'Ran the tests']), 100)).toContain('Ran the tests');
+  expect(summaryProblem(lanes(['Facts learned: the parser is picky', 'Ran the tests']), 100)).toContain('Ran the tests');
+  // A tail of the Claims lane — its proper heading or mid-lane the same — needs no
+  // receipt; the line after it does.
+  expect(summaryProblem(lanes(['Claims: nothing new', 'Ran bun test — 137 pass']), 100)).toBeNull();
+});
+
+test('a commit receipt is hex letters beside digits — not a word, not a number run', () => {
+  // "decade", "123456" and "20261203" name no commit; a real abbreviation does.
+  expect(summaryProblem(lanes(['Shipped the decade fix']), 100)).toContain('Shipped the decade fix');
+  expect(summaryProblem(lanes(['commit 123456 — src/engine.pm']), 100)).toContain('commit 123456');
+  expect(summaryProblem(lanes(['commit 20261203 — src/engine.pm']), 100)).toContain('20261203');
+  expect(summaryProblem(lanes(['Shipped the parser fix in 4f2a9c1']), 100)).toBeNull();
+});
+
 test('a done line naming a commit by its hash carries its receipt', () => {
   // The instruction names this shape itself: the commit (hash and subject) and the
   // file path, or the commit named inline.
@@ -77,7 +120,9 @@ test('a handoff with every section and a sensible size passes', () => {
 });
 
 test('headings are found loosely: bold, a colon, another case', () => {
-  const loose = '**Goal:** x\n**done**: y\nClaims: The w key probably switches views.\nIN PROGRESS — z\nOpen questions: none\nFacts learned:\n- w';
+  // A heading that carries its statement in its tail answers for it: the `done` tail
+  // here names its result, and the tails of the other lanes need none.
+  const loose = '**Goal:** x\n**done**: y — bun test, 137 pass\nClaims: The w key probably switches views.\nIN PROGRESS — z\nOpen questions: none\nFacts learned:\n- w';
   expect(summaryProblem(loose, 100)).toBeNull();
 });
 
@@ -106,6 +151,8 @@ test('short is under 1% of the compacted tokens AND under the character floor', 
 test('the retry note says what was wrong', () => {
   expect(retryNote('it is too short')).toContain('it is too short');
   expect(retryNote('x')).toMatch(/again/);
+  // It names as many sections as the handoff has — never a hard-coded count.
+  expect(retryNote('x')).toContain(`all ${HANDOFF_SECTIONS.length} sections`);
   // A Done line with no result moves to `Claims` — never dressed up.
   expect(retryNote('its Done line "Ran the tests" carries no result behind it')).toContain('move the line to `Claims`');
   expect(retryNote('x')).toMatch(/rather than dressing it up/);

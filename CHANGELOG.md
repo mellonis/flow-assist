@@ -17,7 +17,10 @@ What each version of flow-assist brought, newest first. The version is the one i
   journal and the ids are kept on the item, saved with the session. Without
   evidence, or naming a call no recorded result answers, the claim is refused and
   the plan is left as it was — a `set` batch all-or-nothing. An item already done
-  needs no new evidence and keeps the refs it stands on.
+  needs no new evidence and keeps the refs it stands on. The two refusals say what
+  is missing: one that names no refs asks for the tool call that finished the work;
+  one that named refs with no conversation journal to resolve them against says
+  exactly that.
 
 - **A done-list names its receipts.** A list presented as done, implemented or
   verified names only items with a receipt in this conversation — the tool call or
@@ -31,7 +34,11 @@ What each version of flow-assist brought, newest first. The version is the one i
   verified — capabilities, what "should work", promises not yet checked — goes under
   `Claims`, a legal and honorable lane, never a punishment. The summary gate refuses a
   `Done` line with no result behind it, and its retry asks for the line moved to
-  `Claims`, not dressed up.
+  `Claims`, not dressed up. Section-shaped prose gets no free passage: a claim riding
+  a heading's tail is checked like any `Done` line, and a section word written inside
+  the `Done` lane switches no lane — the lines after it still answer for their
+  results. A commit receipt is an abbreviation with digits and a–f letters in it,
+  not a word or a number run.
 
 - **Every presented handoff says whose account it is.** Wherever a handoff summary
   reaches the model — the summary block of every message after a compaction, a

@@ -115,7 +115,10 @@ export function createPlan(): Plan {
   // refs its own claim stands on.
   const evidenceFor = (prev: TodoItem | undefined, named: string[], receipts: ReceiptResolver | undefined): DoneClaim => {
     if (!named.length && prev?.status === 'done') return { refs: prev.evidence };
-    if (!named.length || !receipts) return { refused: `Plan item cannot be marked done without evidence — name the tool call that finished it.\n${render()}` };
+    if (!named.length) return { refused: `Plan item cannot be marked done without evidence — name the tool call that finished it.\n${render()}` };
+    // Refs were named and there is nothing to resolve them against — a caller with no
+    // conversation's journal. The message says that, not that the claim named nothing.
+    if (!receipts) return { refused: `Plan item cannot be marked done: evidence was named but no conversation journal is reachable to resolve it against.\n${render()}` };
     for (const ref of named) {
       const hit = receipts(ref);
       if (!hit.ok) return { refused: `Plan item cannot be marked done: ${hit.error}.\n${render()}` };

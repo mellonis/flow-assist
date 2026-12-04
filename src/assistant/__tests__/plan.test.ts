@@ -147,20 +147,24 @@ test('a set that only re-cases an item keeps its id', () => {
 test('complete without evidence is refused', async () => {
   const plan = createPlan();
   plan.exec({ action: 'add', items: ['ship it'] });
-  // Evidence named but no resolver reached the call — a caller with no conversation's
-  // journal refuses `done` outright.
+  // Evidence named but no resolver reached the call: the claim is refused, and the
+  // message says what is missing — something to resolve the named refs against.
   expect(plan.exec({ action: 'complete', id: 't1', evidence: ['call_1'] })).toBe(
+    `Plan item cannot be marked done: evidence was named but no conversation journal is reachable to resolve it against.\n${plan.exec({ action: 'list' })}`,
+  );
+  // No evidence named at all — the refusal asks for the tool call that finished it.
+  const withoutRefs = plan.exec({ action: 'complete', id: 't1' }, undefined, recorded('call_1'));
+  expect(withoutRefs).toBe(
     `Plan item cannot be marked done without evidence — name the tool call that finished it.\n${plan.exec({ action: 'list' })}`,
   );
-  // No evidence at all, resolver or not.
-  const withoutRefs = plan.exec({ action: 'complete', id: 't1' }, undefined, recorded('call_1'));
-  expect(withoutRefs).toContain('cannot be marked done without evidence');
   expect(withoutRefs).toContain('☐ t1 · ship it (pending)'); // the plan rendered after the message
-  // A bare `todo` call — no conversation, no resolver — refuses `done` the same way.
+  // A bare `todo` call — no conversation, any evidence — refuses `done` the same way.
   assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as never });
   await execChatTool('todo', { action: 'add', text: 'bare claim' }, {});
   const bare = await execChatTool('todo', { action: 'complete', text: 'bare claim', evidence: ['call_1'] }, {});
-  expect(bare).toContain('cannot be marked done without evidence');
+  expect(bare).toContain('Plan item cannot be marked done: evidence was named but no conversation journal is reachable');
+  const bareUnnamed = await execChatTool('todo', { action: 'complete', text: 'bare claim' }, {});
+  expect(bareUnnamed).toContain('cannot be marked done without evidence');
   await execChatTool('todo', { action: 'clear' }, {});
   expect(plan.snapshot()).toEqual([{ id: 't1', text: 'ship it', status: 'pending' }]);
 });
