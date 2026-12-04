@@ -30,7 +30,9 @@ import { exportMarkdown, readJournal, rowOf, type JournalEvent } from '../assist
 import { journalPath, subJournalPath } from '../assistant/sessions.js';
 import { cdChatTarget } from '../assistant/shell.js';
 import { keepSpoke } from '../assistant/conversation-session.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ExportOutcome, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import { modelChoice, modelRows } from '../assistant/model-roles.js';
+import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices } from '../assistant/thinking.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ExportOutcome, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import { CHILD_DRAW_MAX, CHILD_ROWS_MAX, IMAGE_TOKENS_MAX, capExport, emptyDraw } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
@@ -877,6 +879,57 @@ export class LocalBrainClient implements BrainClient {
       autoMode: c.autoMode,
       shellCwd: c.shell.cwd(),
     };
+  }
+
+  // `/context`: how full this conversation's next request would be, read where its screens,
+  // plan, summary and history are — the brain. The count of items that go as stubs and of
+  // what `recall` brought back are the recall line's own figures.
+  async context(id: string): Promise<ContextData> {
+    const c = this.session('context', id);
+    const items = c.recallItems();
+    return {
+      reading: c.contextReading(),
+      stubbed: items.filter((i) => c.recall.stubbed.has(i.id)).length,
+      recalled: c.recall.recalled.size,
+    };
+  }
+
+  // `/model`: the model this conversation's requests carry, chosen from the config's own
+  // names. A switch drops the effort that named the old model's shape, is said as a note
+  // and is saved with the session — the same three steps the picker took on a live
+  // conversation, now the brain's.
+  async setModel(id: string, model: string | null): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('setModel', id);
+      const asked = typeof model === 'string' ? model : 'default';
+      const got = modelChoice(c.deps.config().ai, asked);
+      if ('error' in got) return { refused: got.error };
+      c.model = got.model ?? undefined;
+      c.effort = undefined;
+      const row = modelRows(c.deps.config().ai).find((r) => r.name === asked.trim());
+      c.pushNote(`model: ${row?.label ?? asked.trim()}`);
+      c.save();
+      return { ok: true };
+    });
+  }
+
+  // `/effort`: the thinking effort this conversation's requests ask for, one of the
+  // current model's own levels; null is the model's own. A level the shape cannot say is
+  // refused in `/effort`'s words, and the effort is saved with the session as a model is.
+  async setEffort(id: string, effort: string | null): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('setEffort', id);
+      const ai = c.deps.config().ai;
+      const key = typeof effort === 'string' ? effort.trim().toLowerCase() : EFFORT_RESET;
+      const levels = effortChoices(ai, c.effectiveModel());
+      if (key !== EFFORT_RESET && !levels?.includes(key)) {
+        return { refused: levels ? `/effort takes ${levels.join(', ')} or default (the model's own)` : NO_THINKING_SHAPE };
+      }
+      c.effort = key === EFFORT_RESET ? undefined : key;
+      c.pushNote(`effort: ${key}`);
+      c.save();
+      return { ok: true };
+    });
   }
 
   // ── the person's own shell, where the brain runs it

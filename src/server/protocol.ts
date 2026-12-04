@@ -530,6 +530,16 @@ export interface EngineState {
   shellCwd: string;
 }
 
+// How full the model's context is, as `/context` draws it: the reading (used, window,
+// ratio, the parts it was made of), and how many of the history's bulky items go as stubs
+// now and how many `recall` brought back in this turn. A read asked on demand — the panel
+// and the badge ask for it when what they draw moved, never once per snapshot.
+export interface ContextData {
+  reading: import('../assistant/context-meter.js').ContextReading;
+  stubbed: number;
+  recalled: number;
+}
+
 export interface BrainClient {
   // What this client knows of its brain right now. The in-process client is always `up`;
   // a socket client starts `down` and says `up` only when the daemon answers its
@@ -726,6 +736,21 @@ export interface BrainClient {
   // texts, the auto mode and the shell's working directory, in one answer. A read of a
   // conversation, never of the environment; a non-session is refused in the verb's name.
   engine(id: string): Promise<EngineState>;
+  // How full the conversation's next request would be, as `/context` draws it: the
+  // reading `contextReading` makes there (its screens, plan, summary and history are the
+  // brain's), and the two counts the recall line shows. A read, asked when the panel or
+  // the badge needs it.
+  context(id: string): Promise<ContextData>;
+  // `/model <name>`: the model this conversation's requests carry, chosen from the
+  // config's own names (`modelChoice`). `null` is the config's model (`ai.model`). The
+  // brain sets it on the conversation, drops the effort that named the old model's shape,
+  // says it as a note and saves the session, so the choice survives a restart; a name the
+  // config does not know is refused in the picker's own words.
+  setModel(id: string, model: string | null): Promise<WriteOutcome>;
+  // `/effort <level>`: the thinking effort this conversation's requests ask for, one of
+  // the current model's own levels; `null` is the model's own (no thinking field). A
+  // level the model's shape cannot say is refused in `/effort`'s own words.
+  setEffort(id: string, effort: string | null): Promise<WriteOutcome>;
   // The auto mode, the person's lever (`/auto`, ⇧⇥): one of the three rungs the picker
   // cycles. A value outside the vocabulary is refused, never coerced.
   setAutoMode(id: string, mode: import('../assistant/auto.js').AutoMode): Promise<WriteOutcome>;

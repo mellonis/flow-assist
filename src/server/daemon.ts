@@ -867,6 +867,34 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             answer(peer, n, { engine: redactDeep(await hub!.engine(id)) });
             return;
           }
+          case 'context': {
+            // `/context`: the brain's own reading of how full its next request would be,
+            // made where its screens, plan, summary and history are. A read, redacted like
+            // every line that leaves this process.
+            if (!id) { refuse(peer, n, 'context: an id is required'); return; }
+            answer(peer, n, { context: redactDeep(await hub!.context(id)) });
+            return;
+          }
+          case 'setModel': {
+            // `/model`: the session's model, chosen from the config's own names; `null` is
+            // the config's model. A name the config does not know is refused in the
+            // picker's own words.
+            if (!id) { refuse(peer, n, 'setModel: an id is required'); return; }
+            if (req.model !== null && typeof req.model !== 'string') { refuse(peer, n, 'setModel: a model or null is required'); return; }
+            const picked = await hub!.setModel(id, req.model as string | null);
+            if ('refused' in picked) refuse(peer, n, redactSecrets(picked.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'setEffort': {
+            // `/effort`: one of the current model's levels, or `null` for the model's own.
+            if (!id) { refuse(peer, n, 'setEffort: an id is required'); return; }
+            if (req.effort !== null && typeof req.effort !== 'string') { refuse(peer, n, 'setEffort: an effort or null is required'); return; }
+            const level = await hub!.setEffort(id, req.effort as string | null);
+            if ('refused' in level) refuse(peer, n, redactSecrets(level.refused));
+            else answer(peer, n);
+            return;
+          }
           case 'shell': {
             // The person's `!command` and `!cmd &` run on the brain: its directory, its
             // roots, its process. The rows and the end go down the stream; the reply says

@@ -95,7 +95,7 @@ import { parseAgentArgs } from '../assistant/agent-args.js';
 import { absentGroupsNote, agentAutoMode, askBlockedBy, agentRef, agentToolGroups, maxAutoOf } from '../assistant/agent-start.js';
 import { fillPrompt } from '../assistant/agent-file.js';
 import { modelChoice, modelRows, roleStart } from '../assistant/model-roles.js';
-import { EFFORT_LEVELS, thinkingBody, thinkingOf } from '../assistant/thinking.js';
+import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, thinkingBody, thinkingOf } from '../assistant/thinking.js';
 import { preloadNote, preloadSkills, withPreload } from '../assistant/agent-skills.js';
 import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordSkillLoad, skillChanged, skillTrusted, trustedSkillsNow } from '../assistant/agent-trust.js';
 import { findSkills, resolveSkill, type FoundSkill } from '../assistant/skill-find.js';
@@ -162,25 +162,6 @@ export function logShareMessage(lines: readonly string[], arg = ''): string | nu
   const tail = lines.slice(-n);
   if (!tail.length) return null;
   return `Host log, last ${tail.length} line${tail.length === 1 ? '' : 's'}:\n\`\`\`\n${tail.join('\n')}\n\`\`\``;
-}
-
-// The word that takes a session back to the model's own thinking effort. Reserved: no
-// level of any shape names it (`EFFORT_LEVELS`).
-const EFFORT_RESET = 'default';
-// What a model that declares no thinking shape answers: its request carries no thinking
-// field whatever the level (src/assistant/thinking.ts), so there is nothing to set.
-const NO_THINKING_SHAPE = 'effort: this model declares no thinking shape — no thinking field is sent';
-
-// The levels `/effort` may set for a model: `EFFORT_LEVELS` of the shape its `ai.models`
-// entry declares (src/assistant/thinking.ts) — the shape's own vocabulary, never what
-// `thinkingOf` would make of a word (a toggle model maps every level but `off` to on).
-// A model that declares no shape can say none: null.
-function effortChoices(ai: unknown, model: string | undefined): readonly string[] | null {
-  const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
-  const models = (a.models && typeof a.models === 'object' ? a.models : {}) as Record<string, unknown>;
-  const entry = models[(model ?? '').trim()];
-  const shape = entry && typeof entry === 'object' ? (entry as { reasoning?: unknown }).reasoning : undefined;
-  return shape === 'effort' || shape === 'toggle' ? EFFORT_LEVELS[shape] : null;
 }
 
 // The mark the frame's title carries for the model: the id the conversation runs, with

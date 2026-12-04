@@ -995,6 +995,97 @@
       ],
       "type": "object"
     },
+    "ContextData": {
+      "additionalProperties": {},
+      "description": "The context reading /context draws, with the two counts its recall line shows.",
+      "properties": {
+        "reading": {
+          "$ref": "#/$defs/ContextReading"
+        },
+        "recalled": {
+          "type": "number"
+        },
+        "stubbed": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "reading",
+        "stubbed",
+        "recalled"
+      ],
+      "type": "object"
+    },
+    "ContextReading": {
+      "additionalProperties": {},
+      "description": "How full the model's context is, as /context draws it.",
+      "properties": {
+        "measured": {
+          "type": "boolean"
+        },
+        "parts": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "tokens": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "label",
+              "tokens"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "ratio": {
+          "type": "number"
+        },
+        "used": {
+          "type": "number"
+        },
+        "window": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "used",
+        "window",
+        "ratio",
+        "measured",
+        "parts"
+      ],
+      "type": "object"
+    },
+    "ContextRequest": {
+      "additionalProperties": {},
+      "description": "/context: the brain reads how full its next request would be.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "context",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
     "ConversationInfo": {
       "additionalProperties": {},
       "description": "One conversation as the read side lists it.",
@@ -1814,6 +1905,9 @@
         },
         "children": {
           "$ref": "#/$defs/ChildrenData"
+        },
+        "context": {
+          "$ref": "#/$defs/ContextData"
         },
         "conversations": {
           "items": {
@@ -2699,6 +2793,70 @@
         "op",
         "id",
         "target"
+      ],
+      "type": "object"
+    },
+    "SetEffortRequest": {
+      "additionalProperties": {},
+      "description": "/effort: one of the model's own levels, or null for its default.",
+      "properties": {
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "setEffort",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "effort"
+      ],
+      "type": "object"
+    },
+    "SetModelRequest": {
+      "additionalProperties": {},
+      "description": "/model: the session's model, or null for the config's own.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "setModel",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "model"
       ],
       "type": "object"
     },
@@ -3810,6 +3968,15 @@
         },
         {
           "$ref": "#/$defs/EngineRequest"
+        },
+        {
+          "$ref": "#/$defs/ContextRequest"
+        },
+        {
+          "$ref": "#/$defs/SetModelRequest"
+        },
+        {
+          "$ref": "#/$defs/SetEffortRequest"
         },
         {
           "$ref": "#/$defs/SetAutoModeRequest"

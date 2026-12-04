@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ConvDraw, ConversationInfo, EngineState, ExportOutcome, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ExportOutcome, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { capExport, emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -120,6 +120,21 @@ const isEngineState = (v: unknown): v is EngineState => {
     && Array.isArray(s.queue) && s.queue.every((q) => typeof q === 'string')
     && typeof s.autoMode === 'string' && (AUTO_CYCLE as readonly string[]).includes(s.autoMode)
     && typeof s.shellCwd === 'string';
+};
+
+// The context reading a reply must carry whole: a reading missing its ratio is not drawn
+// as an empty bar (a bar at 0 would read as a context nobody used).
+const isContextData = (v: unknown): v is ContextData => {
+  if (!v || typeof v !== 'object') return false;
+  const d = v as { reading?: unknown; stubbed?: unknown; recalled?: unknown };
+  const r = d.reading as { used?: unknown; window?: unknown; ratio?: unknown; measured?: unknown; parts?: unknown } | undefined;
+  const part = (p: unknown): boolean => !!p && typeof p === 'object'
+    && typeof (p as { label?: unknown }).label === 'string'
+    && typeof (p as { tokens?: unknown }).tokens === 'number';
+  return !!r && typeof r.used === 'number' && typeof r.window === 'number'
+    && typeof r.ratio === 'number' && typeof r.measured === 'boolean'
+    && Array.isArray(r.parts) && r.parts.every(part)
+    && typeof d.stubbed === 'number' && typeof d.recalled === 'number';
 };
 
 // The outcome an answer verb's reply carries: the `outcome` object the daemon writes, else
@@ -707,6 +722,30 @@ export class SocketBrainClient implements BrainClient {
     });
   }
 
+  // `/context` is a READ of the brain's own reading — its screens, plan, summary and
+  // history make it — so a drop asks it again and the answer is what the brain holds then.
+  // A reply that lacks the reading is refused whole, never drawn with holes.
+  context(id: string): Promise<ContextData> {
+    return new Promise<ContextData>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'context', id };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => {
+          if (!isContextData(got.context)) {
+            reject(new Error('context: the daemon answered without the reading'));
+            return;
+          }
+          resolve(got.context);
+        },
+        fail: reject,
+        lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
+  }
+
   // The person's shell runs on the brain: `!command` and `!cmd &` are one action, sent
   // once — a frame lost with the connection is refused in the verb's name, never
   // repeated (a command already on the wire is not started twice).
@@ -792,6 +831,17 @@ export class SocketBrainClient implements BrainClient {
   // other write on this door does: applied, or refused in the brain's own words.
   setAutoMode(id: string, mode: import('../assistant/auto.js').AutoMode): Promise<WriteOutcome> {
     return this.writeOp('setAutoMode', { op: 'setAutoMode', id, mode });
+  }
+
+  // `/model` and `/effort` are writes to the session's own state: each goes out once and
+  // answers the write family's fate; `null` names the config's model, and the model's own
+  // effort, as the bare commands' reset rows do.
+  setModel(id: string, model: string | null): Promise<WriteOutcome> {
+    return this.writeOp('setModel', { op: 'setModel', id, model });
+  }
+
+  setEffort(id: string, effort: string | null): Promise<WriteOutcome> {
+    return this.writeOp('setEffort', { op: 'setEffort', id, effort });
   }
 
   holdQueue(id: string): Promise<WriteOutcome> {

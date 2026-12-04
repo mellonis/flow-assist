@@ -282,6 +282,23 @@ const EngineState = z.looseObject({
   shellCwd: z.string(),
 }).meta({ id: 'EngineState', description: "A conversation's plan, prompt history, queue, auto mode and shell cwd." });
 
+// How full the model's context is, as `/context` draws it: the reading the brain makes
+// from its own screens, plan, summary and history, and the two counts the recall line
+// shows. A read asked when the panel or the badge needs it, never once per snapshot.
+const ContextReading = z.looseObject({
+  used: z.number(),
+  window: z.number(),
+  ratio: z.number(),
+  measured: z.boolean(),
+  parts: z.array(z.looseObject({ label: z.string(), tokens: z.number() })),
+}).meta({ id: 'ContextReading', description: "How full the model's context is, as /context draws it." });
+
+const ContextData = z.looseObject({
+  reading: ContextReading,
+  stubbed: z.number(),
+  recalled: z.number(),
+}).meta({ id: 'ContextData', description: 'The context reading /context draws, with the two counts its recall line shows.' });
+
 // The world a terminal's `!!` runs in: the brain's shell directory and the environment
 // its commands start from. The ONE reply that carries an environment, read only by the
 // `!!` spawn; every other read names the directory alone.
@@ -502,6 +519,9 @@ const PostRequest = request({ op: z.literal('post'), id: z.string(), text: z.str
 // turn's end and let it go again; `pushPrompt` appends one submitted line to the ↑/↓
 // history the session saves.
 const EngineRequest = request({ op: z.literal('engine'), id: z.string() }).meta({ id: 'EngineRequest' });
+const ContextRequest = request({ op: z.literal('context'), id: z.string() }).meta({ id: 'ContextRequest', description: '/context: the brain reads how full its next request would be.' });
+const SetModelRequest = request({ op: z.literal('setModel'), id: z.string(), model: z.string().nullable() }).meta({ id: 'SetModelRequest', description: "/model: the session's model, or null for the config's own." });
+const SetEffortRequest = request({ op: z.literal('setEffort'), id: z.string(), effort: z.string().nullable() }).meta({ id: 'SetEffortRequest', description: "/effort: one of the model's own levels, or null for its default." });
 const SetAutoModeRequest = request({ op: z.literal('setAutoMode'), id: z.string(), mode: z.enum(['ask', 'reads', 'all']) }).meta({ id: 'SetAutoModeRequest' });
 const HoldQueueRequest = request({ op: z.literal('holdQueue'), id: z.string() }).meta({ id: 'HoldQueueRequest' });
 const ReleaseQueueRequest = request({ op: z.literal('releaseQueue'), id: z.string() }).meta({ id: 'ReleaseQueueRequest' });
@@ -595,7 +615,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   SessionsRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
   NewSessionRequest, CloseRequest, ForkRequest, PersistRequest,
   AskConfirmRequest, AskUserRequest, EnqueueRequest, SetScreenRequest, ScreenOpenedRequest, ResumeRequest, PostRequest,
-  EngineRequest, SetAutoModeRequest, HoldQueueRequest, ReleaseQueueRequest, PushPromptRequest,
+  EngineRequest, ContextRequest, SetModelRequest, SetEffortRequest, SetAutoModeRequest, HoldQueueRequest, ReleaseQueueRequest, PushPromptRequest,
   TakeBackLastRequest, RestoreQueueRequest,
   ShellRequest, JobsRequest, KillJobRequest, ShellEnvRequest, InteractiveStartRequest, RecordInteractiveRequest, InteractiveAbortRequest,
   OpenSessionRequest, ShowRequest, CompactRequest, BtwRequest, SetCwdRequest, StartChildRequest, ChildrenRequest, TellChildRequest, StopChildRequest,
@@ -615,6 +635,7 @@ const OkReply = z.looseObject({
   sessions: z.array(SessionRow).optional(),
   state: AskState.optional(),
   engine: EngineState.optional(),
+  context: ContextData.optional(),
   jobs: z.array(ShellData).optional(),
   shellEnv: ShellWorld.optional(),
   // A queue exit's answer: the line ↑ took back (null — nothing was queued) or the texts a

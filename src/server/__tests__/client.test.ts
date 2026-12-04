@@ -532,6 +532,25 @@ test('a snapshot push carries what the screen reads: the name, the model, the us
   expect(client.draw('desk').children![0]!.rows).toHaveLength(2);
 });
 
+test('the context read refuses an answer that carries no reading', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+  const op = (name: string) => conns[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).filter((f) => f.op === name).at(-1)!;
+
+  const bare = client.context('desk');
+  await waitUntil(() => !!op('context'), 2_000, 'the context frame');
+  conns[0]!.say({ n: op('context').n, ok: true });
+  await expect(bare).rejects.toThrow('context: the daemon answered without the reading');
+
+  // A reading with a hole (no ratio) is refused whole, never drawn as an empty bar.
+  const holey = client.context('desk');
+  await waitUntil(() => conns[0]!.lines().filter((l) => (JSON.parse(l) as { op?: string }).op === 'context').length === 2, 2_000, 'the second context frame');
+  conns[0]!.say({ n: op('context').n, ok: true, context: { reading: { used: 1, window: 2, measured: true, parts: [] }, stubbed: 0, recalled: 0 } });
+  await expect(holey).rejects.toThrow('context: the daemon answered without the reading');
+});
+
 // A fresh session is an action, never a read: a frame the connection dies with is refused,
 // never asked again (a second session is not the one the person asked for). A fork's reply
 // names the row it made; one without an id is refused rather than handed on as an empty

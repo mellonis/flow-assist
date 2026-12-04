@@ -950,6 +950,54 @@ test("the pushed read side carries the session's name, its model, effort, usage 
   expect(snap).toMatchObject({ title: 'A named session', model: 'the-model', effort: 'high', sessionId: 'sess-1' });
 });
 
+test("the model and the effort are the session's own, set by their verbs and pushed", async () => {
+  const model = new ScriptedModel();
+  const { client, conv, id } = clientOn(model, { ai: { models: { 'fast-model': { reasoning: 'effort' } } } });
+  // A switch names a config model, saves it and says it as a note; the effort naming the
+  // old model's shape is dropped with it.
+  conv.effort = 'high';
+  expect(await client.setModel(id, 'fast-model')).toEqual({ ok: true });
+  expect(conv.model).toBe('fast-model');
+  expect(conv.effort).toBeUndefined();
+  expect(client.draw(id).model).toBe('fast-model');
+  expect(client.draw(id).messages.some((r) => r.content === 'model: fast-model')).toBe(true);
+
+  expect(await client.setEffort(id, 'high')).toEqual({ ok: true });
+  expect(conv.effort).toBe('high');
+  expect(client.draw(id).effort).toBe('high');
+  expect(client.draw(id).messages.some((r) => r.content === 'effort: high')).toBe(true);
+
+  // A level the model's shape cannot say, and a model the config does not name, are
+  // refused in the commands' own words — the session keeps what it had.
+  expect(await client.setEffort(id, 'max')).toEqual({ refused: "/effort takes low, medium, high or default (the model's own)" });
+  expect(await client.setEffort(id, null)).toEqual({ ok: true });
+  expect(conv.effort).toBeUndefined();
+  expect(await client.setModel(id, 'no-such-model')).toEqual({ refused: 'no model or role "no-such-model" here (/model lists them)' });
+  expect(conv.model).toBe('fast-model');
+  expect(await client.setModel(id, null)).toEqual({ ok: true });
+  expect(conv.model).toBeUndefined();
+  // The bare commands take a session, never another kind of conversation.
+  expect(await client.setModel('', 'fast-model')).toEqual({ refused: 'setModel: an id is required' });
+  expect(await client.setEffort('', 'high')).toEqual({ refused: 'setEffort: an id is required' });
+});
+
+test("the context read is the brain's own: its reading and the recall line's counts", async () => {
+  const model = new ScriptedModel();
+  const { client, conv, id } = clientOn(model);
+  conv.summary = 'a handoff that takes room';
+  conv.prompts.push('an earlier question');
+  const got = await client.context(id);
+  expect(got.reading.window).toBeGreaterThan(0);
+  expect(got.reading.used).toBeGreaterThan(0);
+  expect(got.reading.ratio).toBeGreaterThanOrEqual(0);
+  expect(typeof got.reading.measured).toBe('boolean');
+  expect(Array.isArray(got.reading.parts)).toBe(true);
+  // A history of stubs reads its own count; a fresh conversation has nothing to bring back.
+  expect(got.stubbed).toBe(0);
+  expect(got.recalled).toBe(0);
+  await expect(client.context('nope')).rejects.toThrow('context: no live conversation nope');
+});
+
 test("the pushed read side carries a child's rows and the ask that reaches the person from it", async () => {
   const model = new ScriptedModel();
   subScript(model).script([{ tool: 'ask_parent', args: { question: 'which one?' } }], [{ text: 'done' }]);

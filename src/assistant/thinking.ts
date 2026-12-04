@@ -29,6 +29,25 @@ export const EFFORT_LEVELS: Record<ThinkingShape, readonly string[]> = {
   effort: ['low', 'medium', 'high'],
 };
 
+// The word that takes a session back to the model's own thinking effort. Reserved: no
+// level of any shape names it (`EFFORT_LEVELS`).
+export const EFFORT_RESET = 'default';
+// What a model that declares no thinking shape answers: its request carries no thinking
+// field whatever the level, so there is nothing to set.
+export const NO_THINKING_SHAPE = 'effort: this model declares no thinking shape — no thinking field is sent';
+
+// The levels a session may set for a model: `EFFORT_LEVELS` of the shape its `ai.models`
+// entry declares — the shape's own vocabulary, never what `thinkingOf` would make of a
+// word (a toggle model maps every level but `off` to on). A model that declares no shape
+// can say none: null.
+export function effortChoices(ai: unknown, model: string | undefined): readonly string[] | null {
+  const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
+  const models = (a.models && typeof a.models === 'object' ? a.models : {}) as Record<string, unknown>;
+  const entry = models[(model ?? '').trim()];
+  const shape = entry && typeof entry === 'object' ? (entry as { reasoning?: unknown }).reasoning : undefined;
+  return shape === 'effort' || shape === 'toggle' ? EFFORT_LEVELS[shape] : null;
+}
+
 export function thinkingOf(ai: unknown, model: string | undefined, override: string | undefined): Thinking {
   const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
   const id = model?.trim();

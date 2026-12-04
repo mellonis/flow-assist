@@ -157,7 +157,7 @@ function startDaemon(model: StubModel, reuse?: Daemon): Daemon {
   fs.mkdirSync(root, { recursive: true });
   const sessions = path.join(dir, 'sessions');
   fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({
-    ai: { baseUrl: model.url, model: 'scripted', toolLoading: 'all' },
+    ai: { baseUrl: model.url, model: 'scripted', toolLoading: 'all', models: { 'fast-model': { reasoning: 'effort' } } },
     sessions: { dir: sessions },
     shell: { roots: [root] },
     memory: { file: path.join(dir, 'memory.json') },
@@ -1309,6 +1309,41 @@ test('the snapshot carries what the screen reads: the name, the model, the usage
   expect(child.path).toEqual(['helper']);
   expect(child.ask).toBeNull();
   await until(() => (client.draw('desk').children ?? []).some((c) => c.node === node && c.rows.length > 0), 20_000);
+}, 40_000);
+
+test('setModel and setEffort round-trip on the daemon door, and the push carries what they set', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'ready' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+  await listening(daemon);
+  await client.send('desk', 'ready');
+  await settleUntil(() => ends.length === 1, 20_000);
+
+  // A model the config names: the switch lands on the brain and the push says it.
+  expect(await client.setModel('desk', 'fast-model')).toEqual({ ok: true });
+  await until(() => client.draw('desk').model === 'fast-model', 10_000);
+  // The effort is the current model's own vocabulary.
+  expect(await client.setEffort('desk', 'high')).toEqual({ ok: true });
+  await until(() => client.draw('desk').effort === 'high', 10_000);
+  // `/context` is the brain's reading, asked on demand.
+  const reading = await client.context('desk');
+  expect(reading.reading.window).toBeGreaterThan(0);
+  expect(typeof reading.stubbed).toBe('number');
+
+  // A typo and a level the shape cannot say are refused in the commands' own words.
+  expect(await client.setModel('desk', 'no-such-model')).toEqual({ refused: 'no model or role "no-such-model" here (/model lists them)' });
+  expect(await client.setEffort('desk', 'max')).toEqual({ refused: "/effort takes low, medium, high or default (the model's own)" });
+  // Null is the config's model and the model's own effort; the push says both.
+  expect(await client.setModel('desk', null)).toEqual({ ok: true });
+  expect(await client.setEffort('desk', null)).toEqual({ ok: true });
+  await until(() => client.draw('desk').model === 'scripted' && client.draw('desk').effort === undefined, 10_000);
+  // A verb with no conversation names itself.
+  expect(await client.setModel('', 'fast-model')).toEqual({ refused: 'setModel: an id is required' });
+  await expect(client.context('nope')).rejects.toThrow('context: no live conversation nope');
 }, 40_000);
 
 test('the memory verbs read the files and write them: /memory lists, forgets, and names a missing fact', async () => {

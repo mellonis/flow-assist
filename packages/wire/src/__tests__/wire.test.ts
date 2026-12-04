@@ -83,6 +83,11 @@ const requests: Record<string, Record<string, unknown>> = {
   'send/model-shell': { n: 24, op: 'send', id: 's1', text: 'pose', origin: 'model-shell' },
   'enqueue/voice': { n: 25, op: 'enqueue', id: 's1', text: 'later', origin: 'person' },
   engine: { n: 30, op: 'engine', id: 's1' },
+  context: { n: 78, op: 'context', id: 's1' },
+  setModel: { n: 79, op: 'setModel', id: 's1', model: 'the-model' },
+  'setModel/default': { n: 80, op: 'setModel', id: 's1', model: null },
+  setEffort: { n: 81, op: 'setEffort', id: 's1', effort: 'high' },
+  'setEffort/default': { n: 82, op: 'setEffort', id: 's1', effort: null },
   setAutoMode: { n: 31, op: 'setAutoMode', id: 's1', mode: 'reads' },
   holdQueue: { n: 32, op: 'holdQueue', id: 's1' },
   releaseQueue: { n: 33, op: 'releaseQueue', id: 's1' },
@@ -147,6 +152,11 @@ const replies: Record<string, Record<string, unknown>> = {
   memory: { n: 72, ok: true, memory: { global: [{ scope: 'global', id: 'f1', text: 'likes tea' }], project: [], projectLabel: '~/p/app' } },
   exportSession: { n: 75, ok: true, title: 'A conversation', text: '# A conversation\n' },
   attachImage: { n: 77, ok: true, image: 1 },
+  context: {
+    n: 78,
+    ok: true,
+    context: { reading: { used: 1200, window: 200000, ratio: 0.006, measured: true, parts: [{ label: 'messages', tokens: 1200 }] }, stubbed: 2, recalled: 1 },
+  },
   engine: {
     n: 30,
     ok: true,
