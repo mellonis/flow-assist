@@ -510,8 +510,8 @@ export class LocalBrainClient implements BrainClient {
   // The screen the person's plugins show now, handed over by the client that draws them:
   // last write wins, and the items are cleaned and capped HERE — before a model can ever
   // read them — by the same pipeline `chatContext` uses (`cleanItem`/`capItems`). The
-  // screen is never a message and never the journal's: it lives in this map until the
-  // conversation it names moves on or a later screen replaces it.
+  // screen is never a message and never the journal's: the brain keeps the upload across
+  // a conversation's close, and only a later upload replaces it.
   setScreen(id: string, items: ScreenItem[]): void {
     if (!id) return;
     const clean = capItems((Array.isArray(items) ? items : []).map(cleanItem).filter((it): it is ContextItem => it !== null));

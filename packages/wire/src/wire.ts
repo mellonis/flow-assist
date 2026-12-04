@@ -273,10 +273,10 @@ const ToastEvent = z.looseObject({ type: z.literal('toast'), text: z.string() })
 // cleaned and capped by the brain before a model can read it.
 const ScreenItem = z.looseObject({ label: z.string(), text: z.string() })
   .meta({ id: 'ScreenItem', description: "One item of what the person's screens show now." });
-// The brain asks the client that draws the screens to open one: the field is named
-// `plugin` for the brief's `openScreen(plugin, params)` and carries the screen's TARGET
-// key as `<plugin>:<screen>`; `request` is the identity the answer must present, and
-// `params` are the ones the screen declares.
+// The brain asks the client that draws the screens to open one: `plugin` carries the
+// screen's TARGET key as `<plugin>:<screen>` (the plugin part names who declares it);
+// `request` is the identity the answer must present, and `params` are the ones the
+// screen declares.
 const OpenScreenEvent = z.looseObject({
   type: z.literal('openScreen'),
   id: z.string(),

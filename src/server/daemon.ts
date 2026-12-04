@@ -111,6 +111,10 @@ interface Peer {
   wants: { snapshot: boolean; events: boolean };
 }
 
+// One `openScreen` push as it goes on the wire: the same secret rule every event leaves
+// this process under (R17), a screen's `params` included.
+export const screenPush = (event: BrainEvent): WirePush => ({ push: 'event', event: redactDeep(event) });
+
 // The release's own words: the program did not come back because its terminal did.
 export const INTERACTIVE_LEFT_REASON = '!!: the terminal left before the program came back';
 
@@ -226,7 +230,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
         while (c.parent) c = c.parent;
         return hub!.idFor(c);
       },
-      push: (event) => broadcast({ push: 'event', event: redactDeep(event) }),
+      push: (event) => broadcast(screenPush(event)),
     });
     (daemonServices as Record<string, unknown>).screens = createRemoteScreens({
       plugins,
