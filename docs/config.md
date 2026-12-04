@@ -16,10 +16,12 @@ assistant may set or save".
   own keys — `ui.*`, `theme.*`, `keys.*`, `keycaps.*`, and the chat plugin's own settings —
   which the screen uses at once; a client key read only when the TUI starts (`ui.mouse`,
   `ui.hover`, `keys`, `theme`, `keycaps`) takes effect at the next TUI start and the toast
-  says so. A key the DAEMON reads (`ai.*`, `shell.*`, `web.*`,
-  `agents.*`, `sessions.*`, `memory.*`, `project.*`, and a plugin's `roots`) is refused
-  there with the way out: `flow-assist config set <key> <value>` from a shell, then
-  `flow-assist serve --reload`. A key the daemon reads only at its start (`ai.provider`,
+  says so. A key the DAEMON reads (`ai.*`, `shell.*`, `web.*`, `fs.*`,
+  `agents.*`, `sessions.*`, `memory.*`, `project.*`, `workspace.*`, `user.*`,
+  `cache.*`, `debug.*`, and a plugin's `roots` — with `plugins` and `plugins.<name>`,
+  which hold them) is refused there with the way out:
+  `flow-assist config set <key> <value>` from a shell, then `flow-assist serve --reload`.
+  A key the daemon reads only at its start (`ai.provider`,
   `ai.baseUrl`, `ai.tokenEnv`, `ai.disabledTools`, the plugin set) waits for a daemon
   restart — `flow-assist serve --stop`, then `flow-assist serve` — and the reload names it.
   Tab completes a key from the whole schema, set or not (`agents.maxAuto`, `ai.taskRounds`), and

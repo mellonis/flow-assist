@@ -228,6 +228,36 @@ test('a client `:config set` of a daemon key names the CLI path and applies noth
   ui.app.unmount();
 });
 
+test('a client `:config set` refuses every family the daemon reads, and a key that holds one', async () => {
+  const before = readSaved();
+  const workspace = await bootApp(new ScriptedModel(), 140, 30, undefined, {}, { settingsOwner: 'client' });
+  const workspaceBefore = getDeep(workspace.config, 'workspace.dir');
+  await workspace.press(':');
+  await workspace.type('config set workspace.dir /tmp/elsewhere');
+  await workspace.press('return');
+  await settle(4);
+  const familyFrame = workspace.backend.lastFrame;
+  expect(familyFrame).toContain("workspace.dir is the daemon's");
+  expect(familyFrame).toContain('flow-assist config set workspace.dir <value>');
+  expect(familyFrame).toContain('flow-assist serve --reload');
+  expect(getDeep(workspace.config, 'workspace.dir')).toBe(workspaceBefore);
+  expect(readSaved()).toBe(before);
+  workspace.app.unmount();
+
+  // `plugins` holds a plugin's roots (`plugins.<name>.roots`), so it is the daemon's too.
+  const held = await bootApp(new ScriptedModel(), 140, 30, undefined, {}, { settingsOwner: 'client' });
+  await held.press(':');
+  await held.type('config unset plugins');
+  await held.press('return');
+  await settle(4);
+  const heldFrame = held.backend.lastFrame;
+  expect(heldFrame).toContain("plugins is the daemon's");
+  expect(heldFrame).toContain('flow-assist config unset plugins');
+  expect(heldFrame).toContain('flow-assist serve --reload');
+  expect(readSaved()).toBe(before);
+  held.app.unmount();
+});
+
 test('a client `:config set` of its own key is still live', async () => {
   const ui = await bootApp(new ScriptedModel(), 140, 30, undefined, {}, { settingsOwner: 'client' });
   await ui.press(':');

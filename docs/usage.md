@@ -1385,9 +1385,11 @@ The TUI is a client of it:
 - `flow-assist serve` runs it in the foreground.
 - Settings are split the same way. The TUI's `:config set` changes the client's own keys
   live (`ui`, `theme`, `keys`, `keycaps`, the chat plugin's settings); a key the daemon
-  reads (`ai`, `shell`, `web`, `agents`, `sessions`, `memory`, `project`, a plugin's
-  `roots`) is refused there with the way out: `flow-assist config set <key> <value>` from
-  a shell, then `flow-assist serve --reload`. The reload applies `ai.*` live and names
+  reads (`ai`, `shell`, `web`, `fs`, `agents`, `sessions`, `memory`, `project`,
+  `workspace`, `user`, `cache`, `debug`, a plugin's `roots`, and `plugins` /
+  `plugins.<name>`, which hold them) is refused there with the way out:
+  `flow-assist config set <key> <value>` from a shell, then
+  `flow-assist serve --reload`. The reload applies `ai.*` live and names
   the structural keys that need `serve --stop` and a fresh `serve` (`docs/config.md`).
 
 A daemon that does not come up is a failure: `the daemon did not come up — see
