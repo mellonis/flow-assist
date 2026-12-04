@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
-import { createPlan, planReminder } from '../plan';
-import { journalReceipts } from '../receipts';
-import { callEndEvent } from '../journal';
-import { assembleToolRegistry, chatToolDefs, execChatTool } from '../../loader/tools';
-import { toolArgsError } from '../tool-args';
+import { createPlan, planReminder } from '../plan.ts';
+import { journalReceipts } from '../receipts.ts';
+import { callEndEvent } from '../journal.ts';
+import { assembleToolRegistry, chatToolDefs, execChatTool, resetProcessPlan } from '../../loader/tools.ts';
+import { toolArgsError } from '../tool-args.ts';
 
 // A claim's refs resolve against the rows a journal would hold (../receipts.ts): one
 // recorded call with its result per id.
@@ -163,6 +163,9 @@ test('complete without evidence is refused', async () => {
   );
   expect(withoutRefs).toContain('☐ t1 · ship it (pending)'); // the plan rendered after the message
   // A bare `todo` call — no conversation, any evidence — refuses `done` the same way.
+  // The fallback plan is the process's own (resetProcessPlan): this test drives it
+  // deliberately and empties it again below.
+  resetProcessPlan();
   assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as never });
   await execChatTool('todo', { action: 'add', text: 'bare claim', source: '<no source>' }, {});
   const bare = await execChatTool('todo', { action: 'complete', text: 'bare claim', evidence: ['call_1'] }, {});
@@ -205,6 +208,58 @@ test('a batch set with one bad reference changes nothing', () => {
   ] }, undefined, recorded('call_1'));
   expect(out).toContain('no recorded tool call "call_ghost"');
   expect(plan.snapshot()).toEqual(before);
+});
+
+test('one item\'s evidence list mixes answered and unanswered refs — it refuses on the unanswered one', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', items: [noSource('ship it')] });
+  plan.exec({ action: 'start', id: 't1' });
+  const before = plan.snapshot();
+  // The answered ref before the unanswered one earns nothing: the claim is refused whole.
+  const out = plan.exec({ action: 'complete', id: 't1', evidence: ['call_1', 'call_ghost'] }, undefined, recorded('call_1'));
+  expect(out).toContain('no recorded tool call "call_ghost"');
+  expect(plan.snapshot()).toEqual(before);
+});
+
+test('several claims naming unanswered refs refuse in entry order — the first names the refusal', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', items: [noSource('a'), noSource('b')] });
+  const out = plan.exec({ action: 'set', todos: [
+    { ...noSource('a'), status: 'done', evidence: ['call_ghost'] },
+    { ...noSource('b'), status: 'done', evidence: ['call_ghoul'] },
+  ] }, undefined, recorded());
+  expect(out).toContain('no recorded tool call "call_ghost"');
+  expect(out).not.toContain('call_ghoul');
+  expect(plan.snapshot()).toEqual([
+    { id: 't1', text: 'a', status: 'pending' },
+    { id: 't2', text: 'b', status: 'pending' },
+  ]);
+});
+
+test('entries mix the two evidence shapes — one id, a list of ids — and both claim the same way', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', items: [noSource('a'), noSource('b')] });
+  // One answered id in string shape and one in list shape: both store their refs.
+  plan.exec({ action: 'set', todos: [
+    { ...noSource('a'), status: 'done', evidence: 'call_1' },
+    { ...noSource('b'), status: 'done', evidence: ['call_2'] },
+  ] }, undefined, recorded('call_1', 'call_2'));
+  expect(plan.snapshot()).toEqual([
+    { id: 't1', text: 'a', status: 'done', evidence: ['call_1'] },
+    { id: 't2', text: 'b', status: 'done', evidence: ['call_2'] },
+  ]);
+  // The string shape refuses exactly as the list shape does.
+  const plan2 = createPlan();
+  plan2.exec({ action: 'add', items: [noSource('a'), noSource('b')] });
+  const out = plan2.exec({ action: 'set', todos: [
+    { ...noSource('a'), status: 'done', evidence: 'call_1' },
+    { ...noSource('b'), status: 'done', evidence: 'call_ghost' },
+  ] }, undefined, recorded('call_1'));
+  expect(out).toContain('no recorded tool call "call_ghost"');
+  expect(plan2.snapshot()).toEqual([
+    { id: 't1', text: 'a', status: 'pending' },
+    { id: 't2', text: 'b', status: 'pending' },
+  ]);
 });
 
 test('an already-done item re-listed in set keeps its receipt', () => {

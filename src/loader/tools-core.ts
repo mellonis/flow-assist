@@ -282,8 +282,15 @@ export function taskWritesOf(args: { write?: unknown; writes?: unknown }): { wri
 // chat, the one-shot prompt, a background run, an eval — creates it and passes it as
 // `ctx.plan`. A caller with no conversation of its own (a bare `execChatTool`) gets
 // `processPlan`, which lives as long as the process.
-export type { PromiseItem, TodoItem, TodoStatus } from '../assistant/plan.js';
+export type { PromiseItem, TodoItem, TodoStatus } from '../assistant/plan.ts';
 const processPlan = createPlan();
+
+// Test hook: the fallback plan lives as long as the process, so a test that drives
+// `todo` with no conversation's plan resets it first instead of meeting another test's
+// items in it.
+export function resetProcessPlan(): void {
+  processPlan.reset();
+}
 
 // ─── The model's outcome ──────────────────────────────────────────────────────
 // The shape a declaration can take — one clean line per value within the memory entry's

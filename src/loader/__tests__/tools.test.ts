@@ -6,15 +6,15 @@ import { z } from 'zod';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { assembleToolRegistry, execChatTool } from '../tools';
-import { hostConfigSchema } from '../../config/schema.js';
-import { makeFactory } from '../plugin';
-import { identityToken } from '../../runtime/plugin-identity.js';
-import { addFact, readFacts } from '../../assistant/memory-store.js';
-import { workspaceDir } from '../../assistant/workspace.js';
-import { createPlan } from '../../assistant/plan.js';
-import { journalReceipts } from '../../assistant/receipts.js';
-import { callEndEvent } from '../../assistant/journal.js';
+import { assembleToolRegistry, execChatTool } from '../tools.ts';
+import { hostConfigSchema } from '../../config/schema.ts';
+import { makeFactory } from '../plugin.ts';
+import { identityToken } from '../../runtime/plugin-identity.ts';
+import { addFact, readFacts } from '../../assistant/memory-store.ts';
+import { workspaceDir } from '../../assistant/workspace.ts';
+import { createPlan } from '../../assistant/plan.ts';
+import { journalReceipts } from '../../assistant/receipts.ts';
+import { callEndEvent } from '../../assistant/journal.ts';
 
 test('assembles built-in core + host + plugin groups, deduped by name', () => {
   const make = makeFactory({});

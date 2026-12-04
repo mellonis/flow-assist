@@ -2,8 +2,8 @@
 import { expect, test } from 'bun:test';
 import {
   HANDOFF_SECTIONS, SHORT_CHARS, autoCompactLimits, compactionInstruction, overThreshold, retryNote, summaryProblem,
-} from '../compaction.js';
-import { hasToolMarkup, markupToolNames, stripToolMarkup } from '../tool-markup.js';
+} from '../compaction.ts';
+import { hasToolMarkup, markupToolNames, stripToolMarkup } from '../tool-markup.ts';
 
 const handoff = (extra = '') => [
   '## Goal', 'Port the engine to the new toolchain.',
@@ -182,6 +182,14 @@ test('the done gate holds the class: one matrix of fragments and verdicts', () =
       frame('## Done (verified)\n- Ran bun test — 137 pass\n- Claims: nothing new\n## Claims\nnone'), refused('nothing new')],
     ['a fully Claims fragment is untouched',
       frame('## Done (verified)\nnone\n## Claims\n- Should work.\n- Claims: nothing new'), null],
+    ['a Done lane whose one claim is "none" is the lane\'s honest emptiness',
+      frame('**Done:** none\n## Claims\n- The w key probably switches views.'), null],
+    ['a "none" beside other claims owes a result like them',
+      frame('## Done (verified)\n- Ran bun test — 137 pass\n- none\n## Claims\nnone'), refused('none')],
+    ['a Claims label bullet saying "none" beside claims is not exempt',
+      frame('## Done (verified)\n- Ran bun test — 137 pass\n- Claims: none\n## Claims\nnone'), refused('none')],
+    ['a Done tail "none" beside claims is checked too',
+      frame('Done: none\n- Ran the tests\n## Claims\nnone'), refused('none')],
   ];
   const wrong: string[] = [];
   for (const [name, fragment, expected] of rows) {

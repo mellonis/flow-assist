@@ -477,3 +477,5 @@ function stripTool(t: ToolDef): ToolDef {
 }
 
 export type { PluginRepo as RepoShape };
+// The test hook over the fallback plan lives where the plan does (tools-core).
+export { resetProcessPlan } from './tools-core.js';

@@ -112,10 +112,12 @@ function headingShape(stripped: string): { section: (typeof HANDOFF_SECTIONS)[nu
 // that is the heading itself, one line each, list marks aside — label-shaped prose
 // ("Claims: …", "Claims.") with it, which names no lane and hides nothing — and the
 // tail a Done-shaped line carries, which is a claim wherever the line lands. The lane
-// may stand empty or say "none" — nothing was seen here — and say so honestly.
+// may stand empty or say "none" — nothing was seen here — and say so honestly: a
+// "none" is the lane's emptiness statement only while it is the lane's ONE claim; beside
+// any other claim it is a claim like any other and owes its result.
 function doneClaims(text: string): string[] {
   const claims: string[] = [];
-  const push = (claim: string) => { if (claim && !/^\(?none\)?[.!]?$/i.test(claim)) claims.push(claim); };
+  const push = (claim: string) => { if (claim) claims.push(claim); };
   let inDone = false;
   for (const raw of text.split('\n')) {
     const stripped = raw.replace(MARKS, '').trim();
@@ -141,6 +143,10 @@ function doneClaims(text: string): string[] {
     if (!inDone) continue;
     push(shape?.tail || stripped);
   }
+  // "none" as the lane's one claim is the lane saying it saw nothing — the empty lane's
+  // honesty. A "none" beside other claims keeps those claims company and owes a result
+  // like them: it does not get to hide among them.
+  if (claims.length === 1 && /^\(?none\)?[.!]?$/i.test(claims[0]!)) return [];
   return claims;
 }
 

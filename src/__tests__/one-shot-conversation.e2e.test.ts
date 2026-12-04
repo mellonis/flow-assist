@@ -12,7 +12,7 @@ import { PLAN_REMINDER } from '../assistant/plan';
 import { activeSecrets, refreshSecrets, setActiveSecrets } from '../assistant/secrets';
 import { workspaceFor, workspaceRoot } from '../assistant/workspace';
 import { acceptedConfigPath, hostStateDir } from '../config/load';
-import { assembleToolRegistry, execChatTool } from '../loader/tools';
+import { assembleToolRegistry, execChatTool, resetProcessPlan } from '../loader/tools';
 import { runPrompt } from '../main';
 import { createPluginRepo } from '../loader/repo';
 import { HOST_API } from '../version';
@@ -213,6 +213,9 @@ test('D26: a plugin tool\'s own chatLLM in the one-shot is not offered backgroun
 });
 
 test('K8: the one-shot plans on its own plan — the reminder fires there, and the process\'s plan is left alone', async () => {
+  // The process plan is the fallback this test reads and must see empty at its start,
+  // whatever other tests left in it.
+  resetProcessPlan();
   assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as never });
   const before = await execChatTool('todo', { action: 'list' }, {});
   const model = new ScriptedModel();

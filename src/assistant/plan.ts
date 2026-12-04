@@ -134,9 +134,14 @@ export function normalizeSource(raw: unknown): string | undefined {
   return s;
 }
 
-// What a claim of `done` stands on once checked: the refs to keep on the item, or the
-// refusal.
-type DoneClaim = { refs: string[] | undefined } | { refused: string };
+// What a claim of `done` stands on once checked: the refs to keep on the item, or why
+// it is refused. Tagged like `ReceiptStatus` (./receipts.ts) — the call sites branch on
+// `ok`, and no cast names a shape.
+type DoneClaim = { ok: true; refs: string[] | undefined } | { ok: false; error: string };
+
+// A source as an entry names it: the value to store (`undefined` for the explicit
+// marker), or why the entry is refused. Tagged like `DoneClaim` above.
+type NamedSource = { ok: true; source?: string } | { ok: false; error: string };
 
 export function createPlan(): Plan {
   let items: TodoItem[] = [];
@@ -189,31 +194,31 @@ export function createPlan(): Plan {
   // call answers. An item already `done` claims nothing new — named no refs, it keeps the
   // refs its own claim stands on.
   const evidenceFor = (prev: TodoItem | undefined, named: string[], receipts: ReceiptResolver | undefined): DoneClaim => {
-    if (!named.length && prev?.status === 'done') return { refs: prev.evidence };
-    if (!named.length) return { refused: `Plan item cannot be marked done without evidence — name the tool call that finished it.\n${render()}` };
+    if (!named.length && prev?.status === 'done') return { ok: true, refs: prev.evidence };
+    if (!named.length) return { ok: false, error: `Plan item cannot be marked done without evidence — name the tool call that finished it.\n${render()}` };
     // Refs were named and there is nothing to resolve them against — a caller with no
     // conversation's journal. The message says that, not that the claim named nothing.
-    if (!receipts) return { refused: `Plan item cannot be marked done: evidence was named but no conversation journal is reachable to resolve it against.\n${render()}` };
+    if (!receipts) return { ok: false, error: `Plan item cannot be marked done: evidence was named but no conversation journal is reachable to resolve it against.\n${render()}` };
     for (const ref of named) {
       const hit = receipts(ref);
-      if (!hit.ok) return { refused: `Plan item cannot be marked done: ${hit.error}.\n${render()}` };
+      if (!hit.ok) return { ok: false, error: `Plan item cannot be marked done: ${hit.error}.\n${render()}` };
     }
-    return { refs: named };
+    return { ok: true, refs: named };
   };
 
   // A source as an entry names it: the value to store (`undefined` for the explicit
   // marker), or the refusal. Leaving it out is refused — a silent default would let a
   // rewrite erase the link without saying so — and the marker is the only way to say
   // "not from the design". Checked before a single item changes; a batch is all-or-nothing.
-  const sourceFor = (raw: unknown): { source?: string } | { refused: string } => {
+  const sourceFor = (raw: unknown): NamedSource => {
     if (typeof raw !== 'string' || !raw.trim()) {
-      return { refused: `Plan items name their source — the design line each item implements, or <no source>.\n${render()}` };
+      return { ok: false, error: `Plan items name their source — the design line each item implements, or <no source>.\n${render()}` };
     }
     const source = normalizeSource(raw);
     if (source && source.length > SOURCE_CLAMP) {
-      return { refused: `Plan item source is too long — name the design line in a few words.\n${render()}` };
+      return { ok: false, error: `Plan item source is too long — name the design line in a few words.\n${render()}` };
     }
-    return { source };
+    return { ok: true, source };
   };
 
   // Which item a mutating action targets: by `id` when one is given, else by `text` —
@@ -287,7 +292,7 @@ export function createPlan(): Plan {
         const sources: (string | undefined)[] = [];
         for (const t of wanted) {
           const named = sourceFor(t.sourceRaw);
-          if ('refused' in named) return named.refused;
+          if (!named.ok) return named.error;
           sources.push(named.source);
         }
         // Matched as `resolve` matches text: exactly first, then ignoring case — a
@@ -301,9 +306,8 @@ export function createPlan(): Plan {
         const kept = wanted.map((t) => keep(t.text));
         // Every claim of `done` is checked before a single item is built: one bad
         // reference refuses the whole call and the plan keeps the shape it had.
-        const claims: DoneClaim[] = wanted.map((t, i) => (t.status === 'done' ? evidenceFor(kept[i], t.evidence, receipts) : { refs: undefined }));
-        const refused = claims.find((c): c is { refused: string } => 'refused' in c);
-        if (refused) return refused.refused;
+        const claims: DoneClaim[] = wanted.map((t, i) => (t.status === 'done' ? evidenceFor(kept[i], t.evidence, receipts) : { ok: true, refs: undefined }));
+        for (const claim of claims) if (!claim.ok) return claim.error;
         if (kept.every((k) => k === undefined)) nextId = 1;
         const next: TodoItem[] = [];
         for (const [i, t] of wanted.entries()) {
@@ -312,7 +316,7 @@ export function createPlan(): Plan {
           const source = sources[i];
           if (source) item.source = source;
           if (t.status === 'done') {
-            const refs = (claims[i] as { refs: string[] | undefined }).refs;
+            const refs = claims[i]!.ok ? claims[i]!.refs : undefined;
             if (refs?.length) item.evidence = [...refs];
           }
           next.push(item);
@@ -363,7 +367,7 @@ export function createPlan(): Plan {
         const sources: (string | undefined)[] = [];
         for (const e of entries) {
           const named = sourceFor(e.sourceRaw);
-          if ('refused' in named) return named.refused;
+          if (!named.ok) return named.error;
           sources.push(named.source);
         }
         if (!items.length) nextId = 1;
@@ -385,7 +389,7 @@ export function createPlan(): Plan {
         const t = items[hit.idx]!;
         if (action === 'complete') {
           const claim = evidenceFor(t, normalizeEvidence(args.evidence), receipts);
-          if ('refused' in claim) return claim.refused;
+          if (!claim.ok) return claim.error;
           t.status = 'done';
           if (claim.refs?.length) t.evidence = [...claim.refs];
           else delete t.evidence;
@@ -406,7 +410,7 @@ export function createPlan(): Plan {
         const item = id ? items.find((t) => t.id === id) : undefined;
         if (!item) return `Plan item ${String(args.id ?? '')} not found — update needs the item's id.\n${render()}`;
         const named = sourceFor(args.source);
-        if ('refused' in named) return named.refused;
+        if (!named.ok) return named.error;
         const priorSource = item.source;
         const priorText = item.text;
         item.text = text;

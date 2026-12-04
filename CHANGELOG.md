@@ -5,6 +5,9 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **"none" is honest only as the lane's emptiness.** A `Done` lane whose one claim is
+  "none" says nothing was seen and passes; beside other claims — a bullet or a Done
+  tail — a "none" line is a claim like any other and owes its result.
 - **The promises wave's parked minors.** The one-row plan fallback says `no items` —
   not `all done` — when the plan has no items; a crafted session's duplicate promise
   records load first-come, one per source; `Plan.openPromises()` is the one place that
