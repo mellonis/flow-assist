@@ -1753,25 +1753,45 @@ test('the engine state — plan, prompts, queue, auto mode, cwd — crosses the 
   expect(await client.pushPrompt('desk', '/notes open')).toEqual({ ok: true });
   expect((await client.engine('desk')).prompts).toEqual(['plan it', '/notes open']);
 
-  // The queue's holds are the brain's: a message queued while a turn runs waits at the
-  // next step, and ⇥'s hold at the turn's end — the read side lists the hold it moved.
+  // The read side every screen is pushed carries the same engine state, so a movement
+  // costs no round trip: the plan, the history and the shell's directory arrive with it.
+  const pushed = client.snapshot().conversations.find((c) => c.id === 'desk')!;
+  expect(pushed.snap.plan?.map((t) => t.text)).toEqual(['write the test', 'read the code']);
+  expect(pushed.snap.prompts).toEqual(['plan it', '/notes open']);
+  expect(pushed.snap.shellCwd).toBe(path.join(daemon.dir, 'root'));
+
+  // The queue is the brain's, holds and exits alike: a message queued while a turn runs
+  // waits at the next step, ⇥ holds it at the turn's end, a failed run restores the rest
+  // to the field (`restoreQueue`), and ↑ takes the last one back before it is delivered.
   model.holdNext();
   await client.send('desk', 'a turn to hold');
   await settleUntil(() => model.requests.length === 2, 20_000);
-  client.enqueue('desk', 'queued text');
-  await settleUntil(() => client.snapshot().conversations.some((c) => c.id === 'desk' && c.queue.length === 1), 10_000);
-  expect((await client.engine('desk')).queue).toEqual(['queued text']);
+  const queueNow = () => client.snapshot().conversations.find((c) => c.id === 'desk')!.queue;
+  client.enqueue('desk', 'first queued');
+  client.enqueue('desk', 'second queued');
+  await settleUntil(() => queueNow().length === 2, 10_000);
+  expect(await client.takeBackLast('desk')).toEqual({ ok: true, text: 'second queued' });
+  await settleUntil(() => queueNow().length === 1, 10_000);
   expect(await client.holdQueue('desk')).toEqual({ ok: true });
-  await settleUntil(() => client.snapshot().conversations.find((c) => c.id === 'desk')?.queue[0]?.hold === true, 10_000);
+  await settleUntil(() => queueNow()[0]?.hold === true, 10_000);
   expect(await client.releaseQueue('desk')).toEqual({ ok: true });
-  await settleUntil(() => !client.snapshot().conversations.find((c) => c.id === 'desk')?.queue[0]?.hold, 10_000);
+  await settleUntil(() => !queueNow()[0]?.hold, 10_000);
+  expect(await client.restoreQueue('desk')).toEqual({ ok: true, texts: ['first queued'] });
+  await settleUntil(() => queueNow().length === 0, 10_000);
   model.release();
   await settleUntil(() => events.filter((ev) => ev.type === 'turn-end' && ev.id === 'desk').length === 2, 20_000);
 
   // A mode the vocabulary does not hold is refused by name on the raw wire too, and the
-  // brain's mode stays where it was.
-  const bad = await rawLine(daemon.socket, { n: 1, v: 1, op: 'setAutoMode', id: 'desk', mode: 'everything' });
+  // brain's mode stays where it was. The checks run in the same order as the in-process
+  // door: an empty id first, then the mode, then the conversation.
+  const noId = await rawLine(daemon.socket, { n: 1, v: 1, op: 'setAutoMode', id: '', mode: 'everything' });
+  expect(noId.ok).toBe(false);
+  expect(noId.error).toBe('setAutoMode: an id is required');
+  const bad = await rawLine(daemon.socket, { n: 2, v: 1, op: 'setAutoMode', id: 'desk', mode: 'everything' });
   expect(bad.ok).toBe(false);
   expect(String(bad.error)).toContain('setAutoMode: mode must be ask, reads or all');
+  const notALine = await rawLine(daemon.socket, { n: 3, v: 1, op: 'pushPrompt', id: 'desk', line: 42 });
+  expect(notALine.ok).toBe(false);
+  expect(notALine.error).toBe('pushPrompt: a line is required');
   expect((await client.engine('desk')).autoMode).toBe('all');
 }, 40_000);

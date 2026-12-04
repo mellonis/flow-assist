@@ -10,7 +10,11 @@
 // cross-session `memory` file.
 import { checkboxMarker } from '@flowtty/react';
 
-export type TodoStatus = 'pending' | 'in_progress' | 'done';
+// The three states a plan item carries, in the order the plan draws and steps through
+// them. The wire's plan item names the same three, and `engine-wire.test.ts` keeps the two
+// vocabularies equal.
+export const TODO_STATUSES = ['pending', 'in_progress', 'done'] as const;
+export type TodoStatus = (typeof TODO_STATUSES)[number];
 export interface TodoItem {
   // A stable handle the plan gives an item when it is created: `t1`, `t2`, … in the
   // order of creation, never reused within the plan and started again by a new one.

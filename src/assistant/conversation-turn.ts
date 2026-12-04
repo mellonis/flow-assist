@@ -577,8 +577,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // tools a ctx with no chatLLM, config, showMessage or pushLog, silently.
         ...allServices(c.deps.services()),
         // A tool's change to what the read side carries (the plan) is told to the
-        // clients as well as drawn here: the daemon's own notify draws nothing, so
-        // without this a plan edit would never reach a screen that reads the engine.
+        // clients as well as drawn here: the daemon's own notify draws nothing, so without
+        // this the plan would wait for the round's commit. The tell coalesces as any other
+        // does, and reaches the clients while the tool still runs.
         notify: () => { c.deps.notify(); c.noticeStateChange(); },
         // A run a tool starts through the host's LLM service — a plugin tool asking
         // the model — has its calls journaled by the host, in this turn's session

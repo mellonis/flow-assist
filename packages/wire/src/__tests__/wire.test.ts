@@ -30,7 +30,7 @@ const conversation = {
   title: 'A conversation',
   status: 'working',
   tree: [{ key: 'n1', label: 'task', kind: 'task', depth: 0, status: 'working', latest: 'read_file', startedAt: 1, until: null, below: 0, shell: { id: 'j1', command: 'bun test', state: 'running', running: true, ms: 10, lines: 2 } }],
-  queue: [{ text: 'next', hold: true }],
+  queue: [{ text: 'next', hold: true }, { text: 'with an image', hold: false, image: true }],
   ask,
   snap: {
     version: 3,
@@ -38,10 +38,13 @@ const conversation = {
     activity: { label: '⚙ read_file(…)', phase: 'thinking', verb: 'Reading', toolCount: 1, turnTokens: 42 },
     pendingConfirm: null,
     pendingQuestion: null,
-    queued: [{ text: 'next', hold: true }],
+    queued: [{ text: 'next', hold: true }, { text: 'with an image', image: true }],
     autoMode: 'ask',
     continueOffer: false,
     emptyAnswer: false,
+    plan: [{ id: 't1', text: 'write the test', status: 'pending' }],
+    prompts: ['a question', '/notes open'],
+    shellCwd: '/project',
   },
 };
 
@@ -81,6 +84,8 @@ const requests: Record<string, Record<string, unknown>> = {
   holdQueue: { n: 32, op: 'holdQueue', id: 's1' },
   releaseQueue: { n: 33, op: 'releaseQueue', id: 's1' },
   pushPrompt: { n: 34, op: 'pushPrompt', id: 's1', line: '/notes open' },
+  takeBackLast: { n: 35, op: 'takeBackLast', id: 's1' },
+  restoreQueue: { n: 36, op: 'restoreQueue', id: 's1' },
 };
 
 // Every reply the daemon writes today (src/server/daemon.ts): one per answer shape.
@@ -94,6 +99,9 @@ const replies: Record<string, Record<string, unknown>> = {
   refused: { n: 7, ok: false, error: 'askUser is unavailable over the daemon' },
   'refused-answer': { n: 8, ok: false, error: 'setQuestion: the wizard state is required', outcome: { ok: 'refused', error: 'setQuestion: the wizard state is required' } },
   sessions: { n: 26, ok: true, sessions: [{ id: 's1', title: 'A conversation', project: null, status: 'done', outcome: { status: 'done', artifact: '!1', summary: 'shipped', at: '2026-12-04T10:00:00.000Z' }, updatedAt: '2026-12-04T10:00:00.000Z', lock: 'ours', bytes: 10, turns: 2, text: '', dir: '/sessions' }] },
+  takeBackLast: { n: 35, ok: true, text: 'next' },
+  'takeBackLast/none': { n: 37, ok: true, text: null },
+  restoreQueue: { n: 36, ok: true, texts: ['next', 'and then'] },
   engine: {
     n: 30,
     ok: true,
@@ -148,6 +156,17 @@ test('the auto-mode verb takes only the three modes the picker cycles, and the s
   // The engine read names the same closed set: a mode the chat cannot draw is not state.
   const engine = replies.engine!.engine as { autoMode: string };
   expect(WireReply.safeParse({ ...replies.engine!, engine: { ...engine, autoMode: 'everything' } }).success).toBe(false);
+});
+
+test("the engine state the wire carries names no environment, and the plan's statuses are the plan's own", () => {
+  const document = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as {
+    $defs: { EngineState: { properties: Record<string, unknown> }; TodoItem: { properties: { status: { enum: string[] } } } };
+  };
+  // *The* env-free pin at the schema level: the state a status line may read carries the
+  // shell's directory, never its environment, under any spelling.
+  expect(Object.keys(document.$defs.EngineState.properties).sort()).toEqual(['autoMode', 'plan', 'prompts', 'queue', 'shellCwd']);
+  expect(Object.keys(document.$defs.EngineState.properties).some((k) => /env/i.test(k))).toBe(false);
+  expect(document.$defs.TodoItem.properties.status.enum).toEqual(['pending', 'in_progress', 'done']);
 });
 
 test('the checked-in schema.json is what gen produces from the source', () => {

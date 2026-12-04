@@ -1,0 +1,30 @@
+// The screen reaches the brain for the engine state and never for the live objects the
+// brain still edits: the queue is the brain's (its holds and exits are verbs), and the
+// plan, the history and the shell's directory ride the pushed read side. This is the
+// source-level pin — a behaviour pin would need a live Conversation the screen must not
+// hold — plus the wire's own vocabulary against the host's plan statuses.
+import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { TODO_STATUSES } from '../assistant/plan.ts';
+
+const source = readFileSync(new URL('../plugins/assistant.ts', import.meta.url), 'utf8');
+
+test("the screen's queue, plan, history and cwd never reach a live Conversation", () => {
+  // `conv.` and `convRef.current!.` alike: a value the screen draws comes from the read
+  // side or a verb, never from the object this process may not hold.
+  const live = /\bconv(?:Ref\.current!?)?\.(queue\b|queueWait\(|inTurn\b|takeBackLast\(|restoreQueue\(|prompts\b|plan\b)/;
+  expect({ found: live.exec(source)?.[0] }).toEqual({ found: undefined });
+  // The engine verb is a fresh read outside a push — the `/cd` note — not a per-movement
+  // round trip (the plan, the history and the cwd ride the pushed read side).
+  expect(source.match(/client\.engine\(/g)?.length).toBe(1);
+});
+
+test("the wire's plan item is the host plan's own — its keys and its statuses, in one order", () => {
+  const document = JSON.parse(readFileSync(new URL('../../packages/wire/schema.json', import.meta.url), 'utf8')) as {
+    $defs: { TodoItem: { properties: Record<string, unknown> & { status: { enum: string[] } } } };
+  };
+  // The same keys, so neither side grows one the other cannot read, and the same three
+  // statuses in the same order, so a saved plan and a pushed plan agree.
+  expect(Object.keys(document.$defs.TodoItem.properties).sort()).toEqual(['id', 'status', 'text']);
+  expect(document.$defs.TodoItem.properties.status.enum).toEqual([...TODO_STATUSES]);
+});

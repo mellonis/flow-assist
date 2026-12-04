@@ -12,10 +12,11 @@ import type { Brain } from '../assistant/brain.js';
 import type { Conversation } from '../assistant/conversation.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
+import { imagesInText } from '../assistant/images.js';
 import { pushHistory } from '../assistant/prompt-history.js';
 import type { ChatMsg, PendingConfirm } from '../assistant/conversation-types.js';
 import { bySomeone, cutTitle, dropEmptyDirs, listSessions, moveSessionToProject, removeSession, renameSession, searchText, sessionRows, sessionTitle, type SessionInfo, type SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, MarkReadOutcome, RowData, SnapData, WriteOrigin, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, MarkReadOutcome, QueuedData, RestoreQueueOutcome, RowData, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import { emptyDraw } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
@@ -344,6 +345,12 @@ export class LocalBrainClient implements BrainClient {
     try { return run(); } catch (e) { return { refused: e instanceof Error ? e.message : String(e) }; }
   }
 
+  // A verb that writes and answers a value (a queue exit's line): the same fate shape as
+  // `write`, and the same refusal in the verb's own name.
+  private writeText<T extends { ok: true } | { refused: string }>(verb: string, id: string, run: (c: Conversation) => T): T | { refused: string } {
+    try { return run(this.session(verb, id)); } catch (e) { return { refused: e instanceof Error ? e.message : String(e) }; }
+  }
+
   private rootOf(verb: string): string {
     const root = this.brain.registry.sessionRoot();
     if (!root) throw new Error(`${verb}: sessions are not saved here (no sessions directory)`);
@@ -377,7 +384,8 @@ export class LocalBrainClient implements BrainClient {
 
   // The engine state one conversation holds. Every list is a copy: a client reads the
   // brain's plan, history and queue without holding the objects the brain still edits.
-  // The environment is never read here — `shellEnv` is its own verb, for `!!` alone.
+  // The environment is never read here: the terminal's `!!` is the only thing that reads
+  // it, through the shell task's own verb.
   async engine(id: string): Promise<EngineState> {
     const c = this.session('engine', id);
     return {
@@ -393,8 +401,11 @@ export class LocalBrainClient implements BrainClient {
   // picker cycles, and nothing else — a mode the chat cannot draw is refused, not stored.
   async setAutoMode(id: string, mode: AutoMode): Promise<WriteOutcome> {
     return this.write(() => {
-      const c = this.session('setAutoMode', id);
+      // The id and the mode are checked before the lookup, in the order the daemon checks
+      // them: a request with both wrong answers the same on either door.
+      if (!id) return { refused: 'setAutoMode: an id is required' };
       if (!(AUTO_CYCLE as readonly string[]).includes(mode)) return { refused: 'setAutoMode: mode must be ask, reads or all' };
+      const c = this.session('setAutoMode', id);
       c.setAutoMode(mode);
       return { ok: true };
     });
@@ -424,13 +435,29 @@ export class LocalBrainClient implements BrainClient {
     });
   }
 
+  // ↑'s exit: the last queued line, taken out of the brain's queue for the field. A queue
+  // with nothing queued answers `text: null` — its own state, not a failure.
+  async takeBackLast(id: string): Promise<TakeBackOutcome> {
+    return this.writeText('takeBackLast', id, (c) => ({ ok: true, text: c.takeBackLast() }));
+  }
+
+  // A failed run's exit: the whole queue back to the field, in order, the queue emptied.
+  async restoreQueue(id: string): Promise<RestoreQueueOutcome> {
+    return this.writeText('restoreQueue', id, (c) => ({ ok: true, texts: c.restoreQueue() ?? [] }));
+  }
+
   // A line the chat submitted that only the chat ran (a `/command`) goes into the
   // conversation's ↑/↓ history: `pushHistory` keeps it off an empty line and off a repeat
   // of the entry before it, so a replay is the same history the person saw.
   async pushPrompt(id: string, line: string): Promise<WriteOutcome> {
     return this.write(() => {
+      if (!id) return { refused: 'pushPrompt: an id is required' };
+      if (typeof line !== 'string') return { refused: 'pushPrompt: a line is required' };
       const c = this.session('pushPrompt', id);
       pushHistory(c.prompts, line);
+      // The history is on the pushed read side: the clients hear the change, as they hear
+      // a plan edit, so a screen's ↑ reads the line the session will save.
+      c.noticeStateChange();
       return { ok: true };
     });
   }
@@ -659,10 +686,26 @@ export class LocalBrainClient implements BrainClient {
       activity: s.activity,
       pendingConfirm: s.pendingConfirm,
       pendingQuestion: s.pendingQuestion,
-      queued: [...s.queued],
+      queued: s.queued.map((q) => this.queuedOf(c, q)),
       autoMode: s.autoMode,
       continueOffer: s.continueOffer,
       emptyAnswer: s.emptyAnswer,
+      // The engine state a screen draws, pushed with the read side: a render reads it
+      // without a round trip, and a plan edit tells the clients through the conversation.
+      plan: c.plan.snapshot(),
+      prompts: [...c.prompts],
+      shellCwd: c.shell.cwd(),
+    };
+  }
+
+  // One queued line as the wire carries it: its text, ⇥'s hold, and whether it names an
+  // image the conversation holds (the line then waits for the turn's end, and so does
+  // every line behind it — `queueWait`'s rule).
+  private queuedOf(c: Conversation, q: { text: string; hold?: boolean }): QueuedData {
+    return {
+      text: q.text,
+      ...(q.hold ? { hold: true } : {}),
+      ...(imagesInText(q.text, c.images).length ? { image: true } : {}),
     };
   }
 
@@ -708,7 +751,7 @@ export class LocalBrainClient implements BrainClient {
       title: c.title,
       status: this.statusOf(c),
       tree: c.tree(),
-      queue: c.queue.map((q) => (q.hold ? { text: q.text, hold: true } : { text: q.text })),
+      queue: c.queue.map((q) => this.queuedOf(c, q)),
       ask: this.askOf(c),
       snap: this.snapOf(c),
     };

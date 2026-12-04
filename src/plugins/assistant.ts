@@ -19,7 +19,7 @@ import { completePath, completeSlash, listDirectory, type ChatCommandDef } from 
 import type { CompleteResult } from '../config/commands.js';
 import { redactDeep, redactSecrets } from '../assistant/secrets.js';
 import { copyTarget, copyToClipboard } from '../assistant/copy.js';
-import { cdChatTarget, realOf, shellAutoRun, shellCwd as defaultShellCwd, shellRoots, startNote, tildePath } from '../assistant/shell.js';
+import { cdChatTarget, realOf, shellAutoRun, shellRoots, startNote, tildePath } from '../assistant/shell.js';
 import {
   JOURNAL_DAYS, KEEP_SESSIONS, acquireLock, closeSession, cutTitle, journalPath, subJournalPath, listSessions, loadSession, lockPath,
   pickToContinue, projectSessions, pruneSessions, sessionFingerprint,
@@ -61,7 +61,7 @@ import {
   type ClipboardImage, type LoadedOk,
 } from '../assistant/images.js';
 import type { Make } from '../loader/plugin.js';
-import { decodeBangLine, encodeBangLine, keptInHistory, pushHistory, type HistoryCommand } from '../assistant/prompt-history.js';
+import { decodeBangLine, encodeBangLine, keptInHistory, type HistoryCommand } from '../assistant/prompt-history.js';
 import type { Plugin } from '../loader/plugin.js';
 import type { PluginApi } from '../runtime/plugin-api.js';
 import { isPanelSpec, panelAnswer, panelCursor, panelDrop, panelKey as commandPanelKey, panelKeys, panelRows, panelStart, panelTop, type PanelKeyDef, type PanelRow, type PanelSpec, type PanelState } from '../assistant/command-panel.js';
@@ -71,7 +71,8 @@ import { pluginItem, type ChatMsg, type ConversationEvent, type ConversationSnap
 import { Conversation, workHome } from '../assistant/conversation.js';
 import { ConversationRegistry } from '../assistant/registry.js';
 import type { Brain } from '../assistant/brain.js';
-import type { BrainClient, ConnectionState, ConvDraw, EngineState, WriteOutcome } from '../server/protocol.js';
+import type { BrainClient, ConnectionState, ConvDraw, WriteOutcome } from '../server/protocol.js';
+import type { TodoItem } from '../assistant/plan.js';
 import { queueWait } from '../assistant/queue-wait.js';
 import { brainLostLine, interruptedRows } from '../assistant/brain-lost.js';
 import { cleanCutApi, closeOpenTurn, forkableBtwId } from '../assistant/btw.js';
@@ -536,62 +537,54 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             get: () => client.draw(convRef.current!.key),
           };
           const snap = useSyncExternalStore(drawHook.current.subscribe, drawHook.current.get);
-          // The engine state as the brain last told it: the plan, the ↑/↓ history, the
-          // queued texts, the auto mode and the shell's directory (`client.engine`). A
-          // render cannot await a verb, so the screen reads the last answer synchronously
-          // and every movement the chat already redraws for starts one fresh read; a write
-          // verb's reply replaces it. The first frame stands on what a fresh conversation
-          // starts with — an empty plan and history, `ask`, the start directory — which is
-          // what the brain answers before anything has moved.
-          const emptyEngine = (): EngineState => ({
-            plan: [], prompts: [], queue: [], autoMode: 'ask',
-            shellCwd: defaultShellCwd(host.config as Record<string, unknown>),
-          });
-          const sameEngine = (a: EngineState, b: EngineState): boolean =>
-            a.autoMode === b.autoMode && a.shellCwd === b.shellCwd
-            && a.queue.length === b.queue.length && a.queue.every((t, i) => t === b.queue[i])
-            && a.prompts.length === b.prompts.length && a.prompts.every((t, i) => t === b.prompts[i])
-            && JSON.stringify(a.plan) === JSON.stringify(b.plan);
-          const engineRef = ui.useRef<{ of: string; state: EngineState }>({ of: '', state: emptyEngine() });
-          const engineSeq = ui.useRef(0);
-          const [, setEngineTick] = ui.useState(0);
-          const engineOf = (): EngineState => (engineRef.current.of === convRef.current!.key ? engineRef.current.state : emptyEngine());
-          const engineRead = (id: string): void => {
-            const seq = ++engineSeq.current;
-            void client.engine(id).then((state) => {
-              // A read whose conversation is no longer on screen, or a newer read, is
-              // not this screen's answer. An answer that says what the last one did
-              // draws nothing: a stream moves the conversation many times, and the
-              // engine's own state rarely moves with it.
-              if (seq !== engineSeq.current || convRef.current?.key !== id) return;
-              const prev = engineRef.current;
-              engineRef.current = { of: id, state };
-              if (prev.of !== id || !sameEngine(prev.state, state)) setEngineTick((n) => n + 1);
-            }).catch(() => { /* the last answer stands; a lost brain says so in its own line */ });
-          };
-          // A `/command` the chat runs itself joins the brain's ↑/↓ history — the cache
-          // takes it now (the next ↑ sees it), and the brain appends it with the same
-          // dedup, so the session saves it and a reconnect still offers it.
+          // The engine state a screen draws rides the read side: the plan, the ↑/↓
+          // history and the shell's directory come with every pushed snapshot, beside the
+          // queue and the auto mode the snapshot already carries. The display reads them
+          // here; `client.engine` is a fresh read outside a push (the `/cd` note). A field
+          // the brain has not answered yet is "not known" — the chat never fills one from
+          // its own config, and a site that cannot work without it refuses in its words.
+          // Read through a ref, not the render's `snap`: a callback that outlives its
+          // render (the diff panel's poll, a debounce) reads the same value a fresh
+          // render would, never the one it closed over.
+          const engineSeen = ui.useRef<{ plan: TodoItem[]; prompts: string[]; shellCwd: string | undefined }>({ plan: [], prompts: [], shellCwd: undefined });
+          engineSeen.current = { plan: snap.plan ?? [], prompts: snap.prompts ?? [], shellCwd: snap.shellCwd };
+          const planNow = (): TodoItem[] => engineSeen.current.plan;
+          const promptsNow = (): string[] => engineSeen.current.prompts;
+          const cwdNow = (): string | undefined => engineSeen.current.shellCwd;
+          // The display's auto mode is the read side's (`snap.autoMode`); the engine verb's
+          // `autoMode` carries the same value in a fresh read outside a push. A key may
+          // move it before the push that says it moved, so the last target a key asked for
+          // stands in until the read side agrees — two ⇧⇥ in one tick count twice.
+          const autoWanted = ui.useRef<AutoMode | null>(null);
+          if (autoWanted.current !== null && snap.autoMode === autoWanted.current) autoWanted.current = null;
+          const shownAuto = (): AutoMode => autoWanted.current ?? snap.autoMode;
+          // The same for ⇥'s hold on the last queued line: the brain's push clears the
+          // target, so two ⇥ in one tick hold and then let go.
+          const holdWanted = ui.useRef<boolean | null>(null);
+          if (holdWanted.current !== null && (snap.queued.at(-1)?.hold === true) === holdWanted.current) holdWanted.current = null;
+          const shownHeld = (): boolean => holdWanted.current ?? snap.queued.at(-1)?.hold === true;
+          // A `/command` the chat runs itself joins the brain's ↑/↓ history: the verb
+          // appends it with `pushHistory`'s dedup and tells the clients, so the pushed read
+          // the next ↑ reads already has it and the session saves it.
           const rememberPrompt = (line: string): void => {
-            const c = convRef.current!;
-            if (engineRef.current.of === c.key && pushHistory(engineRef.current.state.prompts, line)) {
-              setEngineTick((n) => n + 1);
-            }
-            void client.pushPrompt(c.key, line).then(() => engineRead(c.key)).catch(() => { /* the line stands as typed */ });
+            void client.pushPrompt(convRef.current!.key, line).catch(() => { /* the line stands as typed */ });
           };
-          // The auto mode is the conversation's and moves through the brain; a refusal
-          // (a mode the vocabulary does not hold, a lost brain) is the brain's own words
-          // in the error line, and the mode on screen stays where it was. The line that
-          // says what the mode now is comes with the brain's answer, never before it.
-          const setAutoMode = (mode: AutoMode): Promise<void> =>
-            client.setAutoMode(convRef.current!.key, mode).then((fate) => {
-              if ('refused' in fate) { setError(fate.refused); host.notify(); return; }
-              engineRead(convRef.current!.key);
+          // The auto mode is the conversation's and moves through the brain; a refusal (a
+          // mode the vocabulary does not hold, a lost brain) is the brain's own words in
+          // the error line, and the mode on screen stays where it was. The line that says
+          // what the mode now is comes with the brain's answer, never before it.
+          const setAutoMode = (mode: AutoMode): Promise<void> => {
+            autoWanted.current = mode;
+            return client.setAutoMode(convRef.current!.key, mode).then((fate) => {
+              if ('refused' in fate) {
+                if (autoWanted.current === mode) autoWanted.current = null;
+                setError(fate.refused);
+                host.notify();
+                return;
+              }
               (host.services as Record<string, any>).showMessage?.(autoSaid(mode, shellAutoRun(host.config as { shell?: unknown })));
             });
-          // One read per movement of the conversation this chat draws; a read already in
-          // flight is superseded by the next movement's.
-          ui.useEffect(() => { engineRead(convRef.current!.key); }, [snap]);
+          };
           // The child the chat is watching, if any: its rows are drawn where the list is, and
           // the session's values below stay the session's. One more subscription, always
           // made: the watched child's own (its transcript streams from its live snapshot —
@@ -948,14 +941,17 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The bang level goes to 0, as a message is not a command; a `!`/`!!` draft keeps
           // its bang(s).
           const restoreQueue = () => {
-            const texts = convRef.current!.restoreQueue();
-            if (!texts) return;
-            const draft = bangLevelRef.current && inputRef.current ? encodeBangLine(bangLevelRef.current as 1 | 2, inputRef.current) : inputRef.current;
-            const text = [...texts, draft].filter((t) => t.trim()).join('\n\n');
-            setBangLevel(0);
-            histAt.current = null;
-            histShown.current = '';
-            setField(text);
+            // The queue is the brain's: it hands the lines back and empties itself, and the
+            // field takes them when the verb answers — ahead of whatever was typed meanwhile.
+            void client.restoreQueue(convRef.current!.key).then((fate) => {
+              if ('refused' in fate || !fate.texts.length) return;
+              const draft = bangLevelRef.current && inputRef.current ? encodeBangLine(bangLevelRef.current as 1 | 2, inputRef.current) : inputRef.current;
+              const text = [...fate.texts, draft].filter((t) => t.trim()).join('\n\n');
+              setBangLevel(0);
+              histAt.current = null;
+              histShown.current = '';
+              setField(text);
+            });
           };
           // ── The auto mode (src/assistant/auto.ts) — how much of a turn runs without
           // the y/n. This conversation's and nothing else's: it rides the session file,
@@ -1140,9 +1136,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           };
           // The agent files, read when asked: the shell's directory now, the plugins
           // that may offer theirs.
-          const agentsFound = () => findAgents({ config: host.config as Record<string, unknown>, cwd: engineOf().shellCwd, plugins: (host.services as Pick<HostServices, 'agentPlugins'>).agentPlugins?.() ?? [] });
+          const agentsFound = () => findAgents({ config: host.config as Record<string, unknown>, cwd: cwdNow() ?? null, plugins: (host.services as Pick<HostServices, 'agentPlugins'>).agentPlugins?.() ?? [] });
           // The skills, read the same way.
-          const skillsFound = () => findSkills({ config: host.config as Record<string, unknown>, cwd: engineOf().shellCwd, plugins: (host.services as Pick<HostServices, 'agentPlugins'>).agentPlugins?.() ?? [] });
+          const skillsFound = () => findSkills({ config: host.config as Record<string, unknown>, cwd: cwdNow() ?? null, plugins: (host.services as Pick<HostServices, 'agentPlugins'>).agentPlugins?.() ?? [] });
           const chatCommandDefs: ChatCommandDef[] = [
             ...CHAT_COMMAND_DEFS.map((c) => (c.name === 'resume'
               ? { ...c, values: () => resumeList().slice(0, 15).map((s, i) => ({ value: String(i + 1), label: s.title || '(untitled)' })) }
@@ -1170,10 +1166,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // `:` line is.
           const CD_ARG = /^\/cd(?:\s([\s\S]*))?$/i;
           const chatComplete = (text: string): CompleteResult => {
-            const pathDeps = { cwd: engineOf().shellCwd, roots: shellRoots(host.config as Record<string, unknown>).map(realOf), list: listDirectory, real: realOf };
-            if (bangLevelRef.current) return completePath(text, pathDeps);
+            // A path candidate is resolved against the shell's directory the brain gave;
+            // until it answers, a path offers nothing (a `/command` still completes).
+            const cwd = cwdNow();
+            const pathDeps = cwd === undefined ? null : { cwd, roots: shellRoots(host.config as Record<string, unknown>).map(realOf), list: listDirectory, real: realOf };
+            const noPaths = { head: '', hasSpace: false, best: '', candidates: [] };
+            if (bangLevelRef.current) return pathDeps ? completePath(text, pathDeps) : noPaths;
             const cd = CD_ARG.exec(text);
-            if (cd && cd[1] !== undefined) return completePath(cd[1], { ...pathDeps, dirsOnly: true });
+            if (cd && cd[1] !== undefined) return pathDeps ? completePath(cd[1], { ...pathDeps, dirsOnly: true }) : noPaths;
             return completeSlash(text, chatCommandDefs);
           };
           const sessConf = (host.config.sessions ?? {}) as { resume?: unknown; keep?: unknown; journalDays?: unknown };
@@ -1459,7 +1459,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // shows it from wherever in it the shell is. Outside git there is nothing to
           // diff, and the panel says so. A move (`!cd`, `/cd`, a tool's own) changes the
           // scope on the next walk.
-          const diffScope = () => diffScopeOf(engineOf().shellCwd);
+          const diffScope = (): string | null => { const cwd = cwdNow(); return cwd === undefined ? null : diffScopeOf(cwd); };
           // One walk of the tree. A walk that is still running takes no second one: the
           // request is remembered and made when it ends, so a burst of events costs one
           // read. An answer from a walk the panel has moved past — closed, or a newer walk
@@ -1473,6 +1473,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             diffBusy.current = true;
             const seq = ++diffWalked.current;
             if (!diffLoadedRef.current) setDiffLoading(true);
+            const scope = diffScope();
+            if (scope === null) { setDiffLoading(false); return; }
             try {
               // The walk reads the person's choices at walk time — the source and
               // the base map above — so a picker's choice is just another walk.
@@ -1481,8 +1483,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // walk's own tops.
               const source = diffSourceRef.current;
               const { sections: raw, gitless, failed } = source === 'turn'
-                ? { sections: lastTurnChanges(convRef.current!.messages, await gitTops(diffScope())), gitless: false, failed: false }
-                : await workingTreeDiff([diffScope()], { base: (top) => diffBaseRef.current.get(top), mode: source });
+                ? { sections: lastTurnChanges(convRef.current!.messages, await gitTops(scope)), gitless: false, failed: false }
+                : await workingTreeDiff([scope], { base: (top) => diffBaseRef.current.get(top), mode: source });
               if (seq !== diffWalked.current || !diffOpenRef.current) return;
               // A diff is text a token may sit in — a config, a script, a log — so it is
               // redacted before it reaches the state the panel draws from.
@@ -1552,6 +1554,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           };
           const openDiff = () => {
             if (diffOpenRef.current) return;
+            if (cwdNow() === undefined) { setError("the shell's directory is not known yet — the brain has not answered"); host.notify(); return; }
             diffOpenRef.current = true;
             setDiffOpenState(true);
             // The rows are read at once; `loading` covers the wait — the walk runs git
@@ -1762,8 +1765,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // nothing is attached — never a file shrunk or dropped quietly.
           type ImagesRead = { images: false; error: string } | { images: true; loaded: LoadedOk[]; refusal: string | null };
           const readImages = (paths: string[], base: string): ImagesRead => {
+            const cwd = cwdNow();
+            // A relative path is resolved against the brain's shell directory; before it
+            // answers there is nothing to resolve against, and the paste stays text.
+            if (cwd === undefined) return { images: false, error: "the shell's directory is not known yet — the brain has not answered" };
             const lim = imageLimits(host.config.ai);
-            const loaded = paths.map((p) => loadImageFile(p, engineOf().shellCwd, lim.maxBytes));
+            const loaded = paths.map((p) => loadImageFile(p, cwd, lim.maxBytes));
             // A file that is not there, or not an image: these are not images being
             // attached — a paste of them is text, `/image` names the first.
             const other = loaded.find((l) => !l.ok && l.reason !== 'too-big');
@@ -2102,7 +2109,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // The ↑/↓ history the fresh conversation opens with is the brain's, read the
             // way the field reads it; `/new` copies it (the left session still pushes what
             // it delivers mid-turn, which is not this one's).
-            const history = engineOf().prompts;
+            const history = promptsNow();
             const next = registryRef.current!.create({ prompts: reason === 'new' ? [...history] : history, turn: prev.turn, verb: prev.verb, drawnRows: prev.drawnRows });
             adopt(next);
             next.startFresh();
@@ -2580,7 +2587,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // `off`; the bare command takes the next rung, as the key does.
                 const want = autoCommand(arg);
                 if (!want) { setError('/auto takes reads, all or off — or nothing to step to the next one'); return; }
-                const next = want === 'cycle' ? nextAutoMode(snap.autoMode) : want;
+                const next = want === 'cycle' ? nextAutoMode(shownAuto()) : want;
                 void setAutoMode(next);
                 setField('');
                 host.notify();
@@ -2759,11 +2766,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 }
                 const target = asked === '-' ? conv.shell.previous() : asked;
                 if (asked === '-' && !target) { setError('/cd -: nowhere to go back to yet'); return; }
+                const here = cwdNow();
+                if (here === undefined) { setError("/cd: the shell's directory is not known yet — the brain has not answered"); return; }
                 try {
                   // `target` is already absolute for `-`; `cdChatTarget`'s `path.resolve`
                   // leaves an absolute path as it is, so this still re-checks it against
                   // the roots (they may have changed since it was left).
-                  const dir = cdChatTarget(config, target!, engineOf().shellCwd);
+                  const dir = cdChatTarget(config, target!, here);
                   conv.shell.setCwd(dir);
                   conv.pushNote(`now in ${dir}`);
                   host.notify();
@@ -2822,7 +2831,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const md = events
                   ? exportMarkdown(events, { title, id, child: (childId) => { try { return readJournal(subJournalPath(home!, id, childId)); } catch { return null; } } })
                   : exportMarkdown(msgs.map((m) => rowOf(m, viewRenderers)).filter((e): e is JournalEvent => e !== null), { title, id: id || 'unsaved', noJournal: true });
-                const target = path.resolve(engineOf().shellCwd, arg.trim() ? arg.trim().replace(/^~(?=\/|$)/, os.homedir()) : `session-${id || 'unsaved'}.md`);
+                const here = cwdNow();
+                if (here === undefined) { setError("/export: the shell's directory is not known yet — the brain has not answered"); return; }
+                const target = path.resolve(here, arg.trim() ? arg.trim().replace(/^~(?=\/|$)/, os.homedir()) : `session-${id || 'unsaved'}.md`);
                 try {
                   fs.writeFileSync(target, md, { mode: 0o600, flag: 'wx' });
                 } catch (e) {
@@ -3465,7 +3476,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           };
           // The rows a subagent's block needs at a width, with the session's plan or without.
           const childBlockRows = (child: Offered, w: number, plan: boolean): number =>
-            pendingChatRows({ width: w, ...blockOf(child), todo: plan && child.kind === 'confirm' ? engineOf().plan : [], queued: queued.length });
+            pendingChatRows({ width: w, ...blockOf(child), todo: plan && child.kind === 'confirm' ? planNow() : [], queued: queued.length });
           // The most rows a docked panel can be given: past it the plugin has less than its
           // least. A chat that is not docked has no such limit.
           const dockLimit = (): number => !dock ? Infinity : dock.side === 'bottom' ? dock.region.height + dock.panel.height - PLUGIN_MIN_ROWS : dock.panel.height;
@@ -3536,7 +3547,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 width: w,
                 ...(block ? blockOf(child) : { confirm: null }),
                 notice: block ? 0 : Math.min(5, draft) + 1,
-                todo: plan ? engineOf().plan : [],
+                todo: plan ? planNow() : [],
                 queued: queued.length,
               });
             }
@@ -3552,7 +3563,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               question: held ? null : conv.question?.state ?? null,
               notice: held ? draft + 1 : 0,
               confirm: c ? { name: c.name, args: c.args, command: shellCommandOf(c.name, c.args, (id) => conv.jobById(id)?.command) ?? undefined, line: configLineOf(c.name, c.args) ?? undefined, ...(c.input ? { input: c.input } : {}) } : null,
-              todo: engineOf().plan,
+              todo: planNow(),
               queued: queued.length,
             });
           };
@@ -3986,10 +3997,15 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   setBangLevel(0);
                   stampTyping();
                   disarmEsc();
-                  setField(conv.takeBackLast()!);
+                  // The line leaves the brain's queue; the field takes it when the verb
+                  // answers (the brain's own copy, redacted at a socket's boundary).
+                  void client.takeBackLast(conv.key).then((fate) => {
+                    if ('refused' in fate) { setError(fate.refused); host.notify(); return; }
+                    if (fate.text !== null) setField(fate.text);
+                  });
                   return true;
                 }
-                const hist = engineOf().prompts;
+                const hist = promptsNow();
                 const untouched = inputRef.current === '' || (histAt.current != null && inputRef.current === histShown.current);
                 if (untouched) {
                   if (!hist.length) { disarmEsc(); return true; }
@@ -4127,17 +4143,25 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // Shift+Tab was doing the plain Tab's completion — a completion nobody
               // asked for by holding Shift.
               if (key.name === 'tab' && key.shift && !key.meta && !key.ctrl) {
-                const next = nextAutoMode(snap.autoMode);
+                const next = nextAutoMode(shownAuto());
                 void setAutoMode(next);
                 host.notify();
                 return true;
               }
               // ── Tab on the EMPTY field with a message queued in a turn: the last one is
               // held for the turn's end, or let go at the next step again.
-              if (key.name === 'tab' && !key.shift && !key.meta && !key.ctrl && inputRef.current === '' && conv.inTurn && queued.length) {
-                // ⇥ holds the last queued message to the turn's end, or lets it go at the
-                // next step again: the queue is the brain's, so the key asks it to move.
-                void (queued.at(-1)?.hold ? client.releaseQueue(conv.key) : client.holdQueue(conv.key));
+              if (key.name === 'tab' && !key.shift && !key.meta && !key.ctrl && inputRef.current === '' && snap.busy === 'turn' && queued.length) {
+                // ⇥ holds the last queued line to the turn's end, or lets it go at the next
+                // step again: the queue is the brain's, so the key asks it to move. The
+                // target stands until the brain's push agrees, so two ⇥ in one tick count.
+                const held = shownHeld();
+                holdWanted.current = !held;
+                void (held ? client.releaseQueue(conv.key) : client.holdQueue(conv.key)).then((fate) => {
+                  if (!('refused' in fate)) return;
+                  if (holdWanted.current === !held) holdWanted.current = null;
+                  setError(fate.refused);
+                  host.notify();
+                });
                 return true;
               }
               // ── Tab with no list open (a single candidate, or the list closed by Esc):
@@ -4356,7 +4380,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             bangLevel,
             // Where `!` / `!!` will run, for the hint row in shell mode — the brain's
             // shell directory, read from its engine state.
-            shellCwd: bangLevel ? tildePath(engineOf().shellCwd) : '',
+            shellCwd: bangLevel && cwdNow() !== undefined ? tildePath(cwdNow()!) : '',
             // How much runs without a y/n — said on the hint line, so the mode is never
             // a hidden state, while an answer is coming as much as between turns.
             // `autoRun` (the person's `shell.autoRun`, read per draw) changes what `all`
@@ -4471,7 +4495,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // What the last queued message waits for: the turn's next step, or its end
             // (held, ⇥) — none outside a turn, where it goes when the command ends.
             // By the delivery's own rule (`queueWait`).
-            queueWaits: queued.length && conv.inTurn ? queueWait(queued, queued.length - 1, (text) => imagesInText(text, conv.images).length > 0) : null,
+            queueWaits: queued.length && snap.busy === 'turn' ? queueWait(queued, queued.length - 1, (q) => q.image === true) : null,
             // The title names what is on screen — the items' labels.
             subject: contextTitle(screen),
             // The model this conversation runs, after the chat's own name, with the
@@ -4532,7 +4556,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // The assistant's task plan (todo tool), read from the brain's engine state:
             // a snapshot, so the render never mutates the tool's module state. A change
             // the tool makes moves the conversation, and the next read replaces it.
-            todo: engineOf().plan,
+            todo: planNow(),
           };
           // The measures the keys read: whether `/diff`'s panel is drawn, and the width the
           // conversation's rows are laid out at.

@@ -435,6 +435,23 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             else answer(peer, n);
             return;
           }
+          case 'takeBackLast': {
+            // ↑'s exit: the line comes back to the client and leaves the brain's queue.
+            // It crosses a socket, so it is redacted first, like every other line.
+            if (!id) { refuse(peer, n, 'takeBackLast: an id is required'); return; }
+            const taken = await hub!.takeBackLast(id);
+            if ('refused' in taken) refuse(peer, n, redactSecrets(taken.refused));
+            else answer(peer, n, { text: taken.text === null ? null : redactSecrets(taken.text) });
+            return;
+          }
+          case 'restoreQueue': {
+            // A failed run's exit: the whole queue back to the field, in order.
+            if (!id) { refuse(peer, n, 'restoreQueue: an id is required'); return; }
+            const restored = await hub!.restoreQueue(id);
+            if ('refused' in restored) refuse(peer, n, redactSecrets(restored.refused));
+            else answer(peer, n, { texts: redactDeep(restored.texts) });
+            return;
+          }
           case 'pushPrompt': {
             // A `/command` the chat ran itself joins the conversation's ↑/↓ history here,
             // so the session saves it and a reconnect still offers it. The verb records

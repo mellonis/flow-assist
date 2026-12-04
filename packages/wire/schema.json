@@ -960,6 +960,18 @@
         },
         "state": {
           "$ref": "#/$defs/AskState"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "texts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -1096,9 +1108,12 @@
     },
     "QueuedData": {
       "additionalProperties": {},
-      "description": "A message the person sent while something ran, and whether it was held to the turn end.",
+      "description": "A message the person sent while something ran, whether it was held to the turn end, and whether it names an image.",
       "properties": {
         "hold": {
+          "type": "boolean"
+        },
+        "image": {
           "type": "boolean"
         },
         "text": {
@@ -1229,6 +1244,30 @@
         "op",
         "id",
         "title"
+      ],
+      "type": "object"
+    },
+    "RestoreQueueRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "restoreQueue",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
       ],
       "type": "object"
     },
@@ -1610,7 +1649,7 @@
     },
     "SnapData": {
       "additionalProperties": {},
-      "description": "The drawn state of a conversation beyond its transcript and its list fields.",
+      "description": "The drawn state of a conversation beyond its transcript and its list fields, and the engine state a screen draws.",
       "properties": {
         "activity": {
           "$ref": "#/$defs/Activity"
@@ -1665,11 +1704,26 @@
             }
           ]
         },
+        "plan": {
+          "items": {
+            "$ref": "#/$defs/TodoItem"
+          },
+          "type": "array"
+        },
+        "prompts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "queued": {
           "items": {
             "$ref": "#/$defs/QueuedData"
           },
           "type": "array"
+        },
+        "shellCwd": {
+          "type": "string"
         },
         "version": {
           "type": "number"
@@ -1801,6 +1855,30 @@
       },
       "required": [
         "op"
+      ],
+      "type": "object"
+    },
+    "TakeBackLastRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "takeBackLast",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
       ],
       "type": "object"
     },
@@ -2161,6 +2239,12 @@
         },
         {
           "$ref": "#/$defs/PushPromptRequest"
+        },
+        {
+          "$ref": "#/$defs/TakeBackLastRequest"
+        },
+        {
+          "$ref": "#/$defs/RestoreQueueRequest"
         }
       ]
     },

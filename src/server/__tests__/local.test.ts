@@ -13,6 +13,7 @@ import { createBrain, type Brain } from '../../assistant/brain.ts';
 import { scheduleChild } from '../../assistant/child-schedule.ts';
 import type { Conversation } from '../../assistant/conversation.ts';
 import type { ChildSpec } from '../../assistant/conversation-types.ts';
+import type { Make } from '../../loader/plugin.ts';
 import { acquireLock, projectHome, releaseLock } from '../../assistant/sessions.ts';
 import { LocalBrainClient, servicesForBrain } from '../local.ts';
 import type { BrainEvent, RowData } from '../protocol.ts';
@@ -28,8 +29,8 @@ afterEach(() => {
 // A brain on the rig's host — its scripted model, its config and services, its own
 // sessions directory — and the client the chat would drive it through, over one fresh
 // conversation.
-function clientOn(model: ScriptedModel) {
-  const rig = conversationRig(model);
+function clientOn(model: ScriptedModel, opts: Parameters<typeof conversationRig>[1] = {}) {
+  const rig = conversationRig(model, opts);
   const brain = createBrain({
     config: () => rig.config,
     services: () => rig.services as unknown as Record<string, unknown>,
@@ -774,4 +775,109 @@ test('the engine verbs name a session, never another kind of conversation', asyn
   // Nothing of the task's state moved.
   expect(task.autoMode).toBe('ask');
   expect(task.prompts).toEqual([]);
+});
+
+// The read side a screen draws from carries the engine state with every pushed snapshot:
+// the plan, the ↑/↓ history and the shell's directory. The engine VERB is for a fresh
+// read outside a push; the chat's per-movement drawing never needs a round trip.
+test("the pushed read side carries the plan, the prompt history and the shell's cwd", async () => {
+  const model = new ScriptedModel();
+  const { rig, client, conv, id } = clientOn(model);
+  conv.plan.exec({ action: 'add', items: ['write the test'] });
+  conv.plan.exec({ action: 'start', id: 't1' });
+  conv.prompts.push('a question', '/notes open');
+  conv.shell.setCwd(rig.root);
+  conv.enqueue('next');
+  conv.noticeStateChange();
+
+  const draw = client.draw(id);
+  expect(draw.plan).toEqual([{ id: 't1', text: 'write the test', status: 'in_progress' }]);
+  expect(draw.prompts).toEqual(['a question', '/notes open']);
+  expect(draw.shellCwd).toBe(rig.root);
+  expect(draw.queued.map((q) => q.text)).toEqual(['next']);
+  // The list's entry and the screen are one read: both carry the same engine state.
+  expect(client.snapshot().conversations[0]!.snap.plan).toEqual(draw.plan);
+});
+
+test('takeBackLast hands the last queued line back, restoreQueue hands them all', async () => {
+  const model = new ScriptedModel();
+  const { client, conv, id } = clientOn(model);
+  // Nothing queued is the queue's own state, not a failure.
+  expect(await client.takeBackLast(id)).toEqual({ ok: true, text: null });
+  expect(await client.restoreQueue(id)).toEqual({ ok: true, texts: [] });
+
+  conv.enqueue('first');
+  conv.enqueue('second');
+  expect(await client.takeBackLast(id)).toEqual({ ok: true, text: 'second' });
+  expect(conv.queue.map((q) => q.text)).toEqual(['first']);
+  expect(await client.restoreQueue(id)).toEqual({ ok: true, texts: ['first'] });
+  expect(conv.queue).toEqual([]);
+  // A third line, queued meanwhile, is the only one left.
+  conv.enqueue('third');
+  expect(await client.takeBackLast(id)).toEqual({ ok: true, text: 'third' });
+});
+
+test('the queue exits name a session, never a task, and an empty id first', async () => {
+  const model = new ScriptedModel();
+  const { brain, client } = clientOn(model);
+  const task = brain.registry.fresh({ kind: 'task', policy: { kind: 'always-no', reason: 'read-only' } });
+  expect(await client.takeBackLast(task.key)).toEqual({ refused: `takeBackLast: ${task.key} is not a session` });
+  expect(await client.restoreQueue(task.key)).toEqual({ refused: `restoreQueue: ${task.key} is not a session` });
+  expect(await client.takeBackLast('')).toEqual({ refused: 'takeBackLast: an id is required' });
+  expect(await client.restoreQueue('')).toEqual({ refused: 'restoreQueue: an id is required' });
+});
+
+test('the doors validate in one order: an id first, then the mode, then the conversation', async () => {
+  const model = new ScriptedModel();
+  const { client, conv } = clientOn(model);
+  expect(await client.setAutoMode('', 'everything' as never)).toEqual({ refused: 'setAutoMode: an id is required' });
+  expect(await client.setAutoMode('', 'reads')).toEqual({ refused: 'setAutoMode: an id is required' });
+  expect(await client.setAutoMode(conv.key, 'everything' as never)).toEqual({ refused: 'setAutoMode: mode must be ask, reads or all' });
+  // A runtime value that is not a line is refused, as the daemon refuses it — the id
+  // still checked before the line, so both wrong answers the same on either door.
+  expect(await client.pushPrompt('', 42 as never)).toEqual({ refused: 'pushPrompt: an id is required' });
+  expect(await client.pushPrompt(conv.key, 42 as never)).toEqual({ refused: 'pushPrompt: a line is required' });
+});
+
+// A tool's plan edit tells the clients from inside the round, through the ctx's own
+// notify — before the tool returns and the round commits. The tool waits for its own
+// call's start to be drawn first, so a tell between the edit and the return can only come
+// from that line.
+test("a tool's plan edit tells the clients before the tool returns", async () => {
+  let edit!: () => void;
+  let finish!: () => void;
+  const mayEdit = new Promise<void>((resolve) => { edit = resolve; });
+  const held = new Promise<void>((resolve) => { finish = resolve; });
+  const planner = (make: Make) => make('planner', {
+    tools: [{
+      id: 'planner',
+      tools: [{ type: 'function', function: { name: 'plan_now', description: 'Write the plan, then wait.', parameters: { type: 'object', properties: {} } } }],
+      exec: async (_name: string, _args: Record<string, unknown>, ctx: Record<string, unknown>) => {
+        await mayEdit;
+        (ctx.plan as { exec: (args: Record<string, unknown>, notify: () => void) => string }).exec({ action: 'add', items: ['write it'] }, ctx.notify as () => void);
+        await held;
+        return 'planned';
+      },
+    }],
+  } as never);
+  const model = new ScriptedModel();
+  model.script([{ tool: 'plan_now', args: {} }], [{ text: 'Planned.' }]);
+  const { rig, client, conv, id } = clientOn(model, { guests: (make) => [planner(make)] });
+  const seen: string[][] = [];
+  client.subscribe(() => {
+    const info = client.snapshot().conversations.find((c) => c.id === id);
+    seen.push((info?.snap.plan ?? []).map((t) => t.text));
+  });
+
+  await client.send(id, 'plan it');
+  // The call's own start is drawn (its label) before the plan is written.
+  await rig.until(() => client.draw(id).activity.label.includes('plan_now'), 5_000);
+  edit();
+  await rig.until(() => seen.some((plan) => plan.includes('write it')), 5_000);
+  // The tool is still holding: the plan was pushed by the edit's notify, not by a movement
+  // the tool's return would draw.
+  expect(conv.busy).toBe(true);
+  finish();
+  await rig.until(() => !conv.busy);
+  expect(conv.plan.snapshot().map((t) => t.text)).toEqual(['write it']);
 });

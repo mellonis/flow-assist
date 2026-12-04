@@ -52,6 +52,27 @@ async function stepAuto(ui: Awaited<ReturnType<typeof boot>>, times = 1) {
   for (let i = 0; i < times; i++) { ui.backend.press({ name: 'tab', shift: true }); await settle(); }
 }
 
+test('two ⇧⇥ with no settle between count twice when the brain answers later', async () => {
+  // A door that answers like a socket: the mode the brain applies lands in the read side
+  // on a later tick, so the second key of one tick cannot see the first's push.
+  const later = (local: import('../server/protocol.ts').BrainClient): import('../server/protocol.ts').BrainClient =>
+    new Proxy(local, {
+      get(target, prop, receiver) {
+        if (prop === 'setAutoMode') return (id: string, mode: 'ask' | 'reads' | 'all') => new Promise((resolve) => { setTimeout(() => { void target.setAutoMode(id, mode).then(resolve); }, 20); });
+        const value = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  const ui = await bootApp(new ScriptedModel(), 110, 30, undefined, {}, { brainClient: later });
+  await ui.press('F');
+  expect(shownMode(ui.backend.lastFrame)).toBeNull();
+  ui.backend.press({ name: 'tab', shift: true });
+  ui.backend.press({ name: 'tab', shift: true });
+  await settleUntil(() => shownMode(ui.backend.lastFrame) === 'writes');
+  expect(shownMode(ui.backend.lastFrame)).toBe('writes');
+  ui.app.unmount();
+});
+
 test('reads: a read runs by itself, a write still stops — and the hint line says the mode', async () => {
   const model = new ScriptedModel();
   model.script(

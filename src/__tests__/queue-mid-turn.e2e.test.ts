@@ -61,6 +61,38 @@ test('⇥ on the empty field says the queued message is held to the turn\'s end'
   await settleUntil(() => ui.backend.lastFrame.includes('Now the other file.'));
 });
 
+test('two ⇥ in one tick hold the last line and then let it go again when the brain answers later', async () => {
+  // A door that answers like a socket: the hold the brain applies lands in the read side
+  // on a later tick, so the second key of one tick cannot see the first's push.
+  const later = (local: import('../server/protocol.ts').BrainClient): import('../server/protocol.ts').BrainClient =>
+    new Proxy(local, {
+      get(target, prop, receiver) {
+        if (prop === 'holdQueue') return (id: string) => new Promise((resolve) => { setTimeout(() => { void target.holdQueue(id).then(resolve); }, 20); });
+        if (prop === 'releaseQueue') return (id: string) => new Promise((resolve) => { setTimeout(() => { void target.releaseQueue(id).then(resolve); }, 20); });
+        const value = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  const model = new ScriptedModel();
+  model.script([{ tool: 'datetime', args: {} }, { hold: true }], [{ text: 'Adjusted.' }]);
+  const ui = await bootApp(model, 120, 30, undefined, {}, { brainClient: later });
+  await ui.press('F');
+  await ui.type('do the long thing');
+  await ui.press('return');
+  await settle(6);
+  await ui.type('not there, the other file');
+  await ui.press('return');
+  expect(ui.backend.lastFrame).toContain('⇥ hold to end');
+  ui.backend.press({ name: 'tab' });
+  ui.backend.press({ name: 'tab' });
+  // Both answers land before the line is read: the net effect of two ⇥ is a let-go.
+  await settle(20);
+  expect(ui.backend.lastFrame).toContain('reaches the model after this step');
+  expect(ui.backend.lastFrame).not.toContain('held to the turn\'s end');
+  model.release();
+  await settleUntil(() => ui.backend.lastFrame.includes('Adjusted.'));
+});
+
 test('the queue line describes the last message: a correction typed after a held one goes after this step', async () => {
   const { model, ui } = await heldTurn();
   await ui.press('tab'); // this note, and only it, goes at the turn's end

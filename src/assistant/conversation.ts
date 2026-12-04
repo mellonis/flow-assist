@@ -1202,9 +1202,10 @@ export class Conversation {
 
   // A tool's own change to state the READ SIDE carries and no row draws (the plan): the
   // local screen redraws through the services' notify, and every client of this brain
-  // hears the conversation move — a daemon's client is pushed a new snapshot and reads
-  // the plan from the engine verb.
-  noticeStateChange(): void { this.changed(true); }
+  // hears the conversation move — a daemon's client is pushed a new snapshot with the new
+  // plan. The change coalesces as any other does (`changed`), so a turn tells once per
+  // macrotask: the plan reaches the clients while the round still runs, not at its commit.
+  noticeStateChange(): void { this.changed(); }
 
   // A change marks the session to be written like any other edit, so a kill right after
   // the key keeps it; `save` false for the opening of a saved session, which has just
@@ -2179,7 +2180,7 @@ export class Conversation {
   // delivery and the queue line share. The rule is pure (`./queue-wait.ts`), so a client
   // reading the queue off the read side draws the same boundary the brain delivers by.
   queueWait(list: readonly Queued[], at: number): QueueWait {
-    return queueWait(list, at, (text) => imagesInText(text, this.images).length > 0);
+    return queueWait(list, at, (m) => imagesInText(m.text, this.images).length > 0);
   }
   syncQueue(): void { this.queuedDrawn = this.queue.slice(); this.changed(true); this.deps.notify(); }
   // ⏎ while an answer is coming: queued instead of dropped.

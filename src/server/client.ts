@@ -16,7 +16,7 @@ import { WIRE_V } from '@flow-assist/wire';
 import { inModelShell } from '../config/load.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConnectionState, ConvDraw, ConversationInfo, EngineState, MarkReadOutcome, RowData, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConnectionState, ConvDraw, ConversationInfo, EngineState, MarkReadOutcome, RestoreQueueOutcome, RowData, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -55,8 +55,8 @@ const emptySnapshot = (): BrainSnapshot => ({ conversations: [] });
 const sameDraw = (a: ConvDraw, b: ConvDraw): boolean =>
   a.messages === b.messages && a.status === b.status && a.busy === b.busy && a.autoMode === b.autoMode
   && a.continueOffer === b.continueOffer && a.emptyAnswer === b.emptyAnswer && a.version === b.version
-  && JSON.stringify([a.activity, a.pendingConfirm, a.pendingQuestion, a.queued, a.ask, a.tree])
-    === JSON.stringify([b.activity, b.pendingConfirm, b.pendingQuestion, b.queued, b.ask, b.tree]);
+  && JSON.stringify([a.activity, a.pendingConfirm, a.pendingQuestion, a.queued, a.ask, a.tree, a.plan, a.prompts, a.shellCwd])
+    === JSON.stringify([b.activity, b.pendingConfirm, b.pendingQuestion, b.queued, b.ask, b.tree, b.plan, b.prompts, b.shellCwd]);
 
 // The outcome an answer verb's reply carries: the `outcome` object the daemon writes, else
 // the older bare words (`ok`, `stale`, `error`) a wagon-1 daemon answers with. One shape
@@ -344,7 +344,16 @@ export class SocketBrainClient implements BrainClient {
       this.pending.set(n, {
         body,
         read: true,
-        take: (got) => resolve(got.engine as EngineState),
+        take: (got) => {
+          const state = got.engine as EngineState | undefined;
+          // A malformed `ok` never reaches the screen as `undefined`: the read it asked
+          // for is refused in the verb's own name, and the last pushed state stands.
+          if (!state || !Array.isArray(state.plan) || !Array.isArray(state.prompts) || !Array.isArray(state.queue)) {
+            reject(new Error('engine: the daemon answered without the state'));
+            return;
+          }
+          resolve(state);
+        },
         fail: reject,
         lost: () => { /* a read is asked again on the next connection */ },
       });
@@ -368,6 +377,39 @@ export class SocketBrainClient implements BrainClient {
 
   pushPrompt(id: string, line: string): Promise<WriteOutcome> {
     return this.writeOp('pushPrompt', { op: 'pushPrompt', id, line });
+  }
+
+  // The queue's exits are actions: each removes line(s) from the brain's queue once, and a
+  // frame lost with the connection is refused, never repeated (a line taken twice is not a
+  // line the person saw). The reply carries the line(s), redacted by the daemon.
+  takeBackLast(id: string): Promise<TakeBackOutcome> {
+    return new Promise<TakeBackOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'takeBackLast', id };
+      this.pending.set(n, {
+        body,
+        take: (got) => resolve({ ok: true, text: typeof got.text === 'string' ? got.text : null }),
+        refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'takeBackLast: the daemon refused the request' }),
+        fail: (e) => resolve({ refused: `takeBackLast: ${e.message}` }),
+        lost: () => resolve({ refused: 'takeBackLast: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+
+  restoreQueue(id: string): Promise<RestoreQueueOutcome> {
+    return new Promise<RestoreQueueOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'restoreQueue', id };
+      this.pending.set(n, {
+        body,
+        take: (got) => resolve({ ok: true, texts: Array.isArray(got.texts) ? got.texts as string[] : [] }),
+        refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'restoreQueue: the daemon refused the request' }),
+        fail: (e) => resolve({ refused: `restoreQueue: ${e.message}` }),
+        lost: () => resolve({ refused: 'restoreQueue: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
   }
 
   // The person's own words into a living session. The origin is what THIS process can

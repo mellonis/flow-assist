@@ -39,7 +39,11 @@ const TreeNodeData = z.looseObject({
 const QueuedData = z.looseObject({
   text: z.string(),
   hold: z.boolean().optional(),
-}).meta({ id: 'QueuedData', description: 'A message the person sent while something ran, and whether it was held to the turn end.' });
+  // The line names an image the conversation holds: it waits for the turn's end and
+  // keeps the lines behind it waiting (`queueWait`), so a screen draws the boundary
+  // without the conversation's images map.
+  image: z.boolean().optional(),
+}).meta({ id: 'QueuedData', description: 'A message the person sent while something ran, whether it was held to the turn end, and whether it names an image.' });
 
 const AskOption = z.looseObject({
   label: z.string(),
@@ -107,6 +111,14 @@ const Activity = z.looseObject({
   turnTokens: z.number(),
 }).meta({ id: 'Activity', description: 'What runs now, as the status line draws it.' });
 
+// One item of the assistant's task plan, as the `todo` tool keeps it: a stable id (`t1`,
+// `t2`, …), its text and the state it is in. The chat draws the plan in this order.
+const TodoItem = z.looseObject({
+  id: z.string(),
+  text: z.string(),
+  status: z.enum(['pending', 'in_progress', 'done']),
+}).meta({ id: 'TodoItem', description: "One item of the assistant's task plan." });
+
 const SnapData = z.looseObject({
   version: z.number(),
   busy: z.enum(['turn', 'shell', 'interactive', 'command']).nullable(),
@@ -117,7 +129,13 @@ const SnapData = z.looseObject({
   autoMode: z.enum(['ask', 'reads', 'all']),
   continueOffer: z.boolean(),
   emptyAnswer: z.boolean(),
-}).meta({ id: 'SnapData', description: 'The drawn state of a conversation beyond its transcript and its list fields.' });
+  // The engine state a screen draws, pushed with the read side: the plan snapshot, the
+  // ↑/↓ history and the shell's working directory. Optional so a client from before this
+  // field parses; absent is "the brain has not answered yet", never a guessed value.
+  plan: z.array(TodoItem).optional(),
+  prompts: z.array(z.string()).optional(),
+  shellCwd: z.string().optional(),
+}).meta({ id: 'SnapData', description: 'The drawn state of a conversation beyond its transcript and its list fields, and the engine state a screen draws.' });
 
 const ConversationInfo = z.looseObject({
   id: z.string(),
@@ -199,18 +217,11 @@ const Attached = z.looseObject({
   rows: z.array(AttachedRows),
 }).meta({ id: 'Attached', description: 'What a client reclaims when it (re)connects.' });
 
-// One item of the assistant's task plan, as the `todo` tool keeps it: a stable id (`t1`,
-// `t2`, …), its text and the state it is in. The chat draws the plan in this order.
-const TodoItem = z.looseObject({
-  id: z.string(),
-  text: z.string(),
-  status: z.enum(['pending', 'in_progress', 'done']),
-}).meta({ id: 'TodoItem', description: "One item of the assistant's task plan." });
-
 // The state a conversation's engine holds beyond what the read side already lists: the
 // plan snapshot, the prompt history ↑/↓ walks, the queued texts, the auto mode and the
-// shell's working directory. The environment is NOT here — it may carry a secret, and it
-// is a separate verb the interactive `!!` spawn alone may read.
+// shell's working directory. The environment is never here: it may carry a secret, and
+// the terminal's interactive `!!` is the only thing that reads it, through the shell
+// task's own verb.
 const EngineState = z.looseObject({
   plan: z.array(TodoItem),
   prompts: z.array(z.string()),
@@ -357,6 +368,11 @@ const SetAutoModeRequest = request({ op: z.literal('setAutoMode'), id: z.string(
 const HoldQueueRequest = request({ op: z.literal('holdQueue'), id: z.string() }).meta({ id: 'HoldQueueRequest' });
 const ReleaseQueueRequest = request({ op: z.literal('releaseQueue'), id: z.string() }).meta({ id: 'ReleaseQueueRequest' });
 const PushPromptRequest = request({ op: z.literal('pushPrompt'), id: z.string(), line: z.string() }).meta({ id: 'PushPromptRequest' });
+// The queue's exits: ↑ takes the last queued line back for editing and a failed run hands
+// the whole queue back to the field. The answer carries the line(s), redacted at the
+// boundary like every line that leaves the daemon.
+const TakeBackLastRequest = request({ op: z.literal('takeBackLast'), id: z.string() }).meta({ id: 'TakeBackLastRequest' });
+const RestoreQueueRequest = request({ op: z.literal('restoreQueue'), id: z.string() }).meta({ id: 'RestoreQueueRequest' });
 
 export const WireRequest = z.discriminatedUnion('op', [
   SnapshotRequest, AttachRequest, SubscribeRequest, EventsRequest,
@@ -365,6 +381,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   SessionsRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
   AskConfirmRequest, AskUserRequest, EnqueueRequest, ResumeRequest, PostRequest,
   EngineRequest, SetAutoModeRequest, HoldQueueRequest, ReleaseQueueRequest, PushPromptRequest,
+  TakeBackLastRequest, RestoreQueueRequest,
 ]).meta({ id: 'WireRequest', description: 'One request: a verb and its arguments, matched to its reply by `n`.' });
 
 // ─── the answer ─────────────────────────────────────────────────────────────
@@ -380,6 +397,10 @@ const OkReply = z.looseObject({
   sessions: z.array(SessionRow).optional(),
   state: AskState.optional(),
   engine: EngineState.optional(),
+  // A queue exit's answer: the line ↑ took back (null — nothing was queued) or the texts a
+  // failed run handed to the field.
+  text: z.string().nullable().optional(),
+  texts: z.array(z.string()).optional(),
   outcome: AnswerOutcome.optional(),
 }).meta({ id: 'OkReply' });
 
@@ -408,4 +429,4 @@ export const WireFrame = z.union([WireRequest, WireReply, WirePush]).meta({ id: 
 /** The frame schemas, under the names a consumer asks for them. */
 export const wireSchemas = { frame: WireFrame, request: WireRequest, reply: WireReply, push: WirePush } as const;
 
-export { Attached, BrainEvent, BrainSnapshot, ConversationInfo, EndData, Outcome, RowData, SessionRow };
+export { Attached, BrainEvent, BrainSnapshot, ConversationInfo, EndData, Outcome, RowData, SessionRow, TodoItem };

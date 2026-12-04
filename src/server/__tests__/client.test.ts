@@ -461,3 +461,37 @@ test('a handshake refused while the daemon stops ends down, never refused(unknow
   expect(brainLostLine(client.connection)).toBe(BRAIN_GONE);
   expect(String(client.connection)).not.toContain('refused');
 });
+
+// The engine read is a read: its answer is the state or a refusal, never `undefined` on a
+// malformed `ok` that would leave the screen dereferencing a missing plan.
+test('the engine read refuses an answer that carries no state', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const asked = client.engine('desk');
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'engine'), 2_000, 'the engine frame');
+  const frame = conns[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).find((f) => f.op === 'engine')!;
+  conns[0]!.say({ n: frame.n, ok: true });
+  await expect(asked).rejects.toThrow('engine: the daemon answered without the state');
+});
+
+// The queue's exits answer with the line(s) the brain removed from its queue; `null` is an
+// empty queue, not a failure.
+test('the queue exits carry the lines the brain hands back', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+  const reply = async (op: string, body: Record<string, unknown>, run: () => Promise<unknown>): Promise<unknown> => {
+    const asked = run();
+    await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === op), 2_000, `the ${op} frame`);
+    const frame = conns[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).filter((f) => f.op === op).at(-1)!;
+    conns[0]!.say({ n: frame.n, ok: true, ...body });
+    return asked;
+  };
+  expect(await reply('takeBackLast', { text: 'next' }, () => client.takeBackLast('desk'))).toEqual({ ok: true, text: 'next' });
+  expect(await reply('takeBackLast', { text: null }, () => client.takeBackLast('desk'))).toEqual({ ok: true, text: null });
+  expect(await reply('restoreQueue', { texts: ['one', 'two'] }, () => client.restoreQueue('desk'))).toEqual({ ok: true, texts: ['one', 'two'] });
+});

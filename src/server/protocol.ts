@@ -97,10 +97,14 @@ export interface TreeNodeData {
   shell?: ShellData;
 }
 
-// A message the person sent while something ran, and whether ⇥ held it to the turn's end.
+// A message the person sent while something ran, whether ⇥ held it to the turn's end, and
+// whether it names an image the conversation holds — a line that waits for the turn's end
+// and keeps the lines behind it waiting too (`queueWait`'s rule), carried so a screen
+// draws the boundary without the conversation's images map.
 export interface QueuedData {
   text: string;
   hold?: boolean;
+  image?: boolean;
 }
 
 // What waits for the person in a conversation: its own y/n or question, else the oldest
@@ -131,10 +135,16 @@ export interface SnapData {
   activity: import('../assistant/conversation-types.js').Activity;
   pendingConfirm: import('../assistant/conversation-types.js').PendingConfirm | null;
   pendingQuestion: import('../assistant/ask.js').AskState | null;
-  queued: Array<import('../assistant/conversation-types.js').Queued>;
+  queued: QueuedData[];
   autoMode: import('../assistant/auto.js').AutoMode;
   continueOffer: boolean;
   emptyAnswer: boolean;
+  // The engine state a screen draws, pushed with the read side: the plan snapshot, the
+  // ↑/↓ history and the shell's working directory. Absent is "the brain has not answered
+  // yet" — a screen never invents one from its own config.
+  plan?: import('../assistant/plan.js').TodoItem[];
+  prompts?: string[];
+  shellCwd?: string;
 }
 
 // What one conversation draws, under the id its events carry: the transcript as it stands
@@ -265,10 +275,18 @@ export type { WriteOrigin } from '../assistant/conversation-types.js';
 // carries, or refused in the failing verb's own words.
 export type WriteOutcome = { ok: true } | { refused: string };
 
+// What a queue exit did: the line ↑ handed back (`null` — nothing was queued, the queue's
+// own state, never a failure), or the texts a failed run restored to the field, or a
+// refusal in the verb's own words.
+export type TakeBackOutcome = { ok: true; text: string | null } | { refused: string };
+export type RestoreQueueOutcome = { ok: true; texts: string[] } | { refused: string };
+
 // The engine state of one conversation, as its brain holds it: the plan snapshot the chat
 // draws, the prompt history ↑/↓ walks, the queued texts, the auto mode and the shell's
-// working directory. The environment is NOT here under any spelling: it may carry a
-// secret, and `shellEnv` is the one verb a status line never reads.
+// working directory. The display reads the mode from the snapshot's `autoMode`; this is
+// the same value in a fresh read outside a push. The environment is never here under any
+// spelling: it may carry a secret, and the terminal's `!!` is the only thing that reads
+// it, through the shell task's own verb.
 export interface EngineState {
   plan: import('../assistant/plan.js').TodoItem[];
   prompts: string[];
@@ -356,6 +374,13 @@ export interface BrainClient {
   // queue with nothing queued is refused in the verb's own words.
   holdQueue(id: string): Promise<WriteOutcome>;
   releaseQueue(id: string): Promise<WriteOutcome>;
+  // ↑ on an empty field: the last queued line back for editing, removed from the brain's
+  // queue. `text: null` is a queue with nothing queued — the queue's own state, never a
+  // failure. The line leaves the brain like every line that crosses a socket: redacted.
+  takeBackLast(id: string): Promise<TakeBackOutcome>;
+  // A failed run hands its whole queue back to the field, in order, and the brain's queue
+  // is emptied; an empty queue answers `texts: []`.
+  restoreQueue(id: string): Promise<RestoreQueueOutcome>;
   // A submitted line into the conversation's ↑/↓ history — a `/command` the chat runs
   // itself — with `pushHistory`'s own rule (no empty line, no entry twice in a row). The
   // history is the brain's: it rides the session file, and a reconnect's engine read
