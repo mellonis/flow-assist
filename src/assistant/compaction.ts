@@ -57,15 +57,15 @@ export function compactionInstruction(compactedTokens = 0): string {
 // or command named — a code span, an identifier, a work verb — with an outcome word
 // ("`pmt deploy` — Declined"), or a commit named by its hash beside a commit or work
 // word ("commit a1b2c3d … — src/engine.pm", "Shipped the parser fix in 4f2a9c1").
-// "Ran the tests" and "Implemented the widget" carry none of it; a negative result is
-// a result.
+// "Ran the tests", "The tests pass" and "Implemented the widget" carry none of it —
+// a test claim names its call or its count; a negative result is a result.
 const RESULT_COUNT = /\b\d[\d,_]*(?:\.\d+)?[ \t]+(?:tests?|checks?|specs?|cases?)?[ \t]*(?:pass(?:ed)?|fail(?:ed|ures?)?)\b|\b(?:pass(?:ed)?|fail(?:ed|ures?)?)\s*[:=#]?\s*\d/i;
 const OUTCOME_WORD = /\b(?:pass(?:ed)?|fail(?:ed|ures?)?|ok|succe(?:ss|eded)\w*|errors?|declin\w*|reject\w*|refus\w*|worked)\b/i;
-const NAMED_WORK = /`[^`\n]+`|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|\b(?:writ\w*|read\w*|run\w*|ran|test\w*|build\w*|check\w*|command\w*|call\w*|todo|tool\w*|deploy\w*|lint\w*|install\w*|commit\w*|fix\w*|shipp\w*|merg\w*|land\w*)\b/i;
-// A commit named by its abbreviation: a word of hex, 7–40 characters, holding a digit
-// and an a–f letter together. "4f2a9c1" names one; "decade", "123456" and "20261203"
-// name nothing.
-const HEX_WORD = /\b[0-9a-f]{7,40}\b/gi;
+const NAMED_WORK = /`[^`\n]+`|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|\b(?:writ\w*|read\w*|run\w*|ran|build\w*|check\w*|command\w*|call\w*|todo|tool\w*|deploy\w*|lint\w*|install\w*|commit\w*|fix\w*|shipp\w*|merg\w*|land\w*)\b/i;
+// A commit named by its abbreviation: a word of hex, 6–40 characters, holding a digit
+// and an a–f letter together — six is git's shortest unambiguous abbreviation. "2d4e39"
+// names one; "decade", "123456", "20261203" and the five-figure "4f2a9" name nothing.
+const HEX_WORD = /\b[0-9a-f]{6,40}\b/gi;
 const hasCommitHash = (line: string) => {
   for (const m of line.matchAll(HEX_WORD)) if (/\d/.test(m[0]) && /[a-f]/i.test(m[0])) return true;
   return false;
@@ -161,7 +161,12 @@ export function summaryProblem(summary: string, compactedTokens: number): string
     problems.push(`it is too short — ${text.length} characters for ~${Math.round(compactedTokens / 1000)}k tokens compacted`);
   }
   for (const claim of doneClaims(text)) {
-    if (!hasResult(claim)) problems.push(`its Done line "${claim}" carries no result behind it`);
+    if (hasResult(claim)) continue;
+    // A count of what sits below ("5 items") is not a claim and the retry must not ask
+    // for its result: it counts the lines, and the lines carry their own results.
+    problems.push(/^\d[\d,._]*\s+\w+$/.test(claim)
+      ? `its Done line "${claim}" is a count, not a claim — keep the lines it counts and drop the count`
+      : `its Done line "${claim}" carries no result behind it`);
   }
   return problems.length ? problems.join('; ') : null;
 }

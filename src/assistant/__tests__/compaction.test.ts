@@ -40,6 +40,16 @@ test('a done line with its result passes', () => {
   expect(summaryProblem(lanes(['`pmt deploy` — Declined', 'the write to src/api.ts returned Error']), 100)).toBeNull();
 });
 
+test('a bare statement about the tests carries no result — name the call or the count', () => {
+  // "The tests pass" states an outcome about nothing that was seen: no call, no count.
+  expect(summaryProblem(lanes(['The tests pass']), 100)).toContain('The tests pass');
+  // Its negative twin is just as unverifiable.
+  expect(summaryProblem(lanes(['The tests fail']), 100)).toContain('The tests fail');
+  // The named call with its outcome, or the count, is the result.
+  expect(summaryProblem(lanes(['`bun test` passed']), 100)).toBeNull();
+  expect(summaryProblem(lanes(['all 27 tests pass']), 100)).toBeNull();
+});
+
 test('the claim riding a heading tail is checked like any Done line', () => {
   // The tail is the lane's first claim: `## Done (verified): …` is not a way to state
   // something unverified without answering for it.
@@ -56,6 +66,24 @@ test('the claim riding a heading tail is checked like any Done line', () => {
   expect(p).toMatch(/Done line/);
   expect(p).toContain('implemented the widget');
   expect(summaryProblem(tails('## Done (verified): implemented the widget — bun test, 137 pass'), 100)).toBeNull();
+});
+
+test('a count tail is refused as a count, not as a claim', () => {
+  // A count of the lines below makes no claim of its own — the retry names it a count,
+  // and the lines below carry their own results.
+  const summary = [
+    '## Goal', 'Port the engine to the new toolchain.',
+    '## Done (verified): 5 items',
+    '- Ran bun test — 137 pass',
+    '- `pmt deploy` — Declined',
+    '## Claims', '- `pmt test castling` should work on the new toolchain.',
+    '## Promises', 'none',
+    '## In progress', 'Castling. Next step: run `pmt test castling`.',
+    '## Open decisions', 'none',
+    '## Facts learned', '- `pmt` needs `--std 2`.',
+  ].join('\n');
+  const p = summaryProblem(summary, 100);
+  expect(p).toContain('is a count, not a claim');
 });
 
 test('a Done line that begins with a section word claims instead of hiding', () => {
@@ -215,6 +243,10 @@ test('a done line naming a commit by its hash carries its receipt', () => {
   // file path, or the commit named inline.
   expect(summaryProblem(lanes(['commit a1b2c3d "engine: moves" — src/engine.pm']), 100)).toBeNull();
   expect(summaryProblem(lanes(['Shipped the parser fix in 4f2a9c1']), 100)).toBeNull();
+  // Six is the shortest unambiguous abbreviation and names a commit too; five figures
+  // name nothing.
+  expect(summaryProblem(lanes(['Shipped the fix in 2d4e39']), 100)).toBeNull();
+  expect(summaryProblem(lanes(['Shipped the fix in 4f2a9']), 100)).toContain('4f2a9');
   // The shape is a hash beside a commit or work word — not a bare statement, which
   // stays refused.
   expect(summaryProblem(lanes(['Ran the tests']), 100)).toContain('Ran the tests');

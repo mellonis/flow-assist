@@ -5,6 +5,12 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **A statement about the tests is no result; a six-letter hash names a commit.** The
+  handoff gate wants a count ("137 pass") or a named call ("`bun test` passed") behind
+  a Done line — "The tests pass" carries none of it. Six hex figures, git's shortest
+  unambiguous abbreviation, name a commit as seven do. And a count tail on a Done
+  heading ("5 items") is refused as a count: the retry says so, the lines below carry
+  their own results.
 - **"none" is honest only as the lane's emptiness.** A `Done` lane whose one claim is
   "none" says nothing was seen and passes; beside other claims — a bullet or a Done
   tail — a "none" line is a claim like any other and owes its result.
