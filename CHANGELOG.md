@@ -5,6 +5,12 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **The handoff carries the design's unassigned promises.** The compaction handoff has a
+  `Promises` lane beside `Claims`: what the design promised that no task carries — one
+  unassigned promise per line, each with its design line — or `none` when every promise
+  has a task or a recorded decision. A dropped design line reaches the next model even
+  when the conversation around it is folded away.
+
 - **An unassigned promise has its own line on screen and in the model's block.** An
   open promise follows the plan items in the drawn `▾ plan` block — up to three
   `◇ source` rows and a `+N promises` count — and the one-row fallback names the first

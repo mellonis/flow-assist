@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SESSION_VERSION, newSessionId, saveSession } from '../assistant/sessions.ts';
 import { ScriptedModel, bootApp, handoff, settle } from './helpers/scripted';
-import { hereHome, hereProject } from './helpers/session-files';
+import { hereHome, hereProject, sessionFiles } from './helpers/session-files';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -44,7 +44,7 @@ test('the compaction asks for the handoff sections, carries the previous summary
   // The instruction is the handoff's, with every section; the conversation is one
   // user message of text, and there is no previous handoff yet.
   const first = system(model, 1);
-  for (const s of ['## Goal', '## Done (verified)', '## Claims', '## In progress', '## Open decisions', '## Facts learned']) expect(first).toContain(s);
+  for (const s of ['## Goal', '## Done (verified)', '## Claims', '## Promises', '## In progress', '## Open decisions', '## Facts learned']) expect(first).toContain(s);
   expect(first).toMatch(/no question to the person/);
   expect(req(model, 1).messages.map((m) => m.role)).toEqual(['system', 'user']);
   expect(userText(model, 1)).toContain('user: the first question');
@@ -88,7 +88,7 @@ test('an answer that is not a handoff is asked for once more, with the reason', 
   await ui.press('F');
   await ask(ui, 'the first question');
   await compact(ui);
-  expect(userText(model, 2)).toMatch(/not a usable handoff: it is missing the sections Goal, Done \(verified\), Claims, In progress, Open decisions, Facts learned/);
+  expect(userText(model, 2)).toMatch(/not a usable handoff: it is missing the sections Goal, Done \(verified\), Claims, Promises, In progress, Open decisions, Facts learned/);
   await ask(ui, 'the second question');
   expect(model.requests).toHaveLength(4); // one retry, not more
   expect(system(model, 3)).toContain('RETRIED');
@@ -162,4 +162,48 @@ test('a handoff that names the tags as code is stored whole', async () => {
   expect(model.requests).toHaveLength(3); // no retry
   expect(system(model, 2)).toContain('`<tool_call>`');
   expect(system(model, 2)).toContain('LAST-FACT');
+});
+
+test('an open promise survives the fold', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-sess-promise-'));
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'todo', args: { action: 'add', items: [{ text: 'count it', source: 'the unread counter' }] } }],
+    [{ tool: 'todo', args: { action: 'remove', id: 't1' } }],
+    [{ text: 'Dropped — the design line is a promise now.' }],
+    [{ text: handoff('FOLDED', '- the unread counter — count it') }],
+    [{ text: 'The next answer.' }],
+  );
+  const ui = await bootApp(model, 110, 30, undefined, { sessions: { dir } });
+  await ui.press('F');
+  await ask(ui, 'plan the counter');
+  await compact(ui);
+  await ask(ui, 'continue');
+  // The fold's handoff carries the dropped source in its own lane, and the session's
+  // plan block beside it still lists the promise.
+  const prompt = system(model, 4);
+  expect(prompt).toContain('## Promises');
+  expect(prompt).toContain('the unread counter — count it');
+  expect(prompt).toContain('Unassigned promises — each needs a task or a decision:');
+  expect(prompt).toContain('◇ the unread counter — count it');
+  // The promise rides the session state too, not only the summary the model wrote.
+  await new Promise((r) => setTimeout(r, 400)); // the save is 250 ms after the turn
+  const [file] = sessionFiles(dir);
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, file!), 'utf8'));
+  expect(saved.summary).toContain('## Promises');
+  expect(saved.summary).toContain('the unread counter');
+  expect(saved.promises).toEqual([{ source: 'the unread counter', text: 'count it' }]);
+  ui.app.unmount();
+
+  // A restart reopens the session: the block still lists the promise beside the handoff.
+  const after = new ScriptedModel();
+  after.script([{ text: 'Still here.' }]);
+  const back = await bootApp(after, 110, 30, undefined, { sessions: { dir } });
+  await settle(10);
+  await back.press('F');
+  await ask(back, 'after the restart');
+  const restored = system(after, 0);
+  expect(restored).toContain('Unassigned promises — each needs a task or a decision:');
+  expect(restored).toContain('◇ the unread counter — count it');
+  back.app.unmount();
 });

@@ -509,11 +509,13 @@ export async function bootApp(model: ScriptedModel, cols = 100, rows = 28, guest
 }
 
 // A summary in the shape a compaction accepts (src/assistant/compaction.ts): every
-// section under its heading, `mark` in the goal so a test can tell two apart.
-export const handoff = (mark: string): string => [
+// section under its heading, `mark` in the goal so a test can tell two apart, and the
+// promises lane's body given (`none` when the test has no promise to carry).
+export const handoff = (mark: string, promises = 'none'): string => [
   `## Goal\n${mark}`,
   '## Done (verified)\nnone',
   '## Claims\n- nothing committed yet',
+  `## Promises\n${promises}`,
   '## In progress\nNext step: answer the next question.',
   '## Open decisions\nnone',
   '## Facts learned\n- none yet',

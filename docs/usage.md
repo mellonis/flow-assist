@@ -1061,9 +1061,10 @@ provider's prompt cache is missed rarely; `/context` says how many items are stu
 
 `/compact` folds the conversation the assistant sees into a handoff — the goal, what is
 done (commits, paths, commands that worked), what is in progress and its next step, the
-open decisions, the facts learned — and a `── compacted ──` row marks the place; the
-screen keeps everything, and the summary opens under the row. The chat does it by
-itself before a request would pass 80% of the window the conversation measures against
+promises the design made that no task carries, the open decisions, the facts learned —
+and a `── compacted ──` row marks the place; the screen keeps everything, and the
+summary opens under the row. The chat does it by itself before a request would pass 80%
+of the window the conversation measures against
 (`ai.autoCompact.threshold`, 0.5–0.95 of that window — the window of the model the
 conversation runs, so `/model` moves it too; docs/config.md, "Models and roles"), between
 two requests so no tool call is parted from its result, and marks the row `auto`;

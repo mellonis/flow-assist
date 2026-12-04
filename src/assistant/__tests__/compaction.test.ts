@@ -9,6 +9,7 @@ const handoff = (extra = '') => [
   '## Goal', 'Port the engine to the new toolchain.',
   '## Done (verified)', '- commit a1b2c3d "engine: moves" — src/engine.pm; `pmt build` passed.',
   '## Claims', '- `pmt test castling` should work on the new toolchain.',
+  '## Promises', 'none',
   '## In progress', 'Castling. Next step: run `pmt test castling`.',
   '## Open decisions', 'none',
   '## Facts learned', '- `pmt` needs `--std 2`.',
@@ -20,6 +21,7 @@ const lanes = (done: string[], claims: string[] = []) => [
   '## Goal', 'Port the engine to the new toolchain.',
   '## Done (verified)', ...done.map((l) => `- ${l}`),
   '## Claims', ...claims.map((l) => `- ${l}`),
+  '## Promises', 'none',
   '## In progress', 'Castling. Next step: run `pmt test castling`.',
   '## Open decisions', 'none',
   '## Facts learned', '- `pmt` needs `--std 2`.',
@@ -45,6 +47,7 @@ test('the claim riding a heading tail is checked like any Done line', () => {
     '## Goal', 'Port the engine to the new toolchain.',
     doneHead,
     '## Claims', '- `pmt test castling` should work on the new toolchain.',
+    '## Promises', 'none',
     '## In progress', 'Castling. Next step: run `pmt test castling`.',
     '## Open decisions', 'none',
     '## Facts learned', '- `pmt` needs `--std 2`.',
@@ -96,6 +99,7 @@ test('a heading tail of another lane carries no receipt here', () => {
     '## Goal', 'Port the engine to the new toolchain.',
     '## Done (verified)', '**Claims:** The w key probably switches views.', '- Ran bun test — 137 pass',
     '## Claims', 'none',
+    '## Promises', 'none',
     '## In progress', 'Castling. Next step: run `pmt test castling`.',
     '## Open decisions', 'none',
     '## Facts learned', '- `pmt` needs `--std 2`.',
@@ -125,6 +129,7 @@ test('the done gate holds the class: one matrix of fragments and verdicts', () =
   const frame = (mid: string) => [
     '## Goal', 'Port the engine to the new toolchain.',
     mid,
+    '## Promises', 'none',
     '## In progress', 'Castling. Next step: run `pmt test castling`.',
     '## Open decisions', 'none',
     '## Facts learned', '- `pmt` needs `--std 2`.',
@@ -223,6 +228,33 @@ test('the sections carry both lanes', () => {
   expect(text).toMatch(/never a punishment/);
 });
 
+test('a summary with no Promises section is refused', () => {
+  // The lane is required like the rest: a handoff that folds a design promise away
+  // leaves the next model no place to read it.
+  const without = handoff().replace('## Promises\nnone\n', '');
+  expect(without).not.toContain('## Promises');
+  const p = summaryProblem(without, 100);
+  expect(p).toMatch(/missing the sections/);
+  expect(p).toContain('Promises');
+});
+
+test('a carried promise keeps its design line', () => {
+  // The summarizer is told to keep the design line a promise came from, and the gate
+  // accepts the lane beside the claims: a promise is not a Done claim and owes no
+  // result behind it.
+  expect(compactionInstruction()).toContain('## Promises — what the design promised that no task carries: an unassigned promise per line, each with its design line, "none" when every promise has a task or a recorded decision.');
+  const text = [
+    '## Goal', 'Port the engine to the new toolchain.',
+    '## Done (verified)', '- Ran bun test — 137 pass',
+    '## Claims', 'none',
+    '## Promises', '- the unread counter — show the count',
+    '## In progress', 'Castling. Next step: run `pmt test castling`.',
+    '## Open decisions', 'none',
+    '## Facts learned', '- `pmt` needs `--std 2`.',
+  ].join('\n');
+  expect(summaryProblem(text, 100)).toBeNull();
+});
+
 test('the instruction names every section, and asks for no question and no pleasantries', () => {
   const text = compactionInstruction();
   for (const s of HANDOFF_SECTIONS) expect(text).toContain(`## ${s}`);
@@ -238,7 +270,7 @@ test('a handoff with every section and a sensible size passes', () => {
 test('headings are found loosely: bold, a colon, another case', () => {
   // A heading that carries its statement in its tail answers for it: the `done` tail
   // here names its result, and the tails of the other lanes need none.
-  const loose = '**Goal:** x\n**done**: y — bun test, 137 pass\nClaims: The w key probably switches views.\nIN PROGRESS — z\nOpen questions: none\nFacts learned:\n- w';
+  const loose = '**Goal:** x\n**done**: y — bun test, 137 pass\nClaims: The w key probably switches views.\nPromises: none\nIN PROGRESS — z\nOpen questions: none\nFacts learned:\n- w';
   expect(summaryProblem(loose, 100)).toBeNull();
 });
 

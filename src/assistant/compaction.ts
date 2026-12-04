@@ -9,7 +9,7 @@
 
 import { estimateTokens } from './context-meter.js';
 
-export const HANDOFF_SECTIONS = ['Goal', 'Done (verified)', 'Claims', 'In progress', 'Open decisions', 'Facts learned'] as const;
+export const HANDOFF_SECTIONS = ['Goal', 'Done (verified)', 'Claims', 'Promises', 'In progress', 'Open decisions', 'Facts learned'] as const;
 
 // How each heading is recognised: at the start of a line, after any `#`, `*`, `_`
 // or list mark, in any case. "Done" answers for "Done (verified)" and "Open
@@ -18,6 +18,7 @@ const HEADING: Record<(typeof HANDOFF_SECTIONS)[number], RegExp> = {
   'Goal': /^[\s#*_>-]*goals?\b/im,
   'Done (verified)': /^[\s#*_>-]*done\b/im,
   'Claims': /^[\s#*_>-]*claims?\b/im,
+  'Promises': /^[\s#*_>-]*promises?\b/im,
   'In progress': /^[\s#*_>-]*in progress\b/im,
   'Open decisions': /^[\s#*_>-]*open (?:decisions|questions)\b/im,
   'Facts learned': /^[\s#*_>-]*facts\b/im,
@@ -43,6 +44,7 @@ export function compactionInstruction(compactedTokens = 0): string {
     '## Goal — what the person wants overall, in their terms.',
     '## Done (verified) — what is finished and was seen to be so. Every line names the result behind it: the commit (hash and subject) and the file path, the command and what it answered ("bun test — 137 pass", "`pmt deploy` — Declined"), the write that returned success.',
     '## Claims — what is believed but not verified: capabilities, what "should work", promises not yet checked. This lane is legal and honorable, never a punishment — a task that produced nothing observable is closed here honestly. Write "none" when there is nothing in it.',
+    '## Promises — what the design promised that no task carries: an unassigned promise per line, each with its design line, "none" when every promise has a task or a recorded decision.',
     '## In progress — what was being done when the conversation was cut, and the exact next step.',
     '## Open decisions — questions waiting for the person and choices not yet made; "none" when there are none.',
     '## Facts learned — pitfalls hit, conventions of this repository or project, commands and flags that work or fail, names and values that matter.',
@@ -81,6 +83,7 @@ const SPELLING: Record<(typeof HANDOFF_SECTIONS)[number], RegExp> = {
   'Goal': /^goals?(?![a-z])/i,
   'Done (verified)': /^(?:done \(verified\)|done)(?![a-z])/i,
   'Claims': /^claims?(?![a-z])/i,
+  'Promises': /^promises?(?![a-z])/i,
   'In progress': /^in progress(?![a-z])/i,
   'Open decisions': /^open (?:decisions|questions)(?![a-z])/i,
   'Facts learned': /^facts(?: learned)?(?![a-z])/i,
