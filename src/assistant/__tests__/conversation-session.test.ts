@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Conversation } from '../conversation.ts';
 import { journalRowsTo } from '../conversation-session.ts';
-import { readJournal } from '../journal.ts';
+import { readJournal, appendJournal } from '../journal.ts';
 import { SESSION_VERSION, journalPath, loadSession, newSessionId, projectHome, saveSession, sessionFingerprint, type Session } from '../sessions.ts';
 import { systemPromptOf } from '../conversation-turn.ts';
 import type { TodoItem } from '../plan.ts';
@@ -88,6 +88,30 @@ test('nothing said: no id, no file, and journal lines wait for the first thing k
   const lines = readJournal(journalPath(c.homes.get(id)!, id))!;
   expect(lines.map((l) => l.t)).toEqual(['start', 'row', 'row']);
   expect(lines[1]!.text).toBe('held');
+});
+
+test('the journal is walked onward as it grows, and a file shrunk is read whole again', () => {
+  const dir = tmp();
+  const deps = fakeDeps({ sessionsDir: () => dir });
+  const c = new Conversation(deps);
+  const id = c.journal({ t: 'row', role: 'user', text: 'first' }, { person: true });
+  const file = journalPath(c.homes.get(id)!, id);
+  const first = journalRowsTo(c, id);
+  expect(first.map((r) => r.t)).toEqual(['start', 'row']);
+  // Nothing new — the same record comes back.
+  expect(journalRowsTo(c, id)).toHaveLength(2);
+  // A line appended between reads is seen: the walk reads what the file gained.
+  appendJournal(file, { t: 'row', role: 'assistant', text: 'more' });
+  const rows = journalRowsTo(c, id);
+  expect(rows).toHaveLength(3);
+  expect(rows.at(-1)).toMatchObject({ t: 'row', text: 'more' });
+  expect(rows).toEqual(readJournal(file)!);
+  // The cache is not the caller's to change.
+  rows.push({ t: 'row', role: 'note', text: 'not in the file' });
+  expect(journalRowsTo(c, id)).toHaveLength(3);
+  // A file rewritten shorter is read whole again — the record as it stands at the call.
+  fs.writeFileSync(file, '{"t":"start","id":"x"}\n');
+  expect(journalRowsTo(c, id)).toEqual([{ t: 'start', id: 'x' }]);
 });
 
 test('a journal that exists but does not read is reported in the log', () => {

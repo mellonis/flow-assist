@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import type { ToolRun } from './agent.js';
 import { confirmFor, type ConfirmWrite } from './confirm-policy.js';
-import { appendJournal, callEndEvent, callStartEvent, readJournal, rowOf, type JournalEvent } from './journal.js';
+import { appendJournal, callEndEvent, callStartEvent, readJournal, readJournalSince, rowOf, type JournalEvent } from './journal.js';
 import { createRecallState, saveRecallState } from './recall.js';
 import {
   SESSION_VERSION, acquireLock, journalPath, newSessionId, projectHome, projectOf, releaseLock, saveSession,
@@ -200,15 +200,38 @@ export function journalToOwnFile(c: Conversation, ev: JournalEvent | null): void
 // a claim's receipt answers against the record as it was written (./receipts.ts). A
 // child that keeps no file routes its lines into a journal above and reads there; where
 // nothing journals there are no rows, and a reference resolves to nothing.
+//
+// What a conversation already read of a file it keeps: the journal is append-only, so
+// the next read of the same file walks only the lines it gained (readJournalSince) —
+// a `todo` call's every claim check would otherwise re-parse the whole record. A file
+// that shrank (rewritten) is read whole again. The rows returned are a copy — the cache
+// is not the caller's to change.
+const journalWalked = new WeakMap<Conversation, Map<string, { size: number; rows: JournalEvent[] }>>();
 export function journalRowsTo(c: Conversation, from: string): JournalEvent[] {
   try {
     const file = journalFileOf(c, from);
-    const rows = file ? readJournal(file) : null;
-    // `readJournal` answers null only when the read failed; a journal that is simply
-    // not there yet is nothing to report. A read that fails says so in the log, as a
-    // write that fails does.
-    if (file && rows === null && fs.existsSync(file)) c.deps.pushLog(`[session] journal not read: ${file}`);
-    return rows ?? [];
+    const fileRows = (read: () => JournalEvent[] | null): JournalEvent[] => {
+      // `readJournal` answers null only when the read failed; a journal that is simply
+      // not there yet is nothing to report. A read that fails says so in the log, as a
+      // write that fails does.
+      const rows = read();
+      if (rows === null && file && fs.existsSync(file)) c.deps.pushLog(`[session] journal not read: ${file}`);
+      return rows ?? [];
+    };
+    if (!file) return [];
+    const size = fs.statSync(file).size;
+    let byFile = journalWalked.get(c);
+    if (!byFile) journalWalked.set(c, (byFile = new Map()));
+    const hit = byFile.get(file);
+    if (hit?.size === size) return [...hit.rows];
+    if (hit && size > hit.size) {
+      hit.rows.push(...fileRows(() => readJournalSince(file, hit.size)));
+      hit.size = size;
+      return [...hit.rows];
+    }
+    const rows = fileRows(() => readJournal(file));
+    byFile.set(file, { size, rows });
+    return [...rows];
   } catch (e) { c.deps.pushLog(`[session] journal not read: ${(e as Error).message}`); return []; }
 }
 

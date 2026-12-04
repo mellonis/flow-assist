@@ -138,6 +138,30 @@ export function appendJournal(file: string, ev: JournalEvent): void {
 export function readJournal(file: string): JournalEvent[] | null {
   let raw: string;
   try { raw = fs.readFileSync(file, 'utf8'); } catch { return null; }
+  return parseJournalLines(raw);
+}
+
+// The events in the lines the file gained after byte `offset` — the same line rules as
+// `readJournal`. A call walks a journal it has already read only as far as it grew; the
+// offset is always a line boundary, because a line is appended whole (`appendJournal`).
+export function readJournalSince(file: string, offset: number): JournalEvent[] {
+  let raw: string;
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const size = fs.fstatSync(fd).size;
+      if (size <= offset) return [];
+      const buf = Buffer.alloc(size - offset);
+      fs.readSync(fd, buf, 0, buf.length, offset);
+      raw = buf.toString('utf8');
+    } finally { fs.closeSync(fd); }
+  } catch { return []; }
+  return parseJournalLines(raw);
+}
+
+// The rows one chunk of journal text holds: one JSON event per line, unparseable lines
+// (a write cut by a crash, a hand edit) skipped.
+function parseJournalLines(raw: string): JournalEvent[] {
   const out: JournalEvent[] = [];
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;

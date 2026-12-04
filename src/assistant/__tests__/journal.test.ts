@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { JOURNAL_LINE_MAX, appendJournal, exportMarkdown, outputJournal, journalLine, readJournal, rowOf, viewText, type JournalEvent } from '../journal.ts';
+import { JOURNAL_LINE_MAX, appendJournal, exportMarkdown, outputJournal, journalLine, readJournal, readJournalSince, rowOf, viewText, type JournalEvent } from '../journal.ts';
 import { renderConsole } from '../console-view.ts';
 import {
   JOURNAL_DAYS, KEEP_MESSAGES, SESSION_VERSION, acquireLock, loadSession, deleteSession, journalPath, makeLockToken, newSessionId, pruneSessions, removeSession,
@@ -10,6 +10,29 @@ import {
 } from '../sessions.ts';
 
 const tmp = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'journal-')), 'sessions');
+
+test('a walk onward reads only the lines the journal gained since the byte it names', () => {
+  const file = path.join(tmp(), 'walk.log.jsonl');
+  appendJournal(file, { t: 'row', role: 'user', text: 'first' });
+  appendJournal(file, { t: 'row', role: 'assistant', text: 'second' });
+  const size = fs.statSync(file).size;
+  // From the start: the whole record; from its end: nothing.
+  expect(readJournalSince(file, 0).map((r) => r.text)).toEqual(['first', 'second']);
+  expect(readJournalSince(file, size)).toEqual([]);
+  // What the file gained after the named byte is what the walk sees.
+  appendJournal(file, { t: 'row', role: 'user', text: 'third' });
+  expect(readJournalSince(file, size).map((r) => r.text)).toEqual(['third']);
+});
+
+test('a torn line is skipped on the walk, as a whole read skips it', () => {
+  const file = path.join(tmp(), 'torn.log.jsonl');
+  appendJournal(file, { t: 'row', role: 'user', text: 'first' });
+  const size = fs.statSync(file).size;
+  // A write cut by a crash: half a line, abandoned where it died, and a real line after.
+  fs.appendFileSync(file, '{"t":"row","role":"user","te\n{"t":"row","role":"assistant","text":"third"}\n');
+  expect(readJournalSince(file, size).map((r) => r.text)).toEqual(['third']);
+  expect(readJournal(file)!.map((r) => r.text)).toEqual(['first', 'third']);
+});
 const session = (over: Partial<Session> = {}): Session => ({
   version: SESSION_VERSION, id: newSessionId(), title: '', createdAt: '2026-09-21T10:00:00.000Z', updatedAt: '2026-09-21T10:00:00.000Z',
   messages: [{ role: 'user', content: 'вопрос' }], api: [{ role: 'user', content: 'вопрос' }],
