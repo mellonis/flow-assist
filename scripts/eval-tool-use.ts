@@ -71,7 +71,7 @@ const fakeRound = async (messages: ChatMessage[]): Promise<ChatRoundResult> => {
   if (last.role === 'tool') return { content: 'ok', reasoning: '', finishReason: 'stop', toolCalls: [] };
   const text = String(last.content);
   const call = (args: unknown) => ({ content: '', reasoning: '', finishReason: 'tool_calls', toolCalls: [{ id: `c${messages.length}`, name: 'todo', arguments: JSON.stringify(args) }] });
-  if (text.startsWith('Think of')) return call({ action: 'add', items: ['11', '22', '33', '44', '55', '66', '77'] });
+  if (text.startsWith('Think of')) return call({ action: 'add', items: ['11', '22', '33', '44', '55', '66', '77'].map((t) => ({ text: t, source: '<no source>' })) });
   const item = todoSnapshot().find((t) => t.text === text.trim());
   return call({ action: item?.status === 'in_progress' ? 'complete' : 'start', text: text.trim() });
 };

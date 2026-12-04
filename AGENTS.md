@@ -776,7 +776,10 @@ past incident may motivate a rule; keep the rule, drop the incident.
 - **The plan (`todo`) belongs to a conversation** (`createPlan`), `ctx.plan`;
   ids `t1`, `t2`, … never reused within a plan; the drawing follows PLAN ORDER
   with flowtty's checkbox glyphs and **no number beside an item** (a number on
-  screen is what the person and the model each read as something else). **A
+  screen is what the person and the model each read as something else). **Every
+  entry that creates or changes an item names its `source`** — the design line in
+  a few words, or `<no source>` — and the plan echoes it as `[← source]`; it is
+  saved and loaded with the item, never defaulted. **A
   transition into `done` carries evidence** — the ids of the tool calls that
   finished the item, each answered against the session's journal
   (`receipts.ts`: the record survives a compaction and a restart) — and is

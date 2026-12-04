@@ -5,6 +5,14 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **A plan item names the design line it implements.** Every `todo` entry that
+  creates or changes an item — `add`, `set`, `update` — names its `source`: a short
+  reference to the design line, or `<no source>` ("not from the design"). A call that
+  leaves it out is refused and the plan is left as it was, so a rewrite cannot quietly
+  erase a link; a plain-string `add` entry is refused on the same rule. `todo list`
+  echoes each stored source as `[← source]`, and the source is saved with the session
+  and loaded back with its item.
+
 - **A receipt resolves against the journal.** A claim's receipt is a reference to a
   tool call; it backs the claim when the session's journal recorded that call's result —
   the record that survives a compaction and a restart, where the live tool-result

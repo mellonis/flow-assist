@@ -10,29 +10,33 @@ import { toolArgsError } from '../tool-args';
 const recorded = (...ids: string[]) =>
   journalReceipts(ids.map((id) => callEndEvent({ id, name: 'run_command', args: {}, outcome: 'ok', detail: 'ran' }, {})));
 
+// A plan item names its source. These tests keep the behavior of a source-less plan by
+// naming the explicit "not from the design" marker.
+const noSource = (text: string) => ({ text, source: '<no source>' });
+
 test('a plan is its own: two of them never see each other', () => {
   const a = createPlan();
   const b = createPlan();
-  a.exec({ action: 'add', items: ['read the diff', 'run the tests'] });
+  a.exec({ action: 'add', items: [noSource('read the diff'), noSource('run the tests')] });
   expect(a.snapshot().map((t) => t.text)).toEqual(['read the diff', 'run the tests']);
   expect(b.snapshot()).toEqual([]);
   // Ids are per plan too.
-  b.exec({ action: 'add', text: 'unrelated' });
+  b.exec({ action: 'add', text: 'unrelated', source: '<no source>' });
   expect(b.snapshot()[0]!.id).toBe('t1');
 });
 
 test('reset empties the plan and restarts its ids', () => {
   const plan = createPlan();
-  plan.exec({ action: 'add', items: ['one', 'two'] });
+  plan.exec({ action: 'add', items: [noSource('one'), noSource('two')] });
   plan.reset();
   expect(plan.snapshot()).toEqual([]);
-  plan.exec({ action: 'add', text: 'fresh' });
+  plan.exec({ action: 'add', text: 'fresh', source: '<no source>' });
   expect(plan.snapshot()).toEqual([{ id: 't1', text: 'fresh', status: 'pending' }]);
 });
 
 test('a snapshot is a copy: a renderer cannot change the plan', () => {
   const plan = createPlan();
-  plan.exec({ action: 'add', text: 'one' });
+  plan.exec({ action: 'add', text: 'one', source: '<no source>' });
   plan.snapshot()[0]!.status = 'done';
   expect(plan.snapshot()[0]!.status).toBe('pending');
 });
@@ -42,7 +46,7 @@ test('notify fires on a change and not on a read', () => {
   let n = 0;
   plan.exec({ action: 'list' }, () => n++);
   expect(n).toBe(0);
-  plan.exec({ action: 'add', text: 'one' }, () => n++);
+  plan.exec({ action: 'add', text: 'one', source: '<no source>' }, () => n++);
   plan.exec({ action: 'start', text: 'one' }, () => n++);
   expect(n).toBe(2);
 });
@@ -54,15 +58,15 @@ test('the todo tool writes to the plan in its context, not to a shared one', asy
   assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as never });
   const mine = createPlan();
   const theirs = createPlan();
-  await execChatTool('todo', { action: 'add', text: 'mine' }, { plan: mine });
-  await execChatTool('todo', { action: 'add', text: 'theirs' }, { plan: theirs });
+  await execChatTool('todo', { action: 'add', text: 'mine', source: '<no source>' }, { plan: mine });
+  await execChatTool('todo', { action: 'add', text: 'theirs', source: '<no source>' }, { plan: theirs });
   expect(mine.snapshot().map((t) => t.text)).toEqual(['mine']);
   expect(theirs.snapshot().map((t) => t.text)).toEqual(['theirs']);
 });
 
 test('the model reads the plan in its own order, each item by its id and state', () => {
   const plan = createPlan();
-  plan.exec({ action: 'add', items: ['read the diff', 'run the tests', 'write the summary'] });
+  plan.exec({ action: 'add', items: [noSource('read the diff'), noSource('run the tests'), noSource('write the summary')] });
   plan.exec({ action: 'complete', id: 't3', evidence: ['call_1'] }, undefined, recorded('call_1'));
   plan.exec({ action: 'start', text: 'run the tests' });
   // Plan order, never grouped by state; ids, never a position on screen.
@@ -75,26 +79,26 @@ test('the model reads the plan in its own order, each item by its id and state',
 
 test('a replaced plan starts its ids fresh; items kept by text keep theirs', () => {
   const plan = createPlan();
-  plan.exec({ action: 'add', items: ['a', 'b', 'c', 'd', 'e'] });
-  plan.exec({ action: 'set', todos: [{ text: 'b', status: 'done', evidence: ['call_1'] }, { text: 'x' }] }, undefined, recorded('call_1'));
+  plan.exec({ action: 'add', items: [noSource('a'), noSource('b'), noSource('c'), noSource('d'), noSource('e')] });
+  plan.exec({ action: 'set', todos: [{ ...noSource('b'), status: 'done', evidence: ['call_1'] }, noSource('x')] }, undefined, recorded('call_1'));
   // b keeps t2; the new item takes the next id of THIS plan.
   expect(plan.snapshot().map((t) => t.id)).toEqual(['t2', 't6']);
   // A list that shares no item with the plan is a new plan: t1 again.
-  plan.exec({ action: 'set', todos: [{ text: 'first' }, { text: 'second' }] });
+  plan.exec({ action: 'set', todos: [noSource('first'), noSource('second')] });
   expect(plan.snapshot().map((t) => t.id)).toEqual(['t1', 't2']);
 });
 
 test('ids are never reused within a plan', () => {
   const plan = createPlan();
-  plan.exec({ action: 'add', items: ['a', 'b'] });
+  plan.exec({ action: 'add', items: [noSource('a'), noSource('b')] });
   plan.exec({ action: 'remove', id: 't2' });
-  plan.exec({ action: 'add', text: 'c' });
+  plan.exec({ action: 'add', text: 'c', source: '<no source>' });
   expect(plan.snapshot().map((t) => t.id)).toEqual(['t1', 't3']);
 });
 
 test('an item is found by its exact text, not by a fragment of it', () => {
   const plan = createPlan();
-  plan.exec({ action: 'add', items: ['item 32', 'item 33'] });
+  plan.exec({ action: 'add', items: [noSource('item 32'), noSource('item 33')] });
   expect(plan.exec({ action: 'start', text: '33' })).toContain('not found');
   expect(plan.exec({ action: 'start', text: 'Item 33' })).toContain('t2 · item 33 (in progress)');
 });
@@ -107,18 +111,18 @@ test('a plan saved with numeric ids loads, and the model may still name them by 
     { id: 't7', text: 'old seven', status: 'done' },
   ]);
   expect(plan.exec({ action: 'start', id: 5 })).toContain('t5 · old five (in progress)');
-  plan.exec({ action: 'add', text: 'new' });
+  plan.exec({ action: 'add', text: 'new', source: '<no source>' });
   expect(plan.snapshot().at(-1)!.id).toBe('t8');
 });
 
 test('the reminder is due while work is pending and nothing is in progress', () => {
   const plan = createPlan();
   expect(planReminder(plan)).toBeNull();
-  plan.exec({ action: 'add', items: ['a', 'b'] });
+  plan.exec({ action: 'add', items: [noSource('a'), noSource('b')] });
   expect(planReminder(plan)).toContain('todo');
   plan.exec({ action: 'start', id: 't1' });
   expect(planReminder(plan)).toBeNull();
-  plan.exec({ action: 'set', todos: [{ text: 'a', status: 'done', evidence: ['call_1'] }, { text: 'b', status: 'done', evidence: ['call_1'] }] }, undefined, recorded('call_1'));
+  plan.exec({ action: 'set', todos: [{ ...noSource('a'), status: 'done', evidence: ['call_1'] }, { ...noSource('b'), status: 'done', evidence: ['call_1'] }] }, undefined, recorded('call_1'));
   expect(planReminder(plan)).toBeNull();
 });
 
@@ -128,16 +132,16 @@ test('the todo schema takes an id as a string or an integer, and a number n name
   expect(toolArgsError('todo', def.function.parameters, { action: 'start', id: 't3' })).toBeNull();
   expect(toolArgsError('todo', def.function.parameters, { action: 'complete', id: 5 })).toBeNull();
   const plan = createPlan();
-  plan.exec({ action: 'add', items: ['a', 'b', 'c', 'd', 'e'] });
+  plan.exec({ action: 'add', items: [noSource('a'), noSource('b'), noSource('c'), noSource('d'), noSource('e')] });
   expect(plan.exec({ action: 'complete', id: 5, evidence: ['call_1'] }, undefined, recorded('call_1'))).toContain('☑ t5 · e (done)');
 });
 
 test('a set that only re-cases an item keeps its id', () => {
   const plan = createPlan();
-  plan.exec({ action: 'add', items: ['plan it', 'read the diff', 'run the tests'] });
+  plan.exec({ action: 'add', items: [noSource('plan it'), noSource('read the diff'), noSource('run the tests')] });
   // The first item dropped, the others re-cased: they are the same items, so this is
   // not a new plan and their ids stay.
-  plan.exec({ action: 'set', todos: [{ text: 'Read the diff', status: 'done', evidence: ['call_1'] }, { text: 'Run the tests' }] }, undefined, recorded('call_1'));
+  plan.exec({ action: 'set', todos: [{ ...noSource('Read the diff'), status: 'done', evidence: ['call_1'] }, noSource('Run the tests')] }, undefined, recorded('call_1'));
   expect(plan.snapshot()).toEqual([
     { id: 't2', text: 'Read the diff', status: 'done', evidence: ['call_1'] },
     { id: 't3', text: 'Run the tests', status: 'pending' },
@@ -146,7 +150,7 @@ test('a set that only re-cases an item keeps its id', () => {
 
 test('complete without evidence is refused', async () => {
   const plan = createPlan();
-  plan.exec({ action: 'add', items: ['ship it'] });
+  plan.exec({ action: 'add', items: [noSource('ship it')] });
   // Evidence named but no resolver reached the call: the claim is refused, and the
   // message says what is missing — something to resolve the named refs against.
   expect(plan.exec({ action: 'complete', id: 't1', evidence: ['call_1'] })).toBe(
@@ -160,7 +164,7 @@ test('complete without evidence is refused', async () => {
   expect(withoutRefs).toContain('☐ t1 · ship it (pending)'); // the plan rendered after the message
   // A bare `todo` call — no conversation, any evidence — refuses `done` the same way.
   assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as never });
-  await execChatTool('todo', { action: 'add', text: 'bare claim' }, {});
+  await execChatTool('todo', { action: 'add', text: 'bare claim', source: '<no source>' }, {});
   const bare = await execChatTool('todo', { action: 'complete', text: 'bare claim', evidence: ['call_1'] }, {});
   expect(bare).toContain('Plan item cannot be marked done: evidence was named but no conversation journal is reachable');
   const bareUnnamed = await execChatTool('todo', { action: 'complete', text: 'bare claim' }, {});
@@ -171,7 +175,7 @@ test('complete without evidence is refused', async () => {
 
 test('an unresolvable reference refuses and leaves the plan untouched', () => {
   const plan = createPlan();
-  plan.exec({ action: 'add', items: ['ship it'] });
+  plan.exec({ action: 'add', items: [noSource('ship it')] });
   plan.exec({ action: 'start', id: 't1' });
   const before = plan.snapshot();
   const out = plan.exec({ action: 'complete', id: 't1', evidence: ['call_ghost'] }, undefined, recorded('call_1'));
@@ -183,7 +187,7 @@ test('an unresolvable reference refuses and leaves the plan untouched', () => {
 
 test('a resolvable reference completes the item and stores it', () => {
   const plan = createPlan();
-  plan.exec({ action: 'add', items: ['ship it'] });
+  plan.exec({ action: 'add', items: [noSource('ship it')] });
   // A lone string reads as a list of one.
   const out = plan.exec({ action: 'complete', id: 't1', evidence: 'call_1' }, undefined, recorded('call_1'));
   expect(out).toContain('☑ t1 · ship it (done)');
@@ -192,12 +196,12 @@ test('a resolvable reference completes the item and stores it', () => {
 
 test('a batch set with one bad reference changes nothing', () => {
   const plan = createPlan();
-  plan.exec({ action: 'add', items: ['a', 'b'] });
+  plan.exec({ action: 'add', items: [noSource('a'), noSource('b')] });
   plan.exec({ action: 'start', id: 't1' });
   const before = plan.snapshot();
   const out = plan.exec({ action: 'set', todos: [
-    { text: 'a', status: 'done', evidence: ['call_1'] },
-    { text: 'b', status: 'done', evidence: ['call_ghost'] },
+    { ...noSource('a'), status: 'done', evidence: ['call_1'] },
+    { ...noSource('b'), status: 'done', evidence: ['call_ghost'] },
   ] }, undefined, recorded('call_1'));
   expect(out).toContain('no recorded tool call "call_ghost"');
   expect(plan.snapshot()).toEqual(before);
@@ -205,11 +209,11 @@ test('a batch set with one bad reference changes nothing', () => {
 
 test('an already-done item re-listed in set keeps its receipt', () => {
   const plan = createPlan();
-  plan.exec({ action: 'add', items: ['a', 'b'] });
+  plan.exec({ action: 'add', items: [noSource('a'), noSource('b')] });
   plan.exec({ action: 'complete', id: 't1', evidence: ['call_1'] }, undefined, recorded('call_1'));
   // A re-list is not a transition: the done item needs no new evidence and the refs it
   // stands on survive.
-  plan.exec({ action: 'set', todos: [{ text: 'a', status: 'done' }, { text: 'b' }] }, undefined, recorded('call_1'));
+  plan.exec({ action: 'set', todos: [{ ...noSource('a'), status: 'done' }, noSource('b')] }, undefined, recorded('call_1'));
   expect(plan.snapshot()).toEqual([
     { id: 't1', text: 'a', status: 'done', evidence: ['call_1'] },
     { id: 't2', text: 'b', status: 'pending' },
@@ -218,7 +222,7 @@ test('an already-done item re-listed in set keeps its receipt', () => {
 
 test('evidence survives load', () => {
   const plan = createPlan();
-  plan.exec({ action: 'add', items: ['a'] });
+  plan.exec({ action: 'add', items: [noSource('a')] });
   plan.exec({ action: 'complete', id: 't1', evidence: ['call_1', 'call_2'] }, undefined, recorded('call_1', 'call_2'));
   const saved = plan.snapshot();
   const fresh = createPlan();
@@ -233,10 +237,71 @@ test('evidence survives load', () => {
   expect(fromDisk.exec({ action: 'list' })).toContain('☑ t5 · old five (done)');
 });
 
+test('an entry names its source — add, set and update refuse one that does not', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', items: [{ text: 'one', source: '<no source>' }] });
+  const before = plan.snapshot();
+  const missing = 'Plan items name their source';
+  // Every entry that creates or changes an item names its source: a silent default is
+  // not allowed, so no rewrite can quietly erase a link.
+  expect(plan.exec({ action: 'add', items: [{ text: 'two' }] })).toContain(missing);
+  expect(plan.snapshot()).toEqual(before);
+  expect(plan.exec({ action: 'add', text: 'two' })).toContain(missing);
+  expect(plan.snapshot()).toEqual(before);
+  expect(plan.exec({ action: 'set', todos: [{ text: 'one' }] })).toContain(missing);
+  expect(plan.snapshot()).toEqual(before);
+  expect(plan.exec({ action: 'update', id: 't1', text: 'renamed' })).toContain(missing);
+  expect(plan.snapshot()).toEqual(before);
+});
+
+test('`<no source>` is an explicit marker: the item stores none and echoes none', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', text: 'not from the design', source: '<No Source>' });
+  expect(plan.snapshot()).toEqual([{ id: 't1', text: 'not from the design', status: 'pending' }]);
+  expect(plan.exec({ action: 'list' })).toBe('☐ t1 · not from the design (pending)');
+});
+
+test('a plain string add entry is refused — a source is named, not defaulted', () => {
+  const plan = createPlan();
+  const out = plan.exec({ action: 'add', items: ['read the diff'] });
+  expect(out).toContain('Plan items name their source');
+  expect(plan.snapshot()).toEqual([]);
+});
+
+test("the list echoes each item's source", () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', items: [{ text: 'count it', source: 'the unread counter' }] });
+  expect(plan.exec({ action: 'list' })).toContain('[← the unread counter]');
+});
+
+test('a source longer than 120 characters is refused', () => {
+  const plan = createPlan();
+  const before = plan.snapshot();
+  const out = plan.exec({ action: 'add', text: 'one', source: 'x'.repeat(121) });
+  expect(out).toContain('too long');
+  expect(plan.snapshot()).toEqual(before);
+  // The clamp is 120 characters after trim: exactly 120 fits.
+  expect(plan.exec({ action: 'add', items: [{ text: 'fits', source: `  ${'x'.repeat(120)}  ` }] })).toContain('Added 1');
+});
+
+test('an item keeps its source across save and load, and a legacy item loads without one', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', items: [{ text: 'count it', source: 'the unread counter' }] });
+  const saved = plan.snapshot();
+  const fresh = createPlan();
+  fresh.load(saved);
+  expect(fresh.snapshot()).toEqual(saved);
+  expect(fresh.snapshot()[0]!.source).toBe('the unread counter');
+  // A session saved before sources existed carries no key, and load adds none.
+  const legacy = createPlan();
+  legacy.load([{ id: 't1', text: 'x', status: 'done' }]);
+  expect(legacy.snapshot()).toEqual([{ id: 't1', text: 'x', status: 'done' }]);
+});
+
 test('the todo schema takes evidence as a list of ids or one id', () => {
   assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as never });
   const def = chatToolDefs().find((t) => t.function.name === 'todo')!;
   expect(toolArgsError('todo', def.function.parameters, { action: 'complete', id: 't1', evidence: ['call_1'] })).toBeNull();
   expect(toolArgsError('todo', def.function.parameters, { action: 'complete', id: 't1', evidence: 'call_1' })).toBeNull();
-  expect(toolArgsError('todo', def.function.parameters, { action: 'set', todos: [{ text: 'a', status: 'done', evidence: ['call_1'] }] })).toBeNull();
+  expect(toolArgsError('todo', def.function.parameters, { action: 'set', todos: [{ text: 'a', source: '<no source>', status: 'done', evidence: ['call_1'] }] })).toBeNull();
 });

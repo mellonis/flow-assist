@@ -985,7 +985,7 @@ test('the plan reminder rides on the round\'s last result, and piping that resul
   ] })];
   assembleToolRegistry({ plugins, config: {}, repo: { list: async () => [] } as any });
   const plan = createPlan();
-  plan.exec({ action: 'add', items: ['a', 'b'] });
+  plan.exec({ action: 'add', items: [{ text: 'a', source: '<no source>' }, { text: 'b', source: '<no source>' }] });
   let n = 0;
   const fakeRound = async () => (++n === 1
     ? { content: '', toolCalls: [{ id: 'c1', name: 't:read', arguments: '{}' }] }
@@ -1010,7 +1010,7 @@ test('the plan reminder goes only to a result of work that ran, never to a faile
   ] })];
   assembleToolRegistry({ plugins, config: {}, repo: { list: async () => [] } as any });
   const plan = createPlan();
-  plan.exec({ action: 'add', items: ['a', 'b'] });
+  plan.exec({ action: 'add', items: [{ text: 'a', source: '<no source>' }, { text: 'b', source: '<no source>' }] });
   let n = 0;
   const fakeRound = async () => {
     n++;
@@ -1036,7 +1036,7 @@ test('the plan reminder goes only to a result of work that ran, never to a faile
 test('the plan reminder never rides a set_outcome result: bookkeeping is not work', async () => {
   assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
   const plan = createPlan();
-  plan.exec({ action: 'add', items: ['a', 'b'] });
+  plan.exec({ action: 'add', items: [{ text: 'a', source: '<no source>' }, { text: 'b', source: '<no source>' }] });
   let n = 0;
   const fakeRound = async () => (++n === 1
     ? { content: '', toolCalls: [{ id: 'c1', name: 'set_outcome', arguments: '{"status":"done"}' }] }

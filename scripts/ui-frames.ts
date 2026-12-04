@@ -197,7 +197,7 @@ const scenarios: Record<string, () => Promise<void>> = {
   async tools() {
     const model = new ScriptedModel();
     model.script(
-      [{ text: 'Let me put that in the plan.' }, { tool: 'todo', args: { action: 'add', items: ['read the diff', 'run the tests', 'write the summary'] } }],
+      [{ text: 'Let me put that in the plan.' }, { tool: 'todo', args: { action: 'add', items: [{ text: 'read the diff', source: '<no source>' }, { text: 'run the tests', source: '<no source>' }, { text: 'write the summary', source: '<no source>' }] } }],
       [{ tool: 'todo', args: { action: 'start', text: 'read the diff' } }],
       [{ text: 'Plan is set and the first item is in progress.' }],
     );

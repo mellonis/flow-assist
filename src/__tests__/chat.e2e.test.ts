@@ -12,6 +12,10 @@ afterEach(() => { globalThis.fetch = realFetch; });
 // Settles until `ok` holds (or `n` rounds of a few ms pass) — for a wait on a timer.
 const settleUntil = async (ok: () => boolean, n = 100) => settleUntilShared(ok, n);
 
+// A plan item names its source; these scenarios keep the old source-less plan with the
+// explicit "not from the design" marker.
+const noSource = (text: string) => ({ text, source: '<no source>' });
+
 // The style of the cell where `text` starts (plus `offset` cells).
 function styleAt(backend: { lastBuffer: any; lastFrame: string }, text: string, offset = 0) {
   const rows = backend.lastFrame.split('\n');
@@ -220,7 +224,7 @@ test('a blank line between two thoughts is a row of the field on screen', async 
 test('the plan is drawn as checkboxes in its own order, with no numbers, as items change', async () => {
   const model = new ScriptedModel();
   model.script(
-    [{ tool: 'todo', args: { action: 'add', items: ['read the diff', 'run the tests', 'write the summary'] } }],
+    [{ tool: 'todo', args: { action: 'add', items: [noSource('read the diff'), noSource('run the tests'), noSource('write the summary')] } }],
     [{ text: 'Planned.' }],
     [{ tool: 'todo', args: { action: 'start', text: 'write the summary' } }],
     [{ text: 'Started the summary.' }],
@@ -249,7 +253,7 @@ const reminded = (req: { messages: { role: string; content?: unknown }[] }) =>
 test('work run with nothing in progress gets ONE reminder per turn to mark the item', async () => {
   const model = new ScriptedModel();
   model.script(
-    [{ tool: 'todo', args: { action: 'add', items: ['read the diff', 'run the tests'] } }],
+    [{ tool: 'todo', args: { action: 'add', items: [noSource('read the diff'), noSource('run the tests')] } }],
     [{ tool: 'datetime', args: {} }],
     [{ tool: 'datetime', args: {} }],
     [{ text: 'Worked.' }],
@@ -282,7 +286,7 @@ test('work run with nothing in progress gets ONE reminder per turn to mark the i
 test('no reminder when an item is in progress', async () => {
   const model = new ScriptedModel();
   model.script(
-    [{ tool: 'todo', args: { action: 'add', items: ['read the diff', 'run the tests'] } }],
+    [{ tool: 'todo', args: { action: 'add', items: [noSource('read the diff'), noSource('run the tests')] } }],
     [{ tool: 'todo', args: { action: 'start', id: 't1' } }],
     [{ tool: 'datetime', args: {} }],
     [{ text: 'Worked.' }],
@@ -304,11 +308,11 @@ test('a plan finished in the turn goes when the answer ends; one with work left 
   // Each scripted response numbers its calls from `call_0`; a claim of done cites the
   // call the journal recorded before it (a repeated id resolves to its latest result).
   model.script(
-    [{ tool: 'todo', args: { action: 'add', items: ['read the diff', 'run the tests'] } }],
+    [{ tool: 'todo', args: { action: 'add', items: [noSource('read the diff'), noSource('run the tests')] } }],
     [{ tool: 'todo', args: { action: 'complete', text: 'read the diff', evidence: ['call_0'] } }],
     [{ tool: 'todo', args: { action: 'complete', text: 'run the tests', evidence: ['call_0'] } }],
     [{ text: 'All done.' }],
-    [{ tool: 'todo', args: { action: 'add', items: ['write the summary', 'send it'] } }],
+    [{ tool: 'todo', args: { action: 'add', items: [noSource('write the summary'), noSource('send it')] } }],
     [{ tool: 'todo', args: { action: 'complete', text: 'write the summary', evidence: ['call_0'] } }],
     [{ text: 'Half way.' }],
   );
@@ -701,7 +705,7 @@ test('readline keys work in the field: word delete, kill to the line start', asy
 // ── The plan belongs to the conversation ──────────────────────────────────────
 test('/clear starts a conversation with no plan, and a new chat does not inherit one', async () => {
   const model = new ScriptedModel();
-  model.script([{ tool: 'todo', args: { action: 'add', items: ['alpha item', 'beta item'] } }], [{ text: 'Planned.' }]);
+  model.script([{ tool: 'todo', args: { action: 'add', items: [noSource('alpha item'), noSource('beta item')] } }], [{ text: 'Planned.' }]);
   const ui = await bootApp(model, 100, 28);
   await ui.press('F');
   await ui.type('plan it');
@@ -739,7 +743,7 @@ test('a background task plans on its own plan, not on the chat\'s', async () => 
     [{ tool: 'subagent', args: { task: 'sweep the repo' } }],
     [{ text: 'Started it in the background.' }],
     // The nested run: it makes a plan of its own, then reports.
-    [{ tool: 'todo', args: { action: 'add', items: ['nested step'] } }],
+    [{ tool: 'todo', args: { action: 'add', items: [noSource('nested step')] } }],
     [{ text: 'Swept.' }],
   );
   const ui = await bootApp(model, 100, 28);

@@ -324,7 +324,7 @@ test('/subagent lists a subagent that waits for the answer as waiting', async ()
 test('the notice line is a row of the field\'s place: a plan that fit whole gives way to one line when it stands', async () => {
   // 17 rows: the whole plan fits, and the notice row is what tips it to one line.
   const { model, children: [a], ui } = await boot(['PLAN-ONE'], { hold: true, rows: 17, cols: 100 });
-  model.script([{ tool: 'todo', args: { action: 'add', items: ['read the diff', 'run the tests', 'write the summary'] } }], [{ text: 'Planned.' }]);
+  model.script([{ tool: 'todo', args: { action: 'add', items: [{ text: 'read the diff', source: '<no source>' }, { text: 'run the tests', source: '<no source>' }, { text: 'write the summary', source: '<no source>' }] } }], [{ text: 'Planned.' }]);
   await ask(ui, '/subagent PLAN-ONE do it');
   await settleUntil(() => a!.child.held);
   await ask(ui, 'plan it');
@@ -627,7 +627,7 @@ test('a click into the chat while the : line is up, and Esc closing the line, th
 
 test('with a plan up on a 24-row bottom dock the plan gives way to the block, and y after the pause answers', async () => {
   const { model, children: [a], ui } = await boot(['PLAN-TWO'], { hold: true, cols: 100, rows: 24, mode: 'panel', guest: boards as never });
-  model.script([{ tool: 'todo', args: { action: 'add', items: ['read the diff', 'run the tests', 'write the summary'] } }], [{ text: 'Planned.' }]);
+  model.script([{ tool: 'todo', args: { action: 'add', items: [{ text: 'read the diff', source: '<no source>' }, { text: 'run the tests', source: '<no source>' }, { text: 'write the summary', source: '<no source>' }] } }], [{ text: 'Planned.' }]);
   await ask(ui, '/subagent PLAN-TWO do it');
   await settleUntil(() => a!.child.held);
   await ask(ui, 'plan it');

@@ -217,7 +217,7 @@ test('K8: the one-shot plans on its own plan — the reminder fires there, and t
   const before = await execChatTool('todo', { action: 'list' }, {});
   const model = new ScriptedModel();
   model.script(
-    [{ tool: 'todo', args: { action: 'set', todos: [{ text: 'one' }, { text: 'two' }] } }],
+    [{ tool: 'todo', args: { action: 'set', todos: [{ text: 'one', source: '<no source>' }, { text: 'two', source: '<no source>' }] } }],
     [{ tool: 'datetime', args: {} }],
     [{ text: 'Done.' }],
   );

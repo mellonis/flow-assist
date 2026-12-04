@@ -35,7 +35,7 @@ test('/export renders the journal to markdown in the shell\'s directory — ever
     [{ tool: 'datetime', args: {} }, { tool: 'config_schema', args: {} }], [{ text: 'Первый ответ.' }],
     // Long enough for what it replaces (a config_schema result among it).
     [{ text: handoff(`Итог беседы. ${'подробно '.repeat(200)}`) }],
-    [{ tool: 'todo', args: { action: 'add', text: 'проверить' } }], [{ text: 'Второй ответ.' }],
+    [{ tool: 'todo', args: { action: 'add', text: 'проверить', source: '<no source>' } }], [{ text: 'Второй ответ.' }],
   );
   const ui = await bootApp(model, 100, 28, undefined, { sessions: { dir }, shell: { roots: [root] } });
   await ui.press('F');

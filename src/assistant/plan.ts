@@ -24,6 +24,10 @@ export interface TodoItem {
   // by `load` (a restart must not lose what a claim stands on). An item already `done`
   // claims nothing new and keeps the refs it has; nothing not `done` carries any.
   evidence?: string[];
+  // The design line the item implements, as the `todo` tool named it — a short reference,
+  // not the line itself. Absent means `<no source>` (the explicit marker is never stored)
+  // or a legacy item. Kept by the snapshot and by `load`, like `evidence`.
+  source?: string;
 }
 
 export interface Plan {
@@ -33,7 +37,7 @@ export interface Plan {
   reset(): void;
   // Puts back a plan saved with a session (a restart must not lose it). A saved plan
   // may carry numeric ids: `5` reads as `t5`.
-  load(items: { id: number | string; text: string; status: string; evidence?: string[] }[]): void;
+  load(items: { id: number | string; text: string; status: string; evidence?: string[]; source?: string }[]): void;
   // The `todo` tool. Returns the text the model reads; calls `notify` after a change.
   // `receipts` answers whether a reference backs a claim (./receipts.ts) and is required
   // for any claim of `done` — without it, `done` is refused.
@@ -48,8 +52,9 @@ export const todoMarker = (s: TodoStatus): { text: string; color?: string } => c
 export const todoGlyph = (s: TodoStatus) => todoMarker(s).text;
 const todoWord = (s: TodoStatus) => (s === 'done' ? 'done' : s === 'in_progress' ? 'in progress' : 'pending');
 
-// One item as the model reads it: marker, id, text, state in words.
-const describeItem = (t: TodoItem) => `${todoGlyph(t.status)} ${t.id} · ${t.text} (${todoWord(t.status)})`;
+// One item as the model reads it: marker, id, text, state in words, and the source it
+// answers to when it names one (`<no source>` is the absence of the suffix).
+const describeItem = (t: TodoItem) => `${todoGlyph(t.status)} ${t.id} · ${t.text} (${todoWord(t.status)})${t.source ? ` [← ${t.source}]` : ''}`;
 
 // The whole plan as the model reads it — the `todo` tool's `list` and the system
 // prompt's plan block alike: every item, in the plan's own order, by its id. Grouping
@@ -95,6 +100,21 @@ function normalizeEvidence(v: unknown): string[] {
   return (Array.isArray(v) ? v.map(one) : [one(v)]).filter(Boolean);
 }
 
+// The literal marker a `todo` entry names when an item does not come from the design.
+// Case-insensitive on read, and never stored: an item with it carries no `source`.
+const NO_SOURCE = '<no source>';
+// A source is the design line in a few words, not a paragraph.
+const SOURCE_CLAMP = 120;
+
+// A source as an entry or a saved session gives it: trimmed, with the explicit marker
+// and an absent/empty value both reading as no source. Missing-value and length
+// refusals belong to the call (`exec`), not here.
+export function normalizeSource(raw: unknown): string | undefined {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s || s.toLowerCase() === NO_SOURCE) return undefined;
+  return s;
+}
+
 // What a claim of `done` stands on once checked: the refs to keep on the item, or the
 // refusal.
 type DoneClaim = { refs: string[] | undefined } | { refused: string };
@@ -126,6 +146,21 @@ export function createPlan(): Plan {
     return { refs: named };
   };
 
+  // A source as an entry names it: the value to store (`undefined` for the explicit
+  // marker), or the refusal. Leaving it out is refused — a silent default would let a
+  // rewrite erase the link without saying so — and the marker is the only way to say
+  // "not from the design". Checked before a single item changes; a batch is all-or-nothing.
+  const sourceFor = (raw: unknown): { source?: string } | { refused: string } => {
+    if (typeof raw !== 'string' || !raw.trim()) {
+      return { refused: `Plan items name their source — the design line each item implements, or <no source>.\n${render()}` };
+    }
+    const source = normalizeSource(raw);
+    if (source && source.length > SOURCE_CLAMP) {
+      return { refused: `Plan item source is too long — name the design line in a few words.\n${render()}` };
+    }
+    return { source };
+  };
+
   // Which item a mutating action targets: by `id` when one is given, else by `text` —
   // exactly, then ignoring case. Never by a fragment: "33" must not find "item 32 and
   // 33", and a number the model read somewhere is not an item.
@@ -153,6 +188,10 @@ export function createPlan(): Plan {
         const id = t ? normalizeId(t.id) : null;
         if (!id || typeof t.text !== 'string' || items.some((x) => x.id === id)) continue;
         const item: TodoItem = { id, text: t.text, status: normalizeTodoStatus(t.status) };
+        // A source travels with the item it names, and an explicit marker loads as none
+        // (a legacy item has no key at all).
+        const source = normalizeSource(t.source);
+        if (source) item.source = source;
         // A claim's evidence travels with the claim: an item that is `done` keeps the
         // refs it stands on across a restart and claims nothing new at its load.
         const refs = normalizeEvidence(t.evidence);
@@ -172,8 +211,16 @@ export function createPlan(): Plan {
         // left": the same as `clear`, so a finished task leaves no stale `▾ plan`.
         const arr = Array.isArray(args.todos) ? (args.todos as Array<Record<string, unknown>>) : [];
         const wanted = arr
-          .map((raw) => ({ text: String(raw?.text ?? '').trim(), status: normalizeTodoStatus(raw?.status), evidence: normalizeEvidence(raw?.evidence) }))
+          .map((raw) => ({ text: String(raw?.text ?? '').trim(), status: normalizeTodoStatus(raw?.status), evidence: normalizeEvidence(raw?.evidence), sourceRaw: raw?.source }))
           .filter((t) => t.text);
+        // Every entry names its source before a single item is built: a missing or too
+        // long one refuses the whole call and the plan keeps the shape it had.
+        const sources: (string | undefined)[] = [];
+        for (const t of wanted) {
+          const named = sourceFor(t.sourceRaw);
+          if ('refused' in named) return named.refused;
+          sources.push(named.source);
+        }
         // Matched as `resolve` matches text: exactly first, then ignoring case — a
         // re-cased item is the same item.
         const left = [...items];
@@ -193,6 +240,8 @@ export function createPlan(): Plan {
         for (const [i, t] of wanted.entries()) {
           const prev = kept[i];
           const item: TodoItem = { id: prev?.id ?? newId(), text: t.text, status: t.status };
+          const source = sources[i];
+          if (source) item.source = source;
           if (t.status === 'done') {
             const refs = (claims[i] as { refs: string[] | undefined }).refs;
             if (refs?.length) item.evidence = [...refs];
@@ -206,22 +255,45 @@ export function createPlan(): Plan {
         return `Plan set to ${next.length} items:\n${render()}`;
       }
       if (action === 'add') {
-        // A whole batch may be added in ONE call (`items` — an array of texts), so the
-        // model lays out a 20-item plan as one `todo add` rather than 20 parallel
-        // calls. Falls back to a single `text`. The result is the whole plan, so the
-        // model sees the new items' ids and where they stand.
-        const texts: string[] = Array.isArray(args.items)
-          ? (args.items as unknown[]).map((s) => String(s).trim()).filter(Boolean)
-          : [];
-        if (!texts.length) {
+        // A whole batch may be added in ONE call (`items` — each `{ text, source }`), so
+        // the model lays out a 20-item plan as one `todo add` rather than 20 parallel
+        // calls. Falls back to a single `text` with a top-level `source`. A plain-string
+        // entry is refused: every item names its source, never a silent default. The
+        // result is the whole plan, so the model sees the new items' ids and where they
+        // stand.
+        const entries: { text: string; sourceRaw: unknown }[] = [];
+        if (Array.isArray(args.items)) {
+          for (const raw of args.items as unknown[]) {
+            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+              return `Plan items name their source — the design line each item implements, or <no source>.\n${render()}`;
+            }
+            const entry = raw as Record<string, unknown>;
+            const text = String(entry.text ?? '').trim();
+            if (text) entries.push({ text, sourceRaw: entry.source });
+          }
+        }
+        if (!entries.length) {
           const t = String(args.text ?? '').trim();
           if (!t) return 'text is required — the plan item to add.';
-          texts.push(t);
+          entries.push({ text: t, sourceRaw: args.source });
+        }
+        // Every named source is checked before a single item is added: one bad entry
+        // refuses the whole call and the plan keeps the shape it had.
+        const sources: (string | undefined)[] = [];
+        for (const e of entries) {
+          const named = sourceFor(e.sourceRaw);
+          if ('refused' in named) return named.refused;
+          sources.push(named.source);
         }
         if (!items.length) nextId = 1;
-        for (const text of texts) items.push({ id: newId(), text, status: 'pending' });
+        for (const [i, e] of entries.entries()) {
+          const item: TodoItem = { id: newId(), text: e.text, status: 'pending' };
+          const source = sources[i];
+          if (source) item.source = source;
+          items.push(item);
+        }
         notify?.();
-        return `Added ${texts.length}. Plan:\n${render()}`;
+        return `Added ${entries.length}. Plan:\n${render()}`;
       }
       if (action === 'start' || action === 'complete' || action === 'uncomplete') {
         const hit = resolve(args);
@@ -249,7 +321,11 @@ export function createPlan(): Plan {
         const id = normalizeId(args.id);
         const item = id ? items.find((t) => t.id === id) : undefined;
         if (!item) return `Plan item ${String(args.id ?? '')} not found — update needs the item's id.\n${render()}`;
+        const named = sourceFor(args.source);
+        if ('refused' in named) return named.refused;
         item.text = text;
+        if (named.source) item.source = named.source;
+        else delete item.source;
         notify?.();
         return `${describeItem(item)}.`;
       }

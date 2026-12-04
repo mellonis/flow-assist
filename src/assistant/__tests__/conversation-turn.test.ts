@@ -374,7 +374,7 @@ test('after a fold a claim on a pre-fold call resolves from the journal', async 
     // The first round numbers its calls `call_0`, `call_1`; both are pre-fold, and only
     // `call_1` names one — the calls after the fold all take `call_0` of their own round.
     model.script(
-      [{ tool: 'datetime', args: {} }, { tool: 'todo', args: { action: 'add', items: ['check the time', 'chase a ghost'] } }],
+      [{ tool: 'datetime', args: {} }, { tool: 'todo', args: { action: 'add', items: [{ text: 'check the time', source: '<no source>' }, { text: 'chase a ghost', source: '<no source>' }] } }],
       [{ text: handoff(`AUTO-HANDOFF ${'f'.repeat(1500)}`) }],
       [{ tool: 'todo', args: { action: 'complete', id: 't1', evidence: ['call_1'] } }],
       [{ tool: 'todo', args: { action: 'complete', id: 't2', evidence: ['call_ghost'] } }],

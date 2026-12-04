@@ -225,6 +225,16 @@
     `5` or `"5"` the same way. The schema's `id` is `anyOf` a string or an integer (as
     `tools_load`'s `names` is), so a model used to numbered plans is not refused a
     round for sending one.
+  - **Sources.** Every entry that creates or changes an item — `add` (each `{ text,
+    source }`, or `text` with a top-level `source`), `set`, `update` — names its
+    `source`: the design line the item implements, in a few words, or the explicit
+    `<no source>` ("not from the design"). A call that leaves it out is refused, the
+    plan rendered after the message and nothing changed — a `set` batch all-or-nothing —
+    so a rewrite can never erase a link silently; the clamp is 120 characters after trim.
+    The marker is case-insensitive and stored as no source, and `describePlan` ends the
+    line with `[← source]` after the state word when one is stored, so `todo list` always
+    restates what is stored. The source rides `snapshot()`, the session file and `load()`,
+    and a session saved before sources existed loads with none.
   - **Evidence for `done`.** A claim of `done` — `complete`, or a `set` entry
     reaching `done` — names `evidence`: the ids of the tool calls that finished the
     work (root on `complete`, per entry in `todos`; one id reads as a list of one).

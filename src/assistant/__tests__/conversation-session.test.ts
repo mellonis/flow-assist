@@ -7,6 +7,7 @@ import { journalRowsTo } from '../conversation-session.ts';
 import { readJournal } from '../journal.ts';
 import { SESSION_VERSION, journalPath, loadSession, newSessionId, projectHome, saveSession, sessionFingerprint, type Session } from '../sessions.ts';
 import { systemPromptOf } from '../conversation-turn.ts';
+import type { TodoItem } from '../plan.ts';
 import { summaryBlock } from '../system-prompt.ts';
 import { HANDOFF_NOTE } from '../compaction.js';
 import type { ViewPort } from '../conversation-types.ts';
@@ -29,6 +30,27 @@ const opened = (dir: string, s: Session, p = port()) => {
   c.applySession(s, sessionFingerprint(home, s.id), home);
   return { c, home };
 };
+
+test("a session keeps each plan item's source", () => {
+  const dir = tmp();
+  const plan: TodoItem[] = [
+    { id: 't1', text: 'count it', status: 'pending', source: 'the unread counter' },
+    { id: 't2', text: 'old item', status: 'done' },
+  ];
+  const { c, home } = opened(dir, session({ plan }));
+  // applySession hands the saved plan to Plan.load, which keeps the source.
+  expect(c.plan.snapshot()).toEqual(plan);
+  c.save();
+  const saved = loadSession(home, c.sessionId)!;
+  expect(saved.plan).toEqual(plan);
+  // A later process opens the file: the source comes back with its item.
+  const back = new Conversation(fakeDeps({ sessionsDir: () => dir }));
+  back.applySession(saved, sessionFingerprint(home, saved.id), home);
+  expect(back.plan.snapshot()).toEqual(plan);
+  // A legacy item carries no source key, and load adds none.
+  const old = opened(dir, session({ plan: [{ id: 't9', text: 'old item', status: 'done' }] }));
+  expect(old.c.plan.snapshot()).toEqual([{ id: 't9', text: 'old item', status: 'done' }]);
+});
 
 test('nothing said: no id, no file, and journal lines wait for the first thing kept', () => {
   const dir = tmp();

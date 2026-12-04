@@ -82,8 +82,9 @@ export interface Session {
   model?: string;                       // the model id this session runs; absent — ai.model
   effort?: string;                      // the thinking level it names (../thinking.ts); absent — the model's own
   // `id` is `t3`, or a number in an older file, which `Plan.load` reads as `t3`. A
-  // `done` item carries `evidence` — the refs its claim stands on — which `load` keeps.
-  plan: { id: number | string; text: string; status: string; evidence?: string[] }[];
+  // `done` item carries `evidence` — the refs its claim stands on — and an item names its
+  // `source`, the design line it implements (`<no source>` is stored absent); `load` keeps both.
+  plan: { id: number | string; text: string; status: string; evidence?: string[]; source?: string }[];
   // How the session's work ended, declared by `set_outcome`; absent — it has not said.
   // Additive: `version` stays 1, and a reader that knows no outcome ignores the key.
   outcome?: Outcome;

@@ -854,7 +854,7 @@ test.each([[30, 'line'], [60, 'full']] as const)('a bottom panel on a %i-row ter
     // The set's claim of done cites a call the journal recorded, so the plan arrives in
     // the round after this one (each scripted response numbers its calls from `call_0`).
     [{ tool: 'datetime', args: {} }],
-    [{ tool: 'todo', args: { action: 'set', todos: [{ text: 'read the code', status: 'done', evidence: ['call_0'] }, { text: 'write the fix', status: 'in_progress' }, { text: 'run the tests' }] } }],
+    [{ tool: 'todo', args: { action: 'set', todos: [{ text: 'read the code', source: '<no source>', status: 'done', evidence: ['call_0'] }, { text: 'write the fix', source: '<no source>', status: 'in_progress' }, { text: 'run the tests', source: '<no source>' }] } }],
     [{ text: 'Planned.' }],
   );
   const g = guest();
