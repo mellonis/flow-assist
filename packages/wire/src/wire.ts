@@ -199,6 +199,26 @@ const Attached = z.looseObject({
   rows: z.array(AttachedRows),
 }).meta({ id: 'Attached', description: 'What a client reclaims when it (re)connects.' });
 
+// One item of the assistant's task plan, as the `todo` tool keeps it: a stable id (`t1`,
+// `t2`, …), its text and the state it is in. The chat draws the plan in this order.
+const TodoItem = z.looseObject({
+  id: z.string(),
+  text: z.string(),
+  status: z.enum(['pending', 'in_progress', 'done']),
+}).meta({ id: 'TodoItem', description: "One item of the assistant's task plan." });
+
+// The state a conversation's engine holds beyond what the read side already lists: the
+// plan snapshot, the prompt history ↑/↓ walks, the queued texts, the auto mode and the
+// shell's working directory. The environment is NOT here — it may carry a secret, and it
+// is a separate verb the interactive `!!` spawn alone may read.
+const EngineState = z.looseObject({
+  plan: z.array(TodoItem),
+  prompts: z.array(z.string()),
+  queue: z.array(z.string()),
+  autoMode: z.enum(['ask', 'reads', 'all']),
+  shellCwd: z.string(),
+}).meta({ id: 'EngineState', description: "A conversation's plan, prompt history, queue, auto mode and shell cwd." });
+
 // ─── the live stream ────────────────────────────────────────────────────────
 
 const RowsEvent = z.looseObject({ type: z.literal('rows'), id: z.string(), rows: z.array(RowData) }).meta({ id: 'RowsEvent' });
@@ -327,6 +347,16 @@ const ResumeRequest = request({ op: z.literal('resume'), id: z.string(), text: z
 // Outside data into a living session, framed as a plugin's message and never the person's
 // words; also refused when `origin` is a model-run process.
 const PostRequest = request({ op: z.literal('post'), id: z.string(), text: z.string(), origin: WriteOrigin }).meta({ id: 'PostRequest' });
+// The engine state: a read of what the conversation's plan, history, queue, auto mode and
+// shell directory hold, and the verbs that move them. `setAutoMode` takes only the three
+// rungs the picker cycles; `holdQueue`/`releaseQueue` hold the LAST queued message to the
+// turn's end and let it go again; `pushPrompt` appends one submitted line to the ↑/↓
+// history the session saves.
+const EngineRequest = request({ op: z.literal('engine'), id: z.string() }).meta({ id: 'EngineRequest' });
+const SetAutoModeRequest = request({ op: z.literal('setAutoMode'), id: z.string(), mode: z.enum(['ask', 'reads', 'all']) }).meta({ id: 'SetAutoModeRequest' });
+const HoldQueueRequest = request({ op: z.literal('holdQueue'), id: z.string() }).meta({ id: 'HoldQueueRequest' });
+const ReleaseQueueRequest = request({ op: z.literal('releaseQueue'), id: z.string() }).meta({ id: 'ReleaseQueueRequest' });
+const PushPromptRequest = request({ op: z.literal('pushPrompt'), id: z.string(), line: z.string() }).meta({ id: 'PushPromptRequest' });
 
 export const WireRequest = z.discriminatedUnion('op', [
   SnapshotRequest, AttachRequest, SubscribeRequest, EventsRequest,
@@ -334,6 +364,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest,
   SessionsRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
   AskConfirmRequest, AskUserRequest, EnqueueRequest, ResumeRequest, PostRequest,
+  EngineRequest, SetAutoModeRequest, HoldQueueRequest, ReleaseQueueRequest, PushPromptRequest,
 ]).meta({ id: 'WireRequest', description: 'One request: a verb and its arguments, matched to its reply by `n`.' });
 
 // ─── the answer ─────────────────────────────────────────────────────────────
@@ -348,6 +379,7 @@ const OkReply = z.looseObject({
   rows: z.array(AttachedRows).optional(),
   sessions: z.array(SessionRow).optional(),
   state: AskState.optional(),
+  engine: EngineState.optional(),
   outcome: AnswerOutcome.optional(),
 }).meta({ id: 'OkReply' });
 

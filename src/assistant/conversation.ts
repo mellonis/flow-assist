@@ -8,6 +8,7 @@ import { btwAnswer, btwCutHolds, btwCutMark, btwMode, btwTimeoutError, btwWrap, 
 import { childPolicy, parkedAt, type ConfirmPolicy } from './confirm-policy.js';
 import { readContext, type ContextReading } from './context-meter.js';
 import { dataUrl, imageLimits, imagesInText, readImageData, type ImageRef, type LoadedOk, type ResolvedImage } from './images.js';
+import { queueWait } from './queue-wait.js';
 import { outputJournal, type JournalEvent } from './journal.js';
 import { llmOpts, withModel } from './llm-endpoint.js';
 import { keptAfterClear, type MemoryLists } from './memory-command.js';
@@ -1199,6 +1200,12 @@ export class Conversation {
   currentProject(): string | null { return currentProject(this); }
   applySession(s: Session, fingerprint: SessionFingerprint, dir: string): void { applySession(this, s, fingerprint, dir); }
 
+  // A tool's own change to state the READ SIDE carries and no row draws (the plan): the
+  // local screen redraws through the services' notify, and every client of this brain
+  // hears the conversation move — a daemon's client is pushed a new snapshot and reads
+  // the plan from the engine verb.
+  noticeStateChange(): void { this.changed(true); }
+
   // A change marks the session to be written like any other edit, so a kill right after
   // the key keeps it; `save` false for the opening of a saved session, which has just
   // read the mode from its file.
@@ -2169,17 +2176,10 @@ export class Conversation {
 
   // ── what waits: the person's queue
   // When a queued message reaches the model in a running turn — the one rule the
-  // delivery and the queue line share. A message naming an image waits for the
-  // turn's end (it goes as a message of its own, images and all) and keeps every
-  // message behind it waiting too: it was not held by choice, and delivering the
-  // later text first would reorder what the person wrote. A message held with ⇥
-  // waits alone: the person held that one on purpose, and a correction typed
-  // after it is meant to reach the model now.
+  // delivery and the queue line share. The rule is pure (`./queue-wait.ts`), so a client
+  // reading the queue off the read side draws the same boundary the brain delivers by.
   queueWait(list: readonly Queued[], at: number): QueueWait {
-    const img = list.slice(0, at + 1).findIndex((m) => imagesInText(m.text, this.images).length > 0);
-    if (img === at) return 'image';
-    if (img >= 0) return 'behind';
-    return list[at]!.hold ? 'end' : 'step';
+    return queueWait(list, at, (text) => imagesInText(text, this.images).length > 0);
   }
   syncQueue(): void { this.queuedDrawn = this.queue.slice(); this.changed(true); this.deps.notify(); }
   // ⏎ while an answer is coming: queued instead of dropped.

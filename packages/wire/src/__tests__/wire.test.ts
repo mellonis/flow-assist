@@ -76,6 +76,11 @@ const requests: Record<string, Record<string, unknown>> = {
   'send/voice': { n: 23, op: 'send', id: 's1', text: 'hello', origin: 'person' },
   'send/model-shell': { n: 24, op: 'send', id: 's1', text: 'pose', origin: 'model-shell' },
   'enqueue/voice': { n: 25, op: 'enqueue', id: 's1', text: 'later', origin: 'person' },
+  engine: { n: 30, op: 'engine', id: 's1' },
+  setAutoMode: { n: 31, op: 'setAutoMode', id: 's1', mode: 'reads' },
+  holdQueue: { n: 32, op: 'holdQueue', id: 's1' },
+  releaseQueue: { n: 33, op: 'releaseQueue', id: 's1' },
+  pushPrompt: { n: 34, op: 'pushPrompt', id: 's1', line: '/notes open' },
 };
 
 // Every reply the daemon writes today (src/server/daemon.ts): one per answer shape.
@@ -89,6 +94,17 @@ const replies: Record<string, Record<string, unknown>> = {
   refused: { n: 7, ok: false, error: 'askUser is unavailable over the daemon' },
   'refused-answer': { n: 8, ok: false, error: 'setQuestion: the wizard state is required', outcome: { ok: 'refused', error: 'setQuestion: the wizard state is required' } },
   sessions: { n: 26, ok: true, sessions: [{ id: 's1', title: 'A conversation', project: null, status: 'done', outcome: { status: 'done', artifact: '!1', summary: 'shipped', at: '2026-12-04T10:00:00.000Z' }, updatedAt: '2026-12-04T10:00:00.000Z', lock: 'ours', bytes: 10, turns: 2, text: '', dir: '/sessions' }] },
+  engine: {
+    n: 30,
+    ok: true,
+    engine: {
+      plan: [{ id: 't1', text: 'write the test', status: 'pending' }, { id: 't2', text: 'read the code', status: 'in_progress' }],
+      prompts: ['a question', '/notes open'],
+      queue: ['next'],
+      autoMode: 'reads',
+      shellCwd: '/project',
+    },
+  },
 };
 
 test("the wire source describes today's frames 1:1: every op name and frame key survives", () => {
@@ -121,6 +137,17 @@ test("the wire source describes today's frames 1:1: every op name and frame key 
   // The op vocabulary is exactly the verbs the daemon switches on: a schema that lost one
   // would still parse the rest, so name every op and check it is offered.
   expect(opNamesOf(WireRequest)).toEqual(Object.keys(requests).filter((k) => !k.includes('/')).sort());
+});
+
+test('the auto-mode verb takes only the three modes the picker cycles, and the schema refuses another', () => {
+  for (const mode of ['ask', 'reads', 'all']) {
+    expect(WireRequest.safeParse({ op: 'setAutoMode', id: 's1', mode }).success).toBe(true);
+  }
+  const refused = WireRequest.safeParse({ op: 'setAutoMode', id: 's1', mode: 'everything' });
+  expect(refused.success).toBe(false);
+  // The engine read names the same closed set: a mode the chat cannot draw is not state.
+  const engine = replies.engine!.engine as { autoMode: string };
+  expect(WireReply.safeParse({ ...replies.engine!, engine: { ...engine, autoMode: 'everything' } }).success).toBe(false);
 });
 
 test('the checked-in schema.json is what gen produces from the source', () => {

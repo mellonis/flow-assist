@@ -1720,3 +1720,58 @@ test('the session list and its statuses cross the daemon wire, and its writes ar
   expect(await client.remove(other)).toEqual({ ok: true });
   expect(fs.existsSync(path.join(movedHome, `${other}.json`))).toBe(false);
 }, 30_000);
+
+test('the engine state — plan, prompts, queue, auto mode, cwd — crosses the daemon wire and its verbs move it', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script(
+    [{ tool: 'todo', args: { action: 'add', items: ['write the test', 'read the code'] } }],
+    [{ text: 'Planned.' }],
+    [{ text: 'the held turn is done' }],
+  );
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  await listening(daemon);
+
+  await client.send('desk', 'plan it');
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'), 20_000);
+
+  // What the daemon's conversation holds is what the wire carries: the plan the tool made,
+  // the history the ask left, the mode, and the shell's directory under its root.
+  const engine = await client.engine('desk');
+  expect(engine.plan.map((t) => [t.text, t.status])).toEqual([['write the test', 'pending'], ['read the code', 'pending']]);
+  expect(engine.prompts).toEqual(['plan it']);
+  expect(engine.queue).toEqual([]);
+  expect(engine.autoMode).toBe('ask');
+  expect(engine.shellCwd).toBe(path.join(daemon.dir, 'root'));
+
+  // The verbs move the brain's state and the next read says so.
+  expect(await client.setAutoMode('desk', 'all')).toEqual({ ok: true });
+  expect((await client.engine('desk')).autoMode).toBe('all');
+  expect(await client.pushPrompt('desk', '/notes open')).toEqual({ ok: true });
+  expect((await client.engine('desk')).prompts).toEqual(['plan it', '/notes open']);
+
+  // The queue's holds are the brain's: a message queued while a turn runs waits at the
+  // next step, and ⇥'s hold at the turn's end — the read side lists the hold it moved.
+  model.holdNext();
+  await client.send('desk', 'a turn to hold');
+  await settleUntil(() => model.requests.length === 2, 20_000);
+  client.enqueue('desk', 'queued text');
+  await settleUntil(() => client.snapshot().conversations.some((c) => c.id === 'desk' && c.queue.length === 1), 10_000);
+  expect((await client.engine('desk')).queue).toEqual(['queued text']);
+  expect(await client.holdQueue('desk')).toEqual({ ok: true });
+  await settleUntil(() => client.snapshot().conversations.find((c) => c.id === 'desk')?.queue[0]?.hold === true, 10_000);
+  expect(await client.releaseQueue('desk')).toEqual({ ok: true });
+  await settleUntil(() => !client.snapshot().conversations.find((c) => c.id === 'desk')?.queue[0]?.hold, 10_000);
+  model.release();
+  await settleUntil(() => events.filter((ev) => ev.type === 'turn-end' && ev.id === 'desk').length === 2, 20_000);
+
+  // A mode the vocabulary does not hold is refused by name on the raw wire too, and the
+  // brain's mode stays where it was.
+  const bad = await rawLine(daemon.socket, { n: 1, v: 1, op: 'setAutoMode', id: 'desk', mode: 'everything' });
+  expect(bad.ok).toBe(false);
+  expect(String(bad.error)).toContain('setAutoMode: mode must be ask, reads or all');
+  expect((await client.engine('desk')).autoMode).toBe('all');
+}, 40_000);

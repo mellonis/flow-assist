@@ -265,6 +265,18 @@ export type { WriteOrigin } from '../assistant/conversation-types.js';
 // carries, or refused in the failing verb's own words.
 export type WriteOutcome = { ok: true } | { refused: string };
 
+// The engine state of one conversation, as its brain holds it: the plan snapshot the chat
+// draws, the prompt history ↑/↓ walks, the queued texts, the auto mode and the shell's
+// working directory. The environment is NOT here under any spelling: it may carry a
+// secret, and `shellEnv` is the one verb a status line never reads.
+export interface EngineState {
+  plan: import('../assistant/plan.js').TodoItem[];
+  prompts: string[];
+  queue: string[];
+  autoMode: import('../assistant/auto.js').AutoMode;
+  shellCwd: string;
+}
+
 export interface BrainClient {
   // What this client knows of its brain right now. The in-process client is always `up`;
   // a socket client starts `down` and says `up` only when the daemon answers its
@@ -332,6 +344,23 @@ export interface BrainClient {
   moveToProject(id: string, project: string | null): Promise<WriteOutcome>;
   remove(id: string): Promise<WriteOutcome>;
   enqueue(id: string, text: string): void;
+  // The engine state the screen reads: the plan snapshot, the prompt history, the queued
+  // texts, the auto mode and the shell's working directory, in one answer. A read of a
+  // conversation, never of the environment; a non-session is refused in the verb's name.
+  engine(id: string): Promise<EngineState>;
+  // The auto mode, the person's lever (`/auto`, ⇧⇥): one of the three rungs the picker
+  // cycles. A value outside the vocabulary is refused, never coerced.
+  setAutoMode(id: string, mode: import('../assistant/auto.js').AutoMode): Promise<WriteOutcome>;
+  // ⇥ on the empty field in a turn: the LAST queued message waits for the turn's end
+  // instead of its next step, and `releaseQueue` lets it go again at the next step. A
+  // queue with nothing queued is refused in the verb's own words.
+  holdQueue(id: string): Promise<WriteOutcome>;
+  releaseQueue(id: string): Promise<WriteOutcome>;
+  // A submitted line into the conversation's ↑/↓ history — a `/command` the chat runs
+  // itself — with `pushHistory`'s own rule (no empty line, no entry twice in a row). The
+  // history is the brain's: it rides the session file, and a reconnect's engine read
+  // brings it back.
+  pushPrompt(id: string, line: string): Promise<WriteOutcome>;
   // The person's own words into a LIVING session, from another process: idle → a turn,
   // working → the person's queue, a closed or unknown session → an honest refusal. A
   // process that cannot establish the person's voice posts data with `post` instead; the

@@ -16,7 +16,7 @@ import { WIRE_V } from '@flow-assist/wire';
 import { inModelShell } from '../config/load.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConnectionState, ConvDraw, ConversationInfo, MarkReadOutcome, RowData, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConnectionState, ConvDraw, ConversationInfo, EngineState, MarkReadOutcome, RowData, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -332,6 +332,42 @@ export class SocketBrainClient implements BrainClient {
   }
   enqueue(id: string, text: string): void {
     this.push({ op: 'enqueue', id, text, origin: inModelShell() ? 'model-shell' : 'person' });
+  }
+
+  // The engine state is a READ: a drop asks the daemon again on the next connection, and
+  // the answer is what the brain holds then — the plan, the history, the queue's texts,
+  // the auto mode and the shell's directory.
+  engine(id: string): Promise<EngineState> {
+    return new Promise<EngineState>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'engine', id };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => resolve(got.engine as EngineState),
+        fail: reject,
+        lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
+  }
+
+  // The engine's write verbs go out once and answer the write family's fate, as every
+  // other write on this door does: applied, or refused in the brain's own words.
+  setAutoMode(id: string, mode: import('../assistant/auto.js').AutoMode): Promise<WriteOutcome> {
+    return this.writeOp('setAutoMode', { op: 'setAutoMode', id, mode });
+  }
+
+  holdQueue(id: string): Promise<WriteOutcome> {
+    return this.writeOp('holdQueue', { op: 'holdQueue', id });
+  }
+
+  releaseQueue(id: string): Promise<WriteOutcome> {
+    return this.writeOp('releaseQueue', { op: 'releaseQueue', id });
+  }
+
+  pushPrompt(id: string, line: string): Promise<WriteOutcome> {
+    return this.writeOp('pushPrompt', { op: 'pushPrompt', id, line });
   }
 
   // The person's own words into a living session. The origin is what THIS process can

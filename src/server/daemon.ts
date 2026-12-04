@@ -32,6 +32,7 @@ import { WRITE_ORIGINS } from '../assistant/conversation-types.js';
 import { acquireLock, defaultPidAlive, lockPath, makeLockToken, readLock, releaseLock, sessionsDir } from '../assistant/sessions.js';
 import { redactDeep, redactSecrets } from '../assistant/secrets.js';
 import type { AskState } from '../assistant/ask.js';
+import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
 import { daemonAnswers } from './client.js';
 import { createServices } from '../runtime/services.js';
@@ -402,6 +403,47 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             if (voice) { refuse(peer, n, voice); return; }
             hub!.enqueue(id, typeof req.text === 'string' ? req.text : '');
             answer(peer, n);
+            return;
+          }
+          case 'engine': {
+            // The engine state is a READ of the conversation: the plan, the prompt
+            // history, the queue's texts, the auto mode and the shell's directory. It
+            // leaves this process like every other line — redacted first.
+            if (!id) { refuse(peer, n, 'engine: an id is required'); return; }
+            answer(peer, n, { engine: redactDeep(await hub!.engine(id)) });
+            return;
+          }
+          case 'setAutoMode': {
+            // The three rungs the picker cycles, and nothing else: a mode the chat cannot
+            // draw is refused by name before the brain sees it.
+            if (!id) { refuse(peer, n, 'setAutoMode: an id is required'); return; }
+            if (typeof req.mode !== 'string' || !(AUTO_CYCLE as readonly string[]).includes(req.mode)) {
+              refuse(peer, n, 'setAutoMode: mode must be ask, reads or all'); return;
+            }
+            const set = await hub!.setAutoMode(id, req.mode as AutoMode);
+            if ('refused' in set) refuse(peer, n, redactSecrets(set.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'holdQueue':
+          case 'releaseQueue': {
+            // ⇥'s hold on the last queued message, and its let-go: the brain's queue, so a
+            // client's copy of the screen is never the truth of what waits where.
+            if (!id) { refuse(peer, n, `${req.op}: an id is required`); return; }
+            const moved = await (req.op === 'holdQueue' ? hub!.holdQueue(id) : hub!.releaseQueue(id));
+            if ('refused' in moved) refuse(peer, n, redactSecrets(moved.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'pushPrompt': {
+            // A `/command` the chat ran itself joins the conversation's ↑/↓ history here,
+            // so the session saves it and a reconnect still offers it. The verb records
+            // the person's own line and starts no turn.
+            if (!id) { refuse(peer, n, 'pushPrompt: an id is required'); return; }
+            if (typeof req.line !== 'string') { refuse(peer, n, 'pushPrompt: a line is required'); return; }
+            const pushed = await hub!.pushPrompt(id, req.line);
+            if ('refused' in pushed) refuse(peer, n, redactSecrets(pushed.refused));
+            else answer(peer, n);
             return;
           }
           case 'resume': {

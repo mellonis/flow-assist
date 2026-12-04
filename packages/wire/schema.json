@@ -701,6 +701,73 @@
       ],
       "type": "object"
     },
+    "EngineRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "engine",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "EngineState": {
+      "additionalProperties": {},
+      "description": "A conversation's plan, prompt history, queue, auto mode and shell cwd.",
+      "properties": {
+        "autoMode": {
+          "enum": [
+            "ask",
+            "reads",
+            "all"
+          ],
+          "type": "string"
+        },
+        "plan": {
+          "items": {
+            "$ref": "#/$defs/TodoItem"
+          },
+          "type": "array"
+        },
+        "prompts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "queue": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "shellCwd": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plan",
+        "prompts",
+        "queue",
+        "autoMode",
+        "shellCwd"
+      ],
+      "type": "object"
+    },
     "EnqueueRequest": {
       "additionalProperties": {},
       "properties": {
@@ -766,6 +833,30 @@
       },
       "required": [
         "op"
+      ],
+      "type": "object"
+    },
+    "HoldQueueRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "holdQueue",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
       ],
       "type": "object"
     },
@@ -835,6 +926,9 @@
             "$ref": "#/$defs/ConversationInfo"
           },
           "type": "array"
+        },
+        "engine": {
+          "$ref": "#/$defs/EngineState"
         },
         "id": {
           "type": "string"
@@ -972,6 +1066,34 @@
       ],
       "type": "object"
     },
+    "PushPromptRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "pushPrompt",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "line"
+      ],
+      "type": "object"
+    },
     "QueuedData": {
       "additionalProperties": {},
       "description": "A message the person sent while something ran, and whether it was held to the turn end.",
@@ -1031,6 +1153,30 @@
         "n",
         "ok",
         "error"
+      ],
+      "type": "object"
+    },
+    "ReleaseQueueRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "releaseQueue",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
       ],
       "type": "object"
     },
@@ -1339,6 +1485,39 @@
       ],
       "type": "object"
     },
+    "SetAutoModeRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "ask",
+            "reads",
+            "all"
+          ],
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "setAutoMode",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "mode"
+      ],
+      "type": "object"
+    },
     "SetQuestionRequest": {
       "additionalProperties": {},
       "properties": {
@@ -1642,6 +1821,32 @@
       ],
       "type": "object"
     },
+    "TodoItem": {
+      "additionalProperties": {},
+      "description": "One item of the assistant's task plan.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "in_progress",
+            "done"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "status"
+      ],
+      "type": "object"
+    },
     "TreeNodeData": {
       "additionalProperties": {},
       "description": "One live descendant of a conversation: a task, a subagent, or a background shell.",
@@ -1941,6 +2146,21 @@
         },
         {
           "$ref": "#/$defs/PostRequest"
+        },
+        {
+          "$ref": "#/$defs/EngineRequest"
+        },
+        {
+          "$ref": "#/$defs/SetAutoModeRequest"
+        },
+        {
+          "$ref": "#/$defs/HoldQueueRequest"
+        },
+        {
+          "$ref": "#/$defs/ReleaseQueueRequest"
+        },
+        {
+          "$ref": "#/$defs/PushPromptRequest"
         }
       ]
     },

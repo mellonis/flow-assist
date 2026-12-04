@@ -11,9 +11,11 @@
 import type { Brain } from '../assistant/brain.js';
 import type { Conversation } from '../assistant/conversation.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
+import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
+import { pushHistory } from '../assistant/prompt-history.js';
 import type { ChatMsg, PendingConfirm } from '../assistant/conversation-types.js';
 import { bySomeone, cutTitle, dropEmptyDirs, listSessions, moveSessionToProject, removeSession, renameSession, searchText, sessionRows, sessionTitle, type SessionInfo, type SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, MarkReadOutcome, RowData, SnapData, WriteOrigin, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, MarkReadOutcome, RowData, SnapData, WriteOrigin, WriteOutcome } from './protocol.js';
 import { emptyDraw } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
@@ -373,6 +375,66 @@ export class LocalBrainClient implements BrainClient {
     this.resolve('enqueue', id).enqueue(text);
   }
 
+  // The engine state one conversation holds. Every list is a copy: a client reads the
+  // brain's plan, history and queue without holding the objects the brain still edits.
+  // The environment is never read here — `shellEnv` is its own verb, for `!!` alone.
+  async engine(id: string): Promise<EngineState> {
+    const c = this.session('engine', id);
+    return {
+      plan: c.plan.snapshot(),
+      prompts: [...c.prompts],
+      queue: c.queue.map((q) => q.text),
+      autoMode: c.autoMode,
+      shellCwd: c.shell.cwd(),
+    };
+  }
+
+  // The auto mode is the conversation's (and rides its session file): the three rungs the
+  // picker cycles, and nothing else — a mode the chat cannot draw is refused, not stored.
+  async setAutoMode(id: string, mode: AutoMode): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('setAutoMode', id);
+      if (!(AUTO_CYCLE as readonly string[]).includes(mode)) return { refused: 'setAutoMode: mode must be ask, reads or all' };
+      c.setAutoMode(mode);
+      return { ok: true };
+    });
+  }
+
+  // ⇥'s hold on the last queued message: held, it waits for the turn's end; let go, it
+  // reaches the model at the next step again. A conversation's queue is its own, and a
+  // message already in the state a verb asks for is a no-op, not a toggle.
+  async holdQueue(id: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('holdQueue', id);
+      const last = c.queue.at(-1);
+      if (!last) return { refused: 'holdQueue: nothing is queued' };
+      if (!last.hold) c.toggleHoldLast();
+      return { ok: true };
+    });
+  }
+
+  async releaseQueue(id: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('releaseQueue', id);
+      const last = c.queue.at(-1);
+      if (!last) return { refused: 'releaseQueue: nothing is queued' };
+      if (!last.hold) return { refused: 'releaseQueue: the last queued message is not held' };
+      c.toggleHoldLast();
+      return { ok: true };
+    });
+  }
+
+  // A line the chat submitted that only the chat ran (a `/command`) goes into the
+  // conversation's ↑/↓ history: `pushHistory` keeps it off an empty line and off a repeat
+  // of the entry before it, so a replay is the same history the person saw.
+  async pushPrompt(id: string, line: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('pushPrompt', id);
+      pushHistory(c.prompts, line);
+      return { ok: true };
+    });
+  }
+
   // The person's own words into a living session from outside: idle → a turn, working →
   // the queue. A closed or unknown session is refused in the verb's own words, and a
   // voice that is not the person's is refused before anything begins.
@@ -484,6 +546,15 @@ export class LocalBrainClient implements BrainClient {
     this.sync();
     const c = this.find(id);
     if (!c) throw new Error(notLive(verb, id).error);
+    return c;
+  }
+
+  // The live SESSION a verb names: the engine's state is a session's (a task's or a
+  // subagent's belongs to the conversation that started it), and another kind is refused
+  // by name rather than answered as if it had a session's file and history.
+  private session(verb: string, id: string): Conversation {
+    const c = this.resolve(verb, id);
+    if (c.kind !== 'session') throw new Error(`${verb}: ${id} is not a session`);
     return c;
   }
 

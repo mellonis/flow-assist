@@ -684,3 +684,94 @@ test('rename and move go through the brain and a locked busy session is refused'
   expect(await client.remove(sid)).toEqual({ ok: true });
   expect(fs.existsSync(path.join(movedHome, `${sid}.json`))).toBe(false);
 });
+
+// The engine state one conversation holds, as a screen reads it: the plan snapshot, the
+// prompt history, the queued texts, the auto mode and the shell's directory. Not the
+// environment — that is the shell verb's, and a status line never reads it.
+test('the engine verb reads what the conversation holds: plan, prompts, queue, auto mode and shell cwd', async () => {
+  const model = new ScriptedModel();
+  const { rig, client, conv, id } = clientOn(model);
+  conv.plan.exec({ action: 'add', items: ['write the test', 'read the code'] });
+  conv.plan.exec({ action: 'start', id: 't2' });
+  conv.prompts.push('a question', '!pwd');
+  conv.enqueue('next');
+  conv.enqueue('and then');
+  conv.setAutoMode('reads');
+  conv.shell.setCwd(rig.root);
+
+  expect(await client.engine(id)).toEqual({
+    plan: conv.plan.snapshot(),
+    prompts: ['a question', '!pwd'],
+    queue: ['next', 'and then'],
+    autoMode: 'reads',
+    shellCwd: rig.root,
+  });
+  expect(conv.autoMode).toBe('reads');
+  // The environment is never part of the read, under any spelling.
+  expect(Object.keys(await client.engine(id)).sort()).toEqual(['autoMode', 'plan', 'prompts', 'queue', 'shellCwd']);
+});
+
+test('setAutoMode takes the three rungs and refuses another, in the verb\'s own words', async () => {
+  const model = new ScriptedModel();
+  const { client, conv, id } = clientOn(model);
+  expect(conv.autoMode).toBe('ask');
+  expect(await client.setAutoMode(id, 'all')).toEqual({ ok: true });
+  expect(conv.autoMode).toBe('all');
+  expect(await client.setAutoMode(id, 'reads')).toEqual({ ok: true });
+  expect(conv.autoMode).toBe('reads');
+  expect(await client.setAutoMode(id, 'everything' as never)).toEqual({ refused: 'setAutoMode: mode must be ask, reads or all' });
+  expect(conv.autoMode).toBe('reads');
+  // A mode is a conversation's own state: a page it never held is refused, not guessed.
+  expect(await client.setAutoMode(id, 'off' as never)).toMatchObject({ refused: expect.stringMatching(/^setAutoMode: mode must be/) });
+  expect(conv.autoMode).toBe('reads');
+});
+
+test('holdQueue and releaseQueue move the last queued message, and say so when there is none', async () => {
+  const model = new ScriptedModel();
+  const { client, conv, id } = clientOn(model);
+  expect(await client.holdQueue(id)).toEqual({ refused: 'holdQueue: nothing is queued' });
+  expect(await client.releaseQueue(id)).toEqual({ refused: 'releaseQueue: nothing is queued' });
+
+  conv.enqueue('first');
+  conv.enqueue('second');
+  expect(await client.holdQueue(id)).toEqual({ ok: true });
+  expect(conv.queue.map((q) => [q.text, q.hold ?? false])).toEqual([['first', false], ['second', true]]);
+  // Holding the message already held is a no-op, not a let-go.
+  expect(await client.holdQueue(id)).toEqual({ ok: true });
+  expect(conv.queue.at(-1)?.hold).toBe(true);
+
+  expect(await client.releaseQueue(id)).toEqual({ ok: true });
+  expect(conv.queue.map((q) => [q.text, q.hold ?? false])).toEqual([['first', false], ['second', false]]);
+  expect(await client.releaseQueue(id)).toEqual({ refused: 'releaseQueue: the last queued message is not held' });
+});
+
+test('pushPrompt appends a submitted line to the conversation\'s history once, as ↑ reads it', async () => {
+  const model = new ScriptedModel();
+  const { client, conv, id } = clientOn(model);
+  expect(await client.pushPrompt(id, '/notes open')).toEqual({ ok: true });
+  expect(conv.prompts).toEqual(['/notes open']);
+  // The same line twice in a row is the same entry (pushHistory's own rule).
+  expect(await client.pushPrompt(id, '/notes open')).toEqual({ ok: true });
+  expect(conv.prompts).toEqual(['/notes open']);
+  expect(await client.pushPrompt(id, 'a question')).toEqual({ ok: true });
+  expect((await client.engine(id)).prompts).toEqual(['/notes open', 'a question']);
+});
+
+test('the engine verbs name a session, never another kind of conversation', async () => {
+  const model = new ScriptedModel();
+  const { brain, client } = clientOn(model);
+  const task = brain.registry.fresh({ kind: 'task', policy: { kind: 'always-no', reason: 'read-only' } });
+  const key = task.key;
+  const thrown = async (run: () => Promise<unknown>): Promise<string> => {
+    try { await run(); return 'did not reject'; } catch (e) { return e instanceof Error ? e.message : String(e); }
+  };
+
+  expect(await thrown(() => client.engine(key))).toBe(`engine: ${key} is not a session`);
+  expect(await client.setAutoMode(key, 'reads')).toEqual({ refused: `setAutoMode: ${key} is not a session` });
+  expect(await client.holdQueue(key)).toEqual({ refused: `holdQueue: ${key} is not a session` });
+  expect(await client.releaseQueue(key)).toEqual({ refused: `releaseQueue: ${key} is not a session` });
+  expect(await client.pushPrompt(key, 'a line')).toEqual({ refused: `pushPrompt: ${key} is not a session` });
+  // Nothing of the task's state moved.
+  expect(task.autoMode).toBe('ask');
+  expect(task.prompts).toEqual([]);
+});

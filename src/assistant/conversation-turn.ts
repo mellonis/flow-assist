@@ -576,6 +576,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // prototype, and `...obj` copies own properties only. A spread would hand
         // tools a ctx with no chatLLM, config, showMessage or pushLog, silently.
         ...allServices(c.deps.services()),
+        // A tool's change to what the read side carries (the plan) is told to the
+        // clients as well as drawn here: the daemon's own notify draws nothing, so
+        // without this a plan edit would never reach a screen that reads the engine.
+        notify: () => { c.deps.notify(); c.noticeStateChange(); },
         // A run a tool starts through the host's LLM service — a plugin tool asking
         // the model — has its calls journaled by the host, in this turn's session
         // (following a fork). No tool is handed a way to write to the journal itself.
