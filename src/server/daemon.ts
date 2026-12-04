@@ -42,7 +42,7 @@ import { createPluginRepo, type PluginRepo } from '../loader/repo.js';
 import { fetchPluginFromRegistry } from '../loader/registry-download.js';
 import { projectRoot, availableDir, enabledDir } from '../install.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../views/modals.js';
-import type { AnswerOutcome, BrainEvent, SkillSend, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
+import type { AnswerOutcome, BrainEvent, NewSessionCarry, SkillSend, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
 
 // The built-in modal renderers, as `main` hands them to the loader: a plugin whose shape
 // draws a view reads them, and a daemon loads plugins the same way the TUI does.
@@ -376,8 +376,11 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           }
           case 'newSession': {
             // A fresh session of the brain's own, answered with the id the client names it
-            // by. The read side reaches every attached client as it joins.
-            const made = await hub!.newSession();
+            // by. The carry is the chat the client left (its history, turn, verb and drawn
+            // rows); a malformed one is refused by name before the brain sees it.
+            const carry = sessionCarry(req.carry);
+            if (typeof carry === 'string') { refuse(peer, n, carry); return; }
+            const made = await hub!.newSession(carry);
             answer(peer, n, { id: made.id });
             return;
           }
@@ -385,8 +388,8 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // The session's end: `park` writes it, releases its lock and is refused while
             // it still has work; `clear` writes it closed; `parent` stops its children.
             if (!id) { refuse(peer, n, 'close: an id is required'); return; }
-            const kind = req.kind === 'park' || req.kind === 'clear' || req.kind === 'parent' ? req.kind : null;
-            if (!kind) { refuse(peer, n, 'close: kind must be park, clear or parent'); return; }
+            const kind = req.kind === 'park' || req.kind === 'clear' ? req.kind : null;
+            if (!kind) { refuse(peer, n, 'close: kind must be park or clear'); return; }
             const closed = await hub!.close(id, kind);
             if ('refused' in closed) refuse(peer, n, redactSecrets(closed.refused));
             else answer(peer, n);
@@ -401,7 +404,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             const text = typeof req.text === 'string' ? req.text : undefined;
             const forked = await hub!.fork(id, kind, text);
             if ('refused' in forked) refuse(peer, n, redactSecrets(forked.refused));
-            else answer(peer, n, { id: forked.id, title: redactSecrets(forked.title) });
+            else answer(peer, n, { id: forked.id });
             return;
           }
           case 'persist': {
@@ -860,6 +863,34 @@ export async function startDetachedDaemon(stateDir: string, opts: DetachOptions 
     // a success. The log is named, its contents never quoted.
     return { kind: 'failed', error: redactSecrets(e instanceof Error ? e.message : String(e)), log };
   }
+}
+
+// The carry a `newSession` may bring: the chat the client leaves, as plain data. A field
+// of the wrong kind is refused by name, never handed to the brain as half a carry.
+function sessionCarry(raw: unknown): NewSessionCarry | string | undefined {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'newSession: carry must be an object';
+  const c = raw as Record<string, unknown>;
+  const out: NewSessionCarry = {};
+  if (c.prompts !== undefined) {
+    if (!Array.isArray(c.prompts) || !c.prompts.every((p) => typeof p === 'string')) return 'newSession: carry.prompts must be a list of lines';
+    out.prompts = c.prompts as string[];
+  }
+  if (c.turn !== undefined) {
+    if (typeof c.turn !== 'number' || !Number.isInteger(c.turn) || c.turn < 0) return 'newSession: carry.turn must be a whole number';
+    out.turn = c.turn;
+  }
+  if (c.verb !== undefined) {
+    if (typeof c.verb !== 'string') return 'newSession: carry.verb must be a word';
+    out.verb = c.verb;
+  }
+  if (c.drawnRows !== undefined) {
+    if (c.drawnRows !== null && (!Array.isArray(c.drawnRows) || !c.drawnRows.every((r) => !!r && typeof r === 'object' && !Array.isArray(r)))) {
+      return 'newSession: carry.drawnRows must be the rows the chat drew';
+    }
+    out.drawnRows = c.drawnRows as NewSessionCarry['drawnRows'];
+  }
+  return out;
 }
 
 // What a `send` may carry besides the text: the two flags the surface names and the

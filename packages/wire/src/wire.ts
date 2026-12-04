@@ -349,13 +349,23 @@ const SessionsRequest = request({ op: z.literal('sessions') }).meta({ id: 'Sessi
 const RenameRequest = request({ op: z.literal('rename'), id: z.string(), title: z.string() }).meta({ id: 'RenameRequest' });
 const MoveToProjectRequest = request({ op: z.literal('moveToProject'), id: z.string(), project: z.string().nullable() }).meta({ id: 'MoveToProjectRequest' });
 const RemoveRequest = request({ op: z.literal('remove'), id: z.string() }).meta({ id: 'RemoveRequest' });
+// What a fresh session carries over from the chat it replaces: the history the field walks,
+// the turn counter, the last verb, and the list as the chat last drew it. The brain sets it
+// on the new conversation; the client keeps no copy.
+const NewSessionCarry = z.looseObject({
+  prompts: z.array(z.string()).optional(),
+  turn: z.number().optional(),
+  verb: z.string().optional(),
+  drawnRows: z.array(RowData).nullable().optional(),
+}).meta({ id: 'NewSessionCarry', description: 'What a new session carries over from the chat it replaces.' });
+
 // The lifecycle verbs: a fresh session (answered with the id this client names it by), the
 // session's end (`park` puts it away and is refused while it has work; `clear` writes it
-// closed; `parent` stops its children and jobs), a fork at the conversation or at one of
-// its asides (`text` names the aside), and the write of the session as it stands now. The
-// verbs carry ids and the copy is the brain's — no message ever crosses the socket here.
-const NewSessionRequest = request({ op: z.literal('newSession') }).meta({ id: 'NewSessionRequest' });
-const CloseRequest = request({ op: z.literal('close'), id: z.string(), kind: z.enum(['park', 'clear', 'parent']) }).meta({ id: 'CloseRequest' });
+// closed — a session has no parent), a fork at the conversation or at one of its asides
+// (`text` names the aside), and the write of the session as it stands now. The fork's copy
+// is the brain's and never crosses the socket; a new session's carry is the chat's own.
+const NewSessionRequest = request({ op: z.literal('newSession'), carry: NewSessionCarry.optional() }).meta({ id: 'NewSessionRequest' });
+const CloseRequest = request({ op: z.literal('close'), id: z.string(), kind: z.enum(['park', 'clear']) }).meta({ id: 'CloseRequest' });
 const ForkRequest = request({ op: z.literal('fork'), id: z.string(), kind: z.enum(['fork', 'btw']), text: z.string().optional() }).meta({ id: 'ForkRequest' });
 const PersistRequest = request({ op: z.literal('persist'), id: z.string() }).meta({ id: 'PersistRequest' });
 const AskConfirmRequest = request({ op: z.literal('askConfirm'), id: z.string(), request: ConfirmPrompt, name: z.enum(['agent', 'skill']).optional() }).meta({ id: 'AskConfirmRequest' });
@@ -400,8 +410,6 @@ const OkReply = z.looseObject({
   n: z.number(),
   ok: z.literal(true),
   id: z.string().optional(),
-  // The title of a row a verb made (a fork's branch), beside the id it answers with.
-  title: z.string().optional(),
   accepted: z.boolean().optional(),
   snapshot: BrainSnapshot.optional(),
   conversations: z.array(ConversationInfo).optional(),

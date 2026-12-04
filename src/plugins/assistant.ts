@@ -1477,10 +1477,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             }, () => { /* the brain is gone; its standing line says so */ });
           };
           // The live conversation an id names — the row a lifecycle verb answered with, as
-          // the chat adopts it. The screen draws the brain's own conversations in this
-          // process; the verbs name them by the id the brain answers.
+          // the chat adopts it. The in-process client resolves it by the SAME search its
+          // verbs make (an id the client pinned included); a client with no object to hand
+          // out falls back to the screen's own key/session-id match.
+          const localConversation = (client as BrainClient & { conversation?: (id: string) => Conversation | undefined }).conversation?.bind(client);
           const liveById = (id: string): Conversation | undefined =>
-            registryRef.current!.live().find((c) => !c.closed && (c.key === id || c.sessionId === id));
+            localConversation?.(id) ?? registryRef.current!.live().find((c) => !c.closed && (c.key === id || c.sessionId === id));
           // A message: the field's text, or the text a caller brings (the host's ask
           // after a `!!command`, `/log`, a queued message); the client starts the turn on
           // the brain and answers as it is accepted.
@@ -1986,7 +1988,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // takes the keyboard, or the picker would draw where no key reaches it.
             if (!focusedRef.current) openChat();
             // Not a gate on the brain's list: the chat's own session has nowhere to be
-            // written (`conv.save` below), and the brain would list nothing; the line
+            // written (`persist` below), and the brain would list nothing; the line
             // says where sessions went rather than opening an empty picker.
             if (!sessDir) { setError('sessions are not saved here (no sessions directory)'); return; }
             if (conv.confirm || conv.question) return;
@@ -2155,39 +2157,41 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // The ↑/↓ history the fresh conversation opens with is the brain's, read the
             // way the field reads it; `/new` copies it (the left session still pushes what
             // it delivers mid-turn, which is not this one's). The turn counter, the last
-            // verb and the list as last drawn carry over the same way.
+            // verb and the list as last drawn carry over the same way, and the brain sets
+            // all of them on the session it makes — the screen writes none of them into a
+            // live object.
             const history = promptsNow();
             const at = prev.key;
-            const carry = { prompts: reason === 'new' ? [...history] : history, turn: prev.turn, verb: prev.verb, drawnRows: prev.drawnRows };
+            const carry = { prompts: reason === 'new' ? [...history] : history, turn: prev.turn, verb: prev.verb, ...(prev.drawnRows ? { drawnRows: prev.drawnRows } : {}) };
             // A plugin's news held for the stopped turn's end lands with the fresh rows: the
             // news is the host's, said to the person, so it follows the person to the new
             // session — after `/new` too, where the turn goes on in the one left.
             const held = prev.laterNotes; prev.laterNotes = [];
-            // `/new` leaves the session as it is (parked, or kept while it works or waits);
-            // `/clear` writes it, marks its file closed and releases its lock — the brain's
-            // close verb — and its tasks stop with it.
-            if (reason === 'new') leave(prev);
-            else {
-              unbindView(prev);
-              void client.close(at, 'clear').then((fate) => {
-                if ('refused' in fate) setError(`/clear: ${fate.refused}`);
-              }, (e) => setError(`/clear: ${redactSecrets((e as Error).message)}`));
-            }
             // A fresh session of the brain's own; the chat adopts the row its answer names
             // while the screen still shows the session left above. A second switch that
-            // happened meanwhile owns the screen, and this answer is not its business.
-            void client.newSession().then(({ id }) => {
-              if (convRef.current?.key !== at) return;
-              const next = liveById(id);
-              if (!next) { setError('a new session was made, but this chat cannot show it'); return; }
-              next.prompts = carry.prompts;
-              next.turn = carry.turn;
-              next.verb = carry.verb;
-              next.drawnRows = carry.drawnRows;
-              adopt(next);
-              for (const n of held) next.pluginNote(n);
-              resetView();
-            }, (e) => { if (convRef.current?.key === at) setError(`/new: ${redactSecrets((e as Error).message)}`); });
+            // happened meanwhile owns the screen, and this answer is not its business. A
+            // /clear's refusal is said after the reset: the screen it happened to is gone,
+            // and resetView clears the field's error line.
+            const start = (closeFate: WriteOutcome | null) => {
+              void client.newSession(carry).then(({ id }) => {
+                if (convRef.current?.key !== at) return;
+                const next = liveById(id);
+                if (!next) { setError('a new session was made, but this chat cannot show it'); return; }
+                adopt(next);
+                for (const n of held) next.pluginNote(n);
+                resetView();
+                if (closeFate && 'refused' in closeFate) setError(redactSecrets(closeFate.refused));
+              }, (e) => { if (convRef.current?.key === at) setError(redactSecrets((e as Error).message)); });
+            };
+            // `/new` leaves the session as it is (parked, or kept while it works or waits);
+            // `/clear` writes it, marks its file closed and releases its lock — the brain's
+            // close verb — and its tasks stop with it. The new session follows the close on
+            // the same door, so the brain has put the one away before the other begins.
+            if (reason === 'new') { leave(prev); start(null); }
+            else {
+              unbindView(prev);
+              void client.close(at, 'clear').then((fate) => start(fate), (e) => start({ refused: redactSecrets((e as Error).message) }));
+            }
           };
           // The chat's half of a fresh conversation: the field, its bang level, the notes mode, the
           // folds, the pager, the diff panel, the error line, the clock.
@@ -2243,9 +2247,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (convRef.current?.key !== at) return;
                 if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); return; }
                 const branch = liveById(fate.id);
-                if (!branch) { setError(`fork: no live branch ${fate.id}`); host.notify(); return; }
+                if (!branch) { setError(redactSecrets(`fork: no live branch ${fate.id}`)); host.notify(); return; }
                 forkTo(convRef.current!, branch);
-              }, (e) => { if (convRef.current?.key === at) setError(redactSecrets(`fork: ${(e as Error).message}`)); });
+              }, (e) => { if (convRef.current?.key === at) setError(redactSecrets((e as Error).message)); });
               return true;
             });
           };
@@ -2925,10 +2929,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   host.notify();
                   return;
                 }
-                conv.title = text;
-                persist(conv.key); // nothing said yet — kept here and written with the first save
-                (host.services as Record<string, any>).showMessage?.(`Renamed to «${text}»`);
-                host.notify();
+                // The brain owns the title: a live session's own conversation carries it
+                // and its save keeps it, exactly as the picker's rename does. The answer
+                // belongs to the session named at the call; one that moved is dropped.
+                const at = conv.key;
+                void client.rename(at, text).then((fate) => {
+                  if (convRef.current?.key !== at) return;
+                  if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); return; }
+                  (host.services as Record<string, any>).showMessage?.(`Renamed to «${text}»`);
+                  host.notify();
+                }, (e) => { if (convRef.current?.key === at) setError(redactSecrets((e as Error).message)); });
                 return;
               }
               case 'resume': {
@@ -2990,11 +3000,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   // the session the fork was asked for.
                   void client.fork(at, 'fork').then((fate) => {
                     if (convRef.current?.key !== at) return;
-                    if ('refused' in fate) { setError(redactSecrets(`/fork: ${fate.refused}`)); host.notify(); return; }
+                    if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); return; }
                     const branch = liveById(fate.id);
-                    if (!branch) { setError(`/fork: no live branch ${fate.id}`); host.notify(); return; }
+                    if (!branch) { setError(redactSecrets(`fork: no live branch ${fate.id}`)); host.notify(); return; }
                     forkTo(convRef.current!, branch);
-                  }, (e) => { if (convRef.current?.key === at) setError(redactSecrets(`/fork: ${(e as Error).message}`)); });
+                  }, (e) => { if (convRef.current?.key === at) setError(redactSecrets((e as Error).message)); });
                   return true;
                 });
                 return;

@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConnectionState, ConvDraw, ConversationInfo, EngineState, ForkOutcome, MarkReadOutcome, RestoreQueueOutcome, RowData, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConnectionState, ConvDraw, ConversationInfo, EngineState, ForkOutcome, MarkReadOutcome, NewSessionCarry, RestoreQueueOutcome, RowData, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -353,10 +353,10 @@ export class SocketBrainClient implements BrainClient {
   // A fresh session is an ACTION, never a read: a frame that dies with the connection is
   // refused, never sent again (a second session is not the one the person asked for). The
   // id is the brain's answer; a reply without one is a malformed answer, refused plainly.
-  newSession(): Promise<{ id: string }> {
+  newSession(carry?: NewSessionCarry): Promise<{ id: string }> {
     return new Promise<{ id: string }>((resolve, reject) => {
       const n = ++this.seq;
-      const body = { n, op: 'newSession' };
+      const body = { n, op: 'newSession', ...(carry === undefined ? {} : { carry }) };
       this.pending.set(n, {
         body,
         take: (got) => {
@@ -375,7 +375,7 @@ export class SocketBrainClient implements BrainClient {
 
   // The session's end and its write go out once, like every other write on this door: a
   // frame that dies with the connection is refused in the verb's name, never repeated.
-  close(id: string, kind: 'park' | 'clear' | 'parent'): Promise<WriteOutcome> {
+  close(id: string, kind: 'park' | 'clear'): Promise<WriteOutcome> {
     return this.writeOp('close', { op: 'close', id, kind });
   }
 
@@ -397,7 +397,7 @@ export class SocketBrainClient implements BrainClient {
             resolve({ refused: 'fork: the daemon answered without the branch' });
             return;
           }
-          resolve({ ok: true, id: got.id, title: typeof got.title === 'string' ? got.title : '' });
+          resolve({ ok: true, id: got.id });
         },
         refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'fork: the daemon refused the request' }),
         fail: (e) => resolve({ refused: `fork: ${e.message}` }),

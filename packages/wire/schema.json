@@ -564,8 +564,7 @@
         "kind": {
           "enum": [
             "park",
-            "clear",
-            "parent"
+            "clear"
           ],
           "type": "string"
         },
@@ -983,9 +982,44 @@
       ],
       "type": "object"
     },
+    "NewSessionCarry": {
+      "additionalProperties": {},
+      "description": "What a new session carries over from the chat it replaces.",
+      "properties": {
+        "drawnRows": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/RowData"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prompts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "turn": {
+          "type": "number"
+        },
+        "verb": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "NewSessionRequest": {
       "additionalProperties": {},
       "properties": {
+        "carry": {
+          "$ref": "#/$defs/NewSessionCarry"
+        },
         "n": {
           "type": "number"
         },
@@ -1060,9 +1094,6 @@
             "type": "string"
           },
           "type": "array"
-        },
-        "title": {
-          "type": "string"
         }
       },
       "required": [

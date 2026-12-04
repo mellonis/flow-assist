@@ -758,9 +758,9 @@ test('the lifecycle verbs cross the wire: a fresh session, its fork, its save an
   client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
   await listening(daemon);
 
-  // A fresh session of the daemon's own, named by the id the verb answers; the same id
-  // starts its first turn.
-  const { id } = await client.newSession();
+  // A fresh session of the daemon's own, named by the id the verb answers and carrying
+  // the chat the person left; the same id starts its first turn.
+  const { id } = await client.newSession({ prompts: ['an earlier question'], turn: 3, verb: 'Reading', drawnRows: [{ role: 'note', content: 'as drawn' }] });
   expect(id).toBeTruthy();
   await client.send(id, 'begin');
   await settleUntil(() => ends.length === 1, 20_000);
@@ -772,7 +772,7 @@ test('the lifecycle verbs cross the wire: a fresh session, its fork, its save an
   // The fork is the brain's copy: the verb answers the row it made, the branch's mirror
   // carries no outcome, and the parent's keeps its own.
   const fate = await client.fork(id, 'fork');
-  expect(fate).toMatchObject({ ok: true, title: 'begin (fork)' });
+  expect(fate).toEqual({ ok: true, id: expect.any(String) });
   if ('refused' in fate) return;
   let branch: { file: string; state: Record<string, unknown> } | undefined;
   await settleUntil(() => !!(branch = mirrors(daemon).find((m) => m.state.title === 'begin (fork)')), 10_000);
@@ -783,9 +783,12 @@ test('the lifecycle verbs cross the wire: a fresh session, its fork, its save an
   // The session as it stands is written on the brain's own disk.
   expect(await client.persist(id)).toEqual({ ok: true });
 
-  // A kind the lifecycle does not carry is refused by name before the brain sees it.
-  const unknownKind = await rawLine(daemon.socket, { n: 91, op: 'close', id, kind: 'exit' });
-  expect(unknownKind).toMatchObject({ n: 91, ok: false, error: 'close: kind must be park, clear or parent' });
+  // A kind the lifecycle does not carry is refused by name before the brain sees it. A
+  // session has no parent, so `parent` is not a close the wire or the brain maps.
+  for (const [n, kind] of [[91, 'exit'], [92, 'parent']] as const) {
+    const unknownKind = await rawLine(daemon.socket, { n, op: 'close', id, kind });
+    expect(unknownKind).toMatchObject({ n, ok: false, error: 'close: kind must be park or clear' });
+  }
 
   // A held turn is work of its own: the park is refused in the registry's words; once the
   // turn ends, the park puts the session away and frees its lock.

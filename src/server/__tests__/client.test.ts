@@ -496,8 +496,10 @@ test('a lost fresh session is refused, and a fork answers the row it made', asyn
     c.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).filter((f) => f.op === name).at(-1);
   await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
 
-  const made = client.newSession();
+  const carry = { prompts: ['an earlier question'], turn: 3, verb: 'Reading', drawnRows: [{ role: 'note', content: 'as drawn' }] };
+  const made = client.newSession(carry);
   await waitUntil(() => !!op(conns[0]!, 'newSession'), 2_000, 'the new session frame');
+  expect((op(conns[0]!, 'newSession') as { carry?: unknown }).carry).toEqual(carry);
   conns[0]!.say({ n: op(conns[0]!, 'newSession')!.n, ok: true, id: 'desk-2' });
   expect(await made).toEqual({ id: 'desk-2' });
 

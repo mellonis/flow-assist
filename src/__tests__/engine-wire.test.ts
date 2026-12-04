@@ -19,6 +19,15 @@ test("the screen's queue, plan, history and cwd never reach a live Conversation"
   expect(source.match(/client\.engine\(/g)?.length).toBe(1);
 });
 
+test("the screen's lifecycle is the client's: it saves, closes, forks and names by verb", () => {
+  // No lifecycle write reaches a live conversation: the save, the close, the fork and the
+  // title are the brain's verbs, and the chat's carry rides `newSession`.
+  const live = /\b(?:conv|prev)\.(save\(|forkOf\(|close\()|\bconv\.title\s*=/;
+  expect({ found: live.exec(source)?.[0] }).toEqual({ found: undefined });
+  expect(source).toContain('client.rename(at, text)');
+  expect(source).toMatch(/client\.newSession\(carry\)/);
+});
+
 test("the wire's plan item is the host plan's own — its keys and its statuses, in one order", () => {
   const document = JSON.parse(readFileSync(new URL('../../packages/wire/schema.json', import.meta.url), 'utf8')) as {
     $defs: { TodoItem: { properties: Record<string, unknown> & { status: { enum: string[] } } } };

@@ -17,7 +17,8 @@ import { pushHistory } from '../assistant/prompt-history.js';
 import type { ChatMsg, PendingConfirm } from '../assistant/conversation-types.js';
 import { bySomeone, closeSession, cutTitle, dropEmptyDirs, listSessions, moveSessionToProject, removeSession, renameSession, searchText, sessionRows, sessionTitle, type SessionInfo, type SessionRow } from '../assistant/sessions.js';
 import { cleanCutApi, closeOpenTurn } from '../assistant/btw.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ForkOutcome, MarkReadOutcome, QueuedData, RestoreQueueOutcome, RowData, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import { redactSecrets } from '../assistant/secrets.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ForkOutcome, MarkReadOutcome, NewSessionCarry, QueuedData, RestoreQueueOutcome, RowData, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import { emptyDraw } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
@@ -299,8 +300,12 @@ export class LocalBrainClient implements BrainClient {
   // process holds, or one this brain's lock still covers, is never written under it.
   async rename(id: string, title: string): Promise<WriteOutcome> {
     return this.write(() => {
-      const live = this.brain.registry.bySession(id);
+      // A live session answers to any of its names — its session id, or the id this
+      // client pinned, or its process key (`find`'s search), so a screen's `/title` names
+      // the conversation it draws. A task or a subagent has no title.
+      const live = this.target(id);
       if (live) {
+        if (live.kind !== 'session') return { refused: `rename: ${id} is not a session` };
         // The conversation's own save carries the new title, so its later writes keep it.
         live.title = cutTitle(title);
         live.save();
@@ -341,15 +346,18 @@ export class LocalBrainClient implements BrainClient {
 
   // A fresh session of the brain's own. The id is this client's own name for it — its
   // process key until it keeps a session id — so the first send, save and close all name
-  // the one conversation. A fresh start carries the memory across a clear and the default
-  // shell directory (`Conversation.startFresh`), as `/new` and `/clear` open.
-  async newSession(): Promise<{ id: string }> {
+  // the one conversation. The carry is the chat it replaces (its ↑/↓ history, turn, last
+  // verb and drawn rows), set on the conversation here so a screen that holds no live
+  // object loses none of it. A fresh start carries the memory across a clear and the
+  // default shell directory (`Conversation.startFresh`), as `/new` and `/clear` open.
+  // The SCREEN owns which conversation is shown (`registry.show` at its adopt): a verb
+  // never moves that pointer, so a reply the screen drops leaves it naming what it drew.
+  async newSession(carry?: NewSessionCarry): Promise<{ id: string }> {
     this.sync();
-    const c = this.brain.registry.create();
+    const c = this.brain.registry.create(carry);
     c.startFresh();
     const id = c.key;
     this.ids.set(c, id);
-    this.brain.registry.show(c);
     this.watch(c);
     // The fresh rows (what the memory keeps across a clear) go to a client that draws now,
     // not only on its next attach.
@@ -358,29 +366,41 @@ export class LocalBrainClient implements BrainClient {
     return { id };
   }
 
+  // The live conversation an id names, by the same search every verb makes (`find`): the
+  // chat adopts the row a lifecycle verb answered with through this, and an id the client
+  // pinned (`start(id)`) is found as the verbs find it. A local-only bridge: a socket
+  // client has no object to hand out.
+  conversation(id: string): Conversation | undefined {
+    return this.target(id);
+  }
+
   // The session's end, as the person's own verbs ask for it. `park` is the registry's own
   // put-away: a conversation that still has work of its own is refused in the park's
   // words and stays live. `clear` writes the session, marks its file closed (a restart
   // does not continue it) and releases its lock before the conversation closes — the one
   // `/clear` does, so its rows are on disk for `/resume` and the file a watcher reads
-  // goes. `parent` is a parent's stop: the children stop and the jobs die.
-  async close(id: string, kind: 'park' | 'clear' | 'parent'): Promise<WriteOutcome> {
+  // goes. Marking the file closed is best-effort: a disk error there is one log line, and
+  // the conversation still closes and its lock is still released — a save that succeeded
+  // never makes the clear refusable.
+  async close(id: string, kind: 'park' | 'clear'): Promise<WriteOutcome> {
     return this.write(() => {
       if (!id) return { refused: 'close: an id is required' };
-      if (kind !== 'park' && kind !== 'clear' && kind !== 'parent') return { refused: 'close: kind must be park, clear or parent' };
+      if (kind !== 'park' && kind !== 'clear') return { refused: 'close: kind must be park or clear' };
       const c = this.session('close', id);
       if (kind === 'park') {
         this.brain.registry.park(c);
         return { ok: true };
       }
-      if (kind === 'clear') {
-        c.save({ silent: true });
-        const sid = c.sessionId;
-        const home = sid ? c.homes.get(sid) ?? this.brain.registry.sessionRoot() : null;
-        if (sid && home) closeSession(home, sid);
-        c.releaseLock();
+      c.save({ silent: true });
+      const sid = c.sessionId;
+      const home = sid ? c.homes.get(sid) ?? this.brain.registry.sessionRoot() : null;
+      if (sid && home) {
+        try { closeSession(home, sid); } catch (e) {
+          c.deps.pushLog(redactSecrets(`[session] not closed: ${e instanceof Error ? e.message : String(e)}`));
+        }
       }
-      c.close(kind);
+      c.releaseLock();
+      c.close('clear');
       this.tell(c);
       return { ok: true };
     });
@@ -415,14 +435,13 @@ export class LocalBrainClient implements BrainClient {
         }
         branch = out.branch;
       }
-      this.brain.registry.show(branch);
       this.sync();
       const bid = this.idOf(branch);
       // The copy's rows go to a client that draws the branch now, as a reattach's replay
       // would carry them.
       this.fire({ type: 'rows', id: bid, rows: [...branch.getSnapshot().messages] as RowData[] });
       this.tell();
-      return { ok: true, id: bid, title: branch.title };
+      return { ok: true, id: bid };
     });
   }
 

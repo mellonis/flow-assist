@@ -652,10 +652,14 @@ test('rename and move go through the brain and a locked busy session is refused'
   await rig.until(() => !conv.busy);
   const sid = conv.sessionId!;
 
-  // A live session is renamed through its conversation, so its own saves keep the title.
+  // A live session is renamed through its conversation, so its own saves keep the title —
+  // by its session id, and by the id the screen knows it by.
   expect(await client.rename(sid, 'renamed by the brain')).toEqual({ ok: true });
   expect(conv.title).toBe('renamed by the brain');
   expect(rig.sessionFile(sid)?.title).toBe('renamed by the brain');
+  expect(await client.rename(id, 'renamed by its screen id')).toEqual({ ok: true });
+  expect(conv.title).toBe('renamed by its screen id');
+  expect(rig.sessionFile(sid)?.title).toBe('renamed by its screen id');
 
   // Parked, it is moved into another project's mirror by the brain.
   await rig.idle();
@@ -678,7 +682,7 @@ test('rename and move go through the brain and a locked busy session is refused'
   ]) {
     expect(refused).toMatchObject({ refused: expect.stringMatching(/open in another flow-assist process/) });
   }
-  expect(rig.sessionFile(sid)?.title).toBe('renamed by the brain');
+  expect(rig.sessionFile(sid)?.title).toBe('renamed by its screen id');
 
   // Released, it is the brain's to delete — file and journal together.
   releaseLock(movedHome, sid, 'another-process');
@@ -875,12 +879,12 @@ test("a fork keeps the branch's outcome empty and answers the row it made", asyn
   conv.save();
 
   const fate = await client.fork(id, 'fork');
-  expect('refused' in fate).toBe(false);
+  expect(fate).toEqual({ ok: true, id: expect.any(String) });
   if ('refused' in fate) return;
   expect(fate.id).not.toBe(id);
-  expect(fate.title).toBe(`${conv.title} (fork)`);
   const branch = brain.registry.live().find((c) => c.sessionId === fate.id || c.key === fate.id)!;
   expect(branch).toBeDefined();
+  expect(branch.title).toBe(`${conv.title} (fork)`);
   // The branch's own work has declared nothing; the parent keeps what it declared.
   expect(branch.outcome).toBeUndefined();
   expect(rig.sessionFile(branch.sessionId!)?.outcome).toBeUndefined();
@@ -888,6 +892,8 @@ test("a fork keeps the branch's outcome empty and answers the row it made", asyn
   // The read side and the engine carry the branch under the id the verb answered.
   expect(client.snapshot().conversations.map((c) => c.id)).toContain(fate.id);
   expect((await client.engine(fate.id)).plan).toEqual([]);
+  // The screen owns which conversation is shown; a verb never moves that pointer.
+  expect(brain.registry.shown()).toBeNull();
 });
 
 test('a btw fork branches at the aside its text names, and a gone aside is refused', async () => {
@@ -912,7 +918,6 @@ test('a btw fork branches at the aside its text names, and a gone aside is refus
   // The aside's own id branches at the exchange; the branch is a new session.
   const fate = await client.fork(id, 'btw', btwId);
   expect('refused' in fate).toBe(false);
-  if (!('refused' in fate)) expect(fate.title).toBe('why does the fixture race?');
 });
 
 test("close on a conversation with work is refused in the brain's own words, and a quiescent park puts it away", async () => {
@@ -971,13 +976,72 @@ test('persist writes the session as it stands', async () => {
   expect(rig.sessionFile(conv.sessionId)?.title).toBe('kept by the persist verb');
 });
 
+test('newSession carries what the chat it replaces showed, and never moves the shown pointer', async () => {
+  const model = new ScriptedModel();
+  const { brain, client } = clientOn(model);
+  const rows = [{ role: 'note' as const, content: 'as drawn' }];
+  expect(brain.registry.shown()).toBeNull();
+
+  const { id } = await client.newSession({ prompts: ['a question', '/notes open'], turn: 7, verb: 'Reading', drawnRows: rows });
+  const next = brain.registry.live().find((c) => c.key === id || c.sessionId === id)!;
+  expect(next.prompts).toEqual(['a question', '/notes open']);
+  expect(next.turn).toBe(7);
+  expect(next.verb).toBe('Reading');
+  expect(next.drawnRows).toEqual(rows);
+  // The screen owns which conversation is shown; a lifecycle verb never moves that pointer.
+  expect(brain.registry.shown()).toBeNull();
+});
+
+test('the local client hands the screen the conversation an id pins, as its verbs find it', () => {
+  const model = new ScriptedModel();
+  const { brain, client } = clientOn(model);
+  client.start('desk');
+  // The client pinned 'desk' as its own name for the conversation; the object's key is
+  // the process key, so a search by key or session id alone would miss it.
+  const desk = brain.registry.live().at(-1)!;
+  expect(desk.key).not.toBe('desk');
+  expect(client.conversation('desk')).toBe(desk);
+});
+
+test('a clear whose session-file close fails still closes and releases, and says so once', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the cleared answer' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  await client.send(id, 'begin');
+  await rig.until(() => !conv.busy);
+  const sid = conv.sessionId!;
+  // The turn's own save must have landed, or the clear's failed save would leave no file
+  // for `closeSession` to read and the disk error would never be reached.
+  await rig.until(() => rig.sessionFile(sid) !== null);
+  const home = homeIn(rig.sessionsDir!, sid);
+  // The save's temp file is a directory: writing it fails, so `closeSession` throws — the
+  // disk error the old path refused on, after the save and before the close.
+  const tmp = path.join(home, `${sid}.json.${process.pid}.tmp`);
+  fs.mkdirSync(tmp);
+  const before = rig.log.length;
+  try {
+    expect(await client.close(id, 'clear')).toEqual({ ok: true });
+  } finally {
+    fs.rmdirSync(tmp);
+  }
+  // The conversation closed and its lock was released; the disk failure is one log line,
+  // not a refusal the screen would have to draw over a session already gone.
+  expect(brain.registry.live().some((c) => c === conv)).toBe(false);
+  expect(acquireLock(home, sid, 'another-process').status).toBe('acquired');
+  expect(rig.log.slice(before).filter((line) => line.startsWith('[session] not closed:'))).toHaveLength(1);
+});
+
 test('the lifecycle verbs name a session and refuse a kind they do not carry', async () => {
   const model = new ScriptedModel();
   const { brain, client, conv } = clientOn(model);
   const task = brain.registry.fresh({ kind: 'task', policy: { kind: 'always-no', reason: 'read-only' } });
 
   expect(await client.close('', 'park')).toEqual({ refused: 'close: an id is required' });
-  expect(await client.close(conv.key, 'exit' as never)).toEqual({ refused: 'close: kind must be park, clear or parent' });
+  // A session has no parent: the kind is refused as an unknown kind, never mapped onto a
+  // close that would write a false task end.
+  for (const kind of ['exit', 'parent']) {
+    expect(await client.close(conv.key, kind as never)).toEqual({ refused: 'close: kind must be park or clear' });
+  }
   expect(await client.close(task.key, 'park')).toEqual({ refused: `close: ${task.key} is not a session` });
   expect(await client.fork('', 'fork')).toEqual({ refused: 'fork: an id is required' });
   expect(await client.fork(conv.key, 'clear' as never)).toEqual({ refused: 'fork: kind must be fork or btw' });

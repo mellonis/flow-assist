@@ -87,6 +87,7 @@ const requests: Record<string, Record<string, unknown>> = {
   takeBackLast: { n: 35, op: 'takeBackLast', id: 's1' },
   restoreQueue: { n: 36, op: 'restoreQueue', id: 's1' },
   newSession: { n: 40, op: 'newSession' },
+  'newSession/carry': { n: 45, op: 'newSession', carry: { prompts: ['a question', '/notes open'], turn: 7, verb: 'Reading', drawnRows: [{ role: 'note', content: 'as drawn' }] } },
   close: { n: 41, op: 'close', id: 's1', kind: 'park' },
   fork: { n: 42, op: 'fork', id: 's1', kind: 'fork' },
   'fork/btw': { n: 43, op: 'fork', id: 's1', kind: 'btw', text: 'b1' },
@@ -108,7 +109,7 @@ const replies: Record<string, Record<string, unknown>> = {
   'takeBackLast/none': { n: 37, ok: true, text: null },
   restoreQueue: { n: 36, ok: true, texts: ['next', 'and then'] },
   newSession: { n: 40, ok: true, id: 's1' },
-  fork: { n: 42, ok: true, id: 's2', title: 'A conversation (fork)' },
+  fork: { n: 42, ok: true, id: 's2' },
   engine: {
     n: 30,
     ok: true,
@@ -166,17 +167,20 @@ test('the auto-mode verb takes only the three modes the picker cycles, and the s
 });
 
 test('the lifecycle verbs carry only the kinds they know, and a fork answers the row it made', () => {
-  for (const kind of ['park', 'clear', 'parent']) {
+  for (const kind of ['park', 'clear']) {
     expect(WireRequest.safeParse({ op: 'close', id: 's1', kind }).success).toBe(true);
   }
-  expect(WireRequest.safeParse({ op: 'close', id: 's1', kind: 'exit' }).success).toBe(false);
+  // A session has no parent: the kind is not a close the wire carries.
+  for (const kind of ['exit', 'parent']) {
+    expect(WireRequest.safeParse({ op: 'close', id: 's1', kind }).success).toBe(false);
+  }
   for (const kind of ['fork', 'btw']) {
     expect(WireRequest.safeParse({ op: 'fork', id: 's1', kind }).success).toBe(true);
   }
   expect(WireRequest.safeParse({ op: 'fork', id: 's1', kind: 'clear' }).success).toBe(false);
-  // A fork's answer names the row it made; a reply that carries only `ok` is not one.
+  // A fork's answer names the row it made — the id, no word of the branch's own.
   expect(WireReply.safeParse(replies.fork!).success).toBe(true);
-  expect(WireReply.safeParse({ n: 42, ok: true }).success).toBe(true);
+  expect('title' in replies.fork!).toBe(false);
 });
 
 test("the engine state the wire carries names no environment, and the plan's statuses are the plan's own", () => {
