@@ -133,39 +133,6 @@ const TodoItem = z.looseObject({
   status: z.enum(['pending', 'in_progress', 'done']),
 }).meta({ id: 'TodoItem', description: "One item of the assistant's task plan." });
 
-const SnapData = z.looseObject({
-  version: z.number(),
-  busy: z.enum(['turn', 'shell', 'interactive', 'command']).nullable(),
-  activity: Activity,
-  pendingConfirm: PendingConfirm.nullable(),
-  pendingQuestion: AskState.nullable(),
-  queued: z.array(QueuedData),
-  autoMode: z.enum(['ask', 'reads', 'all']),
-  continueOffer: z.boolean(),
-  emptyAnswer: z.boolean(),
-  // The engine state a screen draws, pushed with the read side: the plan snapshot, the
-  // ↑/↓ history and the shell's working directory. Optional so a client from before this
-  // field parses; absent is "the brain has not answered yet", never a guessed value.
-  plan: z.array(TodoItem).optional(),
-  prompts: z.array(z.string()).optional(),
-  shellCwd: z.string().optional(),
-}).meta({ id: 'SnapData', description: 'The drawn state of a conversation beyond its transcript and its list fields, and the engine state a screen draws.' });
-
-const ConversationInfo = z.looseObject({
-  id: z.string(),
-  sessionId: z.string().optional(),
-  title: z.string(),
-  status: z.enum(['working', 'waiting', 'done', 'idle']),
-  tree: z.array(TreeNodeData),
-  queue: z.array(QueuedData),
-  ask: AskData.nullable(),
-  snap: SnapData,
-}).meta({ id: 'ConversationInfo', description: 'One conversation as the read side lists it.' });
-
-const BrainSnapshot = z.looseObject({
-  conversations: z.array(ConversationInfo),
-}).meta({ id: 'BrainSnapshot', description: 'Every conversation the brain runs, as it stands now.' });
-
 const TurnPart = z.looseObject({
   kind: z.enum(['text', 'reasoning', 'tools', 'change']),
   text: z.string().optional(),
@@ -220,6 +187,77 @@ const EndData = z.looseObject({
   tokens: z.number().optional(),
   cached: z.number().optional(),
 }).meta({ id: 'EndData', description: 'How a piece of work ended: the quiet line under an answer.' });
+
+// What the provider reported for a conversation's last turn: the request's prompt plus the
+// answer it produced, which is the size of the next request to a close approximation.
+// `cachedTokens`/`cacheWriteTokens` are absent when the provider reports none — never 0.
+const TokenUsage = z.looseObject({
+  promptTokens: z.number(),
+  completionTokens: z.number(),
+  cachedTokens: z.number().optional(),
+  cacheWriteTokens: z.number().optional(),
+}).meta({ id: 'TokenUsage', description: 'What the provider reported for a turn: its prompt and answer tokens, and the cache figures when it reports them.' });
+
+// One live child's screen, as the watch draws it and as /subagents reads it: the node's
+// key, the labels from the first child down to it, its own rows and the ask that reaches
+// the person from it or below it, with the end a stopped one carries.
+const ChildDraw = z.looseObject({
+  node: z.string(),
+  label: z.string(),
+  path: z.array(z.string()),
+  rows: z.array(RowData),
+  ask: AskData.nullable(),
+  end: EndData.optional(),
+  closeReason: z.enum(['clear', 'park', 'exit', 'parent']).optional(),
+}).meta({ id: 'ChildDraw', description: "One live child's screen: its node, its path, its rows and the ask that reaches the person from it." });
+
+const SnapData = z.looseObject({
+  version: z.number(),
+  busy: z.enum(['turn', 'shell', 'interactive', 'command']).nullable(),
+  activity: Activity,
+  pendingConfirm: PendingConfirm.nullable(),
+  pendingQuestion: AskState.nullable(),
+  queued: z.array(QueuedData),
+  autoMode: z.enum(['ask', 'reads', 'all']),
+  continueOffer: z.boolean(),
+  emptyAnswer: z.boolean(),
+  // The engine state a screen draws, pushed with the read side: the plan snapshot, the
+  // ↑/↓ history and the shell's working directory. Optional so a client from before this
+  // field parses; absent is "the brain has not answered yet", never a guessed value.
+  plan: z.array(TodoItem).optional(),
+  prompts: z.array(z.string()).optional(),
+  shellCwd: z.string().optional(),
+  // What the frame and the commands read of the session itself: the id the session list
+  // uses, its title and project, the model and effort its requests carry, the handoff
+  // summary, what the last turn cost, when the running thing began, the image tokens it
+  // holds, and the live children the watch draws. Optional: a client from before them
+  // parses, and an absent field is a brain that has not answered yet.
+  sessionId: z.string().optional(),
+  title: z.string().optional(),
+  project: z.string().nullable().optional(),
+  model: z.string().optional(),
+  effort: z.string().optional(),
+  summary: z.string().optional(),
+  usage: TokenUsage.nullable().optional(),
+  segmentStartedAt: z.number().optional(),
+  images: z.array(z.number()).optional(),
+  children: z.array(ChildDraw).optional(),
+}).meta({ id: 'SnapData', description: 'The drawn state of a conversation beyond its transcript and its list fields, and what its screen reads of the session itself.' });
+
+const ConversationInfo = z.looseObject({
+  id: z.string(),
+  sessionId: z.string().optional(),
+  title: z.string(),
+  status: z.enum(['working', 'waiting', 'done', 'idle']),
+  tree: z.array(TreeNodeData),
+  queue: z.array(QueuedData),
+  ask: AskData.nullable(),
+  snap: SnapData,
+}).meta({ id: 'ConversationInfo', description: 'One conversation as the read side lists it.' });
+
+const BrainSnapshot = z.looseObject({
+  conversations: z.array(ConversationInfo),
+}).meta({ id: 'BrainSnapshot', description: 'Every conversation the brain runs, as it stands now.' });
 
 const AttachedRows = z.looseObject({
   id: z.string(),

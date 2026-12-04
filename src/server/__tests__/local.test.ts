@@ -920,6 +920,57 @@ test("the pushed read side carries the plan, the prompt history and the shell's 
   expect(client.snapshot().conversations[0]!.snap.plan).toEqual(draw.plan);
 });
 
+test("the pushed read side carries the session's name, its model, effort, usage and its images", async () => {
+  const model = new ScriptedModel();
+  const { client, conv, id } = clientOn(model);
+  conv.sessionId = 'sess-1';
+  conv.title = 'A named session';
+  conv.model = 'the-model';
+  conv.effort = 'high';
+  conv.summary = 'the handoff so far';
+  conv.usage = { promptTokens: 120, completionTokens: 30 };
+  conv.segmentStartedAt = 1_700_000_000_000;
+  conv.images.set(1, { n: 1, name: 'shot.png', path: '/tmp/shot.png', sha256: 'x', mime: 'image/png', bytes: 10 });
+  conv.noticeStateChange();
+
+  const draw = client.draw(id);
+  expect(draw).toMatchObject({
+    sessionId: 'sess-1',
+    title: 'A named session',
+    project: conv.currentProject(),
+    model: 'the-model',
+    effort: 'high',
+    summary: 'the handoff so far',
+    usage: { promptTokens: 120, completionTokens: 30 },
+    segmentStartedAt: 1_700_000_000_000,
+    images: [1],
+  });
+  // The list's entry and the screen are one read: both carry the same fields.
+  const snap = client.snapshot().conversations.find((c) => c.id === id)!.snap;
+  expect(snap).toMatchObject({ title: 'A named session', model: 'the-model', effort: 'high', sessionId: 'sess-1' });
+});
+
+test("the pushed read side carries a child's rows and the ask that reaches the person from it", async () => {
+  const model = new ScriptedModel();
+  subScript(model).script([{ tool: 'ask_parent', args: { question: 'which one?' } }], [{ text: 'done' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  const child = holding(brain, conv);
+  await rig.until(() => child.parentAsk !== null, 5_000);
+
+  const held = (client.draw(id).children ?? []).find((c) => c.node === child.key);
+  expect(held).toBeDefined();
+  expect(held!.path).toEqual(['maker']);
+  // The node's own read: the ask parked in it (or below it), never the session's own.
+  expect(held!.ask).toMatchObject({ kind: 'user', body: 'which one?', path: ['maker'], owner: child.key });
+  // A row the child draws reaches the parent's push, so the watch needs no live object.
+  child.pushNote('a line from the child');
+  await rig.until(() => (client.draw(id).children ?? [])
+    .some((c) => c.node === child.key && c.rows.some((r) => r.content === 'a line from the child')), 2_000);
+  // One channel: the list's own entry carries the same children.
+  expect((client.snapshot().conversations.find((c) => c.id === id)!.snap.children ?? [])
+    .some((c) => c.node === child.key)).toBe(true);
+});
+
 test('takeBackLast hands the last queued line back, restoreQueue hands them all', async () => {
   const model = new ScriptedModel();
   const { client, conv, id } = clientOn(model);

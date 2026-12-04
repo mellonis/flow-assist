@@ -30,8 +30,8 @@ import { exportMarkdown, readJournal, rowOf, type JournalEvent } from '../assist
 import { journalPath, subJournalPath } from '../assistant/sessions.js';
 import { cdChatTarget } from '../assistant/shell.js';
 import { keepSpoke } from '../assistant/conversation-session.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildrenData, ChildRow, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ExportOutcome, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
-import { capExport, emptyDraw } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ExportOutcome, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import { CHILD_DRAW_MAX, CHILD_ROWS_MAX, IMAGE_TOKENS_MAX, capExport, emptyDraw } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
 // the command the call stands for, else the tool and its arguments.
@@ -109,6 +109,10 @@ export class LocalBrainClient implements BrainClient {
   // What tells the client a conversation moved: its own subscription (rows, queue, ask,
   // busy) and the events it reports.
   private readonly watched = new Map<Conversation, () => void>();
+  // The children each watched conversation runs, subscribed while they run: a child's
+  // rows and ask ride its session's snapshot, and a child is not in the registry's list,
+  // so its own `tell` must reach the session's client (`syncTree`).
+  private readonly treeWatched = new Map<Conversation, Map<Conversation, () => void>>();
   // The display rows last sent for a conversation, to send them once per change.
   private readonly lastRows = new WeakMap<Conversation, readonly ChatMsg[]>();
   // The ask last said for a conversation, to say a new one once (`offerChanged`).
@@ -1214,10 +1218,10 @@ export class LocalBrainClient implements BrainClient {
     // moves its status, and `tree` / `asking` / `children` are emitted by a child's
     // movement and the root's `notify` alone (no `changed()`). Each drops that screen and
     // the list.
-    offs.push(c.on('turn-start', () => this.tell(c)));
+    offs.push(c.on('turn-start', () => { this.syncTree(c); this.tell(c); }));
     offs.push(c.on('turn-end', (ev) => { this.tell(c); this.fire({ type: 'turn-end', id: this.idOf(c), end: ev.end }); }));
-    offs.push(c.on('tree', () => this.tell(c)));
-    offs.push(c.on('children', () => this.tell(c)));
+    offs.push(c.on('tree', () => { this.syncTree(c); this.tell(c); }));
+    offs.push(c.on('children', () => { this.syncTree(c); this.tell(c); }));
     // A y/n or question of the conversation, and a y/n or question of a descendant
     // (`asking`): both move what the read side lists as the ask, and a new one is said as
     // an `ask` event once.
@@ -1236,11 +1240,35 @@ export class LocalBrainClient implements BrainClient {
     // already holds is not new — the snapshot a late client reads carries it.
     this.lastRows.set(c, c.getSnapshot().messages);
     this.lastOffered.set(c, this.askOf(c));
+    // The children it already runs: their rows and asks ride its snapshot too.
+    this.syncTree(c);
+  }
+
+  // The live descendants of a watched conversation, subscribed to its tell: a child's own
+  // row, ask or end moves the session's snapshot, which is where a client that draws no
+  // live object reads the child. Runs again whenever the tree moves, so a child that
+  // started or ended joins or leaves the set.
+  private syncTree(root: Conversation): void {
+    const held = this.treeWatched.get(root) ?? new Map<Conversation, () => void>();
+    const live = new Set<Conversation>();
+    const walk = (c: Conversation): void => {
+      for (const child of c.children) {
+        if (child.closed) continue;
+        live.add(child);
+        walk(child);
+      }
+    };
+    walk(root);
+    for (const [child, off] of [...held]) if (!live.has(child)) { off(); held.delete(child); }
+    for (const child of live) if (!held.has(child)) held.set(child, child.subscribe(() => this.tell(root)));
+    this.treeWatched.set(root, held);
   }
 
   private unwatch(c: Conversation): void {
     this.watched.get(c)?.();
     this.watched.delete(c);
+    for (const off of this.treeWatched.get(c)?.values() ?? []) off();
+    this.treeWatched.delete(c);
     this.ids.delete(c);
     // The uploaded screen stays: it is the client's view state, not the conversation's,
     // and a resume under the same id reads it at its first request. It is replaced only
@@ -1274,7 +1302,8 @@ export class LocalBrainClient implements BrainClient {
   }
 
   // The drawn state beyond the list: the `ConversationSnapshot` fields the chat renders,
-  // the transcript aside (rows ride their own channel), same fields, same names.
+  // the transcript aside (rows ride their own channel), same fields, same names — and what
+  // the frame reads of the session itself, so a client with no live object draws them.
   private snapOf(c: Conversation): SnapData {
     const s = c.getSnapshot();
     return {
@@ -1292,7 +1321,55 @@ export class LocalBrainClient implements BrainClient {
       plan: c.plan.snapshot(),
       prompts: [...c.prompts],
       shellCwd: c.shell.cwd(),
+      ...(c.sessionId ? { sessionId: c.sessionId } : {}),
+      title: c.title,
+      project: c.currentProject(),
+      ...(c.effectiveModel() !== undefined ? { model: c.effectiveModel() } : {}),
+      ...(c.effort !== undefined ? { effort: c.effort } : {}),
+      summary: c.summary,
+      usage: c.usage,
+      segmentStartedAt: c.segmentStartedAt,
+      images: [...c.images.keys()].slice(-IMAGE_TOKENS_MAX),
+      children: this.childDraws(c),
     };
+  }
+
+  // The live children a conversation's screen draws, depth first, each with its own rows
+  // and the ask that reaches the person from it or below it. Both bounds are the read
+  // side's: a deep tree and a long child transcript stay finite on the wire.
+  private childDraws(root: Conversation): ChildDraw[] {
+    const out: ChildDraw[] = [];
+    const walk = (c: Conversation, path: string[]): void => {
+      for (const child of c.children) {
+        if (child.closed || out.length >= CHILD_DRAW_MAX) continue;
+        const at = [...path, child.label];
+        out.push({
+          node: child.key,
+          label: child.label,
+          path: at,
+          rows: child.getSnapshot().messages.slice(-CHILD_ROWS_MAX) as RowData[],
+          ask: this.askWithin(root, child),
+          ...(child.lastEnd ? { end: child.lastEnd } : {}),
+          ...(child.closeReason ? { closeReason: child.closeReason } : {}),
+        });
+        walk(child, at);
+      }
+    };
+    walk(root, []);
+    return out;
+  }
+
+  // The ask a watched child draws: the oldest y/n or person-routed question parked in it
+  // or below it, as `offeredWithin` reads it. The same object the whole-tree offer names,
+  // scoped to the node — the watch asks one child, never the session's own wait.
+  private askWithin(root: Conversation, node: Conversation): AskData | null {
+    const offered = root.offeredWithin(node);
+    if (!offered) return null;
+    if (offered.kind === 'confirm') {
+      return { kind: 'confirm', body: confirmBody(offered.request), path: offered.path, owner: offered.owner.key, request: offered.request, ...(offered.request.identity ? { identity: offered.request.identity } : {}) };
+    }
+    const identity = offered.request.identity ?? offered.request.state.identity;
+    return { kind: 'user', body: offered.request.text, path: offered.path, owner: offered.owner.key, state: offered.request.state, ...(identity ? { identity } : {}) };
   }
 
   // One queued line as the wire carries it: its text, ⇥'s hold, and whether it names an

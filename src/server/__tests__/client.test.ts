@@ -484,6 +484,54 @@ test('the engine read refuses an answer that carries no state', async () => {
   await expect(partial).rejects.toThrow('engine: the daemon answered without the state');
 });
 
+// A snapshot push carries everything a screen reads of a session without a live object:
+// the name, the model and effort, the usage and the child rows the watch draws. A rebuilt
+// screen stands for its predecessor while a push says the same, and a child's new row
+// replaces it as a row of the session does.
+test('a snapshot push carries what the screen reads: the name, the model, the usage and the child rows', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+  const snap = {
+    version: 1,
+    busy: null,
+    activity: { label: '', phase: 'thinking', verb: '', toolCount: 0, turnTokens: 0 },
+    pendingConfirm: null,
+    pendingQuestion: null,
+    queued: [],
+    autoMode: 'ask',
+    continueOffer: false,
+    emptyAnswer: false,
+    sessionId: 's-1',
+    title: 'A named session',
+    project: '/p/app',
+    model: 'scripted',
+    effort: 'high',
+    summary: 'the handoff',
+    usage: { promptTokens: 120, completionTokens: 30 },
+    segmentStartedAt: 1_700_000_000_000,
+    images: [1, 2],
+    children: [{ node: 'n1', label: 'maker', path: ['maker'], ask: null, rows: [{ role: 'assistant', content: 'the child' }] }],
+  };
+  const info = { id: 'desk', sessionId: 's-1', title: 'A named session', status: 'idle', tree: [], queue: [], ask: null, snap };
+  conns[0]!.say({ push: 'snapshot', snapshot: { conversations: [info] } });
+
+  const draw = client.draw('desk');
+  expect(draw).toMatchObject({ sessionId: 's-1', title: 'A named session', project: '/p/app', model: 'scripted', effort: 'high', summary: 'the handoff', segmentStartedAt: 1_700_000_000_000, images: [1, 2] });
+  expect(draw.usage).toEqual({ promptTokens: 120, completionTokens: 30 });
+  expect(draw.children).toHaveLength(1);
+  expect(draw.children![0]!.rows).toEqual([{ role: 'assistant', content: 'the child' }]);
+
+  // The same values in a new object keep the screen a view holds; a child's row moves it.
+  const held = client.draw('desk');
+  conns[0]!.say({ push: 'snapshot', snapshot: { conversations: [{ ...info, snap: { ...snap } }] } });
+  expect(client.draw('desk')).toBe(held);
+  conns[0]!.say({ push: 'snapshot', snapshot: { conversations: [{ ...info, snap: { ...snap, children: [{ ...snap.children[0]!, rows: [...snap.children[0]!.rows, { role: 'assistant', content: 'more' }] }] } }] } });
+  expect(client.draw('desk')).not.toBe(held);
+  expect(client.draw('desk').children![0]!.rows).toHaveLength(2);
+});
+
 // A fresh session is an action, never a read: a frame the connection dies with is refused,
 // never asked again (a second session is not the one the person asked for). A fork's reply
 // names the row it made; one without an id is refused rather than handed on as an empty

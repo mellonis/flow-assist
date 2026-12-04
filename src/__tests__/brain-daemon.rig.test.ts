@@ -1271,6 +1271,46 @@ test('the child verbs: a subagent starts, lists, takes a later message and stops
   await expect(client.children('nope')).rejects.toThrow('children: no live conversation nope');
 }, 40_000);
 
+test('the snapshot carries what the screen reads: the name, the model, the usage and a child’s rows, without a live object', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'ready' }], [{ text: 'the child answers' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+  await listening(daemon);
+  await client.send('desk', 'ready');
+  await settleUntil(() => ends.length === 1, 20_000);
+  // The title and the session's name are stamped by the turn's save: wait for the push.
+  await settleUntil(() => !!client.draw('desk').title && !!client.draw('desk').sessionId, 20_000);
+
+  // The frame's own reads, all of them from the push: a socket client holds no live object.
+  const draw = client.draw('desk');
+  expect(draw.title).toBeTruthy();
+  expect(draw.sessionId).toBeTruthy();
+  expect(draw.model).toBe('scripted');
+  expect(draw.effort).toBeUndefined();
+  expect(draw.summary).toBe('');
+  expect(draw.usage).toBeNull();
+  expect(draw.segmentStartedAt).toBeGreaterThan(0);
+  expect(draw.images).toEqual([]);
+  expect(draw.project).toEqual(fs.realpathSync(path.join(daemon.dir, 'root')));
+
+  // A child the person starts rides the SAME snapshot: its node, its path and its rows
+  // arrive without a `children` read.
+  const started = await client.startChild('desk', { kind: 'subagent', label: 'helper', prompt: 'do the work', journalLine: '/subagent do the work', writes: 'ask' });
+  expect('ok' in started).toBe(true);
+  if (!('ok' in started)) return;
+  const node = String(started.node);
+  await until(() => (client.draw('desk').children ?? []).some((c) => c.node === node), 20_000);
+  const child = client.draw('desk').children!.find((c) => c.node === node)!;
+  expect(child.label).toBe('helper');
+  expect(child.path).toEqual(['helper']);
+  expect(child.ask).toBeNull();
+  await until(() => (client.draw('desk').children ?? []).some((c) => c.node === node && c.rows.length > 0), 20_000);
+}, 40_000);
+
 test('the memory verbs read the files and write them: /memory lists, forgets, and names a missing fact', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());

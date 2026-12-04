@@ -756,6 +756,60 @@
       ],
       "description": "Where /cd sends the shell."
     },
+    "ChildDraw": {
+      "additionalProperties": {},
+      "description": "One live child's screen: its node, its path, its rows and the ask that reaches the person from it.",
+      "properties": {
+        "ask": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskData"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "closeReason": {
+          "enum": [
+            "clear",
+            "park",
+            "exit",
+            "parent"
+          ],
+          "type": "string"
+        },
+        "end": {
+          "$ref": "#/$defs/EndData"
+        },
+        "label": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/RowData"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "node",
+        "label",
+        "path",
+        "rows",
+        "ask"
+      ],
+      "type": "object"
+    },
     "ChildRow": {
       "additionalProperties": {},
       "description": "One child a conversation runs, as the listing and the panel read it.",
@@ -2879,7 +2933,7 @@
     },
     "SnapData": {
       "additionalProperties": {},
-      "description": "The drawn state of a conversation beyond its transcript and its list fields, and the engine state a screen draws.",
+      "description": "The drawn state of a conversation beyond its transcript and its list fields, and what its screen reads of the session itself.",
       "properties": {
         "activity": {
           "$ref": "#/$defs/Activity"
@@ -2908,11 +2962,29 @@
             }
           ]
         },
+        "children": {
+          "items": {
+            "$ref": "#/$defs/ChildDraw"
+          },
+          "type": "array"
+        },
         "continueOffer": {
           "type": "boolean"
         },
+        "effort": {
+          "type": "string"
+        },
         "emptyAnswer": {
           "type": "boolean"
+        },
+        "images": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "model": {
+          "type": "string"
         },
         "pendingConfirm": {
           "anyOf": [
@@ -2940,6 +3012,12 @@
           },
           "type": "array"
         },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "prompts": {
           "items": {
             "type": "string"
@@ -2952,8 +3030,30 @@
           },
           "type": "array"
         },
+        "segmentStartedAt": {
+          "type": "number"
+        },
+        "sessionId": {
+          "type": "string"
+        },
         "shellCwd": {
           "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TokenUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "version": {
           "type": "number"
@@ -3364,6 +3464,29 @@
         "id",
         "text",
         "status"
+      ],
+      "type": "object"
+    },
+    "TokenUsage": {
+      "additionalProperties": {},
+      "description": "What the provider reported for a turn: its prompt and answer tokens, and the cache figures when it reports them.",
+      "properties": {
+        "cacheWriteTokens": {
+          "type": "number"
+        },
+        "cachedTokens": {
+          "type": "number"
+        },
+        "completionTokens": {
+          "type": "number"
+        },
+        "promptTokens": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "promptTokens",
+        "completionTokens"
       ],
       "type": "object"
     },

@@ -168,6 +168,35 @@ export interface AskData {
   identity?: import('../assistant/ask.js').AskIdentity;
 }
 
+// One live child's screen, as the watch draws it and as `/subagents` reads it: the
+// node's key (what `tellChild`/`stopChild` name), the labels from the first child down to
+// it, its own rows and the ask that reaches the person from it or below it. It rides the
+// same snapshot as everything else the screen draws, so a client with no live object never
+// needs a second channel for the watch.
+export interface ChildDraw {
+  node: string;
+  label: string;
+  path: string[];
+  rows: RowData[];
+  // The y/n or question a person may answer in this node or below it; null while the
+  // node asks nobody.
+  ask: AskData | null;
+  // How the child's last run ended, and the close a stopped one carries — the watch draws
+  // the same end line a live child hands it.
+  end?: EndData;
+  closeReason?: 'clear' | 'park' | 'exit' | 'parent';
+}
+
+// How many live children one conversation's snapshot carries, and how many of a child's
+// rows: the read side stays bounded however deep the tree and however long a child's
+// transcript.
+export const CHILD_DRAW_MAX = 20;
+export const CHILD_ROWS_MAX = 400;
+// How many `[Image #N]` tokens a snapshot names: the most recent ones. The field's own
+// edits touch tokens it just inserted, and an older token stays in the conversation with
+// its number out of this list.
+export const IMAGE_TOKENS_MAX = 100;
+
 // The drawn state of a conversation beyond its transcript and the list's fields: the
 // `ConversationSnapshot` the chat renders (`src/assistant/conversation-types.ts`), the
 // messages aside (rows ride the `rows` channel and `attach`), same fields, same names.
@@ -187,6 +216,23 @@ export interface SnapData {
   plan?: import('../assistant/plan.js').TodoItem[];
   prompts?: string[];
   shellCwd?: string;
+  // What the frame and the commands read of the session itself: the id the session list
+  // uses, its title and project, the model its requests carry and the effort they ask
+  // for, the compaction's handoff summary, what the last turn cost, when the running
+  // thing began, and the image tokens the conversation holds. Absent is a brain that has
+  // not answered yet, never a value the screen makes up.
+  sessionId?: string;
+  title?: string;
+  project?: string | null;
+  model?: string;
+  effort?: string;
+  summary?: string;
+  usage?: import('../assistant/agent.js').TokenUsage | null;
+  segmentStartedAt?: number;
+  images?: number[];
+  // The live children, capped (`CHILD_DRAW_MAX`/`CHILD_ROWS_MAX`): the watch draws a
+  // child's own rows and the ask parked in it without holding the child.
+  children?: ChildDraw[];
 }
 
 // What one conversation draws, under the id its events carry: the transcript as it stands
