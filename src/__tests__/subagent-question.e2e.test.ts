@@ -11,6 +11,7 @@ import { askClock } from '../assistant/child-ask-guard.ts';
 import { NO_ANSWER } from '../assistant/conversation.ts';
 import { ScriptedModel, bootApp, firstUser, settle, settleUntil, type Turn } from './helpers/scripted';
 
+import type { BrainClient } from '../server/protocol.ts';
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
 const realNow = askClock.now;
@@ -36,7 +37,7 @@ const asking = (mark: string, hold: boolean): Turn[] => [
   [{ text: `${mark} settled` }],
 ];
 
-async function boot(marks: string[], opts: { hold?: boolean; main?: Turn[]; root?: string } = {}) {
+async function boot(marks: string[], opts: { hold?: boolean; main?: Turn[]; root?: string; brainClient?: (local: BrainClient) => BrainClient } = {}) {
   clock.t = 10_000;
   askClock.now = () => clock.t;
   const root = opts.root ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-subq-')));
@@ -48,7 +49,7 @@ async function boot(marks: string[], opts: { hold?: boolean; main?: Turn[]; root
     return child;
   });
   if (opts.main) model.script(...opts.main);
-  const ui = await bootApp(model, 140, 34, undefined, { sessions: { dir: sessions }, shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 140, 34, undefined, { sessions: { dir: sessions }, shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000, ...(opts.brainClient ? { brainClient: opts.brainClient } : {}) });
   await ui.press('F');
   return { children, ui, model, root };
 }
@@ -226,6 +227,36 @@ test('the watch of the subagent draws its question and its keys answer it', asyn
   await settleUntil(() => a!.requests.length === 2);
   expect(results(a!.requests[1])).toEqual(['The person answered: watched']);
   expect(frameOf(ui)).not.toContain(title('qwatch-do-it'));
+  ui.app.unmount();
+});
+
+test("an answer to a watched child's ask draws its fate in the watch, where the person answered", async () => {
+  // The shared-attach race as the person sees it: another hand settled the ask the watch
+  // shows, and this client's key comes back `stale`. The quiet fate line draws beside the
+  // ask in the watch panel — never in the chat list hidden behind it.
+  const staleAnswers = (local: BrainClient): BrainClient => new Proxy(local, {
+    get(target, prop, receiver) {
+      if (prop === 'stepParentAsk') return () => Promise.resolve({ ok: 'stale' } as const);
+      const value = Reflect.get(target, prop, receiver) as unknown;
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+  const { children: [a], ui } = await boot(['QFATE'], { hold: true, brainClient: staleAnswers });
+  await ask(ui, '/subagent QFATE do it');
+  await settleUntil(() => a!.held);
+  await ui.press('down');
+  await ui.press('return');
+  await settleUntil(() => frameOf(ui).includes('╭─ ƒ Flow Assist (scripted) · '));
+  a!.release();
+  await settleUntil(() => frameOf(ui).includes(title('qfate-do-it')));
+  pause();
+  await ui.type('watched');
+  await ui.press('return');
+  await settleUntil(() => frameOf(ui).includes('That answer arrived after the ask was settled — nothing was sent twice.'));
+  // The fate stands beside the ask it names, in the watch: the watched block and the
+  // watch's own frame are what is on screen.
+  expect(frameOf(ui)).toContain(title('qfate-do-it'));
+  expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · ');
   ui.app.unmount();
 });
 

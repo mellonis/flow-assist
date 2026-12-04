@@ -30,7 +30,7 @@ const conversation = {
   title: 'A conversation',
   status: 'working',
   tree: [{ key: 'n1', label: 'task', kind: 'task', depth: 0, status: 'working', latest: 'read_file', startedAt: 1, until: null, below: 0, shell: { id: 'j1', command: 'bun test', state: 'running', running: true, ms: 10, lines: 2 } }],
-  queue: [{ text: 'next', hold: true }],
+  queue: [{ text: 'next', hold: true }, { text: 'with an image', hold: false, image: true }],
   ask,
   snap: {
     version: 3,
@@ -38,10 +38,13 @@ const conversation = {
     activity: { label: '⚙ read_file(…)', phase: 'thinking', verb: 'Reading', toolCount: 1, turnTokens: 42 },
     pendingConfirm: null,
     pendingQuestion: null,
-    queued: [{ text: 'next', hold: true }],
+    queued: [{ text: 'next', hold: true }, { text: 'with an image', image: true }],
     autoMode: 'ask',
     continueOffer: false,
     emptyAnswer: false,
+    plan: [{ id: 't1', text: 'write the test', status: 'pending' }],
+    prompts: ['a question', '/notes open'],
+    shellCwd: '/project',
   },
 };
 
@@ -63,15 +66,73 @@ const requests: Record<string, Record<string, unknown>> = {
   answerQuestion: { op: 'answerQuestion', id: 's1', state: askState },
   stepParentAsk: { op: 'stepParentAsk', id: 's1', state: askState, node: 'n1' },
   markRead: { op: 'markRead', id: 's1' },
+  sessions: { n: 26, op: 'sessions' },
+  maintain: { n: 90, op: 'maintain' },
+  rename: { n: 27, op: 'rename', id: 's1', title: 'A new name' },
+  moveToProject: { n: 28, op: 'moveToProject', id: 's1', project: '/project/b' },
+  remove: { n: 29, op: 'remove', id: 's1' },
   askConfirm: { op: 'askConfirm', id: 's1', request: { title: 'Skill', line: 'Trust it?', hint: 'y/n' }, name: 'skill' },
   askUser: { op: 'askUser', id: 's1', questions: [{ question: 'Which?', options: [{ label: 'One' }, { label: 'Two' }] }] },
   enqueue: { op: 'enqueue', id: 's1', text: 'later' },
+  setScreen: { op: 'setScreen', id: 's1', items: [{ label: 'Board: Frontend', text: 'cursor on ABC-12' }] },
+  screenOpened: { op: 'screenOpened', id: 's1', request: 'screen-1', result: { ok: true, deferred: true, text: 'not open yet' } },
+  'screenOpened/refused': { op: 'screenOpened', id: 's1', request: 'screen-1', result: { refused: 'the person is in another session' } },
   resume: { n: 20, op: 'resume', id: 's1', text: 'carry on', origin: 'person' },
   post: { n: 21, op: 'post', id: 's1', text: 'outside data', origin: 'plugin' },
   'resume/model-shell': { n: 22, op: 'resume', id: 's1', text: 'pose', origin: 'model-shell' },
   'send/voice': { n: 23, op: 'send', id: 's1', text: 'hello', origin: 'person' },
   'send/model-shell': { n: 24, op: 'send', id: 's1', text: 'pose', origin: 'model-shell' },
   'enqueue/voice': { n: 25, op: 'enqueue', id: 's1', text: 'later', origin: 'person' },
+  engine: { n: 30, op: 'engine', id: 's1' },
+  context: { n: 78, op: 'context', id: 's1' },
+  setModel: { n: 79, op: 'setModel', id: 's1', model: 'the-model' },
+  'setModel/default': { n: 80, op: 'setModel', id: 's1', model: null },
+  setEffort: { n: 81, op: 'setEffort', id: 's1', effort: 'high' },
+  'setEffort/default': { n: 82, op: 'setEffort', id: 's1', effort: null },
+  setAutoMode: { n: 31, op: 'setAutoMode', id: 's1', mode: 'reads' },
+  holdQueue: { n: 32, op: 'holdQueue', id: 's1' },
+  releaseQueue: { n: 33, op: 'releaseQueue', id: 's1' },
+  pushPrompt: { n: 34, op: 'pushPrompt', id: 's1', line: '/notes open' },
+  takeBackLast: { n: 35, op: 'takeBackLast', id: 's1' },
+  restoreQueue: { n: 36, op: 'restoreQueue', id: 's1' },
+  shell: { n: 50, op: 'shell', id: 's1', cmd: 'bun test' },
+  'shell/background': { n: 51, op: 'shell', id: 's1', cmd: 'bun test &', background: true },
+  jobs: { n: 52, op: 'jobs', id: 's1' },
+  jobOutput: { n: 58, op: 'jobOutput', id: 's1', name: 'sh-1' },
+  killJob: { n: 53, op: 'killJob', id: 's1', name: 'sh-1' },
+  shellEnv: { n: 54, op: 'shellEnv', id: 's1' },
+  interactiveStart: { n: 56, op: 'interactiveStart', id: 's1', line: 'echo hi' },
+  recordInteractive: { n: 55, op: 'recordInteractive', id: 's1', record: { recording: 'hello\n', argv: ['echo hi'], result: { code: 0, ms: 12, recorded: true } } },
+  interactiveAbort: { n: 57, op: 'interactiveAbort', id: 's1', reason: 'the terminal went away' },
+  newSession: { n: 40, op: 'newSession' },
+  'newSession/carry': { n: 45, op: 'newSession', carry: { prompts: ['a question', '/notes open'], turn: 7, verb: 'Reading', drawnRows: [{ role: 'note', content: 'as drawn' }], carryFrom: 's0' } },
+  close: { n: 41, op: 'close', id: 's1', kind: 'park' },
+  fork: { n: 42, op: 'fork', id: 's1', kind: 'fork' },
+  'fork/btw': { n: 43, op: 'fork', id: 's1', kind: 'btw', text: 'b1' },
+  persist: { n: 44, op: 'persist', id: 's1' },
+  openSession: { n: 60, op: 'openSession', id: 's1' },
+  show: { n: 61, op: 'show', id: 's1' },
+  compact: { n: 62, op: 'compact', id: 's1' },
+  btw: { n: 63, op: 'btw', id: 's1', text: 'what changed?' },
+  setCwd: { n: 64, op: 'setCwd', id: 's1', target: { kind: 'dir', dir: '/project/sub' } },
+  'setCwd/default': { n: 65, op: 'setCwd', id: 's1', target: { kind: 'default' } },
+  'setCwd/previous': { n: 66, op: 'setCwd', id: 's1', target: { kind: 'previous' } },
+  startChild: { n: 67, op: 'startChild', id: 's1', spec: { kind: 'subagent', label: 'review the diff', prompt: 'review it', journalLine: '/subagent review it', writes: 'ask' } },
+  children: { n: 68, op: 'children', id: 's1' },
+  tellChild: { n: 69, op: 'tellChild', id: 's1', node: 'n1', text: 'also check the tests' },
+  stopChild: { n: 70, op: 'stopChild', id: 's1', node: 'n1' },
+  'stopChild/all': { n: 71, op: 'stopChild', id: 's1', node: null },
+  memory: { n: 72, op: 'memory', id: 's1' },
+  forgetMemory: { n: 73, op: 'forgetMemory', id: 's1', facts: [{ scope: 'project', id: 'f1' }] },
+  acceptMemory: { n: 74, op: 'acceptMemory', id: 's1', facts: [{ scope: 'global', id: 'f2', hash: 'abc' }] },
+  note: { n: 76, op: 'note', id: 's1', text: 'now in /project' },
+  pluginNote: { n: 83, op: 'pluginNote', id: 's1', text: 'a plugin says' },
+  setDraft: { n: 84, op: 'setDraft', id: 's1', text: 'a half-written line' },
+  retire: { n: 85, op: 'retire', id: 's1' },
+  answerSeen: { n: 86, op: 'answerSeen', id: 's1', node: 'n1' },
+  attachImage: { n: 77, op: 'attachImage', id: 's1', path: '/project/shot.png' },
+  hello: { n: 88, op: 'hello' },
+  reload: { n: 89, op: 'reload' },
 };
 
 // Every reply the daemon writes today (src/server/daemon.ts): one per answer shape.
@@ -84,6 +145,39 @@ const replies: Record<string, Record<string, unknown>> = {
   stale: { n: 6, ok: false, error: 'stale: the ask is already answered or has gone away', stale: true, outcome: { ok: 'stale' } },
   refused: { n: 7, ok: false, error: 'askUser is unavailable over the daemon' },
   'refused-answer': { n: 8, ok: false, error: 'setQuestion: the wizard state is required', outcome: { ok: 'refused', error: 'setQuestion: the wizard state is required' } },
+  sessions: { n: 26, ok: true, sessions: [{ id: 's1', title: 'A conversation', project: null, status: 'done', outcome: { status: 'done', artifact: '!1', summary: 'shipped', at: '2026-12-04T10:00:00.000Z' }, updatedAt: '2026-12-04T10:00:00.000Z', lock: 'ours', bytes: 10, turns: 2, text: '', dir: '/sessions' }] },
+  maintain: { n: 90, ok: true, pruned: 1, swept: 0 },
+  takeBackLast: { n: 35, ok: true, text: 'next' },
+  'takeBackLast/none': { n: 37, ok: true, text: null },
+  restoreQueue: { n: 36, ok: true, texts: ['next', 'and then'] },
+  jobs: { n: 52, ok: true, jobs: [{ id: 'sh-1', command: 'sleep 30', state: 'running', running: true, ms: 10, lines: 0 }] },
+  jobOutput: { n: 58, ok: true, jobOutput: { data: { command: 'sleep 30', cwd: '/project', text: 'hi\n' }, startedAt: 1700000000000 } },
+  shellEnv: { n: 54, ok: true, shellEnv: { cwd: '/project', env: { HOME: '/home/me', PATH: '/bin' } } },
+  newSession: { n: 40, ok: true, id: 's1' },
+  fork: { n: 42, ok: true, id: 's2' },
+  setCwd: { n: 64, ok: true, cwd: '/project/sub' },
+  startChild: { n: 67, ok: true, node: 'n1' },
+  children: { n: 68, ok: true, children: { running: [{ node: 'n1', label: 'review', kind: 'subagent', status: 'working' }], ended: [{ label: 'earlier', kind: 'task', outcome: 'answer' }], endedShells: [{ id: 'sh-2', command: 'echo bye', state: 'exited 5', running: false, ms: 300, lines: 1 }] } },
+  memory: { n: 72, ok: true, memory: { global: [{ scope: 'global', id: 'f1', text: 'likes tea' }], project: [], projectLabel: '~/p/app' } },
+  attachImage: { n: 77, ok: true, image: 1 },
+  hello: { n: 88, ok: true, flip: 1 },
+  reload: { n: 89, ok: true, applied: ['ai.model'], needsRestart: ['sessions.dir'] },
+  context: {
+    n: 78,
+    ok: true,
+    context: { reading: { used: 1200, window: 200000, ratio: 0.006, measured: true, parts: [{ label: 'messages', tokens: 1200 }] }, stubbed: 2, recalled: 1 },
+  },
+  engine: {
+    n: 30,
+    ok: true,
+    engine: {
+      plan: [{ id: 't1', text: 'write the test', status: 'pending' }, { id: 't2', text: 'read the code', status: 'in_progress' }],
+      prompts: ['a question', '/notes open'],
+      queue: ['next'],
+      autoMode: 'reads',
+      shellCwd: '/project',
+    },
+  },
 };
 
 test("the wire source describes today's frames 1:1: every op name and frame key survives", () => {
@@ -104,6 +198,11 @@ test("the wire source describes today's frames 1:1: every op name and frame key 
     ask: { push: 'event', event: { type: 'ask', id: 's1', kind: 'question', body: 'which?' } },
     'ask-done': { push: 'event', event: { type: 'ask-done', id: 's1', ok: null } },
     toast: { push: 'event', event: { type: 'toast', text: 'saved' } },
+    openScreen: { push: 'event', event: { type: 'openScreen', id: 's1', request: 'screen-1', plugin: 'notes:board', params: { filter: 'mine' } } },
+    writeApplied: { push: 'event', event: { type: 'writeApplied', id: 's1' } },
+    up: { push: 'event', event: { type: 'up' } },
+    down: { push: 'event', event: { type: 'down' } },
+    refused: { push: 'event', event: { type: 'refused', dialect: '2' } },
   };
   for (const [name, frame] of Object.entries(pushes)) {
     const parsed = WirePush.safeParse(frame);
@@ -114,6 +213,84 @@ test("the wire source describes today's frames 1:1: every op name and frame key 
   // would still parse the rest, so name every op and check it is offered.
   expect(opNamesOf(WireRequest)).toEqual(Object.keys(requests).filter((k) => !k.includes('/')).sort());
 });
+
+test("a terminal !! upload requires the run's result; a client that cannot say how it ended is refused", () => {
+  const base = { recording: 'hi\n', argv: ['echo hi'] };
+  expect(WireRequest.safeParse({ op: 'recordInteractive', id: 's1', record: { ...base, result: { code: 0 } } }).success).toBe(true);
+  const refused = WireRequest.safeParse({ op: 'recordInteractive', id: 's1', record: base });
+  expect(refused.success).toBe(false);
+});
+
+test('the auto-mode verb takes only the three modes the picker cycles, and the schema refuses another', () => {
+  for (const mode of ['ask', 'reads', 'all']) {
+    expect(WireRequest.safeParse({ op: 'setAutoMode', id: 's1', mode }).success).toBe(true);
+  }
+  const refused = WireRequest.safeParse({ op: 'setAutoMode', id: 's1', mode: 'everything' });
+  expect(refused.success).toBe(false);
+  // The engine read names the same closed set: a mode the chat cannot draw is not state.
+  const engine = replies.engine!.engine as { autoMode: string };
+  expect(WireReply.safeParse({ ...replies.engine!, engine: { ...engine, autoMode: 'everything' } }).success).toBe(false);
+});
+
+test('the lifecycle verbs carry only the kinds they know, and a fork answers the row it made', () => {
+  for (const kind of ['park', 'clear']) {
+    expect(WireRequest.safeParse({ op: 'close', id: 's1', kind }).success).toBe(true);
+  }
+  // A session has no parent: the kind is not a close the wire carries.
+  for (const kind of ['exit', 'parent']) {
+    expect(WireRequest.safeParse({ op: 'close', id: 's1', kind }).success).toBe(false);
+  }
+  for (const kind of ['fork', 'btw']) {
+    expect(WireRequest.safeParse({ op: 'fork', id: 's1', kind }).success).toBe(true);
+  }
+  expect(WireRequest.safeParse({ op: 'fork', id: 's1', kind: 'clear' }).success).toBe(false);
+  // A fork's answer names the row it made by id alone; its exact shape is pinned at the
+  // verbs that send it (the local door and the daemon rig), not from this file's literal.
+  expect(WireReply.safeParse(replies.fork!).success).toBe(true);
+});
+
+test("the engine state the wire carries names no environment, and the plan's statuses are the plan's own", () => {
+  const document = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as {
+    $defs: { EngineState: { properties: Record<string, unknown> }; TodoItem: { properties: { status: { enum: string[] } } } };
+  };
+  // *The* env-free pin at the schema level: the state a status line may read carries the
+  // shell's directory, never its environment, under any spelling.
+  expect(Object.keys(document.$defs.EngineState.properties).sort()).toEqual(['autoMode', 'plan', 'prompts', 'queue', 'shellCwd']);
+  expect(Object.keys(document.$defs.EngineState.properties).some((k) => /env/i.test(k))).toBe(false);
+  expect(document.$defs.TodoItem.properties.status.enum).toEqual(['pending', 'in_progress', 'done']);
+});
+
+test("the only environment on the wire is the shell world a terminal's !! runs in", () => {
+  const document = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+  // Scan the whole artifact, not one named def: a second op or def that grew an env-shaped
+  // property fails here without being named in the source.
+  const hits = envPaths(document);
+  expect(hits.sort()).toEqual(['$.$defs.OkReply.properties.shellEnv', '$.$defs.ShellWorld.properties.env']);
+  const defs = document.$defs as Record<string, { properties?: Record<string, unknown> }>;
+  expect(Object.keys(defs.ShellWorld!.properties!).sort()).toEqual(['cwd', 'env']);
+  // The tree's shell row and the jobs list are ONE definition, so they cannot drift.
+  expect(defs).not.toHaveProperty('JobRow');
+  expect(Object.keys(defs.ShellData!.properties!)).toEqual(expect.arrayContaining(['id', 'command', 'state', 'running', 'ms', 'lines', 'owner']));
+});
+
+// Every PROPERTY path whose name looks like an environment, anywhere in the artifact.
+// A definition's own name (`ShellEnvRequest`) is not a property: only keys under a
+// `properties` map count, so a request that merely mentions the world by name is fine.
+function envPaths(value: unknown, at = '$'): string[] {
+  if (Array.isArray(value)) return value.flatMap((v, i) => envPaths(v, `${at}[${i}]`));
+  if (!value || typeof value !== 'object') return [];
+  const out: string[] = [];
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    const here = `${at}.${key}`;
+    if (key === 'properties' && child && typeof child === 'object' && !Array.isArray(child)) {
+      for (const prop of Object.keys(child as Record<string, unknown>)) {
+        if (/env/i.test(prop)) out.push(`${here}.${prop}`);
+      }
+    }
+    out.push(...envPaths(child, here));
+  }
+  return out;
+}
 
 test('the checked-in schema.json is what gen produces from the source', () => {
   const generated = renderSchema();

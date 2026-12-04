@@ -676,9 +676,11 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         // runs apart from the screen, a run with no app has none, and a session the
         // person left has none of its own.
         if (inBackgroundWork()) throw new Error('ui_open: screens are not opened from background work — ask in the chat.');
-        const screens = (ctx as { screens?: { uiOpen: (name: string) => Promise<{ ok: boolean; text: string }> } }).screens;
+        const screens = (ctx as { screens?: { uiOpen: (name: string) => Promise<{ ok: boolean; text: string }>; remote?: boolean } }).screens;
         if (!screens) throw new Error('ui_open: there is no screen here — the app is not running.');
-        if (inUnattachedWork()) throw new Error('ui_open: this session is not on screen — the person is in another one; ask when they come back.');
+        // The client that draws the screens is the screen when the brain is apart: it is
+        // the one that knows whose session it shows, and it refuses what is not on it.
+        if (!screens.remote && inUnattachedWork()) throw new Error('ui_open: this session is not on screen — the person is in another one; ask when they come back.');
         // A refusal is the call's error, so the model reads it as one; opened, or waiting
         // for the person, is the answer.
         const res = await screens.uiOpen(String(args.screen ?? ''));

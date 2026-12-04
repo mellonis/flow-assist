@@ -25,14 +25,15 @@ const boards = (make: any) => [make('boards', { name: 'boards', keycaps: () => [
 
 // A booted chat with one scripted child per mark. `hold`: the child waits before it acts;
 // `writes`: it then asks for a write, else it just answers.
-async function boot(marks: { mark: string; writes?: boolean; script?: Turn[] }[], opts: { main?: Turn[] } = {}) {
+async function boot(marks: { mark: string; writes?: boolean; script?: Turn[]; usage?: { prompt_tokens: number; completion_tokens: number } }[], opts: { main?: Turn[] } = {}) {
   clock.t = 10_000;
   askClock.now = () => clock.t;
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-agents-')));
   const sessions = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-agents-s-'));
   const model = new ScriptedModel();
-  const children = marks.map(({ mark, writes, script }) => {
+  const children = marks.map(({ mark, writes, script, usage }) => {
     const child = model.when((req) => firstUser(req).includes(mark));
+    if (usage) child.usage = usage;
     if (script) child.script(...script);
     else child.script([{ hold: true as const }, ...(writes ? [{ tool: 'run_command', args: { command: `touch ${path.join(root, `${mark}.txt`)}` } }] : [])] as Turn, [{ text: `${mark} settled` }]);
     return child;
@@ -225,6 +226,31 @@ test('in /agents the question about a task that has ended is dropped: the hint a
   expect(frameOf(ui)).not.toContain('y yes · n no');
   expect(frameOf(ui)).toContain('x stop');
   b!.release();
+  ui.app.unmount();
+});
+
+test("an ended child's /agents row and /subagent line draw the duration and tokens its end reported", async () => {
+  const { children: [t], ui } = await boot(
+    [{ mark: 'TSKB', usage: { prompt_tokens: 40, completion_tokens: 2 }, script: [[{ hold: true as const }, { text: 'tskb settled' }]] }],
+    { main: [[{ tool: 'subagent', args: { task: 'TSKB go', label: 'tskb-go' } }], [{ text: 'started' }]] },
+  );
+  await ask(ui, 'run it');
+  await settleUntil(() => t!.held);
+  // The turn's clock runs while the child is held, so its end reports seconds: the drawn
+  // row reads a whole second and the tokens the end counted, never the `<1s` and the
+  // empty count of a fabricated zero.
+  await new Promise((r) => setTimeout(r, 1_200));
+  t!.release();
+  await settleUntil(() => !t!.held);
+  await ask(ui, '/agents');
+  await settleUntil(() => panelOpen(ui) && rowsOf(ui).some((r) => /tskb-go \(task\)/.test(r)));
+  const row = rowsOf(ui).find((r) => /tskb-go \(task\)/.test(r))!;
+  expect(row).toMatch(/done · \d+s · 42 tokens/);
+  expect(row).not.toContain('<1s');
+  await ui.press('escape');
+  await ask(ui, '/subagent');
+  await settleUntil(() => frameOf(ui).includes('tskb-go (task) ·'));
+  expect(frameOf(ui).split('\n').join(' ')).toMatch(/tskb-go \(task\) · done · \d+s · 42 tokens/);
   ui.app.unmount();
 });
 

@@ -36,7 +36,7 @@ import {
 } from '../loader/registry.js';
 import { BASE_COMMANDS, completeCommand, describeConfigValue, flattenConfigPaths, parseConfigArgs, unquoteValue } from '../config/commands.js';
 import { lineTab, lineViewWithList, listKey, newListState, type ListState, type TabWalk } from '../config/commandline.js';
-import { hostConfigSchema } from '../config/schema.js';
+import { hostConfigSchema, isDaemonKey } from '../config/schema.js';
 import {
   applyConfigChange,
   checkConfigFiles,
@@ -58,9 +58,6 @@ import { createFrameMeter, metered, type FrameMeter } from './frame-stats.js';
 import { copyToClipboard } from '../assistant/copy.js';
 import { readClipboardImage, type ClipboardImage } from '../assistant/images.js';
 import { legacyRootsNote } from '../assistant/shell.js';
-import { sessionsDir } from '../assistant/sessions.js';
-import { createBrain, type Brain } from '../assistant/brain.js';
-import { LocalBrainClient, servicesForBrain } from '../server/local.js';
 import { redactSecrets, refreshSecrets } from '../assistant/secrets.js';
 import { llmConfigNotes } from '../assistant/llm-endpoint.js';
 import { collectContext } from '../assistant/screen-context.js';
@@ -78,14 +75,13 @@ import { renderCommandPanel, renderCompletionList } from '../views/modals.js';
 import { redactDeep } from '../assistant/secrets.js';
 import { isRemotePlugin, stopRemotePlugin } from '../remote/index.js';
 import { UntrustedPluginError } from '../loader/build.js';
-import { createScreens } from './screens.js';
+import { BUILTIN_PLUGINS, createScreens } from './screens.js';
 import { agentPluginsOf } from '../assistant/agent-plugins.js';
 import { outsideWork } from './background-work.js';
 import { FOOTER_ROWS, TITLE_ROWS, chatModeOf, panelLayout, type ChatMode, type PanelLayout } from './panel-layout.js';
 
 // The host's own plugins: they ARE the host, so the start screen does not list them
 // among the guests.
-const BUILTIN_PLUGINS = ['core', 'assistant', 'keycaps', 'log'];
 // The host's furniture drawn over everything, the docked chat included, and the corner
 // of the terminal each piece places itself from: the reminder is laid out over the
 // whole terminal from its top-left corner, and the keycaps panel floats in from the
@@ -194,12 +190,18 @@ export interface RenderAppInput {
   // plugin repository, how to load one plugin again, why each was skipped. Absent: the
   // panel lists the plugins in the app and cannot change them.
   site?: PluginSite;
-  // The brain apart, when a `flow-assist serve` daemon answers on this state dir: the
-  // client `runInteractive` found at the socket, handed to the services for daemon
-  // consumers and the TUI's future attach. The chat keeps its local brain and client —
-  // see `daemonClient` in services.ts — so a daemon's sessions read `held` in the picker
-  // (correct lock semantics, not breakage) until the chat draws from this stream.
-  daemonClient?: () => import('../server/protocol.js').BrainClient;
+  // The client this App drives its conversations through: the SocketBrainClient of the
+  // machine's one brain (`main.ts`), or a test rig's in-process client over its own
+  // brain. The App builds no brain of its own; it is handed the door and every screen
+  // read and write goes through it. Given the App's host services, so a rig can build
+  // its own brain on them.
+  brainClient: (services: HostServices) => import('../server/protocol.js').BrainClient;
+  // Whose settings the `:config set` line writes. `'brain'` (the default) is an
+  // in-process brain sharing this config object, so a value set here is live at once.
+  // `'client'` is the socket TUI: the daemon holds its own config, so a key the daemon
+  // reads is refused with the CLI command and `serve --reload`, and only the client's own
+  // keys (`ui`, `theme`, `keys`, chrome) are set live.
+  settingsOwner?: 'client' | 'brain';
 }
 
 // Command-line state lives in a single stable `{ current }` object created in
@@ -398,7 +400,7 @@ const lineFieldWidth = (width: number): number => Math.max(1, width - 2);
 
 export async function renderApp(
   root: Backend,
-  { plugins, config, onExit, renders: _renders = {}, tools, toastMs, clipboardImage, pluginsNote, loadNotes = [], interactive, consoleLog, frameMeter, late: lateIn, untrusted: untrustedIn = [], trustNotes = [], site: siteIn, daemonClient }: RenderAppInput,
+  { plugins, config, onExit, renders: _renders = {}, tools, toastMs, clipboardImage, pluginsNote, loadNotes = [], interactive, consoleLog, frameMeter, late: lateIn, untrusted: untrustedIn = [], trustNotes = [], site: siteIn, brainClient, settingsOwner = 'brain' }: RenderAppInput,
 ) {
   // Plugins join the running app through one hub: the loader's, or one of the App's own
   // for a plugin the `:plugins` panel enables or restarts.
@@ -452,41 +454,21 @@ export async function renderApp(
     for (const key of Object.keys(theme)) delete theme[key];
     Object.assign(theme, next);
   };
-  // ── the session brain ──────────────────────────────────────────────────────
-  // The registry every conversation of the chat is made through — it holds the lock token
-  // that makes a session's lock this host's own, and the exit hook — the mirror of the live
-  // sessions a menu-bar watcher reads, and the client the chat drives it through
-  // (src/assistant/brain.ts, src/server/local.ts). Made when the chat first asks for it, so
-  // an App with no chat starts no mirror and holds no lock; one for the App's life.
-  let brain: Brain | null = null;
-  let brainClient: LocalBrainClient | null = null;
-  function brainOf(): Brain {
-    if (brain) return brain;
-    // What the brain reads of the host: this App's services, live, with the channels that
-    // are a toast copied into the client's stream (`servicesForBrain`). A log line is the
-    // log's; the registry's failed park is the one line the plan sends to a client too.
-    const brainServices = servicesForBrain(services as unknown as Record<string, unknown>, (text) => clientOf().toast(text));
-    brain = createBrain({
-      config: () => config,
-      services: () => brainServices,
-      notify: () => services.notify(),
-      sessionsDir: () => sessionsDir(config),
-      canAsk: true,
-      // The chat's identity, for a `plugin`-scoped memory fact its model stores.
-      pluginToken: identityToken('assistant'),
-      exitHook: !!sessionsDir(config),
-    });
-    return brain;
-  }
-  const clientOf = (): LocalBrainClient => (brainClient ??= new LocalBrainClient(brainOf()));
-  const services = createServices({ config, tools, onExit, brain: brainOf, brainClient: clientOf, ...(daemonClient ? { daemonClient } : {}) });
-  // A daemon's toasts reach the person through the App's own channel: the brain that runs
-  // elsewhere raises what it would show a person (a session left waiting, a background
-  // shell's end, the mirror's failed park) and this is where a client says it — as a
-  // toast, already redacted at the socket. The local brain's toasts show through
-  // `servicesForBrain` the moment they are raised; its event stream is nobody's here.
-  const daemonHere = daemonClient?.();
-  if (daemonHere) daemonHere.events((ev) => { if (ev.type === 'toast') services.showMessage(ev.text); });
+  // ── the one door ──────────────────────────────────────────────────────────
+  // The chat draws its conversations and answers them through ONE client — the
+  // machine's socket client in the TUI (`main.ts`), a test rig's in-process client over
+  // its own brain. The App makes no brain and holds no session lock of its own; a
+  // headless run (the one-shot prompt) builds its brain outside this bundle. Made on
+  // first use, so a plugin reads the same object every time.
+  let services!: HostServices;
+  let theClient: import('../server/protocol.js').BrainClient | null = null;
+  const clientOf = (): import('../server/protocol.js').BrainClient => (theClient ??= brainClient(services));
+  services = createServices({ config, tools, onExit, brainClient: clientOf });
+  // A brain's toasts reach the person through the App's own channel: the brain raises
+  // what it would show a person (a session left waiting, a background shell's end, the
+  // mirror's failed park) and this is where a client says it — as a toast, already
+  // redacted at the socket. One event stream, the client's own.
+  clientOf().events((ev) => { if (ev.type === 'toast') services.showMessage(ev.text); });
   (services as unknown as HostServices).clipboardImage = clipboardImage ?? (() => readClipboardImage());
   if (interactive) (services as unknown as HostServices).interactive = interactive;
   // A settings file changed outside the host is asked about in the chat before it is
@@ -956,6 +938,17 @@ export async function renderApp(
       const k = (hostBase.store as { keycaps?: { toggle?: (a: string) => void } } | undefined)?.keycaps;
       if (k?.toggle) k.toggle(arg);
     };
+    // A key this screen cannot check — a tools-only plugin's settings, which the daemon
+    // loads and the client does not — names the command that reads every plugin's schema.
+    const configWayOut = (key: string, verb: 'set' | 'unset', error: string): string =>
+      /^config: unknown key plugins\./.test(error)
+        ? `${error} — flow-assist config ${verb} ${key}${verb === 'set' ? ' <value>' : ''} reads every plugin's schema; this screen does not load that plugin`
+        : error;
+    // In the socket TUI the daemon holds its own config: a key it reads is the daemon's,
+    // and setting it here would apply to this window only. The way out is the CLI command
+    // and the reload. A key the client owns stays live below.
+    const daemonKeyWayOut = (key: string, verb: 'set' | 'unset'): string =>
+      `config: ${key} is the daemon's — flow-assist config ${verb} ${key}${verb === 'set' ? ' <value>' : ''}, then flow-assist serve --reload`;
     const runConfigCmd = (arg: string): void => {
       const parts = String(arg ?? '').trim().split(/\s+/).filter(Boolean);
       const { sub, key, value, session } = parseConfigArgs(parts);
@@ -963,19 +956,23 @@ export async function renderApp(
         toast.showMessage(describeConfigValue(key, configValue(config, key), configSource(config, key)));
         return;
       }
+      if ((sub === 'set' || sub === 'unset') && key && settingsOwner === 'client' && isDaemonKey(key)) {
+        toast.showMessage(daemonKeyWayOut(key, sub));
+        return;
+      }
       // The one path every `config set` takes (src/config/load.ts): the schema's check,
       // then the session or config.local.json, and the running app's config — so the
       // value is live at once wherever it is read when it is used.
       if (sub === 'set' && key && value !== undefined) {
         const res = setConfigValue(config, key, parseValue(unquoteValue(value)), { scope: session ? 'session' : 'saved', pluginConfigs: pluginConfigs(plugins), surfaceKeys: loadedSurfaceKeys });
-        toast.showMessage(res.ok ? `${describeConfigValue(key, res.value, session ? 'session' : 'local')}${res.restart ? ` — ${RESTART_NOTE}` : ''}` : res.error);
+        toast.showMessage(res.ok ? `${describeConfigValue(key, res.value, session ? 'session' : 'local')}${res.restart ? ` — ${RESTART_NOTE}` : ''}` : configWayOut(key, 'set', res.error));
         return;
       }
       // The reverse (`unsetConfigValue`): the session's value goes, and without --session
       // the saved one too; the line says what the key is now and where that comes from.
       if (sub === 'unset' && key) {
         const res = unsetConfigValue(config, key, { scope: session ? 'session' : 'saved', pluginConfigs: pluginConfigs(plugins) });
-        toast.showMessage(res.ok ? `config: unset ${key} — now ${describeConfigValue(key, res.value, configSource(config, key))}${res.restart ? ` — ${RESTART_NOTE}` : ''}` : res.error);
+        toast.showMessage(res.ok ? `config: unset ${key} — now ${describeConfigValue(key, res.value, configSource(config, key))}${res.restart ? ` — ${RESTART_NOTE}` : ''}` : configWayOut(key, 'unset', res.error));
         return;
       }
       if (sub === 'migrate-theme') {

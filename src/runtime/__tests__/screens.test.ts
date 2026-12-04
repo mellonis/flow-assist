@@ -2,8 +2,9 @@
 // what it deferred whatever still waits, background work opens nothing, and the model's
 // list is bounded.
 import { expect, test } from 'bun:test';
-import { createScreens } from '../screens';
+import { createRemoteScreens, createScreens, drawnConversationId, isDrawnConversation, replyForOpen } from '../screens';
 import { asBackgroundWork } from '../background-work';
+import { coreTools } from '../../loader/tools-core';
 
 type St = { opened: number; asking: boolean; busy: boolean; blocker: string | null };
 const one = (st: St) => [{ name: 'a', screens: { main: { entry: true, open: () => { st.opened++; } } } }];
@@ -50,4 +51,63 @@ test('the model\'s list caps the screens and tools of a line, and the whole bloc
   expect(first).not.toContain('screen 8');
   expect(block.length).toBeLessThan(4600);
   expect(block).toMatch(/- \+\d+ more plugins$/);
+});
+
+// A client draws the screens when the brain is apart (src/runtime/screens.ts,
+// `createRemoteScreens`): the brain validates the plugin and the params, then asks the
+// client, and the model reads the client's own sentence — never a brain-made one.
+const notes = { name: 'notes', entry: ['go'], screens: { board: { entry: true, title: 'the board', open: () => 'board' } } } as any;
+const remote = (request: (screen: string, params: Record<string, unknown>) => Promise<{ ok: boolean; text: string; screen?: string; deferred?: boolean }>) =>
+  createRemoteScreens({ plugins: [notes], builtins: [], disabled: new Set(), untrusted: () => [], starting: () => [], keys: {}, request, log: () => {} });
+
+test('the model\'s ui_open answer is the client\'s own sentence, never a rephrasing', async () => {
+  const said = 'notes:board is not open yet: the person is typing in the chat. It opens once the chat is free.';
+  const asked: Array<{ screen: string; params: Record<string, unknown> }> = [];
+  const screens = remote(async (screen, params) => {
+    asked.push({ screen, params });
+    return { ok: true, deferred: true, screen, text: said };
+  });
+  const core = coreTools({}, undefined, undefined, { uiOpen: true });
+  const got = await core.exec('ui_open', { screen: 'notes' }, { screens } as any);
+  expect(got).toBe(said);
+  expect(asked).toEqual([{ screen: 'notes:board', params: {} }]);
+});
+
+test('a typed draft defers the open on the client, and the reply says exactly that', async () => {
+  const client = createScreens({
+    plugins: [notes], builtins: [], disabled: new Set(), untrusted: () => [], starting: () => [], keys: {}, apiOf: () => ({}),
+    busy: () => false, blocker: () => 'the person is typing in the chat', asking: () => false, covered: () => false,
+    notify: () => {}, log: () => {}, say: () => {},
+  });
+  const opened = await client.uiOpen('notes');
+  expect(opened).toMatchObject({ ok: true, deferred: true });
+  expect(opened.text).toBe('notes:board is not open yet: the person is typing in the chat. It opens once the chat is free.');
+  expect(await replyForOpen(client, { plugin: 'notes:board', params: {} })).toEqual({ ok: true, deferred: true, text: opened.text });
+});
+
+test('background work opens no screen through the remote door either', async () => {
+  const screens = remote(async () => ({ ok: true, text: 'should never be asked' }));
+  const viaTool = await asBackgroundWork(async () => { await Bun.sleep(1); return screens.open(null, 'notes:board', {}); });
+  expect(viaTool).toEqual({ ok: false, text: 'Not opened: screens are not opened from background work.' });
+  expect(await asBackgroundWork(() => screens.uiOpen('notes'))).toEqual({ ok: false, text: 'Not opened: screens are not opened from background work.' });
+});
+
+test("the brain's id, not a re-derived one, decides whose event it is", () => {
+  // A conversation first seen by its process key keeps that name in the brain; the client
+  // still knows its session id. The event carries the brain's name and must be accepted.
+  const byKey = [{ id: 'K', sessionId: 'S' }];
+  expect(drawnConversationId({ key: 'K', sessionId: 'S' }, byKey)).toBe('K');
+  expect(isDrawnConversation('K', { key: 'K', sessionId: 'S' }, byKey)).toBe(true);
+  expect(isDrawnConversation('S', { key: 'K', sessionId: 'S' }, byKey)).toBe(false);
+  // First seen by its session id: the same list answers the session's name.
+  const bySession = [{ id: 'S', sessionId: 'S' }];
+  expect(drawnConversationId({ key: 'K', sessionId: 'S' }, bySession)).toBe('S');
+  expect(isDrawnConversation('S', { key: 'K', sessionId: 'S' }, bySession)).toBe(true);
+  // No id is never a free pass: another conversation's event opens nothing, and a chat
+  // that draws nothing (or a list that has not arrived) refuses rather than opening over
+  // whatever is on screen.
+  expect(isDrawnConversation('OTHER', { key: 'K', sessionId: 'S' }, byKey)).toBe(false);
+  expect(isDrawnConversation('K', null, byKey)).toBe(false);
+  expect(isDrawnConversation('K', { key: 'K' }, [])).toBe(false);
+  expect(drawnConversationId(undefined, byKey)).toBe('');
 });

@@ -24,6 +24,9 @@ export interface DepsSource {
   // Told each repeat of a failed model request, besides the log (ConversationDeps).
   retryNotice?: (line: string) => void;
   current?: () => Conversation | null | undefined;
+  // A conversation's own screen, where the host keeps one per conversation (the daemon's
+  // uploaded screen). `services().chatContext` remains the App's one list.
+  screenOf?: (c: Conversation) => ContextItem[];
 }
 
 export function hostDeps(src: DepsSource): ConversationDeps {
@@ -40,6 +43,7 @@ export function hostDeps(src: DepsSource): ConversationDeps {
     pluginToken: src.pluginToken,
     viewRenderers: () => (svc().viewRenderers as ViewRenderers | undefined) ?? { console: renderConsole },
     screen: () => { try { return (svc().chatContext as (() => ContextItem[]) | undefined)?.() ?? []; } catch { return []; } },
+    ...(src.screenOf ? { screenOf: src.screenOf } : {}),
     afterWrite: () => { void (svc().afterWrite as (() => Promise<void>) | undefined)?.(); },
     notify: src.notify,
     showMessage: (text) => svc().showMessage?.(text),

@@ -52,6 +52,75 @@ async function stepAuto(ui: Awaited<ReturnType<typeof boot>>, times = 1) {
   for (let i = 0; i < times; i++) { ui.backend.press({ name: 'tab', shift: true }); await settle(); }
 }
 
+test('two ⇧⇥ with no settle between count twice when the brain answers later', async () => {
+  // A door that answers like a socket: the mode the brain applies lands in the read side
+  // on a later tick, so the second key of one tick cannot see the first's push.
+  const later = (local: import('../server/protocol.ts').BrainClient): import('../server/protocol.ts').BrainClient =>
+    new Proxy(local, {
+      get(target, prop, receiver) {
+        if (prop === 'setAutoMode') return (id: string, mode: 'ask' | 'reads' | 'all') => new Promise((resolve) => { setTimeout(() => { void target.setAutoMode(id, mode).then(resolve); }, 20); });
+        const value = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  const ui = await bootApp(new ScriptedModel(), 110, 30, undefined, {}, { brainClient: later });
+  await ui.press('F');
+  expect(shownMode(ui.backend.lastFrame)).toBeNull();
+  ui.backend.press({ name: 'tab', shift: true });
+  ui.backend.press({ name: 'tab', shift: true });
+  await settleUntil(() => shownMode(ui.backend.lastFrame) === 'writes');
+  expect(shownMode(ui.backend.lastFrame)).toBe('writes');
+  ui.app.unmount();
+});
+
+test('a mode change that lands after /resume does not apply to the new conversation', async () => {
+  // The target a key sets may outlive the conversation it was pressed in; a /resume
+  // before the brain's answer must drop it, so the new session keeps its own mode.
+  let open!: () => void;
+  const gate = new Promise<void>((r) => { open = r; });
+  let first = true;
+  const later = (local: import('../server/protocol.ts').BrainClient): import('../server/protocol.ts').BrainClient =>
+    new Proxy(local, {
+      get(target, prop) {
+        if (prop === 'setAutoMode' && first) {
+          first = false;
+          return async (id: string, mode: 'ask' | 'reads' | 'all') => { await gate; return target.setAutoMode(id, mode); };
+        }
+        const value = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-auto-resume-'));
+  const model = new ScriptedModel();
+  model.script([{ text: 'A answer.' }], [{ text: 'B answer.' }]);
+  const ui = await bootApp(model, 110, 30, undefined, { sessions: { dir } }, { brainClient: later });
+  await ui.press('F');
+  await ui.type('A question');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('A answer.'));
+  await settle(10);
+  await ui.type('/new');
+  await ui.press('return');
+  await settle(4);
+  await ui.type('B question');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('B answer.'));
+  await settle(10);
+  ui.backend.press({ name: 'tab', shift: true });
+  // `/resume` saves the session it leaves first, so the one just left is 1 and A is 2.
+  await ui.type('/resume 2');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('A question'));
+  // The next ⇧⇥ moves the session now on screen from its own ask to reads — not from
+  // the rung the left session had asked for.
+  ui.backend.press({ name: 'tab', shift: true });
+  await settleUntil(() => shownMode(ui.backend.lastFrame) !== null);
+  expect(shownMode(ui.backend.lastFrame)).toBe('reads');
+  open();
+  await settle(6);
+  ui.app.unmount();
+});
+
 test('reads: a read runs by itself, a write still stops — and the hint line says the mode', async () => {
   const model = new ScriptedModel();
   model.script(

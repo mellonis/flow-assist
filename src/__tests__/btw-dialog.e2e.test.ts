@@ -76,11 +76,16 @@ test('a dialog-mode ask leaves no rows and opens its answer in a dialog', async 
   expect(frame).not.toContain('❯ ‡ ');
   expect(frame).not.toContain('ƒ ‡ btw');
 
-  // Esc closes the dialog; the conversation keeps no trace of the exchange.
+  // Esc closes the dialog; the conversation keeps no trace of the exchange. The
+  // keyboard is the field's again the moment the dialog is dismissed — what is typed
+  // reaches the field, never the closed dialog's swallow.
   await ui.press('escape');
   await settle();
   expect(frameOf(ui)).not.toContain('It shares a file in step two.');
   expect(frameOf(ui)).not.toContain('❯ ‡ ');
+  await ui.type('what reaches the field');
+  await settle();
+  expect(frameOf(ui)).toContain('what reaches the field');
   ui.app.unmount();
 });
 

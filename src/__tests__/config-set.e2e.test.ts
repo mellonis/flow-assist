@@ -192,3 +192,80 @@ test('only the host\'s own config_set is drawn as a config set line: a plugin\'s
   expect(configLineOf('config_set', args)).toBe(`config set --session ui.verbs '["x"]'`);
   expect(configLineOf('mcp:config_set', args)).toBeNull();
 });
+
+// The `:config` line validates a plugin's key against the plugins THIS process loaded: a
+// tools-only plugin's settings are not here (the daemon loads them). The refusal names
+// the way out, the CLI command that reads every plugin.
+test('a plugin setting this screen cannot check names the CLI command that can', async () => {
+  const ui = await bootApp(new ScriptedModel(), 200, 30);
+  await ui.press(':');
+  await ui.type('config set plugins.ghost.flag true');
+  await ui.press('return');
+  await settle(4);
+  const frame = ui.backend.lastFrame;
+  expect(frame).toContain('config: unknown key plugins.ghost.flag');
+  expect(frame).toContain('flow-assist config set plugins.ghost.flag <value>');
+  ui.app.unmount();
+});
+
+// In the socket TUI the daemon holds its own config: a `:config set` of a key the daemon
+// reads cannot be laid on the running daemon, so the line refuses with the CLI path and
+// `serve --reload` rather than promising live. A key the CLIENT owns stays live.
+test('a client `:config set` of a daemon key names the CLI path and applies nothing', async () => {
+  const before = readSaved();
+  const ui = await bootApp(new ScriptedModel(), 140, 30, undefined, {}, { settingsOwner: 'client' });
+  await ui.press(':');
+  await ui.type('config set ai.model other-model');
+  await ui.press('return');
+  await settle(4);
+  const frame = ui.backend.lastFrame;
+  expect(frame).toContain('ai.model is the daemon\'s');
+  expect(frame).toContain('flow-assist config set ai.model <value>');
+  expect(frame).toContain('serve --reload');
+  // Applied nowhere: not on this window's config, not in the file.
+  expect(getDeep(ui.config, 'ai.model')).toBe('scripted');
+  expect(readSaved()).toBe(before);
+  ui.app.unmount();
+});
+
+test('a client `:config set` refuses every family the daemon reads, and a key that holds one', async () => {
+  const before = readSaved();
+  const workspace = await bootApp(new ScriptedModel(), 140, 30, undefined, {}, { settingsOwner: 'client' });
+  const workspaceBefore = getDeep(workspace.config, 'workspace.dir');
+  await workspace.press(':');
+  await workspace.type('config set workspace.dir /tmp/elsewhere');
+  await workspace.press('return');
+  await settle(4);
+  const familyFrame = workspace.backend.lastFrame;
+  expect(familyFrame).toContain("workspace.dir is the daemon's");
+  expect(familyFrame).toContain('flow-assist config set workspace.dir <value>');
+  expect(familyFrame).toContain('flow-assist serve --reload');
+  expect(getDeep(workspace.config, 'workspace.dir')).toBe(workspaceBefore);
+  expect(readSaved()).toBe(before);
+  workspace.app.unmount();
+
+  // `plugins` holds a plugin's roots (`plugins.<name>.roots`), so it is the daemon's too.
+  const held = await bootApp(new ScriptedModel(), 140, 30, undefined, {}, { settingsOwner: 'client' });
+  await held.press(':');
+  await held.type('config unset plugins');
+  await held.press('return');
+  await settle(4);
+  const heldFrame = held.backend.lastFrame;
+  expect(heldFrame).toContain("plugins is the daemon's");
+  expect(heldFrame).toContain('flow-assist config unset plugins');
+  expect(heldFrame).toContain('flow-assist serve --reload');
+  expect(readSaved()).toBe(before);
+  held.app.unmount();
+});
+
+test('a client `:config set` of its own key is still live', async () => {
+  const ui = await bootApp(new ScriptedModel(), 140, 30, undefined, {}, { settingsOwner: 'client' });
+  await ui.press(':');
+  await ui.type(`config set --session ui.verbs '["Cogitating"]'`);
+  await ui.press('return');
+  await settle(4);
+  expect(ui.backend.lastFrame).not.toContain('is the daemon\'s');
+  expect(ui.backend.lastFrame).toContain('["Cogitating"] · session');
+  expect(getDeep(ui.config, 'ui.verbs')).toEqual(['Cogitating']);
+  ui.app.unmount();
+});

@@ -1391,26 +1391,56 @@ out again. A frame slower than 50 ms leaves a `[perf] slow frame` line in the lo
 happens — at most one a second, counting the slow frames in between — so a lag you felt
 a minute ago can still be found there.
 
-## The brain apart: `serve`, `serve --stop`, `--daemon`
+## The one brain: `flow-assist`, `serve`, `serve --reload`
 
-The chat's brain — the sessions, the model loop, the work that runs beside it — can run
-as a daemon of its own, one per state directory, its socket and lock beside your
-settings. The screen then attaches to it as a client:
+The chat's brain — the sessions, the model loop, the work that runs beside it — is one
+daemon per machine, one per state directory, its socket and lock beside your settings.
+The TUI is a client of it:
 
+- `flow-assist` alone raises the daemon when it is not answering and attaches the TUI to
+  it. There is no second, private brain behind the screen: every conversation, every
+  command, every answer goes over the socket. It needs a terminal on both ends (stdin
+  and stdout); without one it says so and names the one-shot `flow-assist "your
+  question"`, which works anywhere.
 - `flow-assist serve --detach` (`-d`) raises the daemon detached and returns. It says
   `flow-assist serve: listening on <socket> (pid N)` once the socket answers, or
   `a daemon is already running (pid N)` when one that answers is up.
-- `flow-assist --daemon` starts the TUI on the shared brain, raising the daemon first.
-  With no terminal it says `the interactive screen needs a terminal` and exits 1.
 - `flow-assist serve --stop` stops it — `stopped (pid N)`, or `no daemon is running`;
   a daemon that does not stop in time is `the daemon did not stop`, exit 1.
+- `flow-assist serve --reload` re-reads `config*.json` in the running daemon. Values
+  under `ai` — the model, the endpoint, the token's variable, the disabled tools — apply
+  live; every other changed setting is named as needing a restart, which is yours to make
+  with `serve --stop` and then `flow-assist` (or `serve -d`). A turn in flight is never
+  killed.
 - `flow-assist serve` runs it in the foreground.
+- Settings are split the same way. The TUI's `:config set` changes the client's own keys
+  live (`ui`, `theme`, `keys`, `keycaps`, the chat plugin's settings); a key the daemon
+  reads (`ai`, `shell`, `web`, `fs`, `agents`, `sessions`, `memory`, `project`,
+  `workspace`, `user`, `cache`, `debug`, a plugin's `roots`, and `plugins` /
+  `plugins.<name>`, which hold them) is refused there with the way out:
+  `flow-assist config set <key> <value>` from a shell, then
+  `flow-assist serve --reload`. The reload applies `ai.*` live and names
+  the structural keys that need `serve --stop` and a fresh `serve` (`docs/config.md`).
 
 A daemon that does not come up is a failure: `the daemon did not come up — see
 <state dir>/flow-assist.serve.log`, exit 1 — never a silent local brain behind your
-back. A lock held by a live process that is not flow-assist is left alone: the raise is
-refused by the lock's own words (`held by another daemon (pid N, since …)`), and
-`serve --stop` says `no daemon is running`.
+back. Meeting a daemon of another wire — or one from before this build, which does not
+carry the flip's verbs — the client prints `flow-assist serve --stop` and exits 1; it
+never stops or kills the daemon itself, which may have live turns and other clients. A
+lock held by a live process that is not flow-assist is left alone: the raise is refused
+by the lock's own words (`held by another daemon (pid N, since …)`), and `serve --stop`
+says `no daemon is running`.
+
+**The one exception** is the headless one-shot run: `flow-assist "<prompt>"` keeps its
+own in-process brain. It is not a client of a conversation — no session, no journal, no
+question to ask — and it must work on a machine where nobody wants a daemon. "One brain
+per machine" is about conversational clients.
+
+The TUI loads the plugins whose screens it draws; a tools-only (MCP) plugin is the
+daemon's alone and is never imported by the screen (`docs/plugins.md`, "Where the halves
+run"). Its settings are therefore set from a shell — `flow-assist config set
+plugins.<name>.<key> <value>` — because the `:` line cannot check a schema that process
+does not load; its refusal names that command.
 
 ## How the work ends: the outcome
 

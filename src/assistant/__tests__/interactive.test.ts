@@ -13,7 +13,8 @@ import { capConsoleData, renderConsole } from '../console-view';
 import { Conversation } from '../conversation.ts';
 import { withPwdTrailer } from '../shell';
 import { sessionTitle } from '../sessions';
-import { cleanRecording, flavorFrom, holdSignals, INTERACTIVE_ASK, readTail, runInteractive, scriptCommand, type InteractiveSpawn } from '../interactive';
+import { cleanRecording, flavorFrom, holdSignals, INTERACTIVE_ASK, readTail, runInteractive, runTerminalInteractive, scriptCommand, type InteractiveSpawn, type InteractiveWire } from '../interactive';
+import type { InteractiveRecord } from '../../server/protocol.ts';
 import { fakeDeps } from './conversation-deps.ts';
 
 const ESC = '\u001b';
@@ -287,6 +288,94 @@ test('runInteractive reports a program killed by a signal as that signal', async
   expect(r.result.code).toBeNull();
   expect(r.result.signal).toBe('SIGKILL');
   expect(r.result.output).toBe('partial');
+});
+
+test('runInteractive starts the program in the directory and the environment it is given', async () => {
+  let seen: { cwd: string; env: NodeJS.ProcessEnv } | null = null;
+  const spawn: InteractiveSpawn = async (_f, args, opts) => {
+    seen = opts;
+    fs.writeFileSync(args[1]!, 'ok\r\n');
+    return { code: 0, signal: null };
+  };
+  await runInteractive('env', {
+    cwd: '/brain/world',
+    env: { PATH: '/brain/bin', MARK: 'from-the-brain' },
+    suspend: async (fn) => fn(),
+    maxChars: 100,
+  }, { detect: () => 'bsd', spawn, signals: new EventEmitter() });
+  expect(seen!.cwd).toBe('/brain/world');
+  // The WHOLE environment is the one given — nothing of this process's is merged in and
+  // no pager or prompt guard is added: `!!` keeps the person's own.
+  expect(seen!.env).toEqual({ PATH: '/brain/bin', MARK: 'from-the-brain' });
+});
+
+test('the terminal half of !!: the world comes from the brain and the recording goes back as data', async () => {
+  const calls: Array<{ cwd: string; mark: string | undefined }> = [];
+  const spawn: InteractiveSpawn = async (_f, args, { cwd, env }) => {
+    calls.push({ cwd, mark: env.MARK });
+    fs.writeFileSync(args[1]!, `in ${cwd}\r\n`);
+    return { code: 3, signal: null };
+  };
+  const records: Array<{ id: string; record: InteractiveRecord }> = [];
+  const started: string[] = [];
+  const aborted: string[] = [];
+  const wire: InteractiveWire = {
+    interactiveStart: async (_id, line) => { started.push(line); return { ok: true }; },
+    interactiveAbort: async (_id, reason) => { aborted.push(reason); return { ok: true }; },
+    shellEnv: async (id) => ({ cwd: `/brain/${id}`, env: { MARK: 'brain-env' } }),
+    recordInteractive: async (id, record) => { records.push({ id, record }); return { ok: true }; },
+  };
+  const fate = await runTerminalInteractive(wire, 's1', 'echo hi', {
+    maxChars: 1000,
+    suspend: async (fn) => fn(),
+    deps: { detect: () => 'bsd', spawn, signals: new EventEmitter() },
+  });
+  expect(fate).toEqual({ ok: true });
+  // The brain holds the run from before the world is read; a success never aborts it.
+  expect(started).toEqual(['echo hi']);
+  expect(aborted).toEqual([]);
+  expect(calls).toEqual([{ cwd: '/brain/s1', mark: 'brain-env' }]);
+  expect(records).toHaveLength(1);
+  expect(records[0]!.id).toBe('s1');
+  expect(records[0]!.record).toMatchObject({ argv: ['echo hi'], recording: 'in /brain/s1', result: { code: 3, recorded: true } });
+});
+
+test('the terminal half of !! aborts the brain run when the program or the upload fails', async () => {
+  const aborted: string[] = [];
+  const wire: InteractiveWire = {
+    interactiveStart: async () => ({ ok: true }),
+    interactiveAbort: async (_id, reason) => { aborted.push(reason); return { ok: true }; },
+    shellEnv: async () => ({ cwd: '/brain', env: { MARK: 'x' } }),
+    recordInteractive: async () => ({ refused: 'recordInteractive: the conversation is still busy' }),
+  };
+  const fate = await runTerminalInteractive(wire, 's1', 'echo hi', {
+    maxChars: 100,
+    suspend: async (fn) => fn(),
+    deps: {
+      detect: () => null,
+      // No `script`: the argv has no recording file, and the spawn is only a stub —
+      // nothing is written. A write to `args[1]` here would be a file named by the `-c`
+      // body, in the working directory.
+      spawn: async () => ({ code: 0, signal: null }),
+      signals: new EventEmitter(),
+    },
+  });
+  expect(fate).toEqual({ refused: expect.stringContaining('still busy') });
+  expect(aborted).toEqual([expect.stringContaining('still busy')]);
+
+  // A program that could not start releases the run too.
+  const again: string[] = [];
+  const failing: InteractiveWire = {
+    ...wire,
+    interactiveAbort: async (_id, reason) => { again.push(reason); return { ok: true }; },
+  };
+  const failed = await runTerminalInteractive(failing, 's1', 'top', {
+    maxChars: 100,
+    suspend: async (fn) => fn(),
+    deps: { detect: () => 'bsd', spawn: async () => { throw new Error('the terminal went away'); }, signals: new EventEmitter() },
+  });
+  expect(failed).toEqual({ refused: expect.stringContaining('the terminal went away') });
+  expect(again).toEqual([expect.stringContaining('the terminal went away')]);
 });
 
 test('a stopped !!command reaches the boundary: one turn-end, the queue runs, no ask turn', async () => {

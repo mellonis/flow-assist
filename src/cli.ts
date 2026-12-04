@@ -13,9 +13,12 @@ import { withProductionDefault } from './node-env.js';
 
 const { main } = await withProductionDefault(process.env, () => import('./main.js'));
 
-// Not awaited: a pending top-level await keeps Bun's loop alive on its own, and the
-// program must end when its work does (a one-shot prompt, `config set …`).
-main(process.argv.slice(2)).catch((err) => {
+// Awaited: the program ends when its work does (a one-shot prompt, `config set …`), and
+// the entry's raise-and-attach is work the process waits for — a dangling promise would
+// let Bun end between the raise and the attach.
+try {
+  await main(process.argv.slice(2));
+} catch (err) {
   console.error(err instanceof Error ? err.message : String(err));
   process.exit(1);
-});
+}

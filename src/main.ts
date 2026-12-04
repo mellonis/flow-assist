@@ -1,10 +1,10 @@
 // The CLI. Classifies argv into a subcommand (`parseCli`), then `main` dispatches: no
-// args → interactive TUI (`renderApp`), `--daemon` → the shared brain raised (or found)
-// and then the same TUI on it, `config …` → the config subcommand
+// args → the machine's one brain, raised when it is not up, and the interactive TUI
+// attached to it as a client; `config …` → the config subcommand
 // (get/set/unset/help on the host schema), `plugins ls|install|trust|remove|update` →
-// the plugin repo, `serve …` → the brain daemon, any other argv → a one-shot `<prompt>`:
-// one headless conversation (src/assistant/oneshot.ts), and `--help`/`--version`. `--daemon`
-// beside anything else is a usage refusal.
+// the plugin repo, `serve …` → the brain daemon (foreground, detached, stopped or
+// reloaded), any other argv → a one-shot `<prompt>`: one headless conversation with its
+// own brain (src/assistant/oneshot.ts), and `--help`/`--version`.
 //
 // The program's entry point is `cli.ts`, which sets NODE_ENV only while it imports this
 // module (see there); this one is never run directly, so a test imports its pure
@@ -51,11 +51,12 @@ import { consoleBridge } from './runtime/console-log.js';
 import { Conversation } from './assistant/conversation.js';
 import { oneShotOutcome } from './assistant/oneshot.js';
 import { createBrain } from './assistant/brain.js';
-import { daemonAnswers, SocketBrainClient } from './server/client.js';
+import { daemonAnswers, attachDaemon, type AttachOutcome, type SocketBrainClient } from './server/client.js';
 import { daemonSocketPath, serve, startDetachedDaemon, stopDaemon, type DetachOutcome, type StopOutcome } from './server/daemon.js';
 import { exitOnSignals, runExitHooks } from './assistant/sessions.js';
 import { ONESHOT_WITHHELD } from './assistant/conversation-turn.js';
 import { createServices } from './runtime/services.js';
+import type { ReloadOutcome } from './server/protocol.js';
 import { hostVersion } from './version.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from './views/modals.js';
 import { purgePluginMemories } from './runtime/services/memory.js';
@@ -94,10 +95,9 @@ async function missingPluginsNote(repo: PluginRepo): Promise<string | null> {
 
 // The classified command. `prompt` keeps the full argv so `main` can join it into
 // the user's prompt text; `config`/`plugins` keep the subcommand args. `usage` is argv
-// carrying `--daemon` beside anything else — a refusal, never a prompt.
+// the CLI refuses — a retired flag, or a subcommand's word it does not know.
 export type ParseResult =
   | { cmd: 'interactive'; args: string[] }
-  | { cmd: 'daemon'; args: string[] }
   | { cmd: 'config'; args: string[] }
   | { cmd: 'plugins'; args: string[] }
   | { cmd: 'serve'; args: string[] }
@@ -107,18 +107,17 @@ export type ParseResult =
   | { cmd: 'version'; args: string[] };
 
 // Maps argv to a subcommand. Pure: no I/O, no config reads — easy to unit-test.
-// `--daemon` (in any case) alone starts the interactive TUI on the shared brain; any other argv carrying
-// it is a usage refusal, so the flag is never read as a prompt's text and never passed to
-// someone else's subcommand. Then the first word, case-insensitively, names
-// `help`/`version`/`config`/`plugins`/`serve` (with `--help`/`-h`/`--version`/`-v` as their
-// short forms); an empty argv starts the interactive TUI; ANY other argv is a prompt.
-// `--allow-writes` counts only before the prompt: once the prompt has begun, it is a word
-// of it.
+// `--daemon` is retired: it is never a prompt's text, and it is refused in any spelling
+// (the usage line names what replaced it: `flow-assist` alone). Then the first word,
+// case-insensitively, names `help`/`version`/`config`/`plugins`/`serve` (with
+// `--help`/`-h`/`--version`/`-v` as their short forms); an empty argv starts the
+// interactive TUI; ANY other argv is a prompt. `--allow-writes` counts only before the
+// prompt: once the prompt has begun, it is a word of it.
 export function parseCli(argv: string[]): ParseResult {
   const args = argv ?? [];
   const first = (args[0] ?? '').toLowerCase();
 
-  if (args.some((a) => a.toLowerCase() === '--daemon')) return args.length === 1 ? { cmd: 'daemon', args: [] } : { cmd: 'usage', args };
+  if (args.some((a) => a.toLowerCase() === '--daemon')) return { cmd: 'usage', args };
   if (first === '--help' || first === '-h' || first === 'help') return { cmd: 'help', args };
   if (first === '--version' || first === '-v' || first === 'version') return { cmd: 'version', args };
   if (first === 'config') return { cmd: 'config', args: args.slice(1) };
@@ -130,15 +129,17 @@ export function parseCli(argv: string[]): ParseResult {
 }
 
 // What `serve` does with the words after it: `--stop` stops the one daemon, `-d`/`--detach`
-// raises it detached, nothing runs it in the foreground, and every other word — a bare
-// `stop`, a misspelled flag, an extra flag — is a usage refusal, never a silent start.
-export function parseServeArgs(args: string[]): 'serve' | 'stop' | 'detach' | 'usage' {
+// raises it detached, `--reload` re-reads the settings, nothing runs it in the foreground,
+// and every other word — a bare `stop`, a misspelled flag, an extra flag — is a usage
+// refusal, never a silent start.
+export function parseServeArgs(args: string[]): 'serve' | 'stop' | 'detach' | 'reload' | 'usage' {
   if (args.length === 0) return 'serve';
   if (args.length > 1) return 'usage';
   switch (args[0]) {
     case '--stop': return 'stop';
     case '-d':
     case '--detach': return 'detach';
+    case '--reload': return 'reload';
     default: return 'usage';
   }
 }
@@ -166,8 +167,8 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
       return;
     case 'usage':
       // A refusal is a failure: the usage text goes to stderr with exit 2, as the serve
-      // flags' own refusal does.
-      printUsage(io.err);
+      // flags' own refusal does. A retired `--daemon` is named with what replaced it.
+      printUsage(io.err, { daemonRetired: parsed.args.some((a) => a.toLowerCase() === '--daemon') });
       process.exitCode = 2;
       return;
     case 'config':
@@ -186,22 +187,30 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
       process.exitCode = await runPrompt(parsed.args, config, repo, parsed.allowWrites ? { allowWrites: true } : {});
       return;
     case 'interactive':
+      // The machine's one brain: raised when it does not answer, attached as a client
+      // when it does. A raise that cannot come up stops here — no local brain, no
+      // half-started screen (runDaemonTui says the honest line and stops).
       gateLlmConfig(config);
-      await runInteractive(config, repo);
-      return;
-    case 'daemon':
-      // The shared brain first, the TUI on it after — and no local brain when the daemon
-      // does not come up (runDaemonTui says the honest line and stops).
-      gateLlmConfig(config);
-      await runDaemonTui(hostStateDir(), io, () => runInteractive(config, repo));
+      await runDaemonTui(hostStateDir(), io, (client) => runInteractive(config, repo, client));
       return;
     case 'serve': {
-      // The brain apart: one daemon per state dir, its socket beside the settings. `--stop`
-      // and `--detach` are thin commands of their own and need no LLM config; nothing after
-      // `serve` but the flags this build knows is a refusal.
+      // The brain apart: one daemon per state dir, its socket beside the settings.
+      // `--stop`, `--detach` and `--reload` are thin commands of their own and need no
+      // LLM config; nothing after `serve` but the flags this build knows is a refusal.
       const action = parseServeArgs(parsed.args);
       if (action === 'stop') { await runServeStop(hostStateDir(), io); return; }
       if (action === 'detach') { await runServeDetach(hostStateDir(), io); return; }
+      if (action === 'reload') {
+        // The model's own shell cannot reload the person's settings: a reload approves
+        // `ai.*`, and the model never approves it for the person.
+        if (inModelShell()) {
+          io.err('serve --reload: a model-run process cannot reload the person\'s settings');
+          process.exitCode = 2;
+          return;
+        }
+        await runServeReload(hostStateDir(), io);
+        return;
+      }
       // A refusal is a failure: the usage text goes to stderr with exit 2, while a daemon
       // that could not start exits 1 with its log.
       if (action !== 'serve') { printUsage(io.err); process.exitCode = 2; return; }
@@ -242,9 +251,9 @@ export async function runServeStop(
   }
 }
 
-// The one line a daemon that did not come up is said with, by both `serve --detach` and
-// `--daemon`: it names the log the child's own words are in and never quotes them, as the
-// log can carry a secret. Not coming up is a failure, so the exit is 1.
+// The one line a daemon that did not come up is said with, by `serve --detach` and the
+// entry's raise: it names the log the child's own words are in and never quotes them, as
+// the log can carry a secret. Not coming up is a failure, so the exit is 1.
 function daemonNotUp(io: ConfigIo, log: string): void {
   io.err(redactSecrets(`the daemon did not come up — see ${log}`));
   process.exitCode = 1;
@@ -274,22 +283,104 @@ export async function runServeDetach(
   }
 }
 
-// `--daemon`'s dispatch: the shared brain is raised (or found already up) FIRST, and the
-// interactive entry runs only on it — `'started'` and `'running'` are the same happy path,
-// so nothing is said before the screen takes over. A raise that did not come up stops
-// here: the honest line names the log (never quoting it, as it can carry a secret), the
-// exit is 1, and no TUI starts on a local brain the person did not ask for. `io` is where
-// the lines go, `tui` is the interactive entry and `raise` is the seam a test drives the
-// outcomes through.
+// `serve --reload`'s deliverable: the daemon's own answer to the reload verb, or why it
+// was not reached. A daemon of another wire (or one without the flip's verbs) is the
+// same meeting the TUI has: the CLI names `flow-assist serve --stop` and stops there.
+export type ReloadRun =
+  | { kind: 'none' }
+  | { kind: 'done'; outcome: ReloadOutcome }
+  | { kind: 'refused'; error: string }
+  | { kind: 'failed'; error: string };
+
+// The default reload: the one daemon that answers this state dir's socket is asked on the
+// wire (`reload`), and the client is closed whatever it answered. Nothing is started and
+// nothing is stopped — a daemon with live turns keeps them.
+export async function reloadDaemon(stateDir: string, attach: (socket: string) => Promise<AttachOutcome> = attachDaemon): Promise<ReloadRun> {
+  const socket = daemonSocketPath(stateDir);
+  if (!(await daemonAnswers(socket))) return { kind: 'none' };
+  const attached = await attach(socket);
+  if (attached.kind === 'refused') return { kind: 'refused', error: 'flow-assist serve --stop' };
+  if (attached.kind === 'failed') return { kind: 'failed', error: attached.error };
+  try {
+    return { kind: 'done', outcome: await attached.client.reload() };
+  } finally {
+    attached.client.closeConnection();
+  }
+}
+
+// `serve --reload`'s lines, in the CLI's own words: what the daemon applied live, then
+// every setting it cannot apply without a new process, with the command that restarts
+// it. A daemon that answers with a refusal is a failure (exit 1); a reload with nothing
+// changed is the goal state (exit 0).
+export async function runServeReload(
+  stateDir: string,
+  io: ConfigIo = consoleIo,
+  reload: (dir: string) => Promise<ReloadRun> = reloadDaemon,
+): Promise<void> {
+  const run = await reload(stateDir);
+  switch (run.kind) {
+    case 'none':
+      io.err('no daemon is running — flow-assist serve raises it');
+      process.exitCode = 1;
+      return;
+    case 'refused':
+      io.err(run.error);
+      process.exitCode = 1;
+      return;
+    case 'failed':
+      io.err(redactSecrets(run.error));
+      process.exitCode = 1;
+      return;
+    case 'done': {
+      const outcome = run.outcome;
+      if ('refused' in outcome) {
+        io.err(redactSecrets(outcome.refused));
+        process.exitCode = 1;
+        return;
+      }
+      if (!outcome.applied.length && !outcome.needsRestart.length) { io.out('nothing changed'); return; }
+      for (const key of outcome.applied) io.out(`applied ${key}`);
+      for (const key of outcome.needsRestart) io.out(`needs a restart — flow-assist serve --stop, then flow-assist serve: ${key}`);
+      return;
+    }
+  }
+}
+
+// `flow-assist` alone: the machine's one brain is raised (or found already up) FIRST,
+// then the TUI attaches to it as a client — `'started'` and `'running'` are the same
+// happy path, so nothing is said before the screen takes over. A raise that did not come
+// up stops here: the honest line names the log (never quoting it, as it can carry a
+// secret), the exit is 1, and no TUI starts on a brain of its own. A daemon of another
+// wire — or one that does not carry the flip's verbs — is met with the CLI's one line
+// naming `flow-assist serve --stop`; the daemon itself is never stopped or killed here,
+// it may have live turns and other clients. `io` is where the lines go, `tui` is the
+// interactive entry (handed the attached client), `raise` and `attach` are the seams a
+// test drives the outcomes through.
 export async function runDaemonTui(
   stateDir: string,
   io: ConfigIo = consoleIo,
-  tui: () => Promise<void>,
+  tui: (client: SocketBrainClient) => Promise<void>,
   raise: (dir: string) => Promise<DetachOutcome> = startDetachedDaemon,
+  attach: (socket: string) => Promise<AttachOutcome> = attachDaemon,
 ): Promise<void> {
   const outcome = await raise(stateDir);
   if (outcome.kind === 'failed') return daemonNotUp(io, outcome.log);
-  await tui();
+  const attached = await attach(outcome.socket);
+  switch (attached.kind) {
+    case 'up':
+      await tui(attached.client);
+      return;
+    case 'refused':
+      // VERBATIM: the one command that ends a daemon of another wire. The CLI says the
+      // line and exits; it never stops the daemon itself.
+      io.err('flow-assist serve --stop');
+      process.exitCode = 1;
+      return;
+    case 'failed':
+      io.err(redactSecrets(attached.error));
+      process.exitCode = 1;
+      return;
+  }
 }
 
 // ─── config subcommand ────────────────────────────────────────────────────────
@@ -647,7 +738,7 @@ export function interactiveRefusal(stdout: { isTTY?: boolean }, stdin: { isTTY?:
   ].join('\n');
 }
 
-async function runInteractive(config: Record<string, unknown>, repo: PluginRepo): Promise<void> {
+async function runInteractive(config: Record<string, unknown>, repo: PluginRepo, client: SocketBrainClient): Promise<void> {
   const refusal = interactiveRefusal(process.stdout, process.stdin);
   if (refusal) {
     console.error(refusal);
@@ -667,11 +758,12 @@ async function runInteractive(config: Record<string, unknown>, repo: PluginRepo)
   const trustNotes: string[] = [];
   // Why each plugin was skipped — the `:plugins` panel says it on the plugin's row.
   const skipped = new Map<string, string>();
-  const plugins = await loadPlugins({ config, repo, renders, enabledDir, notes: loadNotes, late, untrusted, trustNotes, skipped });
+  const plugins = await loadPlugins({ config, repo, renders, enabledDir, notes: loadNotes, late, untrusted, trustNotes, skipped, role: 'client' });
   // What the `:plugins` panel needs to enable, restart and trust a plugin while the app
   // runs (src/runtime/plugins-panel.ts): the same dirs, and the loader's own way to load
-  // one — its trust checked first, and loaded from where it was trusted.
-  const site = { repo, enabledDir, skipped, untrusted, load: (name: string) => loadTrustedPlugin(name, { config, enabledDir, renders, log: (line) => late.note(line) }) };
+  // one — its trust checked first, and loaded from where it was trusted. A brain-only
+  // plugin is the daemon's: the panel says so instead of importing it here.
+  const site = { repo, enabledDir, skipped, untrusted, load: (name: string) => loadTrustedPlugin(name, { config, enabledDir, renders, log: (line) => late.note(line), role: 'client' }) };
   // The app opens the plugins' screens (`ui_open`); the one-shot prompt has none.
   const registry = assembleToolRegistry({ plugins, config, repo: repo as unknown as RepoShape, screens: true });
   // The backend holds the console while it owns the screen; with `onConsole` set every
@@ -680,21 +772,18 @@ async function runInteractive(config: Record<string, unknown>, repo: PluginRepo)
   const backend = new TtyBackend(process.stdout, process.stdin, { mouse: mouseOption(config), onConsole: consoleLog.onConsole });
 
   let handle: { unmount(): void } | undefined;
-  // The daemon's client, when one answers on this state dir, made once for the app's life
-  // and closed with it. The App reads it only as `services.daemonClient` — nothing of the
-  // chat does yet (see the seam in services.ts).
-  let daemon: SocketBrainClient | null = null;
   // Guards against a second call landing while the first is still waiting on remote
   // plugins to stop — the exit path runs once.
   let exiting = false;
   const onExit = () => {
     if (exiting) return;
     exiting = true;
-    try { daemon?.close(); } catch { /* a closed connection is already gone */ }
-    // The sessions' exit hooks first, while nothing has been awaited: every live
-    // conversation is saved, unlocked and closed, and each task still running says so in
-    // its session's journal (./assistant/registry.ts, `closeAll`). The unmount after it
-    // finds nothing left to write.
+    // The brain is another process: this client only lets go of its socket. Its live
+    // turns and its sessions stay where they are (a client merely detaches).
+    try { client.closeConnection(); } catch { /* a closed connection is already gone */ }
+    // Whatever exit hooks this process registered run first, while nothing is awaited —
+    // a remote plugin's transport, a timer of the client's own. This process holds no
+    // conversation: the brain keeps them, and a client that leaves only detaches.
     runExitHooks();
     // Each in its own try: a failing unmount never keeps the process from exiting.
     try { handle?.unmount(); } catch (e) { process.stderr.write(`unmount failed: ${(e as Error)?.message ?? e}\n`); }
@@ -716,45 +805,35 @@ async function runInteractive(config: Record<string, unknown>, repo: PluginRepo)
   // listener, so the sessions' exit hooks run before its unmount; one arriving again
   // finds `exiting` set.
   exitOnSignals(onExit);
-  // The daemon's door, when one answers on this state dir: this process attaches to it at
-  // its start, so a TUI opened beside a running daemon is a client of it at once. The
-  // chat draws and answers its conversations through `brainClient` (see `daemonClient` in
-  // services.ts and app.tsx), while the engine conveniences behind it still run on the
-  // in-process brain — the seam the plan's last wagon closes; the client's own handshake
-  // re-asks what a reopened view needs, and `attach` is the read a reclaim makes.
-  const socket = daemonSocketPath();
-  let daemonClient: (() => SocketBrainClient) | undefined;
-  if (await daemonAnswers(socket)) {
-    daemon ??= new SocketBrainClient(socket);
-    daemonClient = () => daemon!;
-  }
+  // The screen is a CLIENT of the brain raised (or found) before it: every screen read
+  // and every write speaks through this one socket client, and no local brain exists in
+  // this process. The client's handshake re-asks what a reopened view needs, and
+  // `attach` is the read a reclaim makes.
   const pluginsNote = await missingPluginsNote(repo);
-  handle = await renderApp(backend, { plugins, config, renders: {}, tools: registry, onExit, pluginsNote: pluginsNote ?? undefined, loadNotes, consoleLog, late, untrusted, trustNotes: [...trustNotes, ...memoryRecordNotes()], site, ...(daemonClient ? { daemonClient } : {}) });
+  handle = await renderApp(backend, { plugins, config, renders: {}, tools: registry, onExit, pluginsNote: pluginsNote ?? undefined, loadNotes, consoleLog, late, untrusted, trustNotes: [...trustNotes, ...memoryRecordNotes()], site, brainClient: () => client, settingsOwner: 'client' });
 }
 
 // ─── help text ────────────────────────────────────────────────────────────────
-function printUsage(out: (line: string) => void = consoleIo.out): void {
+// One line for the entry the person uses (`flow-assist` alone raises the machine's one
+// brain and attaches to it), then the brain's own subcommands. `daemonRetired` is the
+// refusal's one line: `--daemon` is gone and this is what replaced it.
+function printUsage(out: (line: string) => void = consoleIo.out, opts: { daemonRetired?: boolean } = {}): void {
   out(
     [
       'flow-assist',
+      ...(opts.daemonRetired ? ['--daemon is gone: flow-assist alone raises the daemon and attaches to it'] : []),
       '',
       'Usage:',
-      '  flow-assist                       Start the interactive TUI',
-      '  flow-assist config <cmd> ...      get|set|unset|help on host config',
-      '  flow-assist plugins <cmd> ...     ls|install|trust|remove|update plugins',
-      '  flow-assist serve                 Run the session brain as a daemon (the TUI',
-      '                                    attaches to it when its socket answers)',
-      '  flow-assist serve --stop          Stop the running session brain',
-      '  flow-assist serve --detach        Raise the daemon detached (-d)',
-      '  flow-assist --daemon              Start the TUI on the shared brain (raises the daemon)',
-      '  flow-assist <prompt>              One-shot chat with the loaded tool registry;',
-      '                                    it declines every write, as it cannot ask',
-      '  flow-assist --allow-writes <prompt>',
-      '                                    One-shot chat whose writes run unasked, each said',
-      '                                    on stderr (config_set, an unlisted web_fetch and',
-      '                                    a plugin\'s run_command are still declined)',
-      '  flow-assist --help                Show this help',
-      '  flow-assist --version             Show the host version',
+      '  flow-assist                       Start the TUI on the machine\'s one brain,',
+      '                                    raising the daemon when it is not up',
+      '  flow-assist serve                 Run the session brain as a daemon; --stop,',
+      '                                    --detach (-d), --reload (ai.* applies live,',
+      '                                    the rest waits for a restart)',
+      '  flow-assist config <cmd> ...      get|set|unset|help — one key at a time',
+      '  flow-assist plugins <cmd> ...     ls|install|trust|remove|update',
+      '  flow-assist <prompt>              One shot, no session; declines every write',
+      '                                    unless --allow-writes, each said on stderr',
+      '  flow-assist --help | --version',
     ].join('\n'),
   );
 }

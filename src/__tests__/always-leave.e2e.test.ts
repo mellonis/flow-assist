@@ -60,14 +60,16 @@ test('Esc stops /compact too', async () => {
   ui.app.unmount();
 });
 
+// A tool that never lets go of its promise, whatever its signal says.
+const stuck = (make: Make) => make('stuck', {
+  tools: [{
+    id: 'stuck',
+    tools: [{ type: 'function', function: { name: 'wait_forever', description: 'Waits.', parameters: { type: 'object', properties: {} } } }],
+    exec: () => new Promise(() => {}),
+  }],
+} as never);
+
 test('a tool that ignores its signal: Ctrl+C stops the turn, and the next two presses exit', async () => {
-  const stuck = (make: Make) => make('stuck', {
-    tools: [{
-      id: 'stuck',
-      tools: [{ type: 'function', function: { name: 'wait_forever', description: 'Waits.', parameters: { type: 'object', properties: {} } } }],
-      exec: () => new Promise(() => {}),
-    }],
-  } as never);
   const model = new ScriptedModel();
   model.script([{ tool: 'wait_forever', args: {} }]);
   const ui = await bootApp(model, 110, 30, (make) => [stuck(make)]);
@@ -85,6 +87,31 @@ test('a tool that ignores its signal: Ctrl+C stops the turn, and the next two pr
   expect(ui.backend.lastFrame).toContain('^c again to exit');
   expect(await ctrl(ui, 'c')).toBe(true);
   expect(ui.exits()).toBe(1);
+  ui.app.unmount();
+});
+
+test("a tool that ignores its signal: Esc is not claimed by the run — it arms the leave, and the chat closes", async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'wait_forever', args: {} }]);
+  const ui = await bootApp(model, 110, 30, (make) => [stuck(make)]);
+  await ui.press('F');
+  await ui.type('go');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('wait_forever'));
+
+  expect(await ctrl(ui, 'c')).toBe(true);
+  await settle(6);
+  // The tool never lets go: the run goes on after its abort and holds NO keys, so Esc is
+  // the person's — it arms the leave instead of being swallowed by a stop that cannot
+  // happen, and the person always gets out.
+  expect(ui.backend.lastFrame).not.toContain('Esc stops');
+  await ui.press('escape');
+  await settle(6);
+  expect(ui.backend.lastFrame).toContain('Esc again to exit');
+  expect(ui.backend.lastFrame).not.toContain('stopped (Esc)');
+  await ui.press('escape');
+  await settle(6);
+  expect(ui.backend.lastFrame).not.toContain('Flow Assist');
   ui.app.unmount();
 });
 

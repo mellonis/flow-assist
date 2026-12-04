@@ -963,19 +963,24 @@ past incident may motivate a rule; keep the rule, drop the incident.
   `onConsole` (`consoleBridge`) keeps the run's last 200 lines and
   `runInteractive`'s exit writes them to stderr after the terminal is
   restored. Delivery is on a microtask (React prints mid-render).
-- Subcommands: default `interactive`; `config get|set|unset|help`;
+- Subcommands: `flow-assist` alone is the TUI — the daemon is raised when it is not
+  answering, and the screen is a `SocketBrainClient` of it (no local brain in the
+  client's run paths); `config get|set|unset|help`;
   `plugins ls|install|trust|remove|update` (install takes a name or an
   archive — member list checked before extraction: no links, no `..`, one
   top-level `<name>/`; what it installs is trusted; `trust` trusts a plugin put
   in another way; there is no separate `enable`); `serve` (the session brain as
   a daemon in the foreground), `serve --stop` (stop it), `serve --detach`/`-d`
-  (raise it detached and return), `--daemon` (the TUI on the shared brain,
-  raising the daemon first); any other arg is a one-shot
-  `<prompt>` — ONE headless conversation, `canAsk: false` (it declines every
+  (raise it detached and return), `serve --reload` (re-read the settings; `ai.*`
+  applies live, structural keys are named in `needsRestart`); a retired
+  `--daemon` is a usage refusal naming `flow-assist` alone. Any other arg is a
+  one-shot `<prompt>` — ONE headless conversation with its own in-process brain
+  (design exception 7: no daemon needed), `canAsk: false` (it declines every
   write; `--allow-writes` lets them run, each said on stderr), no journal, no
   session, no screen, nothing streamed. Exit codes: 0 an answer or a goal state
-  (a stop, a daemon already up), 2 a usage refusal or a one-shot limit / nothing
-  kept, 1 a failure — a daemon that cannot be raised or stopped included. Every
+  (a stop, a reload with nothing wrong), 2 a usage refusal or a one-shot limit /
+  nothing kept, 1 a failure — a daemon that cannot be raised, stopped or reloaded,
+  and a pre-flip daemon met with `flow-assist serve --stop`, included. Every
   stderr line about the turn passes `redactSecrets`.
 
 ## Git

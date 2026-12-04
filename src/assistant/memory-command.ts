@@ -19,12 +19,14 @@
 //
 // Pure: the two lists in, text (and what to remove or accept) out. The numbers run
 // through both lists — this project's first, then the global one — as they are shown.
-import { indexLine, MEMORY_DIR, type Fact } from './memory-store.js';
+import { indexLine, MEMORY_DIR, type FactRow } from './memory-store.js';
 import type { WorkspaceScope } from './workspace.js';
 
 export interface MemoryLists {
-  project: Fact[];
-  global: Fact[];
+  // A fact as the lists read it — its words and the accept checks, never the stamp of
+  // its file (`FactRow`): a row that crossed the wire carries no more than this either.
+  project: FactRow[];
+  global: FactRow[];
   // The project as the person reads it (`~/p/app`); '' when the conversation has none.
   projectLabel: string;
 }
@@ -62,7 +64,7 @@ const code = (text: string): string => {
   return `${tick} ${text} ${tick}`;
 };
 const plural = (n: number) => `${n} ${n === 1 ? 'memory' : 'memories'}`;
-const numbered = (l: MemoryLists): { scope: WorkspaceScope; fact: Fact }[] => [
+const numbered = (l: MemoryLists): { scope: WorkspaceScope; fact: FactRow }[] => [
   ...l.project.map((fact) => ({ scope: 'project' as const, fact })),
   ...l.global.map((fact) => ({ scope: 'global' as const, fact })),
 ];
@@ -70,7 +72,7 @@ const numbered = (l: MemoryLists): { scope: WorkspaceScope; fact: Fact }[] => [
 export function memoryNote(l: MemoryLists, only?: WorkspaceScope): string {
   const all = numbered(l);
   if (!all.length) return 'Memory is empty. The assistant stores a fact with its `memory` tool when you ask it to remember something.';
-  const row = (i: number, f: Fact) => {
+  const row = (i: number, f: FactRow) => {
     const line = `${i + 1}. ${f.outside ? `[${OUTSIDE_MARK}] ` : ''}${f.type && f.type !== 'fact' ? `[${f.type}] ` : ''}${clip(f.text)}`;
     // What the prompt would carry for it, which the text alone does not show.
     return f.outside ? `${line}\n   sent as: ${code(clip(indexLine(f, `${MEMORY_DIR}/`), 240))}` : line;

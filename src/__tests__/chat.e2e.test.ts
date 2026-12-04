@@ -642,11 +642,9 @@ test('every newline key starts a new line, and none of them sends', async () => 
   model.script([{ text: 'ok' }]);
   const ui = await bootApp(model, 100, 24);
   await ui.press('F');
-  // Shift+Enter is named first; Alt+Enter beside it, for a terminal without the kitty
-  // keyboard protocol, where Shift+Enter arrives as a plain Enter and sends.
+  // The hint row names the send key and both newline spellings, at once.
   const shiftEnter = keyGlyph({ name: 'return', shift: true });
   const altEnter = keyGlyph({ name: 'return', meta: true });
-  expect(ui.backend.lastFrame).toContain(`⏎ sends, ${shiftEnter} or ${altEnter} starts a new line`);
   expect(ui.backend.lastFrame).toContain(`⏎ send · ${shiftEnter}/${altEnter} new line`);
   await ui.type('a');
   ui.backend.press({ name: 'return', shift: true }); // Shift+Enter — what the hint names first

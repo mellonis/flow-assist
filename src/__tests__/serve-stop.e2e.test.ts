@@ -1,4 +1,4 @@
-// `flow-assist serve --stop`, `serve --detach` and `--daemon` across a process boundary: a
+// `flow-assist serve --stop`, `serve --detach` and `flow-assist` alone across a process boundary: a
 // real `bun src/cli.ts serve` under a temp state dir (`XDG_CONFIG_HOME`) — raised detached
 // by `startDetachedDaemon`, then stopped by `stopDaemon`: the lock's pid, the socket's
 // answer, the name guard and the bounded wait against a real daemon. The lock, the socket
@@ -124,12 +124,13 @@ test('serve --detach raises a real daemon that then stops through --stop', async
   expect(await stopDaemon(stateDir)).toEqual({ kind: 'none' });
 }, 60_000);
 
-// The pair `--daemon` runs: the real detach-raise under the temp state dir, then the
-// interactive entry, which returns at once here — the screen quitting. The daemon must
-// answer after the screen is gone; the CLI's own `--daemon` against it then takes the
-// daemon branch (its screenless refusal is the sentence) and never the one-shot prompt,
-// and the daemon outlives that too. `stopDaemon` tears the real process down.
-test('flow-assist --daemon leaves a daemon up behind a TUI that then quits', async () => {
+// The raise-and-attach `flow-assist` alone runs: the real detach-raise under the temp
+// state dir, then the interactive entry, which returns at once here — the screen
+// quitting. The daemon must answer after the screen is gone; the CLI's own bare
+// `flow-assist` against it then attaches (its screenless refusal is the sentence) and
+// never the one-shot prompt, and the daemon outlives that too. `stopDaemon` tears the
+// real process down.
+test('flow-assist alone leaves a daemon up behind a TUI that then quits', async () => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-serve-daemon-')));
   dirs.push(dir);
   const { stateHome, stateDir } = makeState(dir);
@@ -157,10 +158,10 @@ test('flow-assist --daemon leaves a daemon up behind a TUI that then quits', asy
   const holder = readLock(path.join(stateDir, `${DAEMON_SOCKET}.lock`));
   expect(holder?.pid).toBeGreaterThan(0);
 
-  // The real CLI with the daemon already up: `--daemon` reaches its screen and refuses the
+  // The real CLI with the daemon already up: bare `flow-assist` attaches and refuses the
   // start for want of a terminal — a prompt path would never say this — and the daemon the
   // screen left behind is still the same one.
-  const cli = spawnSync('bun', ['src/cli.ts', '--daemon'], { cwd: ROOT, env, encoding: 'utf8', timeout: 30_000 });
+  const cli = spawnSync('bun', ['src/cli.ts'], { cwd: ROOT, env, encoding: 'utf8', timeout: 30_000 });
   expect(cli.status).toBe(1);
   expect(cli.stderr).toContain('the interactive screen needs a terminal');
   expect(await daemonAnswers(socket)).toBe(true);

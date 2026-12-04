@@ -49,7 +49,9 @@ export interface FoundAgents {
 export interface PluginAgentSource { name: string; dir: string }
 export interface FindAgentsInput {
   config: Parameters<typeof shellRoots>[0];
-  cwd: string; // the shell's directory
+  // The shell's directory, or null before the brain has answered: the person's own and
+  // the plugins' agents are still read, the project's is not.
+  cwd: string | null;
   plugins?: readonly PluginAgentSource[];
   personDir?: string;
 }
@@ -94,19 +96,22 @@ export function findAgents({ config, cwd, plugins = [], personDir = path.join(ho
     try { return fs.readdirSync(dir).filter((n) => n.endsWith('.md')).sort().map((n) => path.join(dir, n)); } catch { return []; }
   };
 
-  // The project's.
+  // The project's — read only when the shell's directory is known.
   const roots = shellRoots(config).map(realOf);
-  const realCwd = realOf(path.resolve(cwd));
-  const base = gitRootOf(realCwd) ?? realCwd;
-  const projectDir = path.join(base, PROJECT_AGENTS_DIR);
-  out.projectDir = projectDir;
-  const project: AgentSource = { kind: 'project' };
-  if (!roots.length) out.projectRead = false;
-  else if (isLinkOut(projectDir, roots)) refuse('.flow-assist/agents', projectDir, project, 'the agents directory is a link out of shell.roots — not read');
-  else if (roots.some((r) => within(realOf(projectDir), r))) {
-    for (const file of mdFiles(projectDir)) {
-      const a = load(file, project, (n) => n, (real) => (roots.some((r) => within(real, r)) ? null : 'the file is a link out of shell.roots — not read'));
-      if (a) out.agents.push(a);
+  if (cwd === null) out.projectRead = false;
+  else {
+    const realCwd = realOf(path.resolve(cwd));
+    const base = gitRootOf(realCwd) ?? realCwd;
+    const projectDir = path.join(base, PROJECT_AGENTS_DIR);
+    out.projectDir = projectDir;
+    const project: AgentSource = { kind: 'project' };
+    if (!roots.length) out.projectRead = false;
+    else if (isLinkOut(projectDir, roots)) refuse('.flow-assist/agents', projectDir, project, 'the agents directory is a link out of shell.roots — not read');
+    else if (roots.some((r) => within(realOf(projectDir), r))) {
+      for (const file of mdFiles(projectDir)) {
+        const a = load(file, project, (n) => n, (real) => (roots.some((r) => within(real, r)) ? null : 'the file is a link out of shell.roots — not read'));
+        if (a) out.agents.push(a);
+      }
     }
   }
 

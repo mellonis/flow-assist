@@ -36,6 +36,26 @@ export function isLeashKey(key: string): boolean {
   return parts[0] === 'plugins' && parts.length <= 2;
 }
 
+// The keys the DAEMON reads: the model loop (`ai`), the shell, the web, the legacy `fs`
+// roots, the agent files, the sessions, the memory, the project's instructions, the
+// agent workspace, the person's identity, the cache and the debug log. A key that holds
+// a daemon key is one too: `plugins` and `plugins.<name>` hold `plugins.<name>.roots`,
+// as on the model's leash. A client's `:config set` writes its own config object and
+// file, which the running daemon does not see; the screen refuses these and names the
+// CLI and `serve --reload`. Everything else — `ui`, `theme`, `keys`, `keycaps`, the
+// chat's own plugin settings — is the client's and stays live.
+const DAEMON_ROOTS = [
+  'ai', 'shell', 'web', 'fs', 'agents', 'sessions', 'memory', 'project',
+  'workspace', 'user', 'cache', 'debug',
+];
+export function isDaemonKey(key: string): boolean {
+  const parts = key.split('.');
+  if (DAEMON_ROOTS.includes(parts[0]!)) return true;
+  if (PLUGIN_ROOTS.test(key)) return true;
+  // `plugins` and `plugins.<name>` hold a plugin's roots.
+  return parts[0] === 'plugins' && parts.length <= 2;
+}
+
 // Why the model may change a host key, said beside it (`config_schema`).
 const MOUSE = { reason: 'whether the app takes the mouse or leaves it to the terminal — undone with one command' };
 const HOVER = { reason: 'whether what a click acts on is underlined under the pointer — a look, undone with one command' };

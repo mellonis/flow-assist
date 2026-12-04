@@ -15,6 +15,7 @@
 //     read is guarded (`m = theme?.chat ?? {}`).
 
 import { askRows, askSubmitRows, askTabs, type AskRow, type AskState, type AskSubmitRow, type AskTab } from '../assistant/ask.js';
+import { INTERRUPTED } from '../assistant/brain-lost.js';
 import { autoBadge, type AutoMode } from '../assistant/auto.js';
 import { forkableBtwId } from '../assistant/btw.js';
 import { VERBS } from '../assistant/verbs.js';
@@ -31,10 +32,11 @@ import { VIEW_CAPS, frameView, isConsoleKind, viewRevision, type ViewRecord, typ
 import { viewGroups, type GroupMsg, type ViewGroup } from '../assistant/view-groups.js';
 import { renderConsole } from '../assistant/console-view.js';
 import { CELL_FREE, CELL_FULL, CONTEXT_WARN_AT, GRID_COLS, GRID_ROWS, contextFootnote, contextGrid, contextHeading, contextLegend, tokensBadge, type ContextReading, type GridCell } from '../assistant/context-meter.js';
-import { formatBytes, pickerGroups, pickerSelected, rowStatus, type OwnStatus, type PickerState } from '../assistant/session-picker.js';
+import { formatBytes, pickerGroups, pickerSelected, rowStatus, type PickerState } from '../assistant/session-picker.js';
 import { runMark, tildePath } from '../assistant/shell.js';
 import { formatDuration } from '../assistant/duration.js';
-import { sessionWhen, type SessionRow } from '../assistant/sessions.js';
+import { sessionWhen } from '../assistant/session-text.js';
+import type { SessionRow } from '../server/protocol.js';
 import { Fragment, createContext, createElement as h, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { nextGrapheme, rowIndexAt, wrapText } from '@flowtty/core';
 // The inline piece of ONE line of text (the `Span` named below is the local type of a
@@ -90,6 +92,9 @@ interface ChatMsg {
   // The cap of the key that stopped the turn when it was not Esc (`^c`). A session
   // saved before it has none and reads `stopped (Esc)`, as it did.
   stoppedBy?: string;
+  // The answer a lost brain cut off: the client's quiet mark, replaced by the brain's
+  // own record on reconnect.
+  interrupted?: boolean;
   // The blocks a tool asked the host to draw (role 'view'): a command's output.
   views?: ViewRecord[];
   [k: string]: unknown;
@@ -229,6 +234,8 @@ interface ChatRow {
   tokens?: number;
   stopped?: boolean;
   stoppedBy?: string;
+  // The quiet line says the answer was cut off by a lost brain (`INTERRUPTED`).
+  interrupted?: boolean;
   reasonHeader?: boolean;
   open?: boolean;
   reason?: boolean;
@@ -1659,10 +1666,12 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
     // stopped, what it cost. The calls are in the turn, where they were made.
     const stopped = role === 'assistant' && m.stopped === true;
     const stoppedBy = stopped && typeof m.stoppedBy === 'string' && m.stoppedBy ? m.stoppedBy : undefined;
+    // The loss cut this answer off: the client's mark, in the quiet line's family.
+    const interrupted = role === 'assistant' && m.interrupted === true;
     // A blank row above the quiet line, never a doubled one.
-    if ((duration || stopped || tokens) && rows.length && !rows.at(-1)!.gap) rows.push({ gap: true });
+    if ((duration || stopped || tokens || interrupted) && rows.length && !rows.at(-1)!.gap) rows.push({ gap: true });
     const endedAt = role === 'assistant' && Number(m.endedAt) > 0 ? Number(m.endedAt) : undefined;
-    if (duration || stopped || tokens) rows.push({ role, meta: true, duration, tokens, runs: [], stopped, ...(stoppedBy ? { stoppedBy } : {}), ...(endedAt ? { endedLabel: endedClock(endedAt, o.now) } : {}) });
+    if (duration || stopped || tokens || interrupted) rows.push({ role, meta: true, duration, tokens, runs: [], stopped, ...(stoppedBy ? { stoppedBy } : {}), ...(interrupted ? { interrupted, spans: [{ text: INTERRUPTED }] } : {}), ...(endedAt ? { endedLabel: endedClock(endedAt, o.now) } : {}) });
     // One blank row between messages — not two after a block that ends in its own,
     // and none for a message that drew nothing at all (a round whose only text was
     // its `Next:` line).
@@ -1840,8 +1849,9 @@ function chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover = fal
         // How long it took and which tools ran — about the answer, not part of it.
         return h(Box, { key, ...hp, flexDirection: 'row', flexShrink: 0, selectable: false },
           h(Text, null, ' '.repeat(GUTTER)),
-          row.duration ? h(Text, { dim: true }, `${formatDuration(row.duration)}${runs.length || row.stopped ? ' · ' : ''}`) : null,
-          row.stopped ? h(Text, { color: m.warn }, `stopped (${row.stoppedBy ?? CAP.esc})${runs.length ? ' · ' : ''}`) : null,
+          row.duration ? h(Text, { dim: true }, `${formatDuration(row.duration)}${runs.length || row.stopped || row.interrupted ? ' · ' : ''}`) : null,
+          row.stopped ? h(Text, { color: m.warn }, `stopped (${row.stoppedBy ?? CAP.esc})${runs.length || row.interrupted ? ' · ' : ''}`) : null,
+          row.interrupted ? h(Text, { color: m.warn }, `${String(row.spans?.[0]?.text ?? INTERRUPTED)}${runs.length ? ' · ' : ''}`) : null,
           runs.length ? h(Text, { dim: tone === 'ok', underline: lit, color: tone === 'error' ? errorColor : tone === 'warn' ? m.warn : m.ok }, `${row.open ? '▾' : '▸'} ${runs.length} tool${runs.length === 1 ? '' : 's'}${wrote ? ' ✎' : ''}: `) : null,
           // The summary is a row like any other: cut it to what is left of the width,
           // or a turn of fifty tools takes a second line and the list's arithmetic
@@ -2062,6 +2072,18 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
   // ABOVE the view — a block opening — is not that, and must never trip it.
   const asked = messages.reduce((n, x) => n + (x.role === 'user' || x.role === 'shell' ? 1 : 0), 0);
   useEffect(() => { box.current?.scrollToEnd(); }, [asked]);
+  // An ask whose rows did not change the list's geometry (a conversation taken back at
+  // a place, its rows already counted): no measure follows the render, so the ask is
+  // carried here from the last one. A measure that does come consumes it in `see`.
+  useEffect(() => {
+    const want = wanted.current;
+    const x = metrics.current;
+    if (!want || !x) return;
+    wanted.current = null;
+    done.current = want.n;
+    const lead = x.viewportHeight >= MIN_ROWS_TO_PIN ? 1 : 0;
+    box.current?.scrollTo(Math.max(0, x.maxScrollTop - (want.row - (want.pin ? lead : 0))));
+  }, [scrollTo]);
 
   // What the rows are built from, kept the same object across a render that changed
   // none of it — a keystroke in the field below re-renders this list, and a fresh
@@ -2356,6 +2378,10 @@ export interface ChatRoomInput {
   height: number;
   fullscreen?: boolean;
   error?: string | null;
+  // The quiet standing line of a lost brain (`BRAIN_GONE` / `BRAIN_REFUSED`): ONE row
+  // above the field, in the strip, never a marker or a colour. It is cut to the width,
+  // so it measures as one row and draws as one.
+  standing?: string | null;
   input: string;
   cursor?: number;
   queued?: string[];
@@ -2389,7 +2415,7 @@ export interface ChatRoomInput {
 // `hidden`: a question, a y/n, `/context`, the pager, a watched child, the picker or a
 // command panel takes the column.
 export function chatRoom(p: ChatRoomInput) {
-  const { width, height, error = null, input, cursor = 0, queued = [], pendingQuestion = null, pendingConfirm = null, askNotice = null, contextPanel = null, contextCacheLine = '', contextRecallLine = '', todo = null, promises = [], pager = null, watch = null, picker = null, panel = null, completion = null, diffPanel = null } = p;
+  const { width, height, error = null, standing = null, input, cursor = 0, queued = [], pendingQuestion = null, pendingConfirm = null, askNotice = null, contextPanel = null, contextCacheLine = '', contextRecallLine = '', todo = null, promises = [], pager = null, watch = null, picker = null, panel = null, completion = null, diffPanel = null } = p;
   const fullscreen = p.fullscreen ?? false;
   const boxW = chatBoxWidth(width, fullscreen);
   const boxH = chatBoxHeight(height, fullscreen);
@@ -2428,7 +2454,9 @@ export function chatRoom(p: ChatRoomInput) {
   const stripHolds = !(pager || (watch && !confirmAsk && !watch.question));
   const bottomRow = pager ? 1 : watch ? (watch.notice ? 2 : 1) : 1;
   const fieldStrip = stripHolds ? fieldPlace + 1 + bottomRow : bottomRow;
-  const besides = [error ? textRows(`⚠ ${error}`, boxW - 4) : 0, queued.length ? 1 : 0, fieldStrip]
+  // The standing line is cut to the width, never wrapped: it measures as the one row the
+  // strip draws.
+  const besides = [error ? textRows(`⚠ ${error}`, boxW - 4) : 0, standing ? 1 : 0, queued.length ? 1 : 0, fieldStrip]
     .filter((n) => n > 0).reduce((a, n) => a + n + 1, 0);
   const planFull = planBlockRows({ shown: planShown, summary: planSummary, promises: planPromises });
   const hidden = !!(pager || watch || picker || panel || contextPanel || pendingQuestion || pendingConfirm);
@@ -2450,6 +2478,7 @@ export function renderChatModal({
   input,
   streaming,
   error,
+  standing = null,
   subject,
   toolLabel = '',
   phase = 'writing',
@@ -2507,7 +2536,6 @@ export function renderChatModal({
   pager = null,
   watch = null,
   picker = null,
-  pickerOwn = 'idle',
   panel = null,
   diffPanel = null,
   diffBody,
@@ -2534,6 +2562,8 @@ export function renderChatModal({
   input: string;
   streaming: boolean;
   error?: string | null;
+  // A quiet line above the field while the brain is gone (`BRAIN_GONE`): no marker.
+  standing?: string | null;
   subject?: string | null; // the labels of what is on screen, joined
   toolLabel?: string;
   // What the model is doing while no tool runs — see the status line.
@@ -2672,8 +2702,6 @@ export function renderChatModal({
   imagesOn?: boolean;
   // `/sessions`: the picker, drawn in the conversation's place (null — closed).
   picker?: PickerState | null;
-  // What this chat's conversation is doing, for its own row in the picker.
-  pickerOwn?: OwnStatus;
   // A plugin command's panel, drawn in the conversation's place (null — none).
   panel?: CommandPanelView | null;
   // `/diff`: the working tree in a panel of its own — beside the conversation, or below
@@ -2685,12 +2713,12 @@ export function renderChatModal({
 }) {
   // A y/n or a question that arrives while the picker is up wins: the chat is drawn with
   // it, and the picker comes back once it is answered. So for a plugin's panel.
-  if (picker && !pendingQuestion && !pendingConfirm) return renderSessionPicker({ width, height, theme, picker, own: pickerOwn, now, error, fullscreen, docked, focused, hover, onPickRow });
+  if (picker && !pendingQuestion && !pendingConfirm) return renderSessionPicker({ width, height, theme, picker, now, error, fullscreen, docked, focused, hover, onPickRow });
   // A panel in the window look takes the conversation's place. A bottom strip does not: it
   // is composed over the chat at the end of this render, so everything above keeps drawing.
   if (panel && panel.look !== 'bottom' && !pendingQuestion && !pendingConfirm) return renderCommandPanel({ width, height, theme, panel, error, fullscreen, docked, focused, hover, onPickRow });
   // The column's measures, shared with whoever must know what this draws (`chatRoom`).
-  const props = { width, height, fullscreen, error, input, cursor, queued, pendingQuestion, pendingConfirm, askNotice, contextPanel, contextCacheLine, contextRecallLine, todo, promises, pager, watch, picker, panel, completion, diffPanel };
+  const props = { width, height, fullscreen, error, standing, input, cursor, queued, pendingQuestion, pendingConfirm, askNotice, contextPanel, contextCacheLine, contextRecallLine, todo, promises, pager, watch, picker, panel, completion, diffPanel };
   const base = chatRoom(props);
   const { boxW, boxH, wrap, fieldRows, visible, planList, planShown, planSummary, planPromises, confirmAsk, besides } = base;
   const m = theme?.chat ?? {};
@@ -2845,6 +2873,9 @@ export function renderChatModal({
       },
       chatRow,
       error ? h(Text, { color: m.danger }, `⚠ ${error}`) : null,
+      // The lost brain's standing line: the person's wording, quiet, where the field's
+      // refusal would stand.
+      standing ? h(Text, { dim: true, wrap: 'truncate' }, standing) : null,
       // The task plan sits ABOVE the input (not above the messages) — the newest
       // answer stays pinned just above it, so a growing plan never hides it. In a chat
       // with too few rows for it (a small docked panel) it gives way first: ONE row,
@@ -3072,12 +3103,11 @@ const pickerField = (prompt: string, value: string, caret: number, m: Record<str
     h(Text, { wrap: 'truncate' }, value.slice(caret + at.length)));
 };
 
-export function renderSessionPicker({ width, height, theme, picker, own = 'idle', now = Date.now(), error = null, fullscreen = false, docked = false, focused = true, hover = false, onPickRow }: {
+export function renderSessionPicker({ width, height, theme, picker, now = Date.now(), error = null, fullscreen = false, docked = false, focused = true, hover = false, onPickRow }: {
   width: number;
   height: number;
   theme: Theme | undefined;
   picker: PickerState;
-  own?: OwnStatus;
   now?: number;
   error?: string | null;
   fullscreen?: boolean;
@@ -3113,7 +3143,7 @@ export function renderSessionPicker({ width, height, theme, picker, own = 'idle'
     // Whose it is and what it is doing, in a word: this chat's own (and what it is
     // doing), one held here for its background tasks (and what it is doing), another
     // process's, an answer not seen yet; nothing when it is idle.
-    const status = rowStatus(r, own);
+    const status = rowStatus(r);
     const mark = status === 'held' ? { text: 'in use elsewhere', style: { color: m.warn } }
       : r.lock === 'ours' ? { text: status === 'idle' ? 'this chat' : `this chat · ${status}`, style: status === 'waiting' ? { color: m.warn } : { dim: true } }
       : r.lock === 'here' ? { text: status === 'idle' ? 'here' : `here · ${status}`, style: status === 'waiting' ? { color: m.warn } : { dim: true } }

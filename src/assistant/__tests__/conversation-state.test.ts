@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Conversation, LIVE_REDRAW_MS } from '../conversation.ts';
+import { runCommand } from '../conversation-turn.ts';
 import { buildSecretSet, setActiveSecrets } from '../secrets.ts';
 import { fakeDeps, resultItem } from './conversation-deps.ts';
 
@@ -33,6 +34,18 @@ test('a failed run\'s queue is never taken up at the run\'s end boundary, whatev
   await new Promise((r) => setTimeout(r, 10));
   expect(sent).toEqual([]);
   expect(c.queue.map((m) => m.text)).toEqual(['a']);
+  c.close('park');
+});
+
+test('a failed command\'s first still draw carries its own end, so the screen gives its queue back', async () => {
+  const c = new Conversation(fakeDeps());
+  const seen: Array<{ busy: boolean; end: string | null }> = [];
+  c.subscribe(() => { seen.push({ busy: c.busy, end: c.lastEnd?.outcome ?? null }); });
+  runCommand(c, 'boom', async () => { throw new Error('nope'); });
+  await new Promise((r) => setTimeout(r, 10));
+  // The draw that first says "nothing runs" is the one busy edge the screen reads: it
+  // must already carry the command's failure, never the previous end.
+  expect(seen.find((s) => !s.busy)?.end).toBe('failed');
   c.close('park');
 });
 

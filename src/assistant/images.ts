@@ -131,6 +131,19 @@ export function imageTokenRanges(text: string, known: (n: number) => boolean): A
   return out;
 }
 
+// What a message names: the image ids its tokens stand for, each once — what a screen
+// counts, where the push carries `[Image #N]` as numbers and there are no refs yet.
+export function imagesNamed(text: string, held: ReadonlySet<number>): number[] {
+  const seen = new Set<number>();
+  const out: number[] = [];
+  for (const r of imageTokenRanges(text, (n) => held.has(n))) {
+    if (seen.has(r.n)) continue;
+    seen.add(r.n);
+    out.push(r.n);
+  }
+  return out;
+}
+
 // What a message sends: the images its tokens name, in the order they appear, each once.
 export function imagesInText(text: string, byNumber: ReadonlyMap<number, ImageRef>): ImageRef[] {
   const seen = new Set<number>();

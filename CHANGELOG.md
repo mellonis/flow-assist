@@ -5,6 +5,28 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **Host API 4.** A plugin built for host API 3 must declare `hostApi: 4` (a list may
+  include it) and stop reading the App's `host.services.brain` and
+  `host.services.daemonClient`, which are gone: the chat reads the brain through
+  `host.services.brainClient`, and a tools-only plugin declares `"brainOnly": true` so
+  the screen never imports it (docs/plugins.md, "Where the halves run"). The loader
+  refuses a manifest that does not name 4.
+
+- **The TUI is a client: one brain per machine.** `flow-assist` alone raises the session
+  daemon when it is not answering and attaches the screen to it; every conversation,
+  command and answer goes over the socket, and the client never starts a local turn or
+  keeps a private brain. `--daemon` is gone — the bare command is the way in. A daemon of
+  another wire, or one from before this build, is met with the line
+  `flow-assist serve --stop` and exit 1; the daemon is never killed. `serve --reload`
+  re-reads `config*.json` in the running daemon: `ai.*` (the model, endpoint, token
+  variable, disabled tools) applies live, and every structural change is named for a
+  restart. The headless one-shot `flow-assist "<prompt>"` keeps its own in-process brain
+  (no session, no journal, no ask). A tools-only plugin declares `"brainOnly": true` and
+  is never imported by the screen; a plugin with a screen half loads in both processes
+  and its `setup()` runs once in each (docs/plugins.md, "Where the halves run"). The
+  App's undocumented `host.services.brain`/`daemonClient` seams are gone; the chat reads
+  the brain through `host.services.brainClient`.
+
 - **A journal is walked onward, not re-read whole at every call.** Each `todo` call
   checks its claims against the record as it was written, and a long session's journal
   grew a line per event — every check parsed all of it again. A conversation now keeps

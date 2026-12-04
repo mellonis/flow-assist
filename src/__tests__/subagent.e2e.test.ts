@@ -121,8 +121,10 @@ test('the listing shows the job running, then done with its duration; nothing is
   await ask(ui, '/subagent stop 1');
   await settle(6);
   await ask(ui, '/subagent');
-  await settleUntil(() => /list-me-now · stopped · (<1s|\d+s|0s)/.test(frameOf(ui)));
-  expect(frameOf(ui)).toMatch(/list-me-now · stopped · /);
+  // The end of a subagent stopped between its turns reports no duration (its cost is what
+  // its runs said), so the line says only how it ended — no invented `· <1s` behind it.
+  await settleUntil(() => /list-me-now · stopped/.test(frameOf(ui)));
+  expect(frameOf(ui)).toMatch(/list-me-now · stopped(?! · )/);
   // A name that is not running is a line, not a stop.
   await ask(ui, '/subagent stop nobody');
   await settleUntil(() => frameOf(ui).includes('no running subagent'));

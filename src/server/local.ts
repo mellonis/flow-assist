@@ -10,10 +10,31 @@
 // data events.
 import type { Brain } from '../assistant/brain.js';
 import type { Conversation } from '../assistant/conversation.js';
-import type { AskQuestion, AskState } from '../assistant/ask.js';
+import type { AskIdentity, AskQuestion, AskState } from '../assistant/ask.js';
+import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
+import { imagesInText } from '../assistant/images.js';
+import { pushHistory } from '../assistant/prompt-history.js';
 import type { ChatMsg, PendingConfirm } from '../assistant/conversation-types.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConversationInfo, ConversationStatus, ConvDraw, MarkReadOutcome, RowData, SnapData, WriteOrigin, WriteOutcome } from './protocol.js';
-import { emptyDraw } from './protocol.js';
+import { bySomeone, closeSession, cutTitle, dropEmptyDirs, JOURNAL_DAYS, KEEP_SESSIONS, listSessions, loadSession, moveSessionToProject, pruneSessions, removeSession, renameSession, searchText, sessionFingerprint, sessionRows, sessionTitle, sweepJournals, acquireLock, type SessionInfo, type SessionRow } from '../assistant/sessions.js';
+import { cleanCutApi, closeOpenTurn } from '../assistant/btw.js';
+import { backgroundCommand } from '../assistant/background-bang.js';
+import { abortInteractiveRun, landInteractiveRun, startBackgroundShell, startInteractiveRun } from '../assistant/conversation-shell.js';
+import { redactSecrets } from '../assistant/secrets.js';
+import { imageLimits, loadImageFile } from '../assistant/images.js';
+import { capItems, cleanItem, type ContextItem } from '../assistant/screen-context.js';
+import { scheduleChild } from '../assistant/child-schedule.js';
+import { acceptFact } from '../assistant/memory-trust.js';
+import { readFacts, removeFact, writeIndex } from '../assistant/memory-store.js';
+import { workspaceFor } from '../assistant/workspace.js';
+import { cdChatTarget } from '../assistant/shell.js';
+import { jobConsoleData } from '../assistant/console-view.js';
+import { modelChoice, modelRows } from '../assistant/model-roles.js';
+import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortLevel } from '../assistant/thinking.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import type { FactRow } from '../assistant/memory-store.js';
+import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
+import { reloadConfig } from '../config/reload.js';
+import type { ReloadOutcome } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
 // the command the call stands for, else the tool and its arguments.
@@ -30,7 +51,15 @@ const questionBody = (s: AskState): string =>
 // depth asking the same words is a different wait).
 const sameAsk = (a: AskData | null, b: AskData | null): boolean =>
   a === b || (!!a && !!b && a.kind === b.kind && a.body === b.body && a.owner === b.owner
-    && a.path.length === b.path.length && a.path.every((label, i) => label === b.path[i]));
+    && a.path.length === b.path.length && a.path.every((label, i) => label === b.path[i])
+    // An identity is the ask's own name: a redraw of the same wizard is not a new ask.
+    && (a.identity?.askId ?? null) === (b.identity?.askId ?? null));
+
+// Whether an answer that presents an `askId` names the waiting ask. A client that
+// presents nothing answers the wait as it stands (a wagon-1 client); one that presents
+// another ask's id — or the id of one already settled — settles nothing.
+const answeredAsk = (askId: string | undefined, identity: AskIdentity | undefined): boolean =>
+  askId === undefined || identity?.askId === askId;
 
 // What the brain reads of the host: the host's services, live, with the channels that are
 // a TOAST copied into the client's stream as they are raised. `showMessage` and `alert`
@@ -70,14 +99,37 @@ function answeredBy(state: AskState, text: string): AskState {
   return { ...state, done: true, answers: [{ question: question.question, labels: [], other: text }] };
 }
 
+// Every brain this process's in-process door was built over, for a test's teardown: the
+// chat keeps no registry of its own, so the door that talks to the brain closes them the
+// way a program exit does (`closeAll`, which stops children and releases locks).
+const localBrains = new Set<Brain>();
+export const closeLocalBrainsForTests = (): void => {
+  for (const brain of localBrains) {
+    try { brain.stateFiles.stop(); } catch { /* a mirror is never fatal */ }
+    // A rig may hand the door a double with no registry (src/server/__tests__/client.ts):
+    // closing it is nothing, never a throw that would keep the next test's fetch mocked.
+    try { (brain.registry as { closeAll?: (reason: 'exit') => void } | undefined)?.closeAll?.('exit'); } catch { /* a double is never fatal */ }
+  }
+  localBrains.clear();
+};
+
 export class LocalBrainClient implements BrainClient {
   // Each live conversation's id for as long as it lives here: its session id once it has
   // one, its process key before. Pinned at first sight, so a conversation that gains its
   // session id mid-turn does not change its name under a client.
   private readonly ids = new Map<Conversation, string>();
+  // The last screen each client handed over for a conversation, by the id the client
+  // names it with: last write wins, cleaned and capped once on the way in
+  // (`cleanItem`/`capItems`, the same pipeline `chatContext` uses). Never saved and never
+  // a message — the request build reads it at the very end of every request.
+  private readonly screens = new Map<string, ContextItem[]>();
   // What tells the client a conversation moved: its own subscription (rows, queue, ask,
   // busy) and the events it reports.
   private readonly watched = new Map<Conversation, () => void>();
+  // The children each watched conversation runs, subscribed while they run: a child's
+  // rows and ask ride its session's snapshot, and a child is not in the registry's list,
+  // so its own `tell` must reach the session's client (`syncTree`).
+  private readonly treeWatched = new Map<Conversation, Map<Conversation, () => void>>();
   // The display rows last sent for a conversation, to send them once per change.
   private readonly lastRows = new WeakMap<Conversation, readonly ChatMsg[]>();
   // The ask last said for a conversation, to say a new one once (`offerChanged`).
@@ -89,12 +141,29 @@ export class LocalBrainClient implements BrainClient {
   // screen of the conversation that moved — an id is a name, and a conversation answers
   // to several): a view holding one re-renders exactly when its conversation changes.
   private readonly draws = new Map<string, { conv: Conversation | null; draw: ConvDraw }>();
+  // A closing conversation's held plugin news, waiting for the fresh one its carry names:
+  // `find` sees only live conversations, so the notes are kept here between the close
+  // and the `newSession` that follows it on the same door. One slot — the carry is the
+  // session just left, and a newer clear replaces it.
+  private carriedNotes: { from: string; notes: string[] } | null = null;
 
   constructor(private readonly brain: Brain) {
+    localBrains.add(brain);
     // The registry's own changes — a session parked, a kept one moved to waiting, a
     // conversation joining — move the list and what ids name; the conversations' own
     // changes are watched below.
     brain.registry.onChange(() => { this.sync(); this.tell(); });
+  }
+
+  // A brain in this process is never away: the seam says so for the one code path the
+  // chat and a socket client share, and no connection event is ever raised here.
+  get connection(): ConnectionState { return 'up'; }
+
+  // The brain's settings re-read onto the running config: `ai.*` applies at once (the
+  // per-request read sees it), and every structural key is named for a restart.
+  reload(): Promise<ReloadOutcome> {
+    const fate = reloadConfig(this.brain.config());
+    return Promise.resolve('refused' in fate ? fate : { ok: true, ...fate });
   }
 
   // ── the read side
@@ -180,21 +249,25 @@ export class LocalBrainClient implements BrainClient {
   // node or below it; without it, the conversation's own y/n first, then the child y/n
   // the snapshot names. First submit wins: an answer with nothing waiting there is
   // `stale`, and a conversation this client cannot name is refused by it.
-  async answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string }): Promise<AnswerOutcome> {
+  async answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string; askId?: string }): Promise<AnswerOutcome> {
     const dismiss = opts?.by === 'dismiss';
     const c = this.target(id);
     if (!c) return notLive('answerConfirm', id);
     if (opts?.node !== undefined) {
       const asked = this.offeredNode(c, opts.node);
-      if (asked?.kind !== 'confirm') return { ok: 'stale' };
+      if (asked?.kind !== 'confirm' || !answeredAsk(opts.askId, asked.request.identity)) return { ok: 'stale' };
       asked.owner.answerConfirm(dismiss ? false : ok, dismiss ? 'dismiss' : 'person');
       return { ok: 'applied' };
     }
-    if (c.confirm) { c.answerConfirm(dismiss ? false : ok, dismiss ? 'dismiss' : 'person'); return { ok: 'applied' }; }
+    if (c.confirm) {
+      if (!answeredAsk(opts?.askId, c.confirmDrawn?.identity)) return { ok: 'stale' };
+      c.answerConfirm(dismiss ? false : ok, dismiss ? 'dismiss' : 'person');
+      return { ok: 'applied' };
+    }
     // The y/n of a child, offered by the conversation: the owner settles it, and only the
     // oldest offered one — the same ask the snapshot names.
     const offered = c.offered();
-    if (offered?.kind !== 'confirm') return { ok: 'stale' };
+    if (offered?.kind !== 'confirm' || !answeredAsk(opts?.askId, offered.request.identity)) return { ok: 'stale' };
     offered.owner.answerConfirm(dismiss ? false : ok, dismiss ? 'dismiss' : 'person');
     return { ok: 'applied' };
   }
@@ -202,42 +275,57 @@ export class LocalBrainClient implements BrainClient {
   // The person's words instead of a step through the keys: the conversation's own question
   // (the model's `ask_user`), else the question a child parked below it (the owner answers
   // it), else — when the conversation itself is the one asking — its own parent ask.
-  async answerAsk(id: string, text: string): Promise<AnswerOutcome> {
+  async answerAsk(id: string, text: string, opts?: { askId?: string }): Promise<AnswerOutcome> {
     const c = this.target(id);
     if (!c) return notLive('answerAsk', id);
-    if (c.question) { c.answerQuestion(answeredBy(c.question.state, text)); return { ok: 'applied' }; }
+    if (c.question) {
+      if (!answeredAsk(opts?.askId, c.question.identity)) return { ok: 'stale' };
+      c.answerQuestion(answeredBy(c.question.state, text));
+      return { ok: 'applied' };
+    }
     const offered = c.offered();
-    if (offered?.kind === 'ask') { offered.owner.stepParentAsk(answeredBy(offered.request.state, text)); return { ok: 'applied' }; }
-    if (c.parentAsk) { c.stepParentAsk(answeredBy(c.parentAsk.state, text)); return { ok: 'applied' }; }
+    if (offered?.kind === 'ask') {
+      if (!answeredAsk(opts?.askId, offered.request.identity ?? offered.request.state.identity)) return { ok: 'stale' };
+      offered.owner.stepParentAsk(answeredBy(offered.request.state, text));
+      return { ok: 'applied' };
+    }
+    if (c.parentAsk) {
+      if (!answeredAsk(opts?.askId, c.parentAsk.identity ?? c.parentAsk.state.identity)) return { ok: 'stale' };
+      c.stepParentAsk(answeredBy(c.parentAsk.state, text));
+      return { ok: 'applied' };
+    }
     return { ok: 'stale' };
   }
 
   // The question wizard, stepped by the person's keys on the state the read side carries:
   // an unfinished state redraws the block, a done one settles the question and records it
   // — the FIRST one; a question already settled answers `stale` and records nothing.
-  async setQuestion(id: string, state: AskState): Promise<AnswerOutcome> {
+  async setQuestion(id: string, state: AskState, opts?: { askId?: string }): Promise<AnswerOutcome> {
     const c = this.target(id);
     if (!c) return notLive('setQuestion', id);
     if (!c.question) return { ok: 'stale' };
+    if (!answeredAsk(opts?.askId ?? state.identity?.askId, c.question.identity)) return { ok: 'stale' };
     c.setQuestion(state);
     return { ok: 'applied' };
   }
 
-  async answerQuestion(id: string, state: AskState): Promise<AnswerOutcome> {
+  async answerQuestion(id: string, state: AskState, opts?: { askId?: string }): Promise<AnswerOutcome> {
     const c = this.target(id);
     if (!c) return notLive('answerQuestion', id);
     if (!c.question) return { ok: 'stale' };
+    if (!answeredAsk(opts?.askId ?? state.identity?.askId, c.question.identity)) return { ok: 'stale' };
     c.answerQuestion(state);
     return { ok: 'applied' };
   }
 
   // A question a child parked for the person: the owner node's own wait (`stepParentAsk`
   // settles a submitted state and steps the rest), scoped by `node` as `answerConfirm` is.
-  async stepParentAsk(id: string, state: AskState, opts?: { node?: string }): Promise<AnswerOutcome> {
+  async stepParentAsk(id: string, state: AskState, opts?: { node?: string; askId?: string }): Promise<AnswerOutcome> {
     const c = this.target(id);
     if (!c) return notLive('stepParentAsk', id);
     const asked = opts?.node !== undefined ? this.offeredNode(c, opts.node) : c.offered();
     if (asked?.kind !== 'ask') return { ok: 'stale' };
+    if (!answeredAsk(opts?.askId ?? state.identity?.askId, asked.request.identity ?? asked.request.state.identity)) return { ok: 'stale' };
     asked.owner.stepParentAsk(state);
     return { ok: 'applied' };
   }
@@ -245,6 +333,18 @@ export class LocalBrainClient implements BrainClient {
   // A client read a session's end: the picker's `done` moves to `idle`. The read mark is
   // the registry's (a session's status is the read side's); the id here is this client's
   // own name, so it is resolved first and the session id handed over.
+  async answerSeen(id: string, node: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.target(id);
+      if (!c) return { refused: notLive('answerSeen', id).error };
+      const child = this.nodeIn(c, node);
+      if (!child) return { refused: `answerSeen: no node ${node}` };
+      child.seeAnswer();
+      this.tell();
+      return { ok: true };
+    });
+  }
+
   async markRead(id: string): Promise<MarkReadOutcome> {
     const c = this.target(id);
     if (!c) return notLive('markRead', id);
@@ -254,8 +354,894 @@ export class LocalBrainClient implements BrainClient {
     return { ok: true };
   }
 
+  // The brain's session list: what the picker draws, read from disk with this registry's
+  // own lock token and from the live conversations it holds. A live session's status is
+  // the brain's own (a turn, a `!command`, a child at work, a y/n or question waiting),
+  // never the disk's last write; `held` is a genuinely foreign lock; `done` is the
+  // brain's seen-mark as the file carries it. A live conversation whose file is not
+  // written yet is listed too — the brain knows it before disk does. Every row carries
+  // the brain's attention mark (`unseen`), and every read reconciles the mark against
+  // what the list found: a put-away session another process holds now, or whose file
+  // reads as read, is no longer owed here, nor is one whose file is gone
+  // (`forget`/`keepUnseen`, the registry's own bookkeeping).
+  async sessions(): Promise<SessionRow[]> {
+    const root = this.brain.registry.sessionRoot();
+    if (!root) return [];
+    const rows = sessionRows(root, this.brain.registry.lockToken);
+    const at = new Map(rows.map((r, i) => [r.id, i]));
+    for (const c of this.brain.registry.live()) {
+      const id = c.sessionId;
+      if (c.closed || !id) continue;
+      const status = this.statusOf(c);
+      const i = at.get(id);
+      if (i !== undefined) {
+        rows[i] = { ...rows[i]!, status, lock: 'ours', ...(c.outcome ? { outcome: c.outcome } : {}) };
+        continue;
+      }
+      const messages = (c.getSnapshot().messages as unknown[]).filter((m): m is Record<string, unknown> => !!m && typeof m === 'object');
+      rows.push({
+        id, title: c.title || sessionTitle(messages), updatedAt: new Date().toISOString(),
+        turns: messages.filter(bySomeone).length, bytes: 0, lock: 'ours', status,
+        ...(c.outcome ? { outcome: c.outcome } : {}),
+        text: searchText(messages), dir: c.homes.get(id) ?? root, project: c.sessionProject ?? null,
+      });
+    }
+    rows.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+    for (const r of rows) if (r.lock === 'held' || (r.lock === 'free' && r.status !== 'done')) this.brain.registry.forget(r.id);
+    this.brain.registry.keepUnseen(rows.map((r) => r.id));
+    return rows.map((r) => (this.brain.registry.owedUnread(r.id) ? { ...r, unseen: true } : r));
+  }
+
+  // The records the brain owns are maintained here, in the process that holds their
+  // locks: the sessions past `sessions.keep` per project, the journals past
+  // `sessions.journalDays`, and never one a live process holds. A screen asks; no
+  // session file is removed under a client.
+  maintain(): Promise<MaintenanceOutcome> {
+    const root = this.brain.registry.sessionRoot();
+    if (!root) return Promise.resolve({ ok: true, pruned: 0, swept: 0 });
+    const conf = (this.brain.config().sessions ?? {}) as { keep?: unknown; journalDays?: unknown };
+    let pruned = 0;
+    let swept = 0;
+    try { pruned = pruneSessions(root, Number.isInteger(conf.keep) ? Number(conf.keep) : KEEP_SESSIONS); } catch { /* not fatal */ }
+    try { swept = sweepJournals(root, typeof conf.journalDays === 'number' ? conf.journalDays : JOURNAL_DAYS); } catch { /* not fatal */ }
+    return Promise.resolve({ ok: true, pruned, swept });
+  }
+
+  // A picker write names a session no conversation here runs: its file and lock are the
+  // brain's own domain, and a refusal is this verb's own words — a session another live
+  // process holds, or one this brain's lock still covers, is never written under it.
+  async rename(id: string, title: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      // A live session answers to any of its names — its session id, or the id this
+      // client pinned, or its process key (`find`'s search), so a screen's `/title` names
+      // the conversation it draws. A task or a subagent has no title.
+      const live = this.target(id);
+      if (live) {
+        if (live.kind !== 'session') return { refused: `rename: ${id} is not a session` };
+        // The conversation's own save carries the new title, so its later writes keep it.
+        live.title = cutTitle(title);
+        live.save();
+        return { ok: true };
+      }
+      const root = this.rootOf('rename');
+      const info = this.parked('rename', root, id);
+      const outcome = renameSession(info.dir, id, title, this.brain.registry.lockToken);
+      return outcome === 'renamed' ? { ok: true } : { refused: this.sessionRefusal('rename', info, outcome) };
+    });
+  }
+
+  async moveToProject(id: string, project: string | null): Promise<WriteOutcome> {
+    return this.write(() => {
+      const live = this.brain.registry.bySession(id);
+      if (live) return { refused: this.heldLive(live, 'moved') };
+      const root = this.rootOf('moveToProject');
+      const info = this.parked('moveToProject', root, id);
+      const outcome = moveSessionToProject(info.dir, id, root, project, this.brain.registry.lockToken);
+      if (outcome !== 'moved') return { refused: this.sessionRefusal('moveToProject', info, outcome) };
+      dropEmptyDirs(info.dir, root); // the project's last session there, its mirror dir too
+      return { ok: true };
+    });
+  }
+
+  async remove(id: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      const live = this.brain.registry.bySession(id);
+      if (live) return { refused: this.heldLive(live, 'deleted') };
+      const root = this.rootOf('remove');
+      const info = this.parked('remove', root, id);
+      const outcome = removeSession(info.dir, id, this.brain.registry.lockToken);
+      if (outcome !== 'deleted') return { refused: this.sessionRefusal('remove', info, outcome) };
+      dropEmptyDirs(info.dir, root);
+      return { ok: true };
+    });
+  }
+
+  // A fresh session of the brain's own. The id is this client's own name for it — its
+  // process key until it keeps a session id — so the first send, save and close all name
+  // the one conversation. The carry is the chat it replaces (its ↑/↓ history, turn, last
+  // verb and drawn rows), set on the conversation here so a screen that holds no live
+  // object loses none of it. A fresh start carries the memory across a clear and the
+  // default shell directory (`Conversation.startFresh`), as `/new` and `/clear` open.
+  // The SCREEN owns which conversation is shown (`registry.show` at its adopt): a verb
+  // never moves that pointer, so a reply the screen drops leaves it naming what it drew.
+  async newSession(carry?: NewSessionCarry): Promise<{ id: string }> {
+    this.sync();
+    const c = this.brain.registry.create(carry);
+    c.startFresh();
+    // News the conversation left was holding for its turn's end follows the person to
+    // the fresh one. A `/clear` closes the old conversation before this call, so its
+    // notes come from the carry's own slot when `find` no longer names it.
+    if (carry?.carryFrom) {
+      const prev = this.find(carry.carryFrom);
+      let held: string[] = [];
+      if (prev) {
+        held = prev.laterNotes;
+        prev.laterNotes = [];
+      } else if (this.carriedNotes?.from === carry.carryFrom) {
+        held = this.carriedNotes.notes;
+      }
+      this.carriedNotes = null;
+      for (const line of held) c.pluginNote(line);
+    }
+    const id = c.key;
+    this.ids.set(c, id);
+    this.watch(c);
+    // The fresh rows (what the memory keeps across a clear) go to a client that draws now,
+    // not only on its next attach.
+    this.fire({ type: 'rows', id, rows: [...c.getSnapshot().messages] as RowData[] });
+    this.tell();
+    return { id };
+  }
+
+  // The live conversation an id names, by the same search every verb makes (`find`): the
+  // chat adopts the row a lifecycle verb answered with through this, and an id the client
+  // pinned (`start(id)`) is found as the verbs find it. A local-only bridge: a socket
+  // client has no object to hand out.
+  conversation(id: string): Conversation | undefined {
+    return this.target(id);
+  }
+
+  // The session's end, as the person's own verbs ask for it. `park` is the registry's own
+  // put-away: a conversation that still has work of its own is refused in the park's
+  // words and stays live. `clear` writes the session, marks its file closed (a restart
+  // does not continue it) and releases its lock before the conversation closes — the one
+  // `/clear` does, so its rows are on disk for `/resume` and the file a watcher reads
+  // goes. Marking the file closed is best-effort: a disk error there is one log line, and
+  // the conversation still closes and its lock is still released — a save that succeeded
+  // never makes the clear refusable.
+  async close(id: string, kind: 'park' | 'clear'): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (!id) return { refused: 'close: an id is required' };
+      if (kind !== 'park' && kind !== 'clear') return { refused: 'close: kind must be park or clear' };
+      const c = this.session('close', id);
+      if (kind === 'park') {
+        this.brain.registry.park(c);
+        return { ok: true };
+      }
+      c.save({ silent: true });
+      const sid = c.sessionId;
+      const home = sid ? c.homes.get(sid) ?? this.brain.registry.sessionRoot() : null;
+      if (sid && home) {
+        try { closeSession(home, sid); } catch (e) {
+          c.deps.pushLog(redactSecrets(`[session] not closed: ${e instanceof Error ? e.message : String(e)}`));
+        }
+      }
+      c.releaseLock();
+      // The notes it held for a turn's end follow the person to the fresh session the
+      // clear's carry names — the conversation is closed and `find` cannot see it.
+      if (c.laterNotes.length) this.carriedNotes = { from: id, notes: [...c.laterNotes] };
+      c.close('clear');
+      this.tell(c);
+      return { ok: true };
+    });
+  }
+
+  // The branch the person asks for. Both kinds are the registry's own fork: a session of
+  // its own beside the original, opening `parent: …` in its journal, one note in its chat
+  // and a toast in the original — and starting with no outcome, whatever the parent
+  // declared (the branch's work declares its own). The wire carries ids and words only:
+  // the copy is built here from the conversation, never shipped from a client.
+  async fork(id: string, kind: 'fork' | 'btw', text?: string): Promise<ForkOutcome> {
+    return this.write(() => {
+      if (!id) return { refused: 'fork: an id is required' };
+      if (kind !== 'fork' && kind !== 'btw') return { refused: 'fork: kind must be fork or btw' };
+      if (kind === 'btw' && !text) return { refused: "fork: the aside's id is required" };
+      const c = this.session('fork', id);
+      let branch: Conversation;
+      if (kind === 'fork') {
+        branch = this.brain.registry.forkOf(c, {
+          title: `${c.title} (fork)`,
+          messages: c.currentRows(),
+          api: closeOpenTurn(cleanCutApi(c.api)),
+        });
+      } else {
+        const out = c.btwFork(text ?? '');
+        if (!out.ok) {
+          return {
+            refused: out.reason === 'gone'
+              ? 'fork: the context this question was asked in is gone'
+              : 'fork: only a finished aside can be forked — this one has no answer',
+          };
+        }
+        branch = out.branch;
+      }
+      this.sync();
+      const bid = this.idOf(branch);
+      // The copy's rows go to a client that draws the branch now, as a reattach's replay
+      // would carry them.
+      this.fire({ type: 'rows', id: bid, rows: [...branch.getSnapshot().messages] as RowData[] });
+      this.tell();
+      return { ok: true, id: bid };
+    });
+  }
+
+  // The session as it stands now is written. The write is the session's own — a file
+  // changed elsewhere forks it and says so, exactly as a turn's save does — and a
+  // conversation that has said nothing writes nothing.
+  async persist(id: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      this.session('persist', id).save();
+      return { ok: true };
+    });
+  }
+
+  // A saved session is opened on the brain, under its own id. A live session answers as it
+  // stands; one the brain's registry does not hold is read from its file — fingerprint
+  // first, then content, the order every open takes — locked with the brain's own token,
+  // and restored as a conversation the screen may show. A foreign lock or an unreadable
+  // file is refused in this verb's own words.
+  async openSession(id: string): Promise<OpenOutcome> {
+    return this.write(() => {
+      if (!id) return { refused: 'openSession: an id is required' };
+      const live = this.find(id);
+      if (live) {
+        return live.kind === 'session' ? { ok: true, takenBack: true, draft: live.keptDraft } : { refused: `openSession: ${id} is not a session` };
+      }
+      const root = this.rootOf('openSession');
+      const info = listSessions(root).find((s) => s.id === id);
+      if (!info) return { refused: `openSession: no session ${id}` };
+      const fp = sessionFingerprint(info.dir, id);
+      const s = loadSession(info.dir, id);
+      if (!s) return { refused: `openSession: ${id} cannot be read` };
+      if (acquireLock(info.dir, id, this.brain.registry.lockToken).status === 'held') {
+        return { refused: `openSession: «${s.title || id}» is open in another flow-assist process` };
+      }
+      const c = this.brain.registry.restore(s, fp, info.dir);
+      this.sync();
+      this.tell(c);
+      // A parked session's own draft, as its file kept it: the screen restores it without
+      // reading the session store itself.
+      return { ok: true, draft: s.draft };
+    });
+  }
+
+  // The conversation the screen draws now moves the brain's on-screen pointer — the one the
+  // result toasts and the wake rules read. Only a session is a screen's conversation. The
+  // screen also says whether it shows the conversation's END (`end`, absent means yes):
+  // an end that lands while it does is seen AT its landing, one that lands behind a cover
+  // or a closed chat stays unread. Showing is also where an unread stops being owed: the
+  // read clears the attention bookkeeping and marks the end seen.
+  async show(id: string, opts?: { end?: boolean }): Promise<OpenOutcome> {
+    const c = this.target(id);
+    if (!c) return { refused: notLive('show', id).error };
+    if (c.kind !== 'session') return { refused: `show: ${id} is not a session` };
+    c.claimedEnd = opts?.end !== false;
+    // On screen again: a session kept headless stops being the person's waiting work and
+    // is nobody's to park when it comes to rest.
+    this.brain.registry.reclaim(c);
+    this.brain.registry.show(c);
+    // A settings file changed while the host was off is asked about in the chat that
+    // draws this conversation now (the App supplies the guard's service).
+    void c.askConfigChanges();
+    if (c.claimedEnd && c.sessionId) {
+      c.markSeen();
+      this.brain.registry.forget(c.sessionId);
+      this.tell(c);
+    }
+    return { ok: true };
+  }
+
+  // `/compact`: the conversation's own compaction, run here where the model loop and the
+  // history are. Acceptance only; the end arrives as a turn-end on the stream.
+  async compact(id: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      this.session('compact', id).compact();
+      return { ok: true };
+    });
+  }
+
+  // `/btw <question>`: the aside runs in the conversation, from its own history, without
+  // joining it. Its block and its answer are rows the stream carries.
+  async btw(id: string, text: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (typeof text !== 'string' || !text.trim()) return { refused: 'btw: a question is required' };
+      const c = this.session('btw', id);
+      c.askBtw(text);
+      return { ok: true };
+    });
+  }
+
+  // `/cd`: the shell's directory moves here, under the same roots rule the person's move
+  // takes (by real path). The answer names the directory the brain holds after the move.
+  async setCwd(id: string, target: CdTarget): Promise<CdOutcome> {
+    return this.write(() => {
+      const c = this.session('setCwd', id);
+      const kind = target?.kind;
+      if (kind === 'dir') {
+        const dir = String((target as { dir?: unknown }).dir ?? '');
+        if (!dir) return { refused: 'setCwd: a directory is required' };
+        try {
+          c.shell.setCwd(cdChatTarget(c.deps.config() as Parameters<typeof cdChatTarget>[0], dir, c.shell.cwd()));
+        } catch (e) {
+          return { refused: `setCwd: ${e instanceof Error ? e.message : String(e)}` };
+        }
+      } else if (kind === 'previous') {
+        const prev = c.shell.previous();
+        if (!prev) return { refused: '/cd -: nowhere to go back to yet' };
+        c.shell.setCwd(prev);
+      } else if (kind === 'default') {
+        c.shell.setCwd(null);
+      } else {
+        return { refused: 'setCwd: target must be default, previous or a directory' };
+      }
+      // Every state-changing verb calls noticeStateChange() itself: the moved `shellCwd`
+      // reaches the pushed read side without leaning on any note said beside it.
+      c.noticeStateChange();
+      return { ok: true, cwd: c.shell.cwd() };
+    });
+  }
+
+  // A child the person starts: the brain's own schedule, slot and first turn. The child
+  // stays after its answer (a subagent the person started), so its node is what a later
+  // message and a stop name it by.
+  async startChild(id: string, spec: StartChildSpec): Promise<StartChildOutcome> {
+    return this.write(() => {
+      const c = this.session('startChild', id);
+      const slots = c.deps.children;
+      if (!slots) return { refused: 'startChild: subagents are unavailable here' };
+      const journalId = c.keepPersonWork(spec.journalLine);
+      const started = scheduleChild(
+        {
+          kind: spec.kind, label: spec.label, prompt: spec.prompt, by: 'person', writes: spec.writes ?? 'ask',
+          ...(spec.summary ? { summary: spec.summary } : {}),
+          ...(spec.agent ? { agent: spec.agent as never } : {}),
+          ...(spec.toolGroups ? { toolGroups: spec.toolGroups } : {}),
+          ...(spec.skills ? { skills: spec.skills as never } : {}),
+          ...(spec.head ? { head: spec.head } : {}),
+          ...(spec.model ? { model: spec.model } : {}),
+        },
+        0,
+        {
+          startChild: (s) => c.startChild(s, journalId),
+          slots,
+          showMessage: (text) => (c.deps.services() as { showMessage?: (t: string) => void }).showMessage?.(text),
+          pushLog: (line) => c.deps.pushLog(line),
+          notify: () => c.deps.notify(),
+        },
+      );
+      if ('refused' in started) return { refused: started.refused };
+      if (spec.autoMode) started.child.setAutoMode(spec.autoMode);
+      return { ok: true, node: started.child.key };
+    });
+  }
+
+  // The children a conversation runs and the ones that ended — the listing's and the
+  // panel's data, keyed by the node a stop or a message names.
+  async children(id: string): Promise<ChildrenData> {
+    const c = this.session('children', id);
+    const states = c.runningChildren();
+    const running: ChildRow[] = [...c.children].map((child, i) => ({
+      node: child.key,
+      label: child.label,
+      kind: child.kind as ChildRow['kind'],
+      status: states[i]!.status,
+      ...(states[i]!.answered ? { answered: true } : {}),
+    }));
+    return {
+      running,
+      // The end each one carried: `ms`/`tokens` are what it reported, and absent is "not
+      // reported" — the row never invents a duration or a count of 0.
+      ended: c.endedChildren.map((e) => ({
+        ...(e.node !== undefined ? { node: e.node } : {}), label: e.label, kind: e.kind, outcome: e.outcome,
+        ...(e.ms !== undefined ? { ms: e.ms } : {}),
+        ...(e.tokens !== undefined ? { tokens: e.tokens } : {}),
+      })),
+      endedShells: c.endedShellsListed().map((job) => this.shellData(job)),
+    };
+  }
+
+  // A message to a child that stayed after its answer: the child's own `receive`, which a
+  // working child queues and an idle one runs as a later turn.
+  async tellChild(id: string, node: string, text: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (!node) return { refused: 'tellChild: a child is required' };
+      const c = this.session('tellChild', id);
+      const child = c.nodeByKey(node);
+      if (!child) return { refused: `tellChild: no child ${node}` };
+      const sent = child.receive(text);
+      return 'refused' in sent ? { refused: `tellChild: ${sent.refused}` } : { ok: true };
+    });
+  }
+
+  // Stops a child's subtree, or every child of the conversation (`node` null). The stop is
+  // the person's, so the child's own stop line says so.
+  async stopChild(id: string, node: string | null): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('stopChild', id);
+      if (node === null) {
+        if (!c.children.size) return { refused: 'stopChild: no child runs here' };
+        c.stopSubtree('/subagent stop');
+        return { ok: true };
+      }
+      const child = c.nodeByKey(node);
+      if (!child) return { refused: `stopChild: no child ${node}` };
+      child.stopSubtree('/subagent stop');
+      return { ok: true };
+    });
+  }
+
+  // The person's memory, as `/memory` reads it: the files are read now, each fact marked
+  // when the host did not write it.
+  async memory(id: string): Promise<MemoryData> {
+    const lists = this.session('memory', id).memoryLists();
+    const row = (scope: 'global' | 'project') => (f: FactRow): MemoryRow => ({
+      scope, id: f.id, name: f.name, description: f.description, type: f.type, text: f.text,
+      ...(f.hash ? { hash: f.hash } : {}), ...(f.outside ? { outside: true } : {}),
+    });
+    return {
+      global: lists.global.map(row('global')),
+      project: lists.project.map(row('project')),
+      projectLabel: lists.projectLabel,
+    };
+  }
+
+  // `/memory forget`: each named fact's file is removed in its own scope's workspace. A
+  // file that cannot be removed is named in the refusal; the ones before it stay removed.
+  async forgetMemory(id: string, facts: Array<{ scope: 'global' | 'project'; id: string }>): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('forgetMemory', id);
+      const cfg = c.deps.config();
+      const project = c.currentProject();
+      const failed: string[] = [];
+      for (const f of Array.isArray(facts) ? facts : []) {
+        const scope = f.scope === 'global' ? 'global' : 'project';
+        if (!removeFact(workspaceFor(cfg, project, scope), f.id)) failed.push(`memory/${f.id}.md`);
+      }
+      return failed.length ? { refused: `forgetMemory: not removed: ${failed.join(', ')}` } : { ok: true };
+    });
+  }
+
+  // `/memory accept`: the hash the listing showed is recorded for each fact, and the index
+  // is written again. A file that no longer hashes to what was shown is refused.
+  async acceptMemory(id: string, facts: Array<{ scope: 'global' | 'project'; id: string; hash: string }>): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('acceptMemory', id);
+      const cfg = c.deps.config();
+      const project = c.currentProject();
+      const refused: string[] = [];
+      for (const f of Array.isArray(facts) ? facts : []) {
+        const scope = f.scope === 'global' ? 'global' : 'project';
+        const ws = workspaceFor(cfg, project, scope);
+        // The person accepts what the listing showed: a file that changed since (or is
+        // gone) is not what they read, so nothing is recorded for it.
+        const now = readFacts(ws).find((x) => x.id === f.id)?.hash;
+        if (now !== f.hash || !acceptFact(ws, f.id, f.hash)) refused.push(`memory/${f.id}.md`);
+        else writeIndex(ws);
+      }
+      return refused.length ? { refused: `acceptMemory: changed since it was shown: ${refused.join(', ')}` } : { ok: true };
+    });
+  }
+
+  // A note the screen says into the conversation: the brain appends the display-only row
+  // (and journals it, as every note is), and the clients hear the list move.
+  async note(id: string, text: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (typeof text !== 'string' || !text) return { refused: 'note: a line is required' };
+      const c = this.session('note', id);
+      c.pushNote(text);
+      c.noticeStateChange();
+      return { ok: true };
+    });
+  }
+
+  // A plugin's news into a conversation: held to the turn's end while one runs.
+  async pluginNote(id: string, text: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (typeof text !== 'string' || !text) return { refused: 'pluginNote: a line is required' };
+      const c = this.session('pluginNote', id);
+      c.pluginNote(text);
+      c.noticeStateChange();
+      return { ok: true };
+    });
+  }
+
+  // The chat's field, as the session keeps it: the text a save writes and a restart
+  // restores. Not drawn, so no client is told; the next save reads it.
+  async setDraft(id: string, text: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('setDraft', id);
+      c.keptDraft = typeof text === 'string' ? text : '';
+      return { ok: true };
+    });
+  }
+
+  // The screen leaves a conversation: the registry parks it now when quiescent, else keeps
+  // it headless and parks it when its work is done. The screen's claim to its end goes
+  // with the leave — what lands after is nobody's to see at once.
+  async retire(id: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('retire', id);
+      c.claimedEnd = false;
+      this.brain.registry.retire(c);
+      return { ok: true };
+    });
+  }
+
+  // The person attached an image by its path: the brain reads the file the person chose,
+  // checks its magic bytes and the limit, and keeps the ref in the conversation (the bytes
+  // read once, here, are the ones sent). A path it cannot read as an image is refused in
+  // the loader's own words.
+  async attachImage(id: string, spelled: string): Promise<AttachImageOutcome> {
+    return this.write(() => {
+      if (typeof spelled !== 'string' || !spelled.trim()) return { refused: 'attachImage: a path is required' };
+      const c = this.session('attachImage', id);
+      const limits = imageLimits(c.deps.config().ai);
+      if (!limits.enabled) return { refused: 'attachImage: images are off — config set ai.images.enabled true' };
+      const loaded = loadImageFile(spelled, c.shell.cwd(), limits.maxBytes);
+      if (!loaded.ok) return { refused: `attachImage: ${loaded.error}` };
+      return { ok: true, n: c.attachImage(loaded) };
+    });
+  }
+
+  // A picker write's fate: the caller's answer, or the failure's own words. Nothing is
+  // half-applied behind a refusal — `renameSession`/`remove`/`moveSessionToProject` take
+  // the lock first and write nothing a held session owns.
+  private write<T extends { ok: true } | { refused: string }>(run: () => T): T | { refused: string } {
+    try { return run(); } catch (e) { return { refused: e instanceof Error ? e.message : String(e) }; }
+  }
+
+  // A verb that writes and answers a value (a queue exit's line): the same fate shape as
+  // `write`, and the same refusal in the verb's own name.
+  private writeText<T extends { ok: true } | { refused: string }>(verb: string, id: string, run: (c: Conversation) => T): T | { refused: string } {
+    try { return run(this.session(verb, id)); } catch (e) { return { refused: e instanceof Error ? e.message : String(e) }; }
+  }
+
+  private rootOf(verb: string): string {
+    const root = this.brain.registry.sessionRoot();
+    if (!root) throw new Error(`${verb}: sessions are not saved here (no sessions directory)`);
+    return root;
+  }
+
+  private parked(verb: string, root: string, id: string): SessionInfo {
+    const info = listSessions(root).find((s) => s.id === id);
+    if (!info) throw new Error(`${verb}: no session ${id}`);
+    return info;
+  }
+
+  private heldLive(c: Conversation, verb: 'moved' | 'deleted'): string {
+    const name = `"${c.title || c.sessionId}"`;
+    return `${name} is still open here — it cannot be ${verb} until it is put away (when its turn, its children and its background shells have ended, and any subagent you started is stopped)`;
+  }
+
+  private sessionRefusal(verb: string, info: SessionInfo, outcome: string): string {
+    const name = `"${info.title || info.id}"`;
+    if (outcome === 'held') return `${name} is open in another flow-assist process — it cannot be ${verb === 'rename' ? 'renamed here' : verb === 'remove' ? 'deleted' : 'moved'}`;
+    if (outcome === 'ours') return `${name} is still open here — it cannot be ${verb === 'rename' ? 'renamed' : verb === 'remove' ? 'deleted' : 'moved'} until it is put away`;
+    if (outcome === 'missing') return `${name} is gone — its file was removed`;
+    if (outcome === 'here') return `${name} is already in this project`;
+    if (outcome === 'exists') return `${name} could not be moved — a session already exists there`;
+    return `${verb}: ${outcome}`;
+  }
+
   enqueue(id: string, text: string): void {
     this.resolve('enqueue', id).enqueue(text);
+  }
+
+  // The screen the person's plugins show now, handed over by the client that draws them:
+  // last write wins, and the items are cleaned and capped HERE — before a model can ever
+  // read them — by the same pipeline `chatContext` uses (`cleanItem`/`capItems`). The
+  // screen is never a message and never the journal's: the brain keeps the upload across
+  // a conversation's close, and only a later upload replaces it.
+  setScreen(id: string, items: ScreenItem[]): void {
+    if (!id) return;
+    const clean = capItems((Array.isArray(items) ? items : []).map(cleanItem).filter((it): it is ContextItem => it !== null));
+    this.screens.set(id, clean);
+  }
+
+  // The in-process door opens screens itself (`services.screens` is the App's): no
+  // `openScreen` request ever crosses it, so an answer has nothing to settle and says so.
+  async screenOpened(_id: string, _request: string, _result: ScreenOpenedResult): Promise<WriteOutcome> {
+    return { refused: 'screenOpened: no screen request waits on the in-process door — the App opens its own screens' };
+  }
+
+  // The screen this conversation's requests end with, read at request-build time: the
+  // last one its client handed over. A screen is uploaded under the id the client has —
+  // the brain's pinned id, or one of the conversation's own names before it is pinned —
+  // so the read asks all of them, the pinned id first. A child's screen is its session's.
+  screenItems(c: Conversation): ContextItem[] {
+    const root = this.rootSession(c);
+    const ids = [this.ids.get(root), root.sessionId, root.key].filter((id): id is string => !!id);
+    for (const id of ids) {
+      const items = this.screens.get(id);
+      if (items) return items;
+    }
+    return [];
+  }
+
+  // The id the client knows a conversation by (`idOf`), for the events the brain sends
+  // back to that client: a screen request names the conversation its answer belongs to.
+  idFor(c: Conversation): string { return this.idOf(c); }
+
+  // A chat turn applied at least one write: the marker its client reloads its plugins
+  // from (`afterWrite`). One per turn — the turn's own end is where it is raised — and
+  // the conversation named is the session whose work it is, a child's writes included.
+  writeApplied(c: Conversation): void {
+    this.fire({ type: 'writeApplied', id: this.idOf(this.rootSession(c)) });
+  }
+
+  // The session at the top of a conversation's tree: a screen and a reload belong to the
+  // session the person draws, never to a task or a subagent below it.
+  private rootSession(c: Conversation): Conversation {
+    let root = c;
+    while (root.parent) root = root.parent;
+    return root;
+  }
+
+  // The engine state one conversation holds. Every list is a copy: a client reads the
+  // brain's plan, history and queue without holding the objects the brain still edits.
+  // The environment is never read here: the terminal's `!!` is the only thing that reads
+  // it, through the shell task's own verb.
+  async engine(id: string): Promise<EngineState> {
+    const c = this.session('engine', id);
+    return {
+      plan: c.plan.snapshot(),
+      prompts: [...c.prompts],
+      queue: c.queue.map((q) => q.text),
+      autoMode: c.autoMode,
+      shellCwd: c.shell.cwd(),
+    };
+  }
+
+  // `/context`: how full this conversation's next request would be, read where its screens,
+  // plan, summary and history are — the brain. The count of items that go as stubs and of
+  // what `recall` brought back are the recall line's own figures.
+  async context(id: string): Promise<ContextData> {
+    const c = this.session('context', id);
+    const items = c.recallItems();
+    return {
+      reading: c.contextReading(),
+      stubbed: items.filter((i) => c.recall.stubbed.has(i.id)).length,
+      recalled: c.recall.recalled.size,
+    };
+  }
+
+  // `/model`: the model this conversation's requests carry, chosen from the config's own
+  // names. A switch drops the effort that named the old model's shape, is said as a note
+  // and is saved with the session — the same three steps the picker took on a live
+  // conversation, now the brain's.
+  async setModel(id: string, model: string | null): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('setModel', id);
+      const asked = typeof model === 'string' ? model : 'default';
+      const got = modelChoice(c.deps.config().ai, asked);
+      if ('error' in got) return { refused: got.error };
+      c.model = got.model ?? undefined;
+      c.effort = undefined;
+      const row = modelRows(c.deps.config().ai).find((r) => r.name === asked.trim());
+      c.pushNote(`model: ${row?.label ?? asked.trim()}`);
+      c.save();
+      // Every state-changing verb calls noticeStateChange() itself: the note beside it is
+      // a note, and may go its own way.
+      c.noticeStateChange();
+      return { ok: true };
+    });
+  }
+
+  // `/effort`: the thinking effort this conversation's requests ask for, one of the
+  // current model's own levels; null is the model's own. A level the shape cannot say is
+  // refused in `/effort`'s words, and the effort is saved with the session as a model is.
+  async setEffort(id: string, effort: string | null): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('setEffort', id);
+      const ai = c.deps.config().ai;
+      const key = typeof effort === 'string' ? effort.trim().toLowerCase() : EFFORT_RESET;
+      const levels = effortChoices(ai, c.effectiveModel());
+      if (key !== EFFORT_RESET && !levels?.includes(key)) {
+        return { refused: levels ? `/effort takes ${levels.join(', ')} or default (the model's own)` : NO_THINKING_SHAPE };
+      }
+      c.effort = key === EFFORT_RESET ? undefined : key;
+      c.pushNote(`effort: ${key}`);
+      c.save();
+      // Every state-changing verb calls noticeStateChange() itself (see `setModel`).
+      c.noticeStateChange();
+      return { ok: true };
+    });
+  }
+
+  // ── the person's own shell, where the brain runs it
+  // `!command` and `!cmd &`: the conversation's own directory, roots and process. The
+  // foreground run is started and answered as accepted (its rows and end go down the
+  // stream); a background one answers the job's start or the refusal its own words.
+  async shell(id: string, cmd: string, opts: { background?: boolean } = {}): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (!id) return { refused: 'shell: an id is required' };
+      if (typeof cmd !== 'string' || !cmd.trim()) return { refused: 'shell: a command is required' };
+      const c = this.session('shell', id);
+      if (opts.background) {
+        const command = backgroundCommand(cmd);
+        if (command === null) return { refused: 'shell: a background command ends with &' };
+        return startBackgroundShell(c, command, cmd);
+      }
+      // A foreground command is refused while the conversation works, as the field's own
+      // check is; a background one is not — the field is free at once.
+      if (c.busy) return { refused: 'shell: an answer or a command is still running — wait, or stop it with Esc' };
+      void c.runShell(cmd);
+      return { ok: true };
+    });
+  }
+
+  // The background shells the work picker lists — the SAME set the tree draws: the kept
+  // jobs that run and the ends nobody has opened, across the conversation's subtree. A
+  // model probe that never settled into a job is not in it.
+  async jobs(id: string): Promise<JobRow[]> {
+    const c = this.session('jobs', id);
+    return c.workJobs().map(({ job, owner }) => this.shellData(job, owner.parent ? owner.label : 'this chat'));
+  }
+
+  // One background shell's output as its pager draws it: the running job or an ended one,
+  // here or below. The job keeps its own bounded buffer and the console data's caps are the
+  // view's, so nothing is cut twice.
+  async jobOutput(id: string, name: string): Promise<JobOutput> {
+    const c = this.session('jobOutput', id);
+    const found = c.jobByKey(`job:${name}`) ?? c.endedShellById(name);
+    if (!found) throw new Error(`jobOutput: no job ${name} here`);
+    return { data: jobConsoleData(found.job), startedAt: found.job.startedAt };
+  }
+
+  private shellData(job: import('../assistant/shell-job.js').ShellJob, owner?: string): ShellData {
+    return {
+      id: job.id,
+      command: job.command,
+      state: job.statusText,
+      running: job.running,
+      ms: job.ms,
+      lines: job.lines,
+      ...(owner ? { owner } : {}),
+    };
+  }
+
+  // A job the person ends: the running one the subtree holds under that name, as their
+  // own kill. A name nothing runs is refused, never a quiet success.
+  async killJob(id: string, name: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (!id) return { refused: 'killJob: an id is required' };
+      if (typeof name !== 'string' || !name) return { refused: 'killJob: a job name is required' };
+      const c = this.session('killJob', id);
+      const found = c.jobByKey(`job:${name}`);
+      if (!found) return { refused: `killJob: no job ${name} runs here` };
+      if (!found.owner.killJob(found.job, 'person')) return { refused: `killJob: ${name} is not running` };
+      return { ok: true };
+    });
+  }
+
+  // The world a terminal's `!!` runs in: the brain's shell directory and the person's own
+  // whole environment. This is the one reply that carries an environment; the engine
+  // read beside it still names the directory alone.
+  async shellEnv(id: string): Promise<ShellWorld> {
+    const c = this.session('shellEnv', id);
+    const env: Record<string, string> = {};
+    for (const [name, value] of Object.entries(process.env)) if (typeof value === 'string') env[name] = value;
+    return { cwd: c.shell.cwd(), env };
+  }
+
+  // The terminal's `!!` begins here: the conversation is busy until its recording lands.
+  async interactiveStart(id: string, line: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (!id) return { refused: 'interactiveStart: an id is required' };
+      return startInteractiveRun(this.session('interactiveStart', id), line);
+    });
+  }
+
+  // The recording a terminal's `!!` made: landed exactly as an in-process run lands, its
+  // turn and its outcome the brain's.
+  async recordInteractive(id: string, record: InteractiveRecord): Promise<WriteOutcome> {
+    try {
+      const c = this.session('recordInteractive', id);
+      return await landInteractiveRun(c, record);
+    } catch (e) {
+      return { refused: `recordInteractive: ${e instanceof Error ? e.message : String(e)}` };
+    }
+  }
+
+  // The terminal's run did not return a recording: let the conversation go. An id no live
+  // conversation holds has nothing to release, so a lost reply's late abort is a no-op.
+  async interactiveAbort(id: string, reason: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (!id) return { refused: 'interactiveAbort: an id is required' };
+      const c = this.find(id);
+      if (!c) return { ok: true };
+      if (c.kind !== 'session') return { refused: `interactiveAbort: ${id} is not a session` };
+      return abortInteractiveRun(c, String(reason ?? ''));
+    });
+  }
+
+  // A `!!` window's terminal left for good: release the run and put the conversation
+  // away, as a client leaving would; a run the returning client already landed or aborted
+  // is left alone — only a run still in flight here is released and parked.
+  releaseLeftInteractive(id: string, reason: string): WriteOutcome {
+    return this.write(() => {
+      const c = this.find(id);
+      if (!c || c.kind !== 'session') return { ok: true };
+      const had = c.interactiveRun !== null;
+      const fate = abortInteractiveRun(c, reason);
+      if (had && !('refused' in fate)) this.brain.registry.retire(c);
+      return fate;
+    });
+  }
+
+  // The auto mode is the conversation's (and rides its session file): the three rungs the
+  // picker cycles, and nothing else — a mode the chat cannot draw is refused, not stored.
+  async setAutoMode(id: string, mode: AutoMode): Promise<WriteOutcome> {
+    return this.write(() => {
+      // The id and the mode are checked before the lookup, in the order the daemon checks
+      // them: a request with both wrong answers the same on either door.
+      if (!id) return { refused: 'setAutoMode: an id is required' };
+      if (!(AUTO_CYCLE as readonly string[]).includes(mode)) return { refused: 'setAutoMode: mode must be ask, reads or all' };
+      const c = this.session('setAutoMode', id);
+      c.setAutoMode(mode);
+      return { ok: true };
+    });
+  }
+
+  // ⇥'s hold on the last queued message: held, it waits for the turn's end; let go, it
+  // reaches the model at the next step again. A conversation's queue is its own, and a
+  // message already in the state a verb asks for is a no-op, not a toggle.
+  async holdQueue(id: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('holdQueue', id);
+      const last = c.queue.at(-1);
+      if (!last) return { refused: 'holdQueue: nothing is queued' };
+      if (!last.hold) c.toggleHoldLast();
+      return { ok: true };
+    });
+  }
+
+  async releaseQueue(id: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('releaseQueue', id);
+      const last = c.queue.at(-1);
+      if (!last) return { refused: 'releaseQueue: nothing is queued' };
+      if (!last.hold) return { refused: 'releaseQueue: the last queued message is not held' };
+      c.toggleHoldLast();
+      return { ok: true };
+    });
+  }
+
+  // ↑'s exit: the last queued line, taken out of the brain's queue for the field. A queue
+  // with nothing queued answers `text: null` — its own state, not a failure.
+  async takeBackLast(id: string): Promise<TakeBackOutcome> {
+    return this.writeText('takeBackLast', id, (c) => ({ ok: true, text: c.takeBackLast() }));
+  }
+
+  // A failed run's exit: the whole queue back to the field, in order, the queue emptied.
+  async restoreQueue(id: string): Promise<RestoreQueueOutcome> {
+    return this.writeText('restoreQueue', id, (c) => ({ ok: true, texts: c.restoreQueue() ?? [] }));
+  }
+
+  // A line the chat submitted that only the chat ran (a `/command`) goes into the
+  // conversation's ↑/↓ history: `pushHistory` keeps it off an empty line and off a repeat
+  // of the entry before it, so a replay is the same history the person saw.
+  async pushPrompt(id: string, line: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (!id) return { refused: 'pushPrompt: an id is required' };
+      if (typeof line !== 'string') return { refused: 'pushPrompt: a line is required' };
+      const c = this.session('pushPrompt', id);
+      pushHistory(c.prompts, line);
+      // The history is on the pushed read side: the clients hear the change, as they hear
+      // a plan edit, so a screen's ↑ reads the line the session will save.
+      c.noticeStateChange();
+      return { ok: true };
+    });
   }
 
   // The person's own words into a living session from outside: idle → a turn, working →
@@ -283,8 +1269,12 @@ export class LocalBrainClient implements BrainClient {
   // consent (null), never true.
   askConfirm(id: string, request: { title: string; line: string; hint: string }, name: 'agent' | 'skill' = 'agent'): Promise<boolean | null> {
     const c = this.resolve('askConfirm', id);
-    return c.askAgentTrust(request, name).then((ok) => {
-      this.fire({ type: 'ask-done', id: this.idOf(c), ok });
+    const asked = c.askAgentTrust(request, name);
+    // The event that says the ask is done names the ASK: the same id the read side carries
+    // and the answers present — one name, on the wire and off it.
+    const askId = c.confirmDrawn?.identity?.askId;
+    return asked.then((ok) => {
+      this.fire({ type: 'ask-done', id: this.idOf(c), ...(askId ? { askId } : {}), ok });
       return ok;
     });
   }
@@ -372,6 +1362,15 @@ export class LocalBrainClient implements BrainClient {
     return c;
   }
 
+  // The live SESSION a verb names: the engine's state is a session's (a task's or a
+  // subagent's belongs to the conversation that started it), and another kind is refused
+  // by name rather than answered as if it had a session's file and history.
+  private session(verb: string, id: string): Conversation {
+    const c = this.resolve(verb, id);
+    if (c.kind !== 'session') throw new Error(`${verb}: ${id} is not a session`);
+    return c;
+  }
+
   // Watches every live conversation and forgets a closed one: what the read side lists and
   // the stream reports.
   private sync(): void {
@@ -388,15 +1387,17 @@ export class LocalBrainClient implements BrainClient {
       moved = true;
     }
     // A conversation joining or leaving moves the list. An id whose conversation moved
-    // under it — a new one claims the name, or the one it had is gone — drops its screen
-    // with the list; a screen this movement does not touch keeps the object its view
-    // holds. Being called from a read, this does not tell the listeners — the reader is
-    // holding the new list already.
+    // under it — a new one claims the name, or the one it had is gone — drops its drawn
+    // screen with the list; a DRAWN screen this movement does not touch keeps the object
+    // its view holds. Being called from a read, this does not tell the listeners — the
+    // reader is holding the new list already.
     if (moved) { this.snap = null; this.dropRepointed(); }
   }
 
-  // The screens a list movement re-points: an id whose conversation is not the one it
-  // drew under is dropped; every other keeps its object.
+  // The DRAWN screens a list movement re-points: an id whose conversation is not the one
+  // it drew under is dropped; every other keeps its object. The uploaded screen is not
+  // this map's — it is the client's view state and is kept (see `unwatch`), read by
+  // `screenItems`.
   private dropRepointed(): void {
     for (const [id, entry] of [...this.draws]) {
       if (this.find(id) !== (entry.conv ?? undefined)) this.draws.delete(id);
@@ -410,19 +1411,28 @@ export class LocalBrainClient implements BrainClient {
     // moves its status, and `tree` / `asking` / `children` are emitted by a child's
     // movement and the root's `notify` alone (no `changed()`). Each drops that screen and
     // the list.
-    offs.push(c.on('turn-start', () => this.tell(c)));
+    offs.push(c.on('turn-start', () => { this.syncTree(c); this.tell(c); }));
     offs.push(c.on('turn-end', (ev) => { this.tell(c); this.fire({ type: 'turn-end', id: this.idOf(c), end: ev.end }); }));
-    offs.push(c.on('tree', () => this.tell(c)));
-    offs.push(c.on('children', () => this.tell(c)));
+    // What landed together in the conversation's inbox: one event per landing, a count
+    // and the key an alert names — the first line of the first item, cut where every
+    // alert line is and redacted at the door. The items' text is the rows'.
+    offs.push(c.on('inbox', (ev) => {
+      this.tell(c);
+      const key = redactSecrets(String(ev.items[0] ?? '').split('\n')[0] ?? '').slice(0, 120);
+      this.fire({ type: 'inbox', id: this.idOf(c), count: ev.items.length, key });
+    }));
+    offs.push(c.on('tree', () => { this.syncTree(c); this.tell(c); }));
+    offs.push(c.on('children', () => { this.syncTree(c); this.tell(c); }));
     // A y/n or question of the conversation, and a y/n or question of a descendant
     // (`asking`): both move what the read side lists as the ask, and a new one is said as
     // an `ask` event once.
     offs.push(c.on('confirm', () => { this.offerChanged(c); this.tell(c); }));
     offs.push(c.on('question', () => { this.offerChanged(c); this.tell(c); }));
     offs.push(c.on('asking', () => { this.offerChanged(c); this.tell(c); }));
-    // A conversation that itself asks up (a child): the event names its own wait. A
-    // session never asks up, and a child is not in the registry yet.
-    offs.push(c.on('ask-parent', (ev) => { if (ev.ask) this.fire({ type: 'ask', id: this.idOf(c), kind: 'user', body: ev.ask.text }); }));
+    // A conversation that itself asks up (a child): the event names its own wait, and the
+    // name it carries is the ask's identity — the one the answers present. A session never
+    // asks up, and a child is not in the registry yet.
+    offs.push(c.on('ask-parent', (ev) => { if (ev.ask) this.fire({ type: 'ask', id: this.idOf(c), kind: 'user', body: ev.ask.text, ...(ev.ask.identity ? { identity: ev.ask.identity } : {}) }); }));
     // A conversation leaving is everyone's news — its own screen goes with the list's
     // rebuild below.
     offs.push(c.on('closed', () => { this.unwatch(c); this.tell(); }));
@@ -431,12 +1441,63 @@ export class LocalBrainClient implements BrainClient {
     // already holds is not new — the snapshot a late client reads carries it.
     this.lastRows.set(c, c.getSnapshot().messages);
     this.lastOffered.set(c, this.askOf(c));
+    // The children it already runs: their rows and asks ride its snapshot too.
+    this.syncTree(c);
+  }
+
+  // The live descendants of a watched conversation, subscribed to its tell: a child's own
+  // row, ask or end moves the session's snapshot, which is where a client that draws no
+  // live object reads the child. Runs again whenever the tree moves, so a child that
+  // started or ended joins or leaves the set. A child's STREAM is coalesced by
+  // `tellCoalesced`: one push per event-loop turn, never one per row.
+  private syncTree(root: Conversation): void {
+    const held = this.treeWatched.get(root) ?? new Map<Conversation, () => void>();
+    const live = new Set<Conversation>();
+    const walk = (c: Conversation): void => {
+      for (const child of c.children) {
+        if (child.closed) continue;
+        live.add(child);
+        walk(child);
+      }
+    };
+    walk(root);
+    for (const [child, off] of [...held]) if (!live.has(child)) { off(); held.delete(child); }
+    for (const child of live) if (!held.has(child)) held.set(child, child.subscribe(() => this.tellCoalesced(root)));
+    this.treeWatched.set(root, held);
+  }
+
+  // A child's stream lands its rows in bursts, and every push rebuilds every drawn screen
+  // and serializes the whole snapshot for every client. So a watched child's move does
+  // not push by itself: it marks the session and one push leaves at the END of the
+  // event-loop turn (`setImmediate`), carrying the rows as they are then — at most one
+  // push per turn however many rows landed in it. A verb's own tell (and the events) are
+  // immediate as ever: only the child stream coalesces.
+  private tellSoonRoots = new Set<Conversation>();
+  private tellQueued = false;
+  private tellCoalesced(root: Conversation): void {
+    this.tellSoonRoots.add(root);
+    if (this.tellQueued) return;
+    this.tellQueued = true;
+    setImmediate(() => {
+      this.tellQueued = false;
+      const moved = [...this.tellSoonRoots];
+      this.tellSoonRoots.clear();
+      for (const c of moved) this.tell(c);
+    });
   }
 
   private unwatch(c: Conversation): void {
     this.watched.get(c)?.();
     this.watched.delete(c);
+    for (const off of this.treeWatched.get(c)?.values() ?? []) off();
+    this.treeWatched.delete(c);
     this.ids.delete(c);
+    // A coalesced child push this conversation armed goes with its watch: the flush that
+    // carries it never re-reads or notifies for a conversation nothing watches.
+    this.tellSoonRoots.delete(c);
+    // The uploaded screen stays: it is the client's view state, not the conversation's,
+    // and a resume under the same id reads it at its first request. It is replaced only
+    // by a later upload (or read under another name; `screenItems`).
     this.lastOffered.delete(c);
   }
 
@@ -446,7 +1507,7 @@ export class LocalBrainClient implements BrainClient {
     const ask = this.askOf(c);
     const prev = this.lastOffered.get(c) ?? null;
     this.lastOffered.set(c, ask);
-    if (ask && !sameAsk(prev, ask)) this.fire({ type: 'ask', id: this.idOf(c), kind: ask.kind, body: ask.body });
+    if (ask && !sameAsk(prev, ask)) this.fire({ type: 'ask', id: this.idOf(c), kind: ask.kind, body: ask.body, ...(ask.identity ? { identity: ask.identity } : {}) });
   }
 
   // What waits for the person in a conversation: its own y/n first, then its own
@@ -454,17 +1515,20 @@ export class LocalBrainClient implements BrainClient {
   // data and the question's wizard ride along (`request`, `state`), with the node whose
   // wait it is — what a scoped answer settles.
   private askOf(c: Conversation): AskData | null {
-    if (c.confirmDrawn) return { kind: 'confirm', body: confirmBody(c.confirmDrawn), path: [], owner: c.key, request: c.confirmDrawn };
-    if (c.questionDrawn) return { kind: 'question', body: questionBody(c.questionDrawn), path: [], owner: c.key, state: c.questionDrawn };
+    if (c.confirmDrawn) return { kind: 'confirm', body: confirmBody(c.confirmDrawn), path: [], owner: c.key, request: c.confirmDrawn, ...(c.confirmDrawn.identity ? { identity: c.confirmDrawn.identity } : {}) };
+    if (c.questionDrawn) return { kind: 'question', body: questionBody(c.questionDrawn), path: [], owner: c.key, state: c.questionDrawn, ...(c.questionDrawn.identity ? { identity: c.questionDrawn.identity } : {}) };
     const offered = c.offered();
     if (!offered) return null;
-    return offered.kind === 'confirm'
-      ? { kind: 'confirm', body: confirmBody(offered.request), path: offered.path, owner: offered.owner.key, request: offered.request }
-      : { kind: 'user', body: offered.request.text, path: offered.path, owner: offered.owner.key, state: offered.request.state };
+    if (offered.kind === 'confirm') {
+      return { kind: 'confirm', body: confirmBody(offered.request), path: offered.path, owner: offered.owner.key, request: offered.request, ...(offered.request.identity ? { identity: offered.request.identity } : {}) };
+    }
+    const identity = offered.request.identity ?? offered.request.state.identity;
+    return { kind: 'user', body: offered.request.text, path: offered.path, owner: offered.owner.key, state: offered.request.state, ...(identity ? { identity } : {}) };
   }
 
   // The drawn state beyond the list: the `ConversationSnapshot` fields the chat renders,
-  // the transcript aside (rows ride their own channel), same fields, same names.
+  // the transcript aside (rows ride their own channel), same fields, same names — and what
+  // the frame reads of the session itself, so a client with no live object draws them.
   private snapOf(c: Conversation): SnapData {
     const s = c.getSnapshot();
     return {
@@ -473,10 +1537,89 @@ export class LocalBrainClient implements BrainClient {
       activity: s.activity,
       pendingConfirm: s.pendingConfirm,
       pendingQuestion: s.pendingQuestion,
-      queued: [...s.queued],
+      queued: s.queued.map((q) => this.queuedOf(c, q)),
       autoMode: s.autoMode,
       continueOffer: s.continueOffer,
       emptyAnswer: s.emptyAnswer,
+      // The engine state a screen draws, pushed with the read side: a render reads it
+      // without a round trip, and a plan edit tells the clients through the conversation.
+      plan: c.plan.snapshot(),
+      promises: c.plan.openPromises(),
+      prompts: [...c.prompts],
+      shellCwd: c.shell.cwd(),
+      // The directory the shell captured at creation — the app's own start — beside the
+      // one it ended up in: the start-up note is about the captured one.
+      shellStart: c.shell.start(),
+      ...(() => { const home = c.sessionId ? c.homes.get(c.sessionId) : undefined; return home ? { journalHome: home } : {}; })(),
+      project: c.currentProject(),
+      // `canStop` is the stop semantic the keys and the hint row agree on: a run whose
+      // abort has already fired holds no keys, however long it goes on.
+      canStop: c.canStop(),
+      // `model`/`effort` are the EFFECTIVE values a turn runs; `modelSet`/`effortSet` are
+      // the person's own choice over the default (absent = the default, and a picker
+      // marks the choice the session names).
+      ...(c.effectiveModel() !== undefined ? { model: c.effectiveModel() } : {}),
+      ...(c.model !== undefined ? { modelSet: c.model } : {}),
+      ...(() => { const level = effortLevel(c.deps.config().ai, c.effectiveModel(), c.effort); return level !== undefined ? { effort: level } : {}; })(),
+      ...(c.effort !== undefined ? { effortSet: c.effort } : {}),
+      summary: c.summary,
+      usage: c.usage,
+      segmentStartedAt: c.segmentStartedAt,
+      images: [...c.images.keys()].slice(-IMAGE_TOKENS_MAX),
+      btwPending: c.btwPending,
+      btwDialog: c.btwDialog ? { ...c.btwDialog } : null,
+      lastEnd: c.lastEnd ?? null,
+      notice: c.lastNotice,
+      children: this.childDraws(c),
+    };
+  }
+
+  // The live children a conversation's screen draws, depth first, each with its own rows
+  // and the ask that reaches the person from it or below it. Both bounds are the read
+  // side's: a deep tree and a long child transcript stay finite on the wire.
+  private childDraws(root: Conversation): ChildDraw[] {
+    const out: ChildDraw[] = [];
+    const walk = (c: Conversation, path: string[]): void => {
+      for (const child of c.children) {
+        if (child.closed || out.length >= WATCH_CHILDREN_MAX) continue;
+        const at = [...path, child.label];
+        out.push({
+          node: child.key,
+          label: child.label,
+          path: at,
+          rows: child.getSnapshot().messages.slice(-WATCH_ROWS_MAX) as RowData[],
+          ask: this.askWithin(root, child),
+          ...(child.lastEnd ? { end: child.lastEnd } : {}),
+          ...(child.closeReason ? { closeReason: child.closeReason } : {}),
+        });
+        walk(child, at);
+      }
+    };
+    walk(root, []);
+    return out;
+  }
+
+  // The ask a watched child draws: the oldest y/n or person-routed question parked in it
+  // or below it, as `offeredWithin` reads it. The same object the whole-tree offer names,
+  // scoped to the node — the watch asks one child, never the session's own wait.
+  private askWithin(root: Conversation, node: Conversation): AskData | null {
+    const offered = root.offeredWithin(node);
+    if (!offered) return null;
+    if (offered.kind === 'confirm') {
+      return { kind: 'confirm', body: confirmBody(offered.request), path: offered.path, owner: offered.owner.key, request: offered.request, ...(offered.request.identity ? { identity: offered.request.identity } : {}) };
+    }
+    const identity = offered.request.identity ?? offered.request.state.identity;
+    return { kind: 'user', body: offered.request.text, path: offered.path, owner: offered.owner.key, state: offered.request.state, ...(identity ? { identity } : {}) };
+  }
+
+  // One queued line as the wire carries it: its text, ⇥'s hold, and whether it names an
+  // image the conversation holds (the line then waits for the turn's end, and so does
+  // every line behind it — `queueWait`'s rule).
+  private queuedOf(c: Conversation, q: { text: string; hold?: boolean }): QueuedData {
+    return {
+      text: q.text,
+      ...(q.hold ? { hold: true } : {}),
+      ...(imagesInText(q.text, c.images).length ? { image: true } : {}),
     };
   }
 
@@ -518,10 +1661,11 @@ export class LocalBrainClient implements BrainClient {
   private info(c: Conversation): ConversationInfo {
     return {
       id: this.idOf(c),
+      ...(c.sessionId ? { sessionId: c.sessionId } : {}),
       title: c.title,
       status: this.statusOf(c),
       tree: c.tree(),
-      queue: c.queue.map((q) => (q.hold ? { text: q.text, hold: true } : { text: q.text })),
+      queue: c.queue.map((q) => this.queuedOf(c, q)),
       ask: this.askOf(c),
       snap: this.snapOf(c),
     };
@@ -539,7 +1683,9 @@ export class LocalBrainClient implements BrainClient {
   private buildDraw(id: string): ConvDraw {
     const c = this.find(id);
     const draw: ConvDraw = c
-      ? { id, ...this.snapOf(c), messages: c.getSnapshot().messages as readonly ChatMsg[] as RowData[], ask: this.askOf(c), tree: c.tree(), status: this.statusOf(c) }
+      // The name and the session id are composed here from the same source the list's
+      // entry names (`ConversationInfo`) — one source per name, never twice on the wire.
+      ? { id, ...(c.sessionId ? { sessionId: c.sessionId } : {}), title: c.title, ...this.snapOf(c), messages: c.getSnapshot().messages as readonly ChatMsg[] as RowData[], ask: this.askOf(c), tree: c.tree(), status: this.statusOf(c) }
       : emptyDraw(id);
     this.draws.set(id, { conv: c ?? null, draw });
     return draw;

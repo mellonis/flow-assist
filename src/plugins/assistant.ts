@@ -19,12 +19,11 @@ import { completePath, completeSlash, listDirectory, type ChatCommandDef } from 
 import type { CompleteResult } from '../config/commands.js';
 import { redactDeep, redactSecrets } from '../assistant/secrets.js';
 import { copyTarget, copyToClipboard } from '../assistant/copy.js';
-import { cdChatTarget, realOf, shellAutoRun, shellRoots, startNote, tildePath } from '../assistant/shell.js';
-import {
-  JOURNAL_DAYS, KEEP_SESSIONS, acquireLock, closeSession, cutTitle, journalPath, subJournalPath, listSessions, loadSession, lockPath,
-  dropEmptyDirs, moveSessionToProject, pickToContinue, projectHome, projectSessions, pruneSessions, removeSession, renameSession, sessionFingerprint,
-  sessionRows, sessionTitle, sessionWhen, sessionsDir, sweepJournals, type Session, type SessionRow,
-} from '../assistant/sessions.js';
+import { cdChatTarget, realOf, shellAutoRun, shellLimits, shellRoots, startNote, tildePath } from '../assistant/shell.js';
+import { runTerminalInteractive, type InteractiveDeps } from '../assistant/interactive.js';
+import { cutTitle, sessionTitle, sessionWhen } from '../assistant/session-text.js';
+import { pickToContinue, projectSessions } from '../assistant/session-choice.js';
+import { journalPath, lockPath, subJournalPath } from '../assistant/session-paths.js';
 import { exportMarkdown, readJournal, rowOf, type JournalEvent } from '../assistant/journal.js';
 import { pickerKey, pickerReload, pickerStart, type PickerAction, type PickerState } from '../assistant/session-picker.js';
 import type { ChangeView } from '../assistant/diff.js';
@@ -42,7 +41,7 @@ import { endedWord, watchPath, watchState } from '../assistant/watch.js';
 import { agentsPanelRows, stopQuestion } from '../assistant/agent-tree.js';
 import { anchorRow, askFieldWidth, blockRows, chatFieldWidth, chatRoom, chatRows, chatSplitWrap, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, renderBtwDialog, renderDiffFull, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
 import { CHAT_MODES, PLUGIN_MIN_ROWS, chatModeOf, inRect, type ChatMode, type PanelLayout, type Rect } from '../runtime/panel-layout.js';
-import { recalledFolds, rememberView, type ViewMemory } from '../assistant/view-memory.js';
+import { KEEP_VIEWS, recalledFolds, rememberView, type ViewMemory } from '../assistant/view-memory.js';
 import { allFolded, isClicked, isOpen, openInFull, toggleFold, type FoldState } from '../assistant/folds.js';
 import { groupOpen, toggleGroup } from '../assistant/view-groups.js';
 import { bindingGlyph, canonicalBinding, firstGlyph, isKey, isMouseButton, isMouseKey, keyGlyph } from '../playback/keys.js';
@@ -56,44 +55,35 @@ import { ensureWorkspace, workspaceFor, workspaceNote, workspaceRoot } from '../
 import { CONTEXT_WARN_AT, cacheLine, contextBadge, short, type ContextReading } from '../assistant/context-meter.js';
 import { recallLine } from '../assistant/recall.js';
 import { contextTitle, type ContextItem } from '../assistant/screen-context.js';
+import { replyForOpen } from '../runtime/screens.js';
+import { ChatTarget } from '../runtime/chat-target.js';
+import { backgroundInFlight, workOwner } from '../runtime/background-work.js';
 import {
-  IMAGES_OFF, imageLimits, imagesInText, insertToken, loadImageFile, pastedPaths, readClipboardImage, removeTokenAt,
-  type ClipboardImage, type LoadedOk,
+  imageLimits, imagesNamed, insertToken, loadImageFile, pastedPaths, readClipboardImage, removeTokenAt,
+  type ClipboardImage,
 } from '../assistant/images.js';
 import type { Make } from '../loader/plugin.js';
-import { decodeBangLine, encodeBangLine, keptInHistory, pushHistory, type HistoryCommand } from '../assistant/prompt-history.js';
+import { decodeBangLine, encodeBangLine, keptInHistory, type HistoryCommand } from '../assistant/prompt-history.js';
 import type { Plugin } from '../loader/plugin.js';
 import type { PluginApi } from '../runtime/plugin-api.js';
 import { isPanelSpec, panelAnswer, panelCursor, panelDrop, panelKey as commandPanelKey, panelKeys, panelRows, panelStart, panelTop, type PanelKeyDef, type PanelRow, type PanelSpec, type PanelState } from '../assistant/command-panel.js';
 import { workRows, type WorkJob, type WorkRow, type WorkSub } from '../assistant/work-panel.js';
 import type { Command as PluginCommand } from '../loader/plugin.js';
-import { pluginItem, type ChatMsg, type ConversationEvent, type ConversationSnapshot, type Offered, type SendOptions, type ViewPort } from '../assistant/conversation-types.js';
-import { Conversation, workHome } from '../assistant/conversation.js';
-import { ConversationRegistry } from '../assistant/registry.js';
-import type { Brain } from '../assistant/brain.js';
-import type { BrainClient, ConvDraw } from '../server/protocol.js';
-import { cleanCutApi, closeOpenTurn, forkableBtwId } from '../assistant/btw.js';
-
-// Every chat's registry this module made, for a test's teardown. A component unmount
-// is not the chat's end — `/clear` and `/resume` leave work alive on purpose — so a
-// test closes them the way a program exit does (`closeAll('exit')`).
-const registries: ConversationRegistry[] = [];
-export const closeRegistriesForTests = (): void => {
-  for (const r of registries.splice(0)) r.closeAll('exit');
-};
-// The promises the view draws: the plan's open records (`Plan.openPromises`). A
-// decision closes a record, and a closed one is the plan's audit trail, never a row.
-const openPromises = (conv: Conversation) => conv.plan.openPromises();
-import { keepSpoke, projectHere } from '../assistant/conversation-session.js';
+import { type ChildQuestion, type ChatMsg, type PendingConfirm, type SendOptions } from '../assistant/conversation-types.js';
+import type { AnswerOutcome, AskData, BrainClient, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, JobOutput, JobRow, RowData, SessionRow, WriteOutcome } from '../server/protocol.js';
+import type { PromiseItem, TodoItem } from '../assistant/plan.js';
+import { queueWait } from '../assistant/queue-wait.js';
+import { brainLostLine, interruptedRows } from '../assistant/brain-lost.js';
+import { forkableBtwId } from '../assistant/btw.js';
+import { keepSpoke } from '../assistant/conversation-session.js';
 import { configLineOf, shellCommandOf } from '../assistant/confirm-policy.js';
-import { scheduleChild } from '../assistant/child-schedule.js';
 import { ASK_ARM_MS, ASK_GRACE_MS, askClock, createAskGuard } from '../assistant/child-ask-guard.js';
 import { findAgents, resolveAgent } from '../assistant/agent-find.js';
 import { parseAgentArgs } from '../assistant/agent-args.js';
 import { absentGroupsNote, agentAutoMode, askBlockedBy, agentRef, agentToolGroups, maxAutoOf } from '../assistant/agent-start.js';
 import { fillPrompt } from '../assistant/agent-file.js';
-import { modelChoice, modelRows, roleStart } from '../assistant/model-roles.js';
-import { EFFORT_LEVELS, thinkingBody, thinkingOf } from '../assistant/thinking.js';
+import { baseModel, modelChoice, modelRows, roleStart } from '../assistant/model-roles.js';
+import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, thinkingBody, thinkingOf } from '../assistant/thinking.js';
 import { preloadNote, preloadSkills, withPreload } from '../assistant/agent-skills.js';
 import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordSkillLoad, skillChanged, skillTrusted, trustedSkillsNow } from '../assistant/agent-trust.js';
 import { findSkills, resolveSkill, type FoundSkill } from '../assistant/skill-find.js';
@@ -162,25 +152,6 @@ export function logShareMessage(lines: readonly string[], arg = ''): string | nu
   return `Host log, last ${tail.length} line${tail.length === 1 ? '' : 's'}:\n\`\`\`\n${tail.join('\n')}\n\`\`\``;
 }
 
-// The word that takes a session back to the model's own thinking effort. Reserved: no
-// level of any shape names it (`EFFORT_LEVELS`).
-const EFFORT_RESET = 'default';
-// What a model that declares no thinking shape answers: its request carries no thinking
-// field whatever the level (src/assistant/thinking.ts), so there is nothing to set.
-const NO_THINKING_SHAPE = 'effort: this model declares no thinking shape — no thinking field is sent';
-
-// The levels `/effort` may set for a model: `EFFORT_LEVELS` of the shape its `ai.models`
-// entry declares (src/assistant/thinking.ts) — the shape's own vocabulary, never what
-// `thinkingOf` would make of a word (a toggle model maps every level but `off` to on).
-// A model that declares no shape can say none: null.
-function effortChoices(ai: unknown, model: string | undefined): readonly string[] | null {
-  const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
-  const models = (a.models && typeof a.models === 'object' ? a.models : {}) as Record<string, unknown>;
-  const entry = models[(model ?? '').trim()];
-  const shape = entry && typeof entry === 'object' ? (entry as { reasoning?: unknown }).reasoning : undefined;
-  return shape === 'effort' || shape === 'toggle' ? EFFORT_LEVELS[shape] : null;
-}
-
 // The mark the frame's title carries for the model: the id the conversation runs, with
 // the thinking level beside it (`model · level`) while one is named — the word
 // `thinkingOf` resolves (`on`/`off` where the shape is a toggle, a level's own word
@@ -209,8 +180,53 @@ export { STOPPED_TURN, failedTurn, loopTurn, roundCapTurn } from '../assistant/s
 export { allServices } from '../assistant/conversation-turn.js';
 export { configLineOf, shellCommandOf } from '../assistant/confirm-policy.js';
 
+// What waits for the person, as the screen draws it: the same two kinds the conversation
+// carried, with the asking node named by its id and label (the live objects stay behind
+// the door).
+type AskOwner = { key: string; label: string };
+type AskOffered =
+  | { kind: 'confirm'; request: PendingConfirm; owner: AskOwner; path: string[] }
+  | { kind: 'ask'; request: ChildQuestion; owner: AskOwner; path: string[] };
+
+// One offer object per ask, however many draws carry it: the ask guard and the
+// typed-into identity compare requests by reference, and the live conversation keeps one
+// `ChildQuestion` while its wizard steps. A step updates that request's state in place,
+// as the conversation's own `stepParentAsk` does. The map is bounded by the newest
+// (`KEEP_VIEWS`' own ceiling): an ask settled or gone is nobody's to compare again.
+const offersByData = new WeakMap<AskData, AskOffered>();
+const offersByAsk = new Map<string, AskOffered>();
+const OFFERS_KEPT = 100;
+const askFrom = (a: AskData): AskOffered => {
+  const heldData = offersByData.get(a);
+  if (heldData) return heldData;
+  const owner = { key: a.owner, label: a.path.at(-1) ?? '' };
+  if (a.kind === 'confirm' && a.request) {
+    const made: AskOffered = { kind: 'confirm', request: a.request, owner, path: a.path };
+    offersByData.set(a, made);
+    return made;
+  }
+  const identity = a.identity ?? a.state?.identity ?? { askId: a.owner, at: '' };
+  const heldAsk = offersByAsk.get(identity.askId);
+  if (heldAsk && heldAsk.kind === 'ask') {
+    if (a.state && heldAsk.request.state !== a.state) heldAsk.request.state = a.state;
+    heldAsk.request.text = a.body;
+    offersByData.set(a, heldAsk);
+    return heldAsk;
+  }
+  const made: AskOffered = {
+    kind: 'ask',
+    request: { id: identity.askId, text: a.body, at: 0, identity, state: a.state ?? { questions: [], index: 0, drafts: [], answers: [], done: false, cancelled: true, identity } },
+    owner,
+    path: a.path,
+  };
+  offersByAsk.set(identity.askId, made);
+  while (offersByAsk.size > OFFERS_KEPT) offersByAsk.delete(offersByAsk.keys().next().value!);
+  offersByData.set(a, made);
+  return made;
+};
+
 // What the person is told when a `/btw` fork cannot branch where it was asked: its
-// question's context is gone (`Conversation.btwFork` answers reason 'gone': a front
+// question's context is gone (the brain answers reason 'gone': a front
 // trim moved the point it was asked at) — `/fork` branches from here instead — or the
 // exchange has no answer yet to branch with (reason 'unfinished': still coming, a
 // failed ask, or no text). The caller pushes the note its refusal names.
@@ -254,18 +270,20 @@ const DIFF_SOURCES: ReadonlyArray<{ mode: DiffMode | 'turn'; text: string; detai
   { mode: 'turn', text: 'last turn', detail: 'what write tools reported' },
 ];
 // That list: one `!command`-like message with a console view of what the job has printed
-// (its tail, as a view keeps it), live while it runs.
-function jobMessages(job: ShellJob): ChatMsg[] {
-  const data = jobConsoleData(job);
+// (its tail, as a view keeps it), live while it runs. The data is the brain's answer to
+// `jobOutput`, never a live job's object. The view is keyed by the JOB ID (`id`, the name
+// the request named), never the command — two jobs of one command are two blocks.
+function jobMessages(id: string, job: JobOutput): ChatMsg[] {
+  const data = job.data;
   const rows = data.text.split('\n').length + VIEW_CAPS.commandRows + 4;
-  return [{ role: 'shell', content: '', command: job.command, views: [{ kind: 'console', data, phase: job.running ? 'live' : 'done', startedAt: job.startedAt, callId: `job#${job.id}`, turn: 0, rows }] } as unknown as ChatMsg];
+  return [{ role: 'shell', content: '', command: data.command, views: [{ kind: 'console', data, phase: data.exitCode === undefined ? 'live' : 'done', startedAt: job.startedAt, callId: `job#${id}`, turn: 0, rows }] } as unknown as ChatMsg];
 }
 
 // The child the chat is watching (ask-children-spec.md (watching a child)): `path` the labels from the
-// session's child down to it; `ended` how it ended (null while it runs) and `final` its
-// snapshot at that moment; `ask` whether the stop question is up, `stopped` whether the
+// session's child down to it; `ended` how it ended (null while it runs) and `finalRows` its
+// drawn rows at that moment; `ask` whether the stop question is up, `stopped` whether the
 // person answered it with a yes (a node stopped before it began has no end of its own to word).
-interface Watching { node: Conversation; path: string[]; ended: string | null; final: ConversationSnapshot | null; ask: boolean; stopped: boolean }
+interface Watching { node: string; label: string; path: string[]; ended: string | null; finalRows: readonly RowData[] | null; ask: boolean; stopped: boolean }
 
 export function buildAssistantPlugin({ renders, config, make }: BuildAssistantParams): Plugin {
   return make('assistant', {
@@ -439,44 +457,29 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const store = host.store as Record<string, any>;
             store.chat = { ...(store.chat ?? {}), ...patch };
           };
-          // The chat's brain, for its whole life (`src/assistant/brain.ts`): the registry
-          // every conversation it draws is made by (it holds the lock token that makes a
-          // session's lock this chat's own — sessions.ts, "Ownership lock" — and the exit
-          // hook), the mirror of its live sessions a menu-bar watcher reads
-          // (`state-file.ts`), and the client the chat drives its conversations through
-          // (`src/server/protocol.ts`). The App makes it when the chat first asks for it
-          // (`renderApp`, `host.services.brain`), once for the App's life; the mirror is
-          // stopped and every conversation flushed when the App's shell unmounts.
-          const registryRef = ui.useRef<ConversationRegistry | null>(null);
-          const stateFilesRef = ui.useRef<{ stop(): void } | null>(null);
+          // The client the chat drives its conversations through (`src/server/protocol.ts`).
+          // The App makes it (`renderApp`, `host.services.brainClient`); a chat runs in the
+          // App's shell, so a mount without it is a host bug, said here rather than as a
+          // null dereference. The chat never holds the brain's live objects: what it draws
+          // is the pushed read side and what it does is a verb.
           const clientRef = ui.useRef<BrainClient | null>(null);
-          if (!registryRef.current) {
-            const brain = host.services.brain as Brain | undefined;
+          if (!clientRef.current) {
             const brainClient = host.services.brainClient as BrainClient | undefined;
-            // A chat runs in the App's shell, which made both (`renderApp`): a mount
-            // without them is a host bug, said here rather than as a null dereference.
-            if (!brain || !brainClient) throw new Error('the assistant needs the App’s brain and its client');
-            registryRef.current = brain.registry;
-            stateFilesRef.current = brain.stateFiles;
+            if (!brainClient) throw new Error('the assistant needs the App’s brain client');
             clientRef.current = brainClient;
-            registries.push(brain.registry);
           }
-          const registry = registryRef.current;
           const client = clientRef.current!;
-          const lockToken = registry.lockToken;
-          // The conversation this chat draws. `useRef`'s argument is evaluated on every render,
-          // so the object is made once, into an empty ref, as the registry is.
-          const convRef = ui.useRef<Conversation | null>(null);
+          // The conversation this chat draws, as a handle (`ChatTarget`): its id, the
+          // snapshot's fields and the verbs. It is null until the brain names the first
+          // session — the mount asks for one (`newSession` + `show`) and adopts it when the
+          // answer lands. A switch bumps `switchSeq`, so an opening that answers after the
+          // screen has moved on adopts nothing.
+          const convRef = ui.useRef<ChatTarget | null>(null);
+          const switchSeq = ui.useRef(0);
+          const [, setScreenEpoch] = ui.useState(0);
           // The labels of the last `/subagent` listing and the conversation it described:
           // `/subagent stop <n>` reads a number against that listing, not the live list.
-          const listedRef = ui.useRef<{ conv: Conversation; labels: string[] } | null>(null);
-          // What the chat does when its conversation starts or ends work, parks a y/n or a
-          // question, fails, or lands a background result. Bound once, when the conversation is
-          // made; each handler reaches this render's functions through the ref.
-          const viewFx = ui.useRef<Partial<{ [T in ConversationEvent['type']]: (ev: Extract<ConversationEvent, { type: T }>) => void }>>({});
-          // Each bound conversation's unbinders: one the chat leaves while it works or waits stays
-          // loaded, and must not drive this chat's clock, unread count or alert meanwhile.
-          const unbindRef = ui.useRef(new Map<Conversation, Array<() => void>>());
+          const listedRef = ui.useRef<{ id: string; labels: string[] } | null>(null);
           // A y/n of a subagent is read from the tree, not from the snapshot: this counts the
           // changes the tree reports, so the chat draws again for each. The guard decides
           // when a key may answer such a y/n (ask-children-spec.md (subagent y/n)).
@@ -501,28 +504,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The question of a subagent whose answer has begun: the pause guards the first key,
           // and the rest of the answer is typed without it.
           const childTypedRef = ui.useRef<object | null>(null);
-          const bindView = (c: Conversation) => {
-            unbindRef.current.set(c, [
-              c.on('turn-start', (ev) => viewFx.current['turn-start']?.(ev)),
-              c.on('turn-end', (ev) => viewFx.current['turn-end']?.(ev)),
-              c.on('confirm', (ev) => viewFx.current.confirm?.(ev)),
-              c.on('asking', (ev) => viewFx.current.asking?.(ev)),
-              c.on('tree', (ev) => viewFx.current.tree?.(ev)),
-              c.on('question', (ev) => viewFx.current.question?.(ev)),
-              c.on('notice', (ev) => viewFx.current.notice?.(ev)),
-              c.on('inbox', (ev) => viewFx.current.inbox?.(ev)),
-              c.on('activity', (ev) => viewFx.current.activity?.(ev)),
-            ]);
+          // The conversation this render's handlers act on. A key taken before the next
+          // render reaches the new one through `adopt`; what outlives a render (a timer, an
+          // effect, a service) reads `convRef` instead.
+          const target = (): ChatTarget => {
+            const held = convRef.current;
+            if (!held) throw new Error('the chat has no conversation yet');
+            return held;
           };
-          const unbindView = (c: Conversation) => {
-            for (const off of unbindRef.current.get(c) ?? []) off();
-            unbindRef.current.delete(c);
-          };
-          if (!convRef.current) { const c = registry.create(); bindView(c); convRef.current = c; registry.show(c); }
-          // This render's conversation. `adopt` moves it to the one that replaces it, so a key
-          // this render's handler takes before the next render reaches the new one; what
-          // outlives a render (a timer, an effect, a service) reads `convRef` instead.
-          let conv = convRef.current;
           // What the chat draws of its conversation comes from the client
           // (`src/server/protocol.ts`), never from a live conversation object: the same
           // screen served in process over the local brain and over a daemon's socket — one
@@ -534,20 +523,196 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const drawHook = ui.useRef<{ subscribe: (fn: () => void) => () => void; get: () => ConvDraw } | null>(null);
           if (!drawHook.current) drawHook.current = {
             subscribe: (fn) => client.subscribe(fn),
-            get: () => client.draw(convRef.current!.key),
+            get: () => client.draw(convRef.current?.id ?? ''),
           };
           const snap = useSyncExternalStore(drawHook.current.subscribe, drawHook.current.get);
+          // The mount: a fresh session of the brain's own, then the pointer the toasts and
+          // the wake rules read. The chat draws nothing but the empty screen until it
+          // answers; a switch that happened meanwhile owns the screen and this one is
+          // dropped.
+          ui.useEffect(() => {
+            let live = true;
+            const seq = ++switchSeq.current;
+            void client.newSession().then(async (made) => {
+              if (!live || switchSeq.current !== seq) return;
+              const fresh = new ChatTarget(client, made.id);
+              await fresh.show();
+              if (!live || switchSeq.current !== seq) { fresh.dispose(); return; }
+              convRef.current = fresh;
+              setScreenEpoch((n) => n + 1);
+              continueOnStart();
+            }, (e) => {
+              if (!live) return;
+              setError(redactSecrets((e as Error).message));
+              host.notify();
+            });
+            return () => { live = false; };
+          }, []);
+          // Component unmount is the chat's own leaving (exit, a host that drops the
+          // screen): the session on screen is parked — written and its lock released —
+          // and the handle disposed. A session with work still running refuses the park
+          // and stays live on the brain for a later open.
+          ui.useEffect(() => () => {
+            const held = convRef.current;
+            convRef.current = null;
+            if (!held) return;
+            void held.retire().catch(() => { /* still at work: the brain keeps it */ });
+            held.dispose();
+          }, []);
+          // The id the screen draws now — '' until the brain names the first session. Every
+          // verb goes through the handle; this is for a read that only needs the name.
+          const convId = (): string => convRef.current?.id ?? '';
+          // The image tokens the conversation holds, as the push names them (the most
+          // recent ones): the field's edits and the frame's attachment row read this.
+          const imageNumbers = (): readonly number[] => convRef.current?.images ?? [];
+          const imageIds = (): ReadonlySet<number> => new Set(imageNumbers());
+          // The work picker's ONE shell list, read from the brain (`client.jobs`): the
+          // panel, the leave question and both stop routes read this cache, so they agree
+          // on the intended set the tree draws — the kept jobs that run and the ends
+          // nobody has opened (a probe never joins it; a read end leaves it). It is asked
+          // again whenever the tree moves (the effect below; the tree is where a job's
+          // start and end land) and after every job verb.
+          const jobCache = ui.useRef<{ id: string; rows: JobRow[] }>({ id: '', rows: [] });
+          const jobRows = (id = convRef.current?.id ?? ''): JobRow[] => (jobCache.current.id === id ? jobCache.current.rows : []);
+          // A read of the brain's job list of ONE conversation, landed into the cache under
+          // its own id. An id that is not the screen's own (the picker's subtree rows — a
+          // child's among them — or the conversation a leave verdict just left) is a
+          // one-off: a read is the brain's truth whatever the screen shows now — the old
+          // hand-guard at this read dropped every row a child ever had.
+          const fetchJobs = (id: string): void => {
+            if (!id) return;
+            void client.jobs(id).then((rows) => {
+              const moved = jobCache.current.id !== id || JSON.stringify(jobCache.current.rows) !== JSON.stringify(rows);
+              jobCache.current = { id, rows };
+              if (moved) host.notify();
+            }, () => { /* a read: the next movement asks again */ });
+          };
+          // …and the CURRENT conversation's, through its target: the answer is taken out
+          // with the screen that asked when it has left (the drop rule).
+          const refreshJobs = (): void => {
+            const t = convRef.current;
+            if (!t) return;
+            void t.jobs().then((rows) => {
+              if (rows === null) return;
+              const moved = jobCache.current.id !== t.id || JSON.stringify(jobCache.current.rows) !== JSON.stringify(rows);
+              jobCache.current = { id: t.id, rows };
+              if (moved) host.notify();
+            }, () => { /* a read: the next movement asks again */ });
+          };
+          ui.useEffect(() => { refreshJobs(); }, [snap.tree, snap.busy]);
+          // The engine state a screen draws rides the read side: the plan and its open
+          // promises, the ↑/↓ history and the shell's directory come with every pushed
+          // snapshot, beside the queue and the auto mode the snapshot already carries. The
+          // display reads them here. A field the brain has not answered yet is "not known"
+          // — the chat never fills one from its own config, and a site that cannot work
+          // without it refuses in its words. Read through a ref, not the render's `snap`:
+          // a callback that outlives its render (the diff panel's poll, a debounce) reads
+          // the same value a fresh render would, never the one it closed over.
+          const engineSeen = ui.useRef<{ plan: TodoItem[]; promises: PromiseItem[]; prompts: string[]; shellCwd: string | undefined }>({ plan: [], promises: [], prompts: [], shellCwd: undefined });
+          engineSeen.current = { plan: snap.plan ?? [], promises: snap.promises ?? [], prompts: snap.prompts ?? [], shellCwd: snap.shellCwd };
+          const planNow = (): TodoItem[] => engineSeen.current.plan;
+          const promisesNow = (): PromiseItem[] => engineSeen.current.promises;
+          const promptsNow = (): string[] => engineSeen.current.prompts;
+          const cwdNow = (): string | undefined => engineSeen.current.shellCwd;
+          // The display's auto mode is the read side's (`snap.autoMode`); the engine verb's
+          // `autoMode` carries the same value in a fresh read outside a push. A key may
+          // move it before the push that says it moved, so the last target a key asked for
+          // stands in until the read side agrees — two ⇧⇥ in one tick count twice.
+          const autoWanted = ui.useRef<{ of: string; mode: AutoMode } | null>(null);
+          if (autoWanted.current !== null) {
+            // A target belongs to the conversation it was pressed in: a switch drops it,
+            // and the read side's own value clears it when the brain agrees.
+            if (autoWanted.current.of !== convId()) autoWanted.current = null;
+            else if (snap.autoMode === autoWanted.current.mode) autoWanted.current = null;
+          }
+          const shownAuto = (): AutoMode =>
+            autoWanted.current?.of === convId() ? autoWanted.current.mode : snap.autoMode;
+          // The same for ⇥'s hold, scoped to the line it was pressed on: a delivered line,
+          // a switch or the brain's own push drops the target, so a later ⇥ asks about the
+          // line it sees, not the one that is gone.
+          const holdWanted = ui.useRef<{ of: string; at: number; text: string; held: boolean } | null>(null);
+          if (holdWanted.current !== null) {
+            const want = holdWanted.current;
+            const last = snap.queued.at(-1);
+            if (want.of !== convId()) holdWanted.current = null;
+            else if (!last || snap.queued.length - 1 !== want.at || last.text !== want.text) holdWanted.current = null;
+            else if (last.hold === want.held) holdWanted.current = null;
+          }
+          const shownHeld = (): boolean => {
+            const want = holdWanted.current;
+            const last = snap.queued.at(-1);
+            return want !== null && want.of === convId() && snap.queued.length - 1 === want.at && last?.text === want.text
+              ? want.held
+              : last?.hold === true;
+          };
+          // A `/command` the chat runs itself joins the brain's ↑/↓ history: the verb
+          // appends it with `pushHistory`'s dedup and tells the clients. The pushed read
+          // catches up when the answer lands — over a socket that is one round trip — so an
+          // ↑ pressed in between may still offer the history without it; the line itself
+          // stands as typed.
+          const rememberPrompt = (line: string): void => {
+            void client.pushPrompt(convId(), line).catch(() => { /* the line stands as typed */ });
+          };
+          // The auto mode is the conversation's and moves through the brain; a refusal (a
+          // mode the vocabulary does not hold, a lost brain) is the brain's own words in
+          // the error line, and the mode on screen stays where it was. The line that says
+          // what the mode now is comes with the brain's answer, never before it.
+          const setAutoMode = (mode: AutoMode): Promise<void> => {
+            const id = convId();
+            autoWanted.current = { of: id, mode };
+            return target().setAutoMode(mode).then((fate) => {
+              // The answer belongs to the conversation that asked: the drop rule takes it
+              // out when a /resume moved the screen first. The wish keyed to the asking
+              // id goes with the draw that follows (it reaps a wish of another name).
+              if (fate === null) return;
+              if ('refused' in fate) {
+                if (autoWanted.current?.of === id && autoWanted.current.mode === mode) autoWanted.current = null;
+                setError(fate.refused);
+                host.notify();
+                return;
+              }
+              (host.services as Record<string, any>).showMessage?.(autoSaid(mode, shellAutoRun(host.config as { shell?: unknown })));
+            });
+          };
           // The child the chat is watching, if any: its rows are drawn where the list is, and
           // the session's values below stay the session's. One more subscription, always
-          // made: the watched child's own (its transcript streams from its live snapshot —
-          // a child's rows do not cross the wire alone), else the session's again. What the
-          // session draws when no child is watched is the client's screen above.
+          // made: the watched child rides the push as a `ChildDraw` (its rows and its ask),
+          // and what the session draws when no child is watched is the client's screen.
           const [watching, setWatching] = ui.useState<Watching | null>(null);
           const watchRef = ui.useRef<Watching | null>(null);
-          const watched = watching?.node ?? null;
-          const watchLive = useSyncExternalStore((watched ?? conv).subscribe, (watched ?? conv).getSnapshot);
-          const watchSnap = watching ? (watching.final ?? watchLive) : snap;
-          const messages = snap.messages as ChatMsg[];
+          // The child the push carries: its rows and the ask parked in it (or below it).
+          // A child that ended left the carrier; `finalRows` is what it last drew, kept
+          // when the watch was open on it.
+          const watchChild = watching ? convRef.current?.child(watching.node) : undefined;
+          const watchLastRows = ui.useRef<readonly RowData[] | null>(null);
+          if (watching && watchChild) watchLastRows.current = watchChild.rows;
+          const watchRows: readonly RowData[] = watching ? (watching.finalRows ?? watchChild?.rows ?? watchLastRows.current ?? []) : snap.messages;
+          // The brain's connection, read synchronously for what the field may do and heard
+          // on the stream for what the screen draws. A brain that went away while a turn
+          // ran leaves its answer marked; a reconnect's own rows replace the mark.
+          const [connection, setConnection] = ui.useState<ConnectionState>(client.connection);
+          const cutRef = ui.useRef<{ src: unknown; rows: ChatMsg[] } | null>(null);
+          // The quiet line an answer got back when the brain did not take it: the ask was
+          // settled by another hand (`stale`), the verb refused it, or the reply died with
+          // the connection — in which case nothing is known and the line says so. Display
+          // only and transient, keyed to the ask it names and to the surface whose answer
+          // it was: it clears for a new ask, for an applied answer and when another fate
+          // replaces it, and no save or journal keeps it — `conv.drawnRows` holds the
+          // conversation's own rows alone, and the line is added beside the list at draw.
+          const fateRef = ui.useRef<{ node: string; askId?: string; text: string } | null>(null);
+          const liveRows = snap.messages as ChatMsg[];
+          const cut = interruptedRows(connection, snap.busy, snap.messages);
+          let messages = liveRows;
+          if (cut !== snap.messages) {
+            if (cutRef.current?.src !== snap.messages) {
+              cutRef.current = { src: snap.messages, rows: cut as ChatMsg[] };
+            }
+            messages = cutRef.current.rows;
+          }
+          // What a lost brain says on screen is a line of the host's, redacted like every
+          // other line it draws from something outside.
+          const lostLine = brainLostLine(connection);
+          const standing = lostLine ? redactSecrets(lostLine) : null;
           const streaming = snap.busy !== null;
           const { label: toolLabel, phase, verb, toolCount, turnTokens } = snap.activity;
           const { continueOffer, queued, autoMode } = snap;
@@ -557,10 +722,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const detailsCap = firstGlyph(host.keys.details);
           const emptyNotice = snap.emptyAnswer ? `The turn ended without a final answer — only reasoning came back${detailsCap ? ` (${detailsCap} shows it)` : ''}. Narrow the question, or say "continue".` : '';
           // What the chat drew: its clicks map rows of this list, and the conversation's saves and
-          // notes read it (`Conversation.rows`).
+          // notes read it (the drawn list).
           const drawnRef = ui.useRef<ChatMsg[]>([]);
           drawnRef.current = messages;
-          conv.drawnRows = messages;
           // The last `/memory` listing the person saw: what `/memory accept <n>` may accept.
           const memoryShownRef = ui.useRef<Shown[] | null>(null);
           // `/context` opens a panel in the field's place, like a write confirmation — it
@@ -568,13 +732,27 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // handler; the state is for the render.
           const contextOpenRef = ui.useRef(false);
           const [contextOpen, setContextOpenState] = ui.useState(false);
+          // The `/btw` dialog the person closed: the brain keeps the aside's state for a
+          // fork, and a later dialog (a new btwId) shows on its own.
+          const [btwDismissed, setBtwDismissed] = ui.useState<string | null>(null);
           const setContextOpen = (v: boolean) => { contextOpenRef.current = v; setContextOpenState(v); host.notify(); };
-          // The context reading (`ctx ~N%`, `/context`) kept across draws: it is built
-          // from the conversation's history, its tools and the plugins' screens, and a
-          // keystroke in the field draws the chat again with none of that moved. Built
-          // again when what it was made of differs — the drawn screen, the conversation's
-          // snapshot, its usage, or the panel's being open.
-          const contextReadingRef = ui.useRef<{ snap: unknown; usage: unknown; screenKey: string; open: boolean; read: ContextReading } | null>(null);
+          // The context reading (`ctx ~N%`, `/context`) kept across draws: it is measured
+          // where the history, its tools and the plugins' screens are — the brain — and a
+          // keystroke in the field draws the chat again with none of that moved. Read
+          // again when what it was made of differs — the usage, the summary, or the
+          // panel's being open — one frame behind the push that moved it.
+          const contextReadingRef = ui.useRef<{ usage: unknown; summary: unknown; open: boolean; data: ContextData } | null>(null);
+          ui.useEffect(() => {
+            const held = convRef.current;
+            if (!held) return;
+            let live = true;
+            void held.context().then((data) => {
+              if (!live || !data) return;
+              contextReadingRef.current = { usage: snap.usage, summary: snap.summary, open: contextOpen, data };
+              host.notify();
+            }, () => { /* the next movement asks again */ });
+            return () => { live = false; };
+          }, [snap.usage, snap.summary, contextOpen]);
           // The costs of the last draw's own work, and when a slow draw was last said:
           // a frame's slow line names no part (`src/runtime/frame-stats.ts`), and this is
           // only where the chat spends its half of it. At most one line a second.
@@ -674,19 +852,118 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // Closed, it gives the conversation back: an answer that came behind it is seen
           // (`markSeen`, through a ref — it is defined further down).
           const markSeenRef = ui.useRef<() => void>(() => {});
-          // A registry change while a rename is typed or a delete confirmed is not read
+          // A brain list change while a rename is typed or a delete confirmed is not read
           // then (a reload would drop it); the list catches up on the return to its list
-          // mode (`pickerRows`, through a ref — it is defined further down).
+          // mode by asking the brain again (`refreshPickerRows`, defined below).
           const missedRef = ui.useRef(false);
-          const pickerRowsRef = ui.useRef<(() => SessionRow[]) | null>(null);
+          // A list read started before the picker closes must not open it again.
+          const pickerOpenSeq = ui.useRef(0);
           const setPicker = (value: PickerState | null) => {
-            let next = value;
-            if (!next) missedRef.current = false;
-            else if (next.mode === 'list' && missedRef.current && pickerRowsRef.current) {
+            const next = value;
+            if (!next) { missedRef.current = false; pickerOpenSeq.current++; }
+            else if (next.mode === 'list' && missedRef.current) {
               missedRef.current = false;
-              next = pickerReload(next, pickerRowsRef.current(), next.notice);
+              // The brain's list moved while the list was not being drawn: read it
+              // again rather than draw the rows the last read left behind.
+              const seq = pickerOpenSeq.current;
+              void refreshPickerRows().then((rows) => {
+                const cur = pickerRef.current;
+                if (!cur || cur.mode !== 'list' || pickerOpenSeq.current !== seq) return;
+                const reloaded = pickerReload(cur, rows, cur.notice);
+                pickerRef.current = reloaded; setPickerState(reloaded); host.notify();
+              }, pickerReadFailed);
             }
             pickerRef.current = next; setPickerState(next); if (!next) markSeenRef.current(); host.notify();
+          };
+          // The brain's session list, what the attention badge counts: every row carries
+          // the brain's own attention state — `unseen` (a put-away answer nobody here has
+          // read) and the status of a session that waits. A PARKED session has no live
+          // conversation to read it off, which is exactly the one the badge exists for.
+          // Filled by every read of the list (the picker's own, and the loader's) and
+          // re-read on the brain's movements, coalesced: one read per burst, never one
+          // per row.
+          const badgeRowsRef = ui.useRef<SessionRow[]>([]);
+          const [, setBadgeTick] = ui.useState(0);
+          ui.useEffect(() => {
+            let live = true;
+            let timer: ReturnType<typeof setTimeout> | null = null;
+            const load = (): void => {
+              if (timer !== null) return;
+              timer = setTimeout(() => {
+                timer = null;
+                void client.sessions().then((rows) => {
+                  if (!live) return;
+                  badgeRowsRef.current = rows;
+                  setBadgeTick((n) => n + 1);
+                  host.notify();
+                }, () => { /* a read; the next movement asks again */ });
+              }, 250);
+            };
+            load();
+            const off = client.subscribe(load);
+            return () => { live = false; if (timer !== null) clearTimeout(timer); off(); };
+          }, []);
+          // The list as the picker draws it, as the BRAIN lists it (`client.sessions`): the
+          // brain's statuses (its running work, a genuine foreign lock, its
+          // seen-mark) and the outcome a session declared. The only thing this process adds
+          // is the lock word `here` — a session the brain runs that is not the one on screen.
+          const mapPickerRows = (read: SessionRow[]): SessionRow[] => {
+            // Read at call time: a listener outlives the render whose `snap` it closed
+            // over, and the id mints the rows of the very conversation it names.
+            const mine = client.draw(convId()).sessionId;
+            return read.map((r) => (r.lock === 'ours' && r.id !== mine ? { ...r, lock: 'here' } : r));
+          };
+          // The brain's list, as the picker draws it; every read is a fresh answer — and
+          // the badge counts the very rows the read returned (`sessions` reconciles what
+          // the brain owes at every read).
+          const refreshPickerRows = async (): Promise<SessionRow[]> => {
+            const rows = mapPickerRows(await client.sessions());
+            badgeRowsRef.current = rows;
+            setBadgeTick((n) => n + 1);
+            return rows;
+          };
+          // A read that fails (a brain gone, an old daemon that cannot list sessions) is
+          // said in the chat's own error line rather than disappearing into a rejection.
+          const pickerReadFailed = (e: unknown): void => {
+            setError(e instanceof Error ? e.message : String(e));
+            host.notify();
+          };
+          // An open picker follows the brain: when a session held here is put away (or one
+          // is left to run headless), the list is read again — in its list mode only,
+          // since a reload would drop a rename being typed or a delete being confirmed;
+          // the return to the list catches up (`setPicker`).
+          ui.useEffect(() => client.subscribe(() => {
+            const p = pickerRef.current;
+            if (!p) return;
+            if (p.mode !== 'list') { missedRef.current = true; return; }
+            const seq = pickerOpenSeq.current;
+            void refreshPickerRows().then((rows) => {
+              const cur = pickerRef.current;
+              if (!cur || cur.mode !== 'list' || pickerOpenSeq.current !== seq) return;
+              const reloaded = pickerReload(cur, rows, cur.notice);
+              pickerRef.current = reloaded; setPickerState(reloaded); host.notify();
+            }, pickerReadFailed);
+          }), []);
+          // The statuses of the sessions the brain runs now, from its read side — the
+          // list is read when the picker opens and after a write, but a turn that ends
+          // while the picker covers the chat must move its row at once. A conversation is
+          // matched by its session id first: a client's own `id` may be the process key
+          // it pinned before the session had one.
+          const pickerLive = (state: PickerState): PickerState => {
+            const live = new Map<string, SessionRow['status']>();
+            for (const c of client.snapshot().conversations) {
+              if (c.sessionId) live.set(c.sessionId, c.status);
+              live.set(c.id, c.status);
+            }
+            if (!live.size) return state;
+            let moved = false;
+            const rows = state.rows.map((r) => {
+              const status = live.get(r.id);
+              if (!status || status === r.status) return r;
+              moved = true;
+              return { ...r, status };
+            });
+            return moved ? { ...state, rows } : state;
           };
           // A plugin command's panel (`ctx.openPanel`, src/assistant/command-panel.ts),
           // drawn in the conversation's place as the picker is; null — none. Its rows are
@@ -709,6 +986,55 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           }, [!!panel]);
           const [input, setInput] = ui.useState('');
           const [error, setError] = ui.useState<string | null>(null);
+          // The client's connection reaches the screen on its own stream: the standing
+          // line and the refusal are drawn from it, and a return clears the line it left.
+          ui.useEffect(() => {
+            setConnection(client.connection);
+            // Whether the brain named the conversation this chat draws: the id the brain
+            // gave, never one re-derived from the live object (a conversation first seen
+            // by its key keeps that name after it gains a session id).
+            const owned = (id: string): boolean => id === convId() || id === client.draw(convId()).sessionId;
+            return client.events((ev) => {
+              if (ev.type === 'up') {
+                setConnection('up');
+                host.notify();
+              } else if (ev.type === 'down') {
+                setConnection('down');
+                host.notify();
+              } else if (ev.type === 'refused') {
+                setConnection(`refused(${ev.dialect})`);
+                host.notify();
+              } else if (ev.type === 'openScreen') {
+                // The brain apart asks this client to open a screen: the client's own
+                // screens service decides (never over a draft, a `: line or a waiting
+                // ask), and its answer is what the model reads. A request for a
+                // conversation this screen does not draw opens nothing.
+                if (!owned(ev.id)) {
+                  void client.screenOpened(ev.id, ev.request, { refused: 'Not opened: this session is not on screen — the person is in another one.' });
+                  return;
+                }
+                const screens = (host.services as { screens?: import('../runtime/screens.js').Screens }).screens;
+                void replyForOpen(screens, ev).then((result) => client.screenOpened(ev.id, ev.request, result));
+              } else if (ev.type === 'inbox') {
+                // What landed in the conversation this chat draws while its chat is
+                // closed: counted unread on the footer, and said once per landing beyond
+                // the counter — the first line of the first item and how many more
+                // (AGENTS.md, the inbox contract). One the chat shows needs neither: its
+                // own `◆` rows are the news, and one the chat has left drives nothing.
+                if (!owned(ev.id) || openRef.current) return;
+                unreadRef.current += ev.count;
+                setUnread(unreadRef.current);
+                publish({ unread: unreadRef.current });
+                (host.services as { alert?: (title: string, body?: string) => void }).alert?.('flow-assist', ev.count > 1 ? `${ev.key} (+${ev.count - 1} more)` : ev.key);
+                host.notify();
+              } else if (ev.type === 'writeApplied') {
+                // One marker per chat turn that applied a write: every plugin reloads
+                // what it shows, once. A write of a session this screen does not draw
+                // changes nothing on it.
+                if (owned(ev.id)) void (host.services as { afterWrite?: () => Promise<void> }).afterWrite?.();
+              }
+            });
+          }, [client]);
           // What is open and what is folded (src/assistant/folds.ts): one global
           // state, plus the blocks a click has made an exception of. `details` (^o)
           // is the master switch; a click opens the block under it alone. The
@@ -718,10 +1044,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const [folds, setFoldsState] = ui.useState<FoldState>(allFolded());
           const foldsRef = ui.useRef(folds);
           const setFolds = (s: FoldState) => { foldsRef.current = s; setFoldsState(s); };
-          // The view of each conversation the chat has left (`leave`), read back only
-          // for that same object when it is taken back (`applySessionView`).
-          const viewMemory = ui.useRef<WeakMap<Conversation, ViewMemory> | null>(null);
-          if (!viewMemory.current) viewMemory.current = new WeakMap();
+          // The view of each conversation the chat has left (`leave`), read back when the
+          // same id is taken back (`applySessionView`). Bounded by `KEEP_VIEWS`'s own
+          // ceiling in the order the sessions were left: a screen the person no longer
+          // returns to has no memory to keep.
+          const viewMemory = ui.useRef<Map<string, ViewMemory>>(new Map());
           // What the conversation last said about where it is on the screen — the
           // view reports it, and a click is turned into a row with it.
           const viewportRef = ui.useRef<Viewport | null>(null);
@@ -737,7 +1064,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const watchFoldsRef = ui.useRef(watchFolds);
           const setWatchFolds = (s: FoldState) => { watchFoldsRef.current = s; setWatchFoldsState(s); };
           const watchToEndRef = ui.useRef<(() => void) | null>(null);
-          const watchOffRef = ui.useRef<Array<() => void>>([]);
           // The pager on screen, or null. The pager reads one thing: a background
           // shell's kept output, opened from the shell's row in the work strip or
           // `/agents` (`openJobView`) — never from a chat block, which opens where it
@@ -748,9 +1074,24 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const [pager, setPagerState] = ui.useState<string | null>(null);
           const pagerRef = ui.useRef<string | null>(null);
           const pagerShownRef = ui.useRef(false);
-          // The background shell whose output the pager shows, if it is the pager of one.
-          const jobPagerRef = ui.useRef<{ job: ShellJob; owner: Conversation } | null>(null);
+          // The background shell whose output the pager shows, if it is the pager of one:
+          // the job's name and the brain's last answer, read again while the pager grows.
+          const jobPagerRef = ui.useRef<{ name: string; output: JobOutput } | null>(null);
           const setPager = (id: string | null) => { pagerRef.current = id; if (!id) { pagerShownRef.current = false; jobPagerRef.current = null; } setPagerState(id); if (!id) markSeenRef.current(); };
+          ui.useEffect(() => {
+            if (!pager || !jobPagerRef.current) return;
+            const t = setInterval(() => {
+              const held = jobPagerRef.current;
+              if (!held) return;
+              void target().jobOutput(held.name).then((out) => {
+                if (!out) return;
+                jobPagerRef.current = { name: held.name, output: out };
+                host.notify();
+              }, () => { /* the next tick asks again */ });
+            }, 250);
+            (t as { unref?: () => void }).unref?.();
+            return () => clearInterval(t);
+          }, [pager]);
           // Process indicator: spinner + the seconds of whatever is running NOW.
           // `conv.turnStartedAt` — when the turn started, which is what the finished answer's quiet
           // line says (`· 12.4s`). `conv.segmentStartedAt` — when the thing on the status line started:
@@ -781,9 +1122,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // What is left when the turn ends goes out in order then — the run's end
           // boundary takes the head up in a new turn at once (`afterTurn`); a failed
           // turn puts the texts back into the field instead (`restoreQueue`); ↑ on an empty
-          // field takes the last one back until it is delivered. `conv.queue` is what the
-          // handlers act on (`conv.queueWait` is the rule), the snapshot's `queued` is
-          // what the render draws.
+          // field takes the last one back until it is delivered. The read side's `queued`
+          // is what the handlers act on and what the render draws; the delivery boundary
+          // is the one pure rule (`queueWait`).
           // Prompt history for ↑/↓. `histAt` is the entry on screen (null = the draft),
           // `histShown` is its text — an arrow only replaces the field while it still
           // shows exactly that, so a draft being typed is never lost to a keypress.
@@ -809,20 +1150,27 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The bang level goes to 0, as a message is not a command; a `!`/`!!` draft keeps
           // its bang(s).
           const restoreQueue = () => {
-            const texts = convRef.current!.restoreQueue();
-            if (!texts) return;
-            const draft = bangLevelRef.current && inputRef.current ? encodeBangLine(bangLevelRef.current as 1 | 2, inputRef.current) : inputRef.current;
-            const text = [...texts, draft].filter((t) => t.trim()).join('\n\n');
-            setBangLevel(0);
-            histAt.current = null;
-            histShown.current = '';
-            setField(text);
+            // The queue is the brain's: it hands the lines back and empties itself, and the
+            // field takes them when the verb answers — ahead of whatever was typed meanwhile.
+            // The answer belongs to the conversation that asked: the drop rule takes it out
+            // when a /resume in between put another session's field in front — these lines
+            // are not its.
+            void target().restoreQueue().then((fate) => {
+              if (fate === null) return;
+              if ('refused' in fate || !fate.texts.length) return;
+              const draft = bangLevelRef.current && inputRef.current ? encodeBangLine(bangLevelRef.current as 1 | 2, inputRef.current) : inputRef.current;
+              const text = [...fate.texts, draft].filter((t) => t.trim()).join('\n\n');
+              setBangLevel(0);
+              histAt.current = null;
+              histShown.current = '';
+              setField(text);
+            });
           };
           // ── The auto mode (src/assistant/auto.ts) — how much of a turn runs without
-          // the y/n. This conversation's and nothing else's: it is not in the session
-          // file, so a restart opens on `ask`, and `/clear`, `/resume` and a change of
-          // task put it back there too. `conv.autoMode` is the one value: the confirmation
-          // closure reads it when it runs, and the render draws it from the snapshot.
+          // the y/n. This conversation's and nothing else's: it rides the session file,
+          // so a restart continues it, and `/clear` and `/new` start a fresh one on
+          // `ask`. It is the brain conversation's one value — the confirmation closure
+          // reads it when it runs — and the render draws it from the read side.
           // ── The steps (src/assistant/step.ts) — how the text the model writes between
           // tool calls is drawn. `plugins.assistant.notes` is where a conversation
           // starts, `/notes` moves it for this one only, and `/clear` puts it back
@@ -976,17 +1324,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // continues it. A session gets its id — and its ownership lock — when it
           // first has something to keep; `/clear` starts a new one and leaves the old
           // for `/resume`.
-          const sessDir = sessionsDir(host.config);
-          // The same, for what is bound once and runs later (the picker's re-read on a
-          // registry change).
-          const sessDirRef = ui.useRef<string | null>(null);
-          sessDirRef.current = sessDir;
           // What `/resume` numbers: the current project's sessions, newest first — the
-          // top level's when there is no project. The picker's Tab reaches the others.
-          const resumeList = () => (sessDir ? projectSessions(listSessions(sessDir), conv.currentProject()) : []);
+          // top level's when there is no project — as the BRAIN lists them
+          // (`client.sessions`, the same read the picker draws and the badge counts). The
+          // picker's Tab reaches the other projects.
+          const resumeList = () => projectSessions(badgeRowsRef.current, snap.project ?? null);
           // The chat's commands with `/resume`'s values filled in: the saved sessions,
           // newest first, numbered as `/resume` lists them, each number labelled with
-          // its title. Read when the field is drawn, so the list is the one on disk.
+          // its title. Read when the field is drawn, from the brain's latest list.
           // The plugins' commands marked for the chat (`chat: true`), by the bare name the
           // person types, after the chat's own; a name the chat's own commands have stays
           // the chat's, and the first plugin to claim a name keeps it.
@@ -1005,16 +1350,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           };
           // The agent files, read when asked: the shell's directory now, the plugins
           // that may offer theirs.
-          const agentsFound = () => findAgents({ config: host.config as Record<string, unknown>, cwd: conv.shell.cwd(), plugins: (host.services as Pick<HostServices, 'agentPlugins'>).agentPlugins?.() ?? [] });
+          const agentsFound = () => findAgents({ config: host.config as Record<string, unknown>, cwd: cwdNow() ?? null, plugins: (host.services as Pick<HostServices, 'agentPlugins'>).agentPlugins?.() ?? [] });
           // The skills, read the same way.
-          const skillsFound = () => findSkills({ config: host.config as Record<string, unknown>, cwd: conv.shell.cwd(), plugins: (host.services as Pick<HostServices, 'agentPlugins'>).agentPlugins?.() ?? [] });
+          const skillsFound = () => findSkills({ config: host.config as Record<string, unknown>, cwd: cwdNow() ?? null, plugins: (host.services as Pick<HostServices, 'agentPlugins'>).agentPlugins?.() ?? [] });
           const chatCommandDefs: ChatCommandDef[] = [
             ...CHAT_COMMAND_DEFS.map((c) => (c.name === 'resume'
               ? { ...c, values: () => resumeList().slice(0, 15).map((s, i) => ({ value: String(i + 1), label: s.title || '(untitled)' })) }
               : c.name === 'model'
                 // What the config knows, read when the field is drawn: the reset, the
                 // roles, then the catalogue's ids — each labelled as `/model` says it.
-                ? { ...c, values: () => modelRows(conv.deps.config().ai).map((r) => ({ value: r.name, label: r.label })) }
+                ? { ...c, values: () => modelRows(host.config.ai).map((r) => ({ value: r.name, label: r.label })) }
                 : c.name === 'subagent' || c.name === 'sub'
                 // Only the first word completes, and only an agent: `@` and its names.
                 ? { ...c, complete: (before: string[]) => (before.length ? [] : agentCompletions(agentsFound())) }
@@ -1035,26 +1380,33 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // `:` line is.
           const CD_ARG = /^\/cd(?:\s([\s\S]*))?$/i;
           const chatComplete = (text: string): CompleteResult => {
-            const pathDeps = { cwd: conv.shell.cwd(), roots: shellRoots(host.config as Record<string, unknown>).map(realOf), list: listDirectory, real: realOf };
-            if (bangLevelRef.current) return completePath(text, pathDeps);
+            // A path candidate is resolved against the shell's directory the brain gave;
+            // until it answers, a path offers nothing (a `/command` still completes).
+            const cwd = cwdNow();
+            const pathDeps = cwd === undefined ? null : { cwd, roots: shellRoots(host.config as Record<string, unknown>).map(realOf), list: listDirectory, real: realOf };
+            const noPaths = { head: '', hasSpace: false, best: '', candidates: [] };
+            if (bangLevelRef.current) return pathDeps ? completePath(text, pathDeps) : noPaths;
             const cd = CD_ARG.exec(text);
-            if (cd && cd[1] !== undefined) return completePath(cd[1], { ...pathDeps, dirsOnly: true });
+            if (cd && cd[1] !== undefined) return pathDeps ? completePath(cd[1], { ...pathDeps, dirsOnly: true }) : noPaths;
             return completeSlash(text, chatCommandDefs);
           };
           const sessConf = (host.config.sessions ?? {}) as { resume?: unknown; keep?: unknown; journalDays?: unknown };
+          // Sessions are pruned once a launch, and a fresh start continues the newest one
+          // the brain's own open takes back — the screen adopts the id it answers with.
           const startedRef = ui.useRef(false);
-          if (!startedRef.current && sessDir) {
+          function continueOnStart(): void {
+            if (startedRef.current) return;
             startedRef.current = true;
-            setTimeout(() => {
-              try { pruneSessions(sessDir, Number.isInteger(sessConf.keep) ? Number(sessConf.keep) : KEEP_SESSIONS); } catch { /* not fatal */ }
-              try { sweepJournals(sessDir, typeof sessConf.journalDays === 'number' ? sessConf.journalDays : JOURNAL_DAYS); } catch { /* not fatal */ }
-              if (sessConf.resume === false || drawnRef.current.length) return;
-              // The newest session of the project the shell starts in — of all of them
-              // when that project has none.
-              const c = convRef.current!;
-              let here: string | null = null;
-              try { here = projectHere(c); } catch { /* no project */ }
-              const all = listSessions(sessDir);
+            // The records are the brain's: it prunes the old sessions and sweeps journals
+            // in its own process, on the occasion a launch prunes (src/server/local.ts,
+            // `maintain`). A read-only session root is not fatal. Pruning keeps the newest
+            // sessions, so the one a start continues is not the one it removes.
+            void client.maintain().catch(() => { /* not fatal */ });
+            if (sessConf.resume === false || drawnRef.current.length) return;
+            // The newest session of the project the shell starts in — of all of them
+            // when that project has none — read from the BRAIN's list.
+            const here = client.draw(convId()).project ?? null;
+            void client.sessions().then((all) => {
               const last = pickToContinue(all, here);
               if (!last) {
                 // Nothing here: a new session. Sessions of other projects are one key and
@@ -1066,35 +1418,27 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 }
                 return;
               }
-              // The fingerprint first, stat before the content read just below — see
-              // applySession's own comment for why the order matters.
-              const fp = sessionFingerprint(last.dir, last.id);
-              const s = loadSession(last.dir, last.id);
-              if (!s) return;
-              const outcome = acquireLock(last.dir, s.id, lockToken);
-              if (outcome.status === 'held') {
-                c.pushNote(`Session "${s.title || s.id}" is open in another flow-assist process — started a new one. (lock: ${lockPath(last.dir, s.id)})`);
+              // The brain opens the file (or takes back a live session) under its own lock;
+              // a session another process holds is the brain's refusal, said in the chat.
+              // The fresh session the mount made is retired once another takes the screen:
+              // an empty conversation nobody draws is not left live on the brain.
+              const born = convId();
+              const seq = ++switchSeq.current;
+              void client.openSession(last.id).then((fate) => {
+                if (switchSeq.current !== seq) return;
+                if ('refused' in fate) {
+                  void target().note(`Session "${last.title || last.id}" is open in another flow-assist process — started a new one. (lock: ${lockPath(last.dir, last.id)})`);
+                  host.notify();
+                  return;
+                }
+                adopt(last.id);
+                if (born && born !== last.id) void client.retire(born).catch(() => { /* still at work: the brain keeps it */ });
+                applySessionView({ draft: fate.draft ?? '' });
+                (host.services as Record<string, any>).showMessage?.(`Continued «${last.title || 'the last session'}» — /new starts a new one, /sessions lists them all`);
                 host.notify();
-                return;
-              }
-              // The chat's first conversation, which has done nothing yet (the list is
-              // empty), is the one the session is opened into.
-              c.applySession(s, fp, last.dir); applySessionView(s);
-              (host.services as Record<string, any>).showMessage?.(`Continued «${s.title || 'the last session'}» — /new starts a new one, /sessions lists them all`);
-              host.notify();
-            }, 0);
+              }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
+            }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
           }
-          // Component unmount is the other leaving-the-session trigger (exit, /clear,
-          // /resume are handled at their own sites below): a pending coalesce timer must
-          // not fire into whatever the chat looks like by then, and every live
-          // conversation's last change is written silently and its lock released after it
-          // (`flushAll`).
-          ui.useEffect(() => () => {
-            const c = convRef.current!;
-            if (c.liveTimer) clearTimeout(c.liveTimer);
-            stateFilesRef.current?.stop();
-            registryRef.current!.flushAll();
-          }, []);
           // Exit «arming» by Esc: 0 — not armed; else ms when the first Esc was pressed.
           // A second Esc within the window closes the chat; any other key disarms.
           const [escArmAt, setEscArmAt] = ui.useState(0);
@@ -1107,57 +1451,91 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // `ask_user`: the same kind of pause, but the person picks among options.
           // `conv.question` is what the input handler steps key by key (always current);
           // the snapshot's `pendingQuestion` is what the render draws.
-          // What the conversation reads of this chat: made once, attached once.
-          const portRef = ui.useRef<ViewPort | null>(null);
-          if (!portRef.current) {
-            portRef.current = {
-              // The chat open, and neither the picker, the pager nor a plugin's panel drawn
-              // in its place.
-              showsEnd: () => openRef.current && !pickerRef.current && !pagerRef.current && !panelRef.current && !watchRef.current,
-              open: () => openRef.current,
-              input: () => inputRef.current,
-              // A /command or !command in the field is being run, not drafted (it was
-              // "/clear" itself); a non-zero bang-level field has no leading `!`/`!!`
-              // left to catch by that regex, so its own flag is checked too — it is
-              // not a draft either.
-              draft: () => ((bangLevelRef.current || /^\s*[/!]/.test(inputRef.current)) ? '' : inputRef.current),
-            };
-            conv.attach(portRef.current);
-          }
-          markSeenRef.current = () => convRef.current!.markSeen();
+          // The field's draft, as the session keeps it: a /command or !command being run
+          // is not a draft (it was "/clear" itself); a non-zero bang-level field has no
+          // leading `!`/`!!` left to catch by that regex, so its own flag is checked too.
+          const fieldDraft = (): string => ((bangLevelRef.current || /^\s*[/!]/.test(inputRef.current)) ? '' : inputRef.current);
+          // The draft is the session's, as a save keeps it: a short pause after the last
+          // keystroke sends what the field holds, so a restart restores it.
+          ui.useEffect(() => {
+            const held = convRef.current;
+            if (!held) return;
+            const timer = setTimeout(() => { void held.setDraft(fieldDraft()); }, 150);
+            return () => clearTimeout(timer);
+          }, [input, bangLevel]);
+          markSeenRef.current = () => { void convRef.current?.markSeen(); };
+          // Whether the screen shows this conversation's END right now — the chat is open
+          // and no picker, pager, panel or watch stands in the list's place — and the
+          // brain's claim of it (`show`'s `end`): what lands while the end is on screen is
+          // seen AT its landing; what lands behind a cover or a closed chat stays unread
+          // until the screen shows it again. Re-said when the claim flips and whenever the
+          // drawn conversation changes (an adoption claims its end before the covers are
+          // known).
+          const endClaimedRef = ui.useRef<{ id: string; end: boolean } | null>(null);
+          ui.useEffect(() => {
+            const end = openRef.current && !pickerRef.current && !pagerRef.current && !panelRef.current && !watchRef.current;
+            const id = convRef.current?.id ?? '';
+            const held = endClaimedRef.current;
+            if (held && held.id === id && held.end === end) return;
+            endClaimedRef.current = { id, end };
+            void convRef.current?.show({ end });
+          });
           // The watch (ask-children-spec.md (watching a child)): the chat keeps drawing the session, and
-          // draws `node`'s rows in the list's place. Its listener on `closed` goes first, so
-          // a node that ends from here on is heard, and reads the snapshot again: the rows
-          // told last may come after the listeners are cleared. The subscription redraws the
-          // chat on every change of the node (a child's own `notify` is silent).
+          // draws `node`'s rows in the list's place. The child is not on the read side as a
+          // conversation: its `ChildDraw` rides the session's push, and a node that leaves
+          // the carrier is looked up in the brain's ended list for the verdict it ended in.
           const setWatch = (next: Watching | null) => { watchRef.current = next; setWatching(next); };
-          // A background shell opened: its output as a console block in the pager, growing
-          // while the job prints (the render reads the job at every draw). Opening it reads it.
-          const openJobView = (job: ShellJob, owner: Conversation) => {
-            if (watchRef.current) endWatch();
-            owner.readJob(job);
-            jobPagerRef.current = { job, owner };
-            setPager(JOB_PAGER_ID);
-            host.notify();
-          };
-          const startWatch = (node: Conversation) => {
-            if (watchRef.current) endWatch();
-            const state: Watching = { node, path: watchPath(node), ended: null, final: null, ask: false, stopped: false };
-            const closed = () => {
+          ui.useEffect(() => {
+            const w = watchRef.current;
+            if (!w || w.ended !== null) return;
+            const child = convRef.current?.child(w.node);
+            if (child) return;
+            let live = true;
+            void target().childListing().then((data) => {
+              if (!live) return;
               const cur = watchRef.current;
-              if (!cur || cur.node !== node || cur.ended !== null) return;
-              setWatch({ ...cur, path: watchPath(node), ended: cur.stopped ? endedWord({ outcome: 'stopped' }, null) : endedWord(node.lastEnd, node.closeReason), final: node.getSnapshot(), ask: false });
+              if (!cur || cur.node !== w.node || cur.ended !== null) return;
+              const ended = data?.ended.find((e) => (e.node !== undefined ? e.node === cur.node : e.label === cur.label)) ?? null;
+              setWatch({ ...cur, ended: cur.stopped ? endedWord({ outcome: 'stopped' }, null) : endedWord(ended ? { outcome: ended.outcome } : null, null), ask: false });
               host.notify();
-            };
-            // A later answer of a subagent that stays is read here: the row stops saying
-            // `answered` when the watch opens on it, and while it is open.
-            watchOffRef.current = [node.on('closed', closed), node.subscribe(() => { node.seeAnswer(); host.notify(); })];
-            node.seeAnswer();
+            }, () => { /* the next push asks again */ });
+            return () => { live = false; };
+          }, [snap.version]);
+          // The watch follows its node in the tree: a task that ends hands its children
+          // up, and the breadcrumb is the node's own path then, not the one it opened on.
+          // An answer that lands while the watch is open is read here.
+          ui.useEffect(() => {
+            const w = watchRef.current;
+            if (!w) return;
+            const node = snap.tree.find((n) => n.key === w.node);
+            if (!node) return;
+            const path = treePathOf(snap.tree, w.node);
+            if (path.length && (node.label !== w.label || path.join('\u0000') !== w.path.join('\u0000'))) {
+              setWatch({ ...w, label: node.label, path });
+            }
+            if (w.ended === null && node.answered) void target().answerSeen(w.node);
+          }, [snap.version, snap.tree]);
+          // A background shell opened: its output as a console block in the pager, growing
+          // while the job prints (the pager asks the brain again on a tick). Opening it reads it.
+          const openJobView = (name: string) => {
+            if (watchRef.current) endWatch();
+            void target().jobOutput(name).then((out) => {
+              if (!out) return;
+              jobPagerRef.current = { name, output: out };
+              setPager(JOB_PAGER_ID);
+              host.notify();
+            }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
+          };
+          const startWatch = (node: string, label: string, path: string[]) => {
+            if (watchRef.current) endWatch();
+            const state: Watching = { node, label, path, ended: null, finalRows: null, ask: false, stopped: false };
+            watchLastRows.current = null;
             watchRef.current = state;
             setWatch(state);
-            if (node.closed) closed();
             setWatchFolds(allFolded());
             setPager(null);
+            // A later answer of the node is read here: its row stops saying `answered`.
+            void client.answerSeen(convId(), node);
             host.notify();
           };
           // Ends the watch. `stepBack`: the person's Esc, which lands in the field and counts
@@ -1165,8 +1543,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const endWatch = (stepBack = false) => {
             const w = watchRef.current;
             if (!w) return;
-            for (const off of watchOffRef.current) off();
-            watchOffRef.current = [];
             watchToEndRef.current = null;
             setWatch(null);
             // A request the watch drew is drawn by the session's view from here on: the guard
@@ -1181,11 +1557,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // block draws and takes the keys.
           const endWatchForOwnAsk = () => {
             endWatch();
-            const c = convRef.current!;
-            ownSeenRef.current = c.confirm ?? null;
-            ownArmedAt.current = c.confirm ? askClock.now() : null;
-            questionSeenRef.current = c.question ?? null;
-            questionOverHolder.current = !!c.question;
+            ownSeenRef.current = snap.pendingConfirm;
+            ownArmedAt.current = snap.pendingConfirm ? askClock.now() : null;
+            questionSeenRef.current = snap.pendingQuestion;
+            questionOverHolder.current = !!snap.pendingQuestion;
             questionArmedAt.current = null;
             // As the pager's close: the session's end is on screen.
             markSeenRef.current();
@@ -1193,14 +1568,21 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The notes mode and the folds of a conversation the chat shows: its remembered
           // ones when it left them (`leave`), else a conversation's start — the config's
           // notes mode and everything folded. The pager is closed either way.
-          const restoreView = (of?: Conversation) => {
-            const m = of ? viewMemory.current!.get(of) : undefined;
-            if (m && of) {
+          const restoreView = (of?: string, rows?: ChatMsg[]) => {
+            const m = of ? viewMemory.current.get(of) : undefined;
+            if (m) {
               setNotes(m.notes);
               const folds = recalledFolds(m);
               setFolds(folds);
-              // After the folds: the row counts what is laid out with them.
-              if (m.place) askScroll(anchorRow(of.messages as Parameters<typeof chatRows>[0], rowOpts(folds), m.place));
+              // After the folds: the row counts what is laid out with them, over the
+              // conversation being taken back — the rows drawn here may still be the
+              // one being left's until the next render, so its own rows are asked for.
+              // A take-back lands them in one commit whose follow-to-the-end runs after
+              // this ask, so the ask is made once the list has drawn them.
+              if (m.place) {
+                const at = anchorRow(rows ?? drawn(), rowOpts(folds), m.place);
+                if (rows) setTimeout(() => askScroll(at), 0); else askScroll(at);
+              }
               else toEndRef.current?.(); // left at its end: the list keeps no offset of the one left
             } else {
               setNotes(configNotes()); // its own answer to how the steps are drawn
@@ -1209,96 +1591,161 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             }
             setPager(null);
           };
-          // The chat's half of opening a saved session (`Conversation.applySession` does
-          // the model's first).
-          // `of` is the conversation taken back, when it is one the chat left loaded: its
+          // The chat's half of opening a saved session.
+          // `of` is the conversation taken back, when it is one the chat left: its
           // remembered folds and notes mode replace those two resets.
-          const applySessionView = (s: Session, of?: Conversation) => {
-            restoreView(of);
+          const applySessionView = (s: { draft?: string }, of?: string, rows?: ChatMsg[]) => {
+            restoreView(of, rows);
             dropPanel();
             histAt.current = null;
             setBangLevel(0); // the level is never saved — a restored draft is plain text
-            setField(s.draft);
+            setField(s.draft ?? '');
             // The caret goes back only into the draft it was in: one that grew while the
             // conversation was away has the caret at its end, as any restored draft has.
-            const caret = of ? viewMemory.current!.get(of)?.caret : null;
+            const caret = of ? viewMemory.current.get(of)?.caret : null;
             if (caret && caret.text === s.draft) setCursor(caret.at);
           };
           // ── Esc-exit logic (double Esc) ─────────────────────────────────────────
+          // The arm is read from a ref as well as the state: the second Esc of a pair
+          // may arrive before the render that carries the first, and a key pair must
+          // not need a frame between its presses.
+          const escArmRef = ui.useRef(0);
           const armEsc = () => {
             if (escTimer.current) clearTimeout(escTimer.current);
-            setEscArmAt(Date.now());
+            escArmRef.current = Date.now();
+            setEscArmAt(escArmRef.current);
             // Self-disarm: if after the first Esc nothing is pressed for a while, the
             // arm fades so a stray Esc later does not eject from the chat unintentionally.
-            escTimer.current = setTimeout(() => { setEscArmAt(0); escTimer.current = null; host.notify(); }, 3200);
+            escTimer.current = setTimeout(() => { escArmRef.current = 0; setEscArmAt(0); escTimer.current = null; host.notify(); }, 3200);
           };
           const disarmEsc = () => {
             if (escTimer.current) { clearTimeout(escTimer.current); escTimer.current = null; }
+            escArmRef.current = 0;
             setEscArmAt(0);
           };
-          const escArmed = escArmAt > 0 && (Date.now() - escArmAt) < 3200;
-
-          // A file changed while the app was off is asked about as the app starts.
-          ui.useEffect(() => { const t = setTimeout(() => { void convRef.current!.askConfigChanges(); }, 0); return () => clearTimeout(t); }, []);
+          const escArmedNow = () => escArmRef.current > 0 && (Date.now() - escArmRef.current) < 3200;
+          const escArmed = escArmedNow();
 
           // What the person's screens show now, as the plugins describe it
           // (src/assistant/screen-context.ts). Read fresh for every request — every
-          // round of a turn — and never kept: not in `conv.api`, not in the session.
+          // round of a turn — and never kept in the session.
           const screenNow = (): ContextItem[] => {
             try { return (host.services as { chatContext?: () => ContextItem[] }).chatContext?.() ?? []; } catch { return []; }
           };
-          // The start: the directory is the default (or a restored session's, which
-          // `applySession` sets). A timer made after the session's own start-up timer,
-          // so a continued session is in place first — the start-up only continues one
-          // into an empty list.
+          // Said once per launch, before the project note: the app's start directory —
+          // the one the shell captures, not the one the shell ended up in — was outside
+          // every configured root, so the first one took over. A TOAST (`showMessage`),
+          // not a note: a continued session that starts outside the roots every time it
+          // is opened — restarted daily, say — would otherwise gain one more permanent
+          // row and journal line per launch, forever; the toast is seen and gone, never
+          // part of what a save keeps.
+          const startNoteSaid = ui.useRef(false);
           ui.useEffect(() => {
-            const t = setTimeout(() => {
-              // Said once per launch, before the project note that follows from
-              // `refreshProject`: only when nothing already set the directory (a
-              // continued session's own `shellCwd` decides where it goes instead,
-              // ./sessions.ts `applySession`, whose start-up timer runs first) and the
-              // app's start directory was outside every configured root, so the first
-              // one took over instead. A TOAST (`showMessage`), not `pushNote`: a
-              // continued session that starts outside the roots every time it is
-              // opened — restarted daily, say — would otherwise gain one more
-              // permanent row and journal line per launch, forever; the toast is seen
-              // and gone, never part of what a save or the journal keeps.
-              if (!convRef.current!.shell.saved()) {
-                const note = startNote(host.config as Record<string, unknown>, convRef.current!.shell.start());
-                if (note) (host.services as Record<string, any>).showMessage?.(note);
-              }
-              convRef.current!.refreshProject();
-              // The memory an older host kept in one list moves into the global
-              // workspace once (src/assistant/memory-store.ts), and the person is told —
-              // what was one list for every project is every project's now, and some of
-              // it may belong to one project only.
-              try {
-                // The moved facts are the host's only as part of the first start
-                // (src/assistant/memory-trust.ts): a memory.json that turns up after it is
-                // a file a command could have written, and its facts wait for the person.
-                const firstLook = firstStartPending();
-                const { moved } = migrateMemoryJson(memoryFilePath(host.config), workspaceFor(host.config, null, 'global'));
-                if (firstLook) firstStart(workspaceRoot(host.config));
-                if (moved) {
-                  convRef.current!.pushNote(`Moved ${moved} ${moved === 1 ? 'memory' : 'memories'} from ${tildePath(memoryFilePath(host.config))} into the global workspace, as files — ${moved === 1 ? 'it is' : 'they are'} every project's now. /memory lists them; ask the assistant to move one that belongs to a single project into it.${firstLook ? '' : ` ${moved === 1 ? 'It is' : 'They are'} not sent until you accept ${moved === 1 ? 'it' : 'them'}: /memory accept.`}`);
-                  host.notify();
-                }
-              } catch (e) { (host.services as Record<string, any>).pushLog?.(`[memory] moving memory.json failed: ${(e as Error).message}`); }
-              // Background shells an earlier run left running (a crash): named once, never
-              // stopped — a pid may have been reused since (src/assistant/shell-job.ts).
-              try {
-                registry.jobs.scanLeftovers();
-                const left = registry.jobs.leftoverNote();
-                if (left) { convRef.current!.pushNote(left); host.notify(); }
-              } catch (e) { (host.services as Record<string, any>).pushLog?.(`[shell] reading the background shells' state failed: ${(e as Error).message}`); }
+            if (startNoteSaid.current || snap.shellStart === undefined) return;
+            startNoteSaid.current = true;
+            // One toast line shows one message: the note is said past the launch's own
+            // continuations (the start-up continue greets in the same slot), so the
+            // note is the toast the person is left with — every launch, continued or not.
+            const timer = setTimeout(() => {
+              const note = startNote(host.config as Record<string, unknown>, snap.shellStart);
+              if (note) (host.services as Record<string, any>).showMessage?.(note);
             }, 0);
-            return () => clearTimeout(t);
-          }, []);
+            return () => clearTimeout(timer);
+          }, [snap.shellStart]);
+          // The memory an older host kept in one list moves into the global workspace once
+          // (src/assistant/memory-store.ts), and the person is told — what was one list for
+          // every project is every project's now, and some of it may belong to one project
+          // only. The moved facts are the host's only as part of the first start
+          // (src/assistant/memory-trust.ts): a memory.json that turns up after it is a file
+          // a command could have written, and its facts wait for the person.
+          const memoryMigrated = ui.useRef(false);
+          ui.useEffect(() => {
+            if (memoryMigrated.current || !convRef.current) return;
+            memoryMigrated.current = true;
+            try {
+              const firstLook = firstStartPending();
+              const { moved } = migrateMemoryJson(memoryFilePath(host.config), workspaceFor(host.config, null, 'global'));
+              if (firstLook) firstStart(workspaceRoot(host.config));
+              if (moved) {
+                void convRef.current.note(`Moved ${moved} ${moved === 1 ? 'memory' : 'memories'} from ${tildePath(memoryFilePath(host.config))} into the global workspace, as files — ${moved === 1 ? 'it is' : 'they are'} every project's now. /memory lists them; ask the assistant to move one that belongs to a single project into it.${firstLook ? '' : ` ${moved === 1 ? 'It is' : 'They are'} not sent until you accept ${moved === 1 ? 'it' : 'them'}: /memory accept.`}`);
+                host.notify();
+              }
+            } catch (e) { (host.services as Record<string, any>).pushLog?.(`[memory] moving memory.json failed: ${(e as Error).message}`); }
+          }, [snap.version]);
 
+          // A brain this client cannot reach refuses the person's work. The standing line
+          // already says it in the contract's words (drawn above), so the refusal is one
+          // line: the message stays in the field and no local turn is ever started.
+          const refusedGone = (): boolean => brainLostLine(client.connection) !== null;
+          // What an answer the brain did not take says, quietly and near the answer: the ask
+          // was settled by another hand, the verb refused it — or the reply died with the
+          // connection, in which case the truth is that NOTHING is known (the brain may have
+          // applied the answer with only its reply dead). The line repeats the reply — the
+          // client never invents an outcome, and nothing is sent twice.
+          const answerFate = (fate: AnswerOutcome): string | null =>
+            fate.ok === 'applied' ? null
+              : fate.ok === 'stale' ? 'That answer arrived after the ask was settled — nothing was sent twice.'
+                : fate.ok === 'lost' ? 'The brain did not say whether that answer was taken — the reply died with the connection.'
+                  : `That answer was not taken: ${fate.error}`;
+          // The fate drawn on one surface: it stands beside the list while that surface
+          // holds the ask it names, or none at all — a NEW ask clears it (a fate line never
+          // stands beside one), as an applied answer does.
+          const fateOn = (node: string, openAskId: string | undefined): string | null => {
+            const f = fateRef.current;
+            if (!f || f.node !== node) return null;
+            if (openAskId && openAskId !== f.askId) { fateRef.current = null; return null; }
+            return f.text;
+          };
+          // A reply is written only where the answer was given: the chat's own list for the
+          // conversation's key, the watch panel of the node a scoped answer settled — and
+          // keyed to the ask the answer named.
+          const answered = (node: string, askId: string | undefined, call: Promise<AnswerOutcome>): void => {
+            void call.then((fate) => {
+              if (fate.ok === 'applied') {
+                if (fateRef.current?.node === node) { fateRef.current = null; host.notify(); }
+                return;
+              }
+              const text = answerFate(fate);
+              if (!text) return;
+              fateRef.current = { node, ...(askId ? { askId } : {}), text: redactSecrets(text) };
+              host.notify();
+            }, () => { /* a frame that never left is the standing line's matter, not an answer's fate */ });
+          };
+          // The brain writes a session (the write a turn's end coalesces, asked for at
+          // once). A refusal is the log's, never a line in the person's field: the save is
+          // the chat's bookkeeping, and a fork the write made is the brain's own row. The
+          // id is captured at the call, so the write names the session whose key was
+          // pressed, whatever the screen shows when it lands.
+          const persist = (id: string): void => {
+            // The save writes the field as it is now: send it first when it is this screen's.
+            if (id === convId()) void client.setDraft(id, fieldDraft());
+            void client.persist(id).then((fate) => {
+              if ('refused' in fate) (host.services as Record<string, any>).pushLog?.(`[session] not saved: ${fate.refused}`);
+            }, () => { /* the brain is gone; its standing line says so */ });
+          };
           // A message: the field's text, or the text a caller brings (the host's ask
           // after a `!!command`, `/log`, a queued message); the client starts the turn on
-          // the brain and answers as it is accepted.
-          const send = (text: string | null = null, opts: SendOptions = {}) => client.send(conv.key, text ?? inputRef.current, opts);
+          // the brain and answers as it is accepted. The field goes as the turn starts,
+          // the person's line and a caller's alike, while a follow-up from outside
+          // (`fromInbox`/`hostAsk`) leaves whatever is being typed.
+          const send = (text: string | null = null, opts: SendOptions = {}) => {
+            if (refusedGone()) return Promise.resolve(false);
+            const fromField = text === null;
+            const asked = text ?? inputRef.current;
+            if (fromField) {
+              histAt.current = null;
+              histShown.current = '';
+            }
+            if (fromField || (!opts.fromInbox && !opts.hostAsk)) {
+              setInput(''); inputRef.current = ''; setCursor(0);
+            }
+            setError(null);
+            disarmEsc();
+            const held = convRef.current;
+            if (!held) return Promise.resolve(false);
+            startTicker();
+            return held.send(asked, opts).then((ok) => ok === true, () => false);
+          };
           // A verb the brain client refuses — a chat off a daemon that cannot carry it
           // says so in the field's place, never in silence.
           const refused = (e: unknown): void => {
@@ -1309,15 +1756,52 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // whatever is running now (`conv.segmentStartedAt`), not of the whole turn.
           const startTicker = () => {
             if (tickRef.current) clearInterval(tickRef.current);
-            tickRef.current = setInterval(() => setElapsedMs(Date.now() - convRef.current!.segmentStartedAt), 120);
+            tickRef.current = setInterval(() => setElapsedMs(Date.now() - (convRef.current?.segmentStartedAt ?? Date.now())), 120);
           };
+          // A run's edges, read off the pushed snapshot: a `!`/`!!`/slash command takes
+          // the field the moment it starts (it is in ↑ already), and a run's end stops
+          // the clock, refreshes the diff panel and hands a failed turn's queue back.
+          const prevBusyRef = ui.useRef(snap.busy);
+          ui.useEffect(() => {
+            const before = prevBusyRef.current;
+            const now = snap.busy;
+            prevBusyRef.current = now;
+            if (now !== null && before === null) {
+              if (now === 'shell' || now === 'interactive' || now === 'command') {
+                setField('');
+                setError(null);
+                setBangLevel(0);
+              }
+              startTicker();
+              disarmEsc();
+            }
+            if (now === null && before !== null) {
+              if (tickRef.current) { clearInterval(tickRef.current); tickRef.current = null; }
+              refreshDiff();
+              setElapsedMs(snap.lastEnd && snap.lastEnd.kind !== 'turn' ? snap.lastEnd.ms : 0);
+              if (snap.lastEnd?.outcome === 'failed' && (before === 'turn' || before === 'command')) restoreQueue();
+            }
+          }, [snap.busy, snap.lastEnd]);
+          // A failure the brain said: the field's error line, once per notice. A session
+          // adopted with an older notice of its own does not flash it.
+          const noticeSeenRef = ui.useRef<{ id: string; seq: number }>({ id: convId(), seq: snap.notice?.seq ?? 0 });
+          ui.useEffect(() => {
+            const said = snap.notice;
+            const seen = noticeSeenRef.current;
+            const sameSession = seen.id === convId();
+            if (!said) { noticeSeenRef.current = { id: convId(), seq: 0 }; return; }
+            noticeSeenRef.current = { id: convId(), seq: said.seq };
+            if (!sameSession || said.seq === seen.seq) return;
+            setError(redactSecrets(said.text));
+            host.notify();
+          }, [snap.notice, snap.id]);
           // ── `/diff` ──────────────────────────────────────────────────────────────
           // The one tree the panel reads: the repository the shell stands in — its git
           // top at or above the shell's directory, the whole working tree as `git status`
           // shows it from wherever in it the shell is. Outside git there is nothing to
           // diff, and the panel says so. A move (`!cd`, `/cd`, a tool's own) changes the
           // scope on the next walk.
-          const diffScope = () => diffScopeOf(convRef.current!.shell.cwd());
+          const diffScope = (): string | null => { const cwd = cwdNow(); return cwd === undefined ? null : diffScopeOf(cwd); };
           // One walk of the tree. A walk that is still running takes no second one: the
           // request is remembered and made when it ends, so a burst of events costs one
           // read. An answer from a walk the panel has moved past — closed, or a newer walk
@@ -1328,6 +1812,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const diffTimer = ui.useRef<ReturnType<typeof setTimeout> | null>(null);
           const walkDiff = async () => {
             if (diffBusy.current) { diffAgain.current = true; return; }
+            // A directory the brain has not named yet is no walk at all: the check stands
+            // before the busy flag, so a refused walk leaves no latch behind (`diffAgain`
+            // is only ever set while a walk exists to clear it).
+            const scope = diffScope();
+            if (scope === null) { setDiffLoading(false); return; }
             diffBusy.current = true;
             const seq = ++diffWalked.current;
             if (!diffLoadedRef.current) setDiffLoading(true);
@@ -1339,8 +1828,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // walk's own tops.
               const source = diffSourceRef.current;
               const { sections: raw, gitless, failed } = source === 'turn'
-                ? { sections: lastTurnChanges(convRef.current!.messages, await gitTops(diffScope())), gitless: false, failed: false }
-                : await workingTreeDiff([diffScope()], { base: (top) => diffBaseRef.current.get(top), mode: source });
+                ? { sections: lastTurnChanges(snap.messages as ChatMsg[], await gitTops(scope)), gitless: false, failed: false }
+                : await workingTreeDiff([scope], { base: (top) => diffBaseRef.current.get(top), mode: source });
               if (seq !== diffWalked.current || !diffOpenRef.current) return;
               // A diff is text a token may sit in — a config, a script, a log — so it is
               // redacted before it reaches the state the panel draws from.
@@ -1410,6 +1899,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           };
           const openDiff = () => {
             if (diffOpenRef.current) return;
+            if (cwdNow() === undefined) { setError("the shell's directory is not known yet — the brain has not answered"); host.notify(); return; }
             diffOpenRef.current = true;
             setDiffOpenState(true);
             // The rows are read at once; `loading` covers the wait — the walk runs git
@@ -1527,84 +2017,99 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           }, [diffOpen, open]);
           // The debounce is not an effect's: it must not fire into a component that is gone.
           ui.useEffect(() => () => { if (diffTimer.current) { clearTimeout(diffTimer.current); diffTimer.current = null; } }, []);
-          viewFx.current = {
-            // A subagent below this conversation parked a y/n or had it answered: what is
-            // offered changed, and nothing in this conversation's own snapshot says so.
-            asking: () => { setAskTick((t) => t + 1); host.notify(); },
-            // The live children changed: draw again. The root's own `notify` redraws the host.
-            tree: () => { setAskTick((t) => t + 1); },
-            'turn-start': (ev) => {
-              // The command leaves the field the moment it is submitted, as a sent
-              // message does (it is in ↑ already); what the person types while it runs
-              // is theirs.
-              if (ev.kind === 'command') { setField(''); setError(null); startTicker(); return; }
-              // Only a message from the field touches the field's history walk: a follow-up
-              // turn for the inbox, or one a run's end sent for a queued message, leaves
-              // whatever is being typed, or recalled, as it is.
-              if (!ev.fromInbox && !ev.steered) { histAt.current = null; histShown.current = ''; }
-              // Neither the host's ask nor a follow-up turn came from the field: whatever is
-              // being typed there (keys pressed right as the program handed the terminal
-              // back, a half-written message) stays.
-              if (!ev.hostAsk && !ev.fromInbox && !ev.steered) { setInput(''); inputRef.current = ''; setCursor(0); }
-              // The error line says how the last run ended; a follow-up turn that is not the
-              // person's own leaves it on screen.
-              if (!ev.steered) setError(null);
-              startTicker();
-              disarmEsc();
-            },
-            // A new segment on the status line: its seconds start from 0; and a round that
-            // just ended may have written to the tree the panel draws.
-            activity: () => { setElapsedMs(0); refreshDiff(); },
-            'turn-end': (ev) => {
-              if (tickRef.current) { clearInterval(tickRef.current); tickRef.current = null; }
-              refreshDiff();
-              if (ev.end.kind !== 'turn') setElapsedMs(ev.end.ms); // the command's whole time, as its line last said
-              // A failed run's queue comes back into the field. A stopped one is not
-              // restored: the run's end boundary takes its queue up in a new turn
-              // (`afterTurn`).
-              if (ev.end.outcome === 'failed') restoreQueue();
-            },
-            confirm: (ev) => {
-              if (!ev.request) return;
-              // The session's own y/n, the settings file's included, is what the person must
-              // see: it ends a watch, and is armed as one over a holder is.
-              if (watchRef.current) endWatchForOwnAsk();
-              // The settings file's y/n closes neither a pager nor `/context`.
-              if (ev.host) return;
-              if (contextOpenRef.current) setContextOpen(false);
-              // So does a pager: the y/n is what the person must see and answer.
-              if (pagerRef.current) setPager(null);
-            },
-            // A question is answered in the conversation: a pager over it closes.
-            question: (ev) => {
-              if (ev.parked && pagerRef.current) setPager(null);
-              if (ev.parked && watchRef.current) endWatchForOwnAsk();
-            },
-            notice: (ev) => setError(ev.text),
-            // Landed while the chat is closed: counted unread, and one alert.
-            inbox: (ev) => {
-              if (ev.shown) return;
-              unreadRef.current += ev.items.length;
-              setUnread(unreadRef.current);
-              publish({ unread: unreadRef.current });
-              // Nobody is looking at the chat: say so beyond the footer counter.
-              const first = String(ev.items[0]).split('\n')[0]!.slice(0, 120);
-              (host.services as { alert?: (title: string, body?: string) => void }).alert?.('flow-assist', ev.items.length > 1 ? `${first} (+${ev.items.length - 1} more)` : first);
-            },
-          };
+          // A new segment on the status line: its seconds start from 0; and a round that
+          // just ended may have written to the tree the panel draws.
+          ui.useEffect(() => { setElapsedMs(0); refreshDiff(); }, [snap.segmentStartedAt]);
+          // The live tree moved: the work strip's rows and the job list are read again. The
+          // key is the drawn tree, so a push that changed nothing else costs no read.
+          const treeKey = JSON.stringify(snap.tree);
+          ui.useEffect(() => { setAskTick((t) => t + 1); refreshJobs(); refreshChildren(); }, [treeKey]);
+          // The session's own y/n ends a watch and takes the pager and `/context` with it:
+          // nothing else may stand where the person must answer.
+          const prevConfirm = ui.useRef(snap.pendingConfirm);
+          ui.useEffect(() => {
+            const moved = snap.pendingConfirm !== prevConfirm.current;
+            prevConfirm.current = snap.pendingConfirm;
+            if (!moved || !snap.pendingConfirm) return;
+            if (watchRef.current) endWatchForOwnAsk();
+            // The settings file's y/n closes neither a pager nor `/context`: the change
+            // is not the conversation's own work and waits behind what the person reads.
+            if (snap.pendingConfirm.name === 'config') return;
+            if (contextOpenRef.current) setContextOpen(false);
+            if (pagerRef.current) setPager(null);
+          }, [snap.pendingConfirm]);
+          // A question is answered in the conversation: a pager over it closes.
+          const prevQuestion = ui.useRef(snap.pendingQuestion);
+          ui.useEffect(() => {
+            const moved = snap.pendingQuestion !== prevQuestion.current;
+            prevQuestion.current = snap.pendingQuestion;
+            if (!moved || !snap.pendingQuestion) return;
+            if (pagerRef.current) setPager(null);
+            if (watchRef.current) endWatchForOwnAsk();
+          }, [snap.pendingQuestion]);
 
           // `!command` / `!!command`: refused while anything runs, and said how to use when empty
-          // (the chat's own words); the conversation runs it (src/assistant/conversation-shell.ts).
+          // (the chat's own words). `!` and `!cmd &` run on the brain (`client.shell`); `!!`
+          // hands the TERMINAL to the program, with the brain's directory and environment
+          // (`shellEnv`) and its recording uploaded as data (`recordInteractive`).
           const runShellCommand = (cmd: string, interactive = false): void => {
-            if (conv.busy && (interactive || backgroundCommand(cmd) === null)) { setError('an answer or a command is still running — wait, or stop it with Esc'); return; }
+            // The name the `!!` run keeps: its terminal drives the client's own pair
+            // (`shellEnv` / `recordInteractive`, `src/runtime/chat-target.ts`) at the
+            // terminal's own pace — no one verb to drop — so its completion is keyed like
+            // a one-off call, and is the one hand-guard left in this chat. A plain `!`
+            // never needs the name: its answer is the target's.
+            const id = convId();
+            // The gate is the READ side, never a local conversation: `snap.busy` is what the
+            // brain pushed, and a brain that is gone refuses instead of running anything here.
+            if (client.connection !== 'up') { setError(brainLostLine(client.connection) ?? 'the brain is gone'); return; }
+            if (snap.busy !== null && (interactive || backgroundCommand(cmd) === null)) { setError('an answer or a command is still running — wait, or stop it with Esc'); return; }
             if (!cmd) { setError(interactive ? '!! runs an interactive program with the terminal — e.g. !!git add -p' : '! runs a shell command — e.g. !git status'); return; }
-            // A trailing `&` starts a background shell: the field is free at once.
+            // A refused terminal run gives the command back to an UNTOUCHED field (the person
+            // typed nothing since it left); anything typed meanwhile is theirs and stays.
+            // Both of its callers have kept the screen first, so the field it puts back is
+            // the one it took the command from.
+            const restore = (level: 1 | 2): void => {
+              if (inputRef.current !== '' || bangLevelRef.current !== 0) return;
+              setField(cmd);
+              setBangLevel(level);
+            };
+            // A trailing `&` starts a background shell: the field is free at once. A start the
+            // brain refuses keeps the typed line, as a foreground refusal does.
             const background = interactive ? null : backgroundCommand(cmd);
             if (background !== null) {
-              if (conv.runBackground(background, cmd)) { setField(''); setError(null); setBangLevel(0); }
+              void target().shell(cmd, { background: true }).then((fate) => {
+                // The answer belongs to the conversation that ASKED: the drop rule takes it
+                // out when a /resume in between left another session's field in front —
+                // this refusal is not its.
+                if (fate === null) return;
+                if ('refused' in fate) { setError(fate.refused); return; }
+                setField(''); setError(null); setBangLevel(0);
+                refreshJobs();
+              });
               return;
             }
-            void conv.runShell(cmd, interactive);
+            if (interactive) {
+              // The terminal is the program's from here; the brain holds the conversation busy
+              // from `interactiveStart` until the recording lands. The terminal caps what it
+              // uploads by the CLIENT's `shell.maxChars`; the brain re-caps with its own and
+              // that copy is the model's — configs may diverge.
+              setField(''); setError(null); setBangLevel(0);
+              const svc = host.services as { suspend?: <T>(fn: () => T | Promise<T>) => Promise<T>; interactive?: InteractiveDeps };
+              void runTerminalInteractive(client, id, cmd, {
+                maxChars: shellLimits(host.config as { shell?: unknown }).maxChars,
+                suspend: svc.suspend ?? (async (fn) => fn()),
+                ...(svc.interactive ? { deps: svc.interactive } : {}),
+              }).then((fate) => {
+                if ((convRef.current?.id ?? '') !== id) return;
+                if ('refused' in fate) { restore(2); setError(fate.refused); host.notify(); return; }
+                refreshJobs();
+              });
+              return;
+            }
+            void target().shell(cmd).then((fate) => {
+              if (fate === null) return;
+              if ('refused' in fate) { restore(1); setError(fate.refused); host.notify(); }
+            });
           };
 
           // ── in-chat commands ── `/context` says how full the model's context is,
@@ -1612,47 +2117,97 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // call), `/clear` starts over. There is no `/refresh-context`: the system
           // prompt is assembled anew for every message, so there was nothing to refresh.
 
-          const compactNow = () => conv.compact();
+          const compactNow = (): void => {
+            void target().compact().then((fate) => {
+              // The answer belongs to the conversation that asked: the drop rule.
+              if (fate === null) return;
+              if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); }
+            }, () => { /* a lost brain says so in its own line */ });
+          };
 
           // ── Attaching an image ── a dropped or pasted path, `/image`, Ctrl+V. What the
-          // person attaches goes into the field as a token, `[Image #N]`, at `base` (the
-          // field as it stands, or an empty one for `/image`); a refusal says why, and
-          // nothing is attached — never a file shrunk or dropped quietly.
-          type ImagesRead = { images: false; error: string } | { images: true; loaded: LoadedOk[]; refusal: string | null };
-          const readImages = (paths: string[], base: string): ImagesRead => {
+          // person attaches goes into the field as a token, `[Image #N]`; a refusal says
+          // why — in the brain's own words — and nothing is attached or lost: never a file
+          // shrunk or dropped quietly, never the person's own words overwritten.
+          type ImagesRead = { images: false; error: string } | { images: true; paths: string[] };
+          // The pre-read keeps ONLY the image-vs-text discrimination: a pasted path that is
+          // not an image stays typed text. Every refusal a real image can earn — too big,
+          // a decode failure, images off — is the BRAIN's alone (`attachImage` reads the
+          // file and answers), in its own words: one owner for the policy.
+          const readImages = (paths: string[]): ImagesRead => {
+            const cwd = cwdNow();
+            // A relative path is resolved against the brain's shell directory; before it
+            // answers there is nothing to resolve against, and the paste stays text.
+            if (cwd === undefined) return { images: false, error: "the shell's directory is not known yet — the brain has not answered" };
             const lim = imageLimits(host.config.ai);
-            const loaded = paths.map((p) => loadImageFile(p, conv.shell.cwd(), lim.maxBytes));
+            const probed = paths.map((p) => loadImageFile(p, cwd, lim.maxBytes));
             // A file that is not there, or not an image: these are not images being
-            // attached — a paste of them is text, `/image` names the first.
-            const other = loaded.find((l) => !l.ok && l.reason !== 'too-big');
+            // attached — a paste of them is text, `/image` names the first. A file too big
+            // to load IS one (it sniffed as an image): the brain refuses it, with the
+            // words that own the policy.
+            const other = probed.find((l) => !l.ok && l.reason !== 'too-big');
             if (other && !other.ok) return { images: false, error: other.error };
-            if (!lim.enabled) return { images: true, loaded: [], refusal: IMAGES_OFF };
-            const big = loaded.find((l) => !l.ok);
-            if (big && !big.ok) return { images: true, loaded: [], refusal: big.error };
-            const count = imagesInText(base, conv.images).length + loaded.length;
-            if (count > lim.maxPerMessage) return { images: true, loaded: [], refusal: `a message carries at most ${lim.maxPerMessage} image${lim.maxPerMessage === 1 ? '' : 's'} (ai.images.maxPerMessage) — this one would have ${count}` };
-            return { images: true, loaded: loaded as LoadedOk[], refusal: null };
+            return { images: true, paths };
           };
-          const attach = (loaded: LoadedOk[], base: { value: string; cursor: number }) => {
-            let at = base;
-            for (const l of loaded) at = insertToken(at.value, at.cursor, conv.attachImage(l));
-            tabRef.current = null;
-            histAt.current = null;
-            setInput(at.value); inputRef.current = at.value;
-            setCursor(at.cursor); cursorRef.current = at.cursor;
-            setError(null);
-            disarmEsc();
-            host.notify();
+          // Each token lands in the field AS THE FIELD IS when the brain's answer arrives —
+          // the field is the person's while a reply is on its way (identity at send), so a
+          // typed line is never clobbered by a round trip. `keep` is the person's own text
+          // a refusal puts back: a paste of a path refused is never lost.
+          const attach = (paths: string[], keep: string[] = []) => {
+            // The per-message cap is the MESSAGE's own boundary — the field text it is
+            // counted against exists here and nowhere on the brain.
+            const lim = imageLimits(host.config.ai);
+            const count = imagesNamed(inputRef.current, imageIds()).length + paths.length;
+            const putBack = () => {
+              if (!keep.length) return;
+              // The space of the paste that carried it; the caret follows the words.
+              const text = `${keep.join(' ')} `;
+              const value = inputRef.current.slice(0, cursorRef.current) + text + inputRef.current.slice(cursorRef.current);
+              setInput(value); inputRef.current = value;
+              const at = cursorRef.current + text.length;
+              setCursor(at); cursorRef.current = at;
+            };
+            if (count > lim.maxPerMessage) {
+              setError(`not attached: a message carries at most ${lim.maxPerMessage} image${lim.maxPerMessage === 1 ? '' : 's'} (ai.images.maxPerMessage) — this one would have ${count}`);
+              putBack();
+              host.notify();
+              return;
+            }
+            // The attachment is the brain's: the PATH the person chose goes over the
+            // door, and the brain reads the file and answers the token the field inserts.
+            // The reply belongs to the conversation it was asked of — the drop rule takes
+            // it out when the screen has left it — and lands in the field AS IT IS THEN.
+            const t = target();
+            void (async () => {
+              for (const p of paths) {
+                const fate = await t.attachImage(p);
+                if (fate === null) return;
+                if ('refused' in fate) {
+                  setError(`not attached: ${redactSecrets(fate.refused)}`);
+                  putBack();
+                  host.notify();
+                  return;
+                }
+                const at = insertToken(inputRef.current, cursorRef.current, fate.n);
+                setInput(at.value); inputRef.current = at.value;
+                setCursor(at.cursor); cursorRef.current = at.cursor;
+                tabRef.current = null;
+                histAt.current = null;
+              }
+              setError(null);
+              disarmEsc();
+              host.notify();
+            })();
           };
           // A paste that is paths, all of them images, attaches them. true — handled; false
-          // — the paste is text and goes in as it is (after a refusal is said, too: the
-          // path stays in the field, nothing the person pasted is lost).
+          // — the paste is text and goes in as it is: a path that is not an image stays
+          // typed text, and a refused one is put back as text too, so nothing the person
+          // pasted is lost.
           const pasteImages = (text: string): boolean => {
             for (const paths of pastedPaths(text)) {
-              const r = readImages(paths, inputRef.current);
+              const r = readImages(paths);
               if (!r.images) continue;
-              if (r.refusal) { setError(`not attached: ${r.refusal}`); return false; }
-              attach(r.loaded, { value: inputRef.current, cursor: cursorRef.current });
+              attach(r.paths, paths);
               return true;
             }
             return false;
@@ -1660,7 +2215,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The image on the clipboard. From a key (Ctrl+V, an empty paste) an empty
           // clipboard is a short hint and nothing else; from `/image` it is said in the chat.
           const attachClipboard = (from: 'key' | 'command') => {
-            if (!imageLimits(host.config.ai).enabled) { setError(`not attached: ${IMAGES_OFF}`); return; }
             const read = (host.services as { clipboardImage?: () => ClipboardImage }).clipboardImage ?? (() => readClipboardImage());
             const clip = read();
             if (!clip.ok) {
@@ -1668,132 +2222,89 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               else setError(`not attached: ${clip.error}`);
               return;
             }
-            const base = from === 'command' ? { value: '', cursor: 0 } : { value: inputRef.current, cursor: cursorRef.current };
-            const r = readImages([clip.path], base.value);
+            const r = readImages([clip.path]);
             if (!r.images) { setError('not attached: what the clipboard gave is not an image'); return; }
-            if (r.refusal) { setError(`not attached: ${r.refusal}`); return; }
-            attach(r.loaded, base);
+            // From `/image` the field held the command: the token starts a fresh one.
+            if (from === 'command') { setField(''); cursorRef.current = 0; }
+            // The clipboard has no word of the person's to put back on a refusal: the
+            // brain's own words say why, and nothing lands in the field.
+            attach(r.paths);
           };
           // A field that is a /command or a !command, or in shell mode, is not a message:
           // an image has nowhere to go there, and a pasted path is the command's argument.
           const fieldTakesImages = () => !bangLevelRef.current && !/^\s*[/!]/.test(inputRef.current);
 
           // Switches this chat to a saved session — `/resume <n>` and the picker's ⏎. The
-          // one being left is written first, so it is on the list to come back to; one
-          // another flow-assist process holds is refused with a note naming its lock.
-          // The session already on screen stays as it is: only the view is refreshed. One
-          // still live here (left while it works or waits) is taken back as it is
-          // (`reclaimLive`); any other is read from its file (`openFromFile`).
-          // true — switched.
+          // one being left is written first, so it is on the list to come back to; the
+          // brain opens the file (or takes back a live session) under its own lock, and
+          // the screen adopts the id it answers with. A refusal is the brain's own words.
+          // The session already on screen stays as it is: only the view is refreshed.
+          // true — the switch is taken up.
           // `dir` — the directory its file is in (a list's row says).
-          const openSession = (id: string, title: string, dir: string, fromPicker = false): boolean => {
-            const prev = convRef.current!;
-            if (!sessDir) return false;
-            prev.save();
-            if (id === prev.sessionId) {
-              // No second conversation on its file and no park: its turn and its tasks go on in it,
-              // and its lock stays where it is.
+          const openSession = (id: string, title: string, dir: string, fromPicker = false, remember = ''): boolean => {
+            const prev = convRef.current;
+            if (!prev) return false;
+            persist(prev.id);
+            if (id === snap.sessionId) {
+              // No second conversation on its file and no park: its turn and its tasks go on
+              // in it, and its lock stays where it is.
               setError(null);
-              applySessionView({ draft: prev.port?.draft() ?? prev.keptDraft } as Session);
-              (host.services as Record<string, any>).showMessage?.(`Resumed «${prev.title || 'session'}»`);
+              applySessionView({ draft: fieldDraft() });
+              (host.services as Record<string, any>).showMessage?.(`Resumed «${snap.title || 'session'}»`);
               host.notify();
               return true;
             }
-            return askLeave(prev, () => {
-              const live = registryRef.current!.bySession(id);
-              return live ? reclaimLive(prev, live) : openFromFile(prev, id, title, dir);
+            return askLeave(convId(), () => {
+              const seq = ++switchSeq.current;
+              void client.openSession(id).then((fate) => {
+                if (switchSeq.current !== seq) return;
+                if ('refused' in fate) {
+                  const held = /is open in another flow-assist process/.test(fate.refused);
+                  if (held) {
+                    // A session another process holds is said as a note, naming the lock
+                    // a person can go and clear — and a `/resume` line is done.
+                    void target().note(`Session "${title || id}" is open in another flow-assist process. (lock: ${lockPath(dir, id)})`);
+                    if (/^\s*\//.test(inputRef.current)) setField('');
+                  } else setError(redactSecrets(fate.refused));
+                  if (fromPicker) {
+                    void refreshPickerRows().then((rows) => {
+                      // The row's own title names the session — a brain refusal names its
+                      // id. A held one is the picker's own sentence, as a refused switch
+                      // after the leave question says it.
+                      const notice = held ? `"${title || id}" is open in another flow-assist process — it cannot be opened here` : redactSecrets(fate.refused);
+                      setPicker(pickerReload(pickerStart(rows, snap.project ?? null), rows, notice));
+                    }, pickerReadFailed);
+                  }
+                  host.notify();
+                  return;
+                }
+                // The draft is the brain's: a live session saved it when it was left, and
+                // a parked one carries it in `openSession`'s answer.
+                const left = convRef.current;
+                if (left) leave(left.id);
+                adopt(id);
+                // A session the brain still held live is taken back as it was left: its
+                // folds, notes mode, place and caret, and the draft the brain kept (a
+                // failed turn's queue comes back ahead of it while it is away).
+                applySessionView({ draft: fate.draft ?? '' }, fate.takenBack ? id : undefined, fate.takenBack ? (convRef.current?.snapshot.messages as ChatMsg[]) : undefined);
+                // The `/resume <n>` that led here is ↑'s, in the session it resumed.
+                if (remember) void client.pushPrompt(id, remember);
+                (host.services as Record<string, any>).showMessage?.(`Resumed «${title || 'session'}»`);
+                host.notify();
+              }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
+              return true;
             }, () => {
               // The question took the picker's place; the switch was refused after it (the
               // session is open in another process): the picker comes back with the notice.
               if (!fromPicker) return;
-              const rows = pickerRows();
-              const now = rows.find((r) => r.id === id);
-              setPicker(pickerReload(pickerStart(rows, conv.currentProject()), rows, now?.lock === 'held' ? `"${title || id}" is open in another flow-assist process — it cannot be opened here` : ''));
+              void refreshPickerRows().then((rows) => {
+                const now = rows.find((r) => r.id === id);
+                setPicker(pickerReload(pickerStart(rows, snap.project ?? null), rows, now?.lock === 'held' ? `"${title || id}" is open in another flow-assist process — it cannot be opened here` : ''));
+              }, pickerReadFailed);
             });
           };
-          // A session left while it works or waits is still loaded here, holding its lock: the
-          // chat takes that conversation back, with the draft it kept — never a second one
-          // made from its file. Its folds and notes mode come back as it was left.
-          const reclaimLive = (prev: Conversation, live: Conversation): boolean => {
-            setError(null);
-            leave(prev);
-            registryRef.current!.reclaim(live);
-            const draft = live.keptDraft; // before `adopt`: attaching clears it
-            // The list the chat drew of it before it was left lacks what landed since: until
-            // the next render draws it again, a save writes its own `messages`. Dropped here,
-            // not on detach — a conversation made for `/new` or a switch carries the drawn
-            // list of the one left, read after it was detached.
-            live.drawnRows = null;
-            adopt(live);
-            applySessionView({ draft } as Session, live);
-            (host.services as Record<string, any>).showMessage?.(`Resumed «${live.title || 'session'}»`);
-            host.notify();
-            return true;
-          };
-          const openFromFile = (prev: Conversation, id: string, title: string, dir: string): boolean => {
-            // The fingerprint first, stat before the content read just below — see
-            // applySession's own comment for why the order matters.
-            const fp = sessionFingerprint(dir, id);
-            const s = loadSession(dir, id);
-            if (!s) { setError('that session file cannot be read'); return false; }
-            // Held by another live flow-assist process: refuse and stay put. Own lock
-            // already, or free/stale, and this acquires it — side-effect free when held,
-            // so nothing to undo on the refusal.
-            const outcome = acquireLock(dir, id, lockToken);
-            if (outcome.status === 'held') {
-              prev.pushNote(`Session "${title || id}" is open in another flow-assist process. (lock: ${lockPath(dir, id)})`);
-              // `/resume <n>` in the field is the command, done; from the picker the
-              // field holds the person's draft, which stays.
-              if (/^\s*\//.test(inputRef.current)) setField('');
-              host.notify();
-              return false;
-            }
-            setError(null);
-            // The session opens into a conversation of its own; the one left is parked, or
-            // kept loaded while it works or waits.
-            leave(prev);
-            registryRef.current!.forget(id); // opened here: not owed any more
-            const next = registryRef.current!.create({ turn: prev.turn, verb: prev.verb, drawnRows: prev.drawnRows });
-            adopt(next);
-            next.applySession(s, fp, dir); applySessionView(s);
-            (host.services as Record<string, any>).showMessage?.(`Resumed «${s.title || 'session'}»`);
-            host.notify();
-            return true;
-          };
-          // The list as the picker draws it: a session this process holds that is not the one
-          // on screen — left while it works or waits — reads `here`, with what the
-          // registry says it is doing (`working` while it runs). It reads through refs
-          // only, so the listener below, bound once, reads what is current.
-          const pickerRows = (): SessionRow[] => {
-            const read = sessionRows(sessDirRef.current!, registryRef.current!.lockToken);
-            // A session put away unread that another process holds now, or whose file reads
-            // as read, is no longer owed here, nor is one whose file is gone (`forget` and
-            // `keepUnseen` redraw only when they dropped one). The read covers every project.
-            for (const r of read) if (r.lock === 'held' || (r.lock === 'free' && r.status !== 'done')) registryRef.current!.forget(r.id);
-            registryRef.current!.keepUnseen(read.map((r) => r.id));
-            return read.map((r) => {
-              if (r.lock !== 'ours' || r.id === convRef.current!.sessionId) return r;
-              // What the session is doing comes from the read side's list (the client's
-              // snapshot), never from this process's own registry — a daemon's conversations
-              // say `working` and `waiting` the same way.
-              const status = client.snapshot().conversations.find((c) => c.id === r.id)?.status;
-              return status ? { ...r, lock: 'here', status } : r;
-            });
-          };
-          pickerRowsRef.current = pickerRows;
-          // An open picker follows the registry: when a session held here is put away (or
-          // one is left to run headless), the list is read again — in its list mode only,
-          // since a reload returns to it and would drop a rename being typed or a delete
-          // being confirmed; it catches up on the return to the list (`setPicker`). The
-          // filter stays, and the cursor stays on its session (`pickerReload`).
-          ui.useEffect(() => registryRef.current!.onChange(() => {
-            const p = pickerRef.current;
-            if (!p || !sessDirRef.current) return;
-            if (p.mode !== 'list') { missedRef.current = true; return; }
-            setPicker(pickerReload(p, pickerRows(), p.notice));
-          }), []);
           // The picker: the list is read here, after a rename or a delete, and when the
-          // registry changes (above) — never per keystroke; the filter runs over what was
+          // brain's list changes (above) — never per keystroke; the filter runs over what was
           // read. The conversation in this chat is written first, so it is listed as it is
           // now. A pending y/n or question is answered before anything else: the chat opens
           // on it, and the key is pressed again once it is answered.
@@ -1801,9 +2312,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // Closed, collapsed, or docked with the plugin at the keys: the chat opens and
             // takes the keyboard, or the picker would draw where no key reaches it.
             if (!focusedRef.current) openChat();
-            if (!sessDir) { setError('sessions are not saved here (no sessions directory)'); return; }
-            if (conv.confirm || conv.question) return;
-            conv.save();
+            if (snap.pendingConfirm || snap.pendingQuestion) return;
+            persist(convId());
             // An error left from before would stand in the picker's notice line and hide
             // every notice it gives.
             setError(null);
@@ -1812,14 +2322,38 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             setPager(null);
             dropPanel();
             closeDiff();
-            setPicker(pickerStart(pickerRows(), conv.currentProject()));
+            // The list is the brain's, read when it opens — never per keystroke; the
+            // filter runs over what was read. A picker closed before the answer comes
+            // back stays closed.
+            const seq = pickerOpenSeq.current;
+            void refreshPickerRows().then((rows) => {
+              if (pickerOpenSeq.current === seq) setPicker(pickerStart(rows, snap.project ?? null));
+            }, pickerReadFailed);
           };
           // What a picker key asked for (session-picker.ts' `PickerAction`).
           const pickerAction = (a: PickerAction) => {
             const p = pickerRef.current;
-            if (!sessDir || !p) return;
+            if (!p) return;
             const titleOf = (id: string) => p.rows.find((r) => r.id === id)?.title || id;
-            const dirOf = (id: string) => p.rows.find((r) => r.id === id)?.dir ?? sessDir;
+            const dirOf = (id: string) => p.rows.find((r) => r.id === id)?.dir ?? '';
+            // The list the brain changed, read again, then drawn with what happened. A
+            // read that fails is the chat's error line, never a silent lost notice.
+            const showPickerNotice = (notice: string) => {
+              void refreshPickerRows().then((rows) => {
+                const cur = pickerRef.current;
+                if (cur) setPicker(pickerReload(cur, rows, notice));
+              }, pickerReadFailed);
+            };
+            // The brain names no session it cannot find; the picker's row still knows the
+            // title, so a file gone reads as one sentence rather than a bare id.
+            const refusal = (message: string, title: string): string =>
+              /: no session /.test(message) ? `"${title}" is gone — its file was removed` : message;
+            // A write's fate, drawn: refused by a live brain in its own words, or — when
+            // the connection is what went away — the lost-brain contract's own line.
+            const showWrite = (fate: WriteOutcome, done: string, title: string): void => {
+              if ('refused' in fate) showPickerNotice(brainLostLine(client.connection) ?? refusal(fate.refused, title));
+              else showPickerNotice(done);
+            };
             switch (a.kind) {
               case 'close': setPicker(null); return;
               case 'new': if (startNew()) setPicker(null); return;
@@ -1827,67 +2361,50 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (openSession(a.id, titleOf(a.id), dirOf(a.id), true)) { setPicker(null); return; }
                 // Taken by another process since the list was read: the picker stays,
                 // re-read.
-                const rows = pickerRows();
-                const now = rows.find((r) => r.id === a.id);
-                setPicker(pickerReload(p, rows, now?.lock === 'held' ? `"${titleOf(a.id)}" is open in another flow-assist process — it cannot be opened here` : ''));
+                void refreshPickerRows().then((rows) => {
+                  const cur = pickerRef.current;
+                  if (!cur) return;
+                  const now = rows.find((r) => r.id === a.id);
+                  setPicker(pickerReload(cur, rows, now?.lock === 'held' ? `"${titleOf(a.id)}" is open in another flow-assist process — it cannot be opened here` : ''));
+                }, pickerReadFailed);
                 return;
               }
               case 'rename': {
+                // The brain owns the title: a live session's own conversation carries it,
+                // a parked session's file is written under its lock. A refusal is the
+                // brain's own words, drawn as the notice.
                 const title = cutTitle(a.title);
-                // A session a conversation here holds — this chat's, or one held for its
-                // background tasks — is renamed through that conversation, so its own saves
-                // keep the new title; any other through its file.
-                const live = registryRef.current!.bySession(a.id);
-                let outcome = 'renamed';
-                if (live) { live.title = title; live.save(); }
-                else outcome = renameSession(dirOf(a.id), a.id, title, lockToken);
-                const notice = outcome === 'held' ? `"${titleOf(a.id)}" is open in another flow-assist process — it cannot be renamed here`
-                  : outcome === 'missing' ? `"${titleOf(a.id)}" is gone — its file was removed`
-                  : outcome === 'ours' ? `"${titleOf(a.id)}" could not be renamed here — this process holds its lock`
-                  : `Renamed to «${title}»`;
-                setPicker(pickerReload(p, pickerRows(), notice));
+                void client.rename(a.id, title).then(
+                  (fate) => showWrite(fate, `Renamed to «${title}»`, titleOf(a.id)),
+                  pickerReadFailed,
+                );
                 return;
               }
               case 'delete': {
-                const done = removeSession(dirOf(a.id), a.id, lockToken);
-                if (done === 'deleted') dropEmptyDirs(dirOf(a.id), sessDir); // a project's last one
-                const notice = done === 'deleted' ? `Deleted «${titleOf(a.id)}»`
-                  : done === 'held' ? `"${titleOf(a.id)}" is open in another flow-assist process — it cannot be deleted`
-                  : a.id !== conv.sessionId ? `"${titleOf(a.id)}" is still open here — it cannot be deleted until it is put away (when its turn, its children and its background shells have ended, and any subagent you started is stopped)`
-                  : `"${titleOf(a.id)}" is the session in this chat — it cannot be deleted from here`;
-                setPicker(pickerReload(p, pickerRows(), notice));
+                void client.remove(a.id).then(
+                  (fate) => showWrite(fate, `Deleted «${titleOf(a.id)}»`, titleOf(a.id)),
+                  pickerReadFailed,
+                );
                 return;
               }
               case 'move': {
                 // The picker itself already refused a held row, this chat's own, and one
-                // already here (session-picker.ts, purely, off the row it read); this
+                // already here (session-picker.ts, purely, off the row it read); the brain
                 // re-checks all three with the lock, since that row can be stale by the
-                // time the key lands, and does the actual move (sessions.ts).
-                const from = dirOf(a.id);
-                const dest = conv.currentProject();
-                const outcome = moveSessionToProject(from, a.id, sessDir, dest, lockToken);
-                if (outcome === 'moved') {
-                  dropEmptyDirs(from, sessDir); // the project's last session there, its mirror dir too
-                  // A background task, or a fork, still writing to this id by its OLD home
-                  // would otherwise miss it (sessions-journal-spec.md, "sessions per project" — `conv.homes`).
-                  if (conv.homes.has(a.id)) conv.homes.set(a.id, projectHome(sessDir, dest));
-                }
-                const notice = outcome === 'moved' ? `Moved «${titleOf(a.id)}» to ${dest ? tildePath(dest) : 'no project'}`
-                  : outcome === 'held' ? `"${titleOf(a.id)}" is open in another flow-assist process — it cannot be moved`
-                  : outcome === 'ours' && a.id !== conv.sessionId ? `"${titleOf(a.id)}" is still open here — it cannot be moved until it is put away (when its turn, its children and its background shells have ended, and any subagent you started is stopped)`
-                  : outcome === 'ours' ? `"${titleOf(a.id)}" is the session in this chat — switch away first`
-                  : outcome === 'here' ? `"${titleOf(a.id)}" is already in this project`
-                  : outcome === 'missing' ? `"${titleOf(a.id)}" is gone — its file was removed`
-                  : `"${titleOf(a.id)}" could not be moved — a session already exists there`;
-                setPicker(pickerReload(p, pickerRows(), notice));
+                // time the key lands, and does the actual move.
+                const dest = snap.project ?? null;
+                void client.moveToProject(a.id, dest).then(
+                  (fate) => showWrite(fate, `Moved «${titleOf(a.id)}» to ${dest ? tildePath(dest) : 'no project'}`, titleOf(a.id)),
+                  pickerReadFailed,
+                );
                 return;
               }
             }
           };
-          // The caret with the text `detach` will keep as the draft (`port.draft()`: nothing
-          // for a /command or a `!` line), or null when there is none to place it in.
+          // The caret with the text the chat keeps as the draft (nothing for a /command or
+          // a `!` line), or null when there is none to place it in.
           const draftCaret = (): ViewMemory['caret'] => {
-            const text = portRef.current!.draft();
+            const text = fieldDraft();
             return text ? { text, at: cursorRef.current } : null;
           };
           // Leaving a session (`/new`, a switch) that has background shells running asks once,
@@ -1896,81 +2413,132 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // picker — and Esc stays where it is. Without any it just goes. `go` is the leave;
           // the answer runs it. true while the question is up too: the switch is taken over by
           // it (a picker closes), not refused.
-          const askLeave = (prev: Conversation, go: () => boolean, refused?: () => void): boolean => {
-            if (!prev.shownJobs().length) return go();
-            if (prev.confirm || prev.question) { setError('background shells are running — answer the question that waits first, then leave'); return false; }
-            const done = (stop: boolean) => {
-              if (stop) for (const j of prev.shownJobs()) (j.owner as Conversation).killJob(j, 'person');
-              dropPanel();
-              if (!go()) refused?.();
+          const askLeave = (prev: string, go: () => boolean, refused?: () => void): boolean => {
+            // The list is the brain's (`jobs`), not a local conversation's: the same
+            // set the work picker draws. The answer is awaited before the leave is decided
+            // — a cold cache, as on a fresh attach, must not let a session with running
+            // shells go unasked ("askLeave lists the shells before a session is left").
+            // The read is the leaving conversation's own target: if the screen is gone
+            // before it lands, the question is nobody's and the drop rule takes it out.
+            const at = prev;
+            void target().jobs().then((rows) => {
+              if (rows === null) return;
+              // The rows the question and both keys speak about: the list read for THIS ask.
+              const running = rows.filter((r) => r.running);
+              if (!running.length) {
+                if (!go()) refused?.();
+                host.notify();
+                return;
+              }
+              if (snap.pendingConfirm || snap.pendingQuestion) {
+                setError('background shells are running — answer the question that waits first, then leave');
+                host.notify();
+                return;
+              }
+              const done = (stop: boolean) => {
+                if (stop) for (const j of running) void client.killJob(at, j.id);
+                dropPanel();
+                fetchJobs(at);
+                if (!go()) refused?.();
+                host.notify();
+              };
+              openPanel({
+                title: 'Background shells are running — stop them, or keep them running?',
+                follow: true,
+                rows: () => running.map((j) => ({ id: j.id, text: `${j.id} · ${j.command.replace(/\s+/g, ' ').slice(0, 80)} running`, detail: formatDuration(j.ms) })),
+                keys: [
+                  { key: 's', label: 'stop', run: () => { done(true); return undefined; } },
+                  { key: 'k', label: 'keep running', run: () => { done(false); return undefined; } },
+                ],
+              });
               host.notify();
-            };
-            openPanel({
-              title: 'Background shells are running — stop them, or keep them running?',
-              follow: true,
-              rows: () => prev.shownJobs().map((j) => ({ id: j.id, text: `${j.id} · ${j.command.replace(/\s+/g, ' ').slice(0, 80)} running`, detail: formatDuration(j.ms) })),
-              keys: [
-                { key: 's', label: 'stop', run: () => { done(true); return undefined; } },
-                { key: 'k', label: 'keep running', run: () => { done(false); return undefined; } },
-              ],
+            }, (e) => {
+              // The brain did not answer: the shells are unknown, so the session is not
+              // left under them. The refusal is the chat's own error line.
+              setError(redactSecrets(`the shells are unknown — the session stays: ${(e as Error).message}`));
+              host.notify();
             });
             return true;
           };
-          // The chat leaves `prev` for another: its view handlers go, and the registry parks it
-          // — or, while it works or waits, keeps it loaded and headless until it is quiescent
-          // (`retire`).
-          const leave = (prev: Conversation) => {
+          // The chat leaves `prev` for another: its clock, listings and panels go, and its
+          // folds and notes mode are remembered for when the same session comes back. The
+          // key is the SESSION's own id — what the picker and `/resume` name it by — not
+          // the handle's, which is pinned to a process key before a session has one.
+          const leave = (prev: string) => {
             endWatch();
-            unbindView(prev);
             // The clock, the `/memory` listing, an open `/context` and the diff panel are the
-            // session on screen's: a left one's `turn-end` reaches no view to stop the clock, and a
-            // number from a listing names that session's facts.
+            // session on screen's.
             if (tickRef.current) { clearInterval(tickRef.current); tickRef.current = null; }
             setElapsedMs(0);
             memoryShownRef.current = null;
             if (contextOpenRef.current) setContextOpen(false);
             closeDiff();
-            // Before `detach`: the folds and notes mode still describe `prev`.
-            viewMemory.current!.set(prev, rememberView(foldsRef.current, notesRef.current, viewportRef.current && !viewportRef.current.atEnd ? rowAnchor(drawn(), rowOpts(foldsRef.current), viewportRef.current.scrollTop) : null, draftCaret()));
-            prev.detach(portRef.current!);
-            registryRef.current!.retire(prev);
+            viewMemory.current.set(snap.sessionId ?? prev, rememberView(foldsRef.current, notesRef.current, viewportRef.current && !viewportRef.current.atEnd ? rowAnchor(drawn(), rowOpts(foldsRef.current), viewportRef.current.scrollTop) : null, draftCaret()));
+            while (viewMemory.current.size > KEEP_VIEWS) viewMemory.current.delete(viewMemory.current.keys().next().value!);
+            void client.setDraft(prev, fieldDraft());
+            // A session left at rest is parked — written and its lock released. One with a
+            // turn, a command or a shell still running stays live and headless, shown as
+            // working in the picker, and is parked once that work is done.
+            void client.retire(prev).catch(() => { /* the brain's own list says it moved */ });
           };
-          // Leaves the conversation on screen for a new one: the chat's listeners and port move to
-          // it, and it is what the chat draws from the next render on (and what this render's
-          // handler reaches at once).
-          const adopt = (next: Conversation) => {
+          // Leaves the conversation on screen for the id the brain answered with: the
+          // handle the screen held is disposed (its answers drop), the new one is what the
+          // chat draws from the next render on (and what this render's handler reaches at
+          // once), and the brain's on-screen pointer follows.
+          const adopt = (id: string) => {
             endWatch();
-            const port = portRef.current!;
-            convRef.current?.detach(port);
-            // One taken back was unbound when it was left and is bound again here.
-            if (!unbindRef.current.has(next)) bindView(next);
+            convRef.current?.dispose();
+            const next = new ChatTarget(client, id);
             convRef.current = next;
-            registryRef.current!.show(next);
-            conv = next;
-            next.attach(port);
+            switchSeq.current++;
+            void next.show();
+            setScreenEpoch((n) => n + 1);
             // One taken back while it works shows its clock again, from its segment.
-            if (next.busy) { setElapsedMs(Date.now() - next.segmentStartedAt); startTicker(); }
+            if (next.busy) { setElapsedMs(Date.now() - (next.segmentStartedAt ?? Date.now())); startTicker(); }
           };
           // A fresh conversation in this chat — `/clear` and `/new` both. `/clear` closes the one
           // left (what it ran is stopped; a late callback journals where it happened and draws
-          // nothing); `/new` leaves it (`leave`). The person's ↑/↓ history, the turn counter,
-          // the last verb and the list as last drawn carry over — they are the chat's field's
-          // and status line's, and what the chat showed. After `/new` the history is a copy: the
+          // nothing); `/new` leaves it (`leave`). The person's ↑/↓ history carries over — it is
+          // the chat's field's and status line's. After `/new` the history is a copy: the
           // session left still pushes what it delivers mid-turn, which is not this one's.
-          const renew = (prev: Conversation, reason: 'clear' | 'new') => {
+          const renew = (prev: ChatTarget, reason: 'clear' | 'new') => {
+            // The ↑/↓ history the fresh conversation opens with is the brain's, read the
+            // way the field reads it; `/new` copies it. The brain sets it on the session it
+            // makes — the screen writes none of it into a live object.
+            const history = promptsNow();
+            const at = prev.id;
+            const carry = { prompts: reason === 'new' ? [...history] : history, carryFrom: at };
+            // A fresh session of the brain's own; the chat adopts the id its answer names
+            // while the screen still shows the session left above. A second switch that
+            // happened meanwhile owns the screen, and the drop rule keeps this answer from
+            // it. A /clear's refusal is said after the reset: the screen it happened to is
+            // gone, and resetView clears the field's error line.
+            const start = (closeFate: WriteOutcome | null) => {
+              void prev.newSession(carry).then((made) => {
+                // The answer adopts the id it names for the screen that ASKED.
+                if (made === null) return;
+                adopt(made.id);
+                resetView();
+                if (closeFate && 'refused' in closeFate) { setError(redactSecrets(closeFate.refused)); host.notify(); }
+              }, (e) => {
+                // The session stays on screen, and the failure is its outcome: the
+                // screen is reset (the field and the error line were the one left's)
+                // and ONE redacted line says what happened, after the reset that would
+                // otherwise clear it. A rejection for a screen that left is dropped by
+                // the same rule (the verb answers null then, never a rejection).
+                resetView();
+                setError(redactSecrets((e as Error).message));
+                host.notify();
+              });
+            };
             // `/new` leaves the session as it is (parked, or kept while it works or waits);
-            // `/clear` closes it, and its tasks stop with it.
-            if (reason === 'new') leave(prev);
-            else { unbindView(prev); prev.close(reason); }
-            const next = registryRef.current!.create({ prompts: reason === 'new' ? [...prev.prompts] : prev.prompts, turn: prev.turn, verb: prev.verb, drawnRows: prev.drawnRows });
-            adopt(next);
-            next.startFresh();
-            // A plugin's news held for the stopped turn's end lands now, under the fresh rows:
-            // the news is the host's, said to the person, so it follows the person to the new
-            // session — after `/new` too, where the turn goes on in the one left.
-            const held = prev.laterNotes; prev.laterNotes = [];
-            for (const n of held) next.pluginNote(n);
-            resetView();
+            // `/clear` writes it, marks its file closed and releases its lock — the brain's
+            // close verb — and its tasks stop with it. The new session follows the close on
+            // the same door, so the brain has put the one away before the other begins.
+            if (reason === 'new') { leave(at); start(null); }
+            else {
+              void prev.close('clear').then((fate) => start(fate), (e) => start({ refused: redactSecrets((e as Error).message) }));
+            }
           };
           // The chat's half of a fresh conversation: the field, its bang level, the notes mode, the
           // folds, the pager, the diff panel, the error line, the clock.
@@ -1991,47 +2559,39 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // `/new`: a fresh session, the one being left written and kept as it is — not
           // closed (what `/clear` does), so a restart with nothing said since continues
           // it. A turn or a `!command` still running goes on in the session left.
-          const startNew = (): boolean => askLeave(convRef.current!, () => {
-            const prev = convRef.current!;
-            prev.save();
+          const startNew = (): boolean => askLeave(convId(), () => {
+            const prev = convRef.current;
+            if (!prev) return false;
+            persist(prev.id);
             renew(prev, 'new');
             (host.services as Record<string, any>).showMessage?.('New session — /sessions lists the others');
             return true;
           });
           // A fork's switch, one flow for `/fork` and the aside's fork key: the chat
-          // leaves the session for the branch it is handed and adopts it, then the view
-          // resets. A plugin's news held for the turn's end follows the person, as after
-          // `/new` — the news is the host's, said to them.
-          const forkTo = (prev: Conversation, branch: Conversation): boolean => {
+          // leaves the session for the branch the brain made and adopts it, then the view
+          // resets.
+          const forkTo = (prev: string, branch: string): boolean => {
             leave(prev);
             adopt(branch);
-            const held = prev.laterNotes;
-            prev.laterNotes = [];
-            for (const n of held) branch.pluginNote(n);
             resetView();
             return true;
           };
           // A `/btw` fork, one flow for the aside's fork key and the dialog's fork
-          // action (`ui.btw dialog`): `prev.btwFork` builds the branch at the question
-          // of the exchange `id` names and the switch above adopts it. A fork that
-          // refuses says why, in its note.
+          // action (`ui.btw dialog`): the brain builds the branch at the question of the
+          // exchange `id` names and the switch above adopts the id it answers with. A
+          // fork that refuses says why, in the brain's own words.
           const forkAside = (id: string): void => {
-            askLeave(convRef.current!, () => {
-              const prev = convRef.current!;
-              prev.save();
-              let fork: ReturnType<Conversation['btwFork']>;
-              try {
-                fork = prev.btwFork(id);
-              } catch (e) {
-                setError(redactSecrets(`fork: ${(e as Error).message}`));
-                return false;
-              }
-              if (!fork.ok) {
-                prev.pushNote(fork.reason === 'gone' ? BTW_GONE_NOTE : BTW_UNFINISHED_NOTE);
-                host.notify();
-                return false;
-              }
-              return forkTo(prev, fork.branch);
+            askLeave(convId(), () => {
+              const at = convId();
+              persist(at);
+              // The aside's id is what the brain forks at; a gone or unfinished aside is
+              // refused in the brain's own words, drawn as the chat's error line.
+              void target().fork('btw', id).then((fate) => {
+                if (fate === null) return;
+                if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); return; }
+                forkTo(at, fate.id);
+              }, (e) => { setError(redactSecrets((e as Error).message)); });
+              return true;
             });
           };
 
@@ -2041,7 +2601,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const openPanel = (spec: PanelSpec) => {
             if (!isPanelSpec(spec)) return;
             if (!focusedRef.current) openChat();
-            if (conv.confirm || conv.question) return;
+            if (snap.pendingConfirm || snap.pendingQuestion) return;
             setError(null);
             setPager(null);
             setPicker(null);
@@ -2183,18 +2743,45 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // block takes the keyboard), Enter opens a shell's output in the pager, and
           // `ctrl+d` kills a shell or stops a subagent after the question that stands in
           // its row's place (`stopQuestion`, the strip's own words and its own stop route).
-          // Every shell of a conversation's subtree the registry still holds: the running
-          // ones and the ended records each conversation keeps (`shell_list`'s view of
-          // them), with the conversation that owns each.
-          const workShells = (asked: Conversation): Map<string, { job: ShellJob; owner: Conversation }> => {
-            const map = new Map<string, { job: ShellJob; owner: Conversation }>();
-            const walk = (c: Conversation) => {
-              for (const job of [...c.jobs.values(), ...c.endedShellJobs]) map.set(job.id, { job, owner: c });
-              for (const child of c.children) walk(child);
-            };
-            walk(asked);
-            return map;
+          // The live tree's subagent rows, in the tree's own order: the listing, the work
+          // strip and the agents panel all count the same nodes by the same node key.
+          const runningNodes = (tree: readonly import('../server/protocol.js').TreeNodeData[]): Array<{ node: string; label: string; kind: 'task' | 'subagent'; status: 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle'; startedAt: number | null; until: number | null; answered?: boolean }> =>
+            tree.filter((n) => n.kind !== 'shell').map((n) => ({
+              node: n.key, label: n.label, kind: n.kind as 'task' | 'subagent', status: n.status,
+              startedAt: n.startedAt, until: n.until, ...(n.answered ? { answered: true } : {}),
+            }));
+          // The labels from the session down to one tree node (the watch's breadcrumb).
+          const treePathOf = (tree: readonly import('../server/protocol.js').TreeNodeData[], key: string): string[] => {
+            const stack: Array<{ depth: number; label: string }> = [];
+            for (const n of tree) {
+              while (stack.length && stack[stack.length - 1]!.depth >= n.depth) stack.pop();
+              stack.push({ depth: n.depth, label: n.label });
+              if (n.key === key) return stack.map((s) => s.label);
+            }
+            return [];
           };
+          // Every shell of a conversation's subtree the brain lists: the running ones and
+          // the ends nobody has opened yet.
+          const workShells = (asked: string): Map<string, JobRow> => {
+            fetchJobs(asked);
+            return new Map(jobRows(asked).map((r) => [r.id, r]));
+          };
+          // The children that ended and the shells whose rows left the tree: the `children`
+          // read, kept for the listing and the `/agents` panel and asked again when the
+          // tree moves. The live rows come from the push carrier.
+          const endedChildrenRef = ui.useRef<ChildrenData>({ running: [], ended: [], endedShells: [] });
+          const refreshChildren = (): void => {
+            const held = convRef.current;
+            if (!held) return;
+            void held.childListing().then((data) => {
+              if (!data) return;
+              endedChildrenRef.current = data;
+              host.notify();
+            }, () => { /* the next tree movement asks again */ });
+          };
+          // An ended child's row keeps the end's own numbers: `ms`/`tokens` are the brain's
+          // (absent when the end reported none), never a zero the screen writes over them.
+          const endedChildRows = () => endedChildrenRef.current.ended;
           // The picker's rows over a conversation's subtree — the subagent tree and the
           // session's background shells, as `workRows` lays them out — and, from the same
           // walk, how many of them wait on the PERSON. The picker draws the rows, the `↓`
@@ -2203,23 +2790,24 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // `asking` is that predicate — `offeredWithin`, which takes a y/n below and an
           // ask routed to the person, and NOT a question routed to a model (a child of a
           // subagent asks its parent's chain, not the person).
-          const workRowsOf = (asked: Conversation): { rows: WorkRow[]; waiting: number } => {
+          const workRowsOf = (asked: ChatTarget): { rows: WorkRow[]; waiting: number } => {
             // The subagents: the live tree as rows, with the label path each node sits on
             // (the depth-first walk rebuilds it from the stack) and its state words. One
             // that waits on the person — its own y/n or a question put to it — is flagged,
             // and its row says so.
             const subs: WorkSub[] = [];
             const stack: { depth: number; label: string }[] = [];
-            for (const n of asked.tree()) {
+            for (const n of asked.tree) {
               if (n.shell) continue;
               while (stack.length && stack[stack.length - 1]!.depth >= n.depth) stack.pop();
               stack.push({ depth: n.depth, label: n.label });
-              // One row's `asking` is the SAME predicate Enter closes on (`offeredWithin`
-              // — a request parked in the node or below it reaching the person): a row
-              // marked `? waiting for you` always lands the keyboard on that request, and
-              // an unmarked one always watches.
-              const who = asked.nodeByKey(n.key);
-              const asking = !!who && !!asked.offeredWithin(who);
+              // One row's `asking` is the SAME predicate Enter closes on: a request parked
+              // in the node or below it reaching the person — a row marked `? waiting for
+              // you` always lands the keyboard on that request, and an unmarked one always
+              // watches. The tree's own `asks` flag answers where the watch's draw budget
+              // leaves the node without a `ChildDraw`.
+              const child = asked.child(n.key);
+              const asking = !!n.asks || !!child?.ask;
               subs.push({
                 key: n.key,
                 path: stack.map((s) => s.label),
@@ -2236,16 +2824,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             }
             // The shells: one row each, `<state> — <owner>`; the conversation's own are
             // the chat's.
-            const jobs: WorkJob[] = [...workShells(asked).values()].map(({ job, owner }) => ({
+            const jobs: WorkJob[] = [...workShells(asked.id).values()].map((job) => ({
               id: job.id,
               command: job.command.replace(/\s+/g, ' ').trim(),
-              state: job.statusText,
-              owner: owner.parent ? owner.label : 'this chat',
+              state: job.state,
+              owner: job.owner ?? 'this chat',
             }));
             return { rows: workRows(subs, jobs, Date.now()), waiting: subs.filter((s) => s.asking).length };
           };
           const openWork = () => {
-            const asked = conv;
+            const asked = target();
             // The tab the strip shows: Subagents, or Shells for a session with no
             // subagent and shells to show. `←`/`→` switch between the two, and the cursor
             // lands on the new tab's first row (`PanelKeyDef.reset`).
@@ -2257,21 +2845,21 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // tree's own words, kept for a row that ends while its question is up.
             type Pending = { kind: 'shell'; id: string } | { kind: 'sub'; key: string; label: string; below: number };
             let pending: Pending | null = null;
-            const shells = () => workShells(asked);
+            const shells = () => workShells(asked.id);
             const rowId = (p: Pending): string => (p.kind === 'shell' ? `shell:${p.id}` : `sub:${p.key}`);
             // What the question says about the row below it: the tree's count as it is NOW,
-            // read off the live node — a child that ended under the question is no longer
+            // read off the live node — a child that ended under the question is not
             // something `y` would stop. A node gone since keeps the count frozen when the
             // question was asked.
             const belowNow = (p: Pending): number => (p.kind === 'sub'
-              ? asked.tree().find((n) => n.key === p.key)?.below ?? p.below
+              ? asked.tree.find((n) => n.key === p.key)?.below ?? p.below
               : 0);
             const question = (p: Pending): string => stopQuestion(p.kind === 'shell'
               ? { label: p.id, below: 0, kind: 'shell' }
               : { label: p.label, below: belowNow(p) });
             // The open tab's rows, read at every draw. The question stands in place of the
             // row it is about; a row that has gone since (a node ended by its own answer, a
-            // job the registry dropped) leaves its question standing on its own, so `y` is
+            // job the brain dropped) leaves its question standing on its own, so `y` is
             // still answered — and finds nothing to stop.
             const rows = (): PanelRow[] => {
               const p = pending;
@@ -2299,16 +2887,20 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               run: (id) => {
                 if (!id) return undefined;
                 if (id.startsWith('sub:')) {
-                  const node = asked.nodeByKey(id.slice('sub:'.length));
+                  const key = id.slice('sub:'.length);
+                  const node = asked.tree.find((n) => n.key === key);
                   if (!node) return 'it has ended — nothing to open';
                   // A subagent that waits on the person needs no watch: closing the
                   // picker is all it takes, and its request block takes the keyboard.
-                  if (!asked.offeredWithin(node)) startWatch(node);
+                  const child = asked.child(key);
+                  if (!child?.ask) startWatch(key, node.label, child?.path ?? treePathOf(asked.tree, key));
                   setPanel(null);
                   return undefined;
                 }
-                const found = shells().get(id.slice('shell:'.length));
-                if (found) { openJobView(found.job, found.owner); setPanel(null); return undefined; }
+                const name = id.slice('shell:'.length);
+                if (!shells().has(name)) return 'it is gone — nothing to open';
+                openJobView(name);
+                setPanel(null);
                 return undefined;
               },
             };
@@ -2323,14 +2915,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (row.startsWith('shell:')) {
                   const found = shells().get(row.slice('shell:'.length));
                   if (!found) return 'it is gone — nothing to kill';
-                  if (!found.job.running) return 'it has ended — nothing to kill';
-                  pending = { kind: 'shell', id: found.job.id };
+                  if (!found.running) return 'it has ended — nothing to kill';
+                  pending = { kind: 'shell', id: found.id };
                   return undefined;
                 }
                 if (!row.startsWith('sub:')) return undefined;
                 const key = row.slice('sub:'.length);
-                const node = asked.tree().find((n) => n.key === key);
-                if (!node || !asked.nodeByKey(key)) return 'it has ended — nothing to stop';
+                const node = asked.tree.find((n) => n.key === key);
+                if (!node) return 'it has ended — nothing to stop';
                 pending = { kind: 'sub', key, label: node.label, below: node.below };
                 return undefined;
               },
@@ -2354,14 +2946,25 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   if (p.kind === 'shell') {
                     const found = shells().get(p.id);
                     if (!found) return 'it is gone — nothing was killed';
-                    if (!found.job.running) return 'it has ended — nothing to kill';
-                    found.owner.killJob(found.job, 'person');
+                    if (!found.running) return 'it has ended — nothing to kill';
+                    // The kill runs for the ASK's owner — one-off id, whatever the screen
+                    // shows (the owner is often a child, whose key is not the screen's).
+                    // What its answer touches is keyed to that owner: the rows it
+                    // refreshes and the brain's own words on the screen the person
+                    // pressed the key on.
+                    void client.killJob(asked.id, p.id).then((fate) => {
+                      if ('refused' in fate) setError(fate.refused);
+                      fetchJobs(asked.id);
+                      host.notify();
+                    });
                     host.notify();
                     return undefined;
                   }
-                  const node = asked.nodeByKey(p.key);
-                  if (!node) return `${p.label} has ended — nothing to stop`;
-                  node.stopSubtree('x');
+                  if (!asked.tree.some((n) => n.key === p.key)) return `${p.label} has ended — nothing to stop`;
+                  void asked.stopChild(p.key).then((fate) => {
+                    if (fate && 'refused' in fate) setError(fate.refused);
+                    host.notify();
+                  });
                   host.notify();
                   return undefined;
                 },
@@ -2398,7 +3001,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const ctx = {
               surface: 'chat',
               // The command's plugin speaks: its name in front, held while a turn runs.
-              say: (text: string) => conv.pluginNote(`[${cmd.name.includes(':') ? cmd.name.slice(0, cmd.name.indexOf(':')) : name}] ${String(text ?? '')}`),
+              say: (text: string) => { void convRef.current?.pluginNote(`[${cmd.name.includes(':') ? cmd.name.slice(0, cmd.name.indexOf(':')) : name}] ${String(text ?? '')}`); },
               showMessage: (text: string) => (host.services as Record<string, any>).showMessage?.(text),
               error: (text: string) => { setError(redactSecrets(String(text ?? ''))); host.notify(); },
               openPanel,
@@ -2415,22 +3018,26 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // the model's own back. A level the shape cannot say is refused whatever
           // `thinkingOf` would make of it, and the line is left as typed.
           const setEffort = (asked: string): boolean => {
-            const ai = conv.deps.config().ai;
+            const ai = host.config.ai;
             const key = asked.trim().toLowerCase();
-            const levels = effortChoices(ai, conv.effectiveModel());
+            // The model the conversation runs NOW, not the one the render that made this
+            // panel drew: a model pick's push can land between the panel's rows and its
+            // key (`ConvDraw.model` is the EFFECTIVE model the panel must judge).
+            const levels = effortChoices(ai, convRef.current?.model ?? snap.model);
             if (key !== EFFORT_RESET && !levels?.includes(key)) {
               // A typo leaves the line as typed, as /auto, /notes and /mode do.
               setError(levels ? `/effort takes ${levels.join(', ')} or default (the model's own)` : NO_THINKING_SHAPE);
               return false;
             }
             setField('');
-            conv.effort = key === EFFORT_RESET ? undefined : key; // `default` — back to the model's own
-            conv.save();
-            conv.pushNote('effort: ' + key);
-            host.notify();
+            // The brain sets the level, says it as a note and saves the session.
+            void target().setEffort(key === EFFORT_RESET ? null : key).then((fate) => {
+              if (fate && 'refused' in fate) setError(redactSecrets(fate.refused));
+              host.notify();
+            }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
             return true;
           };
-          const runChatCommand = (cmd: string) => {
+          const runChatCommand = async (cmd: string) => {
             const [name, ...rest] = cmd.split(/\s+/);
             const arg = rest.join(' ');
             switch (name) {
@@ -2439,10 +3046,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // `off`; the bare command takes the next rung, as the key does.
                 const want = autoCommand(arg);
                 if (!want) { setError('/auto takes reads, all or off — or nothing to step to the next one'); return; }
-                const next = want === 'cycle' ? nextAutoMode(conv.autoMode) : want;
-                conv.setAutoMode(next);
+                const next = want === 'cycle' ? nextAutoMode(shownAuto()) : want;
+                void setAutoMode(next);
                 setField('');
-                (host.services as Record<string, any>).showMessage?.(autoSaid(next, shellAutoRun(host.config as { shell?: unknown })));
                 host.notify();
                 return;
               }
@@ -2470,7 +3076,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 setField('');
                 if (!v) {
                   const small = modeRef.current === 'panel' && layoutRef.current !== 'panel' ? ' (drawn as a window: the terminal is too small for a panel)' : '';
-                  conv.pushNote(`the chat is in ${modeRef.current} mode${small} · /mode ${CHAT_MODES.join('|')}`);
+                  void target().note(`the chat is in ${modeRef.current} mode${small} · /mode ${CHAT_MODES.join('|')}`);
                   host.notify();
                   return;
                 }
@@ -2490,18 +3096,21 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // the same. A switch drops the session's own thinking level as well: it
                 // named a level of the OLD model's shape, and a new model may speak
                 // another one — so the request asks the new model's own default.
-                const ai = conv.deps.config().ai;
+                const ai = host.config.ai;
                 const set = (asked: string): boolean => {
-                  const got = modelChoice(ai, asked);
+                  const key = asked.trim();
+                  const got = modelChoice(ai, key);
                   // A typo leaves the line as typed, as /auto, /notes and /mode do.
                   if ('error' in got) { setError(got.error); return false; }
                   setField('');
-                  conv.model = got.model ?? undefined; // `null` — back to ai.model
-                  conv.effort = undefined;
-                  conv.save();
-                  const row = modelRows(ai).find((r) => r.name === asked.trim());
-                  conv.pushNote(`model: ${row?.label ?? asked.trim()}`);
-                  host.notify();
+                  // The brain is told the CHOICE the person named — its row's own name —
+                  // not what it resolves to: its note names that row (`model: deep →
+                  // big-model`), and the model itself is the brain's own to resolve, keep
+                  // and save. `null` is the reset — the config's own.
+                  void target().setModel(got.model === null ? null : key).then((fate) => {
+                    if (fate && 'refused' in fate) setError(redactSecrets(fate.refused));
+                    host.notify();
+                  }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
                   return true;
                 };
                 // The picker's second question, on a model that declares a thinking
@@ -2511,14 +3120,15 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // through `/effort`'s one set path. The gate is the declared shape, not a
                 // level being named: a shape model that names no level is exactly when
                 // the question matters.
-                const question = (): PanelSpec | null => {
-                  const model = conv.effectiveModel();
+                const question = (model = snap.model): PanelSpec | null => {
                   const levels = effortChoices(ai, model);
                   if (!levels) return null;
                   return {
                     title: 'Effort',
                     rows: (): PanelRow[] => {
-                      const at = conv.effort ?? EFFORT_RESET;
+                      // The mark is the choice the SESSION names (`effortSet`) — absent is
+                      // the model's own; body text may show the effective level.
+                      const at = snap.effortSet ?? EFFORT_RESET;
                       return [
                         // A default on a model that names no level sends no thinking
                         // field at all — the row says so, and keeps the mark visible.
@@ -2539,18 +3149,25 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   setField('');
                   openPanel({
                     title: 'Model',
+                    // The vocabulary of these rows (and the effort question's) is the
+                    // config's; the rows name what the config knows, and the brain's own model and
+                    // set mark say which one the session runs.
                     rows: () => modelRows(ai).map((r) => ({
                       id: r.name,
                       text: r.label,
                       detail: r.window ? short(r.window) : undefined,
-                      tone: r.model === (conv.model ?? null) ? 'ok' : undefined,
+                      // The mark is the choice the SESSION names (`modelSet`) — the
+                      // default row while it names no model of its own; body text may
+                      // show the effective model.
+                      tone: r.model === (snap.modelSet ?? null) ? 'ok' : undefined,
                     })),
                     keys: [{ key: 'return', label: 'use', run: (id) => {
                       if (id === null || !set(id)) return undefined;
                       // The picker asks for the effort next — over this panel, Esc back
                       // to it. A switch that skips the picker takes the model's own
-                      // silently, and closes here.
-                      const next = question();
+                      // silently, and closes here. The shape is the picked model's, not
+                      // the one the last push drew.
+                      const next = question(modelRows(ai).find((r) => r.name === id)?.model ?? baseModel(ai) ?? snap.model);
                       if (next) return next;
                       setPanel(null);
                       return undefined;
@@ -2569,14 +3186,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // ONE set path (`setEffort`), so the note, the save and the field are the
                 // same. `/effort <level>` takes one; the bare command opens the panel over
                 // the conversation's place.
-                const ai = conv.deps.config().ai;
-                const levels = effortChoices(ai, conv.effectiveModel());
+                const ai = host.config.ai;
+                const levels = effortChoices(ai, snap.model);
                 const name = arg.trim();
                 if (!name) {
                   setField('');
                   // A model that declares no shape sends no thinking field at all: one
                   // note instead of a panel with nothing in it.
-                  if (!levels) { conv.pushNote(NO_THINKING_SHAPE); host.notify(); return; }
+                  if (!levels) { void target().note(NO_THINKING_SHAPE); host.notify(); return; }
                   openPanel({
                     title: 'Effort',
                     rows: () => levels.map((level) => ({ id: level, text: level })),
@@ -2603,24 +3220,32 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const asked = arg.trim();
                 setField('');
                 const config = host.config as Record<string, unknown>;
+                // The directory is the brain's: the verb moves it and answers where it is
+                // now, so the note names the brain's answer, never a guess of ours. The
+                // move and the note are one conversation's: the same target is asked twice
+                // (identity at send) and its drop rule takes both out.
+                const move = (to: CdTarget): void => {
+                  const t = target();
+                  void t.setCwd(to).then((fate) => {
+                    if (fate === null) return;
+                    if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); return; }
+                    void t.note(`now in ${fate.cwd}`);
+                    host.notify();
+                  }, () => { /* a lost brain says so in its own line */ });
+                };
                 if (!asked) {
                   // Bare `/cd`: back to the start directory (or the first root) — the
                   // same default `/clear` and `/new` reset to.
-                  conv.shell.setCwd(null);
-                  conv.pushNote(`now in ${conv.shell.cwd()}`);
-                  host.notify();
+                  move({ kind: 'default' });
                   return;
                 }
-                const target = asked === '-' ? conv.shell.previous() : asked;
-                if (asked === '-' && !target) { setError('/cd -: nowhere to go back to yet'); return; }
+                if (asked === '-') { move({ kind: 'previous' }); return; }
+                const here = cwdNow();
+                if (here === undefined) { setError("/cd: the shell's directory is not known yet — the brain has not answered"); return; }
                 try {
-                  // `target` is already absolute for `-`; `cdChatTarget`'s `path.resolve`
-                  // leaves an absolute path as it is, so this still re-checks it against
-                  // the roots (they may have changed since it was left).
-                  const dir = cdChatTarget(config, target!, conv.shell.cwd());
-                  conv.shell.setCwd(dir);
-                  conv.pushNote(`now in ${dir}`);
-                  host.notify();
+                  // The client resolves and checks the path against the roots as the brain
+                  // holds it; the brain checks again by real path before it moves.
+                  move({ kind: 'dir', dir: cdChatTarget(config, asked, here) });
                 } catch (e) {
                   setError(`/cd: ${(e as Error).message}`);
                 }
@@ -2629,9 +3254,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               case 'workspace': {
                 // The person's own look into the project's workspace — a note, never a
                 // message: what the model wrote there is not the person's to send back.
-                const ws = workspaceFor(host.config, conv.currentProject(), 'project');
+                const ws = workspaceFor(host.config, snap.project ?? null, 'project');
                 ensureWorkspace(ws);
-                conv.pushNote(workspaceNote(arg, ws, fence));
+                void target().note(workspaceNote(arg, ws, fence));
                 setField('');
                 host.notify();
                 return;
@@ -2641,20 +3266,38 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // model. A `note` is a display-only message: `conv.api` — the model's
                 // history — is not touched.
                 // An accept is checked against the last listing the person saw (`shown`).
-                const res = memoryCommand(arg, conv.memoryLists(), memoryShownRef.current);
-                if (res.shown) memoryShownRef.current = res.shown;
-                // Said as it happened: a fact whose file could not be removed is named.
-                const failed = (res.forget ?? []).filter((f) => !removeFact(workspaceFor(host.config, conv.currentProject(), f.scope), f.id));
-                if (res.forget?.length) memoryShownRef.current = null;
-                // An accept records the hash of the text the listing showed, which the
-                // command checked is still the file's; MEMORY.md then lists it.
-                for (const a of res.accept ?? []) {
-                  const ws = workspaceFor(host.config, conv.currentProject(), a.scope);
-                  if (acceptFact(ws, a.id, a.hash)) writeIndex(ws);
-                }
-                conv.pushNote(failed.length ? `${res.note}\nNot removed (the file could not be deleted): ${failed.map((f) => `memory/${f.id}.md`).join(', ')}.` : res.note);
-                setField('');
-                host.notify();
+                // The lists and both writes are the brain's (its files are the session's
+                // project's); the command decides what to show and what to remove from
+                // them, here. A listing's numbers and hashes are what the person saw.
+                // The whole flow is one conversation's: one target is asked every verb
+                // (identity at send) and the drop rule takes each answer out when the
+                // screen has left. What the brain WROTE stands — the verbs ran — but no
+                // answer and no field is applied to the conversation now on screen.
+                const t = target();
+                void t.memory().then(async (data) => {
+                  if (data === null) return;
+                  // The rows cross the wire as they name themselves — the list reads the
+                  // fact's words and its accept checks, and nothing of the file beside it.
+                  const lists = { project: data.project, global: data.global, projectLabel: data.projectLabel };
+                  const res = memoryCommand(arg, lists, memoryShownRef.current);
+                  if (res.shown) memoryShownRef.current = res.shown;
+                  if (res.forget?.length) {
+                    memoryShownRef.current = null;
+                    const fate = await t.forgetMemory(res.forget);
+                    if (fate === null) return;
+                    if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); return; }
+                  }
+                  for (const a of res.accept ?? []) {
+                    const fate = await t.acceptMemory([a]);
+                    if (fate === null) return;
+                    if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); return; }
+                  }
+                  // The listing note is the target's too: its drop rule keeps the answer with the
+                  // screen that asked.
+                  void t.note(res.note);
+                  setField('');
+                  host.notify();
+                }, () => { /* a lost brain says so in its own line */ });
                 return;
               }
               case 'export': {
@@ -2662,28 +3305,41 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // journal (src/assistant/journal.ts, `exportMarkdown`), each subagent's journal
                 // folded where it began — or, for a session that has none, from what its state
                 // holds, saying the beginning may be missing. The path is the shell's directory's (`~` the home), a file named
-                // after the session when none is given. The person typed it, so there is no
+                // after the session's own id when none is given. The person typed it, so there is no
                 // y/n — that pause is for what the MODEL writes; what is there already is
                 // never overwritten, and the file is the person's alone, as the session is.
+                // The journal files are read here where they lie (the client is as entitled
+                // to read them as the text editor is): no document crosses a wire and none
+                // is cut to one, so the person's file is whole.
                 setField('');
                 const msgs = (drawnRef.current as Record<string, unknown>[]).filter((m) => m.role !== 'system');
                 if (!msgs.some((m) => keepSpoke(String(m.role)))) { setError('/export: nothing to export yet — nothing has been said in this session'); return; }
-                const id = conv.sessionId;
-                const title = conv.title || sessionTitle(msgs);
+                const id = snap.sessionId;
+                const savedId = id ?? '';
+                const title = snap.title || sessionTitle(msgs);
                 let events: JournalEvent[] | null = null;
-                const home = id ? (conv.homes.get(id) ?? null) : null;
-                try { events = home ? readJournal(journalPath(home, id)) : null; } catch { /* not an id — no journal */ }
+                // The brain names the journal's directory with the draw; a session with
+                // none yet has no journal, and the command says what it exports instead.
+                const home = snap.journalHome ?? null;
+                try { events = home && savedId ? readJournal(journalPath(home, savedId)) : null; } catch { /* not an id — no journal */ }
                 const md = events
-                  ? exportMarkdown(events, { title, id, child: (childId) => { try { return readJournal(subJournalPath(home!, id, childId)); } catch { return null; } } })
-                  : exportMarkdown(msgs.map((m) => rowOf(m, viewRenderers)).filter((e): e is JournalEvent => e !== null), { title, id: id || 'unsaved', noJournal: true });
-                const target = path.resolve(conv.shell.cwd(), arg.trim() ? arg.trim().replace(/^~(?=\/|$)/, os.homedir()) : `session-${id || 'unsaved'}.md`);
+                  ? exportMarkdown(events, { title, id: savedId, child: (childId) => { try { return readJournal(subJournalPath(home!, savedId, childId)); } catch { return null; } } })
+                  : exportMarkdown(msgs.map((m) => rowOf(m, viewRenderers)).filter((e): e is JournalEvent => e !== null), { title, id: savedId || 'unsaved', noJournal: true });
+                const here = cwdNow();
+                if (here === undefined) { setError("/export: the shell's directory is not known yet — the brain has not answered"); return; }
+                const dest = path.resolve(here, arg.trim() ? arg.trim().replace(/^~(?=\/|$)/, os.homedir()) : `session-${id || 'unsaved'}.md`);
                 try {
-                  fs.writeFileSync(target, md, { mode: 0o600, flag: 'wx' });
+                  fs.writeFileSync(dest, md, { mode: 0o600, flag: 'wx' });
                 } catch (e) {
-                  setError((e as NodeJS.ErrnoException).code === 'EEXIST' ? `/export: already exists, not overwritten — ${tildePath(target)}` : `/export: ${(e as Error).message}`);
+                  setError((e as NodeJS.ErrnoException).code === 'EEXIST' ? `/export: already exists, not overwritten — ${tildePath(dest)}` : `/export: ${(e as Error).message}`);
                   return;
                 }
-                conv.pushNote(`Exported this session to ${tildePath(target)}`);
+                // The line that says where it went is the brain's row, like every note;
+                // the file the person asked for was written here. A session with no
+                // journal yet says what it exported from, so the difference is visible.
+                void target().note(events
+                  ? `Exported this session to ${tildePath(dest)}`
+                  : `Exported this session to ${tildePath(dest)} — no journal yet, so from the rows this screen holds`);
                 host.notify();
                 return;
               }
@@ -2695,35 +3351,44 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const text = cutTitle(arg);
                 setField('');
                 if (!text) {
-                  const now = conv.title || sessionTitle(drawnRef.current as Record<string, unknown>[]);
+                  const now = snap.title || sessionTitle(drawnRef.current as Record<string, unknown>[]);
                   const said = now ? `This session is «${now}» — /title <text> renames it` : 'This session has no title yet — /title <text> gives it one';
-                  conv.pushNote(said);
+                  void target().note(said);
                   host.notify();
                   return;
                 }
-                conv.title = text;
-                conv.save(); // nothing said yet — kept here and written with the first save
-                (host.services as Record<string, any>).showMessage?.(`Renamed to «${text}»`);
-                host.notify();
+                // The brain owns the title: a live session's own conversation carries it
+                // and its save keeps it, exactly as the picker's rename does. The answer
+                // belongs to the session named at the call; one that moved is dropped.
+                void target().rename(text).then((fate) => {
+                  if (fate === null) return;
+                  if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); return; }
+                  (host.services as Record<string, any>).showMessage?.(`Renamed to «${text}»`);
+                  host.notify();
+                }, (e) => { setError(redactSecrets((e as Error).message)); });
                 return;
               }
               case 'resume': {
                 // The saved sessions; with a number — go back to that one. The session
-                // being left is written first, so it is on the list to come back to.
-                if (!sessDir) { setError('sessions are not saved here (no sessions directory)'); return; }
-                conv.save();
-                const list = resumeList();
+                // being left is written first, so it is on the list to come back to, and
+                // the list is the brain's own read.
+                persist(convId());
+                // A read that fails is the chat's own error line, as at every other call:
+                // `/resume` awaited here, so a rejection would otherwise be unhandled.
+                let all: SessionRow[];
+                try { all = await refreshPickerRows(); } catch (e) { pickerReadFailed(e); return; }
+                const list = projectSessions(all, snap.project ?? null);
                 const n = Number(arg.trim());
                 if (!arg.trim()) {
-                  const lines = list.slice(0, 15).map((s, i) => `${i + 1}. ${s.title || '(untitled)'} — ${sessionWhen(s.updatedAt)}, ${s.turns} message${s.turns === 1 ? '' : 's'}${s.id === conv.sessionId ? ' · this one' : ''}`);
-                  conv.pushNote(lines.length ? `Sessions (newest first) — /resume <number> opens one:\n${lines.join('\n')}` : `No saved sessions in this project yet — ${firstGlyph(host.keys.sessions ?? []) || '/sessions'}, then ${keyGlyph('tab')} for all`);
+                  const lines = list.slice(0, 15).map((s, i) => `${i + 1}. ${s.title || '(untitled)'} — ${sessionWhen(s.updatedAt)}, ${s.turns} message${s.turns === 1 ? '' : 's'}${s.id === snap.sessionId ? ' · this one' : ''}`);
+                  void target().note(lines.length ? `Sessions (newest first) — /resume <number> opens one:\n${lines.join('\n')}` : `No saved sessions in this project yet — ${firstGlyph(host.keys.sessions ?? []) || '/sessions'}, then ${keyGlyph('tab')} for all`);
                   setField('');
                   host.notify();
                   return;
                 }
                 const pick = Number.isInteger(n) && n >= 1 ? list[n - 1] : undefined;
                 if (!pick) { setError(`/resume takes a number from the list (1–${list.length})`); return; }
-                openSession(pick.id, pick.title, pick.dir);
+                openSession(pick.id, pick.title, pick.dir, false, `/${cmd.trim()}`);
                 return;
               }
               case 'sessions':
@@ -2738,17 +3403,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 return;
               case 'clear': {
                 // The session is written and left for /resume — closed, so a restart does
-                // not bring back what was just cleared; what follows is a new one.
-                const prev = convRef.current!;
-                prev.save();
-                if (sessDir && prev.sessionId) { try { closeSession(prev.homes.get(prev.sessionId) ?? sessDir, prev.sessionId); } catch { /* not fatal */ } }
-                prev.releaseLock();
-                renew(prev, 'clear');
+                // not bring back what was just cleared; what follows is a new one. Both
+                // are the brain's verbs: its close writes the file closed and releases the
+                // lock, its new session makes the one the chat adopts.
+                const prev = convRef.current;
+                if (prev) renew(prev, 'clear');
                 return;
               }
               case 'new':
                 // The question about background shells stands in the field's place.
-                if (conv.shownJobs().length) setField('');
+                if (jobRows(convId()).some((r) => r.running)) setField('');
                 startNew();
                 return;
               case 'fork': {
@@ -2758,22 +3422,20 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // — a running turn keeps going there (`leave`'s retire), the branch
                 // starts from what is complete, its history's open turn closed the way
                 // a stop closes it. Mid-turn is allowed.
-                if (conv.shownJobs().length) setField(''); // the shells' question stands in the field's place
-                askLeave(convRef.current!, () => {
-                  const prev = convRef.current!;
-                  prev.save();
-                  let branch: Conversation;
-                  try {
-                    branch = registryRef.current!.forkOf(prev, {
-                      title: `${prev.title} (fork)`,
-                      messages: prev.currentRows(),
-                      api: closeOpenTurn(cleanCutApi(prev.api)),
-                    });
-                  } catch (e) {
-                    setError(redactSecrets(`/fork: ${(e as Error).message}`));
-                    return false;
-                  }
-                  return forkTo(prev, branch);
+                if (jobRows(convId()).some((r) => r.running)) setField(''); // the shells' question stands in the field's place
+                askLeave(convId(), () => {
+                  const at = convId();
+                  persist(at);
+                  // The branch is the brain's copy, built from the conversation as it
+                  // stands; its answer names the id the chat adopts while it still shows
+                  // the session the fork was asked for — the drop rule keeps it from a
+                  // screen that has moved on.
+                  void target().fork('fork').then((fate) => {
+                    if (fate === null) return;
+                    if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); return; }
+                    forkTo(at, fate.id);
+                  }, (e) => { setError(redactSecrets((e as Error).message)); });
+                  return true;
                 });
                 return;
               }
@@ -2793,8 +3455,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // stays in ↑/↓ like every other — the question is ordinary prose — and
                 // the ask runs at once, even while a turn is working.
                 setField('');
-                if (!arg) { conv.pushNote('add a question after /btw'); host.notify(); return; }
-                conv.askBtw(arg);
+                if (!arg) { void target().note('add a question after /btw'); host.notify(); return; }
+                void target().btw(arg).then((fate) => {
+                  if (fate === null) return;
+                  if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); }
+                }, () => { /* a lost brain says so in its own line */ });
                 return;
               }
               case 'copy': {
@@ -2818,11 +3483,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const readings = pastedPaths(raw, { anyPath: true });
                 let first: ImagesRead | null = null;
                 for (const paths of readings) {
-                  const r = readImages(paths, '');
+                  const r = readImages(paths);
                   first ??= r;
                   if (!r.images) continue;
-                  if (r.refusal) { setError(`not attached: ${r.refusal}`); return; }
-                  attach(r.loaded, { value: '', cursor: 0 });
+                  setField(''); cursorRef.current = 0; // the token starts on a fresh field
+                  attach(r.paths);
                   return;
                 }
                 const why = first && !first.images ? first.error : undefined;
@@ -2833,19 +3498,26 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // The whole tree in the conversation's place (ask-children-spec.md (agent tree)): the
                 // live nodes, then the ended ones. `x` asks to stop the node under the cursor
                 // and `y` stops it, as the work strip's ctrl+d does; the question stands in
-                // place of that row's text. The cursor follows its node.
+                // place of that row's text. The cursor follows its node. The live rows are
+                // the push carrier's; the ended children and shells come from the `children`
+                // verb, read again as the tree moves.
                 setField('');
-                const asked = conv;
+                const asked = target();
+                refreshChildren();
+                const shells = () => workShells(asked.id);
                 let asking: string | null = null;
                 // The question about a node that has ended is dropped where it is read, so the
                 // hint and `x` come back.
-                const pending = (): string | null => { if (asking !== null && !asked.nodeByKey(asking) && !asked.jobByKey(asking)?.job.running) asking = null; return asking; };
+                const pending = (): string | null => {
+                  if (asking !== null && !asked.tree.some((n) => n.key === asking) && !(asking.startsWith('endedjob:') || shells().get(asking.replace(/^job:/, ''))?.running)) asking = null;
+                  return asking;
+                };
                 const stopKeys: PanelKeyDef[] = [{
                   key: 'x', label: 'stop',
                   run: (id) => {
                     if (id === null) return undefined;
                     if (id.startsWith('ended:') || id.startsWith('endedjob:')) return 'it has ended — nothing to stop';
-                    if (id.startsWith('job:') && !asked.jobByKey(id)?.job.running) return 'it has ended — nothing to stop';
+                    if (id.startsWith('job:') && !shells().get(id.slice('job:'.length))?.running) return 'it has ended — nothing to stop';
                     asking = id;
                     return undefined;
                   },
@@ -2855,26 +3527,48 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   key: 'return', label: 'watch',
                   run: (id) => {
                     if (id === null) return undefined;
-                    const node = id.startsWith('ended') ? null : asked.nodeByKey(id);
-                    const gone = id.startsWith('endedjob:') ? asked.endedShellById(id.slice('endedjob:'.length)) : null;
-                    if (gone) { openJobView(gone.job, gone.owner); setPanel(null); return undefined; }
-                    const shell = id.startsWith('job:') ? asked.jobByKey(id) : null;
-                    if (shell) { openJobView(shell.job, shell.owner); setPanel(null); return undefined; }
+                    if (id.startsWith('endedjob:')) { openJobView(id.slice('endedjob:'.length)); setPanel(null); return undefined; }
+                    if (id.startsWith('job:')) { openJobView(id.slice('job:'.length)); setPanel(null); return undefined; }
+                    if (id.startsWith('ended:')) return 'it has ended — nothing to watch';
+                    const node = asked.tree.find((n) => n.key === id);
                     if (!node) return 'it has ended — nothing to watch';
-                    startWatch(node);
+                    const child = asked.child(id);
+                    startWatch(id, node.label, child?.path ?? treePathOf(asked.tree, id));
                     setPanel(null);
                     return undefined;
                   },
                 };
                 const answerKeys: PanelKeyDef[] = [
-                  { key: 'y', label: 'yes', run: (id) => { const key = asking; asking = null; if (key !== null && key === id) { const shell = asked.jobByKey(key); if (shell) shell.owner.killJob(shell.job, 'person'); else asked.nodeByKey(key)?.stopSubtree('x'); } host.notify(); return undefined; } },
+                  { key: 'y', label: 'yes', run: (id) => {
+                    const key = asking; asking = null;
+                    if (key !== null && key === id) {
+                      if (key.startsWith('job:')) {
+                        const name = key.slice('job:'.length);
+                        // The kill is the ask owner's — a one-off id: its answer lands
+                        // keyed to that owner, never dropped whole by a guard meant for
+                        // the screen's own conversation.
+                        void client.killJob(asked.id, name).then((fate) => {
+                          if ('refused' in fate) setError(fate.refused);
+                          fetchJobs(asked.id);
+                          host.notify();
+                        });
+                      } else {
+                        void asked.stopChild(key).then((fate) => {
+                          if (fate && 'refused' in fate) setError(fate.refused);
+                          host.notify();
+                        });
+                      }
+                    }
+                    host.notify();
+                    return undefined;
+                  } },
                   { key: 'n', label: 'no', run: () => { asking = null; return undefined; } },
                 ];
                 openPanel({
                   title: 'Agents',
                   follow: true,
                   empty: 'no subagents here',
-                  rows: () => agentsPanelRows(asked.tree(), asked.endedChildren, Date.now(), pending(), asked.endedShellsListed().map((j) => ({ id: j.id, command: j.command, state: j.statusText, ms: j.ms, lines: j.lines })), asked.effectiveModel()),
+                  rows: () => agentsPanelRows(asked.tree, endedChildRows(), Date.now(), pending(), endedChildrenRef.current.endedShells, snap.model),
                   get keys() { return pending() !== null ? answerKeys : [...stopKeys, watchKey]; },
                 });
                 return;
@@ -2888,77 +3582,90 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const line = parseSubagentLine(cmd.replace(/^\S+\s*/, ''));
                 const say = (text: string) => (host.services as Record<string, any>).showMessage?.(text);
                 if (line.kind === 'error') { setError(line.text); return; }
+                const running = () => runningNodes(snap.tree);
                 if (line.kind === 'list') {
                   setField('');
-                  const running = conv.runningChildren();
-                  listedRef.current = { conv, labels: running.map((c) => c.label) };
-                  conv.pushNote(subagentListing(running, conv.endedChildren));
+                  refreshChildren();
+                  const now = running();
+                  listedRef.current = { id: convId(), labels: now.map((c) => c.label) };
+                  void target().note(subagentListing(now, endedChildRows()));
                   host.notify();
                   return;
                 }
                 if (line.kind === 'agents') {
                   setField('');
-                  conv.pushNote(agentListing(agentsFound()));
+                  void target().note(agentListing(agentsFound()));
                   host.notify();
                   return;
                 }
                 if (line.kind === 'stop') {
-                  const listed = listedRef.current?.conv === conv ? listedRef.current.labels : null;
-                  const at = stopTargetIndex(conv.runningChildren(), line.target, listed);
-                  const child = at < 0 ? undefined : [...conv.children][at];
+                  const now = running();
+                  const listed = listedRef.current?.id === convId() ? listedRef.current.labels : null;
+                  const at = stopTargetIndex(now, line.target, listed);
+                  const child = at < 0 ? undefined : now[at];
                   if (!child) { setError(`/subagent stop: no running subagent ${/^\d+$/.test(line.target) ? `numbered ${line.target}` : `«${line.target}»`} — /subagent lists them`); return; }
                   setField('');
-                  child.stopSubtree('/subagent stop');
+                  void target().stopChild(child.node).then((fate) => {
+                    if (fate && 'refused' in fate) setError(redactSecrets(fate.refused));
+                    host.notify();
+                  });
                   host.notify();
                   return;
                 }
                 if (line.kind === 'tell') {
-                  const listed = listedRef.current?.conv === conv ? listedRef.current.labels : null;
-                  const running = conv.runningChildren();
-                  const hit = tellTargetIndex(running, line.target, listed);
+                  const now = running();
+                  const listed = listedRef.current?.id === convId() ? listedRef.current.labels : null;
+                  const hit = tellTargetIndex(now, line.target, listed);
                   const numbered = /^\d+$/.test(line.target);
                   if (hit && 'many' in hit) { setError(`/subagent tell: «${line.target}» names more than one subagent — use a number: ${hit.many.join(', ')}`); return; }
                   if (!hit) {
                     const name = numbered ? listed?.[Number(line.target) - 1] : line.target;
-                    const gone = name !== undefined && conv.endedChildren.some((e) => e.label.toLowerCase() === name.toLowerCase());
+                    const gone = name !== undefined && endedChildrenRef.current.ended.some((e) => e.label.toLowerCase() === name.toLowerCase());
                     setError(gone ? `/subagent tell: «${name}» has ended — it takes no more messages` : `/subagent tell: no subagent ${numbered ? `numbered ${line.target}` : `«${line.target}»`} — /subagent lists them`);
                     return;
                   }
-                  const child = [...conv.children][hit.at]!;
-                  const sent = child.receive(line.text);
-                  if ('refused' in sent) { setError(`/subagent tell: ${sent.refused}`); return; }
+                  const child = now[hit.at]!;
                   setField('');
-                  say(sent.sent === 'queued' ? `«${child.label}» is working — your message reaches it at its next step` : `message sent to «${child.label}»`);
-                  host.notify();
+                  void target().tellChild(child.node, line.text).then((fate) => {
+                    if (fate === null) return;
+                    if ('refused' in fate) { setError(`/subagent tell: ${redactSecrets(fate.refused)}`); host.notify(); return; }
+                    // A child in the middle of something reads the message at its next
+                    // step; an idle one starts a turn on it at once.
+                    say(child.status === 'idle'
+                      ? `message sent to «${child.label}»`
+                      : `«${child.label}» is working — your message reaches it at its next step`);
+                    host.notify();
+                  }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
                   return;
                 }
                 if (line.kind === 'agent' && line.auto) { setError('--auto is refused for an agent: the agent\'s file says what it may do'); return; }
-                if (line.withContext && !conv.summary.trim()) { setError('no summary to hand over yet — /compact makes one, or start it without --with-context'); return; }
-                const slots = conv.deps.children;
-                if (!slots) { setError('/subagent: subagents are unavailable here'); return; }
-                // The start, for a prompt and for an agent file: the parent's own journal takes
-                // the child's lines (its session is made here when nobody has spoken,
-                // `keepPersonWork`). What the child may change is the agent file's own
-                // `writes` (omitted — `ask`); a plain prompt starts one that may write
-                // under each write's y/n. The `--auto` flag or the agent file's capped mode
-                // sets its auto mode over the inherited one before the schedule's timer
-                // lets its first turn go.
-                const begin = (spec: Pick<ChildSpec, 'label' | 'prompt' | 'agent' | 'toolGroups' | 'skills' | 'head' | 'model' | 'writes'>, mode: AutoMode | null, notes: string): boolean => {
-                  const journalId = conv.keepPersonWork(`/${cmd.trim()}`);
-                  const started = scheduleChild(
-                    { kind: 'subagent', by: 'person', writes: 'ask', ...spec, ...(line.withContext ? { summary: conv.summary } : {}) },
-                    0,
-                    { startChild: (s) => conv.startChild(s, journalId), slots, showMessage: say, pushLog: conv.deps.pushLog, notify: () => host.notify() },
-                  );
-                  if ('refused' in started) { setError(`/subagent: ${started.refused}`); return false; }
-                  // The agent file's capped mode — or `--auto`'s `all` — is set over the
-                  // inherited one; a plain prompt with no flag keeps the inherited mode
-                  // (`mode` is null then).
-                  if (mode) started.child.setAutoMode(mode);
-                  setField('');
-                  say(`subagent «${spec.label}» started`);
-                  if (notes) conv.pushNote(notes);
-                  host.notify();
+                if (line.withContext && !(snap.summary ?? '').trim()) { setError('no summary to hand over yet — /compact makes one, or start it without --with-context'); return; }
+                // The start, for a prompt and for an agent file: the brain owns the
+                // parent's journal line, the child's slot and its first turn. What the
+                // child may change is the agent file's own `writes` (omitted — `ask`); a
+                // plain prompt starts one that may write under each write's y/n. The
+                // `--auto` flag or the agent file's capped mode is the spec's `autoMode`.
+                const begin = (spec: Pick<ChildSpec, 'label' | 'prompt' | 'agent' | 'toolGroups' | 'skills' | 'head' | 'model' | 'writes'>, mode: AutoMode | null, notes: string, onStarted?: () => void): boolean => {
+                  const t = target();
+                  void t.startChild({
+                    kind: 'subagent', label: spec.label, prompt: spec.prompt, journalLine: `/${cmd.trim()}`,
+                    ...(line.withContext ? { summary: snap.summary ?? '' } : {}),
+                    ...(spec.agent ? { agent: spec.agent } : {}),
+                    ...(spec.toolGroups ? { toolGroups: [...spec.toolGroups] } : {}),
+                    ...(spec.skills ? { skills: [...spec.skills] } : {}),
+                    ...(spec.head ? { head: spec.head } : {}),
+                    ...(spec.model ? { model: spec.model } : {}),
+                    writes: spec.writes ?? 'ask',
+                    ...(mode ? { autoMode: mode } : {}),
+                  }).then((fate) => {
+                    if (fate === null) return;
+                    if ('refused' in fate) { setError(`/subagent: ${redactSecrets(fate.refused)}`); host.notify(); return; }
+                    setField('');
+                    say(`subagent «${spec.label}» started`);
+                    if (notes) void t.note(notes);
+                    onStarted?.();
+                    host.notify();
+                  }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
                   return true;
                 };
                 if (line.kind === 'agent') {
@@ -2969,13 +3676,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   const id = agent.id;
                   const parsed = parseAgentArgs(agent.params, line.args);
                   if (!parsed.ok) { setError(`/subagent @${id}: ${parsed.message}`); return; }
-                  const blocked = askBlockedBy(conv.question, parsed.missing);
+                  const blocked = askBlockedBy(snap.pendingQuestion, parsed.missing);
                   if (blocked) { setError(blocked); return; }
                   const groups = agentToolGroups(agent, new Set(chatToolGroupOf().values()));
-                  const mode = agentAutoMode(agent.auto, maxAutoOf(conv.deps.config()));
+                  const mode = agentAutoMode(agent.auto, maxAutoOf(host.config));
                   // The file's role names the model the child runs; one nothing defines is
                   // a note, and the work starts on the conversation's model.
-                  const started = roleStart(conv.deps.config().ai, agent.model);
+                  const started = roleStart(host.config.ai, agent.model);
                   const typed = `/${cmd.trim()}`;
                   // The person's start is what trusts a file: their own file is recorded at
                   // the start, a project's after a y/n on its first start (or its change).
@@ -2985,19 +3692,19 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     if (!early.ok) { setError(`/subagent: ${early.message}`); return; }
                     const asks = agent.source.kind === 'project' && !agentTrusted(agent);
                     if (asks) {
-                      if (conv.confirm || conv.question) { setError('answer the open question first'); return; }
+                      if (snap.pendingConfirm || snap.pendingQuestion) { setError('answer the open question first'); return; }
                       setField('');
                       let yes: boolean | null;
-                      try { yes = await client.askConfirm(conv.key, agentTrustRequest(agent, id, mode, agentChanged(agent))); }
+                      try { yes = await target().askConfirm(agentTrustRequest(agent, id, mode, agentChanged(agent))); }
                       catch (e) { setField(typed); refused(e); return; }
                       if (yes === null) { setField(typed); host.notify(); return; }
-                      if (!yes) { conv.pushNote(`@${id} was not started: its file is not trusted.`); host.notify(); return; }
+                      if (!yes) { void target().note(`@${id} was not started: its file is not trusted.`); host.notify(); return; }
                     }
                     // The bodies are read again after the question: what starts is what is trusted now.
                     const loaded = asks ? preloadSkills(agent.skills, id, skillsFound) : early;
                     if (!loaded.ok) { setError(`/subagent: ${loaded.message}`); return; }
                     // The file is recorded once the start took place: a refused start trusts nothing.
-                    if (begin({ label: uniqueLabel(id, conv.runningChildren().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), writes: agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), started.note ?? ''].filter(Boolean).join('\n'))) recordAgentStart(agent);
+                    begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), writes: agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), started.note ?? ''].filter(Boolean).join('\n'), () => recordAgentStart(agent));
                   };
                   if (!parsed.missing.length) { void launch(parsed.values); return; }
                   // One free-text block per missing parameter, in the declared order: the
@@ -3007,9 +3714,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   void (async () => {
                     const values = { ...parsed.values };
                     for (const name of parsed.missing) {
-                      let done: AskState;
-                      try { done = await client.askUser(conv.key, [{ question: `Value for «${name}»`, header: `@${id}: ${name}`, options: [] }]); }
+                      let done: AskState | null;
+                      try { done = await target().askUser([{ question: `Value for «${name}»`, header: `@${id}: ${name}`, options: [] }]); }
                       catch (e) { refused(e); setField(typed); host.notify(); return; }
+                      if (done === null) { setField(typed); host.notify(); return; }
                       const text = done.cancelled ? '' : (done.answers[0]?.other ?? '').trim();
                       if (!text) { setField(typed); host.notify(); return; }
                       values[name] = text;
@@ -3018,7 +3726,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   })();
                   return;
                 }
-                const label = subagentLabel(line.prompt, conv.runningChildren().map((c) => c.label));
+                const label = subagentLabel(line.prompt, running().map((c) => c.label));
                 begin({ label, prompt: line.prompt }, line.auto ? 'all' : null, '');
                 return;
               }
@@ -3033,7 +3741,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (line.kind === 'list') {
                   setField('');
                   const trusted = trustedSkillsNow();
-                  conv.pushNote(skillListing(found, (s) => (s.source.kind === 'plugin' ? 'plugin' : trusted(s) ? 'trusted' : skillChanged(s) ? 'changed' : 'new')));
+                  void target().note(skillListing(found, (s) => (s.source.kind === 'plugin' ? 'plugin' : trusted(s) ? 'trusted' : skillChanged(s) ? 'changed' : 'new')));
                   host.notify();
                   return;
                 }
@@ -3042,8 +3750,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const listed = hit.skill;
                 const id = listed.id;
                 const trust = line.kind === 'trust';
-                if (conv.confirm || conv.question) { setError('answer the open question first'); return; }
-                if (conv.busy) { setError('/skill: an answer is coming — try again when it ends'); return; }
+                if (snap.pendingConfirm || snap.pendingQuestion) { setError('answer the open question first'); return; }
+                if (snap.busy) { setError('/skill: an answer is coming — try again when it ends'); return; }
                 const typed = `/${cmd.trim()}`;
                 const read = () => {
                   const r = loadSkillFresh(listed.dir, listed.source, listed.name);
@@ -3056,28 +3764,37 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   if (skill.source.kind === 'project' && !skillTrusted(skill)) {
                     setField('');
                     let yes: boolean | null;
-                    try { yes = await client.askConfirm(conv.key, skillTrustRequest(skill, id, skillChanged(skill), trust), 'skill'); }
+                    try { yes = await target().askConfirm(skillTrustRequest(skill, id, skillChanged(skill), trust), 'skill'); }
                     catch (e) { setField(typed); refused(e); return; }
                     if (yes === null) { setField(typed); host.notify(); return; }
-                    if (!yes) { conv.pushNote(`skill «${id}» was not ${trust ? 'trusted' : 'loaded'}: its content is not trusted.`); host.notify(); return; }
+                    if (!yes) { void target().note(`skill «${id}» was not ${trust ? 'trusted' : 'loaded'}: its content is not trusted.`); host.notify(); return; }
                     const again = read();
                     if (!again.ok || again.skill.hash !== skill.hash) {
-                      conv.pushNote(`skill «${id}» changed while you were asked — nothing was recorded; run /skill ${trust ? 'trust ' : ''}${id} again.`);
+                      void target().note(`skill «${id}» changed while you were asked — nothing was recorded; run /skill ${trust ? 'trust ' : ''}${id} again.`);
                       host.notify();
                       return;
                     }
                     skill = again.skill;
-                    if (!recordSkillLoad(skill)) { conv.pushNote(`skill «${id}» was not recorded: the trust record cannot be written here.`); host.notify(); return; }
+                    if (!recordSkillLoad(skill)) { void target().note(`skill «${id}» was not recorded: the trust record cannot be written here.`); host.notify(); return; }
                   } else if (skill.source.kind === 'person') recordSkillLoad(skill);
                   if (trust) {
                     setField('');
-                    conv.pushNote(skill.source.kind === 'plugin' ? `skill «${id}» follows its plugin's trust — nothing to record.` : `skill «${id}» is trusted: the model may load this content (${skill.files} file${skill.files === 1 ? '' : 's'}).`);
+                    void target().note(skill.source.kind === 'plugin' ? `skill «${id}» follows its plugin's trust — nothing to record.` : `skill «${id}» is trusted: the model may load this content (${skill.files} file${skill.files === 1 ? '' : 's'}).`);
                     host.notify();
                     return;
                   }
                   const framed = `${frameSkill(skill, skill.body)}\n\n${line.text || SKILL_DEFAULT_TEXT}`;
-                  const sent = await client.send(conv.key, skillTyped(id, line.text), { skill: { id, source: skill.source.kind, path: skill.path, hash: skill.hash, framed } });
-                  if (!sent) { setField(typed); setError('/skill: the send did not take — an answer is coming, or the connection went away'); host.notify(); }
+                  // The line is the command, and it is in ↑ already: a send takes the
+                  // field, as a message typed there does.
+                  setField('');
+                  const sent = await send(skillTyped(id, line.text), { skill: { id, source: skill.source.kind, path: skill.path, hash: skill.hash, framed } });
+                  if (!sent) {
+                    setField(typed);
+                    // A lost brain already says its own line above: the dictated words are
+                    // not overwritten by this path's own account of the send.
+                    if (!brainLostLine(client.connection)) setError('/skill: the send did not take — an answer is coming, or the connection went away');
+                    host.notify();
+                  }
                 })();
                 return;
               }
@@ -3117,7 +3834,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             setPager(null);
             setPicker(null); // its rows were read for this visit; the key reads them anew
             dropPanel();
-            conv.save(); // the draft too
+            persist(convId()); // the draft too
             setOpen(false);
             openRef.current = false; // the background flush may fire before the next render
             publish({ open: false });
@@ -3136,7 +3853,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             setFocusState('chat');
             focusRef.current = 'chat';
             publish({ open: true, unread: 0, focus: 'chat' });
-            setError(null);
+            // A session that never began has no line of its own to clear: the mount's
+            // failure stays where the person can read it.
+            if (convRef.current) setError(null);
             // Only a caller that brings text replaces the field: re-opening the chat
             // keeps the draft the person left in it.
             if (initialText !== undefined) {
@@ -3146,10 +3865,17 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             }
             // A watch whose node ended while the chat was away opens on the session.
             if (watchRef.current?.ended != null) endWatch();
-            conv.markSeen(); // the session's end is on screen now
+            void convRef.current?.markSeen(); // the session's end is on screen now
             disarmEsc();
             host.notify();
-            if (initialText?.trim()) send(initialText);
+            // The text a caller brought is sent, not left in the field: an `:ask` line
+            // takes the field as a message typed there does.
+            if (initialText?.trim()) {
+              setInput('');
+              inputRef.current = '';
+              setCursor(0);
+              send(initialText);
+            }
           };
 
           // `/mode`: the chat moves and keeps everything it holds (the App's slots do not
@@ -3212,8 +3938,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // the chat closed.
             if (!openRef.current || (layoutRef.current === 'panel' && focusRef.current !== 'chat')) return undefined;
             disarmEsc();
-            // Not while a watch is up: the session's turn is not what the person is looking at.
-            if (key.name === 'c' && conv.canStop() && !watchRef.current) { client.stop(conv.key, keyGlyph({ name: 'c', ctrl: true })); return 'handled'; }
+            // Ctrl+C stops what can be stopped — exactly as Esc does and nothing armed.
+            // The claim is `snap.canStop`, the same field the hint row draws, never
+            // `snap.busy`: a run that goes on after its abort holds NO keys (the person
+            // can always leave). Not while a watch is up: the session's turn is not what
+            // the person is looking at.
+            if (key.name === 'c' && snap.canStop && !watchRef.current) { client.stop(convId(), keyGlyph({ name: 'c', ctrl: true })); return 'handled'; }
             // A plugin's panel holds every key while it is drawn: a chord one of its keys
             // spells — the work picker's `ctrl+d` kill — is the panel's key, never the
             // exit arm's, and goes on to the panel below. Everything else arms as ever.
@@ -3233,11 +3963,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // (`:plugins`) it is not drawn either: that panel holds the keys, and a `y`
           // meant for the block would go to the panel's row.
           const hostKeys = () => (host.services as { hostKeys?: () => { panel: boolean; line: boolean } }).hostKeys?.() ?? { panel: false, line: false };
-          const childAskNow = (): Offered | null => {
-            const c = convRef.current!;
-            if (c.confirm || c.question || pickerRef.current || panelRef.current || contextOpenRef.current || pagerShownRef.current || watchRef.current || hostKeys().panel) return null;
-            const o = c.offered();
-            return o && o.path.length ? o : null;
+          const childAskNow = (): AskOffered | null => {
+            if (snap.pendingConfirm || snap.pendingQuestion || pickerRef.current || panelRef.current || contextOpenRef.current || pagerShownRef.current || watchRef.current || hostKeys().panel) return null;
+            return snap.ask && snap.ask.path.length ? askFrom(snap.ask) : null;
           };
           const fieldEmpty = () => inputRef.current === '' && bangLevelRef.current === 0;
           // Whether the diff panel takes the keyboard now — the ONE gate its keys share:
@@ -3248,7 +3976,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // keys: a key the panel takes never arms them.
           const diffTakesKeys = (): boolean =>
             diffOpenRef.current && (diffShownRef.current || diffFullRef.current)
-            && (fieldEmpty() || diffFullRef.current) && !conv.confirm && !conv.question && !childAskNow() && !hostKeys().line;
+            && (fieldEmpty() || diffFullRef.current) && !snap.pendingConfirm && !snap.pendingQuestion && !childAskNow() && !hostKeys().line;
           // The typing grace a question owes the person's sentence (ask-children-spec.md
           // (subagent y/n)): it takes the keyboard only once the last key the chat took is
           // older than ASK_GRACE_MS, and never while the `:` line is open — a half-written
@@ -3261,16 +3989,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // held in its line's place.
           const claimHeld = (): boolean => hostKeys().line || graceLeft() > 0;
           // The session's own question, held.
-          const ownHeld = (): boolean => claimHeld() && !!convRef.current!.question;
+          const ownHeld = (): boolean => claimHeld() && !!snap.pendingQuestion;
           // Any question the grace holds back — the session's own or a subagent's.
-          const questionHeld = (): boolean => claimHeld() && (!!convRef.current!.question || childAskNow()?.kind === 'ask');
+          const questionHeld = (): boolean => claimHeld() && (!!snap.pendingQuestion || childAskNow()?.kind === 'ask');
           // A key the chat took for the person's own composition is typing: it puts the
           // claim a further ASK_GRACE_MS away, and the tick re-arms the one-shot timer. A
           // key another holder took — a block, a picker, a panel, the pager, a watch —
           // reaches neither (the handler stamps after those branches, before its own).
           const stampTyping = (): void => {
             lastKeyAt.current = askClock.now();
-            if (convRef.current!.question || childAskNow()) setGraceTick((n) => n + 1);
+            if (snap.pendingQuestion || childAskNow()) setGraceTick((n) => n + 1);
           };
           // What the collapsed panel says of the running turn — on the plugin's bottom row
           // (the App draws it there) or on the one row a bottom panel keeps. The key that
@@ -3299,9 +4027,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // hint is the only way back that is said.
           const footerStatus = statusRow != null && dock?.side !== 'bottom' && !!focusCap;
           // What the block of a subagent's request is made of: a y/n or a question.
-          const blockOf = (o: Offered) => o.kind === 'confirm' ? { confirm: { ...o.request, path: o.path } } : { question: o.request.state };
+          const blockOf = (o: AskOffered) => o.kind === 'confirm' ? { confirm: { ...o.request, path: o.path } } : { question: o.request.state };
+          // The identity of the ask a block or a watch draws: the y/n's request, or the
+          // child question's state, carries the one the brain parked.
+          const offeredAskId = (o: AskOffered | null): string | undefined =>
+            o?.kind === 'confirm' ? o.request.identity?.askId : o?.request.identity?.askId ?? o?.request.state.identity?.askId;
           // The line that says a request waits outside the field, and how it is answered.
-          const waitsText = (o: Offered, how: string): string =>
+          const waitsText = (o: AskOffered, how: string): string =>
             o.kind === 'ask' ? `⏸ a question from «${o.owner.label}» waits — ${how} to answer` : `⏸ ${o.path.join(' › ')} waits for a y/n — ${how} to answer`;
           // An answer to a subagent's question counts after the pause (`askGuard`) for its first
           // key; once a key has counted, the rest of the answer is typed without it.
@@ -3312,8 +4044,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return true;
           };
           // The rows a subagent's block needs at a width, with the session's plan or without.
-          const childBlockRows = (child: Offered, w: number, plan: boolean): number =>
-            pendingChatRows({ width: w, ...blockOf(child), todo: plan && child.kind === 'confirm' ? conv.plan.snapshot() : [], promises: plan && child.kind === 'confirm' ? openPromises(conv) : [], queued: conv.queue.length });
+          const childBlockRows = (child: AskOffered, w: number, plan: boolean): number =>
+            pendingChatRows({ width: w, ...blockOf(child), todo: plan && child.kind === 'confirm' ? planNow() : [], promises: plan && child.kind === 'confirm' ? promisesNow() : [], queued: queued.length });
           // The most rows a docked panel can be given: past it the plugin has less than its
           // least. A chat that is not docked has no such limit.
           const dockLimit = (): number => !dock ? Infinity : dock.side === 'bottom' ? dock.region.height + dock.panel.height - PLUGIN_MIN_ROWS : dock.panel.height;
@@ -3328,7 +4060,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return childBlockRows(child, w, false) > dockLimit() ? 'notice' : 'block';
           };
           // A subagent's question that would stand in the field's place, held.
-          const childHeldNow = (child: Offered | null = childAskNow(), w = dock?.panel.width ?? width): boolean =>
+          const childHeldNow = (child: AskOffered | null = childAskNow(), w = dock?.panel.width ?? width): boolean =>
             claimHeld() && !!child && child.kind === 'ask' && childShape(w) === 'block';
           // Read once for the whole render: a question stands in the field's place only
           // once the grace lets it through.
@@ -3336,17 +4068,31 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const childHeld = childHeldNow();
           // The y/n the watch shows: the oldest parked in the watched node or below it. None once
           // the node has ended.
-          const watchAskNow = (): Offered | null => {
+          const watchAskNow = (): AskOffered | null => {
             const w = watchRef.current;
-            return w && w.ended === null ? convRef.current!.offeredWithin(w.node) : null;
+            if (!w || w.ended !== null) return null;
+            const child = convRef.current?.child(w.node);
+            return child?.ask ? askFrom(child.ask) : null;
           };
           // A request parked OUTSIDE the watched node's subtree waits elsewhere: the watch
           // strip carries its notice beside the state row — under its block too — so both
           // the render's `notice` and `needRows` count that extra row from here.
           const watchElsewhere = (): boolean => {
             const w = watchRef.current;
-            const offered = w ? convRef.current!.offered() : null;
-            return !!offered && !!offered.path.length && !(() => { for (let a: Conversation | null = offered.owner; a; a = a.parent) if (a === w!.node) return true; return false; })();
+            if (!w) return false;
+            const asked = snap.ask ? askFrom(snap.ask) : null;
+            if (!asked || !asked.owner.key) return false;
+            // Both ends are node KEYS: `asked.owner.key` names the node whose wait it is,
+            // and a wait inside the watched node's subtree belongs to the watch; a label
+            // repeats among siblings, a key does not.
+            const at = snap.tree.findIndex((n) => n.key === w.node);
+            if (at < 0) return false;
+            const depth = snap.tree[at]!.depth;
+            let within = asked.owner.key === w.node;
+            for (let i = at + 1; i < snap.tree.length && snap.tree[i]!.depth > depth; i++) {
+              if (snap.tree[i]!.key === asked.owner.key) within = true;
+            }
+            return !within;
           };
           // The watch's request as a block, or as a notice where the block cannot be given the
           // rows a docked panel may have.
@@ -3356,7 +4102,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           };
           // The notice for a block that cannot be shown: the path is cut to leave the
           // instruction whole, which names the label `/subagent stop` takes.
-          const tooSmall = (c: Offered): string => {
+          const tooSmall = (c: AskOffered): string => {
             const label = c.path[c.path.length - 1]!;
             const ask = c.kind === 'ask';
             const tail = ask ? ` waits — no room to show it; /subagent stop ${label} declines it` : ` waits for a y/n — no room to show it; /subagent stop ${label} declines it`;
@@ -3372,7 +4118,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const needRows = (w: number): number => {
             const asked = watchAskNow();
             if (asked) return watchAskShape(w) === 'block' ? pendingChatRows({ width: w, ...blockOf(asked), todo: [], queued: 0, watchNotice: watchElsewhere() }) : 0;
-            const c = conv.confirm;
+            // The asks the App sizes this chat for are read from the CLIENT's current
+            // draw, never this render's snapshot: the App asks for the rows before the
+            // chat has re-rendered for the ask it is about to show.
+            const nowDraw = client.draw(convId());
+            const c = nowDraw.pendingConfirm;
             const child = childAskNow();
             if (child) {
               // A block the grace holds back needs the field and the strip, as a notice does.
@@ -3384,9 +4134,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 width: w,
                 ...(block ? blockOf(child) : { confirm: null }),
                 notice: block ? 0 : Math.min(5, draft) + 1,
-                todo: plan ? conv.plan.snapshot() : [],
-                promises: plan ? openPromises(conv) : [],
-                queued: conv.queue.length,
+                todo: plan ? planNow() : [],
+                promises: plan ? promisesNow() : [],
+                queued: queued.length,
               });
             }
             // A held question stands in the field's place no more than its block would:
@@ -3394,16 +4144,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // same time keeps that place instead — the question is drawn nowhere while the
             // grace holds it, and the keys go to the y/n — so `pendingChatRows` counts its
             // block and drops this notice, which is the shape the render draws.
-            const held = !!conv.question && ownHeld();
+            const held = !!nowDraw.pendingQuestion && ownHeld();
             const draft = held ? Math.min(5, inputVisualRows(inputRef.current, cursorRef.current, chatFieldWidth(w, true)).length) : 0;
             return pendingChatRows({
               width: w,
-              question: held ? null : conv.question?.state ?? null,
+              question: held ? null : nowDraw.pendingQuestion,
               notice: held ? draft + 1 : 0,
-              confirm: c ? { name: c.name, args: c.args, command: shellCommandOf(c.name, c.args, (id) => conv.jobById(id)?.command) ?? undefined, line: configLineOf(c.name, c.args) ?? undefined, ...(c.input ? { input: c.input } : {}) } : null,
-              todo: conv.plan.snapshot(),
-              promises: openPromises(conv),
-              queued: conv.queue.length,
+              confirm: c ? { name: c.name, args: c.args, command: shellCommandOf(c.name, c.args, (id) => jobRows(convId()).find((r) => r.id === id)?.command) ?? undefined, line: configLineOf(c.name, c.args) ?? undefined, ...(c.input ? { input: c.input } : {}) } : null,
+              todo: planNow(),
+              promises: promisesNow(),
+              queued: queued.length,
             });
           };
           // The block in the pager. Drawn while the block resolves (a list replaced under
@@ -3411,7 +4161,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // plugin keeps it on screen, as it keeps the picker, and gets it back live. It is
           // drawn in the conversation's place inside the chat's own frame, laid out at the
           // conversation's width — the width it was measured against.
-          const pagerMessages = jobPagerRef.current ? jobMessages(jobPagerRef.current.job) : messages;
+          const pagerMessages = jobPagerRef.current ? jobMessages(jobPagerRef.current.name, jobPagerRef.current.output) : messages;
           const pagerRows = pager && !picker && open
             ? blockRows(pagerMessages as Parameters<typeof blockRows>[0], { ...rowOpts(openInFull(folds, pager)), viewLines: VIEW_CAPS.lines }, pager)
             : [];
@@ -3428,7 +4178,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // same), while beside a draft the notice line stands instead and the guard is
           // shown none, so the pause is owed again where the notice ends (ask-children-spec.md
           // (subagent y/n)).
-          const guardSees = (c: Offered | null, from: 'session' | 'watch' = 'session'): object | null => {
+          const guardSees = (c: AskOffered | null, from: 'session' | 'watch' = 'session'): object | null => {
             if (!c || !focusedRef.current || hostKeys().panel || hostKeys().line) return null;
             const w = dock?.panel.width ?? width;
             const drawn = from === 'watch' ? watchAskShape(w) === 'block' : childShape(w) === 'block';
@@ -3438,7 +4188,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // A watched child's request is shown the same way: one request at a time.
           // A watch is never up over the session's own y/n or question: it ends here if one
           // got through, and the session's y/n is never drawn inside it.
-          if (watchRef.current && (convRef.current!.confirm || convRef.current!.question)) endWatchForOwnAsk();
+          if (watchRef.current && (snap.pendingConfirm || snap.pendingQuestion)) endWatchForOwnAsk();
           if (watchRef.current?.ask && watchAskNow()) setWatch({ ...watchRef.current, ask: false });
           askGuard.current.show(shownChild ? guardSees(shownChild, 'session') : guardSees(open ? watchAskNow() : null, 'watch'));
           // The pause an answer needs is owed again whenever the question has not been on
@@ -3453,7 +4203,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const keysHeld = () => !!panelRef.current;
           // The conversation's own y/n that takes a subagent's block's place is armed too:
           // the keys already on their way to the block must not answer it.
-          const ownNow = convRef.current!.confirm ?? null;
+          const ownNow = snap.pendingConfirm;
           if (ownNow !== ownSeenRef.current) {
             ownSeenRef.current = ownNow;
             // A y/n has no grace: it draws and takes the keys at once, so its takeover IS
@@ -3470,7 +4220,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // what the pause swallows. The arrival records only that the question took a
           // holder's keys over at all; with no holder its first key answers it at once, and
           // the draw stamps the window.
-          const questionNow = convRef.current!.question ?? null;
+          const questionNow = snap.pendingQuestion;
           if (questionNow !== questionSeenRef.current) {
             questionSeenRef.current = questionNow;
             questionOverHolder.current = !!questionNow && (wasChildBlock || keysHeld());
@@ -3491,24 +4241,26 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             graceTimer.current = t;
             return () => { if (graceTimer.current === t) graceTimer.current = null; clearTimeout(t); };
           }, [heldQuestion, graceTick, hostKeys().line]);
-          // What a plugin says from inside a turn — a tool of its own, a task's — belongs to
-          // the session whose work it is, on screen or left (`workHome`); said from nowhere
-          // (its own poller, a key), or for a session already put away, to the one on screen.
-          const postHome = (): Conversation => { const home = workHome(); return home && !home.closed ? home : convRef.current!; };
-          (host.store as Record<string, any>).chat = { open, unread, mode, focus, openChat, closeChat, send, messages, streaming, toolLabel, cursor, escArmed, pendingConfirm: pendingAsk, ctrlKey, panelKey, pointer, noteKey: () => askGuard.current.note(), note: (text: string) => postHome().pluginNote(text), post: (text: string) => postHome().deliver(pluginItem(text)), statusRow: statusRow ? liveChatStatus(() => statusRef.current as never, collapsedBusy) : null, footerStatus, layout, needRows,
+          // What a plugin says — a note or a message to the model — goes to the session whose
+          // work it is: the one the plugin runs in when it names one (a left turn's tool),
+          // else the one on screen. The brain frames a post as data from a plugin.
+          const pluginHome = (): string => {
+            const owner = workOwner();
+            return owner && !owner.closed && owner.key ? owner.key : convId();
+          };
+          (host.store as Record<string, any>).chat = { open, unread, mode, focus, openChat, closeChat, send, messages, streaming, toolLabel, cursor, escArmed, pendingConfirm: pendingAsk, ctrlKey, panelKey, pointer, noteKey: () => askGuard.current.note(), note: (text: string) => { void client.pluginNote(pluginHome(), text); }, post: (text: string) => { void client.post(pluginHome(), text); }, statusRow: statusRow ? liveChatStatus(() => statusRef.current as never, collapsedBusy) : null, footerStatus, layout, needRows,
             // What holds back a screen a plugin or the model opens (src/runtime/screens.ts),
             // read from the refs at the moment it is asked.
             // The draft counts while the chat has the keys: folded away, or with the keys on
             // the plugin's side, nobody is typing into it.
-            busy: () => convRef.current!.busy, typing: () => focusedRef.current && inputRef.current.trim() !== '', asking: () => !!convRef.current!.confirm || !!convRef.current!.question };
+            busy: () => snap.busy !== null, typing: () => focusedRef.current && inputRef.current.trim() !== '', asking: () => !!snap.pendingConfirm || !!snap.pendingQuestion };
           // A host-reachable channel to put a message into the chat from OUTSIDE (a
-          // plugin's, `Conversation.deliver`), into the session `postHome` names.
-          // Registered per render (idempotent); an older copy a detached timer holds
-          // asks `postHome` as this one does. This one writes the assistant's OWN
-          // services view — every OTHER plugin's view would not see the assignment;
-          // what makes the channel host-reachable is the shared binding the App gives
-          // `services.postToChat` (src/runtime/app.tsx), which asks this store's `post`.
-          (host.services as Record<string, any>).postToChat = (text: string) => postHome().deliver(pluginItem(text));
+          // plugin's), into the session on screen. Registered per render (idempotent). This
+          // one writes the assistant's OWN services view — every OTHER plugin's view would
+          // not see the assignment; what makes the channel host-reachable is the shared
+          // binding the App gives `services.postToChat` (src/runtime/app.tsx), which asks
+          // this store's `post`.
+          (host.services as Record<string, any>).postToChat = (text: string) => { void client.post(pluginHome(), text); };
           // While the chat has the keyboard it owns every key: above a modal's
           // catch-all (100 — the log, the help, a plugin's own), for the keyboard
           // follows the pointer's last press and a press in the chat keeps it — `L`
@@ -3526,10 +4278,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             mouse: true,
             handler: (key) => {
               if (!open) return false;
+              // The mount has not named a conversation yet: a key has nowhere to go, and
+              // the screen says it is starting rather than throwing from the handle.
+              if (!convRef.current) { setError('starting…'); host.notify(); return true; }
               // The picker stands in the conversation's place: a button or the wheel must
               // not reach the list it hides. A pending y/n or question is drawn with the
               // conversation instead (the render's own condition), and a click reaches it.
-              const pickerDrawn = (!!pickerRef.current || !!panelRef.current) && !conv.confirm && !conv.question;
+              const pickerDrawn = (!!pickerRef.current || !!panelRef.current) && !snap.pendingConfirm && !snap.pendingQuestion;
               if (pickerDrawn && isMouseKey(key.name)) return false;
               if (pickerDrawn && (key.name === 'wheelup' || key.name === 'wheeldown')) return true;
               // A press, a drag or a release. It is consumed only when it actually
@@ -3546,14 +4301,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               const askArmed = askGuard.current.press();
               // A question that arrived over a holder took its keys over;
               // its window is stamped when the block draws (or at the claim below).
-              if (conv.question && conv.question !== questionSeenRef.current) {
-                questionSeenRef.current = conv.question;
+              if (snap.pendingQuestion && snap.pendingQuestion !== questionSeenRef.current) {
+                questionSeenRef.current = snap.pendingQuestion;
                 questionOverHolder.current = childBlockRef.current || keysHeld();
                 questionArmedAt.current = null;
               }
               // A request that took a block's place under this key is armed from this key.
-              if (conv.confirm && conv.confirm !== ownSeenRef.current) {
-                ownSeenRef.current = conv.confirm;
+              if (snap.pendingConfirm && snap.pendingConfirm !== ownSeenRef.current) {
+                ownSeenRef.current = snap.pendingConfirm;
                 ownArmedAt.current = childBlockRef.current || keysHeld() ? askClock.now() : null;
               }
               // The pager is a reader: Esc brings the conversation back, and every other
@@ -3578,8 +4333,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (asked && w.ask) { w = { ...w, ask: false }; setWatch(w); }
                 if (asked?.kind === 'confirm' && askArmed && watchAskShape(dock?.panel.width ?? width) === 'block' && (key.name === 'y' || key.name === 'n') && !key.ctrl && !key.meta) {
                   // The owner's y/n, settled through the client: the same scope the watch
-                  // drew it from (`node`), answered in the brain that owns the wait.
-                  client.answerConfirm(conv.key, key.name === 'y', { node: w.node.key });
+                  // drew it from (`node`), answered in the brain that owns the wait. The
+                  // answer's fate draws in the watch, where the person gave it.
+                  if (refusedGone()) return true;
+                  answered(w.node, offeredAskId(asked), client.answerConfirm(convId(), key.name === 'y', { node: w.node, ...(offeredAskId(asked) ? { askId: offeredAskId(asked) } : {}) }));
                   return true;
                 }
                 // A question of the node: its keys are the question's, after the pause; the
@@ -3588,7 +4345,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   if (watchAskShape(dock?.panel.width ?? width) === 'block' && askTaken(asked.request, askArmed)) {
                     // The wizard the ask carries, stepped with the chat's own key machine
                     // and taken back to the brain in one verb.
-                    client.stepParentAsk(conv.key, askKey(asked.request.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current))), { node: w.node.key });
+                    if (refusedGone()) return true;
+                    answered(w.node, offeredAskId(asked), client.stepParentAsk(convId(), askKey(asked.request.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current))), { node: w.node, ...(offeredAskId(asked) ? { askId: offeredAskId(asked) } : {}) }));
                   }
                   return true;
                 }
@@ -3597,7 +4355,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     // Before the stop: a node that has not begun closes inside it, and the
                     // `closed` handler's end must stand.
                     setWatch({ ...w, ask: false, stopped: true });
-                    w.node.stopSubtree('x');
+                    void target().stopChild(w.node);
                     host.notify();
                   } else if (key.name === 'n' || key.name === 'escape') { setWatch({ ...w, ask: false }); host.notify(); }
                   return true;
@@ -3606,7 +4364,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // One level at a time, as in the conversation: the child's stretches, then
                 // their records' bodies, then it all folds back.
                 else if (isKey(host.keys.details ?? [], key)) {
-                  const rows = watchSnap ? chatRows(watchSnap.messages as Parameters<typeof chatRows>[0], { ...rowOpts(watchFoldsRef.current), forkKey: '' }) : [];
+                  const rows = chatRows(watchRows as Parameters<typeof chatRows>[0], { ...rowOpts(watchFoldsRef.current), forkKey: '' });
                   setWatchFolds(nextFoldLevel(watchFoldsRef.current, rows));
                   host.notify();
                 }
@@ -3632,19 +4390,21 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // An open question consumes every key too: arrows/digits/Space/⏎ answer it,
               // Esc dismisses it, and in the free-text field every printable key is text.
               // While the typing grace holds it, the field has the keys instead.
-              if (conv.question && !ownHeld()) {
+              if (snap.pendingQuestion && !ownHeld()) {
                 // The window runs from the block's appearance: this key is the first one
                 // behind a block that just claimed the keys, and owes the pause itself.
                 if (questionArmedAt.current === null && questionOverHolder.current) questionArmedAt.current = askClock.now();
                 if (questionArmedAt.current !== null && askClock.now() - questionArmedAt.current < ASK_ARM_MS) return true;
                 // The same width the block draws its field in, so the caret moves the
                 // way it is shown to move.
-                const next = askKey(conv.question.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current)));
+                const next = askKey(snap.pendingQuestion, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current)));
                 // The wizard's own verbs over the client: a step redraws the block where
                 // the brain keeps it, a submit settles it — the first one (a later is
                 // refused `stale` at the wire and records nothing).
-                if (next.done) client.answerQuestion(conv.key, next);
-                else client.setQuestion(conv.key, next);
+                if (refusedGone()) return true;
+                const askId = snap.pendingQuestion.identity?.askId;
+                if (next.done) answered(convId(), askId, client.answerQuestion(convId(), next, { askId }));
+                else answered(convId(), askId, client.setQuestion(convId(), next, { askId }));
                 return true;
               }
               // The context panel holds the keys while it is up; Esc or ⏎ put it away.
@@ -3652,11 +4412,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (key.name === 'escape' || key.name === 'return') setContextOpen(false);
                 return true;
               }
-              if (conv.confirm) {
+              if (snap.pendingConfirm) {
                 if (ownArmedAt.current !== null && askClock.now() - ownArmedAt.current < ASK_ARM_MS) return true;
-                if (key.name === 'escape' && conv.confirm.name === 'skill') { client.answerConfirm(conv.key, false, { by: 'dismiss' }); return true; }
-                if (key.name === 'escape' || key.name === 'n') { client.answerConfirm(conv.key, false); return true; }
-                if (key.name === 'y' || key.name === 'return') { client.answerConfirm(conv.key, true); return true; }
+                if (refusedGone()) return true;
+                const askId = snap.pendingConfirm.identity?.askId;
+                if (key.name === 'escape' && snap.pendingConfirm.name === 'skill') { answered(convId(), askId, client.answerConfirm(convId(), false, { by: 'dismiss', ...(askId ? { askId } : {}) })); return true; }
+                if (key.name === 'escape' || key.name === 'n') { answered(convId(), askId, client.answerConfirm(convId(), false, { ...(askId ? { askId } : {}) })); return true; }
+                if (key.name === 'y' || key.name === 'return') { answered(convId(), askId, client.answerConfirm(convId(), true, { ...(askId ? { askId } : {}) })); return true; }
                 return true;
               }
               // A subagent's y/n, offered while the list is what the chat shows: `y` or `n`
@@ -3665,7 +4427,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // not count types its letter.
               const childAsk = childAskNow();
               if (childAsk?.kind === 'confirm' && askArmed && childShape(dock?.panel.width ?? width) === 'block' && (key.name === 'y' || key.name === 'n') && !key.ctrl && !key.meta) {
-                client.answerConfirm(conv.key, key.name === 'y');
+                if (refusedGone()) return true;
+                answered(convId(), offeredAskId(childAsk), client.answerConfirm(convId(), key.name === 'y', { ...(offeredAskId(childAsk) ? { askId: offeredAskId(childAsk) } : {}) }));
                 return true;
               }
               // A subagent's question, drawn on an empty field: its keys are the question's.
@@ -3673,9 +4436,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // every key while the typing grace holds the block back.
               if (childAsk?.kind === 'ask' && childShape(dock?.panel.width ?? width) === 'block' && !childHeldNow(childAsk) && askTaken(childAsk.request, askArmed)) {
                 // The wizard steps from the live offer (`childAskNow`'s own read of
-                // `c.offered()`, its `request.state`), and is answered where the brain
-                // keeps the wait — through the client.
-                client.stepParentAsk(conv.key, askKey(childAsk.request.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current))));
+                // `c.offered()`, its `request.state`), and is answered where the brain keeps
+                // the wait — through the client. A submit carries the person's own words,
+                // one line (`answerAsk`); a step or a dismissal carries the state itself.
+                if (refusedGone()) return true;
+                const next = askKey(childAsk.request.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current)));
+                const askId = offeredAskId(childAsk);
+                if (next.done && !next.cancelled) answered(convId(), askId, client.answerAsk(convId(), (next.answers[0]?.other ?? '').trim(), { ...(askId ? { askId } : {}) }));
+                else answered(convId(), askId, client.stepParentAsk(convId(), next, { ...(askId ? { askId } : {}) }));
                 return true;
               }
               // The `/btw` dialog (`ui.btw dialog`, docs/usage.md): the answered aside
@@ -3687,8 +4455,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // `!command` coming it goes on to the stop below and the dialog stays, as
               // the diff panel's Esc does. Every other key stops here — nothing reaches
               // the field, the folds or the model beneath it.
-              if (conv.btwDialog) {
-                const d = conv.btwDialog;
+              // The dialog a DISMISSAL hid holds no keys: the same filter the draw uses,
+              // so a dismissed answer is closed to the keys as it is to the eye.
+              const btwUp = snap.btwDialog && snap.btwDialog.btwId !== btwDismissed ? snap.btwDialog : null;
+              if (btwUp) {
+                const d = btwUp;
                 if (isKey(host.keys.btwFork ?? [], key)) { forkAside(d.btwId); return true; }
                 if (isKey(host.keys.btwCopy ?? [], key)) {
                   const out = (host.services as Pick<HostServices, 'copy'>).copy(d.answer);
@@ -3697,8 +4468,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 }
                 const closeKey = key.name === 'escape' || isKey(host.keys.back ?? [], key);
                 if (!closeKey) return true;
-                if (!(key.name === 'escape' && conv.canStop())) {
-                  conv.closeBtwDialog();
+                if (!(key.name === 'escape' && snap.canStop)) {
+                  setBtwDismissed(d.btwId);
                   host.notify();
                   return true;
                 }
@@ -3740,7 +4511,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // move to: the panel owns them, and falling through would walk the history
               // under a panel that says `↑↓ file`.
               if (diffOpenRef.current) {
-                if (key.name === 'escape' && !conv.canStop()) { closeDiff(); return true; }
+                if (key.name === 'escape' && !snap.canStop) { closeDiff(); return true; }
                 if (diffTakesKeys()) {
                   const moveHunk = (step: number) => { moveDiffCursor('hunk', step); return true; };
                   const moveFile = (step: number) => { moveDiffCursor('file', step); return true; };
@@ -3793,7 +4564,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   if (isKey(host.keys.diffSource ?? [], key)) { openDiffSource(); return true; }
                   // The offer is the host's recovery from a limit and outranks a fold: the
                   // field's own row says `⏎ continue`, so ⏎ is the field's then.
-                  if (key.name === 'return' && !key.ctrl && !key.meta && !conv.continueOffer) { toggleDiffFile(); return true; }
+                  if (key.name === 'return' && !key.ctrl && !key.meta && !snap.continueOffer) { toggleDiffFile(); return true; }
                   // In the fullscreen the viewer holds EVERY key while it is drawn: its
                   // frame shows no field, so a key that is none of the viewer's goes
                   // nowhere here — never into the draft behind it. Esc is the one key
@@ -3809,8 +4580,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // key still was the person's, so it disarms an Esc-Esc arm like every field
               // key below. The session's own question owns the field's place: the key does
               // nothing until it clears (it goes on to the walk, which opens nothing).
-              if (key.name === 'down' && inputRef.current === '' && histAt.current === null && bangLevelRef.current === 0 && !conv.question) {
-                if (workRowsOf(conv).rows.length) { openWork(); disarmEsc(); return true; }
+              if (key.name === 'down' && inputRef.current === '' && histAt.current === null && bangLevelRef.current === 0 && !snap.pendingQuestion) {
+                if (workRowsOf(target()).rows.length) { openWork(); disarmEsc(); return true; }
               }
               // ── ↑/↓ — prompt history, but only while the field is empty or still shows
               // the history entry untouched; in a draft they move the caret between its rows
@@ -3824,16 +4595,24 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // ↑ on an EMPTY field takes the last queued message back for editing,
                 // before history — which it reaches once the queue is empty. The bang
                 // level goes to 0: a message is not a command.
-                if (key.name === 'up' && inputRef.current === '' && conv.queue.length) {
+                if (key.name === 'up' && inputRef.current === '' && queued.length) {
                   histAt.current = null;
                   histShown.current = '';
                   setBangLevel(0);
                   stampTyping();
                   disarmEsc();
-                  setField(conv.takeBackLast()!);
+                  // The line leaves the brain's queue; the field takes it when the verb
+                  // answers (the brain's own copy, redacted at a socket's boundary). A
+                  // /resume before the answer moves the field to another session, whose
+                  // text this is not — the drop rule takes the answer out whole then.
+                  void target().takeBackLast().then((fate) => {
+                    if (fate === null) return;
+                    if ('refused' in fate) { setError(fate.refused); host.notify(); return; }
+                    if (fate.text !== null) setField(fate.text);
+                  });
                   return true;
                 }
-                const hist = conv.prompts;
+                const hist = promptsNow();
                 const untouched = inputRef.current === '' || (histAt.current != null && inputRef.current === histShown.current);
                 if (untouched) {
                   if (!hist.length) { disarmEsc(); return true; }
@@ -3867,7 +4646,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // edits above, its walk back onto the line it already holds is not.
               stampTyping();
               // Any key except the second Esc disarms the exit.
-              if (key.name !== 'escape' && escArmAt > 0) disarmEsc();
+              if (key.name !== 'escape' && escArmRef.current > 0) disarmEsc();
               // ── Bang level: `!` on an EMPTY field steps it UP (0 → 1 shell mode →
               // 2 interactive mode) instead of being typed — the field never holds the
               // bang itself, unlike the legacy path below. After other text, or
@@ -3901,7 +4680,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               }
               // A token goes whole: Backspace right after it, Delete right before it.
               if ((key.name === 'backspace' || key.name === 'delete') && !key.ctrl && !key.meta) {
-                const cut = removeTokenAt(inputRef.current, cursorRef.current, key.name === 'backspace' ? 'back' : 'forward', (n) => conv.images.has(n));
+                const cut = removeTokenAt(inputRef.current, cursorRef.current, key.name === 'backspace' ? 'back' : 'forward', (n) => imageNumbers().includes(n));
                 if (cut) {
                   tabRef.current = null;
                   disarmEsc();
@@ -3923,7 +4702,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   const step = listKey(text, listRef.current, key, chatComplete);
                   // Esc while something runs also stops it, on the first press: the list is
                   // closed (above) and the key goes on to the stop below.
-                  if (step.handled && key.name === 'escape' && conv.canStop()) { host.notify(); }
+                  if (step.handled && key.name === 'escape' && snap.canStop) { host.notify(); }
                   else if (step.handled) {
                     disarmEsc();
                     if (step.input !== undefined) {
@@ -3936,10 +4715,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   }
                 }
               }
-              // ── Esc: a turn (or a `!command`) running → stop it, on the FIRST press,
-              // touching neither the field nor the queue — the run's end takes the queue
-              // up in a new turn, and a failed run puts it back into the field (see
-              // `restoreQueue`). Clearing the
+              // ── Esc: a turn (or a `!command`) running and still stoppable → stop it, on
+              // the FIRST press. The claim is `snap.canStop` — the field the hint row
+              // draws — never `snap.busy`: a run that goes on after its abort holds NO
+              // keys and Esc goes on to its idle steps below, so the person can always
+              // leave. The stop touches neither the field nor the queue — the run's end
+              // takes the queue up in a new turn, and a failed run puts it back into the
+              // field (see `restoreQueue`). Clearing the
               // field and taking the queue back first instead would mean, with a message
               // queued, that the second Esc throws the message
               // away and only the third stops the tool. Idle: non-empty field → clear; empty field at a non-zero bang
@@ -3949,7 +4731,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // is collapse: closeChat folds the panel and hands the plugin the keys);
               // otherwise arm + hint «Esc again to exit» («… to collapse» docked).
               if (key.name === 'escape') {
-                if (conv.canStop()) { client.stop(conv.key, ''); disarmEsc(); return true; }
+                if (snap.canStop) { client.stop(convId(), ''); disarmEsc(); return true; }
                 if (inputRef.current.length > 0) {
                   setInput(''); inputRef.current = '';
                   setCursor(0);
@@ -3961,7 +4743,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   disarmEsc();
                   return true;
                 }
-                if (escArmed) { closeChat(); return true; }
+                if (escArmedNow()) { closeChat(); return true; }
                 armEsc();
                 return true;
               }
@@ -3971,16 +4753,31 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // Shift+Tab was doing the plain Tab's completion — a completion nobody
               // asked for by holding Shift.
               if (key.name === 'tab' && key.shift && !key.meta && !key.ctrl) {
-                const next = nextAutoMode(conv.autoMode);
-                conv.setAutoMode(next);
-                (host.services as Record<string, any>).showMessage?.(autoSaid(next, shellAutoRun(host.config as { shell?: unknown })));
+                const next = nextAutoMode(shownAuto());
+                void setAutoMode(next);
                 host.notify();
                 return true;
               }
               // ── Tab on the EMPTY field with a message queued in a turn: the last one is
               // held for the turn's end, or let go at the next step again.
-              if (key.name === 'tab' && !key.shift && !key.meta && !key.ctrl && inputRef.current === '' && conv.inTurn && conv.queue.length) {
-                conv.toggleHoldLast();
+              if (key.name === 'tab' && !key.shift && !key.meta && !key.ctrl && inputRef.current === '' && snap.busy === 'turn' && queued.length) {
+                // ⇥ holds the last queued line to the turn's end, or lets it go at the next
+                // step again: the queue is the brain's, so the key asks it to move. The
+                // target stands until the brain's push agrees, so two ⇥ in one tick count.
+                const held = shownHeld();
+                const id = convId();
+                const at = queued.length - 1;
+                holdWanted.current = { of: id, at, text: queued[at]!.text, held: !held };
+                void (held ? target().releaseQueue() : target().holdQueue()).then((fate) => {
+                  if (fate === null) return;
+                  if (!('refused' in fate)) return;
+                  const want = holdWanted.current;
+                  if (want?.of === id && want.at === at && want.text === queued[at]!.text) holdWanted.current = null;
+                  // A refusal goes to the screen that asked: the drop rule above takes
+                  // out one that arrived after the person pressed the key on another.
+                  setError(fate.refused);
+                  host.notify();
+                });
                 return true;
               }
               // ── Tab with no list open (a single candidate, or the list closed by Esc):
@@ -4018,7 +4815,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // the newest one whose answer is finished (src/assistant/btw.ts), never
               // another exchange than the one whose quiet line offers the key. The
               // tangent becomes a session of its own and what the main line did after
-              // the question stays behind (`Conversation.btwFork`); the switch is the
+              // the question stays behind (the brain's own `btwFork`); the switch is the
               // `/fork` flow. The field holds the key while it has text (the editor's
               // own), and with no aside on screen there is nothing to branch at. A fork
               // that refuses says why, in its note.
@@ -4026,8 +4823,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // An aside still waiting for its answer is not the key's target — but
                 // with asides on screen and none finished, the fork is asked of it and
                 // refused, so the person hears why nothing branched.
-                const lastAside = conv.messages.findLast((m) => m.role === 'btw' && typeof m.btwId === 'string');
-                const id = forkableBtwId(conv.messages) ?? (lastAside ? String(lastAside.btwId) : null);
+                const lastAside = snap.messages.findLast((m) => m.role === 'btw' && typeof m.btwId === 'string');
+                const id = forkableBtwId(snap.messages as ChatMsg[]) ?? (lastAside ? String(lastAside.btwId) : null);
                 if (id) { forkAside(id); return true; }
               }
               // PgUp/PgDn and the wheel belong to the conversation's own scroll box (the
@@ -4050,7 +4847,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // an empty field ends it too — the person pressed it to send, and a
                 // question waiting has nothing to lose from the field's place.
                 lastKeyAt.current = Number.NEGATIVE_INFINITY;
-                if (convRef.current!.question || childAskNow()) setGraceTick((n) => n + 1);
+                if (snap.pendingQuestion || childAskNow()) setGraceTick((n) => n + 1);
                 const cmd = inputRef.current.trim();
                 disarmEsc();
                 if (bangLevel > 0) {
@@ -4062,7 +4859,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   // into a mode-less field where the text queues as a chat message
                   // instead. An empty command still drops the level — it did submit,
                   // runShellCommand's own check just has nothing to run.
-                  if (!conv.busy) setBangLevel(0);
+                  if (!snap.busy) setBangLevel(0);
                   // Enter runs the field text exactly as it reads — level 1 as the
                   // plain command, level 2 handed to the terminal — with no
                   // inspecting it for a leading `!`, which would force an interactive
@@ -4074,12 +4871,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   // history: `/resume 2` loads that session's own, and ↑ there should
                   // still offer the `/resume` that led to it.
                   const kept = keptInHistory(cmd, historyCommands());
-                  if (kept) pushHistory(conv.prompts, cmd);
+                  if (kept) rememberPrompt(cmd);
                   histAt.current = null;
                   histShown.current = '';
-                  const before = conv.prompts;
-                  runChatCommand(cmd.slice(1));
-                  if (kept && conv.prompts !== before) pushHistory(conv.prompts, cmd);
+                  void runChatCommand(cmd.slice(1));
+                  // A command that loaded another history (`/resume`) takes the line
+                  // behind it; the brain's own dedup makes the common case add nothing.
+                  if (kept) rememberPrompt(cmd);
                 }
                 // A `!command`/`!!command` typed as plain text (not via the bang
                 // level — e.g. pasted whole into an empty field, since a paste is
@@ -4092,10 +4890,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   const { level, cmd: decoded } = decodeBangLine(cmd);
                   void runShellCommand(decoded.trim(), level === 2);
                 }
-                else if (conv.busy) {
-                  // An answer is coming: queue instead of dropping the keypress.
-                  if (cmd) { client.enqueue(conv.key, cmd); setField(''); }
-                } else if (!cmd && conv.continueOffer) void send(CONTINUE_WORD);
+                else if (snap.busy !== null) {
+                  // An answer is coming: queue instead of dropping the keypress. A gone
+                  // brain takes neither: the line is refused and the text stays.
+                  if (cmd && !refusedGone()) { client.enqueue(convId(), cmd); setField(''); }
+                } else if (!cmd && snap.continueOffer) void send(CONTINUE_WORD);
                 else send();
                 return true;
               }
@@ -4154,19 +4953,29 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           if (!shown) listRef.current.height = 0;
           const completion = shown ? { ...shown.view, list: shown.list } : null;
           // The watched child as the chat draws it: its own rows and folds, never the session's.
-          const watchedNode = watching ? convRef.current!.tree().find((n) => n.key === watching.node.key) : undefined;
+          const watchedNode = watching ? snap.tree.find((n) => n.key === watching.node) : undefined;
           const watchAsk = watching ? watchAskNow() : null;
           const watchAskIsBlock = watchAsk ? watchAskShape(dock?.panel.width ?? width) === 'block' : false;
-          const offeredNow = watching ? convRef.current!.offered() : null;
+          const offeredNow = watching && snap.ask ? askFrom(snap.ask) : null;
           const elsewhere = watchElsewhere();
+          // The fate line where the person answered: the watch panel of the node a scoped
+          // answer settled, its row added beside the drawn list — never into it.
+          const watchFate = watching ? fateOn(watching.node, offeredAskId(watchAsk)) : null;
+          // A live child past `WATCH_CHILDREN_MAX` has no `ChildDraw`: the watch says why
+          // its list is empty instead of drawing nothing — every time the push left its
+          // rows out, whatever waits in it (the tree's `asks` flag keeps a request counted
+          // in the work strip either way). Rows the watch kept are rows drawn: no notice
+          // stands over them, and the notice names a request only when one waits.
+          const watchCapped = watching && watching.ended === null && !watchChild && !watchRows.length
+            ? `past the screen's 20-child budget — its rows are not carried${watchedNode?.asks ? '; its request still waits' : ''}`
+            : null;
           const watchView: WatchView | null = watching ? {
-            // Read while the node lives: a task that ends hands its children up, and a child's
-            // labels from the session change with it.
-            path: watching.ended === null ? watchPath(watching.node) : watching.path,
-            rows: chatRows(watchSnap.messages as Parameters<typeof chatRows>[0], { ...rowOpts(watchFolds), forkKey: '' }),
+            // The labels from the session down to the node, as the watch recorded them.
+            path: watching.path,
+            rows: chatRows(((watchFate ?? watchCapped) ? [...(watchRows as ChatMsg[]), { role: 'note', content: (watchFate ?? watchCapped)! }] : watchRows) as Parameters<typeof chatRows>[0], { ...rowOpts(watchFolds), forkKey: '' }),
             state: watchState(watchedNode, watching.ended),
             ended: watching.ended !== null,
-            ask: watching.ask ? stopQuestion({ label: watching.node.label, below: watchedNode?.below ?? 0 }) : null,
+            ask: watching.ask ? stopQuestion({ label: watching.label, below: watchedNode?.below ?? 0 }) : null,
             request: watchAsk?.kind === 'confirm' && watchAskIsBlock ? { ...watchAsk.request, path: watchAsk.path } : null,
             question: watchAsk?.kind === 'ask' && watchAskIsBlock ? watchAsk.request.state : null,
             notice: watchAsk && !watchAskIsBlock ? `⏸ ${tooSmall(watchAsk)}` : elsewhere ? waitsText(offeredNow!, keyGlyph('escape')) : null,
@@ -4175,15 +4984,24 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           } : null;
           // The chat's own work, read ONCE for the door's count and for who waits on the
           // person — the hint's badge and the strip's rows come from the same walk.
-          const chatWork = workRowsOf(conv);
+          const chatHome = convRef.current;
+          const chatWork = chatHome ? workRowsOf(chatHome) : { rows: [] as WorkRow[], waiting: 0 };
+          // The chat's fate line stands at the end of what is drawn, keyed to the ask that
+          // surface shows now (`childAskNow` included — the child's block standing in the
+          // field's place is a chat ask). It is ADDED beside the list at draw: `messages`,
+          // `conv.drawnRows` and everything a save or the journal keeps stay the
+          // conversation's own rows.
+          const chatFate = fateOn(convId(), snap.pendingQuestion?.identity?.askId ?? snap.pendingConfirm?.identity?.askId ?? offeredAskId(childAskNow()));
           const chatProps: Record<string, unknown> = {
-            width, height, theme: host.config.theme, messages, input, streaming, error, toolLabel, phase, verb, cursor, escArmed,
+            width, height, theme: host.config.theme, messages: chatFate ? [...messages, { role: 'note', content: chatFate }] : messages, input, streaming, error, standing, toolLabel, phase, verb, cursor, escArmed,
             // An armed Ctrl+C / Ctrl+D / Ctrl+Z (the App's, `^c again to exit`) — drawn
             // where `Esc again to exit` is.
             armedHint: (host.services as { armedHint?: string }).armedHint ?? '',
-            // `Esc stops` only while there is something it stops (see `Conversation.canStop`) — and not
-            // while a docked chat has given the keyboard to the plugin: Esc is its then.
-            stoppable: conv.canStop() && focused,
+            // `Esc stops` only while there is something it stops — the same `canStop`
+            // field the key handler claims on (`SnapData.canStop`), so the hint and the
+            // key can never disagree. And not while a docked chat has given the keyboard
+            // to the plugin: Esc is its then.
+            stoppable: snap.canStop && focused,
             // What is open and what is folded, the cap of the key that changes it, and
             // the two channels a click needs: where the conversation is on the screen,
             // and which row to put at the top once a fold has changed the rows.
@@ -4195,9 +5013,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             onViewport: (v: Viewport) => { viewportRef.current = v; },
             scrollTo,
             bangLevel,
-            // Where `!` / `!!` will run, for the hint row in shell mode — read only
-            // there, since `cwd()` checks the directory against the roots on disk.
-            shellCwd: bangLevel ? tildePath(conv.shell.cwd()) : '',
+            // Where `!` / `!!` will run, for the hint row in shell mode — the brain's
+            // shell directory, read from its engine state.
+            shellCwd: bangLevel && cwdNow() !== undefined ? tildePath(cwdNow()!) : '',
             // How much runs without a y/n — said on the hint line, so the mode is never
             // a hidden state, while an answer is coming as much as between turns.
             // `autoRun` (the person's `shell.autoRun`, read per draw) changes what `all`
@@ -4206,7 +5024,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             autoRun: shellAutoRun(host.config as { shell?: unknown }),
             // The numbers the conversation's images carry — their tokens are drawn as
             // attachments — and whether attaching is on (the hint names Ctrl+V then).
-            imageNumbers: [...conv.images.keys()],
+            imageNumbers: [...imageNumbers()],
             imagesOn: imageLimits(host.config.ai).enabled,
             fullscreen,
             pager: pagerShown && pager ? { rows: pagerRows, title: pagerTitle(pagerRows, pager) } : null,
@@ -4231,7 +5049,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 : `⏸ ${tooSmall(shownChild)}`)
               : null,
             pendingQuestion: ownHeldNow ? null : pendingQuestion ?? (!watching && shownChild?.kind === 'ask' && shownShape === 'block' && !childHeld ? shownChild.request.state : null),
-            picker,
+            picker: picker ? pickerLive(picker) : null,
             // A plugin command's panel: its rows as the plugin gives them now, its keys
             // with their caps.
             panel: panel ? (() => {
@@ -4308,21 +5126,17 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (top.onCursor) observe(panelRows(q).rows[index]?.id);
               }
             },
-            // What this chat's conversation is doing, for its own row: a y/n or a question
-            // waits, a turn or a `!command` runs, or an answer or a result came while the
-            // picker covered the chat's end (`done`).
-            pickerOwn: conv.status,
             queued: queued.map((m) => m.text),
             // What the last queued message waits for: the turn's next step, or its end
             // (held, ⇥) — none outside a turn, where it goes when the command ends.
             // By the delivery's own rule (`queueWait`).
-            queueWaits: queued.length && conv.inTurn ? conv.queueWait(queued, queued.length - 1) : null,
+            queueWaits: queued.length && snap.busy === 'turn' ? queueWait(queued, queued.length - 1, (q) => q.image === true) : null,
             // The title names what is on screen — the items' labels.
             subject: contextTitle(screen),
             // The model this conversation runs, after the chat's own name, with the
             // thinking level it sends beside it; the subject — or the watch's path, or
             // the pager's title (the shell's command) — follows it after ` · `.
-            model: modelMark(conv.deps.config().ai, conv.effectiveModel(), conv.effort),
+            model: modelMark(host.config.ai, snap.model, snap.effort),
             elapsed: elapsedMs, emptyNotice, toolCount, completion, continueOffer,
             // What the turn has cost so far, as the provider reported it (0 — nothing
             // reported, and nothing is drawn).
@@ -4338,12 +5152,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             viewRenderers,
             now: Date.now(),
             onViewFail,
-            // Background tasks in flight — armed, queued or running — over every
-            // conversation of the registry, so the count outlives `/clear` (the tool
-            // notifies when one is armed and when it ends), the turns of sessions
-            // left running (`leftRunning`, redrawn by the registry when one ends) and
-            // the background shells that run (`shellCount`).
-            bgCount: registryRef.current!.children.backgroundCount() + registryRef.current!.leftRunning() + registryRef.current!.shellCount(),
+            // Background work in flight: this chat's own rows, and the work of the
+            // conversations it left (`backgroundInFlight`). The count outlives `/new`
+            // and a switch.
+            bgCount: chatWork.rows.length + backgroundInFlight(client.snapshot().conversations, convId()),
             // This chat's own work — the same walk the `↓` key opens on (`workRowsOf`):
             // the door's rows, and how many of them wait on the PERSON (the strip's own
             // `asking` — a question a task put to its parent's chain is not one). The hint's
@@ -4351,35 +5163,41 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             bgDoor: chatWork.rows.length,
             bgWaiting: chatWork.waiting,
             // The `/btw` asides that run now: the hint strip pulses `‡ btw` while one does.
-            btwPending: conv.btwPending,
-            // The other sessions that wait for an answer or were put away unread: the
-            // one on screen never counts itself.
-            ...(() => { const o = registryRef.current!.attention(); return { waitingElsewhere: o.waiting, unreadElsewhere: o.done }; })(),
+            btwPending: snap.btwPending ?? 0,
+            // The other sessions that wait for an answer or ended unread — the LIST's
+            // rows carry it (the brain's `unseen` mark and its waiting status), so a
+            // session put away unread counts although no live conversation stands for
+            // it. The one on screen never counts itself.
             ...(() => {
-              // The badge of how full the model's context is: the reading kept across
-              // draws (above), built again when its inputs moved.
-              const screenKey = screen.map((i) => `${i.label}\u0000${i.text}`).join('\u0001');
-              const kept = contextReadingRef.current;
-              const at = performance.now();
-              const r = kept && kept.snap === snap && kept.usage === conv.usage && kept.screenKey === screenKey && kept.open === contextOpen
-                ? kept.read
-                : (() => {
-                    const fresh = conv.contextReading(screen);
-                    contextReadingRef.current = { snap, usage: conv.usage, screenKey, open: contextOpen, read: fresh };
-                    return fresh;
-                  })();
-              drawCosts.current.context = performance.now() - at;
-              // How many of the history's items go as stubs now — after /compact the
-              // set still names ids, but the history holds none of them.
-              const stubbedNow = () => conv.recallItems().filter((i) => conv.recall.stubbed.has(i.id)).length;
-              return { contextBadge: contextBadge(r), contextWarn: r.ratio >= CONTEXT_WARN_AT, contextPanel: contextOpen ? r : null, contextCacheLine: contextOpen ? cacheLine(conv.usage) : '', contextRecallLine: contextOpen ? recallLine(stubbedNow(), conv.recall.recalled.size) : '' };
+              const others = badgeRowsRef.current.filter((r) => r.id !== convId() && r.id !== snap.sessionId);
+              return {
+                waitingElsewhere: others.filter((r) => r.status === 'waiting').length,
+                unreadElsewhere: others.filter((r) => r.unseen === true).length,
+              };
             })(),
-            // The assistant's task plan (todo tool): a snapshot so the render never
-            // mutates the tool's module state. Re-read every render, so a plan the
-            // LLM edits (via notify()) shows up immediately. The open promises are the
-            // plan's own records; a closed one is its audit trail, not a row.
-            todo: conv.plan.snapshot(),
-            promises: openPromises(conv),
+            ...(() => {
+              // The badge of how full the model's context is is a READING, kept until the
+              // next time it is measured: at a turn's end (its usage moves), at a
+              // compaction (the summary moves) and on demand (the panel opening). It is
+              // drawn as what it last read, never re-measured per streamed chunk — the
+              // measure walks the whole history and lives on the brain.
+              const kept = contextReadingRef.current;
+              const r = kept?.data.reading ?? { used: 0, window: 0, ratio: 0, measured: false, parts: [] };
+              return {
+                contextBadge: contextBadge(r),
+                contextWarn: r.ratio >= CONTEXT_WARN_AT,
+                contextPanel: contextOpen ? r : null,
+                contextCacheLine: contextOpen ? cacheLine(snap.usage ?? null) : '',
+                contextRecallLine: contextOpen && kept ? recallLine(kept.data.stubbed, kept.data.recalled) : '',
+              };
+            })(),
+            // The assistant's task plan (todo tool), read from the brain's engine state:
+            // a snapshot, so the render never mutates the tool's module state. A change
+            // the tool makes moves the conversation, and the next read replaces it. The
+            // open promises are the plan's own records; a closed one is its audit trail,
+            // not a row.
+            todo: planNow(),
+            promises: promisesNow(),
           };
           // The measures the keys read: whether `/diff`'s panel is drawn, and the width the
           // conversation's rows are laid out at.
@@ -4422,7 +5240,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // the keyboard while it is open. Modals at one zIndex paint one over the
           // other, so they are exclusive: the dialog draws, the fullscreen draws again
           // when the dialog closes.
-          const diffFullDrawn = diffOpenRef.current && diffFullRef.current && !panel && !conv.btwDialog;
+          // The `/btw` dialog (`ui.btw dialog`): the exchange the answer opened, drawn
+          // over the chat for as long as its state is up (the key block above closes it).
+          const btwDialog = snap.btwDialog && snap.btwDialog.btwId !== btwDismissed ? snap.btwDialog : null;
+          const diffFullDrawn = diffOpenRef.current && diffFullRef.current && !panel && !btwDialog;
           // Core's help is drawn in the host's own layer (the plugin side), which the
           // chat's slot is painted over — with the chat up its help would open behind the
           // chat. While its flag is set the chat draws the very render the help is made
@@ -4430,9 +5251,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // and the host's own copy is painted beneath it, the same frame, pixel for
           // pixel (the dim backdrop flags cells; two draws of it darken nothing twice).
           const helpOpen = !!(host.store as { help?: { helpModal?: boolean } }).help?.helpModal;
-          // The `/btw` dialog (`ui.btw dialog`): the exchange the answer opened, drawn
-          // over the chat for as long as its state is up (the key block above closes it).
-          const btwDialog = conv.btwDialog;
           if (!diffFullDrawn && !helpOpen && !btwDialog) return chatNode;
           return ui.h(ui.Fragment, undefined,
             chatNode,

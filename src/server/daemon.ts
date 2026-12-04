@@ -15,7 +15,9 @@
 // One way out: a termination signal (SIGTERM, SIGHUP, SIGINT) runs the brain's ordered
 // shutdown once — jobs killed, sessions saved and unlocked, journals closed, runs aborted
 // with their stop key, the mirror stopped last — and the process then ends by that signal
-// (src/assistant/brain.ts). A connection closing is a client leaving, never the work ending.
+// (src/assistant/brain.ts). A connection closing is a client leaving, never the work
+// ending — except a `!!` window it owned: that run is released after a bounded grace, so
+// a terminal that dies without a word cannot hold its session busy and locked forever.
 //
 // The daemon runs the host's whole tool world (the plugins the install enables), and its
 // services carry the toast channels into the wire: what the host would show a person the
@@ -25,23 +27,29 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { LineSplitter } from '@flow-assist/remote';
 import { WIRE_V } from '@flow-assist/wire';
-import { hostStateDir, loadConfig } from '../config/load.js';
+import { applyConfigChange, checkConfigFiles, declineConfigChange, guardConfigFiles, hostStateDir, loadConfig } from '../config/load.js';
 import { createBrain } from '../assistant/brain.js';
 import type { Conversation } from '../assistant/conversation.js';
 import { WRITE_ORIGINS } from '../assistant/conversation-types.js';
 import { acquireLock, defaultPidAlive, lockPath, makeLockToken, readLock, releaseLock, sessionsDir } from '../assistant/sessions.js';
 import { redactDeep, redactSecrets } from '../assistant/secrets.js';
-import type { AskState } from '../assistant/ask.js';
+import type { AskQuestion, AskState } from '../assistant/ask.js';
+import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
-import { daemonAnswers } from './client.js';
+import { setupBrainPlugins } from './brain-plugins.js';
+import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
 import { createServices } from '../runtime/services.js';
+import { BUILTIN_PLUGINS, createRemoteScreens, type ScreenResult } from '../runtime/screens.js';
+import { createScreenBroker } from './screen-broker.js';
+import { buildKeys } from '../loader/registry.js';
+import { workOwner } from '../runtime/background-work.js';
 import { loadPlugins } from '../loader/build.js';
-import { assembleToolRegistry } from '../loader/tools.js';
+import { assembleToolRegistry, pluginConfigs } from '../loader/tools.js';
 import { createPluginRepo, type PluginRepo } from '../loader/repo.js';
 import { fetchPluginFromRegistry } from '../loader/registry-download.js';
 import { projectRoot, availableDir, enabledDir } from '../install.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../views/modals.js';
-import type { AnswerOutcome, BrainEvent, SkillSend, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
+import type { AnswerOutcome, BrainEvent, CdTarget, InteractiveRecord, NewSessionCarry, ScreenItem, ScreenOpenedResult, SkillSend, StartChildSpec, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
 
 // The built-in modal renderers, as `main` hands them to the loader: a plugin whose shape
 // draws a view reads them, and a daemon loads plugins the same way the TUI does.
@@ -80,13 +88,16 @@ const SETTLE_MAX_MS = 1_000;
 
 // Where the daemon listens: the host state dir's own file, resolved on every call (under
 // `bun test` a temp dir of the process, never the person's).
-export const daemonSocketPath = (): string => path.join(hostStateDir(), DAEMON_SOCKET);
+export const daemonSocketPath = (stateDir: string = hostStateDir()): string => path.join(stateDir, DAEMON_SOCKET);
 
 export interface ServeDeps {
   // The config and the plugin repository `main` already read; a standalone call reads its
   // own (a test that drives `serve` directly).
   config?: Record<string, unknown>;
   repo?: PluginRepo;
+  // The enabled plugins this daemon loads; the host's own when absent. A test that drives
+  // `serve` over a plugin of its own names its directory here.
+  enabledDir?: string;
 }
 
 // A client as the daemon writes to it: the connection's line queue, and what of the read
@@ -103,6 +114,13 @@ interface Peer {
   greeted: boolean;
   wants: { snapshot: boolean; events: boolean };
 }
+
+// One `openScreen` push as it goes on the wire: the same secret rule every event leaves
+// this process under (R17), a screen's `params` included.
+export const screenPush = (event: BrainEvent): WirePush => ({ push: 'event', event: redactDeep(event) });
+
+// The release's own words: the program did not come back because its terminal did.
+export const INTERACTIVE_LEFT_REASON = '!!: the terminal left before the program came back';
 
 export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<void> {
   const socket = path.join(stateDir, DAEMON_SOCKET);
@@ -130,14 +148,31 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
   try {
     // We own the name: a socket file a dead daemon left behind is removed before binding.
     try { fs.unlinkSync(socket); } catch { /* nothing stale to remove */ }
-    const plugins = await loadPlugins({ config, repo, renders, enabledDir });
-    const tools = assembleToolRegistry({ plugins, config, repo: repo as never });
+    const plugins = await loadPlugins({ config, repo, renders, enabledDir: deps.enabledDir ?? enabledDir });
+    const tools = assembleToolRegistry({ plugins, config, repo: repo as never, screens: true });
     const services = createServices({ config, tools, repo, onExit: () => {} });
+    // A plugin's log line reaches the daemon's own log and its stderr: the brain draws no
+    // screen, the log file `--detach` writes is the stderr stream, and a brain-half
+    // setup's lines (an MCP server connecting, a store seeded) must not vanish. The line
+    // leaves the process, so it passes `redactSecrets` as every stderr line does.
+    services.pushLog = (line: string) => {
+      services.log.append(line);
+      console.error(redactSecrets(line));
+    };
     // The host's channels into one brain: a toast the services raise (a session left
     // waiting, a background shell's end, the registry's failed park) reaches the wire; the
     // host side is the base services' own no-ops — nothing here draws.
     let hub: LocalBrainClient | null = null;
     const daemonServices = servicesForBrain(services as unknown as Record<string, unknown>, (text) => hub?.toast(text));
+    // A settings file changed outside the host is asked about in the chat before it is
+    // applied: the daemon is the process that owns the file and the turns, so the guard
+    // is armed here (`serve` starts it from `main`).
+    guardConfigFiles();
+    (daemonServices as Record<string, unknown>).configChanges = {
+      check: () => checkConfigFiles(),
+      apply: (change: Parameters<typeof applyConfigChange>[1]) => applyConfigChange(config, change, { pluginConfigs: pluginConfigs(plugins) }),
+      decline: (change: Parameters<typeof declineConfigChange>[0]) => declineConfigChange(change),
+    };
     const brain = createBrain({
       config: () => config,
       services: () => daemonServices,
@@ -146,15 +181,59 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       sessionsDir: () => sessionsDir(config),
       // R7: a y/n round-trips to a client and waits; with none attached it stays parked.
       canAsk: true,
+      // The screen the client uploaded for this conversation, appended where the App's
+      // `chatContext` is appended in process — at the very end of every request.
+      screenOf: (c) => hub?.screenItems(c) ?? [],
       // The daemon is the process that owns its sessions: it flushes them at exit.
       exitHook: true,
     });
     hub = new LocalBrainClient(brain);
+    // The brain half's `setup()` runs HERE, before a turn: a brain-only plugin's only
+    // setup, and a two-half plugin's second one (`docs/plugins.md`). The pair is the
+    // daemon's own — services, config, keys, identity, no UI — and is kept for the hooks
+    // the daemon calls later (`afterWrite`).
+    const brainApis = setupBrainPlugins({ config, services: daemonServices, plugins });
 
     const peers = new Set<Peer>();
     // Set by the first termination signal: from that moment nothing new is let into the
     // brain — a frame is not pushed to a client, and a request is answered, never started.
     let stopping = false;
+    // Which interactive runs a peer opened, and the releases armed for a peer that left.
+    // A run is peer-affine: a terminal that dies without saying so leaves the brain's
+    // `interactiveRun` live, and the only other caller of the abort verb is that terminal.
+    const interactiveOwners = new Map<Peer, Set<string>>();
+    const leaveReleases = new Map<string, ReturnType<typeof setTimeout>>();
+    const forgetInteractive = (id: string): void => {
+      const timer = leaveReleases.get(id);
+      if (timer) { clearTimeout(timer); leaveReleases.delete(id); }
+      for (const [peer, owned] of interactiveOwners) {
+        if (owned.delete(id) && owned.size === 0) interactiveOwners.delete(peer);
+      }
+    };
+    const armRelease = (id: string): void => {
+      if (leaveReleases.has(id) || stopping) return;
+      const timer = setTimeout(() => {
+        leaveReleases.delete(id);
+        if (stopping) return;
+        // The run's peer is gone for good: release it and put the conversation away, as a
+        // client leaving would. A run the returning client already settled is left alone.
+        void hub!.releaseLeftInteractive(id, INTERACTIVE_LEFT_REASON);
+      }, INTERACTIVE_LEAVE_GRACE_MS);
+      (timer as unknown as { unref?(): void }).unref?.();
+      leaveReleases.set(id, timer);
+    };
+    const peerLeft = (peer: Peer): void => {
+      const owned = interactiveOwners.get(peer);
+      interactiveOwners.delete(peer);
+      if (!owned) return;
+      for (const id of owned) {
+        // Another live peer may still hold the same run; only a run nobody here owns is
+        // armed, so a second client attached to it keeps it alive.
+        let held = false;
+        for (const set of interactiveOwners.values()) if (set.has(id)) { held = true; break; }
+        if (!held) armRelease(id);
+      }
+    };
     const broadcast = (frame: WirePush): void => {
       const line = JSON.stringify(frame);
       for (const peer of peers) if (frame.push === 'snapshot' ? peer.wants.snapshot : peer.wants.events) peer.send(line);
@@ -163,6 +242,57 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // it is written, `rows`, `turn-end` and `toast` alike (R17).
     hub.subscribe(() => broadcast({ push: 'snapshot', snapshot: redactDeep(hub!.snapshot()) }));
     hub.events((ev) => broadcast({ push: 'event', event: redactDeep(ev) }));
+
+    // The client draws the plugins' screens; the brain validates and asks it, and the
+    // model reads the client's answer (src/runtime/screens.ts, src/server/screen-broker.ts).
+    const screenBroker = createScreenBroker({
+      clients: () => {
+        let listening = 0;
+        for (const peer of peers) if (peer.wants.events) listening += 1;
+        return listening;
+      },
+      idOf: (owner) => {
+        let c = owner as unknown as Conversation;
+        while (c.parent) c = c.parent;
+        return hub!.idFor(c);
+      },
+      push: (event) => broadcast(screenPush(event)),
+    });
+    (daemonServices as Record<string, unknown>).screens = createRemoteScreens({
+      plugins,
+      builtins: BUILTIN_PLUGINS,
+      // `loadPlugins` hands this list only trusted, finished plugins: one it skipped is
+      // absent, so the remote door's "no plugin X is loaded" is the truth for it. A
+      // plugin the CLIENT disabled is its own runtime choice, refused by the client's
+      // screens service where the person made it.
+      disabled: new Set(),
+      untrusted: () => [],
+      starting: () => [],
+      keys: buildKeys(plugins, config),
+      request: (screen, params) => screenBroker.request(workOwner(), screen, params),
+      log: (line) => console.error(line),
+    });
+    // The chat turn's end is the marker (`Conversation.runTurn`): at least one write was
+    // applied. Every plugin the DAEMON holds re-reads what it is showing — a brain-only
+    // plugin's only instance lives here, and a two-half plugin's brain half does too.
+    // Then the client's own instance is told once (`writeApplied`): its screen holds the
+    // document. One event per turn, whatever the turn's write count. The only call sites
+    // are a turn's end under `asConversationWork`; an absent owner is a host bug — say
+    // nothing rather than invent a conversation.
+    (daemonServices as Record<string, unknown>).afterWrite = async () => {
+      const pushLog = daemonServices.pushLog as ((line: string) => void) | undefined;
+      for (const plugin of plugins) {
+        const api = brainApis[plugin.name];
+        if (!api || !plugin.afterWrite) continue;
+        try {
+          await plugin.afterWrite(api);
+        } catch (e) {
+          pushLog?.(`[${plugin.name}] refresh after a write failed: ${(e as Error).message}`);
+        }
+      }
+      const owner = workOwner();
+      if (owner && typeof (owner as { key?: unknown }).key === 'string') hub!.writeApplied(owner as Conversation);
+    };
 
     // The rows a conversation already holds, for a client that arrives mid-session: the
     // hub says them once to a listener that is dropped at once.
@@ -189,7 +319,11 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       const fate = redactDeep(await outcome);
       if (fate.ok === 'applied') answer(peer, n, { outcome: fate });
       else if (fate.ok === 'stale') refuse(peer, n, STALE_ANSWER, { stale: true, outcome: fate });
-      else refuse(peer, n, fate.error, { outcome: fate });
+      else if (fate.ok === 'refused') refuse(peer, n, fate.error, { outcome: fate });
+      // `lost` is the CLIENT's word for a frame that died with the connection — the daemon
+      // is the one answering, so it never crosses this door; if a caller ever hands one
+      // back, the reply claims nothing on the brain's behalf.
+      else refuse(peer, n, 'unknown: the brain did not say whether that answer was taken', { outcome: fate });
     };
     // An answer verb refused before it reached the brain (a missing wizard state, a
     // settlement the wire does not carry): the reply names the verb and carries the same
@@ -203,6 +337,128 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // to. A request that is not an object is refused by the verb that wanted it.
     const askState = (raw: unknown): AskState | null =>
       raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as AskState : null;
+    // The questions `askUser` parks: one or more questions, each a question line and a list
+    // of options (a free-text question holds none). A shape the brain cannot run is refused
+    // BY NAME (`questions[0].options[1].label is required`), never parked as an empty ask
+    // whose body says nothing.
+    const askQuestions = (raw: unknown): AskQuestion[] | string => {
+      if (!Array.isArray(raw) || raw.length === 0) return 'askUser: questions must be a non-empty list of question objects';
+      for (const [i, q] of raw.entries()) {
+        if (!q || typeof q !== 'object' || Array.isArray(q)) return `askUser: questions[${i}] must be a question object`;
+        const { question, options, header, multiSelect } = q as { question?: unknown; options?: unknown; header?: unknown; multiSelect?: unknown };
+        if (typeof question !== 'string' || !question.trim()) return `askUser: questions[${i}].question is required`;
+        if (!Array.isArray(options)) return `askUser: questions[${i}].options must be a list of options`;
+        for (const [j, o] of options.entries()) {
+          if (!o || typeof o !== 'object' || Array.isArray(o)) return `askUser: questions[${i}].options[${j}] must be a label and a description`;
+          const label = (o as { label?: unknown }).label;
+          if (typeof label !== 'string' || !label.trim()) return `askUser: questions[${i}].options[${j}].label is required`;
+        }
+        if (header !== undefined && typeof header !== 'string') return `askUser: questions[${i}].header must be a string`;
+        if (multiSelect !== undefined && typeof multiSelect !== 'boolean') return `askUser: questions[${i}].multiSelect must be a boolean`;
+      }
+      return raw as AskQuestion[];
+    };
+    // The terminal's `!!` upload: the recording, the command's argv and the run's own
+    // result are all required. Without the result the brain would invent an `exit ?` and
+    // lose a `cd`. A shape the brain cannot land is refused by name before it reaches the
+    // conversation.
+    const interactiveRecord = (raw: unknown): InteractiveRecord | string => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'recordInteractive: the recording is required';
+      const r = raw as { recording?: unknown; argv?: unknown; result?: unknown };
+      if (typeof r.recording !== 'string') return 'recordInteractive: recording must be a string';
+      if (!Array.isArray(r.argv) || r.argv.some((a) => typeof a !== 'string')) return 'recordInteractive: argv must be an array of strings';
+      // Required: without the exit word and the directory the run ended in the brain would
+      // invent an `exit ?` and lose a `cd`.
+      if (!r.result || typeof r.result !== 'object' || Array.isArray(r.result)) return 'recordInteractive: result is required';
+      return raw as InteractiveRecord;
+    };
+    // The screen a client uploads: a list of items, each a label and a text. Anything
+    // else is refused by name before the brain cleans and stores it.
+    const screenItems = (raw: unknown): ScreenItem[] | string => {
+      if (!Array.isArray(raw)) return 'setScreen: items must be a list';
+      const items: ScreenItem[] = [];
+      for (const one of raw) {
+        if (!one || typeof one !== 'object' || Array.isArray(one)) return 'setScreen: an item is a label and a text';
+        const { label, text } = one as { label?: unknown; text?: unknown };
+        if (typeof label !== 'string' || typeof text !== 'string') return 'setScreen: an item is a label and a text';
+        items.push({ label, text });
+      }
+      return items;
+    };
+    // What the client did with an `openScreen` request, in its own words: opened (or
+    // deferred), or refused for a reason. Empty words are no answer and are refused by
+    // name rather than handed to the model.
+    const screenOpenedResult = (raw: unknown): ScreenOpenedResult | string => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'screenOpened: the result is required';
+      const r = raw as { ok?: unknown; deferred?: unknown; text?: unknown; refused?: unknown };
+      if (r.ok === true) {
+        if (typeof r.text !== 'string' || !r.text.trim()) return 'screenOpened: the result text is required';
+        return { ok: true, ...(r.deferred === true ? { deferred: true } : {}), text: r.text };
+      }
+      if (typeof r.refused === 'string' && r.refused.trim()) return { refused: r.refused };
+      return 'screenOpened: the result must say ok or refused';
+    };
+    // Where `/cd` sends the brain's shell: the default, the previous directory, or one the
+    // client resolved. A shape the brain cannot read is refused by name.
+    const cdTarget = (raw: unknown): CdTarget | string => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'setCwd: the target is required';
+      const t = raw as { kind?: unknown; dir?: unknown };
+      if (t.kind === 'default' || t.kind === 'previous') return { kind: t.kind };
+      if (t.kind === 'dir' && typeof t.dir === 'string' && t.dir) return { kind: 'dir', dir: t.dir };
+      return 'setCwd: target must be default, previous or a directory';
+    };
+    // A child the person starts, as the wire states it: the shape `Conversation.startChild`
+    // takes. A field of the wrong kind is refused by name, never handed to the brain as
+    // half a spec.
+    const childSpec = (raw: unknown): StartChildSpec | string => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'startChild: the spec is required';
+      const c = raw as Record<string, unknown>;
+      if (c.kind !== 'task' && c.kind !== 'subagent') return 'startChild: kind must be task or subagent';
+      if (typeof c.label !== 'string' || !c.label) return 'startChild: a label is required';
+      if (typeof c.prompt !== 'string' || !c.prompt) return 'startChild: a prompt is required';
+      if (typeof c.journalLine !== 'string' || !c.journalLine) return 'startChild: its journal line is required';
+      const spec: StartChildSpec = { kind: c.kind, label: c.label, prompt: c.prompt, journalLine: c.journalLine };
+      if (c.summary !== undefined) { if (typeof c.summary !== 'string') return 'startChild: summary must be text'; spec.summary = c.summary; }
+      if (c.head !== undefined) { if (typeof c.head !== 'string') return 'startChild: head must be text'; spec.head = c.head; }
+      if (c.model !== undefined) { if (typeof c.model !== 'string') return 'startChild: model must be a word'; spec.model = c.model; }
+      if (c.writes !== undefined) {
+        if (c.writes !== 'ask' && c.writes !== 'allow' && c.writes !== 'deny') return 'startChild: writes must be ask, allow or deny';
+        spec.writes = c.writes;
+      }
+      if (c.toolGroups !== undefined) {
+        if (!Array.isArray(c.toolGroups) || c.toolGroups.some((g) => typeof g !== 'string')) return 'startChild: toolGroups must be words';
+        spec.toolGroups = c.toolGroups as string[];
+      }
+      if (c.skills !== undefined) {
+        if (!Array.isArray(c.skills) || c.skills.some((k) => !k || typeof k !== 'object' || (['id', 'source', 'path', 'hash', 'framed'] as const).some((f) => typeof (k as Record<string, unknown>)[f] !== 'string'))) return 'startChild: skills must carry id, source, path, hash and framed';
+        spec.skills = c.skills as StartChildSpec['skills'];
+      }
+      if (c.agent !== undefined) {
+        const a = c.agent as Record<string, unknown> | null;
+        if (!a || typeof a !== 'object' || (['id', 'hash', 'source'] as const).some((f) => typeof a[f] !== 'string')) return 'startChild: agent must carry its id, hash and source';
+        spec.agent = a as StartChildSpec['agent'];
+      }
+      if (c.autoMode !== undefined) {
+        if (c.autoMode !== null && !(AUTO_CYCLE as readonly string[]).includes(String(c.autoMode))) return 'startChild: autoMode must be ask, reads or all';
+        spec.autoMode = c.autoMode as StartChildSpec['autoMode'];
+      }
+      return spec;
+    };
+    // The facts `/memory forget` and `/memory accept` name: their scope and id, and — for
+    // an accept — the hash the listing showed.
+    const memoryFacts = (raw: unknown, hash: boolean): Array<{ scope: 'global' | 'project'; id: string; hash?: string }> | string => {
+      if (!Array.isArray(raw) || raw.length === 0) return `memory: a non-empty list of facts is required`;
+      const out: Array<{ scope: 'global' | 'project'; id: string; hash?: string }> = [];
+      for (const [i, f] of raw.entries()) {
+        if (!f || typeof f !== 'object' || Array.isArray(f)) return `memory: facts[${i}] must be a fact`;
+        const { scope, id: fact, hash: h } = f as { scope?: unknown; id?: unknown; hash?: unknown };
+        if (scope !== 'global' && scope !== 'project') return `memory: facts[${i}].scope must be global or project`;
+        if (typeof fact !== 'string' || !fact) return `memory: facts[${i}].id is required`;
+        if (hash && (typeof h !== 'string' || !h)) return `memory: facts[${i}].hash is required`;
+        out.push({ scope, id: fact, ...(hash ? { hash: h as string } : {}) });
+      }
+      return out;
+    };
     // Who wrote a message into a living session, as the wire states it. This is a CLAIM,
     // not a proof: a same-user process can forge it (the socket is 0600 in the host state
     // dir, so the boundary is the machine's user by construction). What the check stops is
@@ -219,6 +475,16 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       if (!origin) return `${verb}: origin must be person, plugin or model-shell`;
       if (origin === 'model-shell') return `${verb}: a model-run process cannot write as the person — post the data instead`;
       if (origin !== 'person') return `${verb}: only the person writes these words — post outside data instead`;
+      return null;
+    };
+    // A reload approves `ai.*`: a model-run process never does that for the person, and
+    // a plugin never writes the person's settings — the person's own command is the path.
+    const reloadVoice = (raw: unknown): string | null => {
+      if (raw === undefined) return null;
+      const origin = writeOrigin(raw);
+      if (!origin) return 'reload: origin must be person, plugin or model-shell';
+      if (origin === 'model-shell') return 'reload: a model-run process cannot reload the person\'s settings — the person runs `flow-assist serve --reload`';
+      if (origin !== 'person') return 'reload: only the person reloads the settings — run `flow-assist serve --reload`';
       return null;
     };
     const dataVoice = (verb: string, raw: unknown): string | null => {
@@ -258,6 +524,22 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           case 'snapshot':
             answer(peer, n, { snapshot: redactDeep(hub!.snapshot()) });
             return;
+          case 'hello':
+            // The flip's greeting: the marker a client checks before it builds a screen.
+            answer(peer, n, { flip: 1 });
+            return;
+          case 'reload': {
+            // The settings files read again: `ai.*` laid on the running config (the brain
+            // reads it per request), every structural key named for the person's restart.
+            // A turn in flight is never touched. The origin is the person's claim, as on
+            // `send`: this command approves `ai.*`, and the model never approves it.
+            const no = reloadVoice((req as { origin?: unknown }).origin);
+            if (no) { refuse(peer, n, no); return; }
+            const report = await hub!.reload();
+            if ('refused' in report) refuse(peer, n, redactSecrets(report.refused));
+            else answer(peer, n, { applied: report.applied, needsRestart: report.needsRestart });
+            return;
+          }
           case 'attach': {
             // A client's re-answer: the running conversations and their rows, read from the
             // brain now — a client that reattached shows what it missed from this answer,
@@ -305,32 +587,41 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             if (typeof req.ok !== 'boolean') { refuseAnswer(peer, n, 'answerConfirm: ok must be true or false'); return; }
             const by = req.by === undefined ? 'person' : String(req.by);
             if (by !== 'person' && by !== 'dismiss') { refuseAnswer(peer, n, `answerConfirm by ${by} is unavailable over the daemon`); return; }
-            const opts: { by?: 'person' | 'dismiss'; node?: string } = {};
+            const opts: { by?: 'person' | 'dismiss'; node?: string; askId?: string } = {};
             if (by === 'dismiss') opts.by = 'dismiss';
             if (typeof req.node === 'string' && req.node) opts.node = req.node;
+            if (typeof req.askId === 'string' && req.askId) opts.askId = req.askId;
             await settle(peer, n, hub!.answerConfirm(id, req.ok, opts));
             return;
           }
-          case 'answerAsk':
-            await settle(peer, n, hub!.answerAsk(id, typeof req.text === 'string' ? req.text : ''));
+          case 'answerAsk': {
+            const opts: { askId?: string } = {};
+            if (typeof req.askId === 'string' && req.askId) opts.askId = req.askId;
+            await settle(peer, n, hub!.answerAsk(id, typeof req.text === 'string' ? req.text : '', opts));
             return;
+          }
           case 'setQuestion': {
             const state = askState(req.state);
             if (!state) { refuseAnswer(peer, n, 'setQuestion: the wizard state is required'); return; }
-            await settle(peer, n, hub!.setQuestion(id, state));
+            const opts: { askId?: string } = {};
+            if (typeof req.askId === 'string' && req.askId) opts.askId = req.askId;
+            await settle(peer, n, hub!.setQuestion(id, state, opts));
             return;
           }
           case 'answerQuestion': {
             const state = askState(req.state);
             if (!state) { refuseAnswer(peer, n, 'answerQuestion: the wizard state is required'); return; }
-            await settle(peer, n, hub!.answerQuestion(id, state));
+            const opts: { askId?: string } = {};
+            if (typeof req.askId === 'string' && req.askId) opts.askId = req.askId;
+            await settle(peer, n, hub!.answerQuestion(id, state, opts));
             return;
           }
           case 'stepParentAsk': {
             const state = askState(req.state);
             if (!state) { refuseAnswer(peer, n, 'stepParentAsk: the wizard state is required'); return; }
-            const opts: { node?: string } = {};
+            const opts: { node?: string; askId?: string } = {};
             if (typeof req.node === 'string' && req.node) opts.node = req.node;
+            if (typeof req.askId === 'string' && req.askId) opts.askId = req.askId;
             await settle(peer, n, hub!.stepParentAsk(id, state, opts));
             return;
           }
@@ -342,6 +633,260 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             const read = redactDeep(await hub!.markRead(id));
             if (read.ok === true) answer(peer, n);
             else refuse(peer, n, read.error);
+            return;
+          }
+          case 'answerSeen': {
+            // A child's later answer was read on screen: its tree row stops saying `answered`.
+            if (!id) { refuse(peer, n, 'answerSeen: an id is required'); return; }
+            if (typeof req.node !== 'string' || !req.node) { refuse(peer, n, 'answerSeen: a node is required'); return; }
+            const seen = await hub!.answerSeen(id, req.node);
+            if ('refused' in seen) refuse(peer, n, redactSecrets(seen.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'sessions': {
+            // The picker's list and its statuses are the brain's: read over the socket,
+            // redacted like every line that leaves this process.
+            answer(peer, n, { sessions: redactDeep(await hub!.sessions()) });
+            return;
+          }
+          case 'maintain': {
+            // The records are the brain's: it prunes and sweeps in this process, where
+            // the sessions' locks live, and says what went. A refusal is its own words.
+            const kept = await hub!.maintain();
+            if ('refused' in kept) refuse(peer, n, redactSecrets(kept.refused));
+            else answer(peer, n, { pruned: kept.pruned, swept: kept.swept });
+            return;
+          }
+          case 'rename': {
+            if (!id) { refuse(peer, n, 'rename: an id is required'); return; }
+            if (typeof req.title !== 'string') { refuse(peer, n, 'rename: a title is required'); return; }
+            const renamed = await hub!.rename(id, req.title);
+            if ('refused' in renamed) refuse(peer, n, redactSecrets(renamed.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'moveToProject': {
+            if (!id) { refuse(peer, n, 'moveToProject: an id is required'); return; }
+            const project = typeof req.project === 'string' && req.project ? req.project : null;
+            const moved = await hub!.moveToProject(id, project);
+            if ('refused' in moved) refuse(peer, n, redactSecrets(moved.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'remove': {
+            if (!id) { refuse(peer, n, 'remove: an id is required'); return; }
+            const removed = await hub!.remove(id);
+            if ('refused' in removed) refuse(peer, n, redactSecrets(removed.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'newSession': {
+            // A fresh session of the brain's own, answered with the id the client names it
+            // by. The carry is the chat the client left (its history, turn, verb and drawn
+            // rows); a malformed one is refused by name before the brain sees it.
+            const carry = sessionCarry(req.carry);
+            if (typeof carry === 'string') { refuse(peer, n, carry); return; }
+            const made = await hub!.newSession(carry);
+            answer(peer, n, { id: made.id });
+            return;
+          }
+          case 'close': {
+            // The session's end: `park` writes it, releases its lock and is refused while
+            // it still has work; `clear` writes it closed; `parent` stops its children.
+            if (!id) { refuse(peer, n, 'close: an id is required'); return; }
+            const kind = req.kind === 'park' || req.kind === 'clear' ? req.kind : null;
+            if (!kind) { refuse(peer, n, 'close: kind must be park or clear'); return; }
+            const closed = await hub!.close(id, kind);
+            if ('refused' in closed) refuse(peer, n, redactSecrets(closed.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'fork': {
+            // The branch is the brain's: the copy is built from its conversation, never
+            // shipped from a client. The reply names the row it made by its id alone; a
+            // branch's title is its own, read where the branch is drawn.
+            if (!id) { refuse(peer, n, 'fork: an id is required'); return; }
+            const kind = req.kind === 'fork' || req.kind === 'btw' ? req.kind : null;
+            if (!kind) { refuse(peer, n, 'fork: kind must be fork or btw'); return; }
+            const text = typeof req.text === 'string' ? req.text : undefined;
+            const forked = await hub!.fork(id, kind, text);
+            if ('refused' in forked) refuse(peer, n, redactSecrets(forked.refused));
+            else answer(peer, n, { id: forked.id });
+            return;
+          }
+          case 'persist': {
+            // The session as it stands now is written; a session the daemon does not run is
+            // refused in the verb's own name.
+            if (!id) { refuse(peer, n, 'persist: an id is required'); return; }
+            const kept = await hub!.persist(id);
+            if ('refused' in kept) refuse(peer, n, redactSecrets(kept.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'openSession': {
+            // A saved session is opened on the brain under its own id: the file read, the
+            // lock taken, the conversation restored. The screen draws it by that id.
+            if (!id) { refuse(peer, n, 'openSession: an id is required'); return; }
+            const opened = await hub!.openSession(id);
+            if ('refused' in opened) refuse(peer, n, redactSecrets(opened.refused));
+            else answer(peer, n, { ...(opened.takenBack ? { takenBack: true } : {}), ...(opened.draft !== undefined ? { draft: opened.draft } : {}) });
+            return;
+          }
+          case 'show': {
+            // The conversation the client draws now moves the brain's on-screen pointer —
+            // what result toasts and the wake rules read, and what sees an end at its
+            // landing. `end: false` is a cover over it or a chat closed: what lands stays
+            // unread. A closed or unknown id is refused; a client that has drawn another
+            // one since drops the refusal or the acceptance alike.
+            if (!id) { refuse(peer, n, 'show: an id is required'); return; }
+            const claim = (req as { end?: unknown }).end;
+            const shown = await hub!.show(id, claim === false ? { end: false } : claim === true ? { end: true } : undefined);
+            if ('refused' in shown) refuse(peer, n, redactSecrets(shown.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'compact': {
+            // `/compact`: the conversation's own compaction. Acceptance only — the end is
+            // a turn-end on the stream.
+            if (!id) { refuse(peer, n, 'compact: an id is required'); return; }
+            const compacted = await hub!.compact(id);
+            if ('refused' in compacted) refuse(peer, n, redactSecrets(compacted.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'btw': {
+            // `/btw`: the aside runs in the conversation; its block and answer are rows.
+            if (!id) { refuse(peer, n, 'btw: an id is required'); return; }
+            if (typeof req.text !== 'string' || !req.text.trim()) { refuse(peer, n, 'btw: a question is required'); return; }
+            const aside = await hub!.btw(id, req.text);
+            if ('refused' in aside) refuse(peer, n, redactSecrets(aside.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'setCwd': {
+            // The person's `/cd`: the shell's directory moves on the brain, held to the
+            // roots by real path; the answer names where it is now.
+            if (!id) { refuse(peer, n, 'setCwd: an id is required'); return; }
+            const target = cdTarget(req.target);
+            if (typeof target === 'string') { refuse(peer, n, target); return; }
+            const moved = await hub!.setCwd(id, target);
+            if ('refused' in moved) refuse(peer, n, redactSecrets(moved.refused));
+            else answer(peer, n, { cwd: moved.cwd });
+            return;
+          }
+          case 'startChild': {
+            // A child the person starts: the brain schedules it, gives it its slot and runs
+            // its first turn. The reply names the node a later message and a stop reach.
+            // This is the most powerful verb that carries no `origin` claim: the spec's
+            // `by: 'person'` and its journal line are the client's word for the person's
+            // own voice, taken as a claim and never as proof — one more case of the
+            // records that stop the accident, not a same-user process that forges them.
+            if (!id) { refuse(peer, n, 'startChild: an id is required'); return; }
+            const spec = childSpec(req.spec);
+            if (typeof spec === 'string') { refuse(peer, n, spec); return; }
+            const started = await hub!.startChild(id, spec);
+            if ('refused' in started) refuse(peer, n, redactSecrets(started.refused));
+            else answer(peer, n, { node: started.node });
+            return;
+          }
+          case 'children': {
+            // The children a conversation runs and the ones that ended: a read, redacted
+            // like every line that leaves this process.
+            if (!id) { refuse(peer, n, 'children: an id is required'); return; }
+            answer(peer, n, { children: redactDeep(await hub!.children(id)) });
+            return;
+          }
+          case 'tellChild': {
+            // A message to a child that stayed after its answer.
+            if (!id) { refuse(peer, n, 'tellChild: an id is required'); return; }
+            if (typeof req.node !== 'string' || !req.node) { refuse(peer, n, 'tellChild: a child is required'); return; }
+            if (typeof req.text !== 'string') { refuse(peer, n, 'tellChild: a message is required'); return; }
+            const told = await hub!.tellChild(id, req.node, req.text);
+            if ('refused' in told) refuse(peer, n, redactSecrets(told.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'stopChild': {
+            // A child's subtree, or — a null node — every child of the conversation.
+            if (!id) { refuse(peer, n, 'stopChild: an id is required'); return; }
+            if (req.node !== null && typeof req.node !== 'string') { refuse(peer, n, 'stopChild: node must be a child or null'); return; }
+            const stopped = await hub!.stopChild(id, req.node as string | null);
+            if ('refused' in stopped) refuse(peer, n, redactSecrets(stopped.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'memory': {
+            // The person's memory as `/memory` reads it: a read of the files.
+            if (!id) { refuse(peer, n, 'memory: an id is required'); return; }
+            answer(peer, n, { memory: redactDeep(await hub!.memory(id)) });
+            return;
+          }
+          case 'forgetMemory': {
+            // `/memory forget`: the named facts' files are removed in their scopes.
+            if (!id) { refuse(peer, n, 'forgetMemory: an id is required'); return; }
+            const facts = memoryFacts(req.facts, false);
+            if (typeof facts === 'string') { refuse(peer, n, facts); return; }
+            const forgotten = await hub!.forgetMemory(id, facts as Array<{ scope: 'global' | 'project'; id: string }>);
+            if ('refused' in forgotten) refuse(peer, n, redactSecrets(forgotten.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'acceptMemory': {
+            // `/memory accept`: the hash the listing showed is recorded for each fact.
+            if (!id) { refuse(peer, n, 'acceptMemory: an id is required'); return; }
+            const facts = memoryFacts(req.facts, true);
+            if (typeof facts === 'string') { refuse(peer, n, facts); return; }
+            const accepted = await hub!.acceptMemory(id, facts as Array<{ scope: 'global' | 'project'; id: string; hash: string }>);
+            if ('refused' in accepted) refuse(peer, n, redactSecrets(accepted.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'note': {
+            // A line the screen says into the conversation: display only, and redacted
+            // here like every line a client hands the brain.
+            if (!id) { refuse(peer, n, 'note: an id is required'); return; }
+            if (typeof req.text !== 'string' || !req.text.trim()) { refuse(peer, n, 'note: a line is required'); return; }
+            const noted = await hub!.note(id, redactSecrets(req.text));
+            if ('refused' in noted) refuse(peer, n, redactSecrets(noted.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'pluginNote': {
+            // A plugin's news into a conversation: held to a running turn's end there.
+            if (!id) { refuse(peer, n, 'pluginNote: an id is required'); return; }
+            if (typeof req.text !== 'string' || !req.text.trim()) { refuse(peer, n, 'pluginNote: a line is required'); return; }
+            const noted = await hub!.pluginNote(id, redactSecrets(req.text));
+            if ('refused' in noted) refuse(peer, n, redactSecrets(noted.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'setDraft': {
+            // The chat's field, as the session keeps it; not drawn, so nothing is reported.
+            if (!id) { refuse(peer, n, 'setDraft: an id is required'); return; }
+            if (typeof req.text !== 'string') { refuse(peer, n, 'setDraft: text is required'); return; }
+            const kept = await hub!.setDraft(id, req.text);
+            if ('refused' in kept) refuse(peer, n, redactSecrets(kept.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'retire': {
+            // The screen left this conversation; the brain decides park-now or park-later.
+            if (!id) { refuse(peer, n, 'retire: an id is required'); return; }
+            const retired = await hub!.retire(id);
+            if ('refused' in retired) refuse(peer, n, redactSecrets(retired.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'attachImage': {
+            // The person attached an image: the PATH crosses the socket, never the bytes.
+            // The brain reads the file, checks it and keeps the ref; a path it cannot read
+            // as an image is refused in the loader's own words.
+            if (!id) { refuse(peer, n, 'attachImage: an id is required'); return; }
+            if (typeof req.path !== 'string' || !req.path.trim()) { refuse(peer, n, 'attachImage: a path is required'); return; }
+            const attached = await hub!.attachImage(id, req.path);
+            if ('refused' in attached) refuse(peer, n, redactSecrets(attached.refused));
+            else answer(peer, n, { image: attached.n });
             return;
           }
           case 'askConfirm': {
@@ -363,16 +908,229 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             answer(peer, n);
             return;
           }
-          case 'askUser':
-            // The chat's own question wizard is not carried over the daemon yet: refused
-            // by name — the flow that wanted it may say so — never a silent no-op.
-            refuse(peer, n, 'askUser is unavailable over the daemon');
+          case 'askUser': {
+            // The chat's own question wizard: parked on the brain, its identity on the read
+            // side and the `ask` event. Whoever holds the ask answers it; the reply carries
+            // the state the wizard settled with. A shape the brain cannot run is refused by
+            // name before it reaches the conversation — and a second question while one
+            // waits is handed back in the verb's own name, carrying nothing away.
+            if (!id) { refuse(peer, n, 'askUser: an id is required'); return; }
+            const questions = askQuestions(req.questions);
+            if (typeof questions === 'string') { refuse(peer, n, questions); return; }
+            try {
+              answer(peer, n, { state: redactDeep(await hub!.askUser(id, questions)) });
+            } catch (e) {
+              const why = e instanceof Error ? e.message : String(e);
+              refuse(peer, n, redactSecrets(why.startsWith('askUser') ? why : `askUser: ${why}`));
+            }
             return;
+          }
           case 'enqueue': {
             const voice = personVoice('enqueue', req.origin);
             if (voice) { refuse(peer, n, voice); return; }
             hub!.enqueue(id, typeof req.text === 'string' ? req.text : '');
             answer(peer, n);
+            return;
+          }
+          case 'setScreen': {
+            // What the person's screens show now, uploaded by the client that draws them.
+            // It is never a message and never the journal's: the brain keeps it for this
+            // conversation's request ends. A screen that arrives before the conversation
+            // has a turn is stored under the client's id and read when the turn builds.
+            if (!id) { refuse(peer, n, 'setScreen: an id is required'); return; }
+            const items = screenItems(req.items);
+            if (typeof items === 'string') { refuse(peer, n, items); return; }
+            hub!.setScreen(id, items);
+            answer(peer, n);
+            return;
+          }
+          case 'screenOpened': {
+            // The client's answer to an `openScreen` push, in its own words. A reply for
+            // a request no one waits on (or another conversation's) settles nothing: the
+            // request id is the identity a reply must present, and the waiting tool goes
+            // on to its own answer or the bound.
+            if (!id) { refuse(peer, n, 'screenOpened: an id is required'); return; }
+            if (typeof req.request !== 'string' || !req.request) { refuse(peer, n, 'screenOpened: the request is required'); return; }
+            const result = screenOpenedResult(req.result);
+            if (typeof result === 'string') { refuse(peer, n, result); return; }
+            const screen: ScreenResult = 'ok' in result
+              ? { ok: true, ...(result.deferred ? { deferred: true } : {}), text: result.text }
+              : { ok: false, text: result.refused };
+            if (!screenBroker.answer(id, req.request, screen)) {
+              refuse(peer, n, 'screenOpened: no screen request waits for that answer');
+              return;
+            }
+            answer(peer, n);
+            return;
+          }
+          case 'engine': {
+            // The engine state is a READ of the conversation: the plan, the prompt
+            // history, the queue's texts, the auto mode and the shell's directory. It
+            // leaves this process like every other line — redacted first.
+            if (!id) { refuse(peer, n, 'engine: an id is required'); return; }
+            answer(peer, n, { engine: redactDeep(await hub!.engine(id)) });
+            return;
+          }
+          case 'context': {
+            // `/context`: the brain's own reading of how full its next request would be,
+            // made where its screens, plan, summary and history are. A read, redacted like
+            // every line that leaves this process.
+            if (!id) { refuse(peer, n, 'context: an id is required'); return; }
+            answer(peer, n, { context: redactDeep(await hub!.context(id)) });
+            return;
+          }
+          case 'setModel': {
+            // `/model`: the session's model, chosen from the config's own names; `null` is
+            // the config's model. A name the config does not know is refused in the
+            // picker's own words.
+            if (!id) { refuse(peer, n, 'setModel: an id is required'); return; }
+            if (req.model !== null && typeof req.model !== 'string') { refuse(peer, n, 'setModel: a model or null is required'); return; }
+            const picked = await hub!.setModel(id, req.model as string | null);
+            if ('refused' in picked) refuse(peer, n, redactSecrets(picked.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'setEffort': {
+            // `/effort`: one of the current model's levels, or `null` for the model's own.
+            if (!id) { refuse(peer, n, 'setEffort: an id is required'); return; }
+            if (req.effort !== null && typeof req.effort !== 'string') { refuse(peer, n, 'setEffort: an effort or null is required'); return; }
+            const level = await hub!.setEffort(id, req.effort as string | null);
+            if ('refused' in level) refuse(peer, n, redactSecrets(level.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'shell': {
+            // The person's `!command` and `!cmd &` run on the brain: its directory, its
+            // roots, its process. The rows and the end go down the stream; the reply says
+            // only whether the verb took the command up.
+            if (!id) { refuse(peer, n, 'shell: an id is required'); return; }
+            if (typeof req.cmd !== 'string') { refuse(peer, n, 'shell: a command is required'); return; }
+            const took = await hub!.shell(id, req.cmd, req.background === true ? { background: true } : {});
+            if ('refused' in took) refuse(peer, n, redactSecrets(took.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'jobs': {
+            // The background shells of the conversation's subtree: a read, redacted like
+            // every line that leaves this process (a command may carry a pasted secret).
+            if (!id) { refuse(peer, n, 'jobs: an id is required'); return; }
+            answer(peer, n, { jobs: redactDeep(await hub!.jobs(id)) });
+            return;
+          }
+          case 'jobOutput': {
+            // One background shell's output as its pager draws it: a read, redacted at
+            // the boundary like every line that leaves this process.
+            if (!id) { refuse(peer, n, 'jobOutput: an id is required'); return; }
+            if (typeof req.name !== 'string' || !req.name) { refuse(peer, n, 'jobOutput: a job name is required'); return; }
+            answer(peer, n, { jobOutput: redactDeep(await hub!.jobOutput(id, req.name)) });
+            return;
+          }
+          case 'killJob': {
+            // The person ends a background shell of the conversation's subtree.
+            if (!id) { refuse(peer, n, 'killJob: an id is required'); return; }
+            if (typeof req.name !== 'string' || !req.name) { refuse(peer, n, 'killJob: a job name is required'); return; }
+            const killed = await hub!.killJob(id, req.name);
+            if ('refused' in killed) refuse(peer, n, redactSecrets(killed.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'shellEnv': {
+            // The world a terminal's `!!` runs in — the ONE read that carries an
+            // environment, and the one reply that is not redacted: a value replaced by
+            // its mark would run the person's program with a mark for its token. The
+            // socket is the user's own (0600, in the host state dir).
+            if (!id) { refuse(peer, n, 'shellEnv: an id is required'); return; }
+            answer(peer, n, { shellEnv: await hub!.shellEnv(id) });
+            return;
+          }
+          case 'interactiveStart': {
+            // The terminal's `!!` begins: the brain holds the conversation busy from here,
+            // so a background shell's wake or another client cannot take the window.
+            if (!id) { refuse(peer, n, 'interactiveStart: an id is required'); return; }
+            if (typeof req.line !== 'string' || !req.line.trim()) { refuse(peer, n, 'interactiveStart: a command is required'); return; }
+            const started = await hub!.interactiveStart(id, req.line);
+            if ('refused' in started) refuse(peer, n, redactSecrets(started.refused));
+            else {
+              answer(peer, n);
+              // The run belongs to this peer: its departure arms the bounded release. A
+              // pending release from an earlier start is dropped — this run is alive.
+              forgetInteractive(id);
+              const owned = interactiveOwners.get(peer) ?? new Set<string>();
+              owned.add(id);
+              interactiveOwners.set(peer, owned);
+            }
+            return;
+          }
+          case 'recordInteractive': {
+            // The terminal's `!!` came back: its recording lands on the brain as data,
+            // with the same block, journal lines and follow-up ask an in-process run
+            // leaves. The upload's shape is checked by name before the brain sees it.
+            if (!id) { refuse(peer, n, 'recordInteractive: an id is required'); return; }
+            const record = interactiveRecord(req.record);
+            if (typeof record === 'string') { refuse(peer, n, record); return; }
+            const landed = await hub!.recordInteractive(id, record);
+            if ('refused' in landed) refuse(peer, n, redactSecrets(landed.refused));
+            else { answer(peer, n); forgetInteractive(id); }
+            return;
+          }
+          case 'interactiveAbort': {
+            // The terminal's run did not return a recording: let the conversation go. The
+            // reason is the terminal's own words, kept out of the journal — it never ran
+            // here — and redacted on the refusal path like every line.
+            if (!id) { refuse(peer, n, 'interactiveAbort: an id is required'); return; }
+            const aborted = await hub!.interactiveAbort(id, typeof req.reason === 'string' ? req.reason : '');
+            if ('refused' in aborted) refuse(peer, n, redactSecrets(aborted.refused));
+            else { answer(peer, n); forgetInteractive(id); }
+            return;
+          }
+          case 'setAutoMode': {
+            // The three rungs the picker cycles, and nothing else: a mode the chat cannot
+            // draw is refused by name before the brain sees it.
+            if (!id) { refuse(peer, n, 'setAutoMode: an id is required'); return; }
+            if (typeof req.mode !== 'string' || !(AUTO_CYCLE as readonly string[]).includes(req.mode)) {
+              refuse(peer, n, 'setAutoMode: mode must be ask, reads or all'); return;
+            }
+            const set = await hub!.setAutoMode(id, req.mode as AutoMode);
+            if ('refused' in set) refuse(peer, n, redactSecrets(set.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'holdQueue':
+          case 'releaseQueue': {
+            // ⇥'s hold on the last queued message, and its let-go: the brain's queue, so a
+            // client's copy of the screen is never the truth of what waits where.
+            if (!id) { refuse(peer, n, `${req.op}: an id is required`); return; }
+            const moved = await (req.op === 'holdQueue' ? hub!.holdQueue(id) : hub!.releaseQueue(id));
+            if ('refused' in moved) refuse(peer, n, redactSecrets(moved.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'takeBackLast': {
+            // ↑'s exit: the line comes back to the client and leaves the brain's queue.
+            // It crosses a socket, so it is redacted first, like every other line.
+            if (!id) { refuse(peer, n, 'takeBackLast: an id is required'); return; }
+            const taken = await hub!.takeBackLast(id);
+            if ('refused' in taken) refuse(peer, n, redactSecrets(taken.refused));
+            else answer(peer, n, { text: taken.text === null ? null : redactSecrets(taken.text) });
+            return;
+          }
+          case 'restoreQueue': {
+            // A failed run's exit: the whole queue back to the field, in order.
+            if (!id) { refuse(peer, n, 'restoreQueue: an id is required'); return; }
+            const restored = await hub!.restoreQueue(id);
+            if ('refused' in restored) refuse(peer, n, redactSecrets(restored.refused));
+            else answer(peer, n, { texts: redactDeep(restored.texts) });
+            return;
+          }
+          case 'pushPrompt': {
+            // A `/command` the chat ran itself joins the conversation's ↑/↓ history here,
+            // so the session saves it and a reconnect still offers it. The verb records
+            // the person's own line and starts no turn.
+            if (!id) { refuse(peer, n, 'pushPrompt: an id is required'); return; }
+            if (typeof req.line !== 'string') { refuse(peer, n, 'pushPrompt: a line is required'); return; }
+            const pushed = await hub!.pushPrompt(id, req.line);
+            if ('refused' in pushed) refuse(peer, n, redactSecrets(pushed.refused));
+            else answer(peer, n);
             return;
           }
           case 'resume': {
@@ -448,7 +1206,15 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // A connection leaving is a CLIENT leaving, never the work ending: its frames,
             // its queue and its place in the broadcast go; the brain runs on — its turns,
             // its mirror and its sessions' locks stay — and nothing of it is closed here.
-            leave: () => { gone = true; queue.length = 0; peers.delete(peer); },
+            // The one exception is a `!!` window it owned: that run is released after a
+            // bounded grace if no client comes back for it (`peerLeft`).
+            leave: () => {
+              if (gone) return;
+              gone = true;
+              queue.length = 0;
+              peers.delete(peer);
+              peerLeft(peer);
+            },
           };
         },
         data(conn, d) { conn.data?.feed(d); },
@@ -733,6 +1499,34 @@ export async function startDetachedDaemon(stateDir: string, opts: DetachOptions 
     // a success. The log is named, its contents never quoted.
     return { kind: 'failed', error: redactSecrets(e instanceof Error ? e.message : String(e)), log };
   }
+}
+
+// The carry a `newSession` may bring: the chat the client leaves, as plain data. A field
+// of the wrong kind is refused by name, never handed to the brain as half a carry.
+function sessionCarry(raw: unknown): NewSessionCarry | string | undefined {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'newSession: carry must be an object';
+  const c = raw as Record<string, unknown>;
+  const out: NewSessionCarry = {};
+  if (c.prompts !== undefined) {
+    if (!Array.isArray(c.prompts) || !c.prompts.every((p) => typeof p === 'string')) return 'newSession: carry.prompts must be a list of lines';
+    out.prompts = c.prompts as string[];
+  }
+  if (c.turn !== undefined) {
+    if (typeof c.turn !== 'number' || !Number.isInteger(c.turn) || c.turn < 0) return 'newSession: carry.turn must be a whole number';
+    out.turn = c.turn;
+  }
+  if (c.verb !== undefined) {
+    if (typeof c.verb !== 'string') return 'newSession: carry.verb must be a word';
+    out.verb = c.verb;
+  }
+  if (c.drawnRows !== undefined) {
+    if (c.drawnRows !== null && (!Array.isArray(c.drawnRows) || !c.drawnRows.every((r) => !!r && typeof r === 'object' && !Array.isArray(r)))) {
+      return 'newSession: carry.drawnRows must be the rows the chat drew';
+    }
+    out.drawnRows = c.drawnRows as NewSessionCarry['drawnRows'];
+  }
+  return out;
 }
 
 // What a `send` may carry besides the text: the two flags the surface names and the

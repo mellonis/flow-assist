@@ -9,6 +9,16 @@
 // `TurnEnd`, the registry's list and tree): same fields, same names, so a row or an end
 // taken here is the object the chat draws, all of it data. A client that answers a
 // reconnect needs the list and the questions; the transcript rides the event stream.
+import type { SessionRow } from '../assistant/sessions.js';
+
+// The session row's shape, as a client draws the brain's list (each field in
+// `sessions.ts`): exported here so a screen reads the type from the wire module it
+// already speaks, never from the session store's runtime module.
+export type { SessionRow } from '../assistant/sessions.js';
+// The provider's usage is the wire's own type (`packages/wire`), re-exported here so the
+// client's modules import their serializable shapes from ONE door and the client's graph
+// stays free of the assistant tree.
+export type { TokenUsage } from '@flow-assist/wire';
 
 // ─── what the chat draws ────────────────────────────────────────────────────
 
@@ -38,6 +48,9 @@ export interface RowData {
   // A question the person answered, as the chat keeps it (role 'ask').
   answer?: string;
   dismissed?: boolean;
+  // The answer a lost brain cut off: the row carries the client's quiet mark, never a
+  // claim about how the turn ended (the brain's own record replaces it on reconnect).
+  interrupted?: boolean;
   [k: string]: unknown;
 }
 
@@ -58,6 +71,38 @@ export interface EndData {
 
 // ─── what the read side lists ───────────────────────────────────────────────
 
+// The world a terminal's `!!` runs in, read from the brain: the conversation's shell
+// directory and the environment its commands start from. This is the ONE reply that
+// carries an environment, and only the `!!` spawn reads it: the person's own program
+// keeps the whole environment, while every other reply (the engine state, a job row)
+// names the directory alone.
+export interface ShellWorld {
+  cwd: string;
+  env: Record<string, string>;
+}
+
+// What the terminal reports when its `!!` program comes back: the cleaned, redacted
+// recording, the command as the person typed it (`argv` holds shell lines, the terminal's
+// `!!` sends exactly `[line]`; the brain joins entries with one space and never
+// re-parses them), and how the run ended. `result` is required: without the exit word and
+// the directory the run ended in, the brain would invent an `exit ?` and lose a `cd`.
+// The recording is capped where every interactive recording already is
+// (`shell.maxChars`) and is the text `recall` stubs later — the verb invents no second
+// cap.
+export interface InteractiveRecord {
+  recording: string;
+  argv: string[];
+  result: {
+    code?: number | null;
+    signal?: string;
+    error?: string;
+    ms?: number;
+    pwd?: string;
+    cut?: number;
+    recorded?: boolean;
+  };
+}
+
 // How a conversation reads to the picker: `working` — a turn, a command or a child of it
 // at work; `waiting` — a y/n or a question for the person; `done` — an answer nobody has
 // read; `idle` — neither.
@@ -66,7 +111,11 @@ export type ConversationStatus = 'working' | 'waiting' | 'done' | 'idle';
 // A descendant an agent tree draws, a background shell included (`shell`).
 export type NodeStatus = 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle';
 
-// What a background shell adds to its tree node.
+// What a background shell adds to its tree node. The same shape is one row of `jobs`, so
+// the picker has one definition for the tree and the wire list and they cannot drift.
+// `owner` is absent on a tree node, which draws below the conversation that holds it; a
+// `jobs` row always carries it — the subagent whose shell it is, or `this chat` for the
+// conversation's own — because the picker lists a subtree and must say whose row is whose.
 export interface ShellData {
   id: string;
   command: string;
@@ -74,7 +123,10 @@ export interface ShellData {
   running: boolean;
   ms: number;
   lines: number;
+  owner?: string;
 }
+// A background shell as the picker lists it — the tree's own shape, not a copy.
+export type JobRow = ShellData;
 
 // One live descendant of a conversation: a task, a subagent, or a background shell.
 // `latest` is the tool it runs, else the verb of its round while it works, else ''.
@@ -89,14 +141,22 @@ export interface TreeNodeData {
   until: number | null;
   below: number;
   answered?: boolean;
+  // Whether a request reaching the PERSON is parked in this node or below it: the tree
+  // carries the flag even where the watch's `WATCH_CHILDREN_MAX` leaves the node's own
+  // draw behind, so the work strip can still say `? waiting for you`.
+  asks?: boolean;
   model?: string;
   shell?: ShellData;
 }
 
-// A message the person sent while something ran, and whether ⇥ held it to the turn's end.
+// A message the person sent while something ran, whether ⇥ held it to the turn's end, and
+// whether it names an image the conversation holds — a line that waits for the turn's end
+// and keeps the lines behind it waiting too (`queueWait`'s rule), carried so a screen
+// draws the boundary without the conversation's images map.
 export interface QueuedData {
   text: string;
   hold?: boolean;
+  image?: boolean;
 }
 
 // What waits for the person in a conversation: its own y/n or question, else the oldest
@@ -116,7 +176,40 @@ export interface AskData {
   owner: string;
   request?: import('../assistant/conversation-types.js').PendingConfirm;
   state?: import('../assistant/ask.js').AskState;
+  // The ask's identity, stamped when it parked: a client that lost its turn presents it
+  // back, so an answer can only settle the ask it actually saw.
+  identity?: import('../assistant/ask.js').AskIdentity;
 }
+
+// One live child's screen, as the watch draws it and as `/subagents` reads it: the
+// node's key (what `tellChild`/`stopChild` name), the labels from the first child down to
+// it, its own rows and the ask that reaches the person from it or below it. It rides the
+// same snapshot as everything else the screen draws, so a client with no live object never
+// needs a second channel for the watch.
+export interface ChildDraw {
+  node: string;
+  label: string;
+  path: string[];
+  rows: RowData[];
+  // The y/n or question a person may answer in this node or below it; null while the
+  // node asks nobody.
+  ask: AskData | null;
+  // How the child's last run ended, and the close a stopped one carries — the watch draws
+  // the same end line a live child hands it.
+  end?: EndData;
+  closeReason?: 'clear' | 'park' | 'exit' | 'parent';
+}
+
+// The watch's draw budget: how many live children one snapshot carries, and how many of
+// a child's rows — the read side stays bounded however deep the tree and however long a
+// child's transcript. The whole budget is what one push may carry, and a child's stream
+// lands it at most once per event-loop turn (`LocalBrainClient` coalesces the push).
+export const WATCH_CHILDREN_MAX = 20;
+export const WATCH_ROWS_MAX = 400;
+// How many `[Image #N]` tokens a snapshot names: the most recent ones. The field's own
+// edits touch tokens it just inserted, and an older token stays in the conversation with
+// its number out of this list.
+export const IMAGE_TOKENS_MAX = 100;
 
 // The drawn state of a conversation beyond its transcript and the list's fields: the
 // `ConversationSnapshot` the chat renders (`src/assistant/conversation-types.ts`), the
@@ -127,10 +220,65 @@ export interface SnapData {
   activity: import('../assistant/conversation-types.js').Activity;
   pendingConfirm: import('../assistant/conversation-types.js').PendingConfirm | null;
   pendingQuestion: import('../assistant/ask.js').AskState | null;
-  queued: Array<import('../assistant/conversation-types.js').Queued>;
+  queued: QueuedData[];
   autoMode: import('../assistant/auto.js').AutoMode;
   continueOffer: boolean;
   emptyAnswer: boolean;
+  // The engine state a screen draws, pushed with the read side: the plan snapshot, the
+  // promise records open beside it, the ↑/↓ history and the shell's working directory.
+  // Absent is "the brain has not answered yet" — a screen never invents one from its own
+  // config.
+  plan?: import('../assistant/plan.js').TodoItem[];
+  // The plan's OPEN promises (`Plan.openPromises`): the design sources no item carries,
+  // each drawn as one row under the plan. A closed record is the audit trail and is never
+  // sent. Absent reads as none.
+  promises?: import('../assistant/plan.js').PromiseItem[];
+  prompts?: string[];
+  shellCwd?: string;
+  // The directory the shell captured at creation — the app's own start — beside the one
+  // it ended up in (`shellCwd`): the start-up note is about the captured one.
+  shellStart?: string;
+  // The directory of the session's own journal, as the brain knows it: `/export` reads
+  // the file where it lies. Absent is a session that has kept no journal yet — the
+  // command says what it exports from instead.
+  journalHome?: string;
+  // Whether Esc / Ctrl+C have something to stop right now (`Conversation.canStop`): a
+  // run whose abort has already fired holds NO keys, however long it goes on — the
+  // person can always leave. This is the one stop semantic the key handler and the hint
+  // row read; the wire carries it absent for a client from before it, which then treats
+  // it as false.
+  canStop: boolean;
+  // What the frame and the commands read of the session itself: its project, the model
+  // its requests carry and the thinking effort they ask for — the EFFECTIVE values a
+  // turn will run — the compaction's handoff summary, what the last turn cost, when the
+  // running thing began, and the image tokens the conversation holds. `modelSet`/
+  // `effortSet` are the person's own choice over the default (absent = the default:
+  // `ai.model`, the model's own level): the pickers' mark reads them, body text may
+  // show the effective values. The session's own id and title ride the list
+  // (`ConversationInfo`) — one source per name. Absent is a brain that has not answered
+  // yet, never a value the screen makes up.
+  project?: string | null;
+  model?: string;
+  modelSet?: string;
+  effort?: string;
+  effortSet?: string;
+  summary?: string;
+  usage?: import('@flow-assist/wire').TokenUsage | null;
+  segmentStartedAt?: number;
+  images?: number[];
+  // The `/btw` asides that run now, and the dialog an answered one opened: the screen
+  // draws both from the push, never from a live conversation.
+  btwPending?: number;
+  btwDialog?: { btwId: string; question: string; answer: string; duration: number } | null;
+  // How the last run ended: what a failed turn's queue restore and a command's own
+  // elapsed time read (`turn-end`'s data, carried with the drawn state).
+  lastEnd?: EndData | null;
+  // The last notice the brain said (a failure's line), with a sequence a client uses to
+  // tell a repeat from a new one.
+  notice?: { text: string; level: 'error'; seq: number } | null;
+  // The live children, capped (`WATCH_CHILDREN_MAX`/`WATCH_ROWS_MAX`): the watch draws a
+  // child's own rows and the ask parked in it without holding the child.
+  children?: ChildDraw[];
 }
 
 // What one conversation draws, under the id its events carry: the transcript as it stands
@@ -140,6 +288,10 @@ export interface SnapData {
 // empty one — a conversation that has not begun has a screen of its own all the same.
 export interface ConvDraw extends SnapData {
   id: string;
+  // The name and the session id as the list carries them (`ConversationInfo`) — the draw
+  // reads info's, one source per name.
+  sessionId?: string;
+  title?: string;
   messages: RowData[];
   ask: AskData | null;
   tree: TreeNodeData[];
@@ -160,6 +312,7 @@ export const emptyDraw = (id: string): ConvDraw => ({
   version: 0,
   messages: NO_ROWS,
   busy: null,
+  canStop: false,
   activity: { label: '', phase: 'thinking', verb: '', toolCount: 0, turnTokens: 0 },
   pendingConfirm: null,
   pendingQuestion: null,
@@ -174,8 +327,13 @@ export const emptyDraw = (id: string): ConvDraw => ({
 
 // One conversation as the read side lists it: the person's session, under a stable id.
 export interface ConversationInfo {
-  // The session's id, or — before the session has one — the conversation's process key.
+  // The name this client knows the conversation by: pinned at first sight, so it is the
+  // session's id when the client first met it after the session had one, and the
+  // conversation's process key otherwise. It never changes under a client.
   id: string;
+  // The session's own id, once it has one — the name the session list uses, whatever
+  // this client pinned as `id`. A conversation that has not kept anything yet has none.
+  sessionId?: string;
   title: string;
   status: ConversationStatus;
   tree: TreeNodeData[];
@@ -201,18 +359,57 @@ export interface Attached extends BrainSnapshot {
   rows: Array<{ id: string; rows: RowData[] }>;
 }
 
+// ─── the connection ─────────────────────────────────────────────────────────
+
+// What a client knows of the brain it is attached to: the socket is up, it is gone (the
+// ladder is reconnecting), or a daemon of another dialect refused the handshake. The
+// whole lost-brain contract is drawn from this state; a client never guesses an `up`.
+export type ConnectionState = 'up' | 'down' | `refused(${string})`;
+
 // ─── the live stream ────────────────────────────────────────────────────────
 
-// What a client hears as the brain works, each item data the client draws itself.
+// One item of what the person's screens show now, as `chatContext` hands it to the
+// model (`src/assistant/screen-context.ts`): a label and the text under it. The client
+// uploads these with `setScreen`; they are capped and cleaned there, before a model can
+// read them.
+export interface ScreenItem {
+  label: string;
+  text: string;
+}
+
+// What the client did with an `openScreen` request, in its own words: opened (or
+// deferred — accepted and opened when the chat is free), or refused for a reason. The
+// brain hands `text` to the model verbatim; it never rephrases a client decision.
+export type ScreenOpenedResult = { ok: true; deferred?: boolean; text: string } | { refused: string };
+
+// What a client hears as the brain works, each item data the client draws itself. The
+// connection events are the client's own view of the socket (`ConnectionState`), carried
+// on the same stream so a view subscribes once.
 export type BrainEvent =
   | { type: 'rows'; id: string; rows: RowData[] }
   | { type: 'turn-end'; id: string; end: EndData }
-  | { type: 'ask'; id: string; kind: 'confirm' | 'question' | 'user'; body: string }
+  | { type: 'ask'; id: string; kind: 'confirm' | 'question' | 'user'; body: string; identity?: import('../assistant/ask.js').AskIdentity }
   // A host ask the client parked (`askConfirm`) is settled — by its answer, or by a stop
   // or reset that closed it. `ok`: the person's key, or null — nobody consented (a
   // dismissal or a close never grants consent).
-  | { type: 'ask-done'; id: string; ok: boolean | null }
-  | { type: 'toast'; text: string };
+  | { type: 'ask-done'; id: string; askId?: string; ok: boolean | null }   // `askId` names the ask that settled — the same id the answers present
+  | { type: 'toast'; text: string }
+  // What landed together in a conversation's inbox (a background result, a plugin's
+  // post): its count and the key an alert names — the first line of the first item, cut
+  // where every alert line is. One event per landing; the items' text is the rows', never
+  // this carrier's.
+  | { type: 'inbox'; id: string; count: number; key: string }
+  // The screen to open, for the client that draws the screens: `plugin` carries the
+  // screen's TARGET key as `<plugin>:<screen>` (the plugin part names who declares it).
+  // `request` names this ask so the answer cannot settle another one; the client decides
+  // by its own deferral rules and answers `screenOpened`.
+  | { type: 'openScreen'; id: string; request: string; plugin: string; params: Record<string, unknown> }
+  // A chat turn applied at least one write: the client reloads what it shows
+  // (`afterWrite`). One marker per turn, whatever the turn's write count.
+  | { type: 'writeApplied'; id: string }
+  | { type: 'up' }
+  | { type: 'down' }
+  | { type: 'refused'; dialect: string };
 
 // ─── the door ───────────────────────────────────────────────────────────────
 
@@ -229,7 +426,12 @@ export interface SkillSend {
 // `stale` — first submit wins, and the ask was already answered (or is gone), so nothing
 // moved; `refused` — the verb could not run, in its own words. A wire refusal carries the
 // same object under `outcome`, so a client reads one shape however the door answered.
-export type AnswerOutcome = { ok: 'applied' } | { ok: 'stale' } | { ok: 'refused'; error: string };
+// What an answer verb did: applied, stale (another consumer's answer got there first),
+// refused in the daemon's words, or `lost` — a frame that died with the connection. `lost`
+// claims nothing: the brain may have applied the answer with only its reply dead, so it is
+// never on the wire (a reply that arrives carries `applied`, `stale` or `refused`) and
+// never reads as a refusal.
+export type AnswerOutcome = { ok: 'applied' } | { ok: 'stale' } | { ok: 'refused'; error: string } | { ok: 'lost' };
 
 // What a read mark did: the session's `done` moved to `idle` (or was never `done`), or the
 // verb could not run, in its own words.
@@ -244,7 +446,177 @@ export type { WriteOrigin } from '../assistant/conversation-types.js';
 // carries, or refused in the failing verb's own words.
 export type WriteOutcome = { ok: true } | { refused: string };
 
+// What a fork made: the branch, under the id this client knows it by, or a refusal in the
+// verb's own words. The branch is a session of its own from the first row — it begins with
+// no outcome, whatever the conversation it copies declared, because a branch's work has not
+// declared anything.
+export type ForkOutcome = { ok: true; id: string } | { refused: string };
+
+// What opening a saved session or moving the brain's on-screen pointer did: the verb ran,
+// or it could not, in its own words. Neither creates a conversation the reply names — a
+// session is opened under its own id, and the screen draws it by that id.
+export type OpenOutcome = {
+  ok: true;
+  // A session the brain still holds live, taken back rather than read from its file:
+  // the screen restores what it remembered of it while it was away, and the draft is
+  // the brain's own (a failed turn's queue comes back ahead of it while it is away).
+  takenBack?: boolean;
+  draft?: string;
+} | { refused: string };
+
+// What `serve --reload` did to the running brain: the settings applied live (under `ai`,
+// which the brain reads per request) and the changed structural keys that wait for a new
+// process. A daemon that cannot reload says so in its own words.
+export type ReloadOutcome = { ok: true; applied: string[]; needsRestart: string[] } | { refused: string };
+
+// What a session-housekeeping pass removed, in the brain's own process: old session
+// files pruned (`sessions.keep`) and journals past `sessions.journalDays`. The client
+// asks for it on the occasion a launch used to prune; the deleting is the brain's.
+export type MaintenanceOutcome = { ok: true; pruned: number; swept: number } | { refused: string };
+
+// Where `/cd` sends the shell: the default directory (`/clear` and `/new` reset to it),
+// where it was before the last move, or a directory the client resolved and checked
+// against the roots as the brain will hold it.
+export type CdTarget = { kind: 'default' } | { kind: 'previous' } | { kind: 'dir'; dir: string };
+
+// What a move of the shell's directory did: where it is now (the brain's answer, so the
+// screen never guesses), or a refusal in the verb's own words.
+export type CdOutcome = { ok: true; cwd: string } | { refused: string };
+
+// One child a conversation runs, as the `/subagent` listing and the agents panel read it:
+// the node's key (what `stopChild`/`tellChild` name), its label, its kind and its state.
+// `answered` is an idle subagent's later answer the person has not read.
+export interface ChildRow {
+  node: string;
+  label: string;
+  kind: 'task' | 'subagent';
+  status: NodeStatus;
+  answered?: boolean;
+}
+
+// The children of a conversation: the running ones, then the ones that ended — the same
+// two lists `Conversation.runningChildren`/`endedChildren` keep, as plain data. An ended
+// child's `ms`/`tokens` are what its own end reported; absent is "not reported", and a row
+// never invents a duration or a count.
+export interface ChildrenData {
+  running: ChildRow[];
+  ended: Array<{ node?: string; label: string; kind: 'task' | 'subagent'; outcome: string; ms?: number; tokens?: number }>;
+  // The background shells that ended and whose rows are no longer in the tree (opened,
+  // or ended by the person): the agents panel lists them beside the ended children.
+  // Absent is a peer that lists none — never a missing list to dereference.
+  endedShells?: ShellData[];
+}
+
+// A background shell's output, read on demand: the same console data its pager draws,
+// with when it started. The text is the job's bounded ring (`shell.jobChars`), never a
+// second cap.
+export interface JobOutput {
+  data: import('../assistant/console-view.js').ConsoleData;
+  startedAt: number;
+}
+
+// A child the person starts (`/subagent`): the spec `Conversation.startChild` takes, with
+// the person's own voice and policy already filled in. It stays after its first answer, so
+// a later message reaches it through `tellChild`.
+export interface StartChildSpec {
+  kind: 'task' | 'subagent';
+  label: string;
+  prompt: string;
+  // The line the person typed (`/subagent …`), journaled as their own work before the
+  // child's first line.
+  journalLine: string;
+  summary?: string;
+  agent?: { id: string; hash: string; source: string };
+  toolGroups?: string[];
+  skills?: Array<{ id: string; source: string; path: string; hash: string }>;
+  head?: string;
+  model?: string;
+  writes?: 'ask' | 'allow' | 'deny';
+  // The auto mode set over the inherited one before the first turn (`--auto`, an agent
+  // file's cap); null keeps the parent's.
+  autoMode?: import('../assistant/auto.js').AutoMode | null;
+}
+
+// What starting a child did: the node its later messages and its stop name, or a refusal
+// in the verb's own words (a child slot, a session that cannot start one).
+export type StartChildOutcome = { ok: true; node: string } | { refused: string };
+
+// One remembered fact as `/memory` lists it, with the scope whose file holds it and
+// whether the host wrote it (an `outside` fact is shown and never sent to the model).
+export interface MemoryRow {
+  scope: 'global' | 'project';
+  id: string;
+  name: string;
+  description: string;
+  type: string;
+  text: string;
+  hash?: string;
+  outside?: boolean;
+}
+
+// What `/memory` reads: both lists and the project's label as the person reads it.
+export interface MemoryData {
+  global: MemoryRow[];
+  project: MemoryRow[];
+  projectLabel: string;
+}
+
+// What attaching an image did: the token number the field inserts (`[Image #n]`), or a
+// refusal in the brain's own words (a missing file, a file that is not an image, one over
+// the limit). The client sends the PATH the person chose; the brain reads the file.
+export type AttachImageOutcome = { ok: true; n: number } | { refused: string };
+
+// What a new session carries over from the chat it replaces: the ↑/↓ history, the turn
+// counter, the last verb the status line showed, and the list as the chat last drew it
+// (until the chat draws the fresh one). It is the same carry `registry.create` takes; the
+// brain sets it on the new conversation, so a screen that holds no live object loses none
+// of it.
+export interface NewSessionCarry {
+  prompts?: string[];
+  turn?: number;
+  verb?: string;
+  drawnRows?: import('../assistant/conversation-types.js').ChatMsg[] | null;
+  // The conversation this one replaces: its held plugin news (a turn's own, kept for its
+  // end) lands in the fresh one, as the person's new screen.
+  carryFrom?: string;
+}
+
+// What a queue exit did: the line ↑ handed back (`null` — nothing was queued, the queue's
+// own state, never a failure), or the texts a failed run restored to the field, or a
+// refusal in the verb's own words.
+export type TakeBackOutcome = { ok: true; text: string | null } | { refused: string };
+export type RestoreQueueOutcome = { ok: true; texts: string[] } | { refused: string };
+
+// The engine state of one conversation, as its brain holds it: the plan snapshot the chat
+// draws, the prompt history ↑/↓ walks, the queued texts, the auto mode and the shell's
+// working directory. The display reads the mode from the snapshot's `autoMode`; this is
+// the same value in a fresh read outside a push. The environment is never here under any
+// spelling: it may carry a secret, and the terminal's `!!` is the only thing that reads
+// it, through the shell task's own verb.
+export interface EngineState {
+  plan: import('../assistant/plan.js').TodoItem[];
+  prompts: string[];
+  queue: string[];
+  autoMode: import('../assistant/auto.js').AutoMode;
+  shellCwd: string;
+}
+
+// How full the model's context is, as `/context` draws it: the reading (used, window,
+// ratio, the parts it was made of), and how many of the history's bulky items go as stubs
+// now and how many `recall` brought back in this turn. A read asked on demand — the panel
+// and the badge ask for it when what they draw moved, never once per snapshot.
+export interface ContextData {
+  reading: import('../assistant/context-meter.js').ContextReading;
+  stubbed: number;
+  recalled: number;
+}
+
 export interface BrainClient {
+  // What this client knows of its brain right now. The in-process client is always `up`;
+  // a socket client starts `down` and says `up` only when the daemon answers its
+  // handshake. A view reads it synchronously to refuse work the brain cannot take, and
+  // hears it move on `events`.
+  readonly connection: ConnectionState;
   // The read side: the conversation list, and a subscription to its changes. The snapshot
   // is the same object until something drawn in it moves.
   snapshot(): BrainSnapshot;
@@ -271,25 +643,237 @@ export interface BrainClient {
   // grants consent — whatever `ok` says, the call behind it does not run (the skill y/n's
   // Esc gives the person's line back). `node` scopes the answer the way the chat's watch
   // does: the oldest y/n parked in that tree node or below it (the whole tree without
-  // `node`). The outcome says what happened to the ask: first submit wins.
-  answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string }): Promise<AnswerOutcome>;
+  // `node`). The outcome says what happened to the ask: first submit wins, and an
+  // `askId` that is not the waiting ask answers `stale`.
+  answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string; askId?: string }): Promise<AnswerOutcome>;
   // The person's words instead of a step through the keys: the conversation's own
   // question (the model's `ask_user`), else the question a child parked below it, else —
-  // when the conversation itself is the one asking — its own parent ask.
-  answerAsk(id: string, text: string): Promise<AnswerOutcome>;
+  // when the conversation itself is the one asking — its own parent ask. An `askId`
+  // names the ask an answer belongs to; another (or a gone) ask answers `stale`.
+  answerAsk(id: string, text: string, opts?: { askId?: string }): Promise<AnswerOutcome>;
   // The question wizard, stepped key by key (`src/assistant/ask.ts`): `setQuestion`
   // moves the state as it stands on screen, `answerQuestion` submits it. The FIRST
-  // submit settles the question and records one row for it; a second is stale.
-  setQuestion(id: string, state: import('../assistant/ask.js').AskState): Promise<AnswerOutcome>;
-  answerQuestion(id: string, state: import('../assistant/ask.js').AskState): Promise<AnswerOutcome>;
+  // submit settles the question and records one row for it; a second is stale, and an
+  // `askId` that is not the waiting question is stale too.
+  setQuestion(id: string, state: import('../assistant/ask.js').AskState, opts?: { askId?: string }): Promise<AnswerOutcome>;
+  answerQuestion(id: string, state: import('../assistant/ask.js').AskState, opts?: { askId?: string }): Promise<AnswerOutcome>;
   // A question a child parked for the person (`ask_parent`): the same step/submit pair,
   // scoped by `node` as `answerConfirm` is; a submitted state settles the child's wait.
-  stepParentAsk(id: string, state: import('../assistant/ask.js').AskState, opts?: { node?: string }): Promise<AnswerOutcome>;
+  stepParentAsk(id: string, state: import('../assistant/ask.js').AskState, opts?: { node?: string; askId?: string }): Promise<AnswerOutcome>;
   // A client read a session's end: the picker's `done` (an answer nobody has shown since
   // it came) moves to `idle`. The answer, its time and the transcript are untouched — the
   // read mark is only `seenAt` moving past `answeredAt`.
   markRead(id: string): Promise<MarkReadOutcome>;
+  // The daemon re-reads its settings files: the values under `ai` are laid on the
+  // running config (the brain reads them per request), and every other changed key is
+  // named in `needsRestart` for the person's own `serve --stop` and `serve`.
+  reload(): Promise<ReloadOutcome>;
+  // A child's later answer was read on screen (the watch opened on it): its row stops
+  // saying `answered`.
+  answerSeen(id: string, node: string): Promise<WriteOutcome>;
+  // The brain's session list: every session it can find, newest first, with the picker's
+  // statuses as the BRAIN reads them — its live conversations' own work (`working`,
+  // `waiting`), a genuine foreign lock (`held`), the brain's seen-mark (`done`), else
+  // `idle` — the outcome a session declared (`outcome`), which changes no status, and the
+  // brain's attention mark (`unseen`): a put-away answer nobody here has read. Every read
+  // reconciles that mark against the rows it found — one whose file is gone or read, or
+  // which another process holds, is owed to nobody — so the badge counts what the list
+  // says, never a guess.
+  sessions(): Promise<SessionRow[]>;
+  // The brain's own housekeeping on the records it owns: prune the sessions past
+  // `sessions.keep`, sweep the journals past `sessions.journalDays`, and leave a held
+  // session alone. The deleting is the brain's — the screen never removes a session's
+  // files — and it runs on the occasion a launch used to.
+  maintain(): Promise<MaintenanceOutcome>;
+  // The picker's writes, carried out by the brain that holds the sessions' locks. A
+  // session a live process holds is refused in the brain's own words, and a session this
+  // brain still runs (or one of its own locks) is never renamed away from under it.
+  // `rename` sets a live conversation's title through the conversation, so its own saves
+  // keep it; `moveToProject` moves a parked session into `project`'s mirror (`null` — the
+  // top level); `remove` deletes a parked session and its journal. Each answers the write
+  // family's fate — `{ ok: true }` or `{ refused }` in the brain's own words — so a lost
+  // brain reads differently from a held session.
+  rename(id: string, title: string): Promise<WriteOutcome>;
+  moveToProject(id: string, project: string | null): Promise<WriteOutcome>;
+  remove(id: string): Promise<WriteOutcome>;
+  // A fresh session of the brain's own, named by the id this client uses for it: the first
+  // message, the first save and the close all name that id. The session starts on its
+  // fresh rows (what the memory keeps across a clear), declared nothing, and carries what
+  // the chat it replaces showed (`NewSessionCarry`). It owns its own session file and lock
+  // from its first save.
+  newSession(carry?: NewSessionCarry): Promise<{ id: string }>;
+  // The session is put away or cleared. `park` saves it, releases its lock and closes the
+  // conversation — and is refused while it still has work of its own (a turn, a child, a
+  // job, a waiting ask, a queued line) in the brain's own words; `clear` writes it, marks
+  // its file closed so a restart does not continue it, releases the lock and closes the
+  // conversation. A session has no parent: a kind outside these two is refused by name. A
+  // closed or unknown id is refused by name.
+  close(id: string, kind: 'park' | 'clear'): Promise<WriteOutcome>;
+  // The branch the person asks for: `fork` copies the conversation as it stands (its rows
+  // and its model history, the open turn closed the way a stop closes it); `btw` branches
+  // at the aside `text` names, refusing a gone or unfinished one. The copy becomes a
+  // session of its own beside the original (`… (fork)`, `Forked from "…"`); the original
+  // is untouched and keeps going where it ran, and the branch carries no outcome of the
+  // parent's.
+  fork(id: string, kind: 'fork' | 'btw', text?: string): Promise<ForkOutcome>;
+  // The session as it stands now is written: the same write a turn's end coalesces, asked
+  // for at once — the chat leaves a session knowing its file holds what it showed. A
+  // conversation with nothing said writes nothing, its own state.
+  persist(id: string): Promise<WriteOutcome>;
+  // A saved session is opened on the brain, under its own id: the file is read, its lock
+  // taken with the brain's token, and the conversation becomes one the screen may draw
+  // (`show`). A live session answers `ok` as it stands; one another process holds, or one
+  // whose file cannot be read, is refused in the verb's own words.
+  openSession(id: string): Promise<OpenOutcome>;
+  // The conversation the screen draws NOW moves the brain's on-screen pointer: the toasts
+  // that name a session ("— in «title»") and the wake rules read it, and an end that lands
+  // while the screen SHOWS it is seen at its landing (`seenAt === answeredAt`). `end:
+  // false` says the screen draws the conversation but not its end right now — a picker, a
+  // pager or a panel covers it, or the chat is closed — and what lands there stays unread
+  // until the screen shows it again. A closed or unknown id is refused; the screen drops
+  // the reply if it has drawn another conversation since.
+  show(id: string, opts?: { end?: boolean }): Promise<OpenOutcome>;
+  // `/compact`: the conversation's history is compacted into its handoff summary by the
+  // brain, the model reading it there. An answer is acceptance, the end arrives as an
+  // event; a conversation that cannot compact is refused in its own words.
+  compact(id: string): Promise<WriteOutcome>;
+  // `/btw <question>`: a side question answered from the conversation without joining it
+  // (src/assistant/btw.ts). Its rows and its answer are the brain's; the aside runs even
+  // while a turn works.
+  btw(id: string, text: string): Promise<WriteOutcome>;
+  // `/cd`: the person's own move of the shell's directory — the default, where it was
+  // before, or a directory the client resolved and checked. The answer names the directory
+  // the brain holds now, so the screen never guesses it.
+  setCwd(id: string, target: CdTarget): Promise<CdOutcome>;
+  // A child the person starts (`/subagent`). The brain owns the child: its schedule, its
+  // slot, its model and its first turn. The reply names the node a later message and a
+  // stop reach it by.
+  startChild(id: string, spec: StartChildSpec): Promise<StartChildOutcome>;
+  // The children a conversation runs and the ones that ended, as the listing and the
+  // panel draw them.
+  children(id: string): Promise<ChildrenData>;
+  // A message to a child that stayed after its answer (`/subagent tell`): it runs one
+  // later turn in the child and reports what was taken up. A node that is gone is refused
+  // in the verb's own words.
+  tellChild(id: string, node: string, text: string): Promise<WriteOutcome>;
+  // Stops a child's whole subtree, or — `node` null — every child of the conversation
+  // (`/subagent stop`). The stop is the person's, so the child's stop line says so.
+  stopChild(id: string, node: string | null): Promise<WriteOutcome>;
+  // The person's memory as `/memory` reads it: the global and the project's facts, and the
+  // project's label. A read, never the model's.
+  memory(id: string): Promise<MemoryData>;
+  // `/memory forget`: removes the named facts from their scopes' files. The client decides
+  // which, from what the listing showed; the brain writes, because the files are the
+  // session's project's.
+  forgetMemory(id: string, facts: Array<{ scope: 'global' | 'project'; id: string }>): Promise<WriteOutcome>;
+  // `/memory accept`: records the hash the listing showed for each fact, so a fact the
+  // host did not write is sent. A fact whose file no longer hashes to it is refused.
+  acceptMemory(id: string, facts: Array<{ scope: 'global' | 'project'; id: string; hash: string }>): Promise<WriteOutcome>;
+  // A note the screen says into the conversation — a command's own line (`now in …`,
+  // `/memory`'s listing, `/export`'s path). Display only, and the brain's to keep: it is
+  // a row of the session as every note the host says is, never the person's words.
+  note(id: string, text: string): Promise<WriteOutcome>;
+  // A plugin's news into a conversation: held to the turn's end while one runs, as the
+  // live conversation's own `pluginNote` does, and said as a row after it.
+  pluginNote(id: string, text: string): Promise<WriteOutcome>;
+  // What the chat's field holds, as a session keeps it: the text a save writes and a
+  // restart restores. A /command, a `!command` or a bang level is no draft; the screen
+  // sends '' for those.
+  setDraft(id: string, text: string): Promise<WriteOutcome>;
+  // The screen leaves this conversation for another: quiescent, the brain parks it now;
+  // otherwise it stays headless with its work and is parked once that work is done.
+  retire(id: string): Promise<WriteOutcome>;
+  // An image the person attached, by the PATH they gave: the brain reads the file (the
+  // person's own keystroke is the force that lets the host read it as an image), checks
+  // its magic bytes and size, and keeps the ref — `images/<sha256>.<ext>`, the session
+  // never holding base64. Only the path crosses the wire, never the bytes.
+  attachImage(id: string, path: string): Promise<AttachImageOutcome>;
+  // The person's own `!command` and `!cmd &`, run where the brain runs: its directory,
+  // its roots and its process. The block and its output cross the stream as today's
+  // `shell`/`shell-out`/`shell-end` rows; the answer says only whether the verb took the
+  // command up. `background` starts the job (`cmd` is the line as typed, its trailing `&`
+  // included) and leaves the field free.
+  shell(id: string, cmd: string, opts?: { background?: boolean }): Promise<WriteOutcome>;
+  // The background shells of the conversation and the conversations below it — the SAME
+  // set the tree draws: the kept jobs that run and the ends nobody has opened yet, each
+  // under the name the tree draws. A model probe that never settled into a job is not in
+  // it, and a read end leaves it (its record stays for `/agents`).
+  jobs(id: string): Promise<JobRow[]>;
+  // One background shell's output, running or ended, as its pager draws it. A name the
+  // conversation's subtree does not hold is refused in the verb's own words.
+  jobOutput(id: string, name: string): Promise<JobOutput>;
+  // Ends a running background shell of the conversation's subtree, as the person's own
+  // kill. A name nothing runs is refused in the verb's own words.
+  killJob(id: string, name: string): Promise<WriteOutcome>;
+  // The world a terminal's `!!` runs in — the one reader of a conversation's environment.
+  // It is a read: a reconnect asks again for the brain's directory and environment.
+  shellEnv(id: string): Promise<ShellWorld>;
+  // The terminal's `!!` begins: the conversation is now in its BUSY interactive-run state
+  // — a wake, a turn or another client cannot take it — until `recordInteractive` lands
+  // or `interactiveAbort` releases it. `line` is the command as typed. A conversation
+  // already running something is refused.
+  interactiveStart(id: string, line: string): Promise<WriteOutcome>;
+  // The recording a terminal's `!!` made, landed on the brain exactly as an in-process
+  // interactive run lands: its block, its history line, its journal lines and the host's
+  // `INTERACTIVE_ASK` follow-up turn. It settles the run `interactiveStart` opened; a
+  // recording for another command, or a run that is not in flight, is refused.
+  recordInteractive(id: string, record: InteractiveRecord): Promise<WriteOutcome>;
+  // The terminal's `!!` did not come back with a recording (a refused start, a lost
+  // upload, a program that could not run): the brain lets the conversation go. One
+  // `turn-end` says the run failed; a second abort is a no-op.
+  interactiveAbort(id: string, reason: string): Promise<WriteOutcome>;
   enqueue(id: string, text: string): void;
+  // The screen the person is looking at NOW, as its plugins describe it: the client
+  // uploads it whenever it changes (last write wins), and the brain appends it at the
+  // very END of the conversation's every request — after the history, past what a
+  // provider caches, outside the model's history and the journal. Cleaned and capped
+  // where `chatContext` caps it; empty items mean nothing is on screen.
+  setScreen(id: string, items: ScreenItem[]): void;
+  // What the client did with an `openScreen` request, in its own words. `request` is the
+  // one the push carried: a reply for another request (or another conversation) settles
+  // nothing. The brain hands the answer to the waiting `ui_open` as it stands.
+  screenOpened(id: string, request: string, result: ScreenOpenedResult): Promise<WriteOutcome>;
+  // The engine state the screen reads: the plan snapshot, the prompt history, the queued
+  // texts, the auto mode and the shell's directory. It is kept as wire surface until a
+  // WIRE_V bump: the additive law freezes a verb's removal, and no production caller reads
+  // it today — the screen draws the same state from `draw()`'s snapshot. A read of a
+  // conversation, never of the environment; a non-session is refused in the verb's name.
+  engine(id: string): Promise<EngineState>;
+  // How full the conversation's next request would be, as `/context` draws it: the
+  // reading `contextReading` makes there (its screens, plan, summary and history are the
+  // brain's), and the two counts the recall line shows. A read, asked when the panel or
+  // the badge needs it.
+  context(id: string): Promise<ContextData>;
+  // `/model <name>`: the model this conversation's requests carry, chosen from the
+  // config's own names (`modelChoice`). `null` is the config's model (`ai.model`). The
+  // brain sets it on the conversation, drops the effort that named the old model's shape,
+  // says it as a note and saves the session, so the choice survives a restart; a name the
+  // config does not know is refused in the picker's own words.
+  setModel(id: string, model: string | null): Promise<WriteOutcome>;
+  // `/effort <level>`: the thinking effort this conversation's requests ask for, one of
+  // the current model's own levels; `null` is the model's own (no thinking field). A
+  // level the model's shape cannot say is refused in `/effort`'s own words.
+  setEffort(id: string, effort: string | null): Promise<WriteOutcome>;
+  // The auto mode, the person's lever (`/auto`, ⇧⇥): one of the three rungs the picker
+  // cycles. A value outside the vocabulary is refused, never coerced.
+  setAutoMode(id: string, mode: import('../assistant/auto.js').AutoMode): Promise<WriteOutcome>;
+  // ⇥ on the empty field in a turn: the LAST queued message waits for the turn's end
+  // instead of its next step, and `releaseQueue` lets it go again at the next step. A
+  // queue with nothing queued is refused in the verb's own words.
+  holdQueue(id: string): Promise<WriteOutcome>;
+  releaseQueue(id: string): Promise<WriteOutcome>;
+  // ↑ on an empty field: the last queued line back for editing, removed from the brain's
+  // queue. `text: null` is a queue with nothing queued — the queue's own state, never a
+  // failure. The line leaves the brain like every line that crosses a socket: redacted.
+  takeBackLast(id: string): Promise<TakeBackOutcome>;
+  // A failed run hands its whole queue back to the field, in order, and the brain's queue
+  // is emptied; an empty queue answers `texts: []`.
+  restoreQueue(id: string): Promise<RestoreQueueOutcome>;
+  // A submitted line into the conversation's ↑/↓ history — a `/command` the chat runs
+  // itself — with `pushHistory`'s own rule (no empty line, no entry twice in a row). The
+  // history is the brain's: it rides the session file, and a reconnect's engine read
+  // brings it back.
+  pushPrompt(id: string, line: string): Promise<WriteOutcome>;
   // The person's own words into a LIVING session, from another process: idle → a turn,
   // working → the person's queue, a closed or unknown session → an honest refusal. A
   // process that cannot establish the person's voice posts data with `post` instead; the
@@ -304,8 +888,8 @@ export interface BrainClient {
   // or null — a dismissal or a close never grants consent.
   askConfirm(id: string, request: { title: string; line: string; hint: string }, name?: 'agent' | 'skill'): Promise<boolean | null>;
   // A question the chat's own flows open on a conversation (`Conversation.askUser`), the
-  // person's answers as the wizard ends. The daemon does not carry this verb yet and
-  // answers with its name; the in-process client asks its brain.
+  // person's answers as the wizard ends. It parks on the brain and answers when whoever
+  // holds the ask settles it; the ask's identity rides the read side and the `ask` event.
   askUser(id: string, questions: import('../assistant/ask.js').AskQuestion[]): Promise<import('../assistant/ask.js').AskState>;
 }
 

@@ -12,6 +12,9 @@ export const WIRE_V = 1;
 
 // ─── the read side: what a snapshot and an attach carry ─────────────────────
 
+// A background shell as the tree draws it and as `jobs` lists it — ONE definition, so the
+// picker's two doors cannot drift. A tree node leaves `owner` out; a `jobs` row always
+// carries it — the subagent whose shell it is, or `this chat` for the conversation's own.
 const ShellData = z.looseObject({
   id: z.string(),
   command: z.string(),
@@ -19,7 +22,8 @@ const ShellData = z.looseObject({
   running: z.boolean(),
   ms: z.number(),
   lines: z.number(),
-}).meta({ id: 'ShellData', description: 'What a background shell adds to its tree node.' });
+  owner: z.string().optional(),
+}).meta({ id: 'ShellData', description: 'What a background shell adds to its tree node, and one row of the jobs list.' });
 
 const TreeNodeData = z.looseObject({
   key: z.string(),
@@ -32,6 +36,7 @@ const TreeNodeData = z.looseObject({
   until: z.number().nullable(),
   below: z.number(),
   answered: z.boolean().optional(),
+  asks: z.boolean().optional(),
   model: z.string().optional(),
   shell: ShellData.optional(),
 }).meta({ id: 'TreeNodeData', description: 'One live descendant of a conversation: a task, a subagent, or a background shell.' });
@@ -39,7 +44,18 @@ const TreeNodeData = z.looseObject({
 const QueuedData = z.looseObject({
   text: z.string(),
   hold: z.boolean().optional(),
-}).meta({ id: 'QueuedData', description: 'A message the person sent while something ran, and whether it was held to the turn end.' });
+  // The line names an image the conversation holds: it waits for the turn's end and
+  // keeps the lines behind it waiting (`queueWait`), so a screen draws the boundary
+  // without the conversation's images map.
+  image: z.boolean().optional(),
+}).meta({ id: 'QueuedData', description: 'A message the person sent while something ran, whether it was held to the turn end, and whether it names an image.' });
+
+// An ask's identity: the smallest thing a client can present back after losing its turn.
+// `at` is when the ask parked, `askId` is opaque and unique across a brain's restarts.
+const AskIdentity = z.looseObject({
+  askId: z.string(),
+  at: z.string(),
+}).meta({ id: 'AskIdentity', description: "An ask's identity, presented back by a client that lost its turn." });
 
 const AskOption = z.looseObject({
   label: z.string(),
@@ -74,7 +90,8 @@ const AskState = z.looseObject({
   answers: z.array(AskAnswer),
   done: z.boolean(),
   cancelled: z.boolean(),
-}).meta({ id: 'AskState', description: "The question wizard's state, stepped key by key." });
+  identity: AskIdentity.optional(),
+}).meta({ id: 'AskState', description: "The question wizard's state, stepped key by key, with the ask's identity." });
 
 // A y/n waiting on a write, as its block draws it.
 const PendingConfirm = z.looseObject({
@@ -87,7 +104,8 @@ const PendingConfirm = z.looseObject({
   hint: z.string().optional(),
   whole: z.boolean().optional(),
   at: z.number(),
-}).meta({ id: 'PendingConfirm', description: 'A y/n waiting on a write, as its block draws it.' });
+  identity: AskIdentity.optional(),
+}).meta({ id: 'PendingConfirm', description: "A y/n waiting on a write, as its block draws it, with the ask's identity." });
 
 // What waits for the person: a y/n, the model's `ask_user`, or a child's question.
 const AskData = z.looseObject({
@@ -97,7 +115,8 @@ const AskData = z.looseObject({
   owner: z.string(),
   request: PendingConfirm.optional(),
   state: AskState.optional(),
-}).meta({ id: 'AskData', description: 'What waits for the person in a conversation.' });
+  identity: AskIdentity.optional(),
+}).meta({ id: 'AskData', description: "What waits for the person in a conversation, with the ask's identity." });
 
 const Activity = z.looseObject({
   label: z.string(),
@@ -107,31 +126,13 @@ const Activity = z.looseObject({
   turnTokens: z.number(),
 }).meta({ id: 'Activity', description: 'What runs now, as the status line draws it.' });
 
-const SnapData = z.looseObject({
-  version: z.number(),
-  busy: z.enum(['turn', 'shell', 'interactive', 'command']).nullable(),
-  activity: Activity,
-  pendingConfirm: PendingConfirm.nullable(),
-  pendingQuestion: AskState.nullable(),
-  queued: z.array(QueuedData),
-  autoMode: z.enum(['ask', 'reads', 'all']),
-  continueOffer: z.boolean(),
-  emptyAnswer: z.boolean(),
-}).meta({ id: 'SnapData', description: 'The drawn state of a conversation beyond its transcript and its list fields.' });
-
-const ConversationInfo = z.looseObject({
+// One item of the assistant's task plan, as the `todo` tool keeps it: a stable id (`t1`,
+// `t2`, …), its text and the state it is in. The chat draws the plan in this order.
+const TodoItem = z.looseObject({
   id: z.string(),
-  title: z.string(),
-  status: z.enum(['working', 'waiting', 'done', 'idle']),
-  tree: z.array(TreeNodeData),
-  queue: z.array(QueuedData),
-  ask: AskData.nullable(),
-  snap: SnapData,
-}).meta({ id: 'ConversationInfo', description: 'One conversation as the read side lists it.' });
-
-const BrainSnapshot = z.looseObject({
-  conversations: z.array(ConversationInfo),
-}).meta({ id: 'BrainSnapshot', description: 'Every conversation the brain runs, as it stands now.' });
+  text: z.string(),
+  status: z.enum(['pending', 'in_progress', 'done']),
+}).meta({ id: 'TodoItem', description: "One item of the assistant's task plan." });
 
 const TurnPart = z.looseObject({
   kind: z.enum(['text', 'reasoning', 'tools', 'change']),
@@ -166,6 +167,7 @@ const RowData = z.looseObject({
   midTurn: z.boolean().optional(),
   answer: z.string().optional(),
   dismissed: z.boolean().optional(),
+  interrupted: z.boolean().optional(),
 }).meta({ id: 'RowData', description: 'One row of a conversation as the wire carries it.' });
 
 const TurnLimit = z.looseObject({
@@ -187,6 +189,101 @@ const EndData = z.looseObject({
   cached: z.number().optional(),
 }).meta({ id: 'EndData', description: 'How a piece of work ended: the quiet line under an answer.' });
 
+// What the provider reported for a conversation's last turn: the request's prompt plus the
+// answer it produced, which is the size of the next request to a close approximation.
+// `cachedTokens`/`cacheWriteTokens` are absent when the provider reports none — never 0.
+// The TypeScript name of the same shape lives here too, beside its wire: the host reads it
+// from the wire module and nothing on the client's side imports the model's tree.
+export interface TokenUsage { promptTokens: number; completionTokens: number; cachedTokens?: number; cacheWriteTokens?: number }
+const TokenUsageShape = z.looseObject({
+  promptTokens: z.number(),
+  completionTokens: z.number(),
+  cachedTokens: z.number().optional(),
+  cacheWriteTokens: z.number().optional(),
+}).meta({ id: 'TokenUsage', description: 'What the provider reported for a turn: its prompt and answer tokens, and the cache figures when it reports them.' });
+
+// One live child's screen, as the watch draws it and as /subagents reads it: the node's
+// key, the labels from the first child down to it, its own rows and the ask that reaches
+// the person from it or below it, with the end a stopped one carries.
+const ChildDraw = z.looseObject({
+  node: z.string(),
+  label: z.string(),
+  path: z.array(z.string()),
+  rows: z.array(RowData),
+  ask: AskData.nullable(),
+  end: EndData.optional(),
+  closeReason: z.enum(['clear', 'park', 'exit', 'parent']).optional(),
+}).meta({ id: 'ChildDraw', description: "One live child's screen: its node, its path, its rows and the ask that reaches the person from it." });
+
+const SnapData = z.looseObject({
+  version: z.number(),
+  busy: z.enum(['turn', 'shell', 'interactive', 'command']).nullable(),
+  activity: Activity,
+  pendingConfirm: PendingConfirm.nullable(),
+  pendingQuestion: AskState.nullable(),
+  queued: z.array(QueuedData),
+  autoMode: z.enum(['ask', 'reads', 'all']),
+  continueOffer: z.boolean(),
+  emptyAnswer: z.boolean(),
+  // The engine state a screen draws, pushed with the read side: the plan snapshot, the
+  // ↑/↓ history and the shell's working directory. Optional so a client from before this
+  // field parses; absent is "the brain has not answered yet", never a guessed value.
+  plan: z.array(TodoItem).optional(),
+  // The plan's open promises: the design sources no item carries, drawn under the plan.
+  // A closed record is the audit trail and never rides here. Absent reads as none.
+  promises: z.array(z.looseObject({ source: z.string() })).optional(),
+  prompts: z.array(z.string()).optional(),
+  shellCwd: z.string().optional(),
+  // The directory the shell captured at creation (the app's own start), beside the one it
+  // ended up in (`shellCwd`).
+  shellStart: z.string().optional(),
+  // The directory holding the session's journal, when the brain knows one: `/export`
+  // reads the file there; a session with none exports from its drawn rows.
+  journalHome: z.string().optional(),
+  // What the frame and the commands read of the session itself: its project, the model
+  // and the effort its requests carry — the EFFECTIVE values a turn will run — the
+  // handoff summary, what the last turn cost, when the running thing began, the image
+  // tokens it holds, and the live children the watch draws. `modelSet`/`effortSet` are
+  // the person's own choice over the default (absent = the default). The session's id
+  // and title ride the list (`ConversationInfo`), one source per name. Optional: a client
+  // from before them parses, and an absent field is a brain that has not answered yet.
+  canStop: z.boolean().optional(),
+  project: z.string().nullable().optional(),
+  model: z.string().optional(),
+  modelSet: z.string().optional(),
+  effort: z.string().optional(),
+  effortSet: z.string().optional(),
+  summary: z.string().optional(),
+  usage: TokenUsageShape.nullable().optional(),
+  segmentStartedAt: z.number().optional(),
+  images: z.array(z.number()).optional(),
+  btwPending: z.number().optional(),
+  btwDialog: z.looseObject({
+    btwId: z.string(),
+    question: z.string(),
+    answer: z.string(),
+    duration: z.number(),
+  }).nullable().optional(),
+  lastEnd: EndData.nullable().optional(),
+  notice: z.looseObject({ text: z.string(), level: z.literal('error'), seq: z.number() }).nullable().optional(),
+  children: z.array(ChildDraw).optional(),
+}).meta({ id: 'SnapData', description: 'The drawn state of a conversation beyond its transcript and its list fields, and what its screen reads of the session itself.' });
+
+const ConversationInfo = z.looseObject({
+  id: z.string(),
+  sessionId: z.string().optional(),
+  title: z.string(),
+  status: z.enum(['working', 'waiting', 'done', 'idle']),
+  tree: z.array(TreeNodeData),
+  queue: z.array(QueuedData),
+  ask: AskData.nullable(),
+  snap: SnapData,
+}).meta({ id: 'ConversationInfo', description: 'One conversation as the read side lists it.' });
+
+const BrainSnapshot = z.looseObject({
+  conversations: z.array(ConversationInfo),
+}).meta({ id: 'BrainSnapshot', description: 'Every conversation the brain runs, as it stands now.' });
+
 const AttachedRows = z.looseObject({
   id: z.string(),
   rows: z.array(RowData),
@@ -197,15 +294,112 @@ const Attached = z.looseObject({
   rows: z.array(AttachedRows),
 }).meta({ id: 'Attached', description: 'What a client reclaims when it (re)connects.' });
 
+// The state a conversation's engine holds beyond what the read side already lists: the
+// plan snapshot, the prompt history ↑/↓ walks, the queued texts, the auto mode and the
+// shell's working directory. The environment is never here: it may carry a secret, and
+// the terminal's interactive `!!` is the only thing that reads it, through the shell
+// task's own verb.
+const EngineState = z.looseObject({
+  plan: z.array(TodoItem),
+  prompts: z.array(z.string()),
+  queue: z.array(z.string()),
+  autoMode: z.enum(['ask', 'reads', 'all']),
+  shellCwd: z.string(),
+}).meta({ id: 'EngineState', description: "A conversation's plan, prompt history, queue, auto mode and shell cwd." });
+
+// How full the model's context is, as `/context` draws it: the reading the brain makes
+// from its own screens, plan, summary and history, and the two counts the recall line
+// shows. A read asked when the panel or the badge needs it, never once per snapshot.
+const ContextReading = z.looseObject({
+  used: z.number(),
+  window: z.number(),
+  ratio: z.number(),
+  measured: z.boolean(),
+  parts: z.array(z.looseObject({ label: z.string(), tokens: z.number() })),
+}).meta({ id: 'ContextReading', description: "How full the model's context is, as /context draws it." });
+
+const ContextData = z.looseObject({
+  reading: ContextReading,
+  stubbed: z.number(),
+  recalled: z.number(),
+}).meta({ id: 'ContextData', description: 'The context reading /context draws, with the two counts its recall line shows.' });
+
+// The world a terminal's `!!` runs in: the brain's shell directory and the environment
+// its commands start from. The ONE reply that carries an environment, read only by the
+// `!!` spawn; every other read names the directory alone.
+const ShellWorld = z.looseObject({
+  cwd: z.string(),
+  env: z.record(z.string(), z.string()),
+}).meta({ id: 'ShellWorld', description: "The directory and environment a terminal's `!!` runs in." });
+
+// What the terminal reports when its `!!` program comes back: the cleaned, redacted
+// recording, the command as the person typed it (`argv` holds shell lines; the terminal's
+// `!!` sends one, and the brain joins entries with a space), and how the run ended —
+// required, so the brain never invents an `exit ?` or loses a `cd`. The recording is
+// capped where every interactive recording already is — `shell.maxChars` — so the verb
+// adds no cap of its own.
+const InteractiveRecord = z.looseObject({
+  recording: z.string(),
+  argv: z.array(z.string()),
+  result: z.looseObject({
+    code: z.number().nullable().optional(),
+    signal: z.string().optional(),
+    error: z.string().optional(),
+    ms: z.number().optional(),
+    pwd: z.string().optional(),
+    cut: z.number().optional(),
+    recorded: z.boolean().optional(),
+  }),
+}).meta({ id: 'InteractiveRecord', description: "A terminal's `!!` recording and how the run ended." });
+
 // ─── the live stream ────────────────────────────────────────────────────────
 
 const RowsEvent = z.looseObject({ type: z.literal('rows'), id: z.string(), rows: z.array(RowData) }).meta({ id: 'RowsEvent' });
 const TurnEndEvent = z.looseObject({ type: z.literal('turn-end'), id: z.string(), end: EndData }).meta({ id: 'TurnEndEvent' });
-const AskEvent = z.looseObject({ type: z.literal('ask'), id: z.string(), kind: z.enum(['confirm', 'question', 'user']), body: z.string() }).meta({ id: 'AskEvent' });
-const AskDoneEvent = z.looseObject({ type: z.literal('ask-done'), id: z.string(), ok: z.boolean().nullable() }).meta({ id: 'AskDoneEvent' });
+const AskEvent = z.looseObject({
+  type: z.literal('ask'),
+  id: z.string(),
+  kind: z.enum(['confirm', 'question', 'user']),
+  body: z.string(),
+  identity: AskIdentity.optional(),
+}).meta({ id: 'AskEvent' });
+// An ask that settled, however it settled: `id` is the conversation that held it, `askId`
+// names the ask itself — the same id the read side carries and the answers present (one
+// name for one ask).
+const AskDoneEvent = z.looseObject({ type: z.literal('ask-done'), id: z.string(), askId: z.string().optional(), ok: z.boolean().nullable() }).meta({ id: 'AskDoneEvent' });
 const ToastEvent = z.looseObject({ type: z.literal('toast'), text: z.string() }).meta({ id: 'ToastEvent' });
+// What landed together in a conversation's inbox (a background result, a plugin's post):
+// the count and the key the alert names — the first line of the first item, cut where
+// every alert line is. One event per landing, and never the items' text: the rows are the
+// transcript's, and this carrier is a count and a key.
+const InboxEvent = z.looseObject({ type: z.literal('inbox'), id: z.string(), count: z.number(), key: z.string() })
+  .meta({ id: 'InboxEvent', description: 'What landed together in a conversation\'s inbox: its count and the first line of its first item.' });
+// One item of what the person's screens show now (`chatContext`): a label and its text,
+// cleaned and capped by the brain before a model can read it.
+const ScreenItem = z.looseObject({ label: z.string(), text: z.string() })
+  .meta({ id: 'ScreenItem', description: "One item of what the person's screens show now." });
+// The brain asks the client that draws the screens to open one: `plugin` carries the
+// screen's TARGET key as `<plugin>:<screen>` (the plugin part names who declares it);
+// `request` is the identity the answer must present, and `params` are the ones the
+// screen declares.
+const OpenScreenEvent = z.looseObject({
+  type: z.literal('openScreen'),
+  id: z.string(),
+  request: z.string(),
+  plugin: z.string(),
+  params: z.record(z.string(), z.unknown()),
+}).meta({ id: 'OpenScreenEvent', description: 'The brain asks the client to open a plugin screen.' });
+// A chat turn applied at least one write: one marker per turn, whatever the write count.
+const WriteAppliedEvent = z.looseObject({ type: z.literal('writeApplied'), id: z.string() })
+  .meta({ id: 'WriteAppliedEvent', description: 'A chat turn applied at least one write; the client reloads what it shows.' });
+// The client's own connection state, on the same stream a view already subscribes to:
+// `up` — the daemon answered the handshake; `down` — the socket is gone; `refused` —
+// a daemon of another dialect ended the connection, and `dialect` names it.
+const UpEvent = z.looseObject({ type: z.literal('up') }).meta({ id: 'UpEvent' });
+const DownEvent = z.looseObject({ type: z.literal('down') }).meta({ id: 'DownEvent' });
+const RefusedEvent = z.looseObject({ type: z.literal('refused'), dialect: z.string() }).meta({ id: 'RefusedEvent' });
 
-const BrainEvent = z.discriminatedUnion('type', [RowsEvent, TurnEndEvent, AskEvent, AskDoneEvent, ToastEvent])
+const BrainEvent = z.discriminatedUnion('type', [RowsEvent, TurnEndEvent, AskEvent, AskDoneEvent, ToastEvent, InboxEvent, OpenScreenEvent, WriteAppliedEvent, UpEvent, DownEvent, RefusedEvent])
   .meta({ id: 'BrainEvent', description: 'What a client hears as the brain works.' });
 
 // ─── the write side: one request per verb ───────────────────────────────────
@@ -236,6 +430,38 @@ const ConfirmPrompt = z.looseObject({
 const WriteOrigin = z.enum(['person', 'plugin', 'model-shell'])
   .meta({ id: 'WriteOrigin', description: 'Who wrote a message into a living session.' });
 
+// How a session's work ended, as `set_outcome` declared it: the same object the session
+// file carries. Additive: a reader that knows no outcome ignores the key.
+const Outcome = z.looseObject({
+  status: z.enum(['done', 'failed']),
+  artifact: z.string().optional(),
+  summary: z.string().optional(),
+  at: z.string(),
+}).meta({ id: 'Outcome', description: "How a session's work ended, as the model's set_outcome declared it." });
+
+// One session as the brain lists it for the picker: the file's own fields and the brain's
+// status. `status` is the five-value vocabulary the picker already draws; `held` is a
+// genuinely foreign lock, `done` the brain's seen-mark. `outcome` rides along and changes
+// no status.
+const SessionRow = z.looseObject({
+  id: z.string(),
+  title: z.string(),
+  project: z.string().nullable(),
+  status: z.enum(['working', 'waiting', 'done', 'held', 'idle']),
+  outcome: Outcome.optional(),
+  // The brain's attention mark: a put-away answer nobody here has read (the registry's
+  // `unseen` bookkeeping, reconciled at every read of this list). Absent is "not owed".
+  unseen: z.boolean().optional(),
+  updatedAt: z.string(),
+  // `here` is the CLIENT's word for a session this process runs that is not the one on
+  // screen; the brain never sends it (its live sessions read `ours`).
+  lock: z.enum(['free', 'ours', 'held', 'here']).optional(),
+  bytes: z.number().optional(),
+  turns: z.number().optional(),
+  text: z.string().optional(),
+  dir: z.string().optional(),
+}).meta({ id: 'SessionRow', description: 'One session as the brain lists it for the picker.' });
+
 // What an answer verb did: the ask it named was settled, it was already settled (first
 // submit wins), or the verb refused in its own words. The daemon carries this object under
 // a reply's `outcome`, beside the `ok`/`stale`/`error` words a wagon-1 client reads.
@@ -263,33 +489,206 @@ const EventsRequest = request({ op: z.literal('events') }).meta({ id: 'EventsReq
 // and today's behaviour), and a declared one that is not the person's is refused.
 const SendRequest = request({ op: z.literal('send'), id: z.string(), text: z.string(), opts: SendOpts.optional(), origin: WriteOrigin.optional() }).meta({ id: 'SendRequest' });
 const StopRequest = request({ op: z.literal('stop'), id: z.string(), key: z.string() }).meta({ id: 'StopRequest' });
+// An answer may present the ask's identity back (`askId`): a client that lost its turn
+// proves which ask it answers, and an ask that is gone or another one answers `stale`.
 const AnswerConfirmRequest = request({
   op: z.literal('answerConfirm'),
   id: z.string(),
   ok: z.boolean(),
   by: z.enum(['person', 'dismiss']).optional(),
   node: z.string().optional(),
+  askId: z.string().optional(),
 }).meta({ id: 'AnswerConfirmRequest' });
-const AnswerAskRequest = request({ op: z.literal('answerAsk'), id: z.string(), text: z.string() }).meta({ id: 'AnswerAskRequest' });
-const SetQuestionRequest = request({ op: z.literal('setQuestion'), id: z.string(), state: AskState }).meta({ id: 'SetQuestionRequest' });
-const AnswerQuestionRequest = request({ op: z.literal('answerQuestion'), id: z.string(), state: AskState }).meta({ id: 'AnswerQuestionRequest' });
-const StepParentAskRequest = request({ op: z.literal('stepParentAsk'), id: z.string(), state: AskState, node: z.string().optional() }).meta({ id: 'StepParentAskRequest' });
+const AnswerAskRequest = request({ op: z.literal('answerAsk'), id: z.string(), text: z.string(), askId: z.string().optional() }).meta({ id: 'AnswerAskRequest' });
+const SetQuestionRequest = request({ op: z.literal('setQuestion'), id: z.string(), state: AskState, askId: z.string().optional() }).meta({ id: 'SetQuestionRequest' });
+const AnswerQuestionRequest = request({ op: z.literal('answerQuestion'), id: z.string(), state: AskState, askId: z.string().optional() }).meta({ id: 'AnswerQuestionRequest' });
+const StepParentAskRequest = request({ op: z.literal('stepParentAsk'), id: z.string(), state: AskState, node: z.string().optional(), askId: z.string().optional() }).meta({ id: 'StepParentAskRequest' });
 const MarkReadRequest = request({ op: z.literal('markRead'), id: z.string() }).meta({ id: 'MarkReadRequest' });
+// The picker's session list and its writes: the brain reads the list and holds the
+// sessions' locks; `moveToProject` names the project's mirror or null for the top level.
+const SessionsRequest = request({ op: z.literal('sessions') }).meta({ id: 'SessionsRequest' });
+// The brain's own housekeeping on the sessions it owns: prune past `sessions.keep`,
+// sweep journals past `sessions.journalDays`. The screen asks; the brain deletes.
+const MaintainRequest = request({ op: z.literal('maintain') }).meta({ id: 'MaintainRequest', description: "The brain's session housekeeping: prune old sessions and sweep journals where the brain keeps them." });
+const RenameRequest = request({ op: z.literal('rename'), id: z.string(), title: z.string() }).meta({ id: 'RenameRequest' });
+const MoveToProjectRequest = request({ op: z.literal('moveToProject'), id: z.string(), project: z.string().nullable() }).meta({ id: 'MoveToProjectRequest' });
+const RemoveRequest = request({ op: z.literal('remove'), id: z.string() }).meta({ id: 'RemoveRequest' });
+// What a fresh session carries over from the chat it replaces: the history the field walks,
+// the turn counter, the last verb, and the list as the chat last drew it. The brain sets it
+// on the new conversation; the client keeps no copy.
+const NewSessionCarry = z.looseObject({
+  prompts: z.array(z.string()).optional(),
+  turn: z.number().optional(),
+  verb: z.string().optional(),
+  drawnRows: z.array(RowData).nullable().optional(),
+  carryFrom: z.string().optional(),
+}).meta({ id: 'NewSessionCarry', description: 'What a new session carries over from the chat it replaces.' });
+
+// The lifecycle verbs: a fresh session (answered with the id this client names it by), the
+// session's end (`park` puts it away and is refused while it has work; `clear` writes it
+// closed — a session has no parent), a fork at the conversation or at one of its asides
+// (`text` names the aside), and the write of the session as it stands now. The fork's copy
+// is the brain's and never crosses the socket; a new session's carry is the chat's own.
+const NewSessionRequest = request({ op: z.literal('newSession'), carry: NewSessionCarry.optional() }).meta({ id: 'NewSessionRequest' });
+const CloseRequest = request({ op: z.literal('close'), id: z.string(), kind: z.enum(['park', 'clear']) }).meta({ id: 'CloseRequest' });
+const ForkRequest = request({ op: z.literal('fork'), id: z.string(), kind: z.enum(['fork', 'btw']), text: z.string().optional() }).meta({ id: 'ForkRequest' });
+const PersistRequest = request({ op: z.literal('persist'), id: z.string() }).meta({ id: 'PersistRequest' });
 const AskConfirmRequest = request({ op: z.literal('askConfirm'), id: z.string(), request: ConfirmPrompt, name: z.enum(['agent', 'skill']).optional() }).meta({ id: 'AskConfirmRequest' });
 const AskUserRequest = request({ op: z.literal('askUser'), id: z.string(), questions: z.array(AskQuestion) }).meta({ id: 'AskUserRequest' });
 const EnqueueRequest = request({ op: z.literal('enqueue'), id: z.string(), text: z.string(), origin: WriteOrigin.optional() }).meta({ id: 'EnqueueRequest' });
+// What the person sees now, uploaded by the client that draws it: last write wins on the
+// brain, never a message and never the journal's. `screenOpened` is that client's answer
+// to an `openScreen` push, in its own words.
+const SetScreenRequest = request({ op: z.literal('setScreen'), id: z.string(), items: z.array(ScreenItem) }).meta({ id: 'SetScreenRequest' });
+const ScreenOpenedResult = z.union([
+  z.looseObject({ ok: z.literal(true), deferred: z.boolean().optional(), text: z.string() }),
+  z.looseObject({ refused: z.string() }),
+]).meta({ id: 'ScreenOpenedResult', description: "What the client did with an openScreen request, in its own words." });
+const ScreenOpenedRequest = request({ op: z.literal('screenOpened'), id: z.string(), request: z.string(), result: ScreenOpenedResult }).meta({ id: 'ScreenOpenedRequest' });
 // The person's own words into a living session; the daemon reads `origin` and refuses a
 // voice that is not the person's.
 const ResumeRequest = request({ op: z.literal('resume'), id: z.string(), text: z.string(), origin: WriteOrigin }).meta({ id: 'ResumeRequest' });
 // Outside data into a living session, framed as a plugin's message and never the person's
 // words; also refused when `origin` is a model-run process.
 const PostRequest = request({ op: z.literal('post'), id: z.string(), text: z.string(), origin: WriteOrigin }).meta({ id: 'PostRequest' });
+// The engine state: a read of what the conversation's plan, history, queue, auto mode and
+// shell directory hold, and the verbs that move them. `setAutoMode` takes only the three
+// rungs the picker cycles; `holdQueue`/`releaseQueue` hold the LAST queued message to the
+// turn's end and let it go again; `pushPrompt` appends one submitted line to the ↑/↓
+// history the session saves.
+const EngineRequest = request({ op: z.literal('engine'), id: z.string() }).meta({ id: 'EngineRequest' });
+const ContextRequest = request({ op: z.literal('context'), id: z.string() }).meta({ id: 'ContextRequest', description: '/context: the brain reads how full its next request would be.' });
+const SetModelRequest = request({ op: z.literal('setModel'), id: z.string(), model: z.string().nullable() }).meta({ id: 'SetModelRequest', description: "/model: the session's model, or null for the config's own." });
+const SetEffortRequest = request({ op: z.literal('setEffort'), id: z.string(), effort: z.string().nullable() }).meta({ id: 'SetEffortRequest', description: "/effort: one of the model's own levels, or null for its default." });
+const SetAutoModeRequest = request({ op: z.literal('setAutoMode'), id: z.string(), mode: z.enum(['ask', 'reads', 'all']) }).meta({ id: 'SetAutoModeRequest' });
+const HoldQueueRequest = request({ op: z.literal('holdQueue'), id: z.string() }).meta({ id: 'HoldQueueRequest' });
+const ReleaseQueueRequest = request({ op: z.literal('releaseQueue'), id: z.string() }).meta({ id: 'ReleaseQueueRequest' });
+const PushPromptRequest = request({ op: z.literal('pushPrompt'), id: z.string(), line: z.string() }).meta({ id: 'PushPromptRequest' });
+// The queue's exits: ↑ takes the last queued line back for editing and a failed run hands
+// the whole queue back to the field. The answer carries the line(s), redacted at the
+// boundary like every line that leaves the daemon.
+const TakeBackLastRequest = request({ op: z.literal('takeBackLast'), id: z.string() }).meta({ id: 'TakeBackLastRequest' });
+const RestoreQueueRequest = request({ op: z.literal('restoreQueue'), id: z.string() }).meta({ id: 'RestoreQueueRequest' });
+// The shell: the person's `!command` runs on the brain (its directory, roots and
+// process); `!cmd &` is the same verb with `background`, `cmd` the line as typed. `jobs`
+// and `killJob` list and end the background shells; `shellEnv` is the one read of the
+// world `!!` runs in; `recordInteractive` lands a terminal `!!` recording as data.
+const ShellRequest = request({ op: z.literal('shell'), id: z.string(), cmd: z.string(), background: z.boolean().optional() }).meta({ id: 'ShellRequest' });
+const JobsRequest = request({ op: z.literal('jobs'), id: z.string() }).meta({ id: 'JobsRequest' });
+const JobOutputRequest = request({ op: z.literal('jobOutput'), id: z.string(), name: z.string() }).meta({ id: 'JobOutputRequest' });
+const KillJobRequest = request({ op: z.literal('killJob'), id: z.string(), name: z.string() }).meta({ id: 'KillJobRequest' });
+const ShellEnvRequest = request({ op: z.literal('shellEnv'), id: z.string() }).meta({ id: 'ShellEnvRequest' });
+const InteractiveStartRequest = request({ op: z.literal('interactiveStart'), id: z.string(), line: z.string() }).meta({ id: 'InteractiveStartRequest' });
+const RecordInteractiveRequest = request({ op: z.literal('recordInteractive'), id: z.string(), record: InteractiveRecord }).meta({ id: 'RecordInteractiveRequest' });
+const InteractiveAbortRequest = request({ op: z.literal('interactiveAbort'), id: z.string(), reason: z.string() }).meta({ id: 'InteractiveAbortRequest' });
+
+// The children a conversation runs and the ones that ended, as the `/subagent` listing and
+// the agents panel read them: a node key, a label, a kind and a state.
+const ChildRow = z.looseObject({
+  node: z.string(),
+  label: z.string(),
+  kind: z.enum(['task', 'subagent']),
+  status: z.enum(['working', 'waiting', 'asks', 'queued', 'delayed', 'idle']),
+  answered: z.boolean().optional(),
+}).meta({ id: 'ChildRow', description: 'One child a conversation runs, as the listing and the panel read it.' });
+const ChildrenData = z.looseObject({
+  running: z.array(ChildRow),
+  // `ms`/`tokens` are what the child's own end reported; absent is "not reported" — a row
+  // never invents a duration or a count of 0.
+  ended: z.array(z.looseObject({ node: z.string().optional(), label: z.string(), kind: z.enum(['task', 'subagent']), outcome: z.string(), ms: z.number().optional(), tokens: z.number().optional() })),
+  // Optional: a peer that lists no ended shells answers none (or omits the key).
+  endedShells: z.array(ShellData).optional(),
+}).meta({ id: 'ChildrenData', description: 'The children a conversation runs and the ones that ended, with the ended shells the panel lists.' });
+
+// A background shell's output as its pager draws it: the console data the view already
+// knows, and when the job started.
+const JobOutputData = z.looseObject({
+  data: z.looseObject({
+    command: z.string(),
+    cwd: z.string(),
+    text: z.string(),
+  }),
+  startedAt: z.number(),
+}).meta({ id: 'JobOutputData', description: "A background shell's output, as its pager draws it." });
+
+// The person's memory as `/memory` reads it: each fact with the scope whose file holds it.
+const MemoryData = z.looseObject({
+  global: z.array(z.looseObject({ scope: z.enum(['global', 'project']), id: z.string(), name: z.string().optional(), description: z.string().optional(), type: z.string().optional(), text: z.string(), hash: z.string().optional(), outside: z.boolean().optional() })),
+  project: z.array(z.looseObject({ scope: z.enum(['global', 'project']), id: z.string(), name: z.string().optional(), description: z.string().optional(), type: z.string().optional(), text: z.string(), hash: z.string().optional(), outside: z.boolean().optional() })),
+  projectLabel: z.string(),
+}).meta({ id: 'MemoryData', description: "The person's memory as /memory reads it." });
+
+// Where `/cd` sends the brain's shell: the default, the previous directory, or one the
+// client resolved and checked. The answer names the directory the brain holds then.
+const CdTarget = z.union([
+  z.looseObject({ kind: z.literal('default') }),
+  z.looseObject({ kind: z.literal('previous') }),
+  z.looseObject({ kind: z.literal('dir'), dir: z.string() }),
+]).meta({ id: 'CdTarget', description: 'Where /cd sends the shell.' });
+
+// A child the person starts: the spec `Conversation.startChild` takes, with the person's
+// own voice already filled in. A later message and a stop name the node the reply carries.
+const StartChildSpec = z.looseObject({
+  kind: z.enum(['task', 'subagent']),
+  label: z.string(),
+  prompt: z.string(),
+  journalLine: z.string(),
+  summary: z.string().optional(),
+  agent: z.looseObject({ id: z.string(), hash: z.string(), source: z.string() }).optional(),
+  toolGroups: z.array(z.string()).optional(),
+  skills: z.array(z.looseObject({ id: z.string(), source: z.string(), path: z.string(), hash: z.string() })).optional(),
+  head: z.string().optional(),
+  model: z.string().optional(),
+  writes: z.enum(['ask', 'allow', 'deny']).optional(),
+  autoMode: z.enum(['ask', 'reads', 'all']).nullable().optional(),
+}).meta({ id: 'StartChildSpec', description: 'A child the person starts over the wire.' });
+
+// A saved session opened by its id, the screen's on-screen pointer moved, `/compact` and
+// `/btw` run in the brain, the shell's directory moved (`setCwd`), a child the person starts
+// and its later messages and stop, and the memory's read and its two writes.
+const OpenSessionRequest = request({ op: z.literal('openSession'), id: z.string() }).meta({ id: 'OpenSessionRequest' });
+// The on-screen pointer: the client draws this conversation now. `end` says whether it
+// also shows its END — absent means yes, `false` is a cover over it (a picker, a pager, a
+// panel) or a chat closed: what lands then stays unread until the shows again.
+const ShowRequest = request({ op: z.literal('show'), id: z.string(), end: z.boolean().optional() }).meta({ id: 'ShowRequest' });
+const CompactRequest = request({ op: z.literal('compact'), id: z.string() }).meta({ id: 'CompactRequest' });
+const BtwRequest = request({ op: z.literal('btw'), id: z.string(), text: z.string() }).meta({ id: 'BtwRequest' });
+const SetCwdRequest = request({ op: z.literal('setCwd'), id: z.string(), target: CdTarget }).meta({ id: 'SetCwdRequest' });
+const StartChildRequest = request({ op: z.literal('startChild'), id: z.string(), spec: StartChildSpec }).meta({ id: 'StartChildRequest' });
+const ChildrenRequest = request({ op: z.literal('children'), id: z.string() }).meta({ id: 'ChildrenRequest' });
+const TellChildRequest = request({ op: z.literal('tellChild'), id: z.string(), node: z.string(), text: z.string() }).meta({ id: 'TellChildRequest' });
+const StopChildRequest = request({ op: z.literal('stopChild'), id: z.string(), node: z.string().nullable() }).meta({ id: 'StopChildRequest' });
+const MemoryRequest = request({ op: z.literal('memory'), id: z.string() }).meta({ id: 'MemoryRequest' });
+const ForgetMemoryRequest = request({ op: z.literal('forgetMemory'), id: z.string(), facts: z.array(z.looseObject({ scope: z.enum(['global', 'project']), id: z.string() })) }).meta({ id: 'ForgetMemoryRequest' });
+const AcceptMemoryRequest = request({ op: z.literal('acceptMemory'), id: z.string(), facts: z.array(z.looseObject({ scope: z.enum(['global', 'project']), id: z.string(), hash: z.string() })) }).meta({ id: 'AcceptMemoryRequest' });
+const NoteRequest = request({ op: z.literal('note'), id: z.string(), text: z.string() }).meta({ id: 'NoteRequest' });
+const PluginNoteRequest = request({ op: z.literal('pluginNote'), id: z.string(), text: z.string() }).meta({ id: 'PluginNoteRequest', description: "A plugin's news into a conversation; a running turn holds it to its end." });
+const RetireRequest = request({ op: z.literal('retire'), id: z.string() }).meta({ id: 'RetireRequest', description: 'The screen leaves a conversation; the brain parks it now or once its work is done.' });
+const AnswerSeenRequest = request({ op: z.literal('answerSeen'), id: z.string(), node: z.string() }).meta({ id: 'AnswerSeenRequest', description: "A child's later answer was read on screen: its row stops saying answered." });
+const SetDraftRequest = request({ op: z.literal('setDraft'), id: z.string(), text: z.string() }).meta({ id: 'SetDraftRequest', description: "The chat's field as the session keeps it." });
+const AttachImageRequest = request({ op: z.literal('attachImage'), id: z.string(), path: z.string() }).meta({ id: 'AttachImageRequest', description: 'An image the person attached, by the path they chose; the brain reads the file.' });
+// The flip's greeting: asked once when a client attaches, before a screen is built. A
+// daemon from before the flip answers an unknown verb by name; a daemon of the flip says
+// `flip: 1`. The dialect number stays 1 — this is an additive verb.
+const HelloRequest = request({ op: z.literal('hello') }).meta({ id: 'HelloRequest', description: 'Is this daemon the flip\'s brain — one that carries the client\'s verbs?' });
+// `serve --reload`: the daemon re-reads its settings and answers what took effect now and
+// what waits for a new process. The reload is the person's command; `origin` is optional
+// (absent is a wagon-1 client), and a declared model-shell voice is refused.
+const ReloadRequest = request({ op: z.literal('reload'), origin: WriteOrigin.optional() }).meta({ id: 'ReloadRequest', description: 'Re-read config*.json; ai.* applies live, structural keys need a restart.' });
 
 export const WireRequest = z.discriminatedUnion('op', [
   SnapshotRequest, AttachRequest, SubscribeRequest, EventsRequest,
   SendRequest, StopRequest, AnswerConfirmRequest, AnswerAskRequest,
   SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest,
-  AskConfirmRequest, AskUserRequest, EnqueueRequest, ResumeRequest, PostRequest,
+  SessionsRequest, MaintainRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
+  NewSessionRequest, CloseRequest, ForkRequest, PersistRequest,
+  AskConfirmRequest, AskUserRequest, EnqueueRequest, SetScreenRequest, ScreenOpenedRequest, ResumeRequest, PostRequest,
+  EngineRequest, ContextRequest, SetModelRequest, SetEffortRequest, SetAutoModeRequest, HoldQueueRequest, ReleaseQueueRequest, PushPromptRequest,
+  TakeBackLastRequest, RestoreQueueRequest,
+  ShellRequest, JobsRequest, JobOutputRequest, KillJobRequest, ShellEnvRequest, InteractiveStartRequest, RecordInteractiveRequest, InteractiveAbortRequest,
+  OpenSessionRequest, ShowRequest, CompactRequest, BtwRequest, SetCwdRequest, StartChildRequest, ChildrenRequest, TellChildRequest, StopChildRequest,
+  MemoryRequest, ForgetMemoryRequest, AcceptMemoryRequest, NoteRequest, PluginNoteRequest, RetireRequest, AnswerSeenRequest, SetDraftRequest, AttachImageRequest,
+  HelloRequest, ReloadRequest,
 ]).meta({ id: 'WireRequest', description: 'One request: a verb and its arguments, matched to its reply by `n`.' });
 
 // ─── the answer ─────────────────────────────────────────────────────────────
@@ -302,7 +701,35 @@ const OkReply = z.looseObject({
   snapshot: BrainSnapshot.optional(),
   conversations: z.array(ConversationInfo).optional(),
   rows: z.array(AttachedRows).optional(),
+  sessions: z.array(SessionRow).optional(),
+  // `maintain`'s answer: how many session files and journals the brain's pass removed.
+  pruned: z.number().optional(),
+  swept: z.number().optional(),
   state: AskState.optional(),
+  engine: EngineState.optional(),
+  context: ContextData.optional(),
+  jobs: z.array(ShellData).optional(),
+  jobOutput: JobOutputData.optional(),
+  shellEnv: ShellWorld.optional(),
+  // A queue exit's answer: the line ↑ took back (null — nothing was queued) or the texts a
+  // failed run handed to the field.
+  text: z.string().nullable().optional(),
+  texts: z.array(z.string()).optional(),
+  // A child the person started: the node its later messages and stop name.
+  node: z.string().optional(),
+  // Where `/cd` left the shell.
+  cwd: z.string().optional(),
+  // The children a conversation runs, and the person's memory as `/memory` reads it.
+  children: ChildrenData.optional(),
+  memory: MemoryData.optional(),
+  // The token an attachment got.
+  image: z.number().optional(),
+  // The flip's greeting: 1 from a daemon that carries the client's verbs.
+  flip: z.number().optional(),
+  // `serve --reload`'s answer: the settings that applied live, and the structural ones
+  // that wait for a new process.
+  applied: z.array(z.string()).optional(),
+  needsRestart: z.array(z.string()).optional(),
   outcome: AnswerOutcome.optional(),
 }).meta({ id: 'OkReply' });
 
@@ -331,4 +758,4 @@ export const WireFrame = z.union([WireRequest, WireReply, WirePush]).meta({ id: 
 /** The frame schemas, under the names a consumer asks for them. */
 export const wireSchemas = { frame: WireFrame, request: WireRequest, reply: WireReply, push: WirePush } as const;
 
-export { Attached, BrainEvent, BrainSnapshot, ConversationInfo, EndData, RowData };
+export { Attached, BrainEvent, BrainSnapshot, ConversationInfo, EndData, Outcome, RowData, SessionRow, TodoItem };

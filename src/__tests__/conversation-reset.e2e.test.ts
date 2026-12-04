@@ -34,6 +34,63 @@ for (const cmd of ['/clear', '/new']) {
 const local = () => path.join(hostStateDir(), 'config.local.json');
 const settleUntil = async (ok: () => boolean, n = 200) => settleUntilShared(ok, n);
 
+test('a /clear whose close is refused says one redacted line after the new session is shown', async () => {
+  const secret = '^scripted-llm-token';
+  const model = new ScriptedModel();
+  // The brain's close refuses (a lost brain, an unknown id) while the new session still
+  // starts: the refusal is the person's command's outcome and must outlive the reset.
+  const ui = await bootApp(model, 100, 28, undefined, {}, {
+    brainClient: (base) => new Proxy(base, {
+      get(target, prop) {
+        if (prop === 'close') return async () => ({ refused: `close: the token ${secret} is not allowed` });
+        const value = Reflect.get(target, prop);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }),
+  });
+  await ui.press('F');
+  await ui.type('/clear');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('‹secret'), 300);
+  const frame = ui.backend.lastFrame;
+  expect(frame).toContain('close: the token ‹secret');
+  expect(frame).not.toContain(secret);
+  // One label: the brain's words, not `/clear: close: …`.
+  expect(frame).not.toContain('/clear: close:');
+  ui.app.unmount();
+});
+
+test('a /clear whose new session fails says one redacted line on the session it kept', async () => {
+  const secret = '^scripted-llm-token';
+  const model = new ScriptedModel();
+  // The close succeeds and the fresh session never starts: the failure is the person's
+  // command's outcome, drawn on the session still on screen — a change of no key, so it
+  // is followed by the host's notify.
+  const ui = await bootApp(model, 100, 28, undefined, {}, {
+    brainClient: (base) => new Proxy(base, {
+      get(target, prop) {
+        // The failure is the /clear's own: the mount's first session is the brain's
+        // bootstrap and goes through the same verb.
+        if (prop === 'newSession') return async (carry?: unknown) => {
+          if (carry === undefined) return Reflect.get(target, prop).call(target);
+          throw new Error(`newSession: the token ${secret} is not allowed`);
+        };
+        const value = Reflect.get(target, prop);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }),
+  });
+  await ui.press('F');
+  await ui.type('/clear');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('‹secret'), 300);
+  const frame = ui.backend.lastFrame;
+  expect(frame).toContain('newSession: the token ‹secret');
+  expect(frame).not.toContain(secret);
+  expect(frame).not.toContain('/clear: newSession:');
+  ui.app.unmount();
+});
+
 // A settings file changed by a command that /clear stops is asked about in the cleared
 // chat as soon as the stopped work unwinds — not at the next turn.
 for (const kind of ['the model\'s run_command', 'the person\'s !command']) {

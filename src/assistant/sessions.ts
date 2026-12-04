@@ -52,13 +52,22 @@ import { isImageRef, type ImageRef } from './images.js';
 import { createRecallState, saveRecallState } from './recall.js';
 import { readLegacyView, type ViewRecord } from './views.js';
 import { moveStateFile, removeStateFile } from './state-file.js';
-import { realOf, runMark, within } from './shell.js';
+import { realOf, within } from './shell.js';
 import { addCalls, callRun, readChange, readParts, type CallRun, type TurnPart } from './step.js';
 import type { ChangeView } from './diff.js';
 import type { TokenUsage } from './agent.js';
 import type { Outcome } from './conversation-types.js';
 import { OUTCOME_AT, outcomeInput } from './outcome.js';
 import type { PromiseItem } from './plan.js';
+import { KEEP_VIEWS } from './view-memory.js';
+import { cutTitle, sessionTitle } from './session-text.js';
+import { pickToContinue } from './session-choice.js';
+import { JOURNAL_EXT, SESSION_ID as ID, journalPath, lockPath, subJournalPath } from './session-paths.js';
+
+export { KEEP_VIEWS } from './view-memory.js';
+export { cutTitle, TITLE_MAX, sessionTitle, sessionWhen } from './session-text.js';
+export { pickToContinue, projectSessions } from './session-choice.js';
+export { journalPath, subJournalPath, lockPath } from './session-paths.js';
 
 export const SESSION_VERSION = 1;
 // What the state file keeps of a long conversation: the summary plus this many latest
@@ -68,7 +77,6 @@ export const SESSION_VERSION = 1;
 // of its own, so a session that runs many commands keeps as much of what was said as
 // one that runs none.
 export const KEEP_MESSAGES = 400;
-export const KEEP_VIEWS = 100;
 export const KEEP_SESSIONS = 50;
 
 export interface Session {
@@ -227,26 +235,10 @@ export function newSessionId(now = new Date()): string {
   return `${now.toISOString().slice(0, 19).replace(/:/g, '-')}-${Math.random().toString(16).slice(2, 6)}`;
 }
 
-const ID = /^[0-9T-]{19}-[0-9a-f]{4}$/;
 const fileOf = (dir: string, id: string) => {
   if (!ID.test(id)) throw new Error(`not a session id: ${id}`);
   return path.join(dir, `${id}.json`);
 };
-
-// The session's journal (./journal.ts): beside its state file, never trimmed, removed
-// with the session — and before it only when `sessions.journalDays` says so.
-const JOURNAL_EXT = '.log.jsonl';
-export function journalPath(dir: string, id: string): string {
-  if (!ID.test(id)) throw new Error(`not a session id: ${id}`);
-  return path.join(dir, `${id}${JOURNAL_EXT}`);
-}
-// A subagent's journal: flat in its root session's `<id>.sub` directory, whatever its
-// depth — the tree is in the `parent` fields of the files' first lines.
-export function subJournalPath(dir: string, sessionId: string, childId: string): string {
-  if (!ID.test(sessionId)) throw new Error(`not a session id: ${sessionId}`);
-  if (!ID.test(childId)) throw new Error(`not a session id: ${childId}`);
-  return path.join(dir, `${sessionId}.sub`, `${childId}${JOURNAL_EXT}`);
-}
 export const JOURNAL_DAYS = 0;
 
 // The screen list as the state file keeps it: the latest `keep` conversation rows —
@@ -280,26 +272,6 @@ export function trimHistory(api: Record<string, unknown>[], keep = KEEP_MESSAGES
 
 // Something the person said, or a `!command` they ran.
 export const bySomeone = (m: Record<string, unknown>) => m.role === 'user' || m.role === 'shell';
-
-// A title is ONE line: the first non-empty line of what it is made from, runs of
-// whitespace collapsed, cut at TITLE_MAX code points with an ellipsis. Nothing asks the
-// model for one.
-export const TITLE_MAX = 70;
-export function cutTitle(text: string): string {
-  const line = (text.split('\n').find((l) => l.trim()) ?? '').replace(/\s+/g, ' ').trim();
-  const points = Array.from(line);
-  return points.length > TITLE_MAX ? `${points.slice(0, TITLE_MAX - 1).join('')}…` : line;
-}
-
-// The first thing the person asked — what the list shows; a session that holds only
-// `!commands` is named by the first of them.
-export function sessionTitle(messages: Record<string, unknown>[]): string {
-  // The host's own ask after a `!!command` is not something the person asked.
-  const first = messages.find((m) => m.role === 'user' && m.hostAsk !== true && String(m.content ?? '').trim());
-  const ran = first ? undefined : messages.find((m) => m.role === 'shell' && typeof m.command === 'string');
-  const interactive = ran && Array.isArray(ran.views) ? ((ran.views[0] as ViewRecord | undefined)?.data as { interactive?: boolean } | undefined)?.interactive === true : false;
-  return cutTitle(first ? String(first.content ?? '') : ran ? `${runMark(interactive)} ${String(ran.command)}` : '');
-}
 
 // A session worth keeping has something the person said or ran in it.
 export const isEmpty = (s: Pick<Session, 'messages'>) => !s.messages.some(bySomeone);
@@ -509,13 +481,6 @@ export function listSessions(root: string): SessionInfo[] {
   return out.sort(newestFirst);
 }
 
-// The current project's sessions, in the list's order — what a start continues and
-// what `/resume` numbers. Another project's conversation is never offered in its
-// place: the picker's `all` reaches those.
-export function projectSessions<T extends { project: string | null }>(list: T[], project: string | null): T[] {
-  return list.filter((s) => s.project === project);
-}
-
 // Removes `dir` and each parent above it that is left empty, up to — never including —
 // `root`: a mirror directory a prune or a delete emptied. A directory with anything in
 // it stays, and so does one outside `root`.
@@ -531,15 +496,17 @@ export function dropEmptyDirs(dir: string, root: string): void {
 // lower-cased — at most SEARCH_TEXT_MAX characters per session, the NEWEST kept, since
 // the word a person looks for is most often one said lately.
 export const SEARCH_TEXT_MAX = 64 * 1024;
-export interface SessionRow { id: string; title: string; updatedAt: string; turns: number; bytes: number; lock: LockState; status: SessionStatus; text: string; dir: string; project: string | null }
+// One session as the list carries it. `unseen` is the brain's attention mark — a put-away
+// answer nobody here has read (the registry's `unseen` bookkeeping) — carried so a screen
+// counts what the brain owes the person; absent is "not owed".
+export interface SessionRow { id: string; title: string; updatedAt: string; turns: number; bytes: number; lock: LockState; status: SessionStatus; closed?: boolean; outcome?: Outcome; unseen?: boolean; text: string; dir: string; project: string | null }
 
-// What a session is doing, for the picker to say — from what is on disk and in this
-// process, nothing running in the background: `working` and `waiting` are this chat's
-// own session while a turn or a `!command` runs, or while a y/n or a question waits
-// (the chat says, session-picker.ts `rowStatus`), and a session this process still
-// holds for its background tasks while they run (the chat's registry says); `held` —
-// another live process has its lock; `done` — its last message is an answer or a
-// background result no chat has shown since it came (`unseenAnswer`); `idle` otherwise.
+// What a session is doing, for the picker to say — the brain's own reading of its live
+// conversations and of what is on disk: `working` and `waiting` are a live conversation
+// while a turn or a `!command` runs, or while a y/n or a question waits, and a session
+// the brain holds for its background tasks while they run; `held` — another live process
+// has its lock; `done` — its last message is an answer or a background result no chat has
+// shown since it came (`unseenAnswer`); `idle` otherwise.
 export type SessionStatus = 'working' | 'waiting' | 'held' | 'done' | 'idle';
 
 // Whether a session ends in an answer nobody has seen: the last thing said in it — by
@@ -574,9 +541,9 @@ export function searchText(messages: unknown[]): string {
 
 // Every session under the root, newest first. One file is parsed at a time and dropped
 // once its row is made, so the list never holds every conversation at once — only each
-// one's bounded `text`. The picker reads it when it opens and after a rename or a
-// delete, never per keystroke. A file that does not parse is left out, as
-// `listSessions` leaves it.
+// one's bounded `text`. The brain reads it for the picker's list when that list is asked
+// for, and the files are scanned again on every ask. A file that does not parse is left
+// out, as `listSessions` leaves it.
 export function sessionRows(root: string, token: string, deps: LockDeps = {}): SessionRow[] {
   const out: SessionRow[] = [];
   for (const dir of sessionDirs(root)) for (const n of namesIn(dir)) {
@@ -589,9 +556,12 @@ export function sessionRows(root: string, token: string, deps: LockDeps = {}): S
       if (!s || s.version !== SESSION_VERSION || !Array.isArray(s.messages) || !Array.isArray(s.api)) continue;
       const messages = (s.messages as unknown[]).filter((m): m is Record<string, unknown> => !!m && typeof m === 'object');
       const lock = lockState(dir, id, token, deps);
+      const outcome = outcomeRead(s.outcome);
       out.push({
         id, title: (typeof s.title === 'string' && s.title) || sessionTitle(messages), updatedAt: String(s.updatedAt ?? ''),
         turns: messages.filter(bySomeone).length, bytes, lock, text: searchText(messages),
+        ...(s.closed === true ? { closed: true } : {}),
+        ...(outcome ? { outcome } : {}),
         status: lock === 'held' ? 'held' : unseenAnswer(messages, typeof s.answeredAt === 'string' ? s.answeredAt : '', typeof s.seenAt === 'string' ? s.seenAt : '') ? 'done' : 'idle',
         dir, project: projectRead(s.project),
       });
@@ -609,13 +579,6 @@ export function closeSession(dir: string, id: string): void {
   removeStateFile(dir, id);
 }
 
-// What a start continues: the newest session of the current project, unless it was
-// cleared. A project with none continues nothing — a new session starts — and no
-// project is a project of its own (the top level's sessions).
-export function pickToContinue(list: SessionInfo[], project: string | null): SessionInfo | null {
-  const last = projectSessions(list, project)[0];
-  return !last || last.closed ? null : last;
-}
 export function sessionToContinue(root: string, project: string | null = null): Session | null {
   const last = pickToContinue(listSessions(root), project);
   return last ? loadSession(last.dir, last.id) : null;
@@ -785,8 +748,6 @@ export interface LockDeps {
 export type LockOutcome =
   | { status: 'acquired' | 'ours' }
   | { status: 'held'; holder: LockInfo };
-
-export const lockPath = (dir: string, id: string): string => path.join(dir, `${id}.lock`);
 
 export const UNREADABLE_HELD_MS = 5000;
 // What an unreadable lock's `holder` reads as — there is nothing real to report,
@@ -1014,12 +975,4 @@ export function moveSessionToProject(dir: string, id: string, root: string, proj
   } finally {
     releaseLock(dir, id, token);
   }
-}
-
-// "16:05" for today, "2026-09-20 16:05" for any other day.
-export function sessionWhen(iso: string, now = new Date()): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '?';
-  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  return d.toDateString() === now.toDateString() ? hm : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${hm}`;
 }

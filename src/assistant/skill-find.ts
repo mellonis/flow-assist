@@ -91,19 +91,22 @@ export function findSkills({ config, cwd, plugins = [], personDir = path.join(ho
     try { return fs.readdirSync(dir).sort().map((n) => path.join(dir, n)); } catch { return []; }
   };
 
-  // The project's.
+  // The project's — read only when the shell's directory is known.
   const roots = shellRoots(config).map(realOf);
-  const realCwd = realOf(path.resolve(cwd));
-  const base = gitRootOf(realCwd) ?? realCwd;
-  const projectDir = path.join(base, PROJECT_SKILLS_DIR);
-  out.projectDir = projectDir;
-  const project: SkillSource = { kind: 'project' };
-  if (!roots.length) out.projectRead = false;
-  else if (isLinkOut(projectDir, roots)) refuse('.flow-assist/skills', projectDir, project, 'the skills directory is a link out of shell.roots — not read');
-  else if (roots.some((r) => within(realOf(projectDir), r))) {
-    for (const dir of subdirs(projectDir)) {
-      const s = load(dir, project, (n) => n, (real) => (roots.some((r) => within(real, r)) ? null : 'the skill is a link out of shell.roots — not read'));
-      if (s) out.skills.push(s);
+  if (cwd === null) out.projectRead = false;
+  else {
+    const realCwd = realOf(path.resolve(cwd));
+    const base = gitRootOf(realCwd) ?? realCwd;
+    const projectDir = path.join(base, PROJECT_SKILLS_DIR);
+    out.projectDir = projectDir;
+    const project: SkillSource = { kind: 'project' };
+    if (!roots.length) out.projectRead = false;
+    else if (isLinkOut(projectDir, roots)) refuse('.flow-assist/skills', projectDir, project, 'the skills directory is a link out of shell.roots — not read');
+    else if (roots.some((r) => within(realOf(projectDir), r))) {
+      for (const dir of subdirs(projectDir)) {
+        const s = load(dir, project, (n) => n, (real) => (roots.some((r) => within(real, r)) ? null : 'the skill is a link out of shell.roots — not read'));
+        if (s) out.skills.push(s);
+      }
     }
   }
 

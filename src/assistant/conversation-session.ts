@@ -334,6 +334,10 @@ export function writeSession(c: Conversation, opts: { silent?: boolean } = {}): 
   const dir = c.deps.sessionsDir();
   if (!dir || !c.currentRows().some((m) => keepSpoke(m.role))) return; // nothing said or run yet
   try {
+    // The first save stamps the session's name and its title; a screen reads both, so a
+    // save that names the session tells it (no other write changes them).
+    const named = c.sessionId;
+    const titled = c.title;
     const snap = snapshotSession(c);
     const home = homeOf(c, snap.id) ?? projectHome(dir, snap.project ?? null);
     const disk = sessionFingerprint(home, snap.id);
@@ -364,6 +368,7 @@ export function writeSession(c: Conversation, opts: { silent?: boolean } = {}): 
       return;
     }
     c.fingerprint = saveSession(home, snap);
+    if (!opts.silent && (c.sessionId !== named || c.title !== titled)) c.noticeStateChange();
   } catch (e) {
     c.deps.pushLog(`[session] not saved: ${(e as Error).message}`);
   }

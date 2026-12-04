@@ -22,8 +22,39 @@
 
 import { editorReducer } from '@flowtty/core';
 import { isPrintable } from '@flowtty/core';
+import { askClock } from './child-ask-guard.js';
 
 export interface AskOption { label: string; description?: string }
+
+// An ask's identity: the smallest thing a client can present back after losing its turn.
+// `at` is when the ask parked (the ask's ONLY clock: what orders asks oldest-first and what
+// stamps the park), `askId` is opaque and unique across a brain's restarts.
+export interface AskIdentity { askId: string; at: string }
+
+// The clock a test moves is the identity's seed too: an ask parked at a known moment has
+// a known `at`. Two asks in one millisecond still want their own moment — the second
+// rides the next millisecond, so `at` is never repeated and a list sorts them as they came.
+// The name beside the time is that reading plus a per-process sequence and a random salt:
+// the sequence alone repeats across restarts, the salt keeps the names apart within the
+// millisecond they share.
+let lastTick = -1;
+let tick = 0;
+let askSeq = 0;
+export function newAskIdentity(): AskIdentity {
+  const read = askClock.now();
+  if (read === lastTick) tick += 1; else { lastTick = read; tick = read; }
+  const askId = `ask-${tick.toString(36)}-${(++askSeq).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  return { askId, at: new Date(tick).toISOString() };
+}
+// The ask's clock reading as milliseconds — what `at` earns its keep on: the ordering of
+// the y/n and questions parked in one tree (`PendingConfirm.at`, `ParentAskInfo.at`).
+export const askTime = (identity: AskIdentity): number => Date.parse(identity.at);
+// One ask, one allocation: the identity and the ordering stamp that reads off it, so no
+// second clock rides along with an ask under another name.
+export function newAskStamp(): { identity: AskIdentity; at: number } {
+  const identity = newAskIdentity();
+  return { identity, at: askTime(identity) };
+}
 export interface AskQuestion { question: string; header?: string; options: AskOption[]; multiSelect?: boolean }
 export interface AskAnswer { question: string; labels: string[]; other?: string }
 
@@ -80,6 +111,9 @@ export interface AskState {
   answers: AskAnswer[];
   done: boolean;
   cancelled: boolean;
+  // The ask this wizard belongs to, when it is a live ask rather than a pure state: the
+  // client presents it back so a late answer cannot settle another question.
+  identity?: AskIdentity;
 }
 
 // A question with no options is a free-text question: its field is open from the start, so

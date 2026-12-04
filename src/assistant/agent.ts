@@ -78,7 +78,10 @@ export interface ToolCall {
 // OpenAI-compatible server reports a write figure). Both are `undefined`, not `0`, when
 // the wire did not report the field at all — a provider that never caches is different
 // from one that cached nothing this round.
-export interface TokenUsage { promptTokens: number; completionTokens: number; cachedTokens?: number; cacheWriteTokens?: number }
+// The provider's reported usage comes from the wire module beside its wire shape (one
+// name, one definition); it is re-exported here for the model's own tree.
+import type { TokenUsage } from '@flow-assist/wire';
+export type { TokenUsage };
 
 export interface ChatRoundResult {
   content: string;

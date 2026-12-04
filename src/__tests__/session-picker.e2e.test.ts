@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ScriptedModel, bootApp, settle, settleUntil } from './helpers/scripted';
-import { acquireLock, journalPath, lockPath, projectHome } from '../assistant/sessions';
+import { acquireLock, journalPath, lockPath, newSessionId, projectHome } from '../assistant/sessions';
+import { BRAIN_GONE } from '../assistant/brain-lost';
+import type { BrainClient } from '../server/protocol';
 import { homeIn, listTree, sessionFiles, sessionIdOf } from './helpers/session-files';
 
 import { nativeFetch } from './helpers/test-setup.ts';
@@ -20,6 +22,18 @@ const sentTo = (m: ScriptedModel) => m.requests.at(-1)!.messages as Sent;
 const fileWith = (dir: string, text: string) => sessionFiles(dir)
   .map((n) => ({ n, s: JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')) }))
   .find(({ s }) => s.messages.some((m: { content: unknown }) => m.content === text));
+// A client with one member of the brain's surface replaced (a read that fails, a write
+// lost with the connection); every other call is the real in-process client, bound.
+function overlay(local: BrainClient, over: (prop: string | symbol) => unknown): BrainClient {
+  return new Proxy(local, {
+    get(target, prop, receiver) {
+      const special = over(prop);
+      if (special !== undefined) return special;
+      const value = Reflect.get(target, prop, receiver) as unknown;
+      return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+    },
+  }) as BrainClient;
+}
 const rowOf = (frame: string, text: string) => frame.split('\n').find((r) => r.includes(text)) ?? '';
 
 async function boot(dir: string, ...answers: string[]) {
@@ -458,4 +472,96 @@ test('^p moves a session from another project into the current one, journal incl
   expect(frame).toContain('question in a');
 
   uiB.app.unmount();
+});
+
+
+test('returning from rename reads the brain again, so a session added behind the picker appears', async () => {
+  const dir = dirOf();
+  const t = await boot(dir, 'behind the picker');
+  await t.ui.press('F');
+  await t.ask('behind the picker question');
+  await t.chord('s');
+  expect(t.ui.backend.lastFrame).toContain('Sessions · 1');
+  await t.chord('r'); // a rename is being typed: a registry change is not read now
+
+  // The brain comes to hold a session while the rename is typed — here a file appears
+  // and the registry moves, as a headless session parking or a job ending would.
+  const source = fileWith(dir, 'behind the picker question')!;
+  const sid = sessionIdOf(source.n);
+  const copy = newSessionId();
+  fs.writeFileSync(path.join(homeIn(dir, sid), `${copy}.json`), JSON.stringify({ ...source.s, id: copy, title: 'appeared meanwhile' }), { mode: 0o600 });
+  (t.ui.brain as unknown as { registry: { create(): unknown } }).registry.create();
+  await settle();
+
+  await t.ui.press('escape'); // back to the list
+  await settle();
+  expect(t.ui.backend.lastFrame).toContain('appeared meanwhile');
+  t.ui.app.unmount();
+});
+
+test('a brain that cannot list the sessions says so instead of an empty picker', async () => {
+  const model = new ScriptedModel();
+  const ui = await bootApp(model, 100, 28, undefined, {}, {
+    brainClient: (local) => overlay(local, (prop) => (prop === 'sessions' ? () => Promise.reject(new Error('sessions: the brain is gone')) : undefined)),
+  });
+  await ui.press('F');
+  ui.backend.press({ name: 's', ctrl: true });
+  await settle();
+  expect(ui.backend.lastFrame).toContain('sessions: the brain is gone');
+  await ui.close();
+});
+
+test('a rename that lands still says why the list could not be read again', async () => {
+  const dir = dirOf();
+  const model = new ScriptedModel();
+  model.script([{ text: 'a renamed answer' }]);
+  let fail = false;
+  const ui = await bootApp(model, 100, 28, undefined, { sessions: { dir } }, {
+    brainClient: (local) => overlay(local, (prop) => (prop === 'sessions'
+      ? () => (fail ? Promise.reject(new Error('sessions: the brain is gone')) : local.sessions())
+      : undefined)),
+  });
+  await ui.press('F');
+  await ui.type('rename me');
+  await ui.press('return');
+  await settle(20);
+  ui.backend.press({ name: 's', ctrl: true });
+  await settle();
+  ui.backend.press({ name: 'r', ctrl: true });
+  await settle();
+  fail = true; // the write lands; the list that follows cannot be read
+  await ui.type('a new name');
+  await ui.press('return');
+  await settle();
+  expect(ui.backend.lastFrame).toContain('sessions: the brain is gone');
+  await ui.close();
+});
+
+test('a picker write lost with the brain draws the standing line, not the wire’s words', async () => {
+  const dir = dirOf();
+  const model = new ScriptedModel();
+  model.script([{ text: 'an answer before the loss' }]);
+  let down = false;
+  const ui = await bootApp(model, 100, 28, undefined, { sessions: { dir } }, {
+    brainClient: (local) => overlay(local, (prop) => {
+      if (prop === 'connection') return down ? 'down' : 'up';
+      if (prop === 'rename') return () => Promise.resolve({ refused: 'rename: the request was lost with the connection' });
+      return undefined;
+    }),
+  });
+  await ui.press('F');
+  await ui.type('a question');
+  await ui.press('return');
+  await settle(20);
+  ui.backend.press({ name: 's', ctrl: true });
+  await settle();
+  ui.backend.press({ name: 'r', ctrl: true });
+  await settle();
+  down = true;
+  await ui.type('a name');
+  await ui.press('return');
+  await settle();
+  expect(ui.backend.lastFrame).toContain(BRAIN_GONE);
+  expect(ui.backend.lastFrame).not.toContain('lost with the connection');
+  await ui.close();
 });

@@ -36,14 +36,14 @@ afterEach(() => {
   } catch { /* no state file */ }
 });
 
-async function boot(extraShell: Record<string, unknown> = {}) {
+async function boot(extraShell: Record<string, unknown> = {}, opts: { brainClient?: (local: import('../server/protocol').BrainClient) => import('../server/protocol').BrainClient } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-person-sh-')));
   const sessions = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-person-sh-s-'));
   const model = new ScriptedModel();
   model.script([{ text: 'A answer.' }], [{ text: 'B answer.' }]);
   const key = model.when((req) => firstUser(req).includes('ROWKEY'));
   key.script([{ text: 'ready' }]);
-  const ui = await bootApp(model, 130, 34, undefined, { sessions: { dir: sessions }, shell: { roots: [root], ...extraShell }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 130, 34, undefined, { sessions: { dir: sessions }, shell: { roots: [root], ...extraShell }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000, ...(opts.brainClient ? { brainClient: opts.brainClient } : {}) });
   await ui.press('F');
   return { ui, root, model, sessions };
 }
@@ -570,3 +570,37 @@ test('the end of a shell the model started while its turn runs is read at its ne
   expect(frameOf(ui)).not.toContain('should not be asked');
   ui.app.unmount();
 }, 30_000);
+
+test('a cold jobs cache does not let a session with running shells leave unasked', async () => {
+  let open!: () => void;
+  const gate = new Promise<void>((resolve) => { open = resolve; });
+  let reads = 0;
+  const gated = (local: import('../server/protocol').BrainClient): import('../server/protocol').BrainClient => new Proxy(local, {
+    get(target, prop) {
+      if (prop === 'jobs') return async (id: string) => { reads += 1; await gate; return target.jobs(id); };
+      const value = Reflect.get(target, prop);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const { ui } = await boot({}, { brainClient: gated });
+  await ask(ui, 'session A question');
+  await settleUntil(() => frameOf(ui).includes('A answer.'));
+  await ui.type('!');
+  await ui.type('sleep 60 &');
+  await ui.press('return');
+  await started(ui, 'sh-1');
+  // Every jobs read is still behind the gate: the cache the leave used to decide from is
+  // cold. `/new` must wait for the answer, not read "no shells" and leave.
+  await ask(ui, '/new');
+  await settle(20);
+  expect(reads).toBeGreaterThan(0);
+  expect(frameOf(ui)).not.toContain('Background shells are running');
+  expect(frameOf(ui)).toContain('A answer.');
+  open();
+  await settleUntil(() => frameOf(ui).includes('Background shells are running'));
+  expect(frameOf(ui)).toContain('sh-1 · sleep 60 running');
+  // Keeping them leaves; the session's shells stay.
+  await ui.press('k');
+  await settleUntil(() => !frameOf(ui).includes('A answer.'));
+  ui.app.unmount();
+});

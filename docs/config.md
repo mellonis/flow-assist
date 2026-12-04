@@ -10,9 +10,20 @@ assistant may set or save".
   plugin's `configSchema` (see `config get`).
 - **Setting a value**: `config set <key> <value>` saves it to `config.local.json`;
   inside the app, `:config set --session <key> <value>` changes it for that run only —
-  nothing is written, and the next start has the saved value again. Either way a
-  running app uses it at once where it can; a key read only at start (`ui.mouse`, `ui.hover`, the
-  model's endpoint, `ai.disabledTools`) waits for the next one and says so.
+  nothing is written, and the next start has the saved value again.
+  The TUI is a client of the machine's one daemon (`docs/usage.md`, "The one brain"), and
+  the two processes hold their own config. `:config set` in the TUI changes the CLIENT's
+  own keys — `ui.*`, `theme.*`, `keys.*`, `keycaps.*`, and the chat plugin's own settings —
+  which the screen uses at once; a client key read only when the TUI starts (`ui.mouse`,
+  `ui.hover`, `keys`, `theme`, `keycaps`) takes effect at the next TUI start and the toast
+  says so. A key the DAEMON reads (`ai.*`, `shell.*`, `web.*`, `fs.*`,
+  `agents.*`, `sessions.*`, `memory.*`, `project.*`, `workspace.*`, `user.*`,
+  `cache.*`, `debug.*`, and a plugin's `roots` — with `plugins` and `plugins.<name>`,
+  which hold them) is refused there with the way out:
+  `flow-assist config set <key> <value>` from a shell, then `flow-assist serve --reload`.
+  A key the daemon reads only at its start (`ai.provider`,
+  `ai.baseUrl`, `ai.tokenEnv`, `ai.disabledTools`, the plugin set) waits for a daemon
+  restart — `flow-assist serve --stop`, then `flow-assist serve` — and the reload names it.
   Tab completes a key from the whole schema, set or not (`agents.maxAuto`, `ai.taskRounds`), and
   the values of an enum or a boolean key. A key that holds a map (`keys`, `theme`) completes as
   itself, not by the names inside it.

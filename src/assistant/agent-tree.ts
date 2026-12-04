@@ -99,7 +99,9 @@ export function agentsPanelRows(nodes: readonly TreeNode[], ended: readonly Ende
   ended.forEach((e, i) => {
     const verdict = endedVerdict(e.outcome);
     const tokens = e.tokens ? ` · ${e.tokens >= 1e6 ? `${(e.tokens / 1e6).toFixed(1)}M` : e.tokens >= 1000 ? `${Math.round(e.tokens / 1000)}k` : e.tokens} tokens` : '';
-    rows.push({ id: `ended:${i}`, text: `${e.label}${e.kind === 'task' ? ' (task)' : ''}`, detail: `${verdict} · ${formatDuration(e.ms)}${tokens}` });
+    // What its end reported is shown; an end that reported no duration shows only how it
+    // ended — never an invented 0s.
+    rows.push({ id: `ended:${i}`, text: `${e.label}${e.kind === 'task' ? ' (task)' : ''}`, detail: `${verdict}${e.ms !== undefined ? ` · ${formatDuration(e.ms)}` : ''}${tokens}` });
   });
   // The shells that ended and are not rows above (opened, or ended by the person), as the
   // ended children are: their output opens in the pager.

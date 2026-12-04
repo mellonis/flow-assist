@@ -1,0 +1,33 @@
+// What a session is called and when it last moved, as pure functions over its data:
+// the title from the first thing the person said, and the time the list shows. A module
+// of its own so a screen that draws a session never imports the session store.
+import { runMark } from './shell.js';
+import type { ViewRecord } from './views.js';
+
+// A title is ONE line: the first non-empty line of what it is made from, runs of
+// whitespace collapsed, cut at TITLE_MAX code points with an ellipsis. Nothing asks the
+// model for one.
+export const TITLE_MAX = 70;
+export function cutTitle(text: string): string {
+  const line = (text.split('\n').find((l) => l.trim()) ?? '').replace(/\s+/g, ' ').trim();
+  const points = Array.from(line);
+  return points.length > TITLE_MAX ? `${points.slice(0, TITLE_MAX - 1).join('')}…` : line;
+}
+
+// The first thing the person asked — what the list shows; a session that holds only
+// `!commands` is named by the first of them.
+export function sessionTitle(messages: Record<string, unknown>[]): string {
+  // The host's own ask after a `!!command` is not something the person asked.
+  const first = messages.find((m) => m.role === 'user' && m.hostAsk !== true && String(m.content ?? '').trim());
+  const ran = first ? undefined : messages.find((m) => m.role === 'shell' && typeof m.command === 'string');
+  const interactive = ran && Array.isArray(ran.views) ? ((ran.views[0] as ViewRecord | undefined)?.data as { interactive?: boolean } | undefined)?.interactive === true : false;
+  return cutTitle(first ? String(first.content ?? '') : ran ? `${runMark(interactive)} ${String(ran.command)}` : '');
+}
+
+// "16:05" for today, "2026-09-20 16:05" for any other day.
+export function sessionWhen(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '?';
+  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return d.toDateString() === now.toDateString() ? hm : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${hm}`;
+}

@@ -2,12 +2,13 @@
 // waits, the session it is saved as. The chat draws one and drives it (AGENTS.md, "The chat — the contracts").
 import crypto from 'node:crypto';
 import { apiHistory, requestTools, type ChatMessage, type TokenUsage } from './agent.js';
-import { askShown, askStart, type AskQuestion, type AskState } from './ask.js';
+import { askShown, askStart, askTime, newAskIdentity, newAskStamp, type AskIdentity, type AskQuestion, type AskState } from './ask.js';
 import type { AutoMode } from './auto.js';
 import { btwAnswer, btwCutHolds, btwCutMark, btwMode, btwTimeoutError, btwWrap, cleanCutApi, closeOpenTurn, BTW_CLOSED_ERROR, BTW_TIMEOUT_MS, type BtwCut } from './btw.js';
-import { childPolicy, parkedAt, type ConfirmPolicy } from './confirm-policy.js';
+import { childPolicy, type ConfirmPolicy } from './confirm-policy.js';
 import { readContext, type ContextReading } from './context-meter.js';
 import { dataUrl, imageLimits, imagesInText, readImageData, type ImageRef, type LoadedOk, type ResolvedImage } from './images.js';
+import { queueWait } from './queue-wait.js';
 import { outputJournal, type JournalEvent } from './journal.js';
 import { llmOpts, withModel } from './llm-endpoint.js';
 import { keptAfterClear, type MemoryLists } from './memory-command.js';
@@ -37,7 +38,7 @@ import type { ViewRecord } from './views.js';
 import type { ToolDef } from '../loader/tools.js';
 import { workspaceFor } from './workspace.js';
 import { asBackgroundWork, asConversationWork, asForegroundWork, outsideWork, workOwner } from '../runtime/background-work.js';
-import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, pluginItem, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type SendOptions, type TurnEnd, type TreeNode, type ViewPort, type WriteOrigin } from './conversation-types.js';
+import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, pluginItem, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type InteractiveRun, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type SendOptions, type TurnEnd, type TreeNode, type ViewPort, type WriteOrigin } from './conversation-types.js';
 import { outcomeInput } from './outcome.js';
 import {
   applySession, closeOwnFile, currentProject, ensureSessionId, journal, journaledChatLLM, journalRowsTo, journalTo, journalToOwnFile, keepPersonWork, markRead, markSeen, newSubJournalId, persist, pushNote,
@@ -61,7 +62,7 @@ const TREE_HOLD_MS = 200;
 // What a child is told when the conversation it asked does not take its question.
 export const NO_ANSWER = 'no answer — proceed on your best assumption and name it in your result';
 // Distinguishes the questions of one process.
-let parentAskSeq = 0;
+
 // Distinguishes the `/btw` asides of one process (their `btwId` pairs the rows).
 let btwAsks = 0;
 // The questions routed to a conversation's model that are not settled, by id: who asked and
@@ -242,12 +243,20 @@ export class Conversation {
   busyKind: BusyKind = 'turn';
   // How the last piece of work ended; null before the first.
   lastEnd: TurnEnd | null = null;
+  // The last notice the host said (a failure's line): the screen draws it in the field's
+  // place until a later notice replaces it. `seq` lets a client tell a repeat from a new
+  // one when the same words are said twice.
+  lastNotice: { text: string; level: 'error'; seq: number } | null = null;
+  private noticeSeq = 0;
   inTurn = false;
   // Which turn a view belongs to — groups never span two. Never reset: it belongs to
   // the chat's whole history, and a conversation that replaces another in the chat
   // counts on from it.
   turn = 0;
   abort: AbortController | null = null;
+  // A terminal's `!!` the brain is holding busy while its program runs: its command, the
+  // world it was handed, and the abort `stop` reaches. One at a time.
+  interactiveRun: InteractiveRun | null = null;
   // Which key stopped the running turn or `!command`: '' for Esc (and for a reset that
   // aborts it), the cap otherwise (`^c`) — the quiet line under the answer and a
   // command's outcome say `stopped (^c)`. Cleared when one starts.
@@ -284,7 +293,7 @@ export class Conversation {
   liveSeen = new Set<string>();
   liveTimer: ReturnType<typeof setTimeout> | null = null;
   confirm: { name: string; args: string; input?: string; resolve: (ok: boolean, by?: 'person' | 'stop' | 'reset' | 'dismiss') => void } | null = null;   // a write's y/n, or the settings guard's (`name: 'config'`)
-  question: { state: AskState; resolve: (done: AskState) => void } | null = null;
+  question: { state: AskState; identity: AskIdentity; resolve: (done: AskState) => void } | null = null;
   // The question this task or subagent put to the conversation that started it, until it
   // is answered (`ask_parent`): one at a time. It counts as a wait, as a y/n does.
   parentAsk: (ChildQuestion & { resolve: (answer: string) => void }) | null = null;
@@ -479,8 +488,16 @@ export class Conversation {
     this.changed();
   }
   setBusyDrawn(on: boolean): void { this.draw('busyDrawn', on, true); }
-  drawConfirm(p: PendingConfirm | null): void { this.draw('confirmDrawn', p, true); }
-  drawQuestion(q: AskState | null): void { this.draw('questionDrawn', q, true); }
+  // An ask parks with its identity: the client presents it back so a late answer cannot
+  // settle another ask — or one that is gone. A request that arrives without one is
+  // stamped here, its `at` read off that same identity — one name and one clock.
+  drawConfirm(p: PendingConfirm | null): void {
+    const stamp = p ? (p.identity ? { identity: p.identity, at: askTime(p.identity) } : newAskStamp()) : null;
+    this.draw('confirmDrawn', p && stamp ? { ...p, ...stamp } : p, true);
+  }
+  drawQuestion(q: AskState | null): void {
+    this.draw('questionDrawn', q && !q.identity ? { ...q, identity: newAskIdentity() } : q, true);
+  }
   get status(): ConversationStatus {
     if (this.confirm || this.question || this.parentAsk) return 'waiting';
     if (this.busy) return 'working';
@@ -488,7 +505,11 @@ export class Conversation {
   }
 
   // ── the chat that draws it
+  // The chat's own view of this conversation (a host that draws it directly), else the
+  // screen's claim through the `show` verb's `end` word: whether the end is on screen now
+  // (`shows`). A screen that leaves or covers the conversation retracts the claim.
   port: ViewPort | null = null;
+  claimedEnd = false;
   // The draft as the port last had it, for a save made while no port is attached
   // (`snapshotSession`).
   keptDraft = '';
@@ -504,6 +525,7 @@ export class Conversation {
   // The handlers are the host's (the chat's view, the registry): they run as nobody's
   // work, like the listeners `tell` calls.
   emit(ev: ConversationEvent): void {
+    if (ev.type === 'notice') this.lastNotice = { text: ev.text, level: ev.level, seq: ++this.noticeSeq };
     outsideWork(() => { for (const fn of [...(this.handlers.get(ev.type) ?? [])]) fn(ev); });
     if ((ev.type === 'confirm' || ev.type === 'ask-parent') && this.parent) this.askedUp();
   }
@@ -592,7 +614,7 @@ export class Conversation {
     const walk = (c: Conversation): void => {
       for (const child of c.children) {
         const a = child.parentAsk;
-        if (a && parentAskDestination(child) === 'person' && (!best || a.at < best.ask.at)) best = { label: child.label, ask: { id: a.id, text: a.text, at: a.at } };
+        if (a && parentAskDestination(child) === 'person' && (!best || a.at < best.ask.at)) best = { label: child.label, ask: { id: a.id, text: a.text, at: a.at, identity: a.identity } };
         walk(child);
       }
     };
@@ -612,9 +634,12 @@ export class Conversation {
     this.keptDraft = port.draft();
     this.port = null;
   }
-  get attached(): boolean { return this.port !== null; }
-  // The attached port's `showsEnd()`; false with none.
-  shows(): boolean { return this.port?.showsEnd() ?? false; }
+  // A screen draws it: the view's port, or the screen pointer a client moved to it (the
+  // App reads a handle, so a session on screen may have no port here at all).
+  get attached(): boolean { return this.port !== null || this.deps.current?.() === this; }
+  // The attached port's `showsEnd()`, else what the screen claimed through `show`; false
+  // with neither — what lands then stays unread.
+  shows(): boolean { return this.port?.showsEnd() ?? this.claimedEnd; }
   // The list as the chat last drew it, or `messages` when none was drawn. A save and the
   // notes read `currentRows`, which asks this only while a port draws the conversation.
   rows(): ChatMsg[] { return this.drawnRows ?? this.messages; }
@@ -737,6 +762,9 @@ export class Conversation {
           key: child.key, label: child.label, kind: child.kind as TreeNode['kind'], depth, status: s.status,
           latest: s.status === 'working' ? child.toolLabel || child.verb : '', startedAt: s.startedAt, until: s.until, below: 0,
           ...(s.answered ? { answered: true } : {}),
+          // The flag the work strip reads: a request the PERSON can answer, in this node
+          // or below it, even when the watch's draw budget leaves the node out.
+          ...(this.offeredWithin(child) ? { asks: true } : {}),
           ...(child.model ? { model: child.model } : {}),
         };
         out.push(node);
@@ -775,6 +803,20 @@ export class Conversation {
       if (found) return found;
     }
     return null;
+  }
+  // The background shells the work picker lists — the SAME set the tree draws, so
+  // `BrainClient.jobs` and the picker cannot drift: the kept jobs that run and the ends
+  // nobody has opened yet, across this conversation's subtree. A model `run_command`
+  // probe that never settled into a job is not in it, and an end that has been read
+  // leaves (its record stays for `/agents`, which lists read ends separately).
+  workJobs(): Array<{ job: ShellJob; owner: Conversation }> {
+    const out: Array<{ job: ShellJob; owner: Conversation }> = [];
+    const walk = (c: Conversation): void => {
+      for (const job of c.shellRows()) out.push({ job, owner: c });
+      for (const child of c.children) walk(child);
+    };
+    walk(this);
+    return out;
   }
   // The running, shown jobs of this conversation and of every one below it.
   shownJobs(): ShellJob[] {
@@ -946,7 +988,9 @@ export class Conversation {
     // What waits in the inbox lands as rows first, so the journal and export keep it.
     this.landInbox();
     this.close('park');
-    this.release({ label: this.label, kind: this.kind as EndedChild['kind'], outcome: 'stopped', ms: 0, tokens: 0 });
+    // Its own run reported nothing to count here: the record says how it ended, and what
+    // it cost is where its runs said it.
+    this.release({ node: this.key, label: this.label, kind: this.kind as EndedChild['kind'], outcome: 'stopped' });
   }
   // The conversation that started this one stops counting it; `ended` is what it remembers.
   private release(ended: EndedChild | null): void {
@@ -1200,6 +1244,13 @@ export class Conversation {
   currentProject(): string | null { return currentProject(this); }
   applySession(s: Session, fingerprint: SessionFingerprint, dir: string): void { applySession(this, s, fingerprint, dir); }
 
+  // A tool's own change to state the READ SIDE carries and no row draws (the plan): the
+  // local screen redraws through the services' notify, and every client of this brain
+  // hears the conversation move — a daemon's client is pushed a new snapshot with the new
+  // plan. The change coalesces as any other does (`changed`), so a turn tells once per
+  // macrotask: the plan reaches the clients while the round still runs, not at its commit.
+  noticeStateChange(): void { this.changed(); }
+
   // A change marks the session to be written like any other edit, so a kill right after
   // the key keeps it; `save` false for the opening of a saved session, which has just
   // read the mode from its file.
@@ -1268,6 +1319,10 @@ export class Conversation {
     this.dismissQuestion();
     this.stopKey = glyph;
     this.abort?.abort();
+    // The stop is a state change like any other: what it changed — `canStop` going false
+    // while the run may go on un-noticed — is pushed at once, so the keys and the hint
+    // agree on the frame the person is looking at.
+    this.noticeStateChange();
     return true;
   }
 
@@ -1426,7 +1481,7 @@ export class Conversation {
       // What waits in its inbox lands as rows first, so its journal and export keep it.
       child.landInbox();
       child.close('park');
-      child.release({ label: spec.label, kind: spec.kind, outcome: r.outcome, ms: r.ms ?? 0, tokens: r.tokens ?? 0 });
+      child.release({ node: child.key, label: spec.label, kind: spec.kind, outcome: r.outcome, ...(r.ms !== undefined ? { ms: r.ms } : {}), ...(r.tokens !== undefined ? { tokens: r.tokens } : {}) });
     };
     const run = async (): Promise<ChildResult> => {
       // A child runs once: a second `run` sends nothing on the closed child.
@@ -1463,7 +1518,7 @@ export class Conversation {
         // watches the count reach 0 finds the result already in. Untracked even when the
         // delivery throws, so a child is never counted forever. A subagent that goes on
         // stays counted until it ends.
-        if (!goesOn) child.release(stopped ? null : { label: spec.label, kind: spec.kind, outcome: r.outcome, ms: r.ms ?? 0, tokens: r.tokens ?? 0 });
+        if (!goesOn) child.release(stopped ? null : { node: child.key, label: spec.label, kind: spec.kind, outcome: r.outcome, ...(r.ms !== undefined ? { ms: r.ms } : {}), ...(r.tokens !== undefined ? { tokens: r.tokens } : {}) });
       }
       if (goesOn) afterAnswer(r.outcome === 'answer');
       return { ...r, delivered, ...(landedIn ? { landedIn } : {}), ...(stopped ? { stoppedWithParent: true as const } : {}) };
@@ -1558,6 +1613,7 @@ export class Conversation {
     };
     this.btwAsks.set(btwId, ask);
     this.btwPending += 1;
+    this.changed(true);
     this.persist();
     this.deps.notify();
     void this.btwExchange(btwId, ask);
@@ -1640,6 +1696,7 @@ export class Conversation {
       mode: ask.mode,
     }, { person: true });
     this.btwPending = Math.max(0, this.btwPending - 1);
+    this.changed(true);
     if (out.error === BTW_CLOSED_ERROR) {
       if (ask.mode === 'dialog') this.btwDialogRows.delete(btwId);
       else this.setRows((cur) => cur.map((m) => (m.role === 'btw-answer' && m.btwId === btwId ? row : m)));
@@ -1656,6 +1713,7 @@ export class Conversation {
       if (kept) this.btwDialogRows.set(btwId, { ...kept, answer: row });
       this.closeBtwDialog();
       this.btwDialog = { btwId, question: ask.question, answer: out.text || out.error || '', duration: ms };
+      this.changed(true);
       this.persist();
       this.deps.notify();
       return;
@@ -1668,8 +1726,10 @@ export class Conversation {
   // Put the `/btw` dialog away. Its exchange's state — the pair a fork reads — goes
   // with it: what a replaced or closed dialog showed cannot be forked from.
   closeBtwDialog(): void {
-    if (this.btwDialog) this.btwDialogRows.delete(this.btwDialog.btwId);
+    if (!this.btwDialog) return;
+    this.btwDialogRows.delete(this.btwDialog.btwId);
     this.btwDialog = null;
+    this.changed(true);
   }
 
   // Branch the conversation at the question a `/btw` aside asked: the tangent becomes a
@@ -1749,10 +1809,13 @@ export class Conversation {
   // whoever settles it with `answerParentAsk`.
   askParent(text: string): Promise<string> {
     if (this.parentAsk) return Promise.resolve('ask_parent: a question is already waiting for its answer');
-    const info: ParentAskInfo = { id: `ask-${++parentAskSeq}`, text, at: parkedAt() };
+    // The identity is the ask's one name and one clock: `id` and `at` read off it, and the
+    // events, the journal and the answer verbs all name that id.
+    const { identity, at } = newAskStamp();
+    const info: ParentAskInfo = { id: identity.askId, text, at, identity };
     this.journal({ t: 'ask-parent', id: info.id, question: text });
     // Parked before the route runs: a route that delivers can settle it before it returns.
-    const state = askStart([{ question: text, header: `from «${this.label}»`, options: [] }]);
+    const state = { ...askStart([{ question: text, header: `from «${this.label}»`, options: [] }]), identity };
     const waiting = new Promise<string>((resolve) => { this.parentAsk = { ...info, state, resolve }; });
     const now = this.routeParentAsk(info);
     if (now) {
@@ -1851,7 +1914,9 @@ export class Conversation {
   askAgentTrust(r: { title: string; line: string; hint: string }, name: 'agent' | 'skill' = 'agent'): Promise<boolean | null> {
     return new Promise<boolean | null>((resolve) => {
       this.confirm = { name, args: '', resolve: (ok, by = 'person') => resolve(by === 'person' ? ok : null) };
-      const request: PendingConfirm = { name, args: '', title: r.title, line: r.line, whole: true, hint: r.hint, at: parkedAt() };
+      // The ask's identity is minted where the request is made: the drawn block, the
+      // `confirm` event and the answer's `askId` all name one ask, on one clock.
+      const request: PendingConfirm = { name, args: '', title: r.title, line: r.line, whole: true, hint: r.hint, ...newAskStamp() };
       this.drawConfirm(request);
       this.emit({ type: 'confirm', request, host: true });
       this.deps.notify();
@@ -1860,9 +1925,14 @@ export class Conversation {
   // `ask_user`: the same kind of pause as the y/n, but the person picks among options.
   // The chat steps the state key by key (src/assistant/ask.ts) and hands it back.
   askUser(questions: AskQuestion[]): Promise<AskState> {
+    // The ask slot holds ONE question: a second `ask_user` while one waits is refused with
+    // `askParent`'s own words, in the verb's own name — never parked over the first, whose
+    // asker's promise would be dropped on the floor.
+    if (this.question) return Promise.reject(new Error('askUser: a question is already waiting for its answer'));
     return new Promise<AskState>((resolve) => {
-      const state = askStart(questions);
-      this.question = { state, resolve };
+      const identity = newAskIdentity();
+      const state = { ...askStart(questions), identity };
+      this.question = { state, identity, resolve };
       this.drawQuestion(state);
       // The chat: a question is answered in the conversation — a pager over it closes.
       this.emit({ type: 'question', state, parked: true });
@@ -1871,8 +1941,9 @@ export class Conversation {
   }
   setQuestion(state: AskState): void {
     if (!this.question) return;
-    this.question.state = state;
-    this.drawQuestion(state);
+    const next = state.identity ? state : { ...state, identity: this.question.identity };
+    this.question.state = next;
+    this.drawQuestion(next);
     this.deps.notify();
   }
   answerQuestion(done: AskState, opts: { record?: boolean } = {}): void {
@@ -2137,6 +2208,9 @@ export class Conversation {
     // rule reads `headless`, not the port: `/clear` closes a conversation, port and all,
     // before its stopped turn gets here, and that turn still drops what it deferred.
     if (!this.headless) this.deps.screens()?.afterTurn(ok && !failed && !stopped);
+    // A session the chat left, its record gone missing while the run went on: the note
+    // is said in its own rows once, so the person finds it on returning.
+    if (this.headless) this.sayMissingMemory();
     // A conversation the chat left has no view to put its queue back into the field (the
     // chat's `restoreQueue` is unbound with the view) and nobody to show a take-up turn
     // to: however the run ended, the texts go ahead of the kept draft, the order the view
@@ -2170,17 +2244,10 @@ export class Conversation {
 
   // ── what waits: the person's queue
   // When a queued message reaches the model in a running turn — the one rule the
-  // delivery and the queue line share. A message naming an image waits for the
-  // turn's end (it goes as a message of its own, images and all) and keeps every
-  // message behind it waiting too: it was not held by choice, and delivering the
-  // later text first would reorder what the person wrote. A message held with ⇥
-  // waits alone: the person held that one on purpose, and a correction typed
-  // after it is meant to reach the model now.
+  // delivery and the queue line share. The rule is pure (`./queue-wait.ts`), so a client
+  // reading the queue off the read side draws the same boundary the brain delivers by.
   queueWait(list: readonly Queued[], at: number): QueueWait {
-    const img = list.slice(0, at + 1).findIndex((m) => imagesInText(m.text, this.images).length > 0);
-    if (img === at) return 'image';
-    if (img >= 0) return 'behind';
-    return list[at]!.hold ? 'end' : 'step';
+    return queueWait(list, at, (m) => imagesInText(m.text, this.images).length > 0);
   }
   syncQueue(): void { this.queuedDrawn = this.queue.slice(); this.changed(true); this.deps.notify(); }
   // ⏎ while an answer is coming: queued instead of dropped.
@@ -2235,17 +2302,25 @@ export class Conversation {
   // The model a request of this conversation carries — its own, else `ai.model`.
   effectiveModel(): string | undefined { return this.model ?? baseModel(this.deps.config().ai); }
   contextWindow(): number { return modelWindow(this.deps.config().ai, this.effectiveModel()); }
+  // What this conversation's requests end with as the person's screen: the host's
+  // per-conversation screen when it keeps one (the daemon's upload, `screenOf`), else
+  // the App's one list (`chatContext`). Read at request-build, never kept on the
+  // conversation: not in `api`, not in the session, not in the journal.
+  screenItems(): ContextItem[] {
+    const own = this.deps.screenOf?.(this);
+    return own ?? this.deps.screen();
+  }
   // How full the model's context is (assistant/context-meter.ts). `extra` is what
   // the history will hold beyond `api` (a turn's transcript so far), and
   // `measure: false` asks for the estimate even when a figure was reported.
-  contextReading(screen: ContextItem[] = this.deps.screen(), extra: ChatMessage[] = [], measure = true): ContextReading {
+  contextReading(screen: ContextItem[] = this.screenItems(), extra: ChatMessage[] = [], measure = true): ContextReading {
     const cfg = this.deps.config();
     const u = measure ? this.usage : null;
     return readContext(
       // The tools the next request will CARRY — with tools on demand, the core ones,
       // what was loaded and the index; not every tool there is.
       // The history as it goes out: a stubbed item counts as its stub, not its content.
-      { system: [baseStatic(cfg), this.screensBlock(), projectBlock(this.project), agentsNowOf(this), skillsNowOf(this)].filter(Boolean).join('\n\n'), memory: this.memoryBlock(), plan: planBlock(this.plan.snapshot(), this.plan.promises()), summary: summaryBlock(this.summary), screen: screenBlock(screen), tools: requestTools(this.deps.pluginAiTools() as ToolDef[], toolLoadingMode(cfg.ai), this.toolSet), messages: [...this.sentHistory(), ...extra] },
+      { system: [baseStatic(cfg), this.screensBlock(), projectBlock(this.project), agentsNowOf(this), skillsNowOf(this)].filter(Boolean).join('\n\n'), memory: this.memoryBlock(false), plan: planBlock(this.plan.snapshot(), this.plan.promises()), summary: summaryBlock(this.summary), screen: screenBlock(screen), tools: requestTools(this.deps.pluginAiTools() as ToolDef[], toolLoadingMode(cfg.ai), this.toolSet), messages: [...this.sentHistory(), ...extra] },
       this.contextWindow(),
       u ? u.promptTokens + u.completionTokens : undefined,
     );
@@ -2271,13 +2346,19 @@ export class Conversation {
     };
   }
   // The prompt's memory index (src/assistant/system-prompt.ts, `memoryBlock`), from the
-  // facts as read now.
-  memoryBlock(): string {
-    // A record gone missing while the app runs sends nothing, and says so once for the
-    // host, and once in each conversation that has not said it. A conversation the chat
-    // left says it in its own rows only: nobody draws them, so the host's flag stays for
-    // the one on screen.
-    // A child draws its rows for nobody: it says nothing and spends nobody's flag.
+  // facts as read now. `say` is false for a LOOK at the context (`contextReading`, the
+  // meter and `/context`): a reading never plants a row in the conversation it reads.
+  memoryBlock(say = true): string {
+    if (say) this.sayMissingMemory();
+    const l = this.memoryLists();
+    return memoryBlock(l.project, l.global);
+  }
+  // The record gone missing while the app runs sends nothing, and is said once for the
+  // host and once in each conversation that has not said it. A conversation the chat
+  // left says it in its own rows only: nobody draws them, so the host's flag stays for
+  // the one on screen. A child draws its rows for nobody: it says nothing and spends
+  // nobody's flag.
+  private sayMissingMemory(): void {
     const missing = memoryRecordNotes('later');
     if (missing.length && !this.parent && !this.memoryMissingSaid && !this.memoryNoteHere) {
       this.memoryNoteHere = true;
@@ -2285,8 +2366,6 @@ export class Conversation {
       for (const n of missing) this.pluginNote(n);
     }
     if (!missing.length) { this.memoryMissingSaid = false; this.memoryNoteHere = false; }
-    const l = this.memoryLists();
-    return memoryBlock(l.project, l.global);
   }
   // A note is said once: not again when the list already ends in the same one
   // (a continued session that said it before the restart).
@@ -2329,6 +2408,9 @@ export class Conversation {
     this.images.set(ref.n, ref);
     // Read once, here: the bytes the person attached are the ones sent.
     this.imageData.set(imageKey(ref), dataUrl(ref.mime, l.data));
+    // Every state-changing verb tells what it changed: the attachment moves `images` on
+    // the pushed read side, and nothing depends on a note riding beside it.
+    this.noticeStateChange();
     return ref.n;
   }
   // An image on its way to the provider: the bytes read when it was attached, or —

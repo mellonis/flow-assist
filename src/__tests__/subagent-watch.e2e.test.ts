@@ -184,6 +184,27 @@ test('a watch started from /agents (⏎ closes the panel); an ended row says the
   ui.app.unmount();
 });
 
+test('a child past the screen’s 20-child draw budget names the budget in its watch — a withheld row list is never silent', async () => {
+  // 21 held children: the push carries 20 child draws, and the one left out is the last
+  // made. Every mark is its own two characters, so no request matches another's mark.
+  const marks = Array.from({ length: 21 }, (_, i) => ({ mark: `C${String(i).padStart(2, '0')}` }));
+  const b = await boot(marks);
+  for (const { mark } of marks) await ask(b.ui, `/subagent ${mark} do it`);
+  await settleUntil(() => frameOf(b.ui).includes('subagent «c20-do-it» started'), 15_000);
+  await ask(b.ui, '/agents');
+  await settleUntil(() => frameOf(b.ui).includes('Flow Assist · Agents') && frameOf(b.ui).includes('c20-do-it'));
+  for (let i = 0; i < 21; i++) await b.ui.press('down');
+  await b.ui.press('return');
+  await settle(4);
+  expect(frameOf(b.ui)).toContain('╭─ ƒ Flow Assist (scripted) · c20-do-it');
+  // The pushed rows stop at twenty, so this child's own rows are withheld: the watch says
+  // the budget left them out instead of drawing a blank list. No request waits in it, so
+  // the line carries no words about a request.
+  expect(frameOf(b.ui)).toContain("past the screen's 20-child budget — its rows are not carried");
+  expect(frameOf(b.ui)).not.toContain('its request still waits');
+  b.ui.app.unmount();
+});
+
 test('in the watch typing, ⏎ and a /command send nothing, and the field is empty after Esc', async () => {
   const { children: [a], ui, model } = await oneHeld();
   await watchFromStrip(ui);

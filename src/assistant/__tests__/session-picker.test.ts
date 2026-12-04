@@ -166,13 +166,13 @@ test('no project is a project of its own: the sessions at the top level', () => 
 
 // ─── a status per row ─────────────────────────────────────────────────────────
 
-test("a row's status: this chat's is what the chat is doing; any other's is what its file and lock say", () => {
-  expect(rowStatus(row({ lock: 'ours', status: 'done' }), 'working')).toBe('working');
-  expect(rowStatus(row({ lock: 'ours' }), 'waiting')).toBe('waiting');
-  expect(rowStatus(row({ lock: 'ours', status: 'done' }), 'idle')).toBe('idle'); // on screen: seen
-  expect(rowStatus(row({ lock: 'held', status: 'held' }), 'working')).toBe('held');
-  expect(rowStatus(row({ status: 'done' }), 'working')).toBe('done');
-  expect(rowStatus(row({}), 'idle')).toBe('idle');
+test("a row's status is the brain's: its live work, a foreign lock, or the seen-mark", () => {
+  expect(rowStatus(row({ lock: 'ours', status: 'working' }))).toBe('working');
+  expect(rowStatus(row({ lock: 'ours', status: 'waiting' }))).toBe('waiting');
+  expect(rowStatus(row({ lock: 'ours', status: 'idle' }))).toBe('idle');
+  expect(rowStatus(row({ lock: 'held', status: 'held' }))).toBe('held');
+  expect(rowStatus(row({ status: 'done' }))).toBe('done');
+  expect(rowStatus(row({}))).toBe('idle');
 });
 
 // ─── a session held here for its background tasks ─────────────────────────────
@@ -181,7 +181,7 @@ test("a row held here for its background tasks opens on ⏎, keeps its own statu
   const rows = [row({ id: 'a', title: 'Current chat', lock: 'ours' }), row({ id: 'h', title: 'Left one', lock: 'here', status: 'working' })];
   const start = pickerStart(rows);
   expect(press(start, 'down', 'return').actions).toEqual([{ kind: 'open', id: 'h' }]);
-  expect(rowStatus(rows[1]!, 'idle')).toBe('working');
+  expect(rowStatus(rows[1]!)).toBe('working');
   const del = press(start, 'down', ctrl('x')).state;
   expect(del.mode).toBe('list');
   expect(del.notice).toBe('"Left one" is still open here — it cannot be deleted until it is put away (when its turn, its children and its background shells have ended, and any subagent you started is stopped)');

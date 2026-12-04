@@ -61,6 +61,14 @@ function guest(state: State) {
 }
 const fresh = (over: Partial<State>): State => ({ refreshes: 0, seen: [], ...over });
 
+// A guest whose screen the model may ask to open: `ui_open('docs')` opens `docs:board`.
+function screenGuest(make: Make) {
+  return [make('docs', {
+    name: 'docs',
+    screens: { board: { entry: true, title: 'the board', open: () => 'board' } },
+  })];
+}
+
 const title = (frame: string) => frame.split('\n').find((r) => r.includes('Flow Assist')) ?? '';
 type Req = { messages: { role: string; content?: unknown }[] } | undefined;
 const MARK = '[Context from the app, not a message from the person]';
@@ -297,7 +305,7 @@ test('on the Anthropic wire the screen comes after the cache breakpoint, and the
   ui.app.unmount();
 });
 
-test('the context meter counts what is on screen', async () => {
+test('the context badge keeps its last reading, and the /context read counts what is on screen', async () => {
   const state = fresh({ items: [{ label: 'small', text: 'x' }] });
   const ui = await bootApp(new ScriptedModel(), 100, 28, guest(state), { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', contextWindow: 20_000 } });
   await ui.press('F');
@@ -305,13 +313,17 @@ test('the context meter counts what is on screen', async () => {
   const before = pct();
   expect(before).toBeGreaterThanOrEqual(0);
   state.items = [{ label: 'big', text: 'y'.repeat(2000) }, { label: 'bigger', text: 'z'.repeat(2000) }];
-  await ui.type('a'); // any draw reads the screen again
-  const after = pct();
-  // ~1000 tokens more in a 20k window: 5 points.
-  expect(after - before).toBeGreaterThanOrEqual(4);
+  // A keystroke redraws and the READING is kept: the measure walks the whole history,
+  // so it is never a per-draw cost — it happens at a turn's end, at a compaction and on
+  // demand (the panel opening below).
+  await ui.type('a');
+  expect(pct()).toBe(before);
+  // The panel's own read is on demand: it measures the screen as it is then — ~1000
+  // tokens more in a 20k window: 5 points — and says what it counted.
   await ui.press('backspace');
   await ui.type('/context');
   await ui.press('return');
+  expect(pct() - before).toBeGreaterThanOrEqual(4);
   expect(flat(ui.backend.lastFrame)).toContain('on screen');
   ui.app.unmount();
 });
@@ -333,6 +345,52 @@ test('a confirmed write asks the plugins to reload what they show', async () => 
   await settleUntil(() => model.requests.length === 2);
   await settleUntil(() => state.refreshes > 0);
   expect(state.refreshes).toBe(1);
+  ui.app.unmount();
+});
+
+test('two applied writes in one turn reload the plugins once', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'rename_doc', args: { title: 'One' } }, { tool: 'rename_doc', args: { title: 'Two' } }],
+    [{ text: 'Both renamed.' }],
+  );
+  const state = fresh({ subject: 'DOC-7' });
+  const ui = await bootApp(model, 100, 28, guest(state));
+  await ui.press('F');
+  await ui.type('rename it twice');
+  await ui.press('return');
+  await settle(10);
+  await ui.press('y');
+  // The second call's y/n is a new one, with its own arguments on screen.
+  await settleUntil(() => ui.backend.lastFrame.includes('"title":"Two"'), 100);
+  await ui.press('y');
+  await settleUntil(() => model.requests.length === 2, 100);
+  await settle(10);
+  // One turn, one reload: a plugin's re-read is not free, and N writes are still one turn.
+  expect(state.refreshes).toBe(1);
+  ui.app.unmount();
+});
+
+test('a deferred open leaves the typed draft in the field', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ text: 'Looking.' }, { hold: true }, { tool: 'ui_open', args: { screen: 'docs' } }],
+    [{ text: 'Done.' }],
+  );
+  const ui = await bootApp(model, 100, 28, screenGuest);
+  await ui.press('F');
+  await ui.type('open the board');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('Looking.'));
+  // The person starts their next sentence while the turn runs; the open must not take it.
+  await ui.type('my draft');
+  model.release();
+  await settleUntil(() => model.requests.length === 2, 100);
+  await settleUntil(() => ui.backend.lastFrame.includes('Done.'), 100);
+  expect(ui.backend.lastFrame).toContain('my draft');
+  const sent = JSON.stringify(model.requests[1]!.messages);
+  expect(sent).toContain('is not open yet');
+  expect(sent).toContain('typing in the chat');
   ui.app.unmount();
 });
 

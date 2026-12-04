@@ -6,7 +6,8 @@ import { taskRoundsOf, transcriptSoFar, type ChatMessage, type compactConversati
 import type { AskQuestion } from './ask.js';
 import { HANDOFF_NOTE, RESUMED_NOTE, autoCompactLimits, overThreshold } from './compaction.js';
 import { batcher, LIVE_REDRAW_MS } from './coalesce.js';
-import { CANNOT_ASK_DECLINE, READ_ONLY_TASK_DECLINE, confirmFor, parkedAt } from './confirm-policy.js';
+import { newAskStamp } from './ask.js';
+import { CANNOT_ASK_DECLINE, READ_ONLY_TASK_DECLINE, confirmFor } from './confirm-policy.js';
 import { estimateTokens, short as shortTokens } from './context-meter.js';
 import { imagesInText, isImageRefusal, wireMessages, type ImageRef } from './images.js';
 import { callEndEvent, callStartEvent, outputJournal } from './journal.js';
@@ -303,6 +304,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   c.emit({ type: 'turn-start', kind: 'turn', label: '', ...(opts.hostAsk ? { hostAsk: true } : {}), ...(opts.fromInbox ? { fromInbox: true } : {}), ...(opts.steered ? { steered: true } : {}) });
   const abort = new AbortController();
   c.abort = abort;
+  // What the keys may stop moves with the abort: the read side is told, so the hint row
+  // never draws a turn it says it cannot stop (`canStop`).
+  c.noticeStateChange();
   c.stopKey = '';
   const ai = (cfg.ai ?? {}) as Record<string, any>;
   let failed = false, aborted = false;
@@ -391,7 +395,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       // What the screens show, read again before every round of the turn and
       // sent at the END of its request, after the conversation — past what the
       // provider caches, and never into the history.
-      requestTail: shape.screen ? () => screenBlock(c.deps.screen()) : undefined,
+      requestTail: shape.screen ? () => screenBlock(c.screenItems()) : undefined,
       // The system prompt with the project's instructions as they are before
       // each round — a `cd` in this turn is seen by its next round.
       // The summary is read fresh too: an automatic compaction between two
@@ -583,6 +587,17 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // prototype, and `...obj` copies own properties only. A spread would hand
         // tools a ctx with no chatLLM, config, showMessage or pushLog, silently.
         ...allServices(c.deps.services()),
+        // A tool's change to what the read side carries (the plan) is told to the
+        // clients as well as drawn here: the daemon's own notify draws nothing, so without
+        // this the plan would wait for the round's commit. The tell coalesces as any other
+        // does, and reaches the clients while the tool still runs.
+        // The host's own notify is kept — a local screen redraws by it — and the
+        // conversation's change is marked beside it.
+        notify: () => {
+          const hostNotify = (c.deps.services() as { notify?: () => void }).notify;
+          if (hostNotify) hostNotify(); else c.deps.notify();
+          c.noticeStateChange();
+        },
         // A run a tool starts through the host's LLM service — a plugin tool asking
         // the model — has its calls journaled by the host, in this turn's session
         // (following a fork). No tool is handed a way to write to the journal itself.
@@ -1083,6 +1098,8 @@ export function runCommand(c: Conversation, label: string, fn: (signal: AbortSig
   c.busyKind = 'command';
   const abort = new AbortController();
   c.abort = abort;
+  // What the keys may stop moves with the abort (see `runTurn`): the read side is told.
+  c.noticeStateChange();
   c.stopKey = '';
   const stopped = new Promise<never>((_, reject) => abort.signal.addEventListener('abort', () => reject(new DOMException('stopped', 'AbortError')), { once: true }));
   let ok = false;
@@ -1103,9 +1120,12 @@ export function runCommand(c: Conversation, label: string, fn: (signal: AbortSig
     .finally(() => {
       if (c.abort === abort) c.abort = null;
       c.busy = false;
+      // The end this command reports is set BEFORE the busy mark clears: the draw that
+      // first says "nothing runs" carries this end, so the screen's one busy edge reads
+      // the command's own failure and gives its queue back.
+      c.lastEnd = { kind: 'command', outcome: ok ? 'done' : abort.signal.aborted ? 'stopped' : 'failed', ms: Date.now() - c.turnStartedAt, ...(failure ? { error: failure } : {}) };
       c.setBusyDrawn(false);
       c.setToolLabel('');
-      c.lastEnd = { kind: 'command', outcome: ok ? 'done' : abort.signal.aborted ? 'stopped' : 'failed', ms: Date.now() - c.turnStartedAt, ...(failure ? { error: failure } : {}) };
       // The chat: the ticker stops, and a failed command's queue comes back into the
       // field.
       c.emit({ type: 'turn-end', end: c.lastEnd });
@@ -1181,7 +1201,9 @@ export function askConfigChanges(c: Conversation): Promise<void> {
       asking.set(change.path, c);
       const answer = await new Promise<boolean | null>((resolve) => {
         c.confirm = { name: 'config', args: '', resolve: (ok, by = 'person') => resolve(by === 'person' ? ok : null) };
-        const request = { name: 'config', args: '', title: `⚠ ${change.file} changed outside flow-assist — apply? (y/n)`, line: change.lines.join('\n'), whole: true, hint: `y applies it now · n puts the accepted settings back and keeps the change beside the file`, at: parkedAt() };
+        // The ask's identity is minted where the request is made: the drawn block, the
+        // `confirm` event and the answer's `askId` all name one ask, on one clock.
+        const request = { name: 'config', args: '', title: `⚠ ${change.file} changed outside flow-assist — apply? (y/n)`, line: change.lines.join('\n'), whole: true, hint: `y applies it now · n puts the accepted settings back and keeps the change beside the file`, ...newAskStamp() };
         c.drawConfirm(request);
         // The settings guard's y/n, not a tool's: a view that closes its panels for a tool's y/n leaves them here.
         c.emit({ type: 'confirm', request, host: true });

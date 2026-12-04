@@ -107,6 +107,14 @@ export type ConfigSource = 'session' | 'local' | 'config' | 'default';
 type ConfigLayers = { base: Record<string, unknown>; local: Record<string, unknown> };
 const LAYERS = new WeakMap<object, ConfigLayers>();
 
+// The file layers a fresh read carries, given to the running config a reload keeps:
+// what `config get`/`configValue` answer afterwards is what the files say now (and what
+// the next start reads), while the values the running process did not take stay old.
+export function rememberLayers(target: Record<string, unknown>, source: Record<string, unknown>): void {
+  const layers = LAYERS.get(source);
+  if (layers) LAYERS.set(target, layers);
+}
+
 // ─── The guard ───────────────────────────────────────────────────────────────
 // Config is the person's, and a command the model runs can write a file as well as
 // anyone. So the host keeps, in its own state (`config.accepted.json`, 0600), the text
@@ -282,6 +290,17 @@ function checkFile(p: string): ConfigChange | null {
     PENDING.delete(p);
     return null;
   }
+  // Another host process may have written the file through the host's own path — the
+  // screen's `config set` writes it in the client while the daemon holds the guard. The
+  // accepted record on disk is the shared word; a model-shell write records nothing
+  // there, so its change is still asked about.
+  const accepted = readAccepted()[path.basename(p)];
+  if (accepted && accepted.hash === hash) {
+    SEEN.set(p, { ...st, hash, content: parseObject(raw) });
+    PENDING.delete(p);
+    DECLINED.delete(p);
+    return null;
+  }
   if (declined?.hash === hash) { DECLINED.set(p, { ...st, hash }); return null; }
   const content = parseObject(raw);
   const keys = changedKeys(seen.content ?? {}, content ?? {});
@@ -431,12 +450,44 @@ function writeSettings(filePath: string, next: Record<string, unknown>, opts: { 
 // a file, which must never carry a session value into it. With the guard armed each
 // file is what the host last accepted (above).
 export function loadConfig(opts?: { localPath?: string; session?: boolean }): Record<string, unknown> {
-  const base = readSettings(configPath()) ?? {};
-  const local = readSettings(opts?.localPath ?? configLocalPath()) ?? {};
+  const read = (p: string): Record<string, unknown> | null => readSettings(p);
+  const base = read(configPath()) ?? {};
+  const local = read(opts?.localPath ?? configLocalPath()) ?? {};
   const merged = deepMerge(structuredClone(base), structuredClone(local));
   if (opts?.session !== false) for (const [key, value] of SESSION) setDeep(merged, key, structuredClone(value));
   LAYERS.set(merged, { base, local });
   return merged;
+}
+
+// The settings files as `serve --reload` reads them: the raw text, parsed, with nothing
+// recorded. A file that exists and is not a JSON object refuses the reload in its own
+// words (`parseObject` null covers no file, a read error and a text that is not an
+// object; only the first two are "no file"). `accept()` is what records the files as
+// accepted — the caller runs it only after the apply succeeds.
+export function readConfigForReload(opts: { localPath?: string } = {}): { ok: true; config: Record<string, unknown>; accept: () => void } | { ok: false; refused: string } {
+  const files: Array<{ path: string; seen: Seen }> = [];
+  let bad: string | null = null;
+  const read = (p: string): Record<string, unknown> => {
+    const seen = observe(p);
+    files.push({ path: p, seen });
+    if (seen.hash !== 'missing' && seen.content === null) {
+      bad ??= `${path.basename(p)} is not a JSON object`;
+      return {};
+    }
+    return seen.content ? structuredClone(seen.content) : {};
+  };
+  const base = read(configPath());
+  const local = read(opts.localPath ?? configLocalPath());
+  if (bad) return { ok: false, refused: `reload: ${bad} — nothing was applied` };
+  const merged = deepMerge(structuredClone(base), structuredClone(local));
+  for (const [key, value] of SESSION) setDeep(merged, key, structuredClone(value));
+  const accept = (): void => {
+    for (const { path: p, seen } of files) {
+      SEEN.set(p, seen);
+      recordAccepted(p, { hash: seen.hash, content: seen.content });
+    }
+  };
+  return { ok: true, config: merged, accept };
 }
 
 // Whether the session holds `key`, a key above it or one under it — then the value

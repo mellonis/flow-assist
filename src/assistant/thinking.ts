@@ -29,6 +29,25 @@ export const EFFORT_LEVELS: Record<ThinkingShape, readonly string[]> = {
   effort: ['low', 'medium', 'high'],
 };
 
+// The word that takes a session back to the model's own thinking effort. Reserved: no
+// level of any shape names it (`EFFORT_LEVELS`).
+export const EFFORT_RESET = 'default';
+// What a model that declares no thinking shape answers: its request carries no thinking
+// field whatever the level, so there is nothing to set.
+export const NO_THINKING_SHAPE = 'effort: this model declares no thinking shape — no thinking field is sent';
+
+// The levels a session may set for a model: `EFFORT_LEVELS` of the shape its `ai.models`
+// entry declares — the shape's own vocabulary, never what `thinkingOf` would make of a
+// word (a toggle model maps every level but `off` to on). A model that declares no shape
+// can say none: null.
+export function effortChoices(ai: unknown, model: string | undefined): readonly string[] | null {
+  const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
+  const models = (a.models && typeof a.models === 'object' ? a.models : {}) as Record<string, unknown>;
+  const entry = models[(model ?? '').trim()];
+  const shape = entry && typeof entry === 'object' ? (entry as { reasoning?: unknown }).reasoning : undefined;
+  return shape === 'effort' || shape === 'toggle' ? EFFORT_LEVELS[shape] : null;
+}
+
 export function thinkingOf(ai: unknown, model: string | undefined, override: string | undefined): Thinking {
   const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
   const id = model?.trim();
@@ -36,11 +55,9 @@ export function thinkingOf(ai: unknown, model: string | undefined, override: str
   const models = (a.models && typeof a.models === 'object' ? a.models : {}) as Record<string, unknown>;
   const entry = models[id];
   if (!entry || typeof entry !== 'object') return undefined;
-  const e = entry as { reasoning?: unknown; effort?: unknown };
-  const shape = e.reasoning;
+  const shape = (entry as { reasoning?: unknown }).reasoning;
   if (shape !== 'effort' && shape !== 'toggle') return undefined;
-  const raw = (typeof override === 'string' && override) || e.effort;
-  const level = typeof raw === 'string' && raw ? raw : undefined;
+  const level = effortLevel(ai, model, override);
   // A level named nowhere sends nothing, whatever the shape: only fields the config
   // declares for the model are ever added to a request.
   if (!level) return undefined;
@@ -48,6 +65,20 @@ export function thinkingOf(ai: unknown, model: string | undefined, override: str
   // The effort vocabulary is the guard's own: a level outside it sends nothing rather
   // than a word the provider refuses.
   return EFFORT_LEVELS.effort.includes(level) ? { shape: 'effort', level } : undefined;
+}
+
+// The thinking effort a turn runs, by NAME: the session's own override, else the
+// `effort` default of the model's own entry (`ai.models.<id>.effort`). Absent when
+// neither one names a level — the provider's own default runs, and a screen shows
+// nothing as chosen. This is the request's effective level; `thinkingOf` maps it onto
+// the shape the model declared.
+export function effortLevel(ai: unknown, model: string | undefined, override: string | undefined): string | undefined {
+  const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
+  const models = (a.models && typeof a.models === 'object' ? a.models : {}) as Record<string, unknown>;
+  const entry = models[(model ?? '').trim()];
+  const e = entry && typeof entry === 'object' ? (entry as { effort?: unknown }).effort : undefined;
+  const level = (typeof override === 'string' && override) || (typeof e === 'string' && e) || undefined;
+  return level || undefined;
 }
 
 // The request fragment: {} | { reasoning_effort: level } | { chat_template_kwargs: { enable_thinking: on } }.

@@ -498,8 +498,9 @@ test('the ended children are remembered as plain data, newest last, twenty at mo
   const ended = first.endedChildren;
   expect(ended).toHaveLength(20);
   expect(ended.map((e) => e.label)).toEqual(Array.from({ length: 20 }, (_, i) => `c${i + 2}`));
-  expect(Object.keys(ended[0]!).sort()).toEqual(['kind', 'label', 'ms', 'outcome', 'tokens']);
+  expect(Object.keys(ended[0]!).sort()).toEqual(['kind', 'label', 'ms', 'node', 'outcome', 'tokens']);
   expect(ended[0]).toMatchObject({ kind: 'subagent', outcome: 'answer', tokens: 42 });
+  expect(typeof ended[0]!.node).toBe('string');
   expect(typeof ended[0]!.ms).toBe('number');
   expect(() => JSON.stringify(ended)).not.toThrow();
   first.close('clear');
