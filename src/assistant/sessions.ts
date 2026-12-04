@@ -58,6 +58,7 @@ import type { ChangeView } from './diff.js';
 import type { TokenUsage } from './agent.js';
 import type { Outcome } from './conversation-types.js';
 import { OUTCOME_AT, outcomeInput } from './outcome.js';
+import type { PromiseItem } from './plan.js';
 
 export const SESSION_VERSION = 1;
 // What the state file keeps of a long conversation: the summary plus this many latest
@@ -88,6 +89,10 @@ export interface Session {
   // How the session's work ended, declared by `set_outcome`; absent — it has not said.
   // Additive: `version` stays 1, and a reader that knows no outcome ignores the key.
   outcome?: Outcome;
+  // The unassigned promises beside the plan: a design source no item carries, open
+  // until a decision closes it, and the closed records with their reasons. Additive
+  // like `outcome`: absent in older sessions, `version` stays 1.
+  promises?: PromiseItem[];
   usage: TokenUsage | null;
   prompts: string[];                   // ↑/↓ history of the field
   draft: string;                       // what was typed and not sent
@@ -455,6 +460,7 @@ export function loadSession(dir: string, id: string): Session | null {
       messages: normalizeViews(normalizeParts(s.messages)),
       summary: typeof s.summary === 'string' ? s.summary : '',
       plan: Array.isArray(s.plan) ? s.plan : [],
+      promises: Array.isArray(s.promises) ? s.promises : undefined,
       outcome: outcomeRead(s.outcome),
       usage: s.usage ?? null,
       prompts: Array.isArray(s.prompts) ? s.prompts.map(String) : [],

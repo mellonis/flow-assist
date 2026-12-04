@@ -52,6 +52,30 @@ test("a session keeps each plan item's source", () => {
   expect(old.c.plan.snapshot()).toEqual([{ id: 't9', text: 'old item', status: 'done' }]);
 });
 
+test('promises ride a save and a load — closed records with their reason too', () => {
+  const dir = tmp();
+  const { c, home } = opened(dir, session());
+  c.plan.exec({ action: 'add', items: [
+    { text: 'count it', source: 'the unread counter' },
+    { text: 'draw it', source: 'the count chip' },
+  ] });
+  c.plan.exec({ action: 'remove', id: 't1' });
+  c.plan.exec({ action: 'remove', id: 't2' });
+  c.plan.exec({ action: 'decide', text: 'the unread counter', reason: 'the counter is cut by design' });
+  const promises = [
+    { source: 'the unread counter', text: 'count it', decision: 'the counter is cut by design' },
+    { source: 'the count chip', text: 'draw it' },
+  ];
+  c.save();
+  const saved = loadSession(home, c.sessionId)!;
+  expect(saved.promises).toEqual(promises);
+  // A later process opens the file: the open promise and the closed record with its
+  // reason come back beside the plan.
+  const back = new Conversation(fakeDeps({ sessionsDir: () => dir }));
+  back.applySession(saved, sessionFingerprint(home, saved.id), home);
+  expect(back.plan.promises()).toEqual(promises);
+});
+
 test('nothing said: no id, no file, and journal lines wait for the first thing kept', () => {
   const dir = tmp();
   const c = new Conversation(fakeDeps({ sessionsDir: () => dir }));

@@ -30,14 +30,30 @@ export interface TodoItem {
   source?: string;
 }
 
+// An unassigned promise: a design source that an item carried and the plan no longer
+// does — the item left without being done, or moved off the source while no other item
+// took it. `text` is the item's text as it last carried the source. `decision` closes
+// the record (the reason the source needs no task): a closed record stays as the audit
+// trail and is not listed; a source that reappears after a decision is a new record.
+export interface PromiseItem {
+  source: string;
+  text: string;
+  decision?: string;
+}
+
 export interface Plan {
   // A defensive copy for a renderer: nothing outside mutates the plan's items.
   snapshot(): TodoItem[];
-  // Empties the plan; ids start again from t1 (a fresh plan has no stale ids).
+  // Every promise record — open and closed — in insertion order; a copy, so nothing
+  // outside mutates the inventory.
+  promises(): PromiseItem[];
+  // Empties the plan; ids start again from t1 (a fresh plan has no stale ids). The
+  // promise inventory is not the plan's items and stays.
   reset(): void;
   // Puts back a plan saved with a session (a restart must not lose it). A saved plan
-  // may carry numeric ids: `5` reads as `t5`.
-  load(items: { id: number | string; text: string; status: string; evidence?: string[]; source?: string }[]): void;
+  // may carry numeric ids: `5` reads as `t5`. `promised` is the inventory saved beside
+  // it, open and closed records alike.
+  load(items: { id: number | string; text: string; status: string; evidence?: string[]; source?: string }[], promised?: PromiseItem[]): void;
   // The `todo` tool. Returns the text the model reads; calls `notify` after a change.
   // `receipts` answers whether a reference backs a claim (./receipts.ts) and is required
   // for any claim of `done` — without it, `done` is refused.
@@ -121,10 +137,42 @@ type DoneClaim = { refs: string[] | undefined } | { refused: string };
 
 export function createPlan(): Plan {
   let items: TodoItem[] = [];
+  let promises: PromiseItem[] = [];
   let nextId = 1;
   const newId = () => `t${nextId++}`;
 
   const render = (): string => (items.length ? describePlan(items) : 'Plan is empty — add items with todo action=add.');
+
+  // A source is the same source ignoring case, as a target is the same text ignoring
+  // case: a re-cased reference claims or releases the record it names.
+  const sameSource = (a: string, b: string | undefined): boolean => !!b && (a === b || a.toLowerCase() === b.toLowerCase());
+  const openPromises = (): PromiseItem[] => promises.filter((p) => !p.decision);
+
+  // The visible inventory — the open records, in insertion order, each by the source
+  // that is carried by no item and the text the item last had. A closed record is the
+  // audit trail and is not listed.
+  const promiseList = (): string => {
+    const open = openPromises();
+    if (!open.length) return 'No unassigned promises.';
+    return `Unassigned promises:\n${open.map((p) => `◇ ${p.source} — ${p.text}`).join('\n')}`;
+  };
+
+  // A source that leaves the plan without being done becomes an open record. One record
+  // per source: a second item sharing it replaces the first, so two items sharing a
+  // source leave one promise. A closed record of the source is history and stays.
+  const releasePromise = (source: string, text: string): void => {
+    const at = promises.findIndex((p) => !p.decision && sameSource(p.source, source));
+    const record: PromiseItem = { source, text };
+    if (at === -1) promises.push(record);
+    else promises[at] = record;
+  };
+
+  // An item that carries a source again claims its open record: the promise belongs to
+  // the plan, not the inventory. A closed record is a decision already made and stays.
+  const claimPromise = (source: string | undefined): void => {
+    if (!source) return;
+    promises = promises.filter((p) => p.decision || !sameSource(p.source, source));
+  };
 
   // A claim of `done` is a claim about finished work, and it carries its evidence: the
   // refs to tool calls the journal recorded with their results, each checked through the
@@ -181,9 +229,11 @@ export function createPlan(): Plan {
 
   return {
     snapshot: () => items.map((t) => ({ ...t, ...(t.evidence ? { evidence: [...t.evidence] } : {}) })),
+    promises: () => promises.map((p) => ({ ...p })),
     reset,
-    load(saved) {
+    load(saved, promised) {
       items = [];
+      promises = [];
       for (const t of Array.isArray(saved) ? saved : []) {
         const id = t ? normalizeId(t.id) : null;
         if (!id || typeof t.text !== 'string' || items.some((x) => x.id === id)) continue;
@@ -198,11 +248,21 @@ export function createPlan(): Plan {
         if (refs.length && item.status === 'done') item.evidence = [...refs];
         items.push(item);
       }
+      // The inventory rides the session beside the plan: open records and the closed
+      // ones with their decisions, in the order they were saved.
+      for (const p of Array.isArray(promised) ? promised : []) {
+        if (!p || typeof p !== 'object') continue;
+        const source = normalizeSource(p.source);
+        const text = typeof p.text === 'string' ? p.text.trim() : '';
+        if (!source || !text) continue;
+        const decision = typeof p.decision === 'string' && p.decision.trim() ? p.decision.trim() : undefined;
+        promises.push(decision ? { source, text, decision } : { source, text });
+      }
       nextId = items.reduce((m, t) => Math.max(m, idNumber(t.id)), 0) + 1;
     },
     exec(args, notify, receipts) {
       const action = String(args.action ?? '').trim();
-      if (action === 'list') return render();
+      if (action === 'list') return openPromises().length ? `${render()}\n${promiseList()}` : render();
       if (action === 'set') {
         // Full-replace (like TodoWrite): the model passes the ENTIRE desired list and
         // the plan is rewritten wholesale. An item whose text is already in the plan
@@ -249,6 +309,18 @@ export function createPlan(): Plan {
           next.push(item);
         }
         items = next;
+        // The sources the old plan carried and the new one does not: a dropped item's
+        // source becomes an open promise, and an item moved off a source releases it
+        // when no new item carries it. A source the new plan carries is claimed below,
+        // so a source still on a live item never sits in the inventory.
+        for (const gone of left) {
+          if (gone.status !== 'done' && gone.source) releasePromise(gone.source, gone.text);
+        }
+        for (const [i, prev] of kept.entries()) {
+          if (!prev?.source || sameSource(prev.source, next[i]!.source)) continue;
+          if (!next.some((t) => t.source && sameSource(prev.source!, t.source))) releasePromise(prev.source, prev.text);
+        }
+        for (const item of next) claimPromise(item.source);
         if (!next.length) nextId = 1;
         notify?.();
         if (!next.length) return 'Plan cleared.';
@@ -291,6 +363,9 @@ export function createPlan(): Plan {
           const source = sources[i];
           if (source) item.source = source;
           items.push(item);
+          // An item naming a source claims its open promise: the design line is carried
+          // by a task again.
+          claimPromise(source);
         }
         notify?.();
         return `Added ${entries.length}. Plan:\n${render()}`;
@@ -323,9 +398,18 @@ export function createPlan(): Plan {
         if (!item) return `Plan item ${String(args.id ?? '')} not found — update needs the item's id.\n${render()}`;
         const named = sourceFor(args.source);
         if ('refused' in named) return named.refused;
+        const priorSource = item.source;
+        const priorText = item.text;
         item.text = text;
         if (named.source) item.source = named.source;
         else delete item.source;
+        // An item moved off its source returns that source to the inventory — with the
+        // text it carried while it answered to it — when no other live item carries it.
+        if (priorSource && !sameSource(priorSource, named.source)
+          && !items.some((t) => t !== item && t.source && sameSource(priorSource, t.source))) {
+          releasePromise(priorSource, priorText);
+        }
+        claimPromise(named.source);
         notify?.();
         return `${describeItem(item)}.`;
       }
@@ -334,15 +418,36 @@ export function createPlan(): Plan {
         if ('error' in hit) return hit.error;
         const removed = items[hit.idx]!;
         items = items.filter((t) => t.id !== removed.id);
+        // A removed item that was not done leaves its source unassigned; a done item's
+        // source is closed by its claim and leaves nothing.
+        if (removed.status !== 'done' && removed.source) releasePromise(removed.source, removed.text);
         notify?.();
         return `Plan item ${removed.id} (${removed.text}) removed.`;
       }
       if (action === 'clear') {
+        for (const t of items) if (t.status !== 'done' && t.source) releasePromise(t.source, t.text);
         reset();
         notify?.();
         return 'Plan cleared.';
       }
-      return 'action is required — list|set|add|start|complete|uncomplete|update|remove|clear.';
+      if (action === 'decide') {
+        // A decision closes an open promise by naming its source (exact, then ignoring
+        // case) or its text, and keeps the reason: a design change is recorded, not
+        // silence. A closed record stays in `promises()` as the audit trail.
+        const text = String(args.text ?? '').trim();
+        const reason = String(args.reason ?? '').trim();
+        if (!reason) return `A decision names its reason — say why this promise needs no task.\n${promiseList()}`;
+        const open = promises.filter((p) => !p.decision);
+        const hit = open.find((p) => p.source === text)
+          ?? open.find((p) => p.source.toLowerCase() === text.toLowerCase())
+          ?? open.find((p) => p.text === text)
+          ?? open.find((p) => p.text.toLowerCase() === text.toLowerCase());
+        if (!hit) return `No unassigned promise named "${text}".\n${promiseList()}`;
+        hit.decision = reason;
+        notify?.();
+        return `Promise closed — ${hit.source}: ${reason}.`;
+      }
+      return 'action is required — list|set|add|start|complete|uncomplete|update|remove|clear|decide.';
     },
   };
 }

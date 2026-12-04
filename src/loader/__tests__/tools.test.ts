@@ -97,6 +97,15 @@ test('the todo schema names source on add, set and update entries', () => {
   expect(String(params.properties.source.description)).toContain('<no source>');
 });
 
+test('todo takes a decide action with a reason', () => {
+  const reg = assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
+  const todo = reg.tools.find((t) => t.function.name === 'todo')!;
+  const params = todo.function.parameters as { properties: Record<string, any> };
+  expect(params.properties.action.enum).toContain('decide');
+  expect(params.properties.reason).toBeDefined();
+  expect(String(params.properties.reason.description)).toContain('reason');
+});
+
 // The resolver a conversation's journal builds (src/assistant/receipts.ts): one recorded
 // call, `call_1`, that a claim of `done` names.
 const oneReceipt = () => journalReceipts([callEndEvent({ id: 'call_1', name: 'run_command', args: {}, outcome: 'ok', detail: 'ran' }, {})]);

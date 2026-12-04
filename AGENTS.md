@@ -779,8 +779,13 @@ past incident may motivate a rule; keep the rule, drop the incident.
   screen is what the person and the model each read as something else). **Every
   entry that creates or changes an item names its `source`** — the design line in
   a few words, or `<no source>` — and the plan echoes it as `[← source]`; it is
-  saved and loaded with the item, never defaulted. **A
-  transition into `done` carries evidence** — the ids of the tool calls that
+  saved and loaded with the item, never defaulted. **An item that leaves the plan
+  without being done** (`remove`, `clear`, a `set` that omits it) leaves its source
+  as an **unassigned promise** — one open record per source, kept beside the plan in
+  `Session.promises?`; an item naming that source claims it back, and `todo decide`
+  closes it with a `reason` (the record keeps the decision and stops being listed).
+  A source another live item still carries is not unassigned, and a `done` item
+  leaves none. **A transition into `done` carries evidence** — the ids of the tool calls that
   finished the item, each answered against the session's journal
   (`receipts.ts`: the record survives a compaction and a restart) — and is
   refused without them; a `set` batch is all-or-nothing, and an already-`done`

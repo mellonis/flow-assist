@@ -298,6 +298,177 @@ test('an item keeps its source across save and load, and a legacy item loads wit
   expect(legacy.snapshot()).toEqual([{ id: 't1', text: 'x', status: 'done' }]);
 });
 
+test("a dropped item's source becomes an unassigned promise", () => {
+  // `remove`: the source the item carried returns as an open record, with its text.
+  const removed = createPlan();
+  removed.exec({ action: 'add', items: [{ text: 'count it', source: 'the unread counter' }] });
+  removed.exec({ action: 'remove', id: 't1' });
+  expect(removed.promises()).toEqual([{ source: 'the unread counter', text: 'count it' }]);
+  expect(removed.exec({ action: 'list' })).toBe(
+    'Plan is empty — add items with todo action=add.\nUnassigned promises:\n◇ the unread counter — count it',
+  );
+  // `set` that omits the text: the omitted item leaves its source behind; the kept
+  // item carries its own.
+  const omitted = createPlan();
+  omitted.exec({ action: 'add', items: [
+    { text: 'count it', source: 'the unread counter' },
+    { text: 'draw it', source: 'the count chip' },
+  ] });
+  omitted.exec({ action: 'set', todos: [{ text: 'draw it', source: 'the count chip' }] });
+  expect(omitted.promises()).toEqual([{ source: 'the unread counter', text: 'count it' }]);
+  // `clear`: every sourced item that was not done leaves its source.
+  const cleared = createPlan();
+  cleared.exec({ action: 'add', items: [{ text: 'count it', source: 'the unread counter' }] });
+  cleared.exec({ action: 'clear' });
+  expect(cleared.snapshot()).toEqual([]);
+  expect(cleared.promises()).toEqual([{ source: 'the unread counter', text: 'count it' }]);
+});
+
+test("an item naming a promise's source claims it back", () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', items: [{ text: 'count it', source: 'the unread counter' }] });
+  plan.exec({ action: 'remove', id: 't1' });
+  expect(plan.promises()).toHaveLength(1);
+  // A real source claims its open record — the promise belongs to the plan again.
+  plan.exec({ action: 'add', text: 'count it again', source: 'the unread counter' });
+  expect(plan.promises()).toEqual([]);
+  expect(plan.exec({ action: 'list' })).not.toContain('Unassigned promises');
+  // The claim matches a source ignoring case, as a target does.
+  plan.exec({ action: 'remove', id: 't1' });
+  plan.exec({ action: 'add', text: 'count it once more', source: 'The Unread Counter' });
+  expect(plan.promises()).toEqual([]);
+});
+
+test('an update to <no source> releases its source to the inventory', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', text: 'count it', source: 'the unread counter' });
+  plan.exec({ action: 'update', id: 't1', text: 'count the unread items', source: '<no source>' });
+  expect(plan.snapshot()[0]!.source).toBeUndefined();
+  // The promise keeps the text the item carried while it answered to the source.
+  expect(plan.promises()).toEqual([{ source: 'the unread counter', text: 'count it' }]);
+});
+
+test('moving to another source releases the old one', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', text: 'count it', source: 'the unread counter' });
+  plan.exec({ action: 'update', id: 't1', text: 'count it', source: 'the count chip' });
+  expect(plan.snapshot()[0]!.source).toBe('the count chip');
+  expect(plan.promises()).toEqual([{ source: 'the unread counter', text: 'count it' }]);
+  // A source another live item still carries is not unassigned.
+  const shared = createPlan();
+  shared.exec({ action: 'add', items: [
+    { text: 'a', source: 'one design line' },
+    { text: 'b', source: 'one design line' },
+  ] });
+  shared.exec({ action: 'update', id: 't1', text: 'a', source: 'another design line' });
+  expect(shared.promises()).toEqual([]);
+});
+
+test('a done item leaves no promise behind', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', text: 'ship it', source: 'the unread counter' });
+  plan.exec({ action: 'complete', id: 't1', evidence: ['call_1'] }, undefined, recorded('call_1'));
+  plan.exec({ action: 'remove', id: 't1' });
+  expect(plan.promises()).toEqual([]);
+  // The same on `clear`: a finished source is closed by its claim, not unassigned.
+  const cleared = createPlan();
+  cleared.exec({ action: 'add', text: 'ship it', source: 'the unread counter' });
+  cleared.exec({ action: 'complete', id: 't1', evidence: ['call_1'] }, undefined, recorded('call_1'));
+  cleared.exec({ action: 'clear' });
+  expect(cleared.promises()).toEqual([]);
+  // And on a `set` that omits the done item.
+  const omitted = createPlan();
+  omitted.exec({ action: 'add', items: [
+    { text: 'ship it', source: 'the unread counter' },
+    { text: 'draw it', source: 'the count chip' },
+  ] });
+  omitted.exec({ action: 'complete', id: 't1', evidence: ['call_1'] }, undefined, recorded('call_1'));
+  omitted.exec({ action: 'set', todos: [{ text: 'draw it', source: 'the count chip' }] });
+  expect(omitted.promises()).toEqual([]);
+});
+
+test('a decision closes a promise and keeps its reason, the record stays', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', items: [
+    { text: 'count it', source: 'the unread counter' },
+    { text: 'draw it', source: 'the count chip' },
+  ] });
+  plan.exec({ action: 'remove', id: 't1' });
+  plan.exec({ action: 'remove', id: 't2' });
+  // Resolve by source, exactly.
+  expect(plan.exec({ action: 'decide', text: 'the unread counter', reason: 'the counter is cut by design' }))
+    .toContain('the unread counter');
+  expect(plan.promises()).toEqual([
+    { source: 'the unread counter', text: 'count it', decision: 'the counter is cut by design' },
+    { source: 'the count chip', text: 'draw it' },
+  ]);
+  // A closed record is not listed; the open one still is.
+  const listed = plan.exec({ action: 'list' });
+  expect(listed).toContain('Unassigned promises:\n◇ the count chip — draw it');
+  expect(listed).not.toContain('◇ the unread counter');
+  // Resolve by the promise's text, ignoring case.
+  plan.exec({ action: 'decide', text: 'Draw It', reason: 'the chip is enough' });
+  expect(plan.promises()[1]!.decision).toBe('the chip is enough');
+  expect(plan.exec({ action: 'list' })).not.toContain('Unassigned promises');
+});
+
+test('deciding on nothing named is refused, and a decision without a reason is refused', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', text: 'count it', source: 'the unread counter' });
+  plan.exec({ action: 'remove', id: 't1' });
+  const inventory = 'Unassigned promises:\n◇ the unread counter — count it';
+  expect(plan.exec({ action: 'decide', text: 'no such promise', reason: 'because' }))
+    .toBe(`No unassigned promise named "no such promise".\n${inventory}`);
+  expect(plan.exec({ action: 'decide', text: 'the unread counter' }))
+    .toBe(`A decision names its reason — say why this promise needs no task.\n${inventory}`);
+  // Neither refusal changed the record.
+  expect(plan.promises()).toEqual([{ source: 'the unread counter', text: 'count it' }]);
+});
+
+test('two items sharing a source leave one promise when both drop', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', items: [
+    { text: 'count it', source: 'the unread counter' },
+    { text: 'draw it', source: 'the unread counter' },
+  ] });
+  plan.exec({ action: 'remove', id: 't1' });
+  // One record per source: the shared source has one promise, with the last text.
+  expect(plan.promises()).toEqual([{ source: 'the unread counter', text: 'count it' }]);
+  plan.exec({ action: 'remove', id: 't2' });
+  expect(plan.promises()).toEqual([{ source: 'the unread counter', text: 'draw it' }]);
+});
+
+test('a decided promise whose source reappears is a new promise — the decision is not swallowed', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', text: 'count it', source: 'the unread counter' });
+  plan.exec({ action: 'remove', id: 't1' });
+  plan.exec({ action: 'decide', text: 'the unread counter', reason: 'the counter is cut by design' });
+  const closed = plan.promises()[0]!;
+  expect(closed.decision).toBe('the counter is cut by design');
+  // The source comes back on an item: the claim leaves the closed record alone.
+  plan.exec({ action: 'add', text: 'count it after all', source: 'the unread counter' });
+  expect(plan.promises()).toEqual([closed]);
+  // Leaving again opens a NEW record beside the decision.
+  plan.exec({ action: 'remove', id: 't1' });
+  expect(plan.promises()).toEqual([closed, { source: 'the unread counter', text: 'count it after all' }]);
+});
+
+test('list shows the open promises under the plan, in the order they were left', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', items: [
+    { text: 'count it', source: 'the unread counter' },
+    { text: 'draw it', source: 'the count chip' },
+  ] });
+  plan.exec({ action: 'remove', id: 't2' });
+  plan.exec({ action: 'remove', id: 't1' });
+  expect(plan.exec({ action: 'list' })).toBe([
+    'Plan is empty — add items with todo action=add.',
+    'Unassigned promises:',
+    '◇ the count chip — draw it',
+    '◇ the unread counter — count it',
+  ].join('\n'));
+});
+
 test('the todo schema takes evidence as a list of ids or one id', () => {
   assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as never });
   const def = chatToolDefs().find((t) => t.function.name === 'todo')!;

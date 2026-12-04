@@ -99,10 +99,12 @@ export function snapshotSession(c: Conversation): Session {
   ensureSessionId(c);
   const rows = c.currentRows() as Record<string, unknown>[];
   if (!c.title) c.title = sessionTitle(rows);
+  const promises = c.plan.promises();
   return {
     version: SESSION_VERSION, id: c.sessionId, title: c.title, createdAt: c.createdAt, updatedAt: new Date().toISOString(),
     messages: rows, api: c.api as unknown as Record<string, unknown>[],
     summary: c.summary, plan: c.plan.snapshot(), usage: c.usage,
+    ...(promises.length ? { promises } : {}),
     ...(c.outcome ? { outcome: c.outcome } : {}),
     // What the field holds, as a session keeps it: a /command, a !command or a bang
     // level is being run, not drafted (the chat's `ViewPort.draft`).
@@ -397,7 +399,7 @@ export function applySession(c: Conversation, s: Session, fingerprint: SessionFi
   // A summary saved with tool-call markup in it is read without it: it rides in every
   // later system context.
   c.summary = stripToolMarkup(s.summary ?? '');
-  c.plan.load(s.plan);
+  c.plan.load(s.plan, s.promises);
   c.outcome = s.outcome;                 // how the session's work ended; absent — it has not said
   c.toolSet.load(s.tools);
   c.resetLiveViews(); // no live view tracked: the session's views are as saved

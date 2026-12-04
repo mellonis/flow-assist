@@ -235,6 +235,25 @@
     line with `[← source]` after the state word when one is stored, so `todo list` always
     restates what is stored. The source rides `snapshot()`, the session file and `load()`,
     and a session saved before sources existed loads with none.
+  - **Unassigned promises.** A source that leaves the plan without its item being
+    `done` — `remove`, `clear`, or a `set` that omits the item — stays as an open
+    record beside the plan (`PromiseItem`: `{ source, text }`, `text` the item's last
+    text while it carried the source), one record per source: a second item sharing
+    it replaces the first, so two items sharing a source leave one promise. An item
+    `add`ed, `set` or `update`d naming a real source claims that source's open record
+    back — the promise belongs to the plan again. An item moved to `<no source>` or
+    another source releases the old one as an open record when no other live item
+    carries it; a `done` item leaves none (its claim is closed by its evidence).
+    `todo decide` names an open record by its `source` or its `text` (exact, then
+    ignoring case) and carries a `reason`; the record keeps `decision` and stays in
+    `promises()` as the audit trail, no longer listed, and a source that reappears
+    after a decision is a NEW record — the decision is not swallowed. Refused, the
+    inventory rendered after the message and nothing changed: a name no open record
+    answers (`No unassigned promise named "…".`) or no reason (`A decision names its
+    reason — say why this promise needs no task.`). `todo list` appends, when open
+    records exist, `Unassigned promises:` and `◇ source — text` per open record. The
+    records ride `promises()`, the session file (`promises?`, open and closed alike)
+    and `load()`, and a session saved before them loads with none.
   - **Evidence for `done`.** A claim of `done` — `complete`, or a `set` entry
     reaching `done` — names `evidence`: the ids of the tool calls that finished the
     work (root on `complete`, per entry in `todos`; one id reads as a list of one).

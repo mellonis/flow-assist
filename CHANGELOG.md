@@ -13,6 +13,14 @@ What each version of flow-assist brought, newest first. The version is the one i
   echoes each stored source as `[← source]`, and the source is saved with the session
   and loaded back with its item.
 
+- **A dropped design line becomes an unassigned promise.** An item that leaves the
+  plan without being done — `remove`, `clear`, or a `set` that omits it — leaves its
+  `source` as an open promise beside the plan, one record per source, so a design line
+  cannot quietly vanish. An item naming that source claims it back; `todo decide`
+  closes one with a `reason` (kept as the record's decision, no longer listed), and
+  `todo list` shows the open promises under the plan. Promises and their decisions
+  are saved with the session and loaded back.
+
 - **A receipt resolves against the journal.** A claim's receipt is a reference to a
   tool call; it backs the claim when the session's journal recorded that call's result —
   the record that survives a compaction and a restart, where the live tool-result
