@@ -23,6 +23,9 @@ test('the screen names no conversation or registry, reads no live state, and hol
   // declared fields onto the live object behind it.
   expect(code).not.toMatch(/services\.brain\b|stateFiles/);
   expect(code).not.toMatch(/workOwner\(\)\s+as\b/);
+  // The child path maps the wire's row to the screen's row; an `as never` on any of its
+  // calls would silence the type door that keeps the two shapes honest.
+  expect(code).not.toMatch(/agentsPanelRows\([^)]*\bas never|subagentListing\([^)]*\bas never|stopTargetIndex\([^)]*\bas never|tellTargetIndex\([^)]*\bas never|watchState\([^)]*\bas never/);
   // What it holds is the handle, made for the brain's id.
   expect(code).toContain('new ChatTarget(client');
 });
