@@ -765,6 +765,17 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             else answer(peer, n);
             return;
           }
+          case 'attachImage': {
+            // The person attached an image: the PATH crosses the socket, never the bytes.
+            // The brain reads the file, checks it and keeps the ref; a path it cannot read
+            // as an image is refused in the loader's own words.
+            if (!id) { refuse(peer, n, 'attachImage: an id is required'); return; }
+            if (typeof req.path !== 'string' || !req.path.trim()) { refuse(peer, n, 'attachImage: a path is required'); return; }
+            const attached = await hub!.attachImage(id, req.path);
+            if ('refused' in attached) refuse(peer, n, redactSecrets(attached.refused));
+            else answer(peer, n, { image: attached.n });
+            return;
+          }
           case 'exportSession': {
             // `/export`: the session as a markdown document, rendered here from its
             // journal. The text is capped by the brain, and redacted like every line.

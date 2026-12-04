@@ -560,6 +560,35 @@
       ],
       "type": "object"
     },
+    "AttachImageRequest": {
+      "additionalProperties": {},
+      "description": "An image the person attached, by the path they chose; the brain reads the file.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "attachImage",
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "path"
+      ],
+      "type": "object"
+    },
     "AttachRequest": {
       "additionalProperties": {},
       "properties": {
@@ -1746,6 +1775,9 @@
         },
         "id": {
           "type": "string"
+        },
+        "image": {
+          "type": "number"
         },
         "jobs": {
           "items": {
@@ -3736,6 +3768,9 @@
         },
         {
           "$ref": "#/$defs/NoteRequest"
+        },
+        {
+          "$ref": "#/$defs/AttachImageRequest"
         }
       ]
     },

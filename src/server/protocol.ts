@@ -429,6 +429,11 @@ export interface MemoryData {
   projectLabel: string;
 }
 
+// What attaching an image did: the token number the field inserts (`[Image #n]`), or a
+// refusal in the brain's own words (a missing file, a file that is not an image, one over
+// the limit). The client sends the PATH the person chose; the brain reads the file.
+export type AttachImageOutcome = { ok: true; n: number } | { refused: string };
+
 // A session rendered for `/export`: its title and the whole markdown document, as the
 // brain renders it from the journal (each subagent's folded where it began) or, for a
 // session with none, from what its state holds. The client writes it where the person
@@ -624,6 +629,11 @@ export interface BrainClient {
   // `/memory`'s listing, `/export`'s path). Display only, and the brain's to keep: it is
   // a row of the session as every note the host says is, never the person's words.
   note(id: string, text: string): Promise<WriteOutcome>;
+  // An image the person attached, by the PATH they gave: the brain reads the file (the
+  // person's own keystroke is the force that lets the host read it as an image), checks
+  // its magic bytes and size, and keeps the ref — `images/<sha256>.<ext>`, the session
+  // never holding base64. Only the path crosses the wire, never the bytes.
+  attachImage(id: string, path: string): Promise<AttachImageOutcome>;
   // The person's own `!command` and `!cmd &`, run where the brain runs: its directory,
   // its roots and its process. The block and its output cross the stream as today's
   // `shell`/`shell-out`/`shell-end` rows; the answer says only whether the verb took the

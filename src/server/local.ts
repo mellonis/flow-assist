@@ -20,6 +20,7 @@ import { cleanCutApi, closeOpenTurn } from '../assistant/btw.js';
 import { backgroundCommand } from '../assistant/background-bang.js';
 import { abortInteractiveRun, landInteractiveRun, startBackgroundShell, startInteractiveRun } from '../assistant/conversation-shell.js';
 import { redactSecrets } from '../assistant/secrets.js';
+import { imageLimits, loadImageFile } from '../assistant/images.js';
 import { capItems, cleanItem, type ContextItem } from '../assistant/screen-context.js';
 import { scheduleChild } from '../assistant/child-schedule.js';
 import { acceptFact } from '../assistant/memory-trust.js';
@@ -29,7 +30,7 @@ import { exportMarkdown, readJournal, rowOf, type JournalEvent } from '../assist
 import { journalPath, subJournalPath } from '../assistant/sessions.js';
 import { cdChatTarget } from '../assistant/shell.js';
 import { keepSpoke } from '../assistant/conversation-session.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildrenData, ChildRow, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ExportOutcome, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildrenData, ChildRow, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ExportOutcome, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import { capExport, emptyDraw } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
@@ -726,6 +727,22 @@ export class LocalBrainClient implements BrainClient {
       c.pushNote(text);
       c.noticeStateChange();
       return { ok: true };
+    });
+  }
+
+  // The person attached an image by its path: the brain reads the file the person chose,
+  // checks its magic bytes and the limit, and keeps the ref in the conversation (the bytes
+  // read once, here, are the ones sent). A path it cannot read as an image is refused in
+  // the loader's own words.
+  async attachImage(id: string, spelled: string): Promise<AttachImageOutcome> {
+    return this.write(() => {
+      if (typeof spelled !== 'string' || !spelled.trim()) return { refused: 'attachImage: a path is required' };
+      const c = this.session('attachImage', id);
+      const limits = imageLimits(c.deps.config().ai);
+      if (!limits.enabled) return { refused: 'attachImage: images are off — config set ai.images.enabled true' };
+      const loaded = loadImageFile(spelled, c.shell.cwd(), limits.maxBytes);
+      if (!loaded.ok) return { refused: `attachImage: ${loaded.error}` };
+      return { ok: true, n: c.attachImage(loaded) };
     });
   }
 

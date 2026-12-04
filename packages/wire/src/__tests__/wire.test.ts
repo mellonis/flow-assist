@@ -120,6 +120,7 @@ const requests: Record<string, Record<string, unknown>> = {
   acceptMemory: { n: 74, op: 'acceptMemory', id: 's1', facts: [{ scope: 'global', id: 'f2', hash: 'abc' }] },
   exportSession: { n: 75, op: 'exportSession', id: 's1' },
   note: { n: 76, op: 'note', id: 's1', text: 'now in /project' },
+  attachImage: { n: 77, op: 'attachImage', id: 's1', path: '/project/shot.png' },
 };
 
 // Every reply the daemon writes today (src/server/daemon.ts): one per answer shape.
@@ -145,6 +146,7 @@ const replies: Record<string, Record<string, unknown>> = {
   children: { n: 68, ok: true, children: { running: [{ node: 'n1', label: 'review', kind: 'subagent', status: 'working' }], ended: [{ label: 'earlier', kind: 'task', outcome: 'answer' }] } },
   memory: { n: 72, ok: true, memory: { global: [{ scope: 'global', id: 'f1', text: 'likes tea' }], project: [], projectLabel: '~/p/app' } },
   exportSession: { n: 75, ok: true, title: 'A conversation', text: '# A conversation\n' },
+  attachImage: { n: 77, ok: true, image: 1 },
   engine: {
     n: 30,
     ok: true,

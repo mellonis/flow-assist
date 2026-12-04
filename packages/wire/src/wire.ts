@@ -548,6 +548,7 @@ const ForgetMemoryRequest = request({ op: z.literal('forgetMemory'), id: z.strin
 const AcceptMemoryRequest = request({ op: z.literal('acceptMemory'), id: z.string(), facts: z.array(z.looseObject({ scope: z.enum(['global', 'project']), id: z.string(), hash: z.string() })) }).meta({ id: 'AcceptMemoryRequest' });
 const ExportSessionRequest = request({ op: z.literal('exportSession'), id: z.string() }).meta({ id: 'ExportSessionRequest' });
 const NoteRequest = request({ op: z.literal('note'), id: z.string(), text: z.string() }).meta({ id: 'NoteRequest' });
+const AttachImageRequest = request({ op: z.literal('attachImage'), id: z.string(), path: z.string() }).meta({ id: 'AttachImageRequest', description: 'An image the person attached, by the path they chose; the brain reads the file.' });
 
 export const WireRequest = z.discriminatedUnion('op', [
   SnapshotRequest, AttachRequest, SubscribeRequest, EventsRequest,
@@ -560,7 +561,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   TakeBackLastRequest, RestoreQueueRequest,
   ShellRequest, JobsRequest, KillJobRequest, ShellEnvRequest, InteractiveStartRequest, RecordInteractiveRequest, InteractiveAbortRequest,
   OpenSessionRequest, ShowRequest, CompactRequest, BtwRequest, SetCwdRequest, StartChildRequest, ChildrenRequest, TellChildRequest, StopChildRequest,
-  MemoryRequest, ForgetMemoryRequest, AcceptMemoryRequest, ExportSessionRequest, NoteRequest,
+  MemoryRequest, ForgetMemoryRequest, AcceptMemoryRequest, ExportSessionRequest, NoteRequest, AttachImageRequest,
 ]).meta({ id: 'WireRequest', description: 'One request: a verb and its arguments, matched to its reply by `n`.' });
 
 // ─── the answer ─────────────────────────────────────────────────────────────
@@ -589,8 +590,9 @@ const OkReply = z.looseObject({
   // The children a conversation runs, and the person's memory as `/memory` reads it.
   children: ChildrenData.optional(),
   memory: MemoryData.optional(),
-  // `/export`'s title (the markdown rides `text`).
+  // `/export`'s title (the markdown rides `text`), and the token an attachment got.
   title: z.string().optional(),
+  image: z.number().optional(),
   outcome: AnswerOutcome.optional(),
 }).meta({ id: 'OkReply' });
 

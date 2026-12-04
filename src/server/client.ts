@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ConvDraw, ConversationInfo, EngineState, ExportOutcome, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ConvDraw, ConversationInfo, EngineState, ExportOutcome, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { capExport, emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -577,6 +577,30 @@ export class SocketBrainClient implements BrainClient {
     return this.writeOp('note', { op: 'note', id, text });
   }
 
+  // The person attached an image by its path: only the path crosses the wire; the brain
+  // reads the file and answers the token number. An action: a lost frame is refused, never
+  // retried (the file may have been read once already).
+  attachImage(id: string, path: string): Promise<AttachImageOutcome> {
+    return new Promise<AttachImageOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'attachImage', id, path };
+      this.pending.set(n, {
+        body,
+        take: (got) => {
+          if (typeof got.image !== 'number') {
+            resolve({ refused: 'attachImage: the daemon answered without the token' });
+            return;
+          }
+          resolve({ ok: true, n: got.image });
+        },
+        refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'attachImage: the daemon refused the request' }),
+        fail: (e) => resolve({ refused: `attachImage: ${e.message}` }),
+        lost: () => resolve({ refused: 'attachImage: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+
   // `/export` is a read of the session as a document: a drop asks again, and the text is
   // capped before it ever reaches the screen (the brain caps too; a wagon-1 daemon that
   // does not is still held to the same ceiling here).
@@ -1050,7 +1074,7 @@ export class SocketBrainClient implements BrainClient {
   private heard(line: string): void {
     let got: {
       push?: string; snapshot?: BrainSnapshot; event?: BrainEvent;
-      n?: number; ok?: boolean; error?: string; stale?: true; outcome?: AnswerOutcome; conversations?: ConversationInfo[]; rows?: Array<{ id: string; rows: RowData[] }>; state?: AskState; sessions?: SessionRow[]; children?: ChildrenData; memory?: MemoryData; title?: string; cwd?: string; node?: string;
+      n?: number; ok?: boolean; error?: string; stale?: true; outcome?: AnswerOutcome; conversations?: ConversationInfo[]; rows?: Array<{ id: string; rows: RowData[] }>; state?: AskState; sessions?: SessionRow[]; children?: ChildrenData; memory?: MemoryData; title?: string; cwd?: string; node?: string; image?: number;
     };
     try { got = JSON.parse(line) as typeof got; } catch { return; }
     if (got.push === 'snapshot' && got.snapshot) { this.snap = got.snapshot; this.tell(); return; }

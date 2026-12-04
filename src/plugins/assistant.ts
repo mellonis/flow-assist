@@ -1968,15 +1968,26 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return { images: true, loaded: loaded as LoadedOk[], refusal: null };
           };
           const attach = (loaded: LoadedOk[], base: { value: string; cursor: number }) => {
-            let at = base;
-            for (const l of loaded) at = insertToken(at.value, at.cursor, conv.attachImage(l));
-            tabRef.current = null;
-            histAt.current = null;
-            setInput(at.value); inputRef.current = at.value;
-            setCursor(at.cursor); cursorRef.current = at.cursor;
-            setError(null);
-            disarmEsc();
-            host.notify();
+            // The attachment is the brain's: the PATH the person chose goes over the
+            // door, and the brain reads the file and answers the token the field inserts.
+            // The reply belongs to the conversation it was asked of.
+            const id = convRef.current!.key;
+            void (async () => {
+              let at = base;
+              for (const l of loaded) {
+                const fate = await client.attachImage(id, l.ref.path);
+                if (convRef.current?.key !== id) return;
+                if ('refused' in fate) { setError(`not attached: ${redactSecrets(fate.refused)}`); host.notify(); return; }
+                at = insertToken(at.value, at.cursor, fate.n);
+              }
+              tabRef.current = null;
+              histAt.current = null;
+              setInput(at.value); inputRef.current = at.value;
+              setCursor(at.cursor); cursorRef.current = at.cursor;
+              setError(null);
+              disarmEsc();
+              host.notify();
+            })();
           };
           // A paste that is paths, all of them images, attaches them. true — handled; false
           // — the paste is text and goes in as it is (after a refusal is said, too: the

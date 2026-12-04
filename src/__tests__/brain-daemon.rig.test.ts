@@ -1324,6 +1324,35 @@ test('/export renders the session on the brain: the title and the words it holds
   expect(await client.exportSession('empty')).toEqual({ refused: 'exportSession: no live conversation empty' });
 }, 30_000);
 
+test('an image is attached by its path on the wire: the brain reads it, and a bad path refuses honestly', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'ready' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+  await listening(daemon);
+  await client.send('desk', 'ready');
+  await settleUntil(() => ends.length === 1, 20_000);
+
+  // A real 1x1 png, in the shell's world; only its path crosses the socket.
+  const root = path.join(daemon.dir, 'root');
+  const shot = path.join(root, 'shot.png');
+  fs.writeFileSync(shot, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+  const attached = await client.attachImage('desk', shot);
+  expect(attached).toEqual({ ok: true, n: 1 });
+  // A file the brain cannot read as an image, and one that is not there, refuse in the
+  // loader's own words — never a silent attach.
+  const text = path.join(root, 'notes.txt');
+  fs.writeFileSync(text, 'not an image');
+  const notImage = await client.attachImage('desk', text);
+  expect('refused' in notImage && notImage.refused).toContain('is not an image');
+  expect(await client.attachImage('desk', path.join(root, 'gone.png'))).toMatchObject({ refused: expect.stringContaining('no such file') });
+  // The token the brain answered is the one the next attachment continues from.
+  expect(await client.attachImage('desk', shot)).toEqual({ ok: true, n: 2 });
+}, 30_000);
+
 test('the daemon holds the session lock; a second serve on the same state dir refuses to start', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());
