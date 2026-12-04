@@ -35,7 +35,8 @@ import { CELL_FREE, CELL_FULL, CONTEXT_WARN_AT, GRID_COLS, GRID_ROWS, contextFoo
 import { formatBytes, pickerGroups, pickerSelected, rowStatus, type PickerState } from '../assistant/session-picker.js';
 import { runMark, tildePath } from '../assistant/shell.js';
 import { formatDuration } from '../assistant/duration.js';
-import { sessionWhen, type SessionRow } from '../assistant/sessions.js';
+import { sessionWhen } from '../assistant/session-text.js';
+import type { SessionRow } from '../server/protocol.js';
 import { Fragment, createContext, createElement as h, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { nextGrapheme, rowIndexAt, wrapText } from '@flowtty/core';
 // The inline piece of ONE line of text (the `Span` named below is the local type of a

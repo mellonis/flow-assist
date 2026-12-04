@@ -3372,7 +3372,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // being left is written first, so it is on the list to come back to, and
                 // the list is the brain's own read.
                 persist(convId());
-                const all = await refreshPickerRows();
+                // A read that fails is the chat's own error line, as at every other call:
+                // `/resume` awaited here, so a rejection would otherwise be unhandled.
+                let all: SessionRow[];
+                try { all = await refreshPickerRows(); } catch (e) { pickerReadFailed(e); return; }
                 const list = projectSessions(all, snap.project ?? null);
                 const n = Number(arg.trim());
                 if (!arg.trim()) {

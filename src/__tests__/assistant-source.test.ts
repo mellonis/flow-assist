@@ -49,6 +49,34 @@ test('the session list and its records are the brain\'s: the screen never lists 
   expect(code).toContain('client.maintain()');
 });
 
+test('no screen-path module value-imports the session store directly', () => {
+  // The modules the client process runs on the screen path: the chat plugin and the views
+  // it draws. This proves NO DIRECT value import of the session store (`sessions.js`) in
+  // any of them; it does not prove the whole module graph, since a module they import may
+  // reach the store through its own imports. `sessionWhen` and `SessionRow` come from the
+  // pure/type modules so the screen never needs the store's file.
+  const views = path.join(import.meta.dir, '..', 'views');
+  const screenPath = [
+    path.join(import.meta.dir, '..', 'plugins', 'assistant.ts'),
+    ...fs.readdirSync(views)
+      .filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts'))
+      .sort()
+      .map((name) => path.join(views, name)),
+  ];
+  for (const file of screenPath) {
+    const text = fs.readFileSync(file, 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+    const imports = text.match(/\bimport\s+(?:type\s+)?[\s\S]*?from\s+'[^']+';/g) ?? [];
+    const valueImport = imports.some((statement) =>
+      /from\s+'[^']*\/sessions\.js'/.test(statement) && !/^import\s+type\b/.test(statement));
+    expect({ file: path.relative(path.join(import.meta.dir, '..'), file), valueImport }).toEqual({
+      file: path.relative(path.join(import.meta.dir, '..'), file),
+      valueImport: false,
+    });
+  }
+});
+
 test('the App builds no brain: the one door is the client it is handed', () => {
   // The flip's eviction: the runtime's screen is a client of the machine's brain. A
   // local brain would put a second one behind the screen; the in-process door lives in
