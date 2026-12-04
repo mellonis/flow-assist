@@ -14,9 +14,10 @@ test("the screen's queue, plan, history and cwd never reach a live Conversation"
   // side or a verb, never from the object this process may not hold.
   const live = /\bconv(?:Ref\.current!?)?\.(queue\b|queueWait\(|inTurn\b|takeBackLast\(|restoreQueue\(|prompts\b|plan\b)/;
   expect({ found: live.exec(source)?.[0] }).toEqual({ found: undefined });
-  // The engine verb is a fresh read outside a push — the `/cd` note — not a per-movement
-  // round trip (the plan, the history and the cwd ride the pushed read side).
-  expect(source.match(/client\.engine\(/g)?.length).toBe(1);
+  // The queue, the plan, the history and the shell's directory ride the pushed snapshot:
+  // the screen makes no engine round trip at all. A read re-added here would be caught by
+  // this count before it could become a per-movement call.
+  expect(source.match(/client\.engine\(/g)?.length ?? 0).toBe(0);
 });
 
 test("the screen's lifecycle is the client's: it saves, closes, forks and names by verb", () => {
