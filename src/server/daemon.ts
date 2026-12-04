@@ -226,11 +226,15 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
         while (c.parent) c = c.parent;
         return hub!.idFor(c);
       },
-      push: (event) => broadcast({ push: 'event', event }),
+      push: (event) => broadcast({ push: 'event', event: redactDeep(event) }),
     });
     (daemonServices as Record<string, unknown>).screens = createRemoteScreens({
       plugins,
       builtins: BUILTIN_PLUGINS,
+      // `loadPlugins` hands this list only trusted, finished plugins: one it skipped is
+      // absent, so the remote door's "no plugin X is loaded" is the truth for it. A
+      // plugin the CLIENT disabled is its own runtime choice, refused by the client's
+      // screens service where the person made it.
       disabled: new Set(),
       untrusted: () => [],
       starting: () => [],
@@ -240,7 +244,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     });
     // The chat turn's end is the marker (`Conversation.runTurn`): at least one write was
     // applied, so every plugin on the client re-reads what it shows. One event per turn,
-    // whatever the turn's write count.
+    // whatever the turn's write count. The only call sites are a turn's end under
+    // `asConversationWork`; an absent owner is a host bug — say nothing rather than
+    // invent a conversation.
     (daemonServices as Record<string, unknown>).afterWrite = () => {
       const owner = workOwner();
       if (owner && typeof (owner as { key?: unknown }).key === 'string') hub!.writeApplied(owner as Conversation);
@@ -593,7 +599,10 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             const screen: ScreenResult = 'ok' in result
               ? { ok: true, ...(result.deferred ? { deferred: true } : {}), text: result.text }
               : { ok: false, text: result.refused };
-            screenBroker.answer(id, req.request, screen);
+            if (!screenBroker.answer(id, req.request, screen)) {
+              refuse(peer, n, 'screenOpened: no screen request waits for that answer');
+              return;
+            }
             answer(peer, n);
             return;
           }

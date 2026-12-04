@@ -1,4 +1,4 @@
-// The brain's half of `openScreen` (src/assistant/screens.ts is the client's): a push to
+// The brain's half of `openScreen` (src/runtime/screens.ts is the client's): a push to
 // the client that draws the screens, and the answer that client gives in its own words.
 //
 // The request carries an opaque id, and a reply is taken only by the request it names,

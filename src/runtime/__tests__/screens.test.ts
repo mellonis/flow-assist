@@ -2,7 +2,7 @@
 // what it deferred whatever still waits, background work opens nothing, and the model's
 // list is bounded.
 import { expect, test } from 'bun:test';
-import { createRemoteScreens, createScreens, replyForOpen } from '../screens';
+import { createRemoteScreens, createScreens, drawnConversationId, isDrawnConversation, replyForOpen } from '../screens';
 import { asBackgroundWork } from '../background-work';
 import { coreTools } from '../../loader/tools-core';
 
@@ -85,9 +85,29 @@ test('a typed draft defers the open on the client, and the reply says exactly th
   expect(await replyForOpen(client, { plugin: 'notes:board', params: {} })).toEqual({ ok: true, deferred: true, text: opened.text });
 });
 
-test('a client that is not there is a refusal the model reads as one', async () => {
-  const said = 'Not opened: the client is not reachable — no window is attached to the brain.';
-  const screens = remote(async () => ({ ok: false, text: said }));
-  const core = coreTools({}, undefined, undefined, { uiOpen: true });
-  await expect(core.exec('ui_open', { screen: 'notes' }, { screens } as any)).rejects.toThrow(said);
+test('background work opens no screen through the remote door either', async () => {
+  const screens = remote(async () => ({ ok: true, text: 'should never be asked' }));
+  const viaTool = await asBackgroundWork(async () => { await Bun.sleep(1); return screens.open(null, 'notes:board', {}); });
+  expect(viaTool).toEqual({ ok: false, text: 'Not opened: screens are not opened from background work.' });
+  expect(await asBackgroundWork(() => screens.uiOpen('notes'))).toEqual({ ok: false, text: 'Not opened: screens are not opened from background work.' });
+});
+
+test("the brain's id, not a re-derived one, decides whose event it is", () => {
+  // A conversation first seen by its process key keeps that name in the brain; the client
+  // still knows its session id. The event carries the brain's name and must be accepted.
+  const byKey = [{ id: 'K', sessionId: 'S' }];
+  expect(drawnConversationId({ key: 'K', sessionId: 'S' }, byKey)).toBe('K');
+  expect(isDrawnConversation('K', { key: 'K', sessionId: 'S' }, byKey)).toBe(true);
+  expect(isDrawnConversation('S', { key: 'K', sessionId: 'S' }, byKey)).toBe(false);
+  // First seen by its session id: the same list answers the session's name.
+  const bySession = [{ id: 'S', sessionId: 'S' }];
+  expect(drawnConversationId({ key: 'K', sessionId: 'S' }, bySession)).toBe('S');
+  expect(isDrawnConversation('S', { key: 'K', sessionId: 'S' }, bySession)).toBe(true);
+  // No id is never a free pass: another conversation's event opens nothing, and a chat
+  // that draws nothing (or a list that has not arrived) refuses rather than opening over
+  // whatever is on screen.
+  expect(isDrawnConversation('OTHER', { key: 'K', sessionId: 'S' }, byKey)).toBe(false);
+  expect(isDrawnConversation('K', null, byKey)).toBe(false);
+  expect(isDrawnConversation('K', { key: 'K' }, [])).toBe(false);
+  expect(drawnConversationId(undefined, byKey)).toBe('');
 });

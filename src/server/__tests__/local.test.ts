@@ -1092,7 +1092,7 @@ test("a tool's plan edit tells the clients before the tool returns", async () =>
 
 test('a screen handed to the brain ends the request, capped as chatContext caps it', async () => {
   const model = new ScriptedModel();
-  model.script([{ text: 'Seen.' }]);
+  model.script([{ text: 'Seen.' }], [{ text: 'Again.' }]);
   const rig = conversationRig(model);
   let client!: LocalBrainClient;
   const brain = createBrain({
@@ -1109,6 +1109,14 @@ test('a screen handed to the brain ends the request, capped as chatContext caps 
   client.start('desk');
   const conv = client.conversation('desk')!;
 
+  // A screen uploaded under an alias the brain never pinned is still the conversation's:
+  // the read falls back from the pinned id to the session's own names.
+  client.setScreen(conv.key, [{ label: 'Alias', text: 'read by the key' }]);
+  await client.send('desk', 'what is on screen?');
+  await rig.until(() => model.requests.length === 1, 5_000);
+  expect(String(model.requests[0]!.messages.at(-1)?.content ?? '')).toContain('label="Alias"');
+  await rig.until(() => !conv.busy, 5_000);
+
   // The same ceilings `collectContext` applies (src/assistant/screen-context.ts): a label
   // 120 code points, a text 2000 — cleaned before it can reach a model.
   client.setScreen('desk', [{ label: 'L'.repeat(200), text: 'x'.repeat(3000) }]);
@@ -1116,10 +1124,23 @@ test('a screen handed to the brain ends the request, capped as chatContext caps 
   expect(Array.from(capped!.label)).toHaveLength(120);
   expect(Array.from(capped!.text)).toHaveLength(2000);
 
+  // The list its own 6000 code points, the tail behind one marker item.
+  client.setScreen('desk', Array.from({ length: 5 }, (_, i) => ({ label: `i${i}`, text: 'y'.repeat(2000) })));
+  const listed = client.screenItems(conv);
+  expect(listed).toHaveLength(3);
+  expect(listed.at(-1)!.label).toBe('… 3 more');
+
   client.setScreen('desk', [{ label: 'Board', text: 'cursor on ABC-12' }]);
   await client.send('desk', 'what is on screen?');
-  await rig.until(() => model.requests.length === 1, 5_000);
-  const last = String(model.requests[0]!.messages.at(-1)?.content ?? '');
+  await rig.until(() => model.requests.length === 2, 5_000);
+  const last = String(model.requests[1]!.messages.at(-1)?.content ?? '');
   expect(last).toContain('label="Board"');
   expect(last).toContain('cursor on ABC-12');
+});
+
+test('the in-process door settles no screen request, and says so', async () => {
+  const model = new ScriptedModel();
+  const { client, id } = clientOn(model);
+  expect(await client.screenOpened(id, 'screen-1', { ok: true, text: 'Opened.' }))
+    .toEqual({ refused: expect.stringContaining('no screen request') });
 });

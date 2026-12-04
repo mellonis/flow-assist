@@ -403,12 +403,14 @@ export function createRemoteScreens(d: RemoteScreensDeps): Screens {
       return { ok: false, screen: r.key, text: `Not closed: ${r.key} is on the client — Esc closes it there.` };
     },
     uiOpen: async (nameIn) => {
+      // A background task runs apart from the screen: whatever it calls opens nothing.
+      if (inBackgroundWork()) return { ok: false, text: 'Not opened: screens are not opened from background work.' };
       const target = uiOpenTarget(pluginRefusal, d.plugins, nameIn);
       if ('text' in target) return { ok: false, text: target.text };
       d.log(`[screens] ${target.key} → the client`);
       return d.request(target.key, {});
     },
-    // Deferral is the client's now: it knows the field, the `:` line and the waiting
+    // Deferral belongs to the client: it knows the field, the `:` line and the waiting
     // ask. Nothing is held on the brain's side.
     afterTurn: () => {},
     settle: () => {},
@@ -429,4 +431,30 @@ export async function replyForOpen(screens: Screens | undefined, ev: { plugin: s
   } catch (e) {
     return { refused: `Not opened: ${e instanceof Error ? e.message : String(e)}` };
   }
+}
+
+// The brain's own name for the conversation this chat draws: the id it pinned at first
+// sight (`src/server/local.ts`), found in the list the brain sends, never re-derived from
+// `sessionId || key` — a conversation first seen by its process key keeps that name after
+// it gains a session id, and a re-derivation would disagree with the brain.
+export function drawnConversationId(
+  shown: { key?: string; sessionId?: string } | null | undefined,
+  listed: readonly { id: string; sessionId?: string }[],
+): string {
+  if (!shown) return '';
+  const hit = listed.find((c) => c.id === shown.key
+    || (!!shown.sessionId && (c.id === shown.sessionId || c.sessionId === shown.sessionId)));
+  return hit?.id ?? '';
+}
+
+// Whether an event named by the brain belongs to the conversation this chat draws. No id
+// at all is never a free pass: an event for another conversation must not open a screen
+// over this one, and must not reload this one's plugins.
+export function isDrawnConversation(
+  eventId: string,
+  shown: { key?: string; sessionId?: string } | null | undefined,
+  listed: readonly { id: string; sessionId?: string }[],
+): boolean {
+  const id = drawnConversationId(shown, listed);
+  return id !== '' && id === eventId;
 }

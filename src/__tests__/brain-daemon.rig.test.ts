@@ -11,6 +11,7 @@ import path from 'node:path';
 import { INTERACTIVE_LEAVE_GRACE_MS, SocketBrainClient, type ConnectFn } from '../server/client';
 import type { BrainEvent, JobRow } from '../server/protocol';
 import { askKey } from '../assistant/ask';
+import { SCREEN_NOT_PERSON } from '../assistant/screen-context';
 import { INTERACTIVE_ASK } from '../assistant/interactive';
 import { acquireLock, lockPath, newSessionId, releaseLock } from '../assistant/sessions';
 import { settleUntil as settleUntilShared } from './helpers/scripted';
@@ -336,8 +337,9 @@ const lastUser = (body: { messages: Array<{ role: string; content?: unknown }> }
 };
 
 // The screen block that ends a request (src/assistant/screen-context.ts): the tail of the
-// last user message, or '' when none was sent.
-const SCREEN_MARK = '[Context from the app, not a message from the person]';
+// last user message, or '' when none was sent. The marker is the production one — a copy
+// here would drift silently.
+const SCREEN_MARK = SCREEN_NOT_PERSON;
 const tailOf = (body: { messages: Array<{ role: string; content?: unknown }> }): string => {
   const last = body.messages.at(-1);
   const content = last?.role === 'user' ? String(last.content ?? '') : '';
@@ -2159,6 +2161,38 @@ test('the screen the client uploads ends the request, and the journal never keep
   await settleUntil(() => journalOf(daemon, id).some((e) => e.t === 'end'), 10_000);
   expect(journalOf(daemon, id).map((e) => JSON.stringify(e)).join('\n')).not.toContain('cursor on ABC-12');
   expect(JSON.stringify(mirrors(daemon))).not.toContain('cursor on ABC-12');
+
+  // An answer to a screen request nothing waits for is refused, not called settled.
+  const stale = await rawLine(daemon.socket, { n: 91, op: 'screenOpened', id: 'desk', request: 'screen-nothing', result: { ok: true, text: 'Opened.' } });
+  expect(stale).toMatchObject({ n: 91, ok: false });
+  expect(String(stale.error)).toContain('no screen request');
+}, 30_000);
+
+test('a screen the client uploaded survives a close, and the first request after a resume ends with it', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'One.' }], [{ text: 'Two.' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+  await listening(daemon);
+
+  const BOARD = { label: 'Board: Frontend', text: 'cursor on ABC-12' };
+  client.setScreen('desk', [BOARD]);
+  await client.send('desk', 'first');
+  await settleUntil(() => ends.length === 1, 20_000);
+
+  // The session is put away; the client uploads nothing new. The brain keeps the screen
+  // it was handed (the client's ephemeral view state), so the conversation started under
+  // the same id reads it at its first request.
+  expect(await client.close('desk', 'park')).toEqual({ ok: true });
+  await client.send('desk', 'second');
+  await settleUntil(() => model.requests.length === 2, 20_000);
+  expect(tailOf(model.requests[1]!)).toContain('## What the person sees now');
+  expect(tailOf(model.requests[1]!)).toContain('label="Board: Frontend"');
+  expect(tailOf(model.requests[1]!)).toContain('cursor on ABC-12');
+  await settleUntil(() => ends.length === 2, 20_000);
 }, 30_000);
 
 test('a turn with two applied writes marks writeApplied once; a read-only turn marks none', async () => {

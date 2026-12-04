@@ -519,16 +519,23 @@ export class LocalBrainClient implements BrainClient {
   }
 
   // The in-process door opens screens itself (`services.screens` is the App's): no
-  // `openScreen` request ever crosses it, so nothing waits for an answer here.
+  // `openScreen` request ever crosses it, so an answer has nothing to settle and says so.
   async screenOpened(_id: string, _request: string, _result: ScreenOpenedResult): Promise<WriteOutcome> {
-    return { ok: true };
+    return { refused: 'screenOpened: no screen request waits on the in-process door — the App opens its own screens' };
   }
 
   // The screen this conversation's requests end with, read at request-build time: the
-  // last one its client handed over under the name this client knows it by. A child's
-  // screen is its session's.
+  // last one its client handed over. A screen is uploaded under the id the client has —
+  // the brain's pinned id, or one of the conversation's own names before it is pinned —
+  // so the read asks all of them, the pinned id first. A child's screen is its session's.
   screenItems(c: Conversation): ContextItem[] {
-    return this.screens.get(this.idOf(this.rootSession(c))) ?? [];
+    const root = this.rootSession(c);
+    const ids = [this.ids.get(root), root.sessionId, root.key].filter((id): id is string => !!id);
+    for (const id of ids) {
+      const items = this.screens.get(id);
+      if (items) return items;
+    }
+    return [];
   }
 
   // The id the client knows a conversation by (`idOf`), for the events the brain sends
@@ -876,15 +883,17 @@ export class LocalBrainClient implements BrainClient {
       moved = true;
     }
     // A conversation joining or leaving moves the list. An id whose conversation moved
-    // under it — a new one claims the name, or the one it had is gone — drops its screen
-    // with the list; a screen this movement does not touch keeps the object its view
-    // holds. Being called from a read, this does not tell the listeners — the reader is
-    // holding the new list already.
+    // under it — a new one claims the name, or the one it had is gone — drops its drawn
+    // screen with the list; a DRAWN screen this movement does not touch keeps the object
+    // its view holds. Being called from a read, this does not tell the listeners — the
+    // reader is holding the new list already.
     if (moved) { this.snap = null; this.dropRepointed(); }
   }
 
-  // The screens a list movement re-points: an id whose conversation is not the one it
-  // drew under is dropped; every other keeps its object.
+  // The DRAWN screens a list movement re-points: an id whose conversation is not the one
+  // it drew under is dropped; every other keeps its object. The uploaded screen is not
+  // this map's — it is the client's view state and is kept (see `unwatch`), read by
+  // `screenItems`.
   private dropRepointed(): void {
     for (const [id, entry] of [...this.draws]) {
       if (this.find(id) !== (entry.conv ?? undefined)) this.draws.delete(id);
@@ -924,9 +933,10 @@ export class LocalBrainClient implements BrainClient {
   private unwatch(c: Conversation): void {
     this.watched.get(c)?.();
     this.watched.delete(c);
-    const id = this.ids.get(c);
     this.ids.delete(c);
-    if (id) this.screens.delete(id);
+    // The uploaded screen stays: it is the client's view state, not the conversation's,
+    // and a resume under the same id reads it at its first request. It is replaced only
+    // by a later upload (or read under another name; `screenItems`).
     this.lastOffered.delete(c);
   }
 

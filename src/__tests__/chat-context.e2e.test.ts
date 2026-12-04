@@ -61,6 +61,14 @@ function guest(state: State) {
 }
 const fresh = (over: Partial<State>): State => ({ refreshes: 0, seen: [], ...over });
 
+// A guest whose screen the model may ask to open: `ui_open('docs')` opens `docs:board`.
+function screenGuest(make: Make) {
+  return [make('docs', {
+    name: 'docs',
+    screens: { board: { entry: true, title: 'the board', open: () => 'board' } },
+  })];
+}
+
 const title = (frame: string) => frame.split('\n').find((r) => r.includes('Flow Assist')) ?? '';
 type Req = { messages: { role: string; content?: unknown }[] } | undefined;
 const MARK = '[Context from the app, not a message from the person]';
@@ -356,6 +364,29 @@ test('two applied writes in one turn reload the plugins once', async () => {
   await settle(10);
   // One turn, one reload: a plugin's re-read is not free, and N writes are still one turn.
   expect(state.refreshes).toBe(1);
+  ui.app.unmount();
+});
+
+test('a deferred open leaves the typed draft in the field', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ text: 'Looking.' }, { hold: true }, { tool: 'ui_open', args: { screen: 'docs' } }],
+    [{ text: 'Done.' }],
+  );
+  const ui = await bootApp(model, 100, 28, screenGuest);
+  await ui.press('F');
+  await ui.type('open the board');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('Looking.'));
+  // The person starts their next sentence while the turn runs; the open must not take it.
+  await ui.type('my draft');
+  model.release();
+  await settleUntil(() => model.requests.length === 2, 100);
+  await settleUntil(() => ui.backend.lastFrame.includes('Done.'), 100);
+  expect(ui.backend.lastFrame).toContain('my draft');
+  const sent = JSON.stringify(model.requests[1]!.messages);
+  expect(sent).toContain('is not open yet');
+  expect(sent).toContain('typing in the chat');
   ui.app.unmount();
 });
 

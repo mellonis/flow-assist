@@ -294,9 +294,11 @@ export type BrainEvent =
   // dismissal or a close never grants consent).
   | { type: 'ask-done'; id: string; ok: boolean | null }
   | { type: 'toast'; text: string }
-  // The screen to open, for the client that draws the screens: `plugin` is the screen's
-  // key as `<plugin>:<screen>`, and `request` names this ask so the answer cannot settle
-  // another one. The client decides by its own deferral rules and answers `screenOpened`.
+  // The screen to open, for the client that draws the screens: the field is named
+  // `plugin` for the brief's `openScreen(plugin, params)`, and it carries the screen's
+  // TARGET key as `<plugin>:<screen>`. `request` names this ask so the answer cannot
+  // settle another one; the client decides by its own deferral rules and answers
+  // `screenOpened`.
   | { type: 'openScreen'; id: string; request: string; plugin: string; params: Record<string, unknown> }
   // A chat turn applied at least one write: the client reloads what it shows
   // (`afterWrite`). One marker per turn, whatever the turn's write count.
