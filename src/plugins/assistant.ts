@@ -2157,26 +2157,46 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // it (a picker closes), not refused.
           const askLeave = (prev: Conversation, go: () => boolean, refused?: () => void): boolean => {
             // The list is the brain's (`client.jobs`), not a local conversation's: the same
-            // set the work picker draws. A running row is what the question is about.
-            const running = (): JobRow[] => jobRows(prev.key).filter((r) => r.running);
-            refreshJobs(prev.key);
-            if (!running().length) return go();
-            if (prev.confirm || prev.question) { setError('background shells are running — answer the question that waits first, then leave'); return false; }
-            const done = (stop: boolean) => {
-              if (stop) for (const j of running()) void client.killJob(prev.key, j.id);
-              dropPanel();
-              refreshJobs(prev.key);
-              if (!go()) refused?.();
+            // set the work picker draws. The answer is awaited before the leave is decided
+            // — a cold cache, as on a fresh attach, must not let a session with running
+            // shells go unasked ("askLeave lists the shells before a session is left").
+            const at = prev.key;
+            void client.jobs(at).then((rows) => {
+              if (convRef.current?.key !== at) return;
+              // The rows the question and both keys speak about: the list read for THIS ask.
+              const running = rows.filter((r) => r.running);
+              if (!running.length) {
+                if (!go()) refused?.();
+                host.notify();
+                return;
+              }
+              if (prev.confirm || prev.question) {
+                setError('background shells are running — answer the question that waits first, then leave');
+                host.notify();
+                return;
+              }
+              const done = (stop: boolean) => {
+                if (stop) for (const j of running) void client.killJob(at, j.id);
+                dropPanel();
+                refreshJobs(at);
+                if (!go()) refused?.();
+                host.notify();
+              };
+              openPanel({
+                title: 'Background shells are running — stop them, or keep them running?',
+                follow: true,
+                rows: () => running.map((j) => ({ id: j.id, text: `${j.id} · ${j.command.replace(/\s+/g, ' ').slice(0, 80)} running`, detail: formatDuration(j.ms) })),
+                keys: [
+                  { key: 's', label: 'stop', run: () => { done(true); return undefined; } },
+                  { key: 'k', label: 'keep running', run: () => { done(false); return undefined; } },
+                ],
+              });
               host.notify();
-            };
-            openPanel({
-              title: 'Background shells are running — stop them, or keep them running?',
-              follow: true,
-              rows: () => running().map((j) => ({ id: j.id, text: `${j.id} · ${j.command.replace(/\s+/g, ' ').slice(0, 80)} running`, detail: formatDuration(j.ms) })),
-              keys: [
-                { key: 's', label: 'stop', run: () => { done(true); return undefined; } },
-                { key: 'k', label: 'keep running', run: () => { done(false); return undefined; } },
-              ],
+            }, (e) => {
+              // The brain did not answer: the shells are unknown, so the session is not
+              // left under them. The refusal is the chat's own error line.
+              setError(redactSecrets(`the shells are unknown — the session stays: ${(e as Error).message}`));
+              host.notify();
             });
             return true;
           };

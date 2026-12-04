@@ -13,8 +13,8 @@ export const WIRE_V = 1;
 // ─── the read side: what a snapshot and an attach carry ─────────────────────
 
 // A background shell as the tree draws it and as `jobs` lists it — ONE definition, so the
-// picker's two doors cannot drift. `owner` names the subagent whose shell it is (absent
-// for the chat's own).
+// picker's two doors cannot drift. A tree node leaves `owner` out; a `jobs` row always
+// carries it — the subagent whose shell it is, or `this chat` for the conversation's own.
 const ShellData = z.looseObject({
   id: z.string(),
   command: z.string(),

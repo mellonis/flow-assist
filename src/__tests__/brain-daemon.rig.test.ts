@@ -8,11 +8,11 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SocketBrainClient, type ConnectFn } from '../server/client';
+import { INTERACTIVE_LEAVE_GRACE_MS, SocketBrainClient, type ConnectFn } from '../server/client';
 import type { BrainEvent, JobRow } from '../server/protocol';
 import { askKey } from '../assistant/ask';
 import { INTERACTIVE_ASK } from '../assistant/interactive';
-import { acquireLock, newSessionId, releaseLock } from '../assistant/sessions';
+import { acquireLock, lockPath, newSessionId, releaseLock } from '../assistant/sessions';
 import { settleUntil as settleUntilShared } from './helpers/scripted';
 import { homeIn, listTree, sessionFiles, sessionIdOf } from './helpers/session-files';
 
@@ -548,6 +548,90 @@ test('an interactive run is the brain\'s busy window: start holds it, abort lets
   expect(await client.shell('desk', 'echo yes')).toEqual({ ok: true });
   await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.end.kind === 'shell'));
 });
+
+test('a terminal that leaves mid-!! releases its run after the grace, and the session parks', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'anchored' }]);
+  const daemon = startDaemon(model);
+  const { client, drop } = flappable(daemon);
+  const watcher = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  const watched: BrainEvent[] = [];
+  watcher.events((ev) => watched.push(ev));
+  await listening(daemon);
+  await client.send('desk', 'begin');
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'));
+  await settleUntil(() => watcher.connection === 'up');
+  await settleUntil(() => sessionFiles(daemon.sessions).length > 0);
+  watched.length = 0; // the anchor turn's end is not this run's
+  const file = sessionFiles(daemon.sessions)[0]!;
+  const sessionId = sessionIdOf(file);
+  const lock = lockPath(path.dirname(file), sessionId);
+
+  expect(await client.interactiveStart('desk', 'vim')).toEqual({ ok: true });
+  await settleUntil(() => watcher.snapshot().conversations.find((c) => c.id === 'desk')?.snap.busy === 'interactive');
+  // The terminal dies without a word: its peer is gone and never comes back.
+  drop();
+  // Inside the grace the run is still the brain's; nothing is released early.
+  await new Promise((r) => setTimeout(r, 100));
+  expect(watcher.snapshot().conversations.find((c) => c.id === 'desk')?.snap.busy).toBe('interactive');
+  // Past it the run is released and the session is PARKED: no longer busy, no longer
+  // locked and headless. The socket's leave is the only thing that had to happen.
+  await until(async () => (await watcher.sessions()).find((r) => r.id === sessionId)?.lock === 'free', INTERACTIVE_LEAVE_GRACE_MS + 10_000);
+  expect(watcher.snapshot().conversations.some((c) => c.id === 'desk' && c.snap.busy === 'interactive')).toBe(false);
+  expect(fs.existsSync(lock)).toBe(false);
+  // The release is the run's own end: one failed interactive turn, no invented task end.
+  expect(watched.filter((ev) => ev.type === 'turn-end' && ev.id === 'desk').map((ev) => ev.type === 'turn-end' ? ev.end : null))
+    .toEqual([expect.objectContaining({ kind: 'interactive', outcome: 'failed' })]);
+}, 60_000);
+
+test('a flap inside the grace keeps the run: the returning terminal lands it', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'anchored' }], [{ text: 'looked' }]);
+  const daemon = startDaemon(model);
+  const { client, drop, reconnect } = flappable(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  await listening(daemon);
+  await client.send('desk', 'begin');
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'));
+
+  expect(await client.interactiveStart('desk', 'vim')).toEqual({ ok: true });
+  await settleUntil(() => client.snapshot().conversations.find((c) => c.id === 'desk')?.snap.busy === 'interactive');
+  // One flap: the socket goes, the ladder brings the client back inside the grace.
+  drop();
+  reconnect();
+  await settleUntil(() => client.connection === 'up');
+  // The run the client opened is still the brain's, so the returned terminal lands it.
+  await settleUntil(() => client.snapshot().conversations.find((c) => c.id === 'desk')?.snap.busy === 'interactive');
+  expect(await client.recordInteractive('desk', {
+    recording: 'hi\n', argv: ['vim'], result: { code: 0, ms: 5, recorded: true },
+  })).toEqual({ ok: true });
+  // The recording starts the host's ask as a turn; at its end the conversation is idle.
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.end.kind === 'turn'));
+  await settleUntil(() => client.snapshot().conversations.find((c) => c.id === 'desk')?.snap.busy === null);
+  // Past the grace the release has nothing left to release: the settled run does not
+  // park the session the person is still in.
+  await new Promise((r) => setTimeout(r, INTERACTIVE_LEAVE_GRACE_MS + 500));
+  const still = client.snapshot().conversations.find((c) => c.id === 'desk');
+  expect(still).toBeDefined();
+  expect(still!.snap.busy).toBeNull();
+
+  // The abort the returned terminal queues on reconnect lands on the same kept run.
+  expect(await client.interactiveStart('desk', 'top')).toEqual({ ok: true });
+  await settleUntil(() => client.snapshot().conversations.find((c) => c.id === 'desk')?.snap.busy === 'interactive');
+  drop();
+  reconnect();
+  await settleUntil(() => client.connection === 'up');
+  expect(await client.interactiveAbort('desk', 'the run was lost with the flap')).toEqual({ ok: true });
+  await settleUntil(() => client.snapshot().conversations.find((c) => c.id === 'desk')?.snap.busy === null);
+  // An abort the client made itself leaves the session where it is, not parked.
+  await new Promise((r) => setTimeout(r, INTERACTIVE_LEAVE_GRACE_MS + 500));
+  expect(client.snapshot().conversations.find((c) => c.id === 'desk')).toBeDefined();
+}, 60_000);
 
 test('a terminal !! upload lands as the brain\'s shell row, journal and INTERACTIVE_ASK turn', async () => {
   const model = new StubModel().start();

@@ -102,9 +102,11 @@ export type ConversationStatus = 'working' | 'waiting' | 'done' | 'idle';
 // A descendant an agent tree draws, a background shell included (`shell`).
 export type NodeStatus = 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle';
 
-// What a background shell adds to its tree node. The same shape is one row of `jobs`:
-// `owner` names the subagent whose shell it is (absent for the chat's own), so the picker
-// has one definition for the tree and the wire list and they cannot drift.
+// What a background shell adds to its tree node. The same shape is one row of `jobs`, so
+// the picker has one definition for the tree and the wire list and they cannot drift.
+// `owner` is absent on a tree node, which draws below the conversation that holds it; a
+// `jobs` row always carries it — the subagent whose shell it is, or `this chat` for the
+// conversation's own — because the picker lists a subtree and must say whose row is whose.
 export interface ShellData {
   id: string;
   command: string;
@@ -446,8 +448,10 @@ export interface BrainClient {
   // command up. `background` starts the job (`cmd` is the line as typed, its trailing `&`
   // included) and leaves the field free.
   shell(id: string, cmd: string, opts?: { background?: boolean }): Promise<WriteOutcome>;
-  // The background shells of the conversation and the conversations below it: running
-  // ones and the last twenty that ended, each under the name the tree draws.
+  // The background shells of the conversation and the conversations below it — the SAME
+  // set the tree draws: the kept jobs that run and the ends nobody has opened yet, each
+  // under the name the tree draws. A model probe that never settled into a job is not in
+  // it, and a read end leaves it (its record stays for `/agents`).
   jobs(id: string): Promise<JobRow[]>;
   // Ends a running background shell of the conversation's subtree, as the person's own
   // kill. A name nothing runs is refused in the verb's own words.

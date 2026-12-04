@@ -15,7 +15,9 @@
 // One way out: a termination signal (SIGTERM, SIGHUP, SIGINT) runs the brain's ordered
 // shutdown once — jobs killed, sessions saved and unlocked, journals closed, runs aborted
 // with their stop key, the mirror stopped last — and the process then ends by that signal
-// (src/assistant/brain.ts). A connection closing is a client leaving, never the work ending.
+// (src/assistant/brain.ts). A connection closing is a client leaving, never the work
+// ending — except a `!!` window it owned: that run is released after a bounded grace, so
+// a terminal that dies without a word cannot hold its session busy and locked forever.
 //
 // The daemon runs the host's whole tool world (the plugins the install enables), and its
 // services carry the toast channels into the wire: what the host would show a person the
@@ -34,7 +36,7 @@ import { redactDeep, redactSecrets } from '../assistant/secrets.js';
 import type { AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
-import { daemonAnswers } from './client.js';
+import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
 import { createServices } from '../runtime/services.js';
 import { loadPlugins } from '../loader/build.js';
 import { assembleToolRegistry } from '../loader/tools.js';
@@ -105,6 +107,9 @@ interface Peer {
   wants: { snapshot: boolean; events: boolean };
 }
 
+// The release's own words: the program did not come back because its terminal did.
+export const INTERACTIVE_LEFT_REASON = '!!: the terminal left before the program came back';
+
 export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<void> {
   const socket = path.join(stateDir, DAEMON_SOCKET);
   const config = deps.config ?? loadConfig();
@@ -156,6 +161,42 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // Set by the first termination signal: from that moment nothing new is let into the
     // brain — a frame is not pushed to a client, and a request is answered, never started.
     let stopping = false;
+    // Which interactive runs a peer opened, and the releases armed for a peer that left.
+    // A run is peer-affine: a terminal that dies without saying so leaves the brain's
+    // `interactiveRun` live, and the only other caller of the abort verb is that terminal.
+    const interactiveOwners = new Map<Peer, Set<string>>();
+    const leaveReleases = new Map<string, ReturnType<typeof setTimeout>>();
+    const forgetInteractive = (id: string): void => {
+      const timer = leaveReleases.get(id);
+      if (timer) { clearTimeout(timer); leaveReleases.delete(id); }
+      for (const [peer, owned] of interactiveOwners) {
+        if (owned.delete(id) && owned.size === 0) interactiveOwners.delete(peer);
+      }
+    };
+    const armRelease = (id: string): void => {
+      if (leaveReleases.has(id) || stopping) return;
+      const timer = setTimeout(() => {
+        leaveReleases.delete(id);
+        if (stopping) return;
+        // The run's peer is gone for good: release it and put the conversation away, as a
+        // client leaving would. A run the returning client already settled is left alone.
+        void hub!.releaseLeftInteractive(id, INTERACTIVE_LEFT_REASON);
+      }, INTERACTIVE_LEAVE_GRACE_MS);
+      (timer as unknown as { unref?(): void }).unref?.();
+      leaveReleases.set(id, timer);
+    };
+    const peerLeft = (peer: Peer): void => {
+      const owned = interactiveOwners.get(peer);
+      interactiveOwners.delete(peer);
+      if (!owned) return;
+      for (const id of owned) {
+        // Another live peer may still hold the same run; only a run nobody here owns is
+        // armed, so a second client attached to it keeps it alive.
+        let held = false;
+        for (const set of interactiveOwners.values()) if (set.has(id)) { held = true; break; }
+        if (!held) armRelease(id);
+      }
+    };
     const broadcast = (frame: WirePush): void => {
       const line = JSON.stringify(frame);
       for (const peer of peers) if (frame.push === 'snapshot' ? peer.wants.snapshot : peer.wants.events) peer.send(line);
@@ -204,9 +245,10 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // to. A request that is not an object is refused by the verb that wanted it.
     const askState = (raw: unknown): AskState | null =>
       raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as AskState : null;
-    // The terminal's `!!` upload: the recording and the command's argv are required, the
-    // run's own result optional. A shape the brain cannot land is refused by name before
-    // it reaches the conversation.
+    // The terminal's `!!` upload: the recording, the command's argv and the run's own
+    // result are all required. Without the result the brain would invent an `exit ?` and
+    // lose a `cd`. A shape the brain cannot land is refused by name before it reaches the
+    // conversation.
     const interactiveRecord = (raw: unknown): InteractiveRecord | string => {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'recordInteractive: the recording is required';
       const r = raw as { recording?: unknown; argv?: unknown; result?: unknown };
@@ -512,7 +554,15 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             if (typeof req.line !== 'string' || !req.line.trim()) { refuse(peer, n, 'interactiveStart: a command is required'); return; }
             const started = await hub!.interactiveStart(id, req.line);
             if ('refused' in started) refuse(peer, n, redactSecrets(started.refused));
-            else answer(peer, n);
+            else {
+              answer(peer, n);
+              // The run belongs to this peer: its departure arms the bounded release. A
+              // pending release from an earlier start is dropped — this run is alive.
+              forgetInteractive(id);
+              const owned = interactiveOwners.get(peer) ?? new Set<string>();
+              owned.add(id);
+              interactiveOwners.set(peer, owned);
+            }
             return;
           }
           case 'recordInteractive': {
@@ -524,7 +574,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             if (typeof record === 'string') { refuse(peer, n, record); return; }
             const landed = await hub!.recordInteractive(id, record);
             if ('refused' in landed) refuse(peer, n, redactSecrets(landed.refused));
-            else answer(peer, n);
+            else { answer(peer, n); forgetInteractive(id); }
             return;
           }
           case 'interactiveAbort': {
@@ -534,7 +584,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             if (!id) { refuse(peer, n, 'interactiveAbort: an id is required'); return; }
             const aborted = await hub!.interactiveAbort(id, typeof req.reason === 'string' ? req.reason : '');
             if ('refused' in aborted) refuse(peer, n, redactSecrets(aborted.refused));
-            else answer(peer, n);
+            else { answer(peer, n); forgetInteractive(id); }
             return;
           }
           case 'setAutoMode': {
@@ -660,7 +710,15 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // A connection leaving is a CLIENT leaving, never the work ending: its frames,
             // its queue and its place in the broadcast go; the brain runs on — its turns,
             // its mirror and its sessions' locks stay — and nothing of it is closed here.
-            leave: () => { gone = true; queue.length = 0; peers.delete(peer); },
+            // The one exception is a `!!` window it owned: that run is released after a
+            // bounded grace if no client comes back for it (`peerLeft`).
+            leave: () => {
+              if (gone) return;
+              gone = true;
+              queue.length = 0;
+              peers.delete(peer);
+              peerLeft(peer);
+            },
           };
         },
         data(conn, d) { conn.data?.feed(d); },

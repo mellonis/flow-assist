@@ -33,6 +33,13 @@ declare const Bun: {
 // so a daemon that went away is not hammered and one that comes back is noticed quickly.
 export const RETRY_MIN_MS = 100;
 export const RETRY_MAX_MS = 2_000;
+// How long a departed peer's interactive run survives before the daemon releases it. A
+// terminal that loses its socket may be a flap, not a death: this ladder retries at
+// `RETRY_MIN_MS` and doubles to `RETRY_MAX_MS`, so several capped retries (and the
+// scheduler's slack) fit inside this window; a return in it finds the run still on the
+// brain to land or abort. Past it the terminal is gone for good, and the run must not
+// hold its conversation busy forever.
+export const INTERACTIVE_LEAVE_GRACE_MS = 10_000;
 
 // What a connection gives the client, and the callbacks it is handed. The seam a test
 // replaces with a scripted connection (`SocketBrainClient`'s second argument).

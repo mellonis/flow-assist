@@ -119,20 +119,23 @@ test('an interactive run holds the inbox: a model job\'s wake cannot take a turn
   const r = rig.conv.startJob({ command: 'echo wake; sleep 0.3', cwd: rig.conv.shell.cwd(), by: 'model' });
   if (!('job' in r)) throw new Error(r.refused);
   strays.push(r.job.pid!);
-  expect(startInteractiveRun(rig.conv, 'echo hi')).toEqual({ ok: true });
-  await r.job.wait(3000);
-  // The end is held by the busy window: no request, no false turn.
-  await new Promise((res) => setTimeout(res, 400));
-  expect(model.requests).toHaveLength(1);
+  // The listener is attached BEFORE the window it checks: the end this pins is the one
+  // the hold must NOT emit while the terminal owns the run.
   const ends: string[] = [];
   rig.conv.on('turn-end', (ev) => ends.push(ev.end.outcome));
+  expect(startInteractiveRun(rig.conv, 'echo hi')).toEqual({ ok: true });
+  await r.job.wait(3000);
+  // The end is held by the busy window: no request, no false turn, no end of its own.
+  await new Promise((res) => setTimeout(res, 400));
+  expect(model.requests).toHaveLength(1);
+  expect(ends).toEqual([]);
   expect(await landInteractiveRun(rig.conv, {
     recording: 'hi\n', argv: ['echo hi'], result: { code: 0, ms: 5, pwd: rig.root, recorded: true },
   })).toEqual({ ok: true });
+  // The landing is the run's ONE end; the held job's end never invented another.
+  expect(ends).toEqual(['done']);
   await rig.until(() => model.requests.length === 2);
   expect(String(rig.sent(1).at(-1)!.content)).toContain(INTERACTIVE_ASK);
-  // The held end never invented a failed/stopped end of its own.
-  expect(ends.filter((x) => x === 'failed')).toEqual([]);
   await rig.idle();
 });
 

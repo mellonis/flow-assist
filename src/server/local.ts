@@ -609,6 +609,20 @@ export class LocalBrainClient implements BrainClient {
     });
   }
 
+  // A `!!` window's terminal left for good: release the run and put the conversation
+  // away, as a client leaving would; a run the returning client already landed or aborted
+  // is left alone — only a run still in flight here is released and parked.
+  releaseLeftInteractive(id: string, reason: string): WriteOutcome {
+    return this.write(() => {
+      const c = this.find(id);
+      if (!c || c.kind !== 'session') return { ok: true };
+      const had = c.interactiveRun !== null;
+      const fate = abortInteractiveRun(c, reason);
+      if (had && !('refused' in fate)) this.brain.registry.retire(c);
+      return fate;
+    });
+  }
+
   // The auto mode is the conversation's (and rides its session file): the three rungs the
   // picker cycles, and nothing else — a mode the chat cannot draw is refused, not stored.
   async setAutoMode(id: string, mode: AutoMode): Promise<WriteOutcome> {
