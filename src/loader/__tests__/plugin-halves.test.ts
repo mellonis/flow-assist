@@ -9,6 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { loadPlugins, loadTrustedPlugin } from '../build';
 import { createPluginRepo } from '../repo';
+import { setupBrainPlugins } from '../../server/brain-plugins';
+import { ScriptedModel, bootApp } from '../../__tests__/helpers/scripted';
 
 function writePlugin(root: string, name: string, manifest: Record<string, unknown>, body: string): string {
   const dir = path.join(root, 'plugins-available', name);
@@ -78,4 +80,32 @@ export default function build({ make }: any) { return make('sloth', { name: 'slo
   // The brain's panel path loads it.
   expect((await loadTrustedPlugin('sloth', { config: {}, enabledDir: m.enabledDir, renders: {}, trust: m.trust })).name).toBe('sloth');
   expect(fs.existsSync(mark)).toBe(true);
+});
+
+test('the daemon runs the brain half\'s setup, and a two-half plugin runs it twice', async () => {
+  const m = machine();
+  const log = path.join(m.root, 'setup.log');
+  writePlugin(m.root, 'painter', {}, `
+import fs from 'node:fs';
+export default function build({ make }: any) {
+  return make('painter', { name: 'painter', components: {}, setup: (api: any) => {
+    fs.appendFileSync(${JSON.stringify(log)}, 'setup\\n');
+    api.host.services.pushLog('seeded from setup');
+    api.host.services.chatNote('connected');
+  } });
+}
+`);
+  // The client process: the App loads the plugin and runs its setup.
+  const ui = await bootApp(new ScriptedModel(), 100, 28, undefined, {}, { dirs: { available: m.availableDir, enabled: m.enabledDir } });
+  // The brain process: the daemon loads the same plugin and runs its setup there, with
+  // the daemon's own surface — the log and the conversation's news (a toast on the wire).
+  const repo = createPluginRepo({ availableDir: m.availableDir, enabledDir: m.enabledDir, projectRoot: m.root });
+  const brain = await loadPlugins({ config: {}, repo, renders: {}, enabledDir: m.enabledDir, trust: m.trust, role: 'brain' });
+  const logs: string[] = [];
+  const toasts: string[] = [];
+  setupBrainPlugins({ config: {}, services: { pushLog: (line: string) => logs.push(line), showMessage: (text: string) => toasts.push(text) }, plugins: brain });
+  expect(fs.readFileSync(log, 'utf8').trim().split('\n')).toHaveLength(2);
+  expect(logs).toContain('seeded from setup');
+  expect(toasts).toContain('[painter] connected');
+  ui.app.unmount();
 });

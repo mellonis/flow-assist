@@ -117,9 +117,11 @@ runs as a client of the machine's one brain (`docs/usage.md`, "The one brain"):
   are set from a shell (`flow-assist config set plugins.<name>.<key> <value>`, which
   reads every plugin's schema): the screen's `:` line cannot check a key of a plugin it
   never loads, and its refusal names that command.
-- `afterWrite` fires on the CLIENT's instance (the one whose screen shows the document),
-  once per turn that applied a write. A brain-only plugin has no screen to reload, so the
-  daemon does not call its `afterWrite`.
+- `afterWrite` fires on every instance a turn's applied write reaches: the daemon calls
+  the brain half's (a brain-only plugin's only one, a two-half plugin's brain-side one),
+  and the TUI calls the client half's (the one whose screen shows the document), once per
+  turn that applied a write. A two-half plugin's `afterWrite` therefore runs twice, once
+  per process, and each call reloads what that process shows.
 
 The manifest's field is additive beside `tools`, `skills` and `agents`: a host that does
 not know it loads the plugin as a whole, which is what a two-half plugin wants.

@@ -36,6 +36,7 @@ import { redactDeep, redactSecrets } from '../assistant/secrets.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
+import { setupBrainPlugins } from './brain-plugins.js';
 import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
 import { createServices } from '../runtime/services.js';
 import { BUILTIN_PLUGINS, createRemoteScreens, type ScreenResult } from '../runtime/screens.js';
@@ -147,6 +148,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     const plugins = await loadPlugins({ config, repo, renders, enabledDir });
     const tools = assembleToolRegistry({ plugins, config, repo: repo as never, screens: true });
     const services = createServices({ config, tools, repo, onExit: () => {} });
+    // A plugin's log line reaches the daemon's own log: the brain draws no screen, and a
+    // brain-half setup's lines (an MCP server connecting, a store seeded) must not vanish.
+    services.pushLog = (line: string) => services.log.append(line);
     // The host's channels into one brain: a toast the services raise (a session left
     // waiting, a background shell's end, the registry's failed park) reaches the wire; the
     // host side is the base services' own no-ops — nothing here draws.
@@ -176,6 +180,11 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       exitHook: true,
     });
     hub = new LocalBrainClient(brain);
+    // The brain half's `setup()` runs HERE, before a turn: a brain-only plugin's only
+    // setup, and a two-half plugin's second one (`docs/plugins.md`). The pair is the
+    // daemon's own — services, config, keys, identity, no UI — and is kept for the hooks
+    // the daemon calls later (`afterWrite`).
+    const brainApis = setupBrainPlugins({ config, services: daemonServices, plugins });
 
     const peers = new Set<Peer>();
     // Set by the first termination signal: from that moment nothing new is let into the
@@ -256,14 +265,23 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       log: (line) => console.error(line),
     });
     // The chat turn's end is the marker (`Conversation.runTurn`): at least one write was
-    // applied, so every plugin on the CLIENT re-reads what it shows — the client's
-    // instance is the one whose screen holds the document. One event per turn, whatever
-    // the turn's write count. A brain-only plugin (`brainOnly` in its manifest) has no
-    // screen and no client instance, so its `afterWrite` is not called here; the marker
-    // is the client's (docs/plugins.md, "Where the halves run"). The only call sites are
-    // a turn's end under `asConversationWork`; an absent owner is a host bug — say
+    // applied. Every plugin the DAEMON holds re-reads what it is showing — a brain-only
+    // plugin's only instance lives here, and a two-half plugin's brain half does too.
+    // Then the client's own instance is told once (`writeApplied`): its screen holds the
+    // document. One event per turn, whatever the turn's write count. The only call sites
+    // are a turn's end under `asConversationWork`; an absent owner is a host bug — say
     // nothing rather than invent a conversation.
-    (daemonServices as Record<string, unknown>).afterWrite = () => {
+    (daemonServices as Record<string, unknown>).afterWrite = async () => {
+      const pushLog = daemonServices.pushLog as ((line: string) => void) | undefined;
+      for (const plugin of plugins) {
+        const api = brainApis[plugin.name];
+        if (!api || !plugin.afterWrite) continue;
+        try {
+          await plugin.afterWrite(api);
+        } catch (e) {
+          pushLog?.(`[${plugin.name}] refresh after a write failed: ${(e as Error).message}`);
+        }
+      }
       const owner = workOwner();
       if (owner && typeof (owner as { key?: unknown }).key === 'string') hub!.writeApplied(owner as Conversation);
     };
