@@ -5,6 +5,11 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **A journal is walked onward, not re-read whole at every call.** Each `todo` call
+  checks its claims against the record as it was written, and a long session's journal
+  grew a line per event — every check parsed all of it again. A conversation now keeps
+  what it has read of a file and reads only the lines the file gained (a journal is
+  append-only; a file rewritten shorter is read whole again).
 - **A statement about the tests is no result; a six-letter hash names a commit.** The
   handoff gate wants a count ("137 pass") or a named call ("`bun test` passed") behind
   a Done line — "The tests pass" carries none of it. Six hex figures, git's shortest
