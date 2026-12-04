@@ -5,6 +5,21 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **The TUI is a client: one brain per machine.** `flow-assist` alone raises the session
+  daemon when it is not answering and attaches the screen to it; every conversation,
+  command and answer goes over the socket, and the client never starts a local turn or
+  keeps a private brain. `--daemon` is gone — the bare command is the way in. A daemon of
+  another wire, or one from before this build, is met with the line
+  `flow-assist serve --stop` and exit 1; the daemon is never killed. `serve --reload`
+  re-reads `config*.json` in the running daemon: `ai.*` (the model, endpoint, token
+  variable, disabled tools) applies live, and every structural change is named for a
+  restart. The headless one-shot `flow-assist "<prompt>"` keeps its own in-process brain
+  (no session, no journal, no ask). A tools-only plugin declares `"brainOnly": true` and
+  is never imported by the screen; a plugin with a screen half loads in both processes
+  and its `setup()` runs once in each (docs/plugins.md, "Where the halves run"). The
+  App's undocumented `host.services.brain`/`daemonClient` seams are gone; the chat reads
+  the brain through `host.services.brainClient`.
+
 - **`/btw` — a quick side question over the conversation — and `/fork`.** `/btw
   <question>` gets one answer from what the conversation already holds, without the
   exchange ever entering it, and runs beside whatever the conversation is doing. An ask

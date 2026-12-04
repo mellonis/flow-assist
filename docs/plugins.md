@@ -89,6 +89,38 @@ to handle being disabled. A plugin in another language may be restarted there: t
 says `shutdown`, closes its transport and starts it again, and a new `hello` follows. `hostApi` and `flowtty` say what the plugin is built for —
 see [Compatibility](#compatibility).
 
+## Where the halves run
+
+A plugin is one module, but its two halves live in different processes when the chat
+runs as a client of the machine's one brain (`docs/usage.md`, "The one brain"):
+
+- **The brain half** is everything the model or a tool call touches: `tools`, `aiTools`,
+  `skills`, `services`, an MCP server's connections. It loads in the daemon, and its
+  `setup()` runs there.
+- **The client half** is everything the person sees: `surface`, `components`, `views`,
+  `viewRenderers`, `screens`, the palette, the plugin's visual chrome, its commands and
+  keys. A plugin with a client half loads in the daemon too (so its tools stay honest)
+  AND in the TUI (so its screen renders and its keys act). Its `setup()` therefore runs
+  **twice**, once per process: keep it cheap and stateless enough for that — seed an
+  idempotent store, do not depend on the other process having run first.
+- A plugin with **no client half** — the common MCP/tools-only case — declares
+  `"brainOnly": true` in its manifest:
+
+  ```json
+  { "name": "mcp", "version": "0.1.0", "hostApi": 3, "tools": ["mcp"], "brainOnly": true }
+  ```
+
+  The TUI then never imports its module: its dependencies, its MCP connections and its
+  `setup()` stay in the daemon. A plugin with both halves that cannot tolerate two
+  `setup()` calls says `"brainOnly": true` the same way and is loaded brain-side only.
+  The `:plugins` panel honours the declaration wherever it loads a plugin.
+- `afterWrite` fires on the CLIENT's instance (the one whose screen shows the document),
+  once per turn that applied a write. A brain-only plugin has no screen to reload, so the
+  daemon does not call its `afterWrite`.
+
+The manifest's field is additive beside `tools`, `skills` and `agents`: a host that does
+not know it loads the plugin as a whole, which is what a two-half plugin wants.
+
 ## The builder
 
 The entry default-exports a function that gets `{ renders, config, make, z,
