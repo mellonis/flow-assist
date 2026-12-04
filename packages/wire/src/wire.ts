@@ -504,6 +504,9 @@ const MarkReadRequest = request({ op: z.literal('markRead'), id: z.string() }).m
 // The picker's session list and its writes: the brain reads the list and holds the
 // sessions' locks; `moveToProject` names the project's mirror or null for the top level.
 const SessionsRequest = request({ op: z.literal('sessions') }).meta({ id: 'SessionsRequest' });
+// The brain's own housekeeping on the sessions it owns: prune past `sessions.keep`,
+// sweep journals past `sessions.journalDays`. The screen asks; the brain deletes.
+const MaintainRequest = request({ op: z.literal('maintain') }).meta({ id: 'MaintainRequest', description: "The brain's session housekeeping: prune old sessions and sweep journals where the brain keeps them." });
 const RenameRequest = request({ op: z.literal('rename'), id: z.string(), title: z.string() }).meta({ id: 'RenameRequest' });
 const MoveToProjectRequest = request({ op: z.literal('moveToProject'), id: z.string(), project: z.string().nullable() }).meta({ id: 'MoveToProjectRequest' });
 const RemoveRequest = request({ op: z.literal('remove'), id: z.string() }).meta({ id: 'RemoveRequest' });
@@ -674,7 +677,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   SnapshotRequest, AttachRequest, SubscribeRequest, EventsRequest,
   SendRequest, StopRequest, AnswerConfirmRequest, AnswerAskRequest,
   SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest,
-  SessionsRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
+  SessionsRequest, MaintainRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
   NewSessionRequest, CloseRequest, ForkRequest, PersistRequest,
   AskConfirmRequest, AskUserRequest, EnqueueRequest, SetScreenRequest, ScreenOpenedRequest, ResumeRequest, PostRequest,
   EngineRequest, ContextRequest, SetModelRequest, SetEffortRequest, SetAutoModeRequest, HoldQueueRequest, ReleaseQueueRequest, PushPromptRequest,
@@ -696,6 +699,9 @@ const OkReply = z.looseObject({
   conversations: z.array(ConversationInfo).optional(),
   rows: z.array(AttachedRows).optional(),
   sessions: z.array(SessionRow).optional(),
+  // `maintain`'s answer: how many session files and journals the brain's pass removed.
+  pruned: z.number().optional(),
+  swept: z.number().optional(),
   state: AskState.optional(),
   engine: EngineState.optional(),
   context: ContextData.optional(),

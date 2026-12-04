@@ -1367,7 +1367,9 @@ test('openSession restores a parked session on the local door, and a live one op
   expect(await client.close(id, 'park')).toEqual({ ok: true });
 
   // Opening by its session id reads the file back, locks it and lists it again.
-  expect(await client.openSession(sid)).toEqual({ ok: true });
+  // A parked session's draft travels with the open: the screen restores it without
+  // reading the session store.
+  expect(await client.openSession(sid)).toEqual({ ok: true, draft: '' });
   const live = brain.registry.bySession(sid);
   expect(live).toBeDefined();
   expect(live!.messages.some((m) => String(m.content ?? '').includes('the answer to keep'))).toBe(true);

@@ -624,6 +624,14 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             answer(peer, n, { sessions: redactDeep(await hub!.sessions()) });
             return;
           }
+          case 'maintain': {
+            // The records are the brain's: it prunes and sweeps in this process, where
+            // the sessions' locks live, and says what went. A refusal is its own words.
+            const kept = await hub!.maintain();
+            if ('refused' in kept) refuse(peer, n, redactSecrets(kept.refused));
+            else answer(peer, n, { pruned: kept.pruned, swept: kept.swept });
+            return;
+          }
           case 'rename': {
             if (!id) { refuse(peer, n, 'rename: an id is required'); return; }
             if (typeof req.title !== 'string') { refuse(peer, n, 'rename: a title is required'); return; }
@@ -696,7 +704,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             if (!id) { refuse(peer, n, 'openSession: an id is required'); return; }
             const opened = await hub!.openSession(id);
             if ('refused' in opened) refuse(peer, n, redactSecrets(opened.refused));
-            else answer(peer, n, opened.takenBack ? { takenBack: true, ...(opened.draft !== undefined ? { draft: opened.draft } : {}) } : {});
+            else answer(peer, n, { ...(opened.takenBack ? { takenBack: true } : {}), ...(opened.draft !== undefined ? { draft: opened.draft } : {}) });
             return;
           }
           case 'show': {

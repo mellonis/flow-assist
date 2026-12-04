@@ -10,6 +10,11 @@
 // taken here is the object the chat draws, all of it data. A client that answers a
 // reconnect needs the list and the questions; the transcript rides the event stream.
 import type { SessionRow } from '../assistant/sessions.js';
+
+// The session row's shape, as a client draws the brain's list (each field in
+// `sessions.ts`): exported here so a screen reads the type from the wire module it
+// already speaks, never from the session store's runtime module.
+export type { SessionRow } from '../assistant/sessions.js';
 // The provider's usage is the wire's own type (`packages/wire`), re-exported here so the
 // client's modules import their serializable shapes from ONE door and the client's graph
 // stays free of the assistant tree.
@@ -459,6 +464,11 @@ export type OpenOutcome = {
 // process. A daemon that cannot reload says so in its own words.
 export type ReloadOutcome = { ok: true; applied: string[]; needsRestart: string[] } | { refused: string };
 
+// What a session-housekeeping pass removed, in the brain's own process: old session
+// files pruned (`sessions.keep`) and journals past `sessions.journalDays`. The client
+// asks for it on the occasion a launch used to prune; the deleting is the brain's.
+export type MaintenanceOutcome = { ok: true; pruned: number; swept: number } | { refused: string };
+
 // Where `/cd` sends the shell: the default directory (`/clear` and `/new` reset to it),
 // where it was before the last move, or a directory the client resolved and checked
 // against the roots as the brain will hold it.
@@ -665,6 +675,11 @@ export interface BrainClient {
   // which another process holds, is owed to nobody — so the badge counts what the list
   // says, never a guess.
   sessions(): Promise<SessionRow[]>;
+  // The brain's own housekeeping on the records it owns: prune the sessions past
+  // `sessions.keep`, sweep the journals past `sessions.journalDays`, and leave a held
+  // session alone. The deleting is the brain's — the screen never removes a session's
+  // files — and it runs on the occasion a launch used to.
+  maintain(): Promise<MaintenanceOutcome>;
   // The picker's writes, carried out by the brain that holds the sessions' locks. A
   // session a live process holds is refused in the brain's own words, and a session this
   // brain still runs (or one of its own locks) is never renamed away from under it.

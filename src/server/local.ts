@@ -15,7 +15,7 @@ import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { imagesInText } from '../assistant/images.js';
 import { pushHistory } from '../assistant/prompt-history.js';
 import type { ChatMsg, PendingConfirm } from '../assistant/conversation-types.js';
-import { bySomeone, closeSession, cutTitle, dropEmptyDirs, listSessions, loadSession, moveSessionToProject, removeSession, renameSession, searchText, sessionFingerprint, sessionRows, sessionTitle, acquireLock, type SessionInfo, type SessionRow } from '../assistant/sessions.js';
+import { bySomeone, closeSession, cutTitle, dropEmptyDirs, JOURNAL_DAYS, KEEP_SESSIONS, listSessions, loadSession, moveSessionToProject, pruneSessions, removeSession, renameSession, searchText, sessionFingerprint, sessionRows, sessionTitle, sweepJournals, acquireLock, type SessionInfo, type SessionRow } from '../assistant/sessions.js';
 import { cleanCutApi, closeOpenTurn } from '../assistant/btw.js';
 import { backgroundCommand } from '../assistant/background-bang.js';
 import { abortInteractiveRun, landInteractiveRun, startBackgroundShell, startInteractiveRun } from '../assistant/conversation-shell.js';
@@ -30,7 +30,7 @@ import { cdChatTarget } from '../assistant/shell.js';
 import { jobConsoleData } from '../assistant/console-view.js';
 import { modelChoice, modelRows } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortLevel } from '../assistant/thinking.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import type { FactRow } from '../assistant/memory-store.js';
 import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
 import { reloadConfig } from '../config/reload.js';
@@ -392,6 +392,21 @@ export class LocalBrainClient implements BrainClient {
     return rows.map((r) => (this.brain.registry.owedUnread(r.id) ? { ...r, unseen: true } : r));
   }
 
+  // The records the brain owns are maintained here, in the process that holds their
+  // locks: the sessions past `sessions.keep` per project, the journals past
+  // `sessions.journalDays`, and never one a live process holds. A screen asks; no
+  // session file is removed under a client.
+  maintain(): Promise<MaintenanceOutcome> {
+    const root = this.brain.registry.sessionRoot();
+    if (!root) return Promise.resolve({ ok: true, pruned: 0, swept: 0 });
+    const conf = (this.brain.config().sessions ?? {}) as { keep?: unknown; journalDays?: unknown };
+    let pruned = 0;
+    let swept = 0;
+    try { pruned = pruneSessions(root, Number.isInteger(conf.keep) ? Number(conf.keep) : KEEP_SESSIONS); } catch { /* not fatal */ }
+    try { swept = sweepJournals(root, typeof conf.journalDays === 'number' ? conf.journalDays : JOURNAL_DAYS); } catch { /* not fatal */ }
+    return Promise.resolve({ ok: true, pruned, swept });
+  }
+
   // A picker write names a session no conversation here runs: its file and lock are the
   // brain's own domain, and a refusal is this verb's own words — a session another live
   // process holds, or one this brain's lock still covers, is never written under it.
@@ -594,7 +609,9 @@ export class LocalBrainClient implements BrainClient {
       const c = this.brain.registry.restore(s, fp, info.dir);
       this.sync();
       this.tell(c);
-      return { ok: true };
+      // A parked session's own draft, as its file kept it: the screen restores it without
+      // reading the session store itself.
+      return { ok: true, draft: s.draft };
     });
   }
 

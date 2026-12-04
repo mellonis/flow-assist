@@ -1768,6 +1768,27 @@
       ],
       "type": "object"
     },
+    "MaintainRequest": {
+      "additionalProperties": {},
+      "description": "The brain's session housekeeping: prune old sessions and sweep journals where the brain keeps them.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "maintain",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
     "MarkReadRequest": {
       "additionalProperties": {},
       "properties": {
@@ -2102,6 +2123,9 @@
         "outcome": {
           "$ref": "#/$defs/AnswerOutcome"
         },
+        "pruned": {
+          "type": "number"
+        },
         "rows": {
           "items": {
             "$ref": "#/$defs/AttachedRows"
@@ -2122,6 +2146,9 @@
         },
         "state": {
           "$ref": "#/$defs/AskState"
+        },
+        "swept": {
+          "type": "number"
         },
         "text": {
           "type": [
@@ -4266,6 +4293,9 @@
         },
         {
           "$ref": "#/$defs/SessionsRequest"
+        },
+        {
+          "$ref": "#/$defs/MaintainRequest"
         },
         {
           "$ref": "#/$defs/RenameRequest"

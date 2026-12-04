@@ -14,7 +14,7 @@ import type { BrainEvent, JobRow } from '../server/protocol';
 import { askKey } from '../assistant/ask';
 import { SCREEN_NOT_PERSON } from '../assistant/screen-context';
 import { INTERACTIVE_ASK } from '../assistant/interactive';
-import { acquireLock, lockPath, newSessionId, releaseLock } from '../assistant/sessions';
+import { SESSION_VERSION, acquireLock, lockPath, newSessionId, releaseLock, saveSession } from '../assistant/sessions';
 import { settleUntil as settleUntilShared } from './helpers/scripted';
 import { homeIn, listTree, sessionFiles, sessionIdOf } from './helpers/session-files';
 
@@ -150,19 +150,25 @@ afterEach(async () => {
   for (const fn of cleanups.splice(0).reverse()) await fn();
 });
 
-function startDaemon(model: StubModel, reuse?: Daemon): Daemon {
+function startDaemon(model: StubModel, reuse?: Daemon, extra: Record<string, unknown> = {}): Daemon {
   const dir = reuse ? reuse.dir : fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-daemon-')));
   const stateDir = path.join(dir, 'state', 'flow-assist');
   fs.mkdirSync(stateDir, { recursive: true });
   const root = path.join(dir, 'root');
   fs.mkdirSync(root, { recursive: true });
   const sessions = path.join(dir, 'sessions');
-  fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({
+  const base = {
     ai: { baseUrl: model.url, model: 'scripted', toolLoading: 'all', models: { 'fast-model': { reasoning: 'effort' } } },
     sessions: { dir: sessions },
     shell: { roots: [root] },
     memory: { file: path.join(dir, 'memory.json') },
     workspace: { dir: path.join(dir, 'workspace') },
+  };
+  fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({
+    ...base,
+    ...extra,
+    // A test's own `sessions` settings sit beside the dir, never in place of it.
+    sessions: { ...base.sessions, ...((extra.sessions as Record<string, unknown> | undefined) ?? {}) },
   }));
   // `NODE_ENV` production so the child resolves its settings through `XDG_CONFIG_HOME`
   // (under `bun test` the host's state dir is a temp of the TEST process's own).
@@ -1178,7 +1184,7 @@ test('openSession and show: a saved session is opened on the brain, and the on-s
   await settleUntil(() => !client.snapshot().conversations.some((c) => c.id === 'desk'), 10_000);
 
   // Opening it by its session id restores it on the brain; the screen draws it by that id.
-  expect(await client.openSession(saved)).toEqual({ ok: true });
+  expect(await client.openSession(saved)).toEqual({ ok: true, draft: '' });
   await settleUntil(() => client.snapshot().conversations.some((c) => c.id === saved), 10_000);
   expect(await client.show(saved)).toEqual({ ok: true });
   // A second open of a live session is not a second conversation: it is taken back as
@@ -2687,4 +2693,24 @@ test('a request over the socket carries the AGENTS.md of the conversation\'s cwd
   await settleUntil(() => model.requests.length >= 1, 20_000);
   const system = model.requests[0]?.messages.find((m) => m.role === 'system');
   expect(String(system?.content ?? '')).toContain('RIG PROJECT RULE 77');
+}, 30_000);
+
+// The records are the BRAIN's: the client never removes a session's files. It asks, on
+// the occasion a launch used to prune, and the daemon does the deleting where its locks
+// live. `sessions.keep` is the daemon's own config, read in its own process.
+test('maintenance is the brain\'s: a client asks and the brain prunes the old session', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  const daemon = startDaemon(model, undefined, { sessions: { keep: 1 } });
+  const client = connect(daemon);
+  await listening(daemon);
+  const at = (iso: string) => ({ version: SESSION_VERSION, id: newSessionId(new Date(iso)), title: '', createdAt: iso, updatedAt: iso, messages: [{ role: 'user', content: iso }], api: [{ role: 'user', content: iso }], summary: '', plan: [], usage: null, prompts: [], draft: '', project: null });
+  const old = at('2020-01-01T00:00:00.000Z');
+  const fresh = at('2026-01-01T00:00:00.000Z');
+  saveSession(daemon.sessions, old);
+  saveSession(daemon.sessions, fresh);
+  const fate = await client.maintain();
+  expect(fate).toEqual({ ok: true, pruned: 1, swept: 0 });
+  expect(fs.existsSync(path.join(daemon.sessions, `${old.id}.json`))).toBe(false);
+  expect(fs.existsSync(path.join(daemon.sessions, `${fresh.id}.json`))).toBe(true);
 }, 30_000);

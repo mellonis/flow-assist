@@ -6,6 +6,10 @@
 import type { FoldState } from './folds.js';
 import type { NotesMode } from './step.js';
 
+// How many conversations' views the screen remembers at once: the oldest left behind
+// as a newer one is adopted (`KEEP_VIEWS`'s own ceiling).
+export const KEEP_VIEWS = 100;
+
 export interface ViewMemory {
   folds: FoldState;
   notes: NotesMode;

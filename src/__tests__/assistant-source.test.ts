@@ -38,6 +38,17 @@ test('a switch opens the session on the brain and shows the handle it adopts', (
   expect(code).toContain('void next.show()');
 });
 
+test('the session list and its records are the brain\'s: the screen never lists or deletes them', () => {
+  // The list comes over the wire (`client.sessions`), the housekeeping is the brain's
+  // (`client.maintain`), and the session store is not imported for runtime: the screen
+  // cannot touch the files the daemon owns.
+  expect(code).not.toMatch(/from '\.\.\/assistant\/sessions\.js'/);
+  expect(code).not.toMatch(/listSessions|pruneSessions|sweepJournals/);
+  expect(code).not.toMatch(/fs\.(?:unlinkSync|rmSync|rm)\b/);
+  expect(code).toContain('client.sessions()');
+  expect(code).toContain('client.maintain()');
+});
+
 test('the App builds no brain: the one door is the client it is handed', () => {
   // The flip's eviction: the runtime's screen is a client of the machine's brain. A
   // local brain would put a second one behind the screen; the in-process door lives in

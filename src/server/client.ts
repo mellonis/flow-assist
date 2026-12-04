@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -506,6 +506,27 @@ export class SocketBrainClient implements BrainClient {
     return this.writeOp('answerSeen', { op: 'answerSeen', id, node });
   }
 
+  // The brain's session housekeeping: the deleting is the daemon's, so a client asks and
+  // learns what went. Best effort at a launch — a lost answer says so, never a made-up
+  // count.
+  maintain(): Promise<MaintenanceOutcome> {
+    return new Promise<MaintenanceOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'maintain' };
+      this.pending.set(n, {
+        body,
+        take: (got) => resolve({
+          ok: true,
+          pruned: typeof got.pruned === 'number' ? got.pruned : 0,
+          swept: typeof got.swept === 'number' ? got.swept : 0,
+        }),
+        refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'maintain: the daemon refused the request' }),
+        fail: (e) => resolve({ refused: `maintain: ${e.message}` }),
+        lost: () => resolve({ refused: 'maintain: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
   // The brain's session list is a READ: a drop asks the daemon again on the next
   // connection, and the answer is whatever the brain holds then.
   sessions(): Promise<SessionRow[]> {
@@ -590,7 +611,13 @@ export class SocketBrainClient implements BrainClient {
       const frameBody = { n, ...body };
       this.pending.set(n, {
         body: frameBody,
-        take: (got) => resolve(got.takenBack === true ? { ok: true, takenBack: true, ...(typeof got.draft === 'string' ? { draft: got.draft } : {}) } : { ok: true }),
+        take: (got) => resolve({
+          ok: true,
+          ...(got.takenBack === true ? { takenBack: true } : {}),
+          // A parked session's draft comes from its file the same way a taken-back one's
+          // comes from the conversation; the screen never reads the session store.
+          ...(typeof got.draft === 'string' ? { draft: got.draft } : {}),
+        }),
         refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : `${verb}: the daemon refused the request` }),
         fail: (e) => resolve({ refused: `${verb}: ${e.message}` }),
         lost: () => resolve({ refused: `${verb}: the request was lost with the connection` }),

@@ -21,11 +21,9 @@ import { redactDeep, redactSecrets } from '../assistant/secrets.js';
 import { copyTarget, copyToClipboard } from '../assistant/copy.js';
 import { cdChatTarget, realOf, shellAutoRun, shellLimits, shellRoots, startNote, tildePath } from '../assistant/shell.js';
 import { runTerminalInteractive, type InteractiveDeps } from '../assistant/interactive.js';
-import {
-  JOURNAL_DAYS, KEEP_SESSIONS, KEEP_VIEWS, cutTitle, journalPath, projectOf, subJournalPath, listSessions, loadSession, lockPath,
-  pickToContinue, projectSessions, pruneSessions, sessionFingerprint,
-  sessionTitle, sessionWhen, sessionsDir, sweepJournals, type Session, type SessionRow,
-} from '../assistant/sessions.js';
+import { cutTitle, sessionTitle, sessionWhen } from '../assistant/session-text.js';
+import { pickToContinue, projectSessions } from '../assistant/session-choice.js';
+import { journalPath, lockPath, subJournalPath } from '../assistant/session-paths.js';
 import { exportMarkdown, readJournal, rowOf, type JournalEvent } from '../assistant/journal.js';
 import { pickerKey, pickerReload, pickerStart, type PickerAction, type PickerState } from '../assistant/session-picker.js';
 import type { ChangeView } from '../assistant/diff.js';
@@ -43,7 +41,7 @@ import { endedWord, watchPath, watchState } from '../assistant/watch.js';
 import { agentsPanelRows, stopQuestion } from '../assistant/agent-tree.js';
 import { anchorRow, askFieldWidth, blockRows, chatFieldWidth, chatRoom, chatRows, chatSplitWrap, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, renderBtwDialog, renderDiffFull, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
 import { CHAT_MODES, PLUGIN_MIN_ROWS, chatModeOf, inRect, type ChatMode, type PanelLayout, type Rect } from '../runtime/panel-layout.js';
-import { recalledFolds, rememberView, type ViewMemory } from '../assistant/view-memory.js';
+import { KEEP_VIEWS, recalledFolds, rememberView, type ViewMemory } from '../assistant/view-memory.js';
 import { allFolded, isClicked, isOpen, openInFull, toggleFold, type FoldState } from '../assistant/folds.js';
 import { groupOpen, toggleGroup } from '../assistant/view-groups.js';
 import { bindingGlyph, canonicalBinding, firstGlyph, isKey, isMouseButton, isMouseKey, keyGlyph } from '../playback/keys.js';
@@ -72,7 +70,7 @@ import { isPanelSpec, panelAnswer, panelCursor, panelDrop, panelKey as commandPa
 import { workRows, type WorkJob, type WorkRow, type WorkSub } from '../assistant/work-panel.js';
 import type { Command as PluginCommand } from '../loader/plugin.js';
 import { type ChildQuestion, type ChatMsg, type PendingConfirm, type SendOptions } from '../assistant/conversation-types.js';
-import type { AnswerOutcome, AskData, BrainClient, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, JobOutput, JobRow, RowData, WriteOutcome } from '../server/protocol.js';
+import type { AnswerOutcome, AskData, BrainClient, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, JobOutput, JobRow, RowData, SessionRow, WriteOutcome } from '../server/protocol.js';
 import type { TodoItem } from '../assistant/plan.js';
 import { queueWait } from '../assistant/queue-wait.js';
 import { brainLostLine, interruptedRows } from '../assistant/brain-lost.js';
@@ -1325,13 +1323,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // continues it. A session gets its id — and its ownership lock — when it
           // first has something to keep; `/clear` starts a new one and leaves the old
           // for `/resume`.
-          const sessDir = sessionsDir(host.config);
           // What `/resume` numbers: the current project's sessions, newest first — the
-          // top level's when there is no project. The picker's Tab reaches the others.
-          const resumeList = () => (sessDir ? projectSessions(listSessions(sessDir), snap.project ?? null) : []);
+          // top level's when there is no project — as the BRAIN lists them
+          // (`client.sessions`, the same read the picker draws and the badge counts). The
+          // picker's Tab reaches the other projects.
+          const resumeList = () => projectSessions(badgeRowsRef.current, snap.project ?? null);
           // The chat's commands with `/resume`'s values filled in: the saved sessions,
           // newest first, numbered as `/resume` lists them, each number labelled with
-          // its title. Read when the field is drawn, so the list is the one on disk.
+          // its title. Read when the field is drawn, from the brain's latest list.
           // The plugins' commands marked for the chat (`chat: true`), by the bare name the
           // person types, after the chat's own; a name the chat's own commands have stays
           // the chat's, and the first plugin to claim a name keeps it.
@@ -1395,47 +1394,48 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // the brain's own open takes back — the screen adopts the id it answers with.
           const startedRef = ui.useRef(false);
           function continueOnStart(): void {
-            if (startedRef.current || !sessDir) return;
+            if (startedRef.current) return;
             startedRef.current = true;
-            try { pruneSessions(sessDir, Number.isInteger(sessConf.keep) ? Number(sessConf.keep) : KEEP_SESSIONS); } catch { /* not fatal */ }
-            try { sweepJournals(sessDir, typeof sessConf.journalDays === 'number' ? sessConf.journalDays : JOURNAL_DAYS); } catch { /* not fatal */ }
+            // The records are the brain's: it prunes the old sessions and sweeps journals
+            // in its own process, on the occasion a launch prunes (src/server/local.ts,
+            // `maintain`). A read-only session root is not fatal. Pruning keeps the newest
+            // sessions, so the one a start continues is not the one it removes.
+            void client.maintain().catch(() => { /* not fatal */ });
             if (sessConf.resume === false || drawnRef.current.length) return;
             // The newest session of the project the shell starts in — of all of them
-            // when that project has none.
-            const cwd = client.draw(convId()).shellCwd ?? cwdNow();
-            const here = cwd === undefined ? null : projectOf(cwd, shellRoots(host.config as Record<string, unknown>));
-            const all = listSessions(sessDir);
-            const last = pickToContinue(all, here);
-            if (!last) {
-              // Nothing here: a new session. Sessions of other projects are one key and
-              // Tab away, and the note says so.
-              if (!projectSessions(all, here).length && all.length) {
-                const key = firstGlyph(host.keys.sessions ?? []);
-                (host.services as Record<string, any>).showMessage?.(`No session in this project yet — ${key ? `${key}, then ` : '/sessions, then '}${keyGlyph('tab')} for all`);
-                host.notify();
-              }
-              return;
-            }
-            // The brain opens the file (or takes back a live session) under its own lock;
-            // a session another process holds is the brain's refusal, said in the chat.
-            // The fresh session the mount made is retired once another takes the screen:
-            // an empty conversation nobody draws is not left live on the brain.
-            const born = convId();
-            const seq = ++switchSeq.current;
-            void client.openSession(last.id).then((fate) => {
-              if (switchSeq.current !== seq) return;
-              if ('refused' in fate) {
-                const s = loadSession(last.dir, last.id);
-                void target().note(`Session "${s?.title || last.id}" is open in another flow-assist process — started a new one. (lock: ${lockPath(last.dir, last.id)})`);
-                host.notify();
+            // when that project has none — read from the BRAIN's list.
+            const here = client.draw(convId()).project ?? null;
+            void client.sessions().then((all) => {
+              const last = pickToContinue(all, here);
+              if (!last) {
+                // Nothing here: a new session. Sessions of other projects are one key and
+                // Tab away, and the note says so.
+                if (!projectSessions(all, here).length && all.length) {
+                  const key = firstGlyph(host.keys.sessions ?? []);
+                  (host.services as Record<string, any>).showMessage?.(`No session in this project yet — ${key ? `${key}, then ` : '/sessions, then '}${keyGlyph('tab')} for all`);
+                  host.notify();
+                }
                 return;
               }
-              const s = loadSession(last.dir, last.id);
-              adopt(last.id);
-              if (born && born !== last.id) void client.retire(born).catch(() => { /* still at work: the brain keeps it */ });
-              if (s) applySessionView(s);
-              (host.services as Record<string, any>).showMessage?.(`Continued «${s?.title || 'the last session'}» — /new starts a new one, /sessions lists them all`);
-              host.notify();
+              // The brain opens the file (or takes back a live session) under its own lock;
+              // a session another process holds is the brain's refusal, said in the chat.
+              // The fresh session the mount made is retired once another takes the screen:
+              // an empty conversation nobody draws is not left live on the brain.
+              const born = convId();
+              const seq = ++switchSeq.current;
+              void client.openSession(last.id).then((fate) => {
+                if (switchSeq.current !== seq) return;
+                if ('refused' in fate) {
+                  void target().note(`Session "${last.title || last.id}" is open in another flow-assist process — started a new one. (lock: ${lockPath(last.dir, last.id)})`);
+                  host.notify();
+                  return;
+                }
+                adopt(last.id);
+                if (born && born !== last.id) void client.retire(born).catch(() => { /* still at work: the brain keeps it */ });
+                applySessionView({ draft: fate.draft ?? '' });
+                (host.services as Record<string, any>).showMessage?.(`Continued «${last.title || 'the last session'}» — /new starts a new one, /sessions lists them all`);
+                host.notify();
+              }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
             }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
           }
           // Exit «arming» by Esc: 0 — not armed; else ms when the first Esc was pressed.
@@ -1593,12 +1593,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The chat's half of opening a saved session.
           // `of` is the conversation taken back, when it is one the chat left: its
           // remembered folds and notes mode replace those two resets.
-          const applySessionView = (s: Session, of?: string, rows?: ChatMsg[]) => {
+          const applySessionView = (s: { draft?: string }, of?: string, rows?: ChatMsg[]) => {
             restoreView(of, rows);
             dropPanel();
             histAt.current = null;
             setBangLevel(0); // the level is never saved — a restored draft is plain text
-            setField(s.draft);
+            setField(s.draft ?? '');
             // The caret goes back only into the draft it was in: one that grew while the
             // conversation was away has the caret at its end, as any restored draft has.
             const caret = of ? viewMemory.current.get(of)?.caret : null;
@@ -2242,13 +2242,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // `dir` — the directory its file is in (a list's row says).
           const openSession = (id: string, title: string, dir: string, fromPicker = false, remember = ''): boolean => {
             const prev = convRef.current;
-            if (!sessDir || !prev) return false;
+            if (!prev) return false;
             persist(prev.id);
             if (id === snap.sessionId) {
               // No second conversation on its file and no park: its turn and its tasks go on
               // in it, and its lock stays where it is.
               setError(null);
-              applySessionView({ draft: fieldDraft() } as Session);
+              applySessionView({ draft: fieldDraft() });
               (host.services as Record<string, any>).showMessage?.(`Resumed «${snap.title || 'session'}»`);
               host.notify();
               return true;
@@ -2277,21 +2277,18 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   host.notify();
                   return;
                 }
-                // The draft lives in the session file the brain opened; a live session
-                // saved it when it was left, and a parked one carries it.
-                const s = dir ? loadSession(dir, id) : null;
+                // The draft is the brain's: a live session saved it when it was left, and
+                // a parked one carries it in `openSession`'s answer.
                 const left = convRef.current;
                 if (left) leave(left.id);
                 adopt(id);
                 // A session the brain still held live is taken back as it was left: its
                 // folds, notes mode, place and caret, and the draft the brain kept (a
-                // failed turn's queue comes back ahead of it while it is away). One
-                // read from its file opens as any saved session does.
-                const draft = fate.takenBack && fate.draft !== undefined ? fate.draft : (s?.draft ?? '');
-                applySessionView({ draft } as Session, fate.takenBack ? id : undefined, fate.takenBack ? (convRef.current?.snapshot.messages as ChatMsg[]) : undefined);
+                // failed turn's queue comes back ahead of it while it is away).
+                applySessionView({ draft: fate.draft ?? '' }, fate.takenBack ? id : undefined, fate.takenBack ? (convRef.current?.snapshot.messages as ChatMsg[]) : undefined);
                 // The `/resume <n>` that led here is ↑'s, in the session it resumed.
                 if (remember) void client.pushPrompt(id, remember);
-                (host.services as Record<string, any>).showMessage?.(`Resumed «${s?.title || title || 'session'}»`);
+                (host.services as Record<string, any>).showMessage?.(`Resumed «${title || 'session'}»`);
                 host.notify();
               }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
               return true;
@@ -2314,10 +2311,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // Closed, collapsed, or docked with the plugin at the keys: the chat opens and
             // takes the keyboard, or the picker would draw where no key reaches it.
             if (!focusedRef.current) openChat();
-            // Not a gate on the brain's list: the chat's own session has nowhere to be
-            // written (`persist` below), and the brain would list nothing; the line
-            // says where sessions went rather than opening an empty picker.
-            if (!sessDir) { setError('sessions are not saved here (no sessions directory)'); return; }
             if (snap.pendingConfirm || snap.pendingQuestion) return;
             persist(convId());
             // An error left from before would stand in the picker's notice line and hide
@@ -3043,7 +3036,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
             return true;
           };
-          const runChatCommand = (cmd: string) => {
+          const runChatCommand = async (cmd: string) => {
             const [name, ...rest] = cmd.split(/\s+/);
             const arg = rest.join(' ');
             switch (name) {
@@ -3376,10 +3369,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               }
               case 'resume': {
                 // The saved sessions; with a number — go back to that one. The session
-                // being left is written first, so it is on the list to come back to.
-                if (!sessDir) { setError('sessions are not saved here (no sessions directory)'); return; }
+                // being left is written first, so it is on the list to come back to, and
+                // the list is the brain's own read.
                 persist(convId());
-                const list = resumeList();
+                const all = await refreshPickerRows();
+                const list = projectSessions(all, snap.project ?? null);
                 const n = Number(arg.trim());
                 if (!arg.trim()) {
                   const lines = list.slice(0, 15).map((s, i) => `${i + 1}. ${s.title || '(untitled)'} — ${sessionWhen(s.updatedAt)}, ${s.turns} message${s.turns === 1 ? '' : 's'}${s.id === snap.sessionId ? ' · this one' : ''}`);
@@ -4874,7 +4868,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   if (kept) rememberPrompt(cmd);
                   histAt.current = null;
                   histShown.current = '';
-                  runChatCommand(cmd.slice(1));
+                  void runChatCommand(cmd.slice(1));
                   // A command that loaded another history (`/resume`) takes the line
                   // behind it; the brain's own dedup makes the common case add nothing.
                   if (kept) rememberPrompt(cmd);
