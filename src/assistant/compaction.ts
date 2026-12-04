@@ -87,13 +87,16 @@ const SPELLING: Record<(typeof HANDOFF_SECTIONS)[number], RegExp> = {
 };
 
 // The heading a line carries, when it starts with one: which section, and what the line
-// says past the spelling — a tail when it says more than the heading itself.
-function headingShape(stripped: string): { section: (typeof HANDOFF_SECTIONS)[number]; tail: string } | null {
+// says past the spelling. The tail is null only when the remainder after the spelling is
+// nothing but the heading's own marks (space, `:`, `*`, `_`) — the heading on its own.
+// Any less disciplined punctuation is sentence prose: "Claims." is a line of the lane it
+// sits in, never the heading, and its tail is what the line says.
+function headingShape(stripped: string): { section: (typeof HANDOFF_SECTIONS)[number]; tail: string | null } | null {
   for (const section of HANDOFF_SECTIONS) {
     const m = SPELLING[section].exec(stripped);
     if (!m) continue;
     const rest = stripped.slice(m[0].length);
-    if (/^[\s:*_]*$/.test(rest)) return { section, tail: '' };
+    if (/^[\s:*_]*$/.test(rest)) return { section, tail: null };
     return { section, tail: rest.replace(/^[\s:,.\u2013\u2014*_]+/, '').trim() };
   }
   return null;
@@ -111,12 +114,13 @@ function doneClaims(text: string): string[] {
     const stripped = raw.replace(MARKS, '').trim();
     const shape = headingShape(stripped);
     if (shape) {
-      if (!shape.tail) { inDone = shape.section === 'Done (verified)'; continue; }
+      if (shape.tail === null) { inDone = shape.section === 'Done (verified)'; continue; }
       // A line that says more than its heading is prose, never a boundary: only the
       // heading on its own moves between lanes, or a section word written inside the
       // Done lane would let every line after it out of the gate. Its tail answers in the
-      // lane the heading names — a Done tail is checked like any Done line, a Claims
-      // tail carries no result — and a Done-shaped line opens the lane where it lands.
+      // lane the heading names — a Done tail is checked like any Done line, and a tail
+      // naming another lane is no Done claim and skips nothing after it. A Done-shaped
+      // line opens the lane where it lands.
       if (shape.section === 'Done (verified)') {
         inDone = true;
         push(shape.tail);

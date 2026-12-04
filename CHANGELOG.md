@@ -36,7 +36,9 @@ What each version of flow-assist brought, newest first. The version is the one i
   `Done` line with no result behind it, and its retry asks for the line moved to
   `Claims`, not dressed up. Section-shaped prose gets no free passage: a claim riding
   a heading's tail is checked like any `Done` line, and a section word written inside
-  the `Done` lane switches no lane — the lines after it still answer for their
+  the `Done` lane switches no lane — only the heading on its own, its marks aside, is a
+  heading, so `Claims.` or `Facts learned.` written mid-lane is prose of that lane and
+  a punctuation tail never closes the gate — the lines after it still answer for their
   results. A commit receipt is an abbreviation with digits and a–f letters in it,
   not a word or a number run.
 

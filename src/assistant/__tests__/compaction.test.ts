@@ -73,6 +73,18 @@ test('a section word inside the Done lane exempts no line but its own tail', () 
   expect(summaryProblem(lanes(['Claims: nothing new', 'Ran bun test — 137 pass']), 100)).toBeNull();
 });
 
+test('a punctuation-only section word is prose of its lane and switches no lane', () => {
+  // `Claims.`, `Claims,` and `Facts learned.` end in sentence punctuation — not the
+  // heading's own marks — so they are prose of the lane they sit in, never the
+  // heading on its own: the gate stays on and the line after them answers for its
+  // result. The same probe with `Claims:` and a prose tail behaves identically.
+  for (const word of ['Claims.', 'Claims,', 'Facts learned.', 'Claims: implemented the widget']) {
+    const p = summaryProblem(lanes([word, 'Ran the tests']), 100);
+    expect(p).toMatch(/Done line/);
+    expect(p).toContain('Ran the tests');
+  }
+});
+
 test('a commit receipt is hex letters beside digits — not a word, not a number run', () => {
   // "decade", "123456" and "20261203" name no commit; a real abbreviation does.
   expect(summaryProblem(lanes(['Shipped the decade fix']), 100)).toContain('Shipped the decade fix');
