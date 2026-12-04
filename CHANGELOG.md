@@ -25,8 +25,9 @@ What each version of flow-assist brought, newest first. The version is the one i
   none goes under "claimed, not verified" or into the list of what is not done.
 
 - **The summary splits `Done (verified)` from `Claims`.** Every `Done` line of a
-  handoff names the result behind it — the command and what it answered
-  (`bun test` — 137 pass), the write that returned success. What is believed but not
+  handoff names the result behind it — the commit (hash and subject) and the file
+  path, the command and what it answered (`bun test` — 137 pass), the write that
+  returned success. What is believed but not
   verified — capabilities, what "should work", promises not yet checked — goes under
   `Claims`, a legal and honorable lane, never a punishment. The summary gate refuses a
   `Done` line with no result behind it, and its retry asks for the line moved to

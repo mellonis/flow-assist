@@ -38,6 +38,17 @@ test('a done line with its result passes', () => {
   expect(summaryProblem(lanes(['`pmt deploy` — Declined', 'the write to src/api.ts returned Error']), 100)).toBeNull();
 });
 
+test('a done line naming a commit by its hash carries its receipt', () => {
+  // The instruction names this shape itself: the commit (hash and subject) and the
+  // file path, or the commit named inline.
+  expect(summaryProblem(lanes(['commit a1b2c3d "engine: moves" — src/engine.pm']), 100)).toBeNull();
+  expect(summaryProblem(lanes(['Shipped the parser fix in 4f2a9c1']), 100)).toBeNull();
+  // The shape is a hash beside a commit or work word — not a bare statement, which
+  // stays refused.
+  expect(summaryProblem(lanes(['Ran the tests']), 100)).toContain('Ran the tests');
+  expect(summaryProblem(lanes(['Implemented the widget']), 100)).toContain('Implemented the widget');
+});
+
 test('a claims line needs no receipt', () => {
   const p = summaryProblem(lanes(['none'], ['The w key probably switches views.']), 100);
   expect(p).toBeNull();

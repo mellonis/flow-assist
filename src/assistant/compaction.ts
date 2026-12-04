@@ -51,14 +51,17 @@ export function compactionInstruction(compactedTokens = 0): string {
   ].join('\n');
 }
 
-// The result behind a Done line: a number with a pass/fail word ("137 pass"), or a
-// tool or command named — a code span, an identifier, a work verb — with an outcome
-// word ("`pmt deploy` — Declined"). "Ran the tests" and "Implemented the widget"
-// carry none of it; a negative result is a result.
+// The result behind a Done line: a number with a pass/fail word ("137 pass"), a tool
+// or command named — a code span, an identifier, a work verb — with an outcome word
+// ("`pmt deploy` — Declined"), or a commit named by its hash beside a commit or work
+// word ("commit a1b2c3d … — src/engine.pm", "Shipped the parser fix in 4f2a9c1").
+// "Ran the tests" and "Implemented the widget" carry none of it; a negative result is
+// a result.
 const RESULT_COUNT = /\b\d[\d,_]*(?:\.\d+)?[ \t]+(?:tests?|checks?|specs?|cases?)?[ \t]*(?:pass(?:ed)?|fail(?:ed|ures?)?)\b|\b(?:pass(?:ed)?|fail(?:ed|ures?)?)\s*[:=#]?\s*\d/i;
 const OUTCOME_WORD = /\b(?:pass(?:ed)?|fail(?:ed|ures?)?|ok|succe(?:ss|eded)\w*|errors?|declin\w*|reject\w*|refus\w*|worked)\b/i;
-const NAMED_WORK = /`[^`\n]+`|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|\b(?:writ\w*|read\w*|run\w*|ran|test\w*|build\w*|check\w*|command\w*|call\w*|todo|tool\w*|deploy\w*|lint\w*|install\w*)\b/i;
-const hasResult = (line: string) => RESULT_COUNT.test(line) || (NAMED_WORK.test(line) && OUTCOME_WORD.test(line));
+const NAMED_WORK = /`[^`\n]+`|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|\b(?:writ\w*|read\w*|run\w*|ran|test\w*|build\w*|check\w*|command\w*|call\w*|todo|tool\w*|deploy\w*|lint\w*|install\w*|commit\w*|fix\w*|shipp\w*|merg\w*|land\w*)\b/i;
+const COMMIT_HASH = /\b[0-9a-f]{6,40}\b/i;
+const hasResult = (line: string) => RESULT_COUNT.test(line) || (NAMED_WORK.test(line) && (OUTCOME_WORD.test(line) || COMMIT_HASH.test(line)));
 
 // The Done lane's claim lines: what sits under a Done heading until the next
 // heading, one line each, list marks aside. The lane may stand empty or say "none"
