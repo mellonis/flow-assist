@@ -6,7 +6,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { scheduleChild } from '../assistant/child-schedule.ts';
 import type { Conversation } from '../assistant/conversation.ts';
 import type { ChildSpec } from '../assistant/conversation-types.ts';
-import { ScriptedModel, type RecordedRequest } from './helpers/scripted';
+import { ScriptedModel, settleUntil, type RecordedRequest } from './helpers/scripted';
 import { closeRigs, conversationRig, type Rig } from './helpers/conversation';
 
 import { nativeFetch } from './helpers/test-setup.ts';
@@ -155,8 +155,11 @@ test('an answer is said when it lands even when another message already waits, s
   await rig.until(() => sub.held);
   child.receive('two');
   sub.release();
-  // The next turn is held; the answer before it has been said.
+  // The next turn is held; the answer before it has been said. The say itself is a
+  // check the registry defers a macrotask (a park never runs inside an emit) — wait for
+  // what is asserted, not for the tick that carries it.
   await rig.until(() => sub.requests.length === 3 && sub.held);
+  await settleUntil(() => answered(rig).length >= 1, { ms: 2_000 }, 'the answer said');
   expect(answered(rig)).toHaveLength(1);
   expect(rig.registry.attention()).toEqual({ waiting: 0, done: 1 });
   sub.release();
