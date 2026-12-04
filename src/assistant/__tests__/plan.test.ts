@@ -500,6 +500,29 @@ test('list shows the open promises under the plan, in the order they were left',
   ].join('\n'));
 });
 
+test('a crafted save with two records for one source loads one — the first', () => {
+  const plan = createPlan();
+  plan.load([], [
+    { source: 'the unread counter', text: 'count it' },
+    { source: 'the unread counter', text: 'count it again', decision: 'cut by design' },
+    { source: 'the quiet line', text: 'draw it' },
+  ]);
+  expect(plan.promises()).toEqual([
+    { source: 'the unread counter', text: 'count it' },
+    { source: 'the quiet line', text: 'draw it' },
+  ]);
+});
+
+test('openPromises is what a renderer lists: open records only', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', text: 'count it', source: 'the unread counter' });
+  plan.exec({ action: 'remove', id: 't1' });
+  expect(plan.openPromises()).toEqual([{ source: 'the unread counter', text: 'count it' }]);
+  plan.exec({ action: 'decide', text: 'the unread counter', reason: 'cut by design' });
+  expect(plan.openPromises()).toEqual([]);
+  expect(plan.promises()).toHaveLength(1);
+});
+
 test('the todo schema takes evidence as a list of ids or one id', () => {
   assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as never });
   const def = chatToolDefs().find((t) => t.function.name === 'todo')!;

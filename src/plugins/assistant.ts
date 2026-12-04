@@ -81,9 +81,9 @@ const registries: ConversationRegistry[] = [];
 export const closeRegistriesForTests = (): void => {
   for (const r of registries.splice(0)) r.closeAll('exit');
 };
-// The promises the view draws: an open record only. A decision closes a record, and a
-// closed one is the plan's audit trail, never a row.
-const openPromises = (conv: Conversation) => conv.plan.promises().filter((p) => !p.decision);
+// The promises the view draws: the plan's open records (`Plan.openPromises`). A
+// decision closes a record, and a closed one is the plan's audit trail, never a row.
+const openPromises = (conv: Conversation) => conv.plan.openPromises();
 import { keepSpoke, projectHere } from '../assistant/conversation-session.js';
 import { configLineOf, shellCommandOf } from '../assistant/confirm-policy.js';
 import { scheduleChild } from '../assistant/child-schedule.js';

@@ -540,6 +540,13 @@ test('a promise row sits under the plan, and the one-row fallback names the firs
   expect(small.lastFrame).toContain('plan · ☐ read the diff · ◇ the unread counter +1');
   short.unmount();
 
+  // No items is not "all done": the one row says so, and the promise still names what
+  // is waiting.
+  const empty = new TestBackend(100, 14);
+  const nothing = await render(h(renderChatModal, { ...baseChat, width: 100, height: 14, theme, messages: [], todo: [], promises }), empty);
+  expect(empty.lastFrame).toContain('plan · ☐ no items · ◇ the unread counter +1');
+  nothing.unmount();
+
   // The all-done line carries the promise too: every item finished, the design line
   // still waiting.
   const done = [{ id: 't1', text: 'read the diff', status: 'done' as const }];

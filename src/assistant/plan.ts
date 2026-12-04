@@ -47,6 +47,9 @@ export interface Plan {
   // Every promise record — open and closed — in insertion order; a copy, so nothing
   // outside mutates the inventory.
   promises(): PromiseItem[];
+  // The open records only — what a renderer lists. A decision closes a record; this is
+  // the one place that decides what "open" means (no `decision`).
+  openPromises(): PromiseItem[];
   // Empties the plan; ids start again from t1 (a fresh plan has no stale ids). The
   // promise inventory is not the plan's items and stays.
   reset(): void;
@@ -234,6 +237,7 @@ export function createPlan(): Plan {
   return {
     snapshot: () => items.map((t) => ({ ...t, ...(t.evidence ? { evidence: [...t.evidence] } : {}) })),
     promises: () => promises.map((p) => ({ ...p })),
+    openPromises: () => openPromises().map((p) => ({ ...p })),
     reset,
     load(saved, promised) {
       items = [];
@@ -253,12 +257,13 @@ export function createPlan(): Plan {
         items.push(item);
       }
       // The inventory rides the session beside the plan: open records and the closed
-      // ones with their decisions, in the order they were saved.
+      // ones with their decisions, in the order they were saved. One record per source:
+      // a crafted save's duplicates load first-come, the rest are dropped.
       for (const p of Array.isArray(promised) ? promised : []) {
         if (!p || typeof p !== 'object') continue;
         const source = normalizeSource(p.source);
         const text = typeof p.text === 'string' ? p.text.trim() : '';
-        if (!source || !text) continue;
+        if (!source || !text || promises.some((x) => sameSource(x.source, source))) continue;
         const decision = typeof p.decision === 'string' && p.decision.trim() ? p.decision.trim() : undefined;
         promises.push(decision ? { source, text, decision } : { source, text });
       }
@@ -445,7 +450,7 @@ export function createPlan(): Plan {
         const text = String(args.text ?? '').trim();
         const reason = String(args.reason ?? '').trim();
         if (!reason) return `A decision names its reason — say why this promise needs no task.\n${promiseList()}`;
-        const open = promises.filter((p) => !p.decision);
+        const open = openPromises();
         const hit = open.find((p) => p.source === text)
           ?? open.find((p) => p.source.toLowerCase() === text.toLowerCase())
           ?? open.find((p) => p.text === text)

@@ -29,8 +29,24 @@ function fencedBlocks(markdown: string): { info: string; body: string; intro: st
   return blocks;
 }
 
+// The documented template body, byte for byte — the page's fence must carry exactly this.
+const TEMPLATE = `---
+description: checks work against the design and ends with a verdict
+writes: deny
+auto: reads
+---
+You are the reviewer. Read the design document the task names, then the working
+tree. The DESIGN is the checklist — not the plan the code was written from. Walk
+its promises one by one and say where each stands: implemented (name the file
+and line), missing, or changed by a recorded decision.
+
+End your report with exactly one line:
+Verdict: approve
+or
+Verdict: needs fixes: <one line per finding>`;
+
 describe('the documented reviewer template', () => {
-  it('the documented reviewer template ends in the verdict lines', () => {
+  it('is documented whole: the fence carries the template body verbatim', () => {
     const page = readFileSync(join(root, 'docs/usage.md'), 'utf8');
     const verdicts = fencedBlocks(page).filter(
       (b) => b.body.includes('Verdict: approve') && b.body.includes('Verdict: needs fixes'),
@@ -40,7 +56,8 @@ describe('the documented reviewer template', () => {
     // The block is the reviewer.md agent file's template, named by the paragraph that opens it.
     expect(block.info).toBe('markdown');
     expect(block.intro).toContain('reviewer.md');
-    // The verdict lines end the template.
+    // The whole template body is the contract — the verdict tail is its last lines.
+    expect(block.body).toBe(TEMPLATE);
     expect(block.body.trimEnd().split('\n').slice(-4).join('\n')).toBe(
       'End your report with exactly one line:\nVerdict: approve\nor\nVerdict: needs fixes: <one line per finding>',
     );

@@ -5,6 +5,10 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **The promises wave's parked minors.** The one-row plan fallback says `no items` —
+  not `all done` — when the plan has no items; a crafted session's duplicate promise
+  records load first-come, one per source; `Plan.openPromises()` is the one place that
+  says what an open promise is.
 - **A UI claim names its run; a whole-task claim names its verdict.** The system
   prompt's claims clamps carry two more rules. A claim about what the UI does names
   the `ui-frames` scenario that shows it, and stands on an `--expect` run of that

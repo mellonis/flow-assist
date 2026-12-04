@@ -368,7 +368,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     await settle(6);
     ui.backend.press({ name: 'r', ctrl: true });
     await settle(6);
-    ui.frame('^r: the stretch and the block opened, the whole of it', { has: ['line 20 of the output', 'line 30 of the output', '✓'] });
+    ui.frame('^r: the stretch and the block opened, the whole of it', { has: ['line 20 of the output', 'line 30 of the output'] });
     ui.app.unmount();
   },
 

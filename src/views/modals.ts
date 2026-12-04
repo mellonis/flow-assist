@@ -2326,7 +2326,10 @@ export function planLine(list: PlanItem[], promises: readonly PlanPromise[] = []
   const suffix = promiseSuffix(promises);
   const at = planFocus(list);
   const t = list[at];
-  if (!t || t.status === 'done') return { head: 'plan · ', marker: todoMarker('done'), text: `all done${suffix}`, inProgress: false };
+  // No items is not "all done": nothing was done, the line owns up to that and lets the
+  // promise suffix name what remains.
+  if (!t) return { head: 'plan · ', marker: todoMarker('pending'), text: `no items${suffix}`, inProgress: false };
+  if (t.status === 'done') return { head: 'plan · ', marker: todoMarker('done'), text: `all done${suffix}`, inProgress: false };
   return { head: 'plan · ', marker: todoMarker(t.status), text: `${t.text}${suffix}`, inProgress: t.status === 'in_progress' };
 }
 // How the plan is drawn in a chat column of `rows` rows, `others` of which everything but
