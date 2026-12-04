@@ -95,6 +95,9 @@ export interface ServeDeps {
   // own (a test that drives `serve` directly).
   config?: Record<string, unknown>;
   repo?: PluginRepo;
+  // The enabled plugins this daemon loads; the host's own when absent. A test that drives
+  // `serve` over a plugin of its own names its directory here.
+  enabledDir?: string;
 }
 
 // A client as the daemon writes to it: the connection's line queue, and what of the read
@@ -145,12 +148,17 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
   try {
     // We own the name: a socket file a dead daemon left behind is removed before binding.
     try { fs.unlinkSync(socket); } catch { /* nothing stale to remove */ }
-    const plugins = await loadPlugins({ config, repo, renders, enabledDir });
+    const plugins = await loadPlugins({ config, repo, renders, enabledDir: deps.enabledDir ?? enabledDir });
     const tools = assembleToolRegistry({ plugins, config, repo: repo as never, screens: true });
     const services = createServices({ config, tools, repo, onExit: () => {} });
-    // A plugin's log line reaches the daemon's own log: the brain draws no screen, and a
-    // brain-half setup's lines (an MCP server connecting, a store seeded) must not vanish.
-    services.pushLog = (line: string) => services.log.append(line);
+    // A plugin's log line reaches the daemon's own log and its stderr: the brain draws no
+    // screen, the log file `--detach` writes is the stderr stream, and a brain-half
+    // setup's lines (an MCP server connecting, a store seeded) must not vanish. The line
+    // leaves the process, so it passes `redactSecrets` as every stderr line does.
+    services.pushLog = (line: string) => {
+      services.log.append(line);
+      console.error(redactSecrets(line));
+    };
     // The host's channels into one brain: a toast the services raise (a session left
     // waiting, a background shell's end, the registry's failed park) reaches the wire; the
     // host side is the base services' own no-ops — nothing here draws.

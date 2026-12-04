@@ -150,7 +150,11 @@ afterEach(async () => {
   for (const fn of cleanups.splice(0).reverse()) await fn();
 });
 
-function startDaemon(model: StubModel, reuse?: Daemon, extra: Record<string, unknown> = {}): Daemon {
+// A daemon whose plugins are the test's own: `serve` reads the host's install dirs, so a
+// pin of what `serve` does with a plugin runs it through a helper that names them.
+interface DaemonOptions { enabledDir?: string; availableDir?: string }
+
+function startDaemon(model: StubModel, reuse?: Daemon, extra: Record<string, unknown> = {}, opts: DaemonOptions = {}): Daemon {
   const dir = reuse ? reuse.dir : fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-daemon-')));
   const stateDir = path.join(dir, 'state', 'flow-assist');
   fs.mkdirSync(stateDir, { recursive: true });
@@ -172,12 +176,25 @@ function startDaemon(model: StubModel, reuse?: Daemon, extra: Record<string, unk
   }));
   // `NODE_ENV` production so the child resolves its settings through `XDG_CONFIG_HOME`
   // (under `bun test` the host's state dir is a temp of the TEST process's own).
-  const proc = Bun.spawn(['bun', 'src/cli.ts', 'serve'], {
-    cwd: ROOT,
-    env: { ...process.env, NODE_ENV: 'production', XDG_CONFIG_HOME: path.join(dir, 'state'), LLM_TOKEN: 'sk-daemon-stub-secret-1234' },
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
+  const env = { ...process.env, NODE_ENV: 'production', XDG_CONFIG_HOME: path.join(dir, 'state'), LLM_TOKEN: 'sk-daemon-stub-secret-1234' };
+  const proc = opts.enabledDir && opts.availableDir
+    ? Bun.spawn(['bun', 'src/__tests__/helpers/brain-serve-child.ts'], {
+      cwd: ROOT,
+      env: {
+        ...env,
+        BRAIN_SERVE_STATE_DIR: stateDir,
+        BRAIN_SERVE_ENABLED_DIR: opts.enabledDir,
+        BRAIN_SERVE_AVAILABLE_DIR: opts.availableDir,
+      },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    : Bun.spawn(['bun', 'src/cli.ts', 'serve'], {
+      cwd: ROOT,
+      env,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
   // The child's stderr is read as it comes: a pin that waits on the daemon can say why it
   // is not there (a refused start names the socket), and a full pipe never holds it.
   let err = '';
@@ -199,6 +216,35 @@ function startDaemon(model: StubModel, reuse?: Daemon, extra: Record<string, unk
   });
   return daemon;
 }
+// A plugin of the test's own, beside its own enabled dir: `setup` leaves a marker and a
+// log line (the second one carries the daemon's token, so the stderr channel's redaction
+// is watched), and `afterWrite` leaves a second marker after an applied write.
+function ownPlugin(marker: string): { availableDir: string; enabledDir: string } {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-own-plugin-')));
+  const availableDir = path.join(root, 'plugins-available');
+  const enabledDir = path.join(root, 'plugins-enabled');
+  const dir = path.join(availableDir, 'painter');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(enabledDir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ name: 'painter', version: '0.1.0', hostApi: 4 }));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'painter', version: '0.1.0', type: 'module', main: './index.mjs' }));
+  fs.writeFileSync(path.join(dir, 'index.mjs'), `
+import fs from 'node:fs';
+export default function build({ make }) {
+  return make('painter', { name: 'painter', components: {}, setup: (api) => {
+    fs.appendFileSync(${JSON.stringify(marker)}, 'setup\\n');
+    api.host.services.pushLog('painter setup: seeded');
+    api.host.services.pushLog('token sk-daemon-stub-secret-1234');
+  }, afterWrite: async () => {
+    fs.appendFileSync(${JSON.stringify(marker)}, 'afterWrite\\n');
+  } });
+}
+`);
+  fs.symlinkSync(dir, path.join(enabledDir, 'painter'));
+  cleanups.push(() => fs.rmSync(root, { recursive: true, force: true }));
+  return { availableDir, enabledDir };
+}
+
 // A client of the test's own: `close()` ends its connection so nothing of the test is
 // left holding the process open.
 function connect(daemon: Daemon): SocketBrainClient {
@@ -839,6 +885,51 @@ test('a run_command confirm round-trips: the ask event reaches the client, the a
   await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'work'));
   expect(events.some((ev) => ev.type === 'rows' && rowsText(ev).includes('the command ran'))).toBe(true);
 });
+
+test('serve runs the brain half\'s setup, and its log line reaches the daemon\'s stderr', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  const marker = path.join(os.tmpdir(), `fa-serve-setup-${process.pid}-${Date.now()}`);
+  cleanups.push(() => fs.rmSync(marker, { force: true }));
+  const dirs = ownPlugin(marker);
+  const daemon = startDaemon(model, undefined, {}, dirs);
+  await listening(daemon);
+  // The daemon's own `serve` ran the plugin's setup: its side effect is on disk and its
+  // log line is in the stream `--detach` calls the daemon's log.
+  await settleUntil(() => fs.existsSync(marker));
+  expect(fs.readFileSync(marker, 'utf8')).toContain('setup');
+  expect(daemon.err()).toContain('painter setup: seeded');
+  // A line leaves the process through stderr, so a known secret is taken out there.
+  expect(daemon.err()).toContain('‹secret');
+  expect(daemon.err()).not.toContain('sk-daemon-stub-secret-1234');
+}, 30_000);
+
+test('serve runs the brain half\'s afterWrite after a turn that applied a write', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script(
+    [{ tool: 'config_set', args: { key: 'ui.verbs', value: ['After'], scope: 'session' } }],
+    [{ text: 'Set.' }],
+  );
+  const marker = path.join(os.tmpdir(), `fa-serve-aw-${process.pid}-${Date.now()}`);
+  cleanups.push(() => fs.rmSync(marker, { force: true }));
+  const dirs = ownPlugin(marker);
+  const daemon = startDaemon(model, undefined, {}, dirs);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => {
+    events.push(ev);
+    if (ev.type === 'ask' && ev.kind === 'confirm') void client.answerConfirm('desk', true);
+  });
+  await listening(daemon);
+  await client.send('desk', 'set the verbs');
+  await settleUntil(() => fs.existsSync(marker) && fs.readFileSync(marker, 'utf8').includes('afterWrite'), 20_000);
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'), 20_000);
+  // The daemon-held instance re-read after the applied write, and the client still asks
+  // its own instance once.
+  expect(fs.readFileSync(marker, 'utf8')).toContain('afterWrite');
+  expect(events.filter((ev) => ev.type === 'writeApplied').map((ev) => ev.id)).toEqual(['desk']);
+}, 40_000);
 
 test('two clients answer one y/n: the first is applied, the second reads stale — and nothing moves twice', async () => {
   const model = new StubModel().start();
