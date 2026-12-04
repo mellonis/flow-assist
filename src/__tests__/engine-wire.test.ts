@@ -24,10 +24,16 @@ test("the screen's lifecycle is the client's: it saves, closes, forks and names 
   // No lifecycle write reaches a live conversation: the save, the close, the fork and the
   // title are the brain's verbs (the screen's handle on them is its target — the drop
   // rule, `src/runtime/chat-target.ts`), and the chat's carry rides `newSession`.
-  const live = /\b(?:conv|prev)\.(save\(|forkOf\(|close\()|\bconv\.title\s*=/;
+  // Members of the live object that no handle has — the save, the fork source, the title
+  // write — may not appear on ANY object (a handle has none), and what the handle HAS is
+  // pinned by the HANDLE's spelling below: `prev`/`next` are ChatTargets, as `target()` is.
+  const live = /\.(save\(|forkOf\()|\.title\s*=/;
   expect({ found: live.exec(source)?.[0] }).toEqual({ found: undefined });
   expect(source).toContain('target().rename(text)');
-  expect(source).toMatch(/target\(\)\.newSession\(carry\)/);
+  expect(source).toMatch(/target\(\)\.newSession\(carry\)|prev\.newSession\(carry\)/);
+  // The close is the brain's bookkeeping (`'clear'` — the wire's kind, not a live
+  // conversation's own close reason), spelled on the handle.
+  expect(source).toMatch(/prev\.close\('clear'\)|target\(\)\.close\('clear'\)/);
 });
 
 test("the wire's plan item is the host plan's own — its keys and its statuses, in one order", () => {

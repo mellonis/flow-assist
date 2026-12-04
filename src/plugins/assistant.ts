@@ -4300,8 +4300,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // `!command` coming it goes on to the stop below and the dialog stays, as
               // the diff panel's Esc does. Every other key stops here — nothing reaches
               // the field, the folds or the model beneath it.
-              if (snap.btwDialog) {
-                const d = snap.btwDialog;
+              // The dialog a DISMISSAL hid holds no keys: the same filter the draw uses,
+              // so a dismissed answer is closed to the keys as it is to the eye.
+              const btwUp = snap.btwDialog && snap.btwDialog.btwId !== btwDismissed ? snap.btwDialog : null;
+              if (btwUp) {
+                const d = btwUp;
                 if (isKey(host.keys.btwFork ?? [], key)) { forkAside(d.btwId); return true; }
                 if (isKey(host.keys.btwCopy ?? [], key)) {
                   const out = (host.services as Pick<HostServices, 'copy'>).copy(d.answer);
