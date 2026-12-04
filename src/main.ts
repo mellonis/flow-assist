@@ -810,7 +810,7 @@ async function runInteractive(config: Record<string, unknown>, repo: PluginRepo,
   // this process. The client's handshake re-asks what a reopened view needs, and
   // `attach` is the read a reclaim makes.
   const pluginsNote = await missingPluginsNote(repo);
-  handle = await renderApp(backend, { plugins, config, renders: {}, tools: registry, onExit, pluginsNote: pluginsNote ?? undefined, loadNotes, consoleLog, late, untrusted, trustNotes: [...trustNotes, ...memoryRecordNotes()], site, brainClient: () => client });
+  handle = await renderApp(backend, { plugins, config, renders: {}, tools: registry, onExit, pluginsNote: pluginsNote ?? undefined, loadNotes, consoleLog, late, untrusted, trustNotes: [...trustNotes, ...memoryRecordNotes()], site, brainClient: () => client, settingsOwner: 'client' });
 }
 
 // ─── help text ────────────────────────────────────────────────────────────────

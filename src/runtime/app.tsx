@@ -36,7 +36,7 @@ import {
 } from '../loader/registry.js';
 import { BASE_COMMANDS, completeCommand, describeConfigValue, flattenConfigPaths, parseConfigArgs, unquoteValue } from '../config/commands.js';
 import { lineTab, lineViewWithList, listKey, newListState, type ListState, type TabWalk } from '../config/commandline.js';
-import { hostConfigSchema } from '../config/schema.js';
+import { hostConfigSchema, isDaemonKey } from '../config/schema.js';
 import {
   applyConfigChange,
   checkConfigFiles,
@@ -196,6 +196,12 @@ export interface RenderAppInput {
   // read and write goes through it. Given the App's host services, so a rig can build
   // its own brain on them.
   brainClient: (services: HostServices) => import('../server/protocol.js').BrainClient;
+  // Whose settings the `:config set` line writes. `'brain'` (the default) is an
+  // in-process brain sharing this config object, so a value set here is live at once.
+  // `'client'` is the socket TUI: the daemon holds its own config, so a key the daemon
+  // reads is refused with the CLI command and `serve --reload`, and only the client's own
+  // keys (`ui`, `theme`, `keys`, chrome) are set live.
+  settingsOwner?: 'client' | 'brain';
 }
 
 // Command-line state lives in a single stable `{ current }` object created in
@@ -394,7 +400,7 @@ const lineFieldWidth = (width: number): number => Math.max(1, width - 2);
 
 export async function renderApp(
   root: Backend,
-  { plugins, config, onExit, renders: _renders = {}, tools, toastMs, clipboardImage, pluginsNote, loadNotes = [], interactive, consoleLog, frameMeter, late: lateIn, untrusted: untrustedIn = [], trustNotes = [], site: siteIn, brainClient }: RenderAppInput,
+  { plugins, config, onExit, renders: _renders = {}, tools, toastMs, clipboardImage, pluginsNote, loadNotes = [], interactive, consoleLog, frameMeter, late: lateIn, untrusted: untrustedIn = [], trustNotes = [], site: siteIn, brainClient, settingsOwner = 'brain' }: RenderAppInput,
 ) {
   // Plugins join the running app through one hub: the loader's, or one of the App's own
   // for a plugin the `:plugins` panel enables or restarts.
@@ -938,11 +944,20 @@ export async function renderApp(
       /^config: unknown key plugins\./.test(error)
         ? `${error} — flow-assist config ${verb} ${key}${verb === 'set' ? ' <value>' : ''} reads every plugin's schema; this screen does not load that plugin`
         : error;
+    // In the socket TUI the daemon holds its own config: a key it reads is the daemon's,
+    // and setting it here would apply to this window only. The way out is the CLI command
+    // and the reload. A key the client owns stays live below.
+    const daemonKeyWayOut = (key: string, verb: 'set' | 'unset'): string =>
+      `config: ${key} is the daemon's — flow-assist config ${verb} ${key}${verb === 'set' ? ' <value>' : ''}, then flow-assist serve --reload`;
     const runConfigCmd = (arg: string): void => {
       const parts = String(arg ?? '').trim().split(/\s+/).filter(Boolean);
       const { sub, key, value, session } = parseConfigArgs(parts);
       if (sub === 'get' && key) {
         toast.showMessage(describeConfigValue(key, configValue(config, key), configSource(config, key)));
+        return;
+      }
+      if ((sub === 'set' || sub === 'unset') && key && settingsOwner === 'client' && isDaemonKey(key)) {
+        toast.showMessage(daemonKeyWayOut(key, sub));
         return;
       }
       // The one path every `config set` takes (src/config/load.ts): the schema's check,
