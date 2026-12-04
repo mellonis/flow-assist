@@ -116,8 +116,15 @@ interface PlanItem {
   text: string;
   status: 'pending' | 'in_progress' | 'done';
 }
+// An unassigned promise: a design source no plan item carries. The view needs the
+// source alone; the full record (with its text and decision) belongs to the plan.
+interface PlanPromise {
+  source: string;
+}
 // How many plan rows are drawn before the rest fold into the summary line.
 const MAX_VISIBLE_PLAN = 5;
+// How many promise rows are drawn under the plan before the rest fold into a count.
+const MAX_VISIBLE_PROMISES = 3;
 // A styled span (matches StyledSpan: text + flowtty emphasis props). We widen with
 // `link`/`[k: string]` so InlineSeg (parseInline) objects fit too.
 interface Span {
@@ -2298,17 +2305,29 @@ function planView(list: PlanItem[]): { shown: PlanItem[]; summary: string } {
   const done = list.filter((t) => t.status === 'done').length;
   return { shown, summary: `+${list.length - shown.length} more · ${done}/${list.length} done` };
 }
+// The promise rows the plan block draws, and how many fold into a count.
+const promiseRows = (promises: readonly PlanPromise[]) => promises.slice(0, MAX_VISIBLE_PROMISES);
+const promiseRest = (promises: readonly PlanPromise[]) => Math.max(0, promises.length - MAX_VISIBLE_PROMISES);
+// What the one-row fallback adds after the item: the first promise's source, and how
+// many more promise rows the whole block would draw.
+const promiseSuffix = (promises: readonly PlanPromise[]) =>
+  promises.length ? ` · ◇ ${promises[0]!.source}${promises.length > 1 ? ` +${promises.length - 1}` : ''}` : '';
 // How many rows the whole plan block takes: its `▾ plan` head, the items shown, the
-// summary line.
-const planBlockRows = (plan: { shown: PlanItem[]; summary: string }) =>
-  plan.shown.length || plan.summary ? 1 + plan.shown.length + (plan.summary ? 1 : 0) : 0;
+// summary line and the promise rows with their count.
+const planBlockRows = (plan: { shown: PlanItem[]; summary: string; promises?: readonly PlanPromise[] }) => {
+  const promises = plan.promises ?? [];
+  const shown = promiseRows(promises).length;
+  return plan.shown.length || plan.summary || shown ? 1 + plan.shown.length + (plan.summary ? 1 : 0) + shown + (promiseRest(promises) ? 1 : 0) : 0;
+};
 // The plan on ONE row, for a chat with too few rows for the whole block: `plan ·` and
-// the item it is at — the one in progress, else the first pending — with its checkbox.
-export function planLine(list: PlanItem[]): { head: string; marker: { text: string; color?: string }; text: string; inProgress: boolean } {
+// the item it is at — the one in progress, else the first pending — with its checkbox,
+// and the first unassigned promise after it.
+export function planLine(list: PlanItem[], promises: readonly PlanPromise[] = []): { head: string; marker: { text: string; color?: string }; text: string; inProgress: boolean } {
+  const suffix = promiseSuffix(promises);
   const at = planFocus(list);
-  const t = list[at]!;
-  if (t.status === 'done') return { head: 'plan · ', marker: todoMarker('done'), text: 'all done', inProgress: false };
-  return { head: 'plan · ', marker: todoMarker(t.status), text: t.text, inProgress: t.status === 'in_progress' };
+  const t = list[at];
+  if (!t || t.status === 'done') return { head: 'plan · ', marker: todoMarker('done'), text: `all done${suffix}`, inProgress: false };
+  return { head: 'plan · ', marker: todoMarker(t.status), text: `${t.text}${suffix}`, inProgress: t.status === 'in_progress' };
 }
 // How the plan is drawn in a chat column of `rows` rows, `others` of which everything but
 // the conversation and the plan takes (the gaps between those pieces included). The
@@ -2344,6 +2363,9 @@ export interface ChatRoomInput {
   contextCacheLine?: string;
   contextRecallLine?: string;
   todo?: PlanItem[] | null;
+  // The open unassigned promises: the design sources no plan item carries, drawn under
+  // the plan. A closed promise is the plan's audit trail and never reaches the view.
+  promises?: PlanPromise[];
   pager?: PagerView | null;
   watch?: WatchView | null;
   picker?: PickerState | null;
@@ -2364,7 +2386,7 @@ export interface ChatRoomInput {
 // `hidden`: a question, a y/n, `/context`, the pager, a watched child, the picker or a
 // command panel takes the column.
 export function chatRoom(p: ChatRoomInput) {
-  const { width, height, error = null, input, cursor = 0, queued = [], pendingQuestion = null, pendingConfirm = null, askNotice = null, contextPanel = null, contextCacheLine = '', contextRecallLine = '', todo = null, pager = null, watch = null, picker = null, panel = null, completion = null, diffPanel = null } = p;
+  const { width, height, error = null, input, cursor = 0, queued = [], pendingQuestion = null, pendingConfirm = null, askNotice = null, contextPanel = null, contextCacheLine = '', contextRecallLine = '', todo = null, promises = [], pager = null, watch = null, picker = null, panel = null, completion = null, diffPanel = null } = p;
   const fullscreen = p.fullscreen ?? false;
   const boxW = chatBoxWidth(width, fullscreen);
   const boxH = chatBoxHeight(height, fullscreen);
@@ -2381,6 +2403,7 @@ export function chatRoom(p: ChatRoomInput) {
   // MAX_VISIBLE_PLAN active rows; done items are counted, not listed.
   // An open question takes the plan's room: the person is answering, not planning.
   const planList = (pendingQuestion ? [] : (todo ?? [])) as PlanItem[];
+  const planPromises = pendingQuestion ? [] : promises;
   const { shown: planShown, summary: planSummary } = planView(planList);
   const confirmAsk = pendingConfirm ? confirmView(pendingConfirm, wrap) : watch?.request ? confirmView(watch.request, wrap) : null;
   // What the field's place holds: the question, `/context`, the y/n, or the field.
@@ -2404,7 +2427,7 @@ export function chatRoom(p: ChatRoomInput) {
   const fieldStrip = stripHolds ? fieldPlace + 1 + bottomRow : bottomRow;
   const besides = [error ? textRows(`⚠ ${error}`, boxW - 4) : 0, queued.length ? 1 : 0, fieldStrip]
     .filter((n) => n > 0).reduce((a, n) => a + n + 1, 0);
-  const planFull = planBlockRows({ shown: planShown, summary: planSummary });
+  const planFull = planBlockRows({ shown: planShown, summary: planSummary, promises: planPromises });
   const hidden = !!(pager || watch || picker || panel || contextPanel || pendingQuestion || pendingConfirm);
   const planShape = planFit(boxH - 3, besides, planFull);
   // `/diff`'s split. The rows it may use are the content less the strip that stays full
@@ -2413,7 +2436,7 @@ export function chatRoom(p: ChatRoomInput) {
   // brings. `fieldRows: 0`: the field is in that strip, not the split's.
   const stripRows = besides + (planShape === 'full' ? planFull + 1 : planShape === 'line' ? 2 : 0);
   const split = diffPanel ? diffPanelLayout({ width: boxW - 4, height: Math.max(0, boxH - 3 - stripRows - 1), fieldRows: 0, minChatRows: 4 }) : null;
-  return { boxW, boxH, wrap, fieldRows, visible, planList, planShown, planSummary, confirmAsk, fieldPlace, besides, planFull, planShape, split, hidden };
+  return { boxW, boxH, wrap, fieldRows, visible, planList, planShown, planSummary, planPromises, confirmAsk, fieldPlace, besides, planFull, planShape, split, hidden };
 }
 
 export function renderChatModal({
@@ -2469,6 +2492,7 @@ export function renderChatModal({
   contextCacheLine = '',
   contextRecallLine = '',
   todo = null,
+  promises = [],
   fullscreen = false,
   docked = false,
   focused = true,
@@ -2620,6 +2644,9 @@ export function renderChatModal({
   // (`assistant/recall.ts`' `recallLine`) — '' draws nothing.
   contextRecallLine?: string;
   todo?: PlanItem[] | null;
+  // The open unassigned promises (the plan's own rows carry the item text; a promise
+  // needs only its source here).
+  promises?: PlanPromise[];
   // The window takes the whole terminal — title bar and footer too — instead of a
   // centred 88% × 82% over the dimmed screen. The overlay already spans the
   // terminal from its first row, so the window only has to be as big.
@@ -2660,9 +2687,9 @@ export function renderChatModal({
   // is composed over the chat at the end of this render, so everything above keeps drawing.
   if (panel && panel.look !== 'bottom' && !pendingQuestion && !pendingConfirm) return renderCommandPanel({ width, height, theme, panel, error, fullscreen, docked, focused, hover, onPickRow });
   // The column's measures, shared with whoever must know what this draws (`chatRoom`).
-  const props = { width, height, fullscreen, error, input, cursor, queued, pendingQuestion, pendingConfirm, askNotice, contextPanel, contextCacheLine, contextRecallLine, todo, pager, watch, picker, panel, completion, diffPanel };
+  const props = { width, height, fullscreen, error, input, cursor, queued, pendingQuestion, pendingConfirm, askNotice, contextPanel, contextCacheLine, contextRecallLine, todo, promises, pager, watch, picker, panel, completion, diffPanel };
   const base = chatRoom(props);
-  const { boxW, boxH, wrap, fieldRows, visible, planList, planShown, planSummary, confirmAsk, besides } = base;
+  const { boxW, boxH, wrap, fieldRows, visible, planList, planShown, planSummary, planPromises, confirmAsk, besides } = base;
   const m = theme?.chat ?? {};
   const tokens = imageNumbers.length ? imageTokenRanges(input, (n) => imageNumbers.includes(n)) : [];
   // The field's own text, a token among it drawn as an attachment. Not dim: in the field
@@ -2683,7 +2710,7 @@ export function renderChatModal({
   const label = atEnd ? completion?.label ?? '' : '';
   const others = atEnd ? completion?.others ?? [] : [];
   const planShape = base.planShape;
-  const oneLine = planShape === 'line' ? planLine(planList) : null;
+  const oneLine = planShape === 'line' ? planLine(planList, planPromises) : null;
   // The chat's own name, with the model it runs after it; what is on screen follows
   // after ` · `, and the whole title is cut to the border, never wrapped.
   const chatName = `${ASSISTANT_MARK} Flow Assist${model ? ` (${model})` : ''}`;
@@ -2835,6 +2862,8 @@ export function renderChatModal({
                 h(Text, { wrap: 'truncate', dim: t.status === 'done', color: t.status === 'in_progress' ? m.warn : undefined }, t.text));
             }),
             planSummary ? h(Text, { dim: true, color: m.warn }, planSummary) : null,
+            promiseRows(planPromises).map((p) => h(Text, { key: `promise-${p.source}`, color: m.warn, wrap: 'truncate' }, `◇ ${p.source}`)),
+            promiseRest(planPromises) ? h(Text, { dim: true, color: m.warn }, `+${promiseRest(planPromises)} promises`) : null,
           )
         : null,
       !pager && !watch && queued.length
@@ -3988,7 +4017,7 @@ const textRows = (text: string, width: number) => Math.max(1, wrapText(text, Mat
 // grows a
 // bottom panel to it, and draws the chat as a window while it is pending when even that
 // would leave the plugin less than its least (src/runtime/panel-layout.ts).
-export function pendingChatRows({ width, question, confirm, notice = 0, watchNotice = false, todo, queued = 0 }: {
+export function pendingChatRows({ width, question, confirm, notice = 0, watchNotice = false, todo, promises = [], queued = 0 }: {
   width: number;
   question?: AskState | null;
   confirm?: ConfirmAsk | null;
@@ -3999,12 +4028,13 @@ export function pendingChatRows({ width, question, confirm, notice = 0, watchNot
   // the bottom of the strip — one more row than the hint row other states have.
   watchNotice?: boolean;
   todo?: PlanItem[] | null;
+  promises?: PlanPromise[];
   queued?: number;
 }): number {
   if (!question && !confirm && !notice) return 0;
   const wrap = chatWrapWidth(width, true);
   const block = question ? askBlockRows(question, wrap) : notice && !confirm ? notice : confirmBlockRows(confirmView(confirm!, wrap), wrap);
-  const planRows = question ? 0 : planBlockRows(planView(todo ?? []));
+  const planRows = question ? 0 : planBlockRows({ ...planView(todo ?? []), promises });
   const parts = [1, 1 + (watchNotice ? 1 : 0), planRows, queued ? 1 : 0, block].filter((n) => n > 0);
   // The frame's border and its top padding, the parts, a gap between each two — the block
   // and the status row are separate parts and the strip really carries the gap row

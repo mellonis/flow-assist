@@ -149,7 +149,7 @@ export function turnShape(kind: ConversationKind): TurnShape {
 // chat prompt: a task's and a subagent's prompt is their work.
 export function systemPromptOf(c: Conversation): string | null {
   const cfg = c.deps.config();
-  const sysParts = turnShape(c.kind).system === 'chat' ? systemParts(cfg, c.screensBlock(), c.memoryBlock(), c.plan.snapshot(), c.summary) : undefined;
+  const sysParts = turnShape(c.kind).system === 'chat' ? systemParts(cfg, c.screensBlock(), c.memoryBlock(), c.plan.snapshot(), c.summary, c.plan.promises()) : undefined;
   if (!sysParts) return null;
   if (c.kind === 'session') sysParts.base = [sysParts.base, FRAME_NOTE].filter(Boolean).join('\n\n');
   return joinSystem({ ...sysParts, screens: c.screensBlock(), summary: summaryBlock(c.summary) }, [projectBlock(c.project), agentsNowOf(c), skillsNowOf(c)].filter(Boolean).join('\n\n'));
@@ -206,7 +206,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // The screens are read first, then the memory (reading it may say a note).
   // A worker reads no screens and no memory: its prompt is the task, the project's
   // instructions after it (`TurnShape.system`).
-  const sysParts = shape.system === 'chat' ? systemParts(cfg, c.screensBlock(), c.memoryBlock(), c.plan.snapshot(), c.summary) : undefined;
+  const sysParts = shape.system === 'chat' ? systemParts(cfg, c.screensBlock(), c.memoryBlock(), c.plan.snapshot(), c.summary, c.plan.promises()) : undefined;
   if (sysParts && c.kind === 'session') sysParts.base = [sysParts.base, FRAME_NOTE].filter(Boolean).join('\n\n');
   // The agents the model may start and the skills it may load: read at each build of the prompt.
   const agentsNow = (): string => agentsNowOf(c);

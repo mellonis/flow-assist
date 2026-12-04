@@ -6,7 +6,7 @@ import { chatUser } from '../loader/registry.js';
 import { chatLanguage } from './agent.js';
 import { HANDOFF_NOTE } from './compaction.js';
 import { memoryPromptBlock, type Fact } from './memory-store.js';
-import { describePlan, type TodoItem } from './plan.js';
+import { describePlan, type PromiseItem, type TodoItem } from './plan.js';
 import { instructionsBlock, type ProjectInstructions } from './project-instructions.js';
 
 // How a turn that did not finish ends in the MODEL's history — an assistant message,
@@ -99,11 +99,17 @@ export function memoryBlock(project: readonly Fact[], global: readonly Fact[]): 
 // `▾ plan` block only reflects `todo` calls — so this block instructs it to
 // route every state change through the tool, never to describe the status in
 // prose (the bug it hits: it narrates "42 → done" in chat but the block never
-// moves because `todo complete` was never called). Empty → '' (no block).
-export function planBlock(plan: readonly TodoItem[]): string {
-  if (!plan.length) return '';
+// moves because `todo complete` was never called). The open promises follow the
+// items, one line each; a closed record is the audit trail and is not listed.
+// No items and no open promises → '' (no block).
+export function planBlock(plan: readonly TodoItem[], promises: readonly PromiseItem[] = []): string {
+  const open = promises.filter((p) => !p.decision);
+  if (!plan.length && !open.length) return '';
+  const parts = ['## Current task plan (the `todo` tool)\nYou maintain it through `todo`; it changes only when you call the tool. Name an item by its id or its text.'];
   // The plan's own order, by id — the same text the `todo` tool returns.
-  return `## Current task plan (the \`todo\` tool)\nYou maintain it through \`todo\`; it changes only when you call the tool. Name an item by its id or its text.\n${describePlan(plan)}`;
+  if (plan.length) parts.push(describePlan(plan));
+  if (open.length) parts.push(`Unassigned promises — each needs a task or a decision:\n${open.map((p) => `◇ ${p.source} — ${p.text}`).join('\n')}`);
+  return parts.join('\n');
 }
 
 // The compacted part of the conversation, as the system context carries it —
@@ -132,8 +138,8 @@ export interface SystemParts { base: string; screens: string; memory: string; pl
 // as built for this message (the caller reads the facts; reading them may say a note).
 // The caller evaluates `screens` before `memory`: reading the memory may say a note,
 // and the screens are read first.
-export function systemParts(config: Record<string, unknown>, screens: string, memory: string, plan: readonly TodoItem[], summary: string): SystemParts {
-  return { base: baseStatic(config), screens, memory, plan: planBlock(plan), summary: summaryBlock(summary) };
+export function systemParts(config: Record<string, unknown>, screens: string, memory: string, plan: readonly TodoItem[], summary: string, promises: readonly PromiseItem[] = []): SystemParts {
+  return { base: baseStatic(config), screens, memory, plan: planBlock(plan, promises), summary: summaryBlock(summary) };
 }
 export function joinSystem(p: SystemParts, project: string): string | null {
   const parts = [p.base, p.screens, p.memory, project, p.plan, p.summary].filter(Boolean);

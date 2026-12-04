@@ -515,6 +515,50 @@ test('chat omits the todo block when the plan is empty', async () => {
   handle.unmount();
 });
 
+test('a promise row sits under the plan, and the one-row fallback names the first', async () => {
+  const theme = { chat: { ...CHAT_DEFAULTS } };
+  const todo = [{ id: 't1', text: 'read the diff', status: 'pending' as const }];
+  const promises = [{ source: 'the unread counter' }, { source: 'the quiet line' }];
+  const backend = new TestBackend(100, 24);
+  const handle = await render(h(renderChatModal, { ...baseChat, width: 100, theme, messages: [], todo, promises }), backend);
+  const rows = backend.lastFrame.split('\n');
+  const rowOf = (text: string) => {
+    const y = rows.findIndex((r) => r.includes(text));
+    expect(y).toBeGreaterThanOrEqual(0);
+    return y;
+  };
+  // A promise sits under the plan's own rows, in the warning tone.
+  expect(rowOf('◇ the unread counter')).toBeGreaterThan(rowOf('☐ read the diff'));
+  const at = rowOf('◇ the unread counter');
+  expect(backend.lastBuffer!.get(rows[at]!.indexOf('◇'), at).style.fg).toBe(CHAT_DEFAULTS.warn);
+  handle.unmount();
+
+  // With too few rows for the whole block, the one row names the first promise and
+  // counts the rest.
+  const small = new TestBackend(100, 14);
+  const short = await render(h(renderChatModal, { ...baseChat, width: 100, height: 14, theme, messages: [], todo, promises }), small);
+  expect(small.lastFrame).toContain('plan · ☐ read the diff · ◇ the unread counter +1');
+  short.unmount();
+
+  // The all-done line carries the promise too: every item finished, the design line
+  // still waiting.
+  const done = [{ id: 't1', text: 'read the diff', status: 'done' as const }];
+  const allDone = new TestBackend(100, 14);
+  const finished = await render(h(renderChatModal, { ...baseChat, width: 100, height: 14, theme, messages: [], todo: done, promises }), allDone);
+  expect(allDone.lastFrame).toContain('plan · ☑ all done · ◇ the unread counter +1');
+  finished.unmount();
+
+  // Three promise rows at most; the rest fold into a count.
+  const many = ['a', 'b', 'c', 'd', 'e'].map((source) => ({ source }));
+  const tall = new TestBackend(100, 24);
+  const folded = await render(h(renderChatModal, { ...baseChat, width: 100, theme, messages: [], todo, promises: many }), tall);
+  expect(tall.lastFrame).toContain('◇ a');
+  expect(tall.lastFrame).toContain('◇ c');
+  expect(tall.lastFrame).not.toContain('◇ d');
+  expect(tall.lastFrame).toContain('+2 promises');
+  folded.unmount();
+});
+
 test('the hint row is the last row inside the box, under the field; the plan and the queue line are above the field', async () => {
   const backend = new TestBackend(100, 24);
   const handle = await render(h(renderChatModal, {

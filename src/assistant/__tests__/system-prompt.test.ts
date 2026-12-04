@@ -40,6 +40,21 @@ test('empty parts are left out and the order is base, screens, memory, project, 
   expect(memoryBlock([], [])).toBe('');
 });
 
+test('the plan block names each unassigned promise, nothing when the inventory is empty', () => {
+  const plan = [{ id: 't1', text: 'read the diff', status: 'pending' as const }];
+  const open = [{ source: 'the unread counter', text: 'show the count' }];
+  const closed = { source: 'the quiet line', text: 'keep it quiet', decision: 'dropped: superseded' };
+  const block = planBlock(plan, open);
+  expect(block).toContain('Unassigned promises — each needs a task or a decision:');
+  expect(block).toContain('◇ the unread counter — show the count');
+  // A closed record is the audit trail, not a row.
+  expect(planBlock(plan, [closed])).not.toContain('Unassigned promises');
+  // An empty inventory leaves the block as it was.
+  expect(planBlock(plan, [])).not.toContain('Unassigned promises');
+  // The inventory is visible even when the plan holds no items at all.
+  expect(planBlock([], open)).toContain('◇ the unread counter — show the count');
+});
+
 test('the memory block lists the index and leaves out a fact changed outside flow-assist', () => {
   const block = memoryBlock([fact('kept')], [fact('edited', { outside: true })]);
   expect(block).toContain('## Your memory');

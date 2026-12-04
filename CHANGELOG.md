@@ -5,6 +5,14 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **An unassigned promise has its own line on screen and in the model's block.** An
+  open promise follows the plan items in the drawn `▾ plan` block — up to three
+  `◇ source` rows and a `+N promises` count — and the one-row fallback names the first
+  after its item, all done or not. The model's plan block lists each open promise with
+  its text under `Unassigned promises — each needs a task or a decision:`. A record
+  closed by a decision stays the audit trail and is not shown, and an empty inventory
+  adds nothing.
+
 - **A plan item names the design line it implements.** Every `todo` entry that
   creates or changes an item — `add`, `set`, `update` — names its `source`: a short
   reference to the design line, or `<no source>` ("not from the design"). A call that

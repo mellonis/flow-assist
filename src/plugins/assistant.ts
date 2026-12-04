@@ -81,6 +81,9 @@ const registries: ConversationRegistry[] = [];
 export const closeRegistriesForTests = (): void => {
   for (const r of registries.splice(0)) r.closeAll('exit');
 };
+// The promises the view draws: an open record only. A decision closes a record, and a
+// closed one is the plan's audit trail, never a row.
+const openPromises = (conv: Conversation) => conv.plan.promises().filter((p) => !p.decision);
 import { keepSpoke, projectHere } from '../assistant/conversation-session.js';
 import { configLineOf, shellCommandOf } from '../assistant/confirm-policy.js';
 import { scheduleChild } from '../assistant/child-schedule.js';
@@ -3310,7 +3313,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           };
           // The rows a subagent's block needs at a width, with the session's plan or without.
           const childBlockRows = (child: Offered, w: number, plan: boolean): number =>
-            pendingChatRows({ width: w, ...blockOf(child), todo: plan && child.kind === 'confirm' ? conv.plan.snapshot() : [], queued: conv.queue.length });
+            pendingChatRows({ width: w, ...blockOf(child), todo: plan && child.kind === 'confirm' ? conv.plan.snapshot() : [], promises: plan && child.kind === 'confirm' ? openPromises(conv) : [], queued: conv.queue.length });
           // The most rows a docked panel can be given: past it the plugin has less than its
           // least. A chat that is not docked has no such limit.
           const dockLimit = (): number => !dock ? Infinity : dock.side === 'bottom' ? dock.region.height + dock.panel.height - PLUGIN_MIN_ROWS : dock.panel.height;
@@ -3382,6 +3385,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 ...(block ? blockOf(child) : { confirm: null }),
                 notice: block ? 0 : Math.min(5, draft) + 1,
                 todo: plan ? conv.plan.snapshot() : [],
+                promises: plan ? openPromises(conv) : [],
                 queued: conv.queue.length,
               });
             }
@@ -3398,6 +3402,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               notice: held ? draft + 1 : 0,
               confirm: c ? { name: c.name, args: c.args, command: shellCommandOf(c.name, c.args, (id) => conv.jobById(id)?.command) ?? undefined, line: configLineOf(c.name, c.args) ?? undefined, ...(c.input ? { input: c.input } : {}) } : null,
               todo: conv.plan.snapshot(),
+              promises: openPromises(conv),
               queued: conv.queue.length,
             });
           };
@@ -4371,8 +4376,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             })(),
             // The assistant's task plan (todo tool): a snapshot so the render never
             // mutates the tool's module state. Re-read every render, so a plan the
-            // LLM edits (via notify()) shows up immediately.
+            // LLM edits (via notify()) shows up immediately. The open promises are the
+            // plan's own records; a closed one is its audit trail, not a row.
             todo: conv.plan.snapshot(),
+            promises: openPromises(conv),
           };
           // The measures the keys read: whether `/diff`'s panel is drawn, and the width the
           // conversation's rows are laid out at.
