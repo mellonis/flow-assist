@@ -925,6 +925,7 @@ test('serve runs the brain half\'s afterWrite after a turn that applied a write'
   await client.send('desk', 'set the verbs');
   await settleUntil(() => fs.existsSync(marker) && fs.readFileSync(marker, 'utf8').includes('afterWrite'), 20_000);
   await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'), 20_000);
+  await settleUntil(() => events.some((ev) => ev.type === 'writeApplied' && ev.id === 'desk'), 20_000);
   // The daemon-held instance re-read after the applied write, and the client still asks
   // its own instance once.
   expect(fs.readFileSync(marker, 'utf8')).toContain('afterWrite');
