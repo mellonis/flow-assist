@@ -350,6 +350,103 @@ export type WriteOutcome = { ok: true } | { refused: string };
 // declared anything.
 export type ForkOutcome = { ok: true; id: string } | { refused: string };
 
+// What opening a saved session or moving the brain's on-screen pointer did: the verb ran,
+// or it could not, in its own words. Neither creates a conversation the reply names — a
+// session is opened under its own id, and the screen draws it by that id.
+export type OpenOutcome = { ok: true } | { refused: string };
+
+// Where `/cd` sends the shell: the default directory (`/clear` and `/new` reset to it),
+// where it was before the last move, or a directory the client resolved and checked
+// against the roots as the brain will hold it.
+export type CdTarget = { kind: 'default' } | { kind: 'previous' } | { kind: 'dir'; dir: string };
+
+// What a move of the shell's directory did: where it is now (the brain's answer, so the
+// screen never guesses), or a refusal in the verb's own words.
+export type CdOutcome = { ok: true; cwd: string } | { refused: string };
+
+// One child a conversation runs, as the `/subagent` listing and the agents panel read it:
+// the node's key (what `stopChild`/`tellChild` name), its label, its kind and its state.
+// `answered` is an idle subagent's later answer the person has not read.
+export interface ChildRow {
+  node: string;
+  label: string;
+  kind: 'task' | 'subagent';
+  status: NodeStatus;
+  answered?: boolean;
+}
+
+// The children of a conversation: the running ones, then the ones that ended — the same
+// two lists `Conversation.runningChildren`/`endedChildren` keep, as plain data.
+export interface ChildrenData {
+  running: ChildRow[];
+  ended: Array<{ label: string; kind: 'task' | 'subagent'; outcome: string }>;
+}
+
+// A child the person starts (`/subagent`): the spec `Conversation.startChild` takes, with
+// the person's own voice and policy already filled in. It stays after its first answer, so
+// a later message reaches it through `tellChild`.
+export interface StartChildSpec {
+  kind: 'task' | 'subagent';
+  label: string;
+  prompt: string;
+  // The line the person typed (`/subagent …`), journaled as their own work before the
+  // child's first line.
+  journalLine: string;
+  summary?: string;
+  agent?: { id: string; hash: string; source: string };
+  toolGroups?: string[];
+  skills?: Array<{ id: string; source: string; path: string; hash: string; framed: string }>;
+  head?: string;
+  model?: string;
+  writes?: 'ask' | 'allow' | 'deny';
+  // The auto mode set over the inherited one before the first turn (`--auto`, an agent
+  // file's cap); null keeps the parent's.
+  autoMode?: import('../assistant/auto.js').AutoMode | null;
+}
+
+// What starting a child did: the node its later messages and its stop name, or a refusal
+// in the verb's own words (a child slot, a session that cannot start one).
+export type StartChildOutcome = { ok: true; node: string } | { refused: string };
+
+// One remembered fact as `/memory` lists it, with the scope whose file holds it and
+// whether the host wrote it (an `outside` fact is shown and never sent to the model).
+export interface MemoryRow {
+  scope: 'global' | 'project';
+  id: string;
+  name: string;
+  description: string;
+  type: string;
+  text: string;
+  hash?: string;
+  outside?: boolean;
+  plugin?: string;
+}
+
+// What `/memory` reads: both lists and the project's label as the person reads it.
+export interface MemoryData {
+  global: MemoryRow[];
+  project: MemoryRow[];
+  projectLabel: string;
+}
+
+// A session rendered for `/export`: its title and the whole markdown document, as the
+// brain renders it from the journal (each subagent's folded where it began) or, for a
+// session with none, from what its state holds. The client writes it where the person
+// asked; the text is capped on the way out.
+export type ExportOutcome = { ok: true; title: string; text: string } | { refused: string };
+
+// How much of an exported session one wire line carries: a large session's markdown is cut
+// in the middle, head and tail kept, with a note where the cut is — the same shape a tool
+// result over its cap takes. The cap is the wire's, not the journal's: the file it renders
+// from is whole.
+export const EXPORT_MAX = 4_000_000;
+export function capExport(text: string): string {
+  if (text.length <= EXPORT_MAX) return text;
+  const head = Math.floor(EXPORT_MAX * 0.9);
+  const tail = EXPORT_MAX - head;
+  return `${text.slice(0, head)}\n\n… [export cut: ${text.length - EXPORT_MAX} characters]\n\n${text.slice(-tail)}`;
+}
+
 // What a new session carries over from the chat it replaces: the ↑/↓ history, the turn
 // counter, the last verb the status line showed, and the list as the chat last drew it
 // (until the chat draws the fresh one). It is the same carry `registry.create` takes; the
@@ -475,6 +572,58 @@ export interface BrainClient {
   // for at once — the chat leaves a session knowing its file holds what it showed. A
   // conversation with nothing said writes nothing, its own state.
   persist(id: string): Promise<WriteOutcome>;
+  // A saved session is opened on the brain, under its own id: the file is read, its lock
+  // taken with the brain's token, and the conversation becomes one the screen may draw
+  // (`show`). A live session answers `ok` as it stands; one another process holds, or one
+  // whose file cannot be read, is refused in the verb's own words.
+  openSession(id: string): Promise<OpenOutcome>;
+  // The conversation the screen draws NOW moves the brain's on-screen pointer: the toasts
+  // that name a session ("— in «title»") and the wake rules read it. A closed or unknown
+  // id is refused; the screen drops the reply if it has drawn another conversation since.
+  show(id: string): Promise<OpenOutcome>;
+  // `/compact`: the conversation's history is compacted into its handoff summary by the
+  // brain, the model reading it there. An answer is acceptance, the end arrives as an
+  // event; a conversation that cannot compact is refused in its own words.
+  compact(id: string): Promise<WriteOutcome>;
+  // `/btw <question>`: a side question answered from the conversation without joining it
+  // (src/assistant/btw.ts). Its rows and its answer are the brain's; the aside runs even
+  // while a turn works.
+  btw(id: string, text: string): Promise<WriteOutcome>;
+  // `/cd`: the person's own move of the shell's directory — the default, where it was
+  // before, or a directory the client resolved and checked. The answer names the directory
+  // the brain holds now, so the screen never guesses it.
+  setCwd(id: string, target: CdTarget): Promise<CdOutcome>;
+  // A child the person starts (`/subagent`). The brain owns the child: its schedule, its
+  // slot, its model and its first turn. The reply names the node a later message and a
+  // stop reach it by.
+  startChild(id: string, spec: StartChildSpec): Promise<StartChildOutcome>;
+  // The children a conversation runs and the ones that ended, as the listing and the
+  // panel draw them.
+  children(id: string): Promise<ChildrenData>;
+  // A message to a child that stayed after its answer (`/subagent tell`): it runs one
+  // later turn in the child and reports what was taken up. A node that is gone is refused
+  // in the verb's own words.
+  tellChild(id: string, node: string, text: string): Promise<WriteOutcome>;
+  // Stops a child's whole subtree, or — `node` null — every child of the conversation
+  // (`/subagent stop`). The stop is the person's, so the child's stop line says so.
+  stopChild(id: string, node: string | null): Promise<WriteOutcome>;
+  // The person's memory as `/memory` reads it: the global and the project's facts, and the
+  // project's label. A read, never the model's.
+  memory(id: string): Promise<MemoryData>;
+  // `/memory forget`: removes the named facts from their scopes' files. The client decides
+  // which, from what the listing showed; the brain writes, because the files are the
+  // session's project's.
+  forgetMemory(id: string, facts: Array<{ scope: 'global' | 'project'; id: string }>): Promise<WriteOutcome>;
+  // `/memory accept`: records the hash the listing showed for each fact, so a fact the
+  // host did not write is sent. A fact whose file no longer hashes to it is refused.
+  acceptMemory(id: string, facts: Array<{ scope: 'global' | 'project'; id: string; hash: string }>): Promise<WriteOutcome>;
+  // The session as a markdown document for `/export`, rendered by the brain from its
+  // journal (a subagent's folded where it began), or from its state when it has none.
+  exportSession(id: string): Promise<ExportOutcome>;
+  // A note the screen says into the conversation — a command's own line (`now in …`,
+  // `/memory`'s listing, `/export`'s path). Display only, and the brain's to keep: it is
+  // a row of the session as every note the host says is, never the person's words.
+  note(id: string, text: string): Promise<WriteOutcome>;
   // The person's own `!command` and `!cmd &`, run where the brain runs: its directory,
   // its roots and its process. The block and its output cross the stream as today's
   // `shell`/`shell-out`/`shell-end` rows; the answer says only whether the verb took the

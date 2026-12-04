@@ -73,7 +73,7 @@ import { pluginItem, type ChatMsg, type ConversationEvent, type ConversationSnap
 import { Conversation, workHome } from '../assistant/conversation.js';
 import { ConversationRegistry } from '../assistant/registry.js';
 import type { Brain } from '../assistant/brain.js';
-import type { AnswerOutcome, BrainClient, ConnectionState, ConvDraw, JobRow, WriteOutcome } from '../server/protocol.js';
+import type { AnswerOutcome, BrainClient, CdTarget, ConnectionState, ConvDraw, JobRow, WriteOutcome } from '../server/protocol.js';
 import type { TodoItem } from '../assistant/plan.js';
 import { queueWait } from '../assistant/queue-wait.js';
 import { brainLostLine, interruptedRows } from '../assistant/brain-lost.js';
@@ -1935,7 +1935,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // call), `/clear` starts over. There is no `/refresh-context`: the system
           // prompt is assembled anew for every message, so there was nothing to refresh.
 
-          const compactNow = () => conv.compact();
+          const compactNow = (): void => {
+            const id = convRef.current!.key;
+            void client.compact(id).then((fate) => {
+              // The answer belongs to the conversation that asked: a switch drops it.
+              if (convRef.current?.key !== id) return;
+              if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); }
+            }, () => { /* a lost brain says so in its own line */ });
+          };
 
           // ── Attaching an image ── a dropped or pasted path, `/image`, Ctrl+V. What the
           // person attaches goes into the field as a token, `[Image #N]`, at `base` (the
@@ -2117,7 +2124,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // written (`persist` below), and the brain would list nothing; the line
             // says where sessions went rather than opening an empty picker.
             if (!sessDir) { setError('sessions are not saved here (no sessions directory)'); return; }
-            if (conv.confirm || conv.question) return;
+            if (snap.pendingConfirm || snap.pendingQuestion) return;
             persist(conv.key);
             // An error left from before would stand in the picker's notice line and hide
             // every notice it gives.
@@ -2417,7 +2424,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const openPanel = (spec: PanelSpec) => {
             if (!isPanelSpec(spec)) return;
             if (!focusedRef.current) openChat();
-            if (conv.confirm || conv.question) return;
+            if (snap.pendingConfirm || snap.pendingQuestion) return;
             setError(null);
             setPager(null);
             setPicker(null);
@@ -2984,32 +2991,31 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const asked = arg.trim();
                 setField('');
                 const config = host.config as Record<string, unknown>;
+                // The directory is the brain's: the verb moves it and answers where it is
+                // now, so the note names the brain's answer, never a guess of ours. The
+                // reply belongs to the conversation it was asked of.
+                const id = convRef.current!.key;
+                const move = (target: CdTarget): void => {
+                  void client.setCwd(id, target).then((fate) => {
+                    if (convRef.current?.key !== id) return;
+                    if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); return; }
+                    void client.note(id, `now in ${fate.cwd}`);
+                    host.notify();
+                  }, () => { /* a lost brain says so in its own line */ });
+                };
                 if (!asked) {
                   // Bare `/cd`: back to the start directory (or the first root) — the
                   // same default `/clear` and `/new` reset to.
-                  conv.shell.setCwd(null);
-                  // The new directory is the brain's; the note names the read's answer,
-                  // in the conversation it was asked of.
-                  const id = convRef.current!.key;
-                  void client.engine(id).then(({ shellCwd: now }) => {
-                    if (convRef.current?.key !== id) return;
-                    convRef.current.pushNote(`now in ${now}`);
-                    host.notify();
-                  }).catch(() => { /* a lost brain says so in its own line */ });
+                  move({ kind: 'default' });
                   return;
                 }
-                const target = asked === '-' ? conv.shell.previous() : asked;
-                if (asked === '-' && !target) { setError('/cd -: nowhere to go back to yet'); return; }
+                if (asked === '-') { move({ kind: 'previous' }); return; }
                 const here = cwdNow();
                 if (here === undefined) { setError("/cd: the shell's directory is not known yet — the brain has not answered"); return; }
                 try {
-                  // `target` is already absolute for `-`; `cdChatTarget`'s `path.resolve`
-                  // leaves an absolute path as it is, so this still re-checks it against
-                  // the roots (they may have changed since it was left).
-                  const dir = cdChatTarget(config, target!, here);
-                  conv.shell.setCwd(dir);
-                  conv.pushNote(`now in ${dir}`);
-                  host.notify();
+                  // The client resolves and checks the path against the roots as the brain
+                  // holds it; the brain checks again by real path before it moves.
+                  move({ kind: 'dir', dir: cdChatTarget(config, asked, here) });
                 } catch (e) {
                   setError(`/cd: ${(e as Error).message}`);
                 }
@@ -3030,20 +3036,34 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // model. A `note` is a display-only message: `conv.api` — the model's
                 // history — is not touched.
                 // An accept is checked against the last listing the person saw (`shown`).
-                const res = memoryCommand(arg, conv.memoryLists(), memoryShownRef.current);
-                if (res.shown) memoryShownRef.current = res.shown;
-                // Said as it happened: a fact whose file could not be removed is named.
-                const failed = (res.forget ?? []).filter((f) => !removeFact(workspaceFor(host.config, conv.currentProject(), f.scope), f.id));
-                if (res.forget?.length) memoryShownRef.current = null;
-                // An accept records the hash of the text the listing showed, which the
-                // command checked is still the file's; MEMORY.md then lists it.
-                for (const a of res.accept ?? []) {
-                  const ws = workspaceFor(host.config, conv.currentProject(), a.scope);
-                  if (acceptFact(ws, a.id, a.hash)) writeIndex(ws);
-                }
-                conv.pushNote(failed.length ? `${res.note}\nNot removed (the file could not be deleted): ${failed.map((f) => `memory/${f.id}.md`).join(', ')}.` : res.note);
-                setField('');
-                host.notify();
+                // The lists and both writes are the brain's (its files are the session's
+                // project's); the command decides what to show and what to remove from
+                // them, here. A listing's numbers and hashes are what the person saw.
+                const id = convRef.current!.key;
+                void client.memory(id).then(async (data) => {
+                  if (convRef.current?.key !== id) return;
+                  const lists = {
+                    project: data.project.map((f) => ({ ...f, mtimeMs: 0 })),
+                    global: data.global.map((f) => ({ ...f, mtimeMs: 0 })),
+                    projectLabel: data.projectLabel,
+                  };
+                  const res = memoryCommand(arg, lists, memoryShownRef.current);
+                  if (res.shown) memoryShownRef.current = res.shown;
+                  if (res.forget?.length) {
+                    memoryShownRef.current = null;
+                    const fate = await client.forgetMemory(id, res.forget);
+                    if (convRef.current?.key !== id) return;
+                    if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); return; }
+                  }
+                  for (const a of res.accept ?? []) {
+                    const fate = await client.acceptMemory(id, [a]);
+                    if (convRef.current?.key !== id) return;
+                    if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); return; }
+                  }
+                  void client.note(id, res.note);
+                  setField('');
+                  host.notify();
+                }, () => { /* a lost brain says so in its own line */ });
                 return;
               }
               case 'export': {
@@ -3055,27 +3075,26 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // y/n — that pause is for what the MODEL writes; what is there already is
                 // never overwritten, and the file is the person's alone, as the session is.
                 setField('');
-                const msgs = (drawnRef.current as Record<string, unknown>[]).filter((m) => m.role !== 'system');
-                if (!msgs.some((m) => keepSpoke(String(m.role)))) { setError('/export: nothing to export yet — nothing has been said in this session'); return; }
-                const id = conv.sessionId;
-                const title = conv.title || sessionTitle(msgs);
-                let events: JournalEvent[] | null = null;
-                const home = id ? (conv.homes.get(id) ?? null) : null;
-                try { events = home ? readJournal(journalPath(home, id)) : null; } catch { /* not an id — no journal */ }
-                const md = events
-                  ? exportMarkdown(events, { title, id, child: (childId) => { try { return readJournal(subJournalPath(home!, id, childId)); } catch { return null; } } })
-                  : exportMarkdown(msgs.map((m) => rowOf(m, viewRenderers)).filter((e): e is JournalEvent => e !== null), { title, id: id || 'unsaved', noJournal: true });
                 const here = cwdNow();
                 if (here === undefined) { setError("/export: the shell's directory is not known yet — the brain has not answered"); return; }
-                const target = path.resolve(here, arg.trim() ? arg.trim().replace(/^~(?=\/|$)/, os.homedir()) : `session-${id || 'unsaved'}.md`);
-                try {
-                  fs.writeFileSync(target, md, { mode: 0o600, flag: 'wx' });
-                } catch (e) {
-                  setError((e as NodeJS.ErrnoException).code === 'EEXIST' ? `/export: already exists, not overwritten — ${tildePath(target)}` : `/export: ${(e as Error).message}`);
-                  return;
-                }
-                conv.pushNote(`Exported this session to ${tildePath(target)}`);
-                host.notify();
+                // The document is rendered by the brain, from its journal; the file is the
+                // person's, written here where the shell's directory is. The reply belongs
+                // to the conversation it was asked of.
+                const id = convRef.current!.key;
+                void client.exportSession(id).then((doc) => {
+                  if (convRef.current?.key !== id) return;
+                  if ('refused' in doc) { setError(redactSecrets(doc.refused)); host.notify(); return; }
+                  const target = path.resolve(here, arg.trim() ? arg.trim().replace(/^~(?=\/|$)/, os.homedir()) : `session-${doc.title.replace(/[^\w.-]+/g, '-') || 'session'}.md`);
+                  try {
+                    fs.writeFileSync(target, doc.text, { mode: 0o600, flag: 'wx' });
+                  } catch (e) {
+                    setError((e as NodeJS.ErrnoException).code === 'EEXIST' ? `/export: already exists, not overwritten — ${tildePath(target)}` : `/export: ${(e as Error).message}`);
+                    host.notify();
+                    return;
+                  }
+                  void client.note(id, `Exported this session to ${tildePath(target)}`);
+                  host.notify();
+                }, () => { /* a lost brain says so in its own line */ });
                 return;
               }
               case 'title': {
@@ -3188,8 +3207,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // stays in ↑/↓ like every other — the question is ordinary prose — and
                 // the ask runs at once, even while a turn is working.
                 setField('');
-                if (!arg) { conv.pushNote('add a question after /btw'); host.notify(); return; }
-                conv.askBtw(arg);
+                if (!arg) { void client.note(convRef.current!.key, 'add a question after /btw'); host.notify(); return; }
+                const id = convRef.current!.key;
+                void client.btw(id, arg).then((fate) => {
+                  if (convRef.current?.key !== id) return;
+                  if ('refused' in fate) { setError(redactSecrets(fate.refused)); host.notify(); }
+                }, () => { /* a lost brain says so in its own line */ });
                 return;
               }
               case 'copy': {
@@ -3379,7 +3402,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   const id = agent.id;
                   const parsed = parseAgentArgs(agent.params, line.args);
                   if (!parsed.ok) { setError(`/subagent @${id}: ${parsed.message}`); return; }
-                  const blocked = askBlockedBy(conv.question, parsed.missing);
+                  const blocked = askBlockedBy(snap.pendingQuestion, parsed.missing);
                   if (blocked) { setError(blocked); return; }
                   const groups = agentToolGroups(agent, new Set(chatToolGroupOf().values()));
                   const mode = agentAutoMode(agent.auto, maxAutoOf(conv.deps.config()));
@@ -3395,7 +3418,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     if (!early.ok) { setError(`/subagent: ${early.message}`); return; }
                     const asks = agent.source.kind === 'project' && !agentTrusted(agent);
                     if (asks) {
-                      if (conv.confirm || conv.question) { setError('answer the open question first'); return; }
+                      if (snap.pendingConfirm || snap.pendingQuestion) { setError('answer the open question first'); return; }
                       setField('');
                       let yes: boolean | null;
                       try { yes = await client.askConfirm(conv.key, agentTrustRequest(agent, id, mode, agentChanged(agent))); }
@@ -3452,8 +3475,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const listed = hit.skill;
                 const id = listed.id;
                 const trust = line.kind === 'trust';
-                if (conv.confirm || conv.question) { setError('answer the open question first'); return; }
-                if (conv.busy) { setError('/skill: an answer is coming — try again when it ends'); return; }
+                if (snap.pendingConfirm || snap.pendingQuestion) { setError('answer the open question first'); return; }
+                if (snap.busy) { setError('/skill: an answer is coming — try again when it ends'); return; }
                 const typed = `/${cmd.trim()}`;
                 const read = () => {
                   const r = loadSkillFresh(listed.dir, listed.source, listed.name);
@@ -3629,7 +3652,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             if (!openRef.current || (layoutRef.current === 'panel' && focusRef.current !== 'chat')) return undefined;
             disarmEsc();
             // Not while a watch is up: the session's turn is not what the person is looking at.
-            if (key.name === 'c' && conv.canStop() && !watchRef.current) { client.stop(conv.key, keyGlyph({ name: 'c', ctrl: true })); return 'handled'; }
+            if (key.name === 'c' && snap.busy !== null && !watchRef.current) { client.stop(conv.key, keyGlyph({ name: 'c', ctrl: true })); return 'handled'; }
             // A plugin's panel holds every key while it is drawn: a chord one of its keys
             // spells — the work picker's `ctrl+d` kill — is the panel's key, never the
             // exit arm's, and goes on to the panel below. Everything else arms as ever.
@@ -3664,7 +3687,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // keys: a key the panel takes never arms them.
           const diffTakesKeys = (): boolean =>
             diffOpenRef.current && (diffShownRef.current || diffFullRef.current)
-            && (fieldEmpty() || diffFullRef.current) && !conv.confirm && !conv.question && !childAskNow() && !hostKeys().line;
+            && (fieldEmpty() || diffFullRef.current) && !snap.pendingConfirm && !snap.pendingQuestion && !childAskNow() && !hostKeys().line;
           // The typing grace a question owes the person's sentence (ask-children-spec.md
           // (subagent y/n)): it takes the keyboard only once the last key the chat took is
           // older than ASK_GRACE_MS, and never while the `:` line is open — a half-written
@@ -3677,16 +3700,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // held in its line's place.
           const claimHeld = (): boolean => hostKeys().line || graceLeft() > 0;
           // The session's own question, held.
-          const ownHeld = (): boolean => claimHeld() && !!convRef.current!.question;
+          const ownHeld = (): boolean => claimHeld() && !!snap.pendingQuestion;
           // Any question the grace holds back — the session's own or a subagent's.
-          const questionHeld = (): boolean => claimHeld() && (!!convRef.current!.question || childAskNow()?.kind === 'ask');
+          const questionHeld = (): boolean => claimHeld() && (!!snap.pendingQuestion || childAskNow()?.kind === 'ask');
           // A key the chat took for the person's own composition is typing: it puts the
           // claim a further ASK_GRACE_MS away, and the tick re-arms the one-shot timer. A
           // key another holder took — a block, a picker, a panel, the pager, a watch —
           // reaches neither (the handler stamps after those branches, before its own).
           const stampTyping = (): void => {
             lastKeyAt.current = askClock.now();
-            if (convRef.current!.question || childAskNow()) setGraceTick((n) => n + 1);
+            if (snap.pendingQuestion || childAskNow()) setGraceTick((n) => n + 1);
           };
           // What the collapsed panel says of the running turn — on the plugin's bottom row
           // (the App draws it there) or on the one row a bottom panel keeps. The key that
@@ -3792,7 +3815,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const needRows = (w: number): number => {
             const asked = watchAskNow();
             if (asked) return watchAskShape(w) === 'block' ? pendingChatRows({ width: w, ...blockOf(asked), todo: [], queued: 0, watchNotice: watchElsewhere() }) : 0;
-            const c = conv.confirm;
+            // The asks the App sizes this chat for are read from the CLIENT's current
+            // draw, never this render's snapshot: the App asks for the rows before the
+            // chat has re-rendered for the ask it is about to show.
+            const nowDraw = client.draw(convRef.current!.key);
+            const c = nowDraw.pendingConfirm;
             const child = childAskNow();
             if (child) {
               // A block the grace holds back needs the field and the strip, as a notice does.
@@ -3813,11 +3840,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // same time keeps that place instead — the question is drawn nowhere while the
             // grace holds it, and the keys go to the y/n — so `pendingChatRows` counts its
             // block and drops this notice, which is the shape the render draws.
-            const held = !!conv.question && ownHeld();
+            const held = !!nowDraw.pendingQuestion && ownHeld();
             const draft = held ? Math.min(5, inputVisualRows(inputRef.current, cursorRef.current, chatFieldWidth(w, true)).length) : 0;
             return pendingChatRows({
               width: w,
-              question: held ? null : conv.question?.state ?? null,
+              question: held ? null : nowDraw.pendingQuestion,
               notice: held ? draft + 1 : 0,
               confirm: c ? { name: c.name, args: c.args, command: shellCommandOf(c.name, c.args, (id) => conv.jobById(id)?.command) ?? undefined, line: configLineOf(c.name, c.args) ?? undefined, ...(c.input ? { input: c.input } : {}) } : null,
               todo: planNow(),
@@ -3947,7 +3974,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // The picker stands in the conversation's place: a button or the wheel must
               // not reach the list it hides. A pending y/n or question is drawn with the
               // conversation instead (the render's own condition), and a click reaches it.
-              const pickerDrawn = (!!pickerRef.current || !!panelRef.current) && !conv.confirm && !conv.question;
+              const pickerDrawn = (!!pickerRef.current || !!panelRef.current) && !snap.pendingConfirm && !snap.pendingQuestion;
               if (pickerDrawn && isMouseKey(key.name)) return false;
               if (pickerDrawn && (key.name === 'wheelup' || key.name === 'wheeldown')) return true;
               // A press, a drag or a release. It is consumed only when it actually
@@ -3964,14 +3991,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               const askArmed = askGuard.current.press();
               // A question that arrived over a holder took its keys over;
               // its window is stamped when the block draws (or at the claim below).
-              if (conv.question && conv.question !== questionSeenRef.current) {
-                questionSeenRef.current = conv.question;
+              if (snap.pendingQuestion && snap.pendingQuestion !== questionSeenRef.current) {
+                questionSeenRef.current = snap.pendingQuestion;
                 questionOverHolder.current = childBlockRef.current || keysHeld();
                 questionArmedAt.current = null;
               }
               // A request that took a block's place under this key is armed from this key.
-              if (conv.confirm && conv.confirm !== ownSeenRef.current) {
-                ownSeenRef.current = conv.confirm;
+              if (snap.pendingConfirm && snap.pendingConfirm !== ownSeenRef.current) {
+                ownSeenRef.current = snap.pendingConfirm;
                 ownArmedAt.current = childBlockRef.current || keysHeld() ? askClock.now() : null;
               }
               // The pager is a reader: Esc brings the conversation back, and every other
@@ -4053,19 +4080,19 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // An open question consumes every key too: arrows/digits/Space/⏎ answer it,
               // Esc dismisses it, and in the free-text field every printable key is text.
               // While the typing grace holds it, the field has the keys instead.
-              if (conv.question && !ownHeld()) {
+              if (snap.pendingQuestion && !ownHeld()) {
                 // The window runs from the block's appearance: this key is the first one
                 // behind a block that just claimed the keys, and owes the pause itself.
                 if (questionArmedAt.current === null && questionOverHolder.current) questionArmedAt.current = askClock.now();
                 if (questionArmedAt.current !== null && askClock.now() - questionArmedAt.current < ASK_ARM_MS) return true;
                 // The same width the block draws its field in, so the caret moves the
                 // way it is shown to move.
-                const next = askKey(conv.question.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current)));
+                const next = askKey(snap.pendingQuestion, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current)));
                 // The wizard's own verbs over the client: a step redraws the block where
                 // the brain keeps it, a submit settles it — the first one (a later is
                 // refused `stale` at the wire and records nothing).
                 if (refusedGone()) return true;
-                const askId = conv.question.identity.askId;
+                const askId = snap.pendingQuestion.identity?.askId;
                 if (next.done) answered(conv.key, askId, client.answerQuestion(conv.key, next, { askId }));
                 else answered(conv.key, askId, client.setQuestion(conv.key, next, { askId }));
                 return true;
@@ -4075,11 +4102,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (key.name === 'escape' || key.name === 'return') setContextOpen(false);
                 return true;
               }
-              if (conv.confirm) {
+              if (snap.pendingConfirm) {
                 if (ownArmedAt.current !== null && askClock.now() - ownArmedAt.current < ASK_ARM_MS) return true;
                 if (refusedGone()) return true;
-                const askId = conv.confirmDrawn?.identity?.askId;
-                if (key.name === 'escape' && conv.confirm.name === 'skill') { answered(conv.key, askId, client.answerConfirm(conv.key, false, { by: 'dismiss', ...(askId ? { askId } : {}) })); return true; }
+                const askId = snap.pendingConfirm.identity?.askId;
+                if (key.name === 'escape' && snap.pendingConfirm.name === 'skill') { answered(conv.key, askId, client.answerConfirm(conv.key, false, { by: 'dismiss', ...(askId ? { askId } : {}) })); return true; }
                 if (key.name === 'escape' || key.name === 'n') { answered(conv.key, askId, client.answerConfirm(conv.key, false, { ...(askId ? { askId } : {}) })); return true; }
                 if (key.name === 'y' || key.name === 'return') { answered(conv.key, askId, client.answerConfirm(conv.key, true, { ...(askId ? { askId } : {}) })); return true; }
                 return true;
@@ -4240,7 +4267,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // key still was the person's, so it disarms an Esc-Esc arm like every field
               // key below. The session's own question owns the field's place: the key does
               // nothing until it clears (it goes on to the walk, which opens nothing).
-              if (key.name === 'down' && inputRef.current === '' && histAt.current === null && bangLevelRef.current === 0 && !conv.question) {
+              if (key.name === 'down' && inputRef.current === '' && histAt.current === null && bangLevelRef.current === 0 && !snap.pendingQuestion) {
                 if (workRowsOf(conv).rows.length) { openWork(); disarmEsc(); return true; }
               }
               // ── ↑/↓ — prompt history, but only while the field is empty or still shows
@@ -4389,7 +4416,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // is collapse: closeChat folds the panel and hands the plugin the keys);
               // otherwise arm + hint «Esc again to exit» («… to collapse» docked).
               if (key.name === 'escape') {
-                if (conv.canStop()) { client.stop(conv.key, ''); disarmEsc(); return true; }
+                if (snap.busy !== null) { client.stop(conv.key, ''); disarmEsc(); return true; }
                 if (inputRef.current.length > 0) {
                   setInput(''); inputRef.current = '';
                   setCursor(0);
@@ -4517,7 +4544,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   // into a mode-less field where the text queues as a chat message
                   // instead. An empty command still drops the level — it did submit,
                   // runShellCommand's own check just has nothing to run.
-                  if (!conv.busy) setBangLevel(0);
+                  if (!snap.busy) setBangLevel(0);
                   // Enter runs the field text exactly as it reads — level 1 as the
                   // plain command, level 2 handed to the terminal — with no
                   // inspecting it for a leading `!`, which would force an interactive
@@ -4548,11 +4575,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   const { level, cmd: decoded } = decodeBangLine(cmd);
                   void runShellCommand(decoded.trim(), level === 2);
                 }
-                else if (conv.busy) {
+                else if (snap.busy !== null) {
                   // An answer is coming: queue instead of dropping the keypress. A gone
                   // brain takes neither: the line is refused and the text stays.
                   if (cmd && !refusedGone()) { client.enqueue(conv.key, cmd); setField(''); }
-                } else if (!cmd && conv.continueOffer) void send(CONTINUE_WORD);
+                } else if (!cmd && snap.continueOffer) void send(CONTINUE_WORD);
                 else send();
                 return true;
               }

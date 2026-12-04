@@ -17,8 +17,8 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConnectionState, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, NewSessionCarry, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, TakeBackOutcome, WriteOutcome } from './protocol.js';
-import { emptyDraw, NO_ROWS } from './protocol.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ConvDraw, ConversationInfo, EngineState, ExportOutcome, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import { capExport, emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
 // not part of the typecheck (the same convention as `src/remote/transport-socket.ts`).
@@ -78,6 +78,31 @@ const isJobRows = (v: unknown): v is JobRow[] => Array.isArray(v) && v.every((j)
     && typeof r.running === 'boolean' && typeof r.ms === 'number' && typeof r.lines === 'number'
     && (r.owner === undefined || typeof r.owner === 'string');
 });
+
+const isChildrenData = (v: unknown): v is ChildrenData => {
+  if (!v || typeof v !== 'object') return false;
+  const d = v as { running?: unknown; ended?: unknown };
+  const row = (r: unknown): boolean => !!r && typeof r === 'object'
+    && typeof (r as { node?: unknown }).node === 'string'
+    && typeof (r as { label?: unknown }).label === 'string'
+    && ((r as { kind?: unknown }).kind === 'task' || (r as { kind?: unknown }).kind === 'subagent')
+    && typeof (r as { status?: unknown }).status === 'string';
+  const ended = (r: unknown): boolean => !!r && typeof r === 'object'
+    && typeof (r as { label?: unknown }).label === 'string'
+    && ((r as { kind?: unknown }).kind === 'task' || (r as { kind?: unknown }).kind === 'subagent')
+    && typeof (r as { outcome?: unknown }).outcome === 'string';
+  return Array.isArray(d.running) && d.running.every(row) && Array.isArray(d.ended) && d.ended.every(ended);
+};
+
+const isMemoryData = (v: unknown): v is MemoryData => {
+  if (!v || typeof v !== 'object') return false;
+  const d = v as { global?: unknown; project?: unknown; projectLabel?: unknown };
+  const row = (r: unknown): boolean => !!r && typeof r === 'object'
+    && ((r as { scope?: unknown }).scope === 'global' || (r as { scope?: unknown }).scope === 'project')
+    && typeof (r as { id?: unknown }).id === 'string'
+    && typeof (r as { text?: unknown }).text === 'string';
+  return Array.isArray(d.global) && d.global.every(row) && Array.isArray(d.project) && d.project.every(row) && typeof d.projectLabel === 'string';
+};
 
 const isEngineState = (v: unknown): v is EngineState => {
   if (!v || typeof v !== 'object') return false;
@@ -402,6 +427,179 @@ export class SocketBrainClient implements BrainClient {
 
   persist(id: string): Promise<WriteOutcome> {
     return this.writeOp('persist', { op: 'persist', id });
+  }
+
+  // Opening a saved session and moving the on-screen pointer are actions: each goes out
+  // once, and its answer is the verb's own fate. A session is drawn under its own id, so
+  // the reply carries none.
+  openSession(id: string): Promise<OpenOutcome> {
+    return this.openOp('openSession', { op: 'openSession', id });
+  }
+
+  show(id: string): Promise<OpenOutcome> {
+    return this.openOp('show', { op: 'show', id });
+  }
+
+  // One verb whose answer is "it ran" or "it refused", in the brain's own words.
+  private openOp(verb: string, body: Record<string, unknown>): Promise<OpenOutcome> {
+    return new Promise<OpenOutcome>((resolve) => {
+      const n = ++this.seq;
+      const frameBody = { n, ...body };
+      this.pending.set(n, {
+        body: frameBody,
+        take: () => resolve({ ok: true }),
+        refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : `${verb}: the daemon refused the request` }),
+        fail: (e) => resolve({ refused: `${verb}: ${e.message}` }),
+        lost: () => resolve({ refused: `${verb}: the request was lost with the connection` }),
+      });
+      this.push(frameBody);
+    });
+  }
+
+  // `/compact`, `/btw`: the brain's own runs, accepted at once; their ends ride the stream.
+  compact(id: string): Promise<WriteOutcome> {
+    return this.writeOp('compact', { op: 'compact', id });
+  }
+
+  btw(id: string, text: string): Promise<WriteOutcome> {
+    return this.writeOp('btw', { op: 'btw', id, text });
+  }
+
+  // `/cd` is a write whose answer names the directory the brain holds now: the screen
+  // never derives one from its own config.
+  setCwd(id: string, target: CdTarget): Promise<CdOutcome> {
+    return new Promise<CdOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'setCwd', id, target };
+      this.pending.set(n, {
+        body,
+        take: (got) => {
+          if (typeof got.cwd !== 'string') {
+            resolve({ refused: 'setCwd: the daemon answered without the directory' });
+            return;
+          }
+          resolve({ ok: true, cwd: got.cwd });
+        },
+        refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'setCwd: the daemon refused the request' }),
+        fail: (e) => resolve({ refused: `setCwd: ${e.message}` }),
+        lost: () => resolve({ refused: 'setCwd: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+
+  // A child the person starts: an action whose reply names the node a later message and a
+  // stop reach it by.
+  startChild(id: string, spec: StartChildSpec): Promise<StartChildOutcome> {
+    return new Promise<StartChildOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'startChild', id, spec };
+      this.pending.set(n, {
+        body,
+        take: (got) => {
+          if (typeof got.node !== 'string' || !got.node) {
+            resolve({ refused: 'startChild: the daemon answered without the child' });
+            return;
+          }
+          resolve({ ok: true, node: got.node });
+        },
+        refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'startChild: the daemon refused the request' }),
+        fail: (e) => resolve({ refused: `startChild: ${e.message}` }),
+        lost: () => resolve({ refused: 'startChild: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+
+  // The children are a READ: a drop asks the daemon again, and the answer is what the
+  // brain holds then. A reply without the two lists is refused, never read as "none".
+  children(id: string): Promise<ChildrenData> {
+    return new Promise<ChildrenData>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'children', id };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => {
+          if (!isChildrenData(got.children)) {
+            reject(new Error('children: the daemon answered without the list'));
+            return;
+          }
+          resolve(got.children);
+        },
+        fail: reject,
+        lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
+  }
+
+  tellChild(id: string, node: string, text: string): Promise<WriteOutcome> {
+    return this.writeOp('tellChild', { op: 'tellChild', id, node, text });
+  }
+
+  stopChild(id: string, node: string | null): Promise<WriteOutcome> {
+    return this.writeOp('stopChild', { op: 'stopChild', id, node });
+  }
+
+  // The memory lists are a READ of the files; a drop asks again.
+  memory(id: string): Promise<MemoryData> {
+    return new Promise<MemoryData>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'memory', id };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => {
+          if (!isMemoryData(got.memory)) {
+            reject(new Error('memory: the daemon answered without the lists'));
+            return;
+          }
+          resolve(got.memory);
+        },
+        fail: reject,
+        lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
+  }
+
+  forgetMemory(id: string, facts: Array<{ scope: 'global' | 'project'; id: string }>): Promise<WriteOutcome> {
+    return this.writeOp('forgetMemory', { op: 'forgetMemory', id, facts });
+  }
+
+  acceptMemory(id: string, facts: Array<{ scope: 'global' | 'project'; id: string; hash: string }>): Promise<WriteOutcome> {
+    return this.writeOp('acceptMemory', { op: 'acceptMemory', id, facts });
+  }
+
+  // A note the screen says into the conversation: one action, answered by the brain.
+  note(id: string, text: string): Promise<WriteOutcome> {
+    return this.writeOp('note', { op: 'note', id, text });
+  }
+
+  // `/export` is a read of the session as a document: a drop asks again, and the text is
+  // capped before it ever reaches the screen (the brain caps too; a wagon-1 daemon that
+  // does not is still held to the same ceiling here).
+  exportSession(id: string): Promise<ExportOutcome> {
+    return new Promise<ExportOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'exportSession', id };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => {
+          if (typeof got.text !== 'string') {
+            resolve({ refused: 'exportSession: the daemon answered without the document' });
+            return;
+          }
+          resolve({ ok: true, title: typeof got.title === 'string' ? got.title : '', text: capExport(got.text) });
+        },
+        refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'exportSession: the daemon refused the request' }),
+        fail: (e) => resolve({ refused: `exportSession: ${e.message}` }),
+        lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
   }
 
   // A fork is an action whose reply names the row it made. An answer without an id is not
@@ -852,7 +1050,7 @@ export class SocketBrainClient implements BrainClient {
   private heard(line: string): void {
     let got: {
       push?: string; snapshot?: BrainSnapshot; event?: BrainEvent;
-      n?: number; ok?: boolean; error?: string; stale?: true; outcome?: AnswerOutcome; conversations?: ConversationInfo[]; rows?: Array<{ id: string; rows: RowData[] }>; state?: AskState; sessions?: SessionRow[];
+      n?: number; ok?: boolean; error?: string; stale?: true; outcome?: AnswerOutcome; conversations?: ConversationInfo[]; rows?: Array<{ id: string; rows: RowData[] }>; state?: AskState; sessions?: SessionRow[]; children?: ChildrenData; memory?: MemoryData; title?: string; cwd?: string; node?: string;
     };
     try { got = JSON.parse(line) as typeof got; } catch { return; }
     if (got.push === 'snapshot' && got.snapshot) { this.snap = got.snapshot; this.tell(); return; }

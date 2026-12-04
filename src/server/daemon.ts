@@ -48,7 +48,7 @@ import { createPluginRepo, type PluginRepo } from '../loader/repo.js';
 import { fetchPluginFromRegistry } from '../loader/registry-download.js';
 import { projectRoot, availableDir, enabledDir } from '../install.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../views/modals.js';
-import type { AnswerOutcome, BrainEvent, InteractiveRecord, NewSessionCarry, ScreenItem, ScreenOpenedResult, SkillSend, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
+import type { AnswerOutcome, BrainEvent, CdTarget, InteractiveRecord, NewSessionCarry, ScreenItem, ScreenOpenedResult, SkillSend, StartChildSpec, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
 
 // The built-in modal renderers, as `main` hands them to the loader: a plugin whose shape
 // draws a view reads them, and a daemon loads plugins the same way the TUI does.
@@ -360,6 +360,67 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       if (typeof r.refused === 'string' && r.refused.trim()) return { refused: r.refused };
       return 'screenOpened: the result must say ok or refused';
     };
+    // Where `/cd` sends the brain's shell: the default, the previous directory, or one the
+    // client resolved. A shape the brain cannot read is refused by name.
+    const cdTarget = (raw: unknown): CdTarget | string => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'setCwd: the target is required';
+      const t = raw as { kind?: unknown; dir?: unknown };
+      if (t.kind === 'default' || t.kind === 'previous') return { kind: t.kind };
+      if (t.kind === 'dir' && typeof t.dir === 'string' && t.dir) return { kind: 'dir', dir: t.dir };
+      return 'setCwd: target must be default, previous or a directory';
+    };
+    // A child the person starts, as the wire states it: the shape `Conversation.startChild`
+    // takes. A field of the wrong kind is refused by name, never handed to the brain as
+    // half a spec.
+    const childSpec = (raw: unknown): StartChildSpec | string => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'startChild: the spec is required';
+      const c = raw as Record<string, unknown>;
+      if (c.kind !== 'task' && c.kind !== 'subagent') return 'startChild: kind must be task or subagent';
+      if (typeof c.label !== 'string' || !c.label) return 'startChild: a label is required';
+      if (typeof c.prompt !== 'string' || !c.prompt) return 'startChild: a prompt is required';
+      if (typeof c.journalLine !== 'string' || !c.journalLine) return 'startChild: its journal line is required';
+      const spec: StartChildSpec = { kind: c.kind, label: c.label, prompt: c.prompt, journalLine: c.journalLine };
+      if (c.summary !== undefined) { if (typeof c.summary !== 'string') return 'startChild: summary must be text'; spec.summary = c.summary; }
+      if (c.head !== undefined) { if (typeof c.head !== 'string') return 'startChild: head must be text'; spec.head = c.head; }
+      if (c.model !== undefined) { if (typeof c.model !== 'string') return 'startChild: model must be a word'; spec.model = c.model; }
+      if (c.writes !== undefined) {
+        if (c.writes !== 'ask' && c.writes !== 'allow' && c.writes !== 'deny') return 'startChild: writes must be ask, allow or deny';
+        spec.writes = c.writes;
+      }
+      if (c.toolGroups !== undefined) {
+        if (!Array.isArray(c.toolGroups) || c.toolGroups.some((g) => typeof g !== 'string')) return 'startChild: toolGroups must be words';
+        spec.toolGroups = c.toolGroups as string[];
+      }
+      if (c.skills !== undefined) {
+        if (!Array.isArray(c.skills) || c.skills.some((k) => !k || typeof k !== 'object' || (['id', 'source', 'path', 'hash', 'framed'] as const).some((f) => typeof (k as Record<string, unknown>)[f] !== 'string'))) return 'startChild: skills must carry id, source, path, hash and framed';
+        spec.skills = c.skills as StartChildSpec['skills'];
+      }
+      if (c.agent !== undefined) {
+        const a = c.agent as Record<string, unknown> | null;
+        if (!a || typeof a !== 'object' || (['id', 'hash', 'source'] as const).some((f) => typeof a[f] !== 'string')) return 'startChild: agent must carry its id, hash and source';
+        spec.agent = a as StartChildSpec['agent'];
+      }
+      if (c.autoMode !== undefined) {
+        if (c.autoMode !== null && !(AUTO_CYCLE as readonly string[]).includes(String(c.autoMode))) return 'startChild: autoMode must be ask, reads or all';
+        spec.autoMode = c.autoMode as StartChildSpec['autoMode'];
+      }
+      return spec;
+    };
+    // The facts `/memory forget` and `/memory accept` name: their scope and id, and — for
+    // an accept — the hash the listing showed.
+    const memoryFacts = (raw: unknown, hash: boolean): Array<{ scope: 'global' | 'project'; id: string; hash?: string }> | string => {
+      if (!Array.isArray(raw) || raw.length === 0) return `memory: a non-empty list of facts is required`;
+      const out: Array<{ scope: 'global' | 'project'; id: string; hash?: string }> = [];
+      for (const [i, f] of raw.entries()) {
+        if (!f || typeof f !== 'object' || Array.isArray(f)) return `memory: facts[${i}] must be a fact`;
+        const { scope, id: fact, hash: h } = f as { scope?: unknown; id?: unknown; hash?: unknown };
+        if (scope !== 'global' && scope !== 'project') return `memory: facts[${i}].scope must be global or project`;
+        if (typeof fact !== 'string' || !fact) return `memory: facts[${i}].id is required`;
+        if (hash && (typeof h !== 'string' || !h)) return `memory: facts[${i}].hash is required`;
+        out.push({ scope, id: fact, ...(hash ? { hash: h as string } : {}) });
+      }
+      return out;
+    };
     // Who wrote a message into a living session, as the wire states it. This is a CLAIM,
     // not a proof: a same-user process can forge it (the socket is 0600 in the host state
     // dir, so the boundary is the machine's user by construction). What the check stops is
@@ -580,6 +641,137 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             const kept = await hub!.persist(id);
             if ('refused' in kept) refuse(peer, n, redactSecrets(kept.refused));
             else answer(peer, n);
+            return;
+          }
+          case 'openSession': {
+            // A saved session is opened on the brain under its own id: the file read, the
+            // lock taken, the conversation restored. The screen draws it by that id.
+            if (!id) { refuse(peer, n, 'openSession: an id is required'); return; }
+            const opened = await hub!.openSession(id);
+            if ('refused' in opened) refuse(peer, n, redactSecrets(opened.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'show': {
+            // The conversation the client draws now moves the brain's on-screen pointer —
+            // what result toasts and the wake rules read. A closed or unknown id is
+            // refused; a client that has drawn another one since drops the refusal or the
+            // acceptance alike.
+            if (!id) { refuse(peer, n, 'show: an id is required'); return; }
+            const shown = await hub!.show(id);
+            if ('refused' in shown) refuse(peer, n, redactSecrets(shown.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'compact': {
+            // `/compact`: the conversation's own compaction. Acceptance only — the end is
+            // a turn-end on the stream.
+            if (!id) { refuse(peer, n, 'compact: an id is required'); return; }
+            const compacted = await hub!.compact(id);
+            if ('refused' in compacted) refuse(peer, n, redactSecrets(compacted.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'btw': {
+            // `/btw`: the aside runs in the conversation; its block and answer are rows.
+            if (!id) { refuse(peer, n, 'btw: an id is required'); return; }
+            if (typeof req.text !== 'string' || !req.text.trim()) { refuse(peer, n, 'btw: a question is required'); return; }
+            const aside = await hub!.btw(id, req.text);
+            if ('refused' in aside) refuse(peer, n, redactSecrets(aside.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'setCwd': {
+            // The person's `/cd`: the shell's directory moves on the brain, held to the
+            // roots by real path; the answer names where it is now.
+            if (!id) { refuse(peer, n, 'setCwd: an id is required'); return; }
+            const target = cdTarget(req.target);
+            if (typeof target === 'string') { refuse(peer, n, target); return; }
+            const moved = await hub!.setCwd(id, target);
+            if ('refused' in moved) refuse(peer, n, redactSecrets(moved.refused));
+            else answer(peer, n, { cwd: moved.cwd });
+            return;
+          }
+          case 'startChild': {
+            // A child the person starts: the brain schedules it, gives it its slot and runs
+            // its first turn. The reply names the node a later message and a stop reach.
+            if (!id) { refuse(peer, n, 'startChild: an id is required'); return; }
+            const spec = childSpec(req.spec);
+            if (typeof spec === 'string') { refuse(peer, n, spec); return; }
+            const started = await hub!.startChild(id, spec);
+            if ('refused' in started) refuse(peer, n, redactSecrets(started.refused));
+            else answer(peer, n, { node: started.node });
+            return;
+          }
+          case 'children': {
+            // The children a conversation runs and the ones that ended: a read, redacted
+            // like every line that leaves this process.
+            if (!id) { refuse(peer, n, 'children: an id is required'); return; }
+            answer(peer, n, { children: redactDeep(await hub!.children(id)) });
+            return;
+          }
+          case 'tellChild': {
+            // A message to a child that stayed after its answer.
+            if (!id) { refuse(peer, n, 'tellChild: an id is required'); return; }
+            if (typeof req.node !== 'string' || !req.node) { refuse(peer, n, 'tellChild: a child is required'); return; }
+            if (typeof req.text !== 'string') { refuse(peer, n, 'tellChild: a message is required'); return; }
+            const told = await hub!.tellChild(id, req.node, req.text);
+            if ('refused' in told) refuse(peer, n, redactSecrets(told.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'stopChild': {
+            // A child's subtree, or — a null node — every child of the conversation.
+            if (!id) { refuse(peer, n, 'stopChild: an id is required'); return; }
+            if (req.node !== null && typeof req.node !== 'string') { refuse(peer, n, 'stopChild: node must be a child or null'); return; }
+            const stopped = await hub!.stopChild(id, req.node as string | null);
+            if ('refused' in stopped) refuse(peer, n, redactSecrets(stopped.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'memory': {
+            // The person's memory as `/memory` reads it: a read of the files.
+            if (!id) { refuse(peer, n, 'memory: an id is required'); return; }
+            answer(peer, n, { memory: redactDeep(await hub!.memory(id)) });
+            return;
+          }
+          case 'forgetMemory': {
+            // `/memory forget`: the named facts' files are removed in their scopes.
+            if (!id) { refuse(peer, n, 'forgetMemory: an id is required'); return; }
+            const facts = memoryFacts(req.facts, false);
+            if (typeof facts === 'string') { refuse(peer, n, facts); return; }
+            const forgotten = await hub!.forgetMemory(id, facts as Array<{ scope: 'global' | 'project'; id: string }>);
+            if ('refused' in forgotten) refuse(peer, n, redactSecrets(forgotten.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'acceptMemory': {
+            // `/memory accept`: the hash the listing showed is recorded for each fact.
+            if (!id) { refuse(peer, n, 'acceptMemory: an id is required'); return; }
+            const facts = memoryFacts(req.facts, true);
+            if (typeof facts === 'string') { refuse(peer, n, facts); return; }
+            const accepted = await hub!.acceptMemory(id, facts as Array<{ scope: 'global' | 'project'; id: string; hash: string }>);
+            if ('refused' in accepted) refuse(peer, n, redactSecrets(accepted.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'note': {
+            // A line the screen says into the conversation: display only, and redacted
+            // here like every line a client hands the brain.
+            if (!id) { refuse(peer, n, 'note: an id is required'); return; }
+            if (typeof req.text !== 'string' || !req.text.trim()) { refuse(peer, n, 'note: a line is required'); return; }
+            const noted = await hub!.note(id, redactSecrets(req.text));
+            if ('refused' in noted) refuse(peer, n, redactSecrets(noted.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'exportSession': {
+            // `/export`: the session as a markdown document, rendered here from its
+            // journal. The text is capped by the brain, and redacted like every line.
+            if (!id) { refuse(peer, n, 'exportSession: an id is required'); return; }
+            const doc = await hub!.exportSession(id);
+            if ('refused' in doc) refuse(peer, n, redactSecrets(doc.refused));
+            else answer(peer, n, { title: redactSecrets(doc.title), text: redactSecrets(doc.text) });
             return;
           }
           case 'askConfirm': {

@@ -572,3 +572,43 @@ test('a screen is uploaded once per change, and sent again on a reconnect', asyn
   conns[1]!.say({ n: 0, ok: true });
   await waitUntil(() => screens(conns[1]!).length === 1, 2_000, 'the re-upload');
 });
+
+// The verbs the screen's commands reach the brain with answer a value, and a reply that
+// lacks it is a malformed `ok`: refused in the verb's own name, never drawn as an empty
+// one. An ACTION (openSession, setCwd, startChild) whose frame dies with the connection is
+// lost, not asked again — the brain may have taken it.
+test('the value-carrying verbs refuse a malformed answer and never invent one for a lost frame', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+  const lastN = (): number => (JSON.parse(conns[0]!.lines().at(-1)!) as { n: number }).n;
+
+  const cwd = client.setCwd('desk', { kind: 'default' });
+  conns[0]!.say({ n: lastN(), ok: true });
+  expect(await cwd).toEqual({ refused: 'setCwd: the daemon answered without the directory' });
+
+  const kids = client.children('desk');
+  conns[0]!.say({ n: lastN(), ok: true, children: { running: [{ node: 1 }], ended: [] } });
+  await expect(kids).rejects.toThrow('children: the daemon answered without the list');
+
+  const memory = client.memory('desk');
+  conns[0]!.say({ n: lastN(), ok: true, memory: { global: [], project: [] } });
+  await expect(memory).rejects.toThrow('memory: the daemon answered without the lists');
+
+  const doc = client.exportSession('desk');
+  conns[0]!.say({ n: lastN(), ok: true, title: 'a session' });
+  expect(await doc).toEqual({ refused: 'exportSession: the daemon answered without the document' });
+
+  const child = client.startChild('desk', { kind: 'subagent', label: 'helper', prompt: 'work', journalLine: '/subagent work' });
+  conns[0]!.say({ n: lastN(), ok: true });
+  expect(await child).toEqual({ refused: 'startChild: the daemon answered without the child' });
+
+  // An action's frame dies with the connection: the answer says the request was lost, and
+  // the verb is never sent twice.
+  const lost = client.openSession('saved');
+  conns[0]!.drop();
+  expect(await lost).toEqual({ refused: 'openSession: the request was lost with the connection' });
+  await waitUntil(() => conns.length === 2, 2_000, 'the reconnect');
+  expect(conns[1]!.lines().some((l) => l.includes('openSession'))).toBe(false);
+});

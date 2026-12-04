@@ -485,6 +485,70 @@ const InteractiveStartRequest = request({ op: z.literal('interactiveStart'), id:
 const RecordInteractiveRequest = request({ op: z.literal('recordInteractive'), id: z.string(), record: InteractiveRecord }).meta({ id: 'RecordInteractiveRequest' });
 const InteractiveAbortRequest = request({ op: z.literal('interactiveAbort'), id: z.string(), reason: z.string() }).meta({ id: 'InteractiveAbortRequest' });
 
+// The children a conversation runs and the ones that ended, as the `/subagent` listing and
+// the agents panel read them: a node key, a label, a kind and a state.
+const ChildRow = z.looseObject({
+  node: z.string(),
+  label: z.string(),
+  kind: z.enum(['task', 'subagent']),
+  status: z.enum(['working', 'waiting', 'asks', 'queued', 'delayed', 'idle']),
+  answered: z.boolean().optional(),
+}).meta({ id: 'ChildRow', description: 'One child a conversation runs, as the listing and the panel read it.' });
+const ChildrenData = z.looseObject({
+  running: z.array(ChildRow),
+  ended: z.array(z.looseObject({ label: z.string(), kind: z.enum(['task', 'subagent']), outcome: z.string() })),
+}).meta({ id: 'ChildrenData', description: 'The children a conversation runs and the ones that ended.' });
+
+// The person's memory as `/memory` reads it: each fact with the scope whose file holds it.
+const MemoryData = z.looseObject({
+  global: z.array(z.looseObject({ scope: z.enum(['global', 'project']), id: z.string(), name: z.string().optional(), description: z.string().optional(), type: z.string().optional(), text: z.string(), hash: z.string().optional(), outside: z.boolean().optional() })),
+  project: z.array(z.looseObject({ scope: z.enum(['global', 'project']), id: z.string(), name: z.string().optional(), description: z.string().optional(), type: z.string().optional(), text: z.string(), hash: z.string().optional(), outside: z.boolean().optional() })),
+  projectLabel: z.string(),
+}).meta({ id: 'MemoryData', description: "The person's memory as /memory reads it." });
+
+// Where `/cd` sends the brain's shell: the default, the previous directory, or one the
+// client resolved and checked. The answer names the directory the brain holds then.
+const CdTarget = z.union([
+  z.looseObject({ kind: z.literal('default') }),
+  z.looseObject({ kind: z.literal('previous') }),
+  z.looseObject({ kind: z.literal('dir'), dir: z.string() }),
+]).meta({ id: 'CdTarget', description: 'Where /cd sends the shell.' });
+
+// A child the person starts: the spec `Conversation.startChild` takes, with the person's
+// own voice already filled in. A later message and a stop name the node the reply carries.
+const StartChildSpec = z.looseObject({
+  kind: z.enum(['task', 'subagent']),
+  label: z.string(),
+  prompt: z.string(),
+  journalLine: z.string(),
+  summary: z.string().optional(),
+  agent: z.looseObject({ id: z.string(), hash: z.string(), source: z.string() }).optional(),
+  toolGroups: z.array(z.string()).optional(),
+  skills: z.array(z.looseObject({ id: z.string(), source: z.string(), path: z.string(), hash: z.string(), framed: z.string() })).optional(),
+  head: z.string().optional(),
+  model: z.string().optional(),
+  writes: z.enum(['ask', 'allow', 'deny']).optional(),
+  autoMode: z.enum(['ask', 'reads', 'all']).nullable().optional(),
+}).meta({ id: 'StartChildSpec', description: 'A child the person starts over the wire.' });
+
+// A saved session opened by its id, the screen's on-screen pointer moved, `/compact` and
+// `/btw` run in the brain, the shell's directory moved (`setCwd`), a child the person starts
+// and its later messages and stop, the memory's read and its two writes, and `/export`.
+const OpenSessionRequest = request({ op: z.literal('openSession'), id: z.string() }).meta({ id: 'OpenSessionRequest' });
+const ShowRequest = request({ op: z.literal('show'), id: z.string() }).meta({ id: 'ShowRequest' });
+const CompactRequest = request({ op: z.literal('compact'), id: z.string() }).meta({ id: 'CompactRequest' });
+const BtwRequest = request({ op: z.literal('btw'), id: z.string(), text: z.string() }).meta({ id: 'BtwRequest' });
+const SetCwdRequest = request({ op: z.literal('setCwd'), id: z.string(), target: CdTarget }).meta({ id: 'SetCwdRequest' });
+const StartChildRequest = request({ op: z.literal('startChild'), id: z.string(), spec: StartChildSpec }).meta({ id: 'StartChildRequest' });
+const ChildrenRequest = request({ op: z.literal('children'), id: z.string() }).meta({ id: 'ChildrenRequest' });
+const TellChildRequest = request({ op: z.literal('tellChild'), id: z.string(), node: z.string(), text: z.string() }).meta({ id: 'TellChildRequest' });
+const StopChildRequest = request({ op: z.literal('stopChild'), id: z.string(), node: z.string().nullable() }).meta({ id: 'StopChildRequest' });
+const MemoryRequest = request({ op: z.literal('memory'), id: z.string() }).meta({ id: 'MemoryRequest' });
+const ForgetMemoryRequest = request({ op: z.literal('forgetMemory'), id: z.string(), facts: z.array(z.looseObject({ scope: z.enum(['global', 'project']), id: z.string() })) }).meta({ id: 'ForgetMemoryRequest' });
+const AcceptMemoryRequest = request({ op: z.literal('acceptMemory'), id: z.string(), facts: z.array(z.looseObject({ scope: z.enum(['global', 'project']), id: z.string(), hash: z.string() })) }).meta({ id: 'AcceptMemoryRequest' });
+const ExportSessionRequest = request({ op: z.literal('exportSession'), id: z.string() }).meta({ id: 'ExportSessionRequest' });
+const NoteRequest = request({ op: z.literal('note'), id: z.string(), text: z.string() }).meta({ id: 'NoteRequest' });
+
 export const WireRequest = z.discriminatedUnion('op', [
   SnapshotRequest, AttachRequest, SubscribeRequest, EventsRequest,
   SendRequest, StopRequest, AnswerConfirmRequest, AnswerAskRequest,
@@ -495,6 +559,8 @@ export const WireRequest = z.discriminatedUnion('op', [
   EngineRequest, SetAutoModeRequest, HoldQueueRequest, ReleaseQueueRequest, PushPromptRequest,
   TakeBackLastRequest, RestoreQueueRequest,
   ShellRequest, JobsRequest, KillJobRequest, ShellEnvRequest, InteractiveStartRequest, RecordInteractiveRequest, InteractiveAbortRequest,
+  OpenSessionRequest, ShowRequest, CompactRequest, BtwRequest, SetCwdRequest, StartChildRequest, ChildrenRequest, TellChildRequest, StopChildRequest,
+  MemoryRequest, ForgetMemoryRequest, AcceptMemoryRequest, ExportSessionRequest, NoteRequest,
 ]).meta({ id: 'WireRequest', description: 'One request: a verb and its arguments, matched to its reply by `n`.' });
 
 // ─── the answer ─────────────────────────────────────────────────────────────
@@ -516,6 +582,15 @@ const OkReply = z.looseObject({
   // failed run handed to the field.
   text: z.string().nullable().optional(),
   texts: z.array(z.string()).optional(),
+  // A child the person started: the node its later messages and stop name.
+  node: z.string().optional(),
+  // Where `/cd` left the shell.
+  cwd: z.string().optional(),
+  // The children a conversation runs, and the person's memory as `/memory` reads it.
+  children: ChildrenData.optional(),
+  memory: MemoryData.optional(),
+  // `/export`'s title (the markdown rides `text`).
+  title: z.string().optional(),
   outcome: AnswerOutcome.optional(),
 }).meta({ id: 'OkReply' });
 

@@ -1109,6 +1109,41 @@ test('newSession carries what the chat it replaces showed, and never moves the s
   expect(brain.registry.shown()).toBeNull();
 });
 
+test('show moves the brain\'s on-screen pointer, and only a live session may be shown', async () => {
+  const model = new ScriptedModel();
+  const { brain, client, conv, id } = clientOn(model);
+  expect(brain.registry.shown()).toBeNull();
+
+  expect(await client.show(id)).toEqual({ ok: true });
+  expect(brain.registry.shown()).toBe(conv);
+  // A child is never the conversation a screen draws: the read side does not hold it.
+  const child = holding(brain, conv);
+  expect(await client.show(child.key)).toEqual({ refused: `show: no live conversation ${child.key}` });
+  // A closed or unknown id is refused in the verb's own name, and the pointer stays.
+  expect(await client.show('gone')).toEqual({ refused: 'show: no live conversation gone' });
+  expect(brain.registry.shown()).toBe(conv);
+});
+
+test('openSession restores a parked session on the local door, and a live one opens as it stands', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the answer to keep' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  await client.send(id, 'keep this');
+  await rig.until(() => !conv.busy);
+  const sid = conv.sessionId!;
+  expect(await client.persist(id)).toEqual({ ok: true });
+  expect(await client.close(id, 'park')).toEqual({ ok: true });
+
+  // Opening by its session id reads the file back, locks it and lists it again.
+  expect(await client.openSession(sid)).toEqual({ ok: true });
+  const live = brain.registry.bySession(sid);
+  expect(live).toBeDefined();
+  expect(live!.messages.some((m) => String(m.content ?? '').includes('the answer to keep'))).toBe(true);
+  // A session already live opens as it stands; an unknown one is refused by name.
+  expect(await client.openSession(sid)).toEqual({ ok: true });
+  expect(await client.openSession('no-such-session')).toEqual({ refused: 'openSession: no session no-such-session' });
+});
+
 test('the local client hands the screen the conversation an id pins, as its verbs find it', () => {
   const model = new ScriptedModel();
   const { brain, client } = clientOn(model);

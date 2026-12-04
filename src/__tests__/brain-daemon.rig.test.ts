@@ -1130,6 +1130,200 @@ test('the lifecycle verbs cross the wire: a fresh session, its fork, its save an
   expect(fs.existsSync(parent!.file.replace(/\.state\.json$/, '.lock'))).toBe(false);
 }, 30_000);
 
+test('openSession and show: a saved session is opened on the brain, and the on-screen pointer moves', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'kept for later' }], [{ text: 'continued' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+  await listening(daemon);
+
+  await client.send('desk', 'remember this');
+  await settleUntil(() => ends.length === 1, 20_000);
+  // The session's own name, then put away: the brain runs it no more.
+  let saved = '';
+  await settleUntil(() => {
+    const c = client.snapshot().conversations.find((x) => x.id === 'desk');
+    saved = c?.sessionId ?? '';
+    return !!saved;
+  }, 10_000);
+  expect(await client.persist('desk')).toEqual({ ok: true });
+  expect(await client.close('desk', 'park')).toEqual({ ok: true });
+  await settleUntil(() => !client.snapshot().conversations.some((c) => c.id === 'desk'), 10_000);
+
+  // Opening it by its session id restores it on the brain; the screen draws it by that id.
+  expect(await client.openSession(saved)).toEqual({ ok: true });
+  await settleUntil(() => client.snapshot().conversations.some((c) => c.id === saved), 10_000);
+  expect(await client.show(saved)).toEqual({ ok: true });
+  // A second open of a live session is not a second conversation.
+  expect(await client.openSession(saved)).toEqual({ ok: true });
+
+  // An id no session holds, and one no live conversation holds, are refused by name.
+  expect(await client.openSession('no-such-session')).toEqual({ refused: 'openSession: no session no-such-session' });
+  expect(await client.show('no-such-conversation')).toEqual({ refused: 'show: no live conversation no-such-conversation' });
+
+  // The opened session continues under the brain: the same file, the next turn.
+  expect(await client.send(saved, 'go on')).toBe(true);
+  await settleUntil(() => ends.length === 2, 20_000);
+}, 40_000);
+
+test('compact and btw run where the brain runs: one compacts the history, the other answers aside', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script(
+    [{ text: 'first answer' }],
+    // The compaction's one-shot request, then the aside's own turn.
+    [{ text: '## Goal\ncompact this\n## Done\n- one\n## In progress\nNext step: none.\n## Open decisions\nnone\n## Facts learned\n- none' }],
+    [{ text: 'the aside answer' }],
+  );
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+  await listening(daemon);
+
+  await client.send('desk', 'begin');
+  await settleUntil(() => ends.length === 1, 20_000);
+  const before = model.requests.length;
+  expect(await client.compact('desk')).toEqual({ ok: true });
+  // The compaction is the brain's request: the model sees it, and the conversation goes on.
+  await until(() => model.requests.length > before, 20_000);
+  await until(() => client.draw('desk').busy === null, 20_000);
+
+  expect(await client.btw('desk', 'what changed so far?')).toEqual({ ok: true });
+  // The aside's question and its answer are rows of their own, never the turn's.
+  await until(() => client.draw('desk').messages.some((r) => r.role === 'btw'), 20_000);
+  await until(() => client.draw('desk').messages.some((r) => r.role === 'btw-answer'), 20_000);
+
+  // A gone conversation names itself.
+  expect(await client.compact('nope')).toEqual({ refused: 'compact: no live conversation nope' });
+  expect(await client.btw('nope', 'why?')).toEqual({ refused: 'btw: no live conversation nope' });
+}, 40_000);
+
+test('/cd moves the brain\'s shell: the answer names where it is now, and the roots still hold', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'ready' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+  await listening(daemon);
+  await client.send('desk', 'ready');
+  await settleUntil(() => ends.length === 1, 20_000);
+  const root = path.join(daemon.dir, 'root');
+  const sub = path.join(root, 'sub');
+  fs.mkdirSync(sub);
+
+  // Bare `/cd` is the start's default: the first configured root.
+  expect(await client.setCwd('desk', { kind: 'default' })).toEqual({ ok: true, cwd: fs.realpathSync(root) });
+  // A directory under the roots moves there; `-` comes back.
+  expect(await client.setCwd('desk', { kind: 'dir', dir: sub })).toEqual({ ok: true, cwd: fs.realpathSync(sub) });
+  expect(await client.setCwd('desk', { kind: 'previous' })).toEqual({ ok: true, cwd: fs.realpathSync(root) });
+  // Outside the roots is a refusal naming the rule, and the shell stays where it was.
+  const outside = path.join(daemon.dir, 'outside');
+  fs.mkdirSync(outside);
+  const refused = await client.setCwd('desk', { kind: 'dir', dir: outside });
+  expect('refused' in refused && refused.refused).toContain('outside the configured roots');
+  expect(await client.engine('desk')).toMatchObject({ shellCwd: fs.realpathSync(root) });
+}, 30_000);
+
+test('the child verbs: a subagent starts, lists, takes a later message and stops — all on the brain', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script(
+    [{ text: 'the first answer' }],
+    [{ text: 'the later answer' }],
+  );
+  model.script([{ text: 'ready' }, { text: 'the first answer' }, { text: 'the later answer' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+  await listening(daemon);
+  await client.send('desk', 'ready');
+  await settleUntil(() => ends.length === 1, 20_000);
+
+  const started = await client.startChild('desk', { kind: 'subagent', label: 'helper', prompt: 'do the work', journalLine: '/subagent do the work', writes: 'ask' });
+  expect('ok' in started && typeof started.node === 'string' && !!started.node).toBe(true);
+  if (!('ok' in started)) return;
+  const node = String(started.node);
+  // The child is the brain's: it runs a turn there, and the listing names its node.
+  await settleUntil(() => client.draw('desk').messages.length > 0 || ends.length > 0, 20_000);
+  await until(() => client.draw('desk').tree.some((t) => t.key === node && t.kind === 'subagent'), 20_000);
+  const listed = await client.children('desk');
+  expect(listed.running.some((c) => c.node === node && c.label === 'helper')).toBe(true);
+
+  // A later message reaches it (a subagent that stays), then the stop ends it.
+  expect(await client.tellChild('desk', node, 'one more thing')).toEqual({ ok: true });
+  expect(await client.stopChild('desk', node)).toEqual({ ok: true });
+  await until(async () => (await client.children('desk')).running.every((c) => c.node !== node), 20_000);
+  const after = await client.children('desk');
+  expect(after.running).toEqual([]);
+  expect(after.ended.some((c) => c.label === 'helper')).toBe(true);
+
+  // A node that is gone is refused in the verb's own words, and an empty stop too.
+  expect(await client.tellChild('desk', node, 'hello?')).toEqual({ refused: `tellChild: no child ${node}` });
+  expect(await client.stopChild('desk', node)).toEqual({ refused: `stopChild: no child ${node}` });
+  expect(await client.stopChild('desk', null)).toEqual({ refused: 'stopChild: no child runs here' });
+  await expect(client.children('nope')).rejects.toThrow('children: no live conversation nope');
+}, 40_000);
+
+test('the memory verbs read the files and write them: /memory lists, forgets, and names a missing fact', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'ready' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+  await listening(daemon);
+  await client.send('desk', 'ready');
+  await settleUntil(() => ends.length === 1, 20_000);
+
+  // A fact of the daemon's own global workspace, written before the read.
+  const globalWs = path.join(daemon.dir, 'workspace', '_global', '_workspace');
+  fs.mkdirSync(path.join(globalWs, 'memory'), { recursive: true });
+  fs.writeFileSync(path.join(globalWs, 'memory', 'f1.md'), '---\nname: tea\ndescription: likes tea\ntype: preference\n---\nlikes tea\n');
+
+  const read = await client.memory('desk');
+  expect(read.global.map((f) => f.id)).toContain('f1');
+  expect(read.project).toEqual([]);
+  expect(typeof read.projectLabel).toBe('string');
+
+  // Forget removes the file the brain read; a fact it does not hold is refused by name.
+  expect(await client.forgetMemory('desk', [{ scope: 'global', id: 'f1' }])).toEqual({ ok: true });
+  expect(fs.existsSync(path.join(globalWs, 'memory', 'f1.md'))).toBe(false);
+  expect(await client.forgetMemory('desk', [{ scope: 'global', id: 'gone' }])).toEqual({ refused: 'forgetMemory: not removed: memory/gone.md' });
+  // An accept whose hash no longer matches is refused, never recorded.
+  fs.writeFileSync(path.join(globalWs, 'memory', 'f2.md'), '---\nname: two\ndescription: second\ntype: note\n---\ntwo\n');
+  const refused = await client.acceptMemory('desk', [{ scope: 'global', id: 'f2', hash: 'not-the-hash' }]);
+  expect('refused' in refused && refused.refused).toContain('changed since it was shown');
+}, 30_000);
+
+test('/export renders the session on the brain: the title and the words it holds come back', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'the exported answer' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+  await listening(daemon);
+
+  await client.send('desk', 'export this session');
+  await settleUntil(() => ends.length === 1, 20_000);
+  const doc = await client.exportSession('desk');
+  expect(doc).toMatchObject({ ok: true, title: expect.any(String) });
+  if (!('ok' in doc)) return;
+  expect(doc.text).toContain('export this session');
+  expect(doc.text).toContain('the exported answer');
+  // A conversation nothing was said in has nothing to export.
+  expect(await client.exportSession('empty')).toEqual({ refused: 'exportSession: no live conversation empty' });
+}, 30_000);
+
 test('the daemon holds the session lock; a second serve on the same state dir refuses to start', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());

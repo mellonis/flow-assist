@@ -1,5 +1,57 @@
 {
   "$defs": {
+    "AcceptMemoryRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "facts": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "hash": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "scope": {
+                "enum": [
+                  "global",
+                  "project"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "scope",
+              "id",
+              "hash"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "acceptMemory",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "facts"
+      ],
+      "type": "object"
+    },
     "Activity": {
       "additionalProperties": {},
       "description": "What runs now, as the status line draws it.",
@@ -599,6 +651,190 @@
       ],
       "type": "object"
     },
+    "BtwRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "btw",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "CdTarget": {
+      "anyOf": [
+        {
+          "additionalProperties": {},
+          "properties": {
+            "kind": {
+              "const": "default",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": {},
+          "properties": {
+            "kind": {
+              "const": "previous",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": {},
+          "properties": {
+            "dir": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "dir",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "dir"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "Where /cd sends the shell."
+    },
+    "ChildRow": {
+      "additionalProperties": {},
+      "description": "One child a conversation runs, as the listing and the panel read it.",
+      "properties": {
+        "answered": {
+          "type": "boolean"
+        },
+        "kind": {
+          "enum": [
+            "task",
+            "subagent"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "working",
+            "waiting",
+            "asks",
+            "queued",
+            "delayed",
+            "idle"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "node",
+        "label",
+        "kind",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ChildrenData": {
+      "additionalProperties": {},
+      "description": "The children a conversation runs and the ones that ended.",
+      "properties": {
+        "ended": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "kind": {
+                "enum": [
+                  "task",
+                  "subagent"
+                ],
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "label",
+              "kind",
+              "outcome"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "running": {
+          "items": {
+            "$ref": "#/$defs/ChildRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "running",
+        "ended"
+      ],
+      "type": "object"
+    },
+    "ChildrenRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "children",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
     "CloseRequest": {
       "additionalProperties": {},
       "properties": {
@@ -628,6 +864,30 @@
         "op",
         "id",
         "kind"
+      ],
+      "type": "object"
+    },
+    "CompactRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "compact",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
       ],
       "type": "object"
     },
@@ -912,6 +1172,78 @@
       ],
       "type": "object"
     },
+    "ExportSessionRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "exportSession",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ForgetMemoryRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "facts": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "scope": {
+                "enum": [
+                  "global",
+                  "project"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "scope",
+              "id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "forgetMemory",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "facts"
+      ],
+      "type": "object"
+    },
     "ForkRequest": {
       "additionalProperties": {},
       "properties": {
@@ -1154,6 +1486,129 @@
       ],
       "type": "object"
     },
+    "MemoryData": {
+      "additionalProperties": {},
+      "description": "The person's memory as /memory reads it.",
+      "properties": {
+        "global": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "hash": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "outside": {
+                "type": "boolean"
+              },
+              "scope": {
+                "enum": [
+                  "global",
+                  "project"
+                ],
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "scope",
+              "id",
+              "text"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "project": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "hash": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "outside": {
+                "type": "boolean"
+              },
+              "scope": {
+                "enum": [
+                  "global",
+                  "project"
+                ],
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "scope",
+              "id",
+              "text"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "projectLabel": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "global",
+        "project",
+        "projectLabel"
+      ],
+      "type": "object"
+    },
+    "MemoryRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "memory",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
     "MoveToProjectRequest": {
       "additionalProperties": {},
       "properties": {
@@ -1240,17 +1695,51 @@
       ],
       "type": "object"
     },
+    "NoteRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "note",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
     "OkReply": {
       "additionalProperties": {},
       "properties": {
         "accepted": {
           "type": "boolean"
         },
+        "children": {
+          "$ref": "#/$defs/ChildrenData"
+        },
         "conversations": {
           "items": {
             "$ref": "#/$defs/ConversationInfo"
           },
           "type": "array"
+        },
+        "cwd": {
+          "type": "string"
         },
         "engine": {
           "$ref": "#/$defs/EngineState"
@@ -1264,8 +1753,14 @@
           },
           "type": "array"
         },
+        "memory": {
+          "$ref": "#/$defs/MemoryData"
+        },
         "n": {
           "type": "number"
+        },
+        "node": {
+          "type": "string"
         },
         "ok": {
           "const": true,
@@ -1306,6 +1801,9 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "title": {
+          "type": "string"
         }
       },
       "required": [
@@ -1345,6 +1843,30 @@
         "request",
         "plugin",
         "params"
+      ],
+      "type": "object"
+    },
+    "OpenSessionRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "openSession",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
       ],
       "type": "object"
     },
@@ -2066,6 +2588,34 @@
       ],
       "type": "object"
     },
+    "SetCwdRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "setCwd",
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/CdTarget"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "target"
+      ],
+      "type": "object"
+    },
     "SetQuestionRequest": {
       "additionalProperties": {},
       "properties": {
@@ -2242,6 +2792,30 @@
       ],
       "type": "object"
     },
+    "ShowRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "show",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
     "SkillSend": {
       "additionalProperties": {},
       "description": "A skill's framed body, as `/skill` sends it.",
@@ -2403,6 +2977,152 @@
       ],
       "type": "object"
     },
+    "StartChildRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "startChild",
+          "type": "string"
+        },
+        "spec": {
+          "$ref": "#/$defs/StartChildSpec"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "spec"
+      ],
+      "type": "object"
+    },
+    "StartChildSpec": {
+      "additionalProperties": {},
+      "description": "A child the person starts over the wire.",
+      "properties": {
+        "agent": {
+          "additionalProperties": {},
+          "properties": {
+            "hash": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "hash",
+            "source"
+          ],
+          "type": "object"
+        },
+        "autoMode": {
+          "anyOf": [
+            {
+              "enum": [
+                "ask",
+                "reads",
+                "all"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head": {
+          "type": "string"
+        },
+        "journalLine": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "task",
+            "subagent"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "skills": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "framed": {
+                "type": "string"
+              },
+              "hash": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "source",
+              "path",
+              "hash",
+              "framed"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "toolGroups": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "writes": {
+          "enum": [
+            "ask",
+            "allow",
+            "deny"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "label",
+        "prompt",
+        "journalLine"
+      ],
+      "type": "object"
+    },
     "StepParentAskRequest": {
       "additionalProperties": {},
       "properties": {
@@ -2434,6 +3154,37 @@
         "op",
         "id",
         "state"
+      ],
+      "type": "object"
+    },
+    "StopChildRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "op": {
+          "const": "stopChild",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "node"
       ],
       "type": "object"
     },
@@ -2506,6 +3257,38 @@
       "required": [
         "op",
         "id"
+      ],
+      "type": "object"
+    },
+    "TellChildRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "node": {
+          "type": "string"
+        },
+        "op": {
+          "const": "tellChild",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "node",
+        "text"
       ],
       "type": "object"
     },
@@ -2911,6 +3694,48 @@
         },
         {
           "$ref": "#/$defs/InteractiveAbortRequest"
+        },
+        {
+          "$ref": "#/$defs/OpenSessionRequest"
+        },
+        {
+          "$ref": "#/$defs/ShowRequest"
+        },
+        {
+          "$ref": "#/$defs/CompactRequest"
+        },
+        {
+          "$ref": "#/$defs/BtwRequest"
+        },
+        {
+          "$ref": "#/$defs/SetCwdRequest"
+        },
+        {
+          "$ref": "#/$defs/StartChildRequest"
+        },
+        {
+          "$ref": "#/$defs/ChildrenRequest"
+        },
+        {
+          "$ref": "#/$defs/TellChildRequest"
+        },
+        {
+          "$ref": "#/$defs/StopChildRequest"
+        },
+        {
+          "$ref": "#/$defs/MemoryRequest"
+        },
+        {
+          "$ref": "#/$defs/ForgetMemoryRequest"
+        },
+        {
+          "$ref": "#/$defs/AcceptMemoryRequest"
+        },
+        {
+          "$ref": "#/$defs/ExportSessionRequest"
+        },
+        {
+          "$ref": "#/$defs/NoteRequest"
         }
       ]
     },

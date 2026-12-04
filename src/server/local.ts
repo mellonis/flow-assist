@@ -15,14 +15,22 @@ import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { imagesInText } from '../assistant/images.js';
 import { pushHistory } from '../assistant/prompt-history.js';
 import type { ChatMsg, PendingConfirm } from '../assistant/conversation-types.js';
-import { bySomeone, closeSession, cutTitle, dropEmptyDirs, listSessions, moveSessionToProject, removeSession, renameSession, searchText, sessionRows, sessionTitle, type SessionInfo, type SessionRow } from '../assistant/sessions.js';
+import { bySomeone, closeSession, cutTitle, dropEmptyDirs, listSessions, loadSession, moveSessionToProject, removeSession, renameSession, searchText, sessionFingerprint, sessionRows, sessionTitle, acquireLock, type SessionInfo, type SessionRow } from '../assistant/sessions.js';
 import { cleanCutApi, closeOpenTurn } from '../assistant/btw.js';
 import { backgroundCommand } from '../assistant/background-bang.js';
 import { abortInteractiveRun, landInteractiveRun, startBackgroundShell, startInteractiveRun } from '../assistant/conversation-shell.js';
 import { redactSecrets } from '../assistant/secrets.js';
 import { capItems, cleanItem, type ContextItem } from '../assistant/screen-context.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, NewSessionCarry, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
-import { emptyDraw } from './protocol.js';
+import { scheduleChild } from '../assistant/child-schedule.js';
+import { acceptFact } from '../assistant/memory-trust.js';
+import { readFacts, removeFact, writeIndex } from '../assistant/memory-store.js';
+import { workspaceFor } from '../assistant/workspace.js';
+import { exportMarkdown, readJournal, rowOf, type JournalEvent } from '../assistant/journal.js';
+import { journalPath, subJournalPath } from '../assistant/sessions.js';
+import { cdChatTarget } from '../assistant/shell.js';
+import { keepSpoke } from '../assistant/conversation-session.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildrenData, ChildRow, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ExportOutcome, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import { capExport, emptyDraw } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
 // the command the call stands for, else the tool and its arguments.
@@ -487,6 +495,257 @@ export class LocalBrainClient implements BrainClient {
     return this.write(() => {
       this.session('persist', id).save();
       return { ok: true };
+    });
+  }
+
+  // A saved session is opened on the brain, under its own id. A live session answers as it
+  // stands; one the brain's registry does not hold is read from its file — fingerprint
+  // first, then content, the order every open takes — locked with the brain's own token,
+  // and restored as a conversation the screen may show. A foreign lock or an unreadable
+  // file is refused in this verb's own words.
+  async openSession(id: string): Promise<OpenOutcome> {
+    return this.write(() => {
+      if (!id) return { refused: 'openSession: an id is required' };
+      const live = this.find(id);
+      if (live) {
+        return live.kind === 'session' ? { ok: true } : { refused: `openSession: ${id} is not a session` };
+      }
+      const root = this.rootOf('openSession');
+      const info = listSessions(root).find((s) => s.id === id);
+      if (!info) return { refused: `openSession: no session ${id}` };
+      const fp = sessionFingerprint(info.dir, id);
+      const s = loadSession(info.dir, id);
+      if (!s) return { refused: `openSession: ${id} cannot be read` };
+      if (acquireLock(info.dir, id, this.brain.registry.lockToken).status === 'held') {
+        return { refused: `openSession: «${s.title || id}» is open in another flow-assist process` };
+      }
+      const c = this.brain.registry.restore(s, fp, info.dir);
+      this.sync();
+      this.tell(c);
+      return { ok: true };
+    });
+  }
+
+  // The conversation the screen draws now moves the brain's on-screen pointer — the one the
+  // result toasts and the wake rules read. Only a session is a screen's conversation.
+  async show(id: string): Promise<OpenOutcome> {
+    const c = this.target(id);
+    if (!c) return { refused: notLive('show', id).error };
+    if (c.kind !== 'session') return { refused: `show: ${id} is not a session` };
+    this.brain.registry.show(c);
+    return { ok: true };
+  }
+
+  // `/compact`: the conversation's own compaction, run here where the model loop and the
+  // history are. Acceptance only; the end arrives as a turn-end on the stream.
+  async compact(id: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      this.session('compact', id).compact();
+      return { ok: true };
+    });
+  }
+
+  // `/btw <question>`: the aside runs in the conversation, from its own history, without
+  // joining it. Its block and its answer are rows the stream carries.
+  async btw(id: string, text: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (typeof text !== 'string' || !text.trim()) return { refused: 'btw: a question is required' };
+      const c = this.session('btw', id);
+      c.askBtw(text);
+      return { ok: true };
+    });
+  }
+
+  // `/cd`: the shell's directory moves here, under the same roots rule the person's move
+  // takes (by real path). The answer names the directory the brain holds after the move.
+  async setCwd(id: string, target: CdTarget): Promise<CdOutcome> {
+    return this.write(() => {
+      const c = this.session('setCwd', id);
+      const kind = target?.kind;
+      if (kind === 'dir') {
+        const dir = String((target as { dir?: unknown }).dir ?? '');
+        if (!dir) return { refused: 'setCwd: a directory is required' };
+        try {
+          c.shell.setCwd(cdChatTarget(c.deps.config() as Parameters<typeof cdChatTarget>[0], dir, c.shell.cwd()));
+        } catch (e) {
+          return { refused: `setCwd: ${e instanceof Error ? e.message : String(e)}` };
+        }
+      } else if (kind === 'previous') {
+        const prev = c.shell.previous();
+        if (!prev) return { refused: '/cd -: nowhere to go back to yet' };
+        c.shell.setCwd(prev);
+      } else if (kind === 'default') {
+        c.shell.setCwd(null);
+      } else {
+        return { refused: 'setCwd: target must be default, previous or a directory' };
+      }
+      return { ok: true, cwd: c.shell.cwd() };
+    });
+  }
+
+  // A child the person starts: the brain's own schedule, slot and first turn. The child
+  // stays after its answer (a subagent the person started), so its node is what a later
+  // message and a stop name it by.
+  async startChild(id: string, spec: StartChildSpec): Promise<StartChildOutcome> {
+    return this.write(() => {
+      const c = this.session('startChild', id);
+      const slots = c.deps.children;
+      if (!slots) return { refused: 'startChild: subagents are unavailable here' };
+      const journalId = c.keepPersonWork(spec.journalLine);
+      const started = scheduleChild(
+        {
+          kind: spec.kind, label: spec.label, prompt: spec.prompt, by: 'person', writes: spec.writes ?? 'ask',
+          ...(spec.summary ? { summary: spec.summary } : {}),
+          ...(spec.agent ? { agent: spec.agent as never } : {}),
+          ...(spec.toolGroups ? { toolGroups: spec.toolGroups } : {}),
+          ...(spec.skills ? { skills: spec.skills as never } : {}),
+          ...(spec.head ? { head: spec.head } : {}),
+          ...(spec.model ? { model: spec.model } : {}),
+        },
+        0,
+        {
+          startChild: (s) => c.startChild(s, journalId),
+          slots,
+          showMessage: (text) => (c.deps.services() as { showMessage?: (t: string) => void }).showMessage?.(text),
+          pushLog: (line) => c.deps.pushLog(line),
+          notify: () => c.deps.notify(),
+        },
+      );
+      if ('refused' in started) return { refused: started.refused };
+      if (spec.autoMode) started.child.setAutoMode(spec.autoMode);
+      return { ok: true, node: started.child.key };
+    });
+  }
+
+  // The children a conversation runs and the ones that ended — the listing's and the
+  // panel's data, keyed by the node a stop or a message names.
+  async children(id: string): Promise<ChildrenData> {
+    const c = this.session('children', id);
+    const states = c.runningChildren();
+    const running: ChildRow[] = [...c.children].map((child, i) => ({
+      node: child.key,
+      label: child.label,
+      kind: child.kind as ChildRow['kind'],
+      status: states[i]!.status,
+      ...(states[i]!.answered ? { answered: true } : {}),
+    }));
+    return {
+      running,
+      ended: c.endedChildren.map((e) => ({ label: e.label, kind: e.kind, outcome: e.outcome })),
+    };
+  }
+
+  // A message to a child that stayed after its answer: the child's own `receive`, which a
+  // working child queues and an idle one runs as a later turn.
+  async tellChild(id: string, node: string, text: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (!node) return { refused: 'tellChild: a child is required' };
+      const c = this.session('tellChild', id);
+      const child = c.nodeByKey(node);
+      if (!child) return { refused: `tellChild: no child ${node}` };
+      const sent = child.receive(text);
+      return 'refused' in sent ? { refused: `tellChild: ${sent.refused}` } : { ok: true };
+    });
+  }
+
+  // Stops a child's subtree, or every child of the conversation (`node` null). The stop is
+  // the person's, so the child's own stop line says so.
+  async stopChild(id: string, node: string | null): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('stopChild', id);
+      if (node === null) {
+        if (!c.children.size) return { refused: 'stopChild: no child runs here' };
+        c.stopSubtree('/subagent stop');
+        return { ok: true };
+      }
+      const child = c.nodeByKey(node);
+      if (!child) return { refused: `stopChild: no child ${node}` };
+      child.stopSubtree('/subagent stop');
+      return { ok: true };
+    });
+  }
+
+  // The person's memory, as `/memory` reads it: the files are read now, each fact marked
+  // when the host did not write it.
+  async memory(id: string): Promise<MemoryData> {
+    const lists = this.session('memory', id).memoryLists();
+    const row = (scope: 'global' | 'project') => (f: { id: string; name: string; description: string; type: string; text: string; hash?: string; outside?: boolean; plugin?: string }): MemoryRow => ({
+      scope, id: f.id, name: f.name, description: f.description, type: f.type, text: f.text,
+      ...(f.hash ? { hash: f.hash } : {}), ...(f.outside ? { outside: true } : {}), ...(f.plugin ? { plugin: f.plugin } : {}),
+    });
+    return {
+      global: lists.global.map(row('global')),
+      project: lists.project.map(row('project')),
+      projectLabel: lists.projectLabel,
+    };
+  }
+
+  // `/memory forget`: each named fact's file is removed in its own scope's workspace. A
+  // file that cannot be removed is named in the refusal; the ones before it stay removed.
+  async forgetMemory(id: string, facts: Array<{ scope: 'global' | 'project'; id: string }>): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('forgetMemory', id);
+      const cfg = c.deps.config();
+      const project = c.currentProject();
+      const failed: string[] = [];
+      for (const f of Array.isArray(facts) ? facts : []) {
+        const scope = f.scope === 'global' ? 'global' : 'project';
+        if (!removeFact(workspaceFor(cfg, project, scope), f.id)) failed.push(`memory/${f.id}.md`);
+      }
+      return failed.length ? { refused: `forgetMemory: not removed: ${failed.join(', ')}` } : { ok: true };
+    });
+  }
+
+  // `/memory accept`: the hash the listing showed is recorded for each fact, and the index
+  // is written again. A file that no longer hashes to what was shown is refused.
+  async acceptMemory(id: string, facts: Array<{ scope: 'global' | 'project'; id: string; hash: string }>): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('acceptMemory', id);
+      const cfg = c.deps.config();
+      const project = c.currentProject();
+      const refused: string[] = [];
+      for (const f of Array.isArray(facts) ? facts : []) {
+        const scope = f.scope === 'global' ? 'global' : 'project';
+        const ws = workspaceFor(cfg, project, scope);
+        // The person accepts what the listing showed: a file that changed since (or is
+        // gone) is not what they read, so nothing is recorded for it.
+        const now = readFacts(ws).find((x) => x.id === f.id)?.hash;
+        if (now !== f.hash || !acceptFact(ws, f.id, f.hash)) refused.push(`memory/${f.id}.md`);
+        else writeIndex(ws);
+      }
+      return refused.length ? { refused: `acceptMemory: changed since it was shown: ${refused.join(', ')}` } : { ok: true };
+    });
+  }
+
+  // A note the screen says into the conversation: the brain appends the display-only row
+  // (and journals it, as every note is), and the clients hear the list move.
+  async note(id: string, text: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (typeof text !== 'string' || !text) return { refused: 'note: a line is required' };
+      const c = this.session('note', id);
+      c.pushNote(text);
+      c.noticeStateChange();
+      return { ok: true };
+    });
+  }
+
+  // The session as a markdown document: from its journal when it has one (each subagent's
+  // folded where it began), else from the rows its state holds, saying the beginning may
+  // be missing. The text is capped before it leaves the brain.
+  async exportSession(id: string): Promise<ExportOutcome> {
+    return this.write(() => {
+      const c = this.session('exportSession', id);
+      const msgs = c.messages as unknown as Record<string, unknown>[];
+      if (!msgs.some((m) => keepSpoke(String(m.role)))) return { refused: '/export: nothing to export yet — nothing has been said in this session' };
+      const sid = c.sessionId;
+      const title = c.title || sessionTitle(msgs);
+      const home = sid ? (c.homes.get(sid) ?? null) : null;
+      let events: JournalEvent[] | null = null;
+      try { events = home ? readJournal(journalPath(home, sid!)) : null; } catch { /* no journal */ }
+      const md = events
+        ? exportMarkdown(events, { title, id: sid!, child: (childId) => { try { return readJournal(subJournalPath(home!, sid!, childId)); } catch { return null; } } })
+        : exportMarkdown(msgs.filter((m) => m.role !== 'system').map((m) => rowOf(m, c.deps.viewRenderers())).filter((e): e is JournalEvent => e !== null), { title, id: sid || 'unsaved', noJournal: true });
+      return { ok: true, title, text: capExport(md) };
     });
   }
 
