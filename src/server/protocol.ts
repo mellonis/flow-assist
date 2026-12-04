@@ -275,6 +275,12 @@ export type { WriteOrigin } from '../assistant/conversation-types.js';
 // carries, or refused in the failing verb's own words.
 export type WriteOutcome = { ok: true } | { refused: string };
 
+// What a fork made: the branch, under the id this client knows it by and the title its
+// first save carries, or a refusal in the verb's own words. The branch is a session of its
+// own from the first row — it begins with no outcome, whatever the conversation it copies
+// declared, because a branch's work has not declared anything.
+export type ForkOutcome = { ok: true; id: string; title: string } | { refused: string };
+
 // What a queue exit did: the line ↑ handed back (`null` — nothing was queued, the queue's
 // own state, never a failure), or the texts a failed run restored to the field, or a
 // refusal in the verb's own words.
@@ -361,6 +367,29 @@ export interface BrainClient {
   rename(id: string, title: string): Promise<WriteOutcome>;
   moveToProject(id: string, project: string | null): Promise<WriteOutcome>;
   remove(id: string): Promise<WriteOutcome>;
+  // A fresh session of the brain's own, shown and named by the id this client uses for it:
+  // the first message, the first save and the close all name that id. The session starts on
+  // its fresh rows (what the memory keeps across a clear), declared nothing, and owns its
+  // own session file and lock from its first save.
+  newSession(): Promise<{ id: string }>;
+  // The session is put away, cleared or closed as its parent closed it. `park` saves it,
+  // releases its lock and closes the conversation — and is refused while it still has work
+  // of its own (a turn, a child, a job, a waiting ask, a queued line) in the brain's own
+  // words; `clear` writes it, marks its file closed so a restart does not continue it,
+  // releases the lock and closes the conversation; `parent` closes it as a parent's stop
+  // does (its children stop, its jobs die). A closed or unknown id is refused by name.
+  close(id: string, kind: 'park' | 'clear' | 'parent'): Promise<WriteOutcome>;
+  // The branch the person asks for: `fork` copies the conversation as it stands (its rows
+  // and its model history, the open turn closed the way a stop closes it); `btw` branches
+  // at the aside `text` names, refusing a gone or unfinished one. The copy becomes a
+  // session of its own beside the original (`… (fork)`, `Forked from "…"`); the original
+  // is untouched and keeps going where it ran, and the branch carries no outcome of the
+  // parent's.
+  fork(id: string, kind: 'fork' | 'btw', text?: string): Promise<ForkOutcome>;
+  // The session as it stands now is written: the same write a turn's end coalesces, asked
+  // for at once — the chat leaves a session knowing its file holds what it showed. A
+  // conversation with nothing said writes nothing, its own state.
+  persist(id: string): Promise<WriteOutcome>;
   enqueue(id: string, text: string): void;
   // The engine state the screen reads: the plan snapshot, the prompt history, the queued
   // texts, the auto mode and the shell's working directory, in one answer. A read of a

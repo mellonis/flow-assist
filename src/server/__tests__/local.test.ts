@@ -843,6 +843,150 @@ test('the doors validate in one order: an id first, then the mode, then the conv
 // notify — before the tool returns and the round commits. The tool waits for its own
 // call's start to be drawn first, so a tell between the edit and the return can only come
 // from that line.
+test('newSession starts a fresh session the same client sends to, under the id it answers', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the fresh one answers' }]);
+  const { rig, brain, client } = clientOn(model);
+
+  const { id } = await client.newSession();
+  // The brain made a session of the session kind, under the name the client was given.
+  const conv = brain.registry.live().find((c) => c.key === id)!;
+  expect(conv).toBeDefined();
+  expect(conv.kind).toBe('session');
+  expect(client.snapshot().conversations.map((c) => c.id)).toContain(id);
+
+  // The same id starts its first turn — no second conversation appears.
+  await client.send(id, 'hello fresh');
+  await rig.until(() => !conv.busy);
+  expect(conv.messages.some((m) => m.role === 'user' && m.content === 'hello fresh')).toBe(true);
+  expect(brain.registry.live().filter((c) => !c.closed)).toHaveLength(2);
+  // The engine state is the session's from its first turn on.
+  await rig.until(() => !!conv.sessionId);
+  expect((await client.engine(id)).autoMode).toBe('ask');
+});
+
+test("a fork keeps the branch's outcome empty and answers the row it made", async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the work to branch from' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  await client.send(id, 'do the work');
+  await rig.until(() => !conv.busy);
+  conv.setOutcome({ status: 'done', artifact: '!123', summary: 'the parent finished' });
+  conv.save();
+
+  const fate = await client.fork(id, 'fork');
+  expect('refused' in fate).toBe(false);
+  if ('refused' in fate) return;
+  expect(fate.id).not.toBe(id);
+  expect(fate.title).toBe(`${conv.title} (fork)`);
+  const branch = brain.registry.live().find((c) => c.sessionId === fate.id || c.key === fate.id)!;
+  expect(branch).toBeDefined();
+  // The branch's own work has declared nothing; the parent keeps what it declared.
+  expect(branch.outcome).toBeUndefined();
+  expect(rig.sessionFile(branch.sessionId!)?.outcome).toBeUndefined();
+  expect(conv.outcome).toMatchObject({ status: 'done', artifact: '!123', summary: 'the parent finished' });
+  // The read side and the engine carry the branch under the id the verb answered.
+  expect(client.snapshot().conversations.map((c) => c.id)).toContain(fate.id);
+  expect((await client.engine(fate.id)).plan).toEqual([]);
+});
+
+test('a btw fork branches at the aside its text names, and a gone aside is refused', async () => {
+  const model = new ScriptedModel();
+  const aside = model.when((req) => String(req.messages.at(-1)?.content ?? '').includes('why does the fixture race?'));
+  aside.script([{ text: 'Because the fixture races.' }]);
+  model.script([{ text: 'The fixture races in step two.' }]);
+  const { rig, client, conv, id } = clientOn(model);
+  await client.send(id, 'tell me about the fixture');
+  await rig.until(() => !conv.busy);
+
+  const { btwId } = conv.askBtw('why does the fixture race?');
+  await rig.until(() => {
+    const answer = conv.messages.find((m) => m.role === 'btw-answer' && m.btwId === btwId);
+    return !!answer && (typeof answer.duration === 'number' || typeof answer.error === 'string');
+  }, 5_000);
+
+  // An aside the conversation does not hold is refused in the verb's own words.
+  expect(await client.fork(id, 'btw', 'no-such-aside')).toEqual({
+    refused: 'fork: the context this question was asked in is gone',
+  });
+  // The aside's own id branches at the exchange; the branch is a new session.
+  const fate = await client.fork(id, 'btw', btwId);
+  expect('refused' in fate).toBe(false);
+  if (!('refused' in fate)) expect(fate.title).toBe('why does the fixture race?');
+});
+
+test("close on a conversation with work is refused in the brain's own words, and a quiescent park puts it away", async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the first answer' }, { hold: true }], [{ text: 'after the hold' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  await client.send(id, 'begin');
+  await rig.until(() => conv.busy && model.held, 5_000);
+
+  // A turn still running is work of its own: the park throws, in the registry's words,
+  // and the conversation stays live.
+  expect(await client.close(id, 'park')).toEqual({
+    refused: 'registry.park: the conversation still has work of its own',
+  });
+  expect(brain.registry.live().some((c) => c === conv)).toBe(true);
+
+  model.release();
+  await rig.until(() => !conv.busy);
+  const sid = conv.sessionId!;
+  expect(await client.close(id, 'park')).toEqual({ ok: true });
+  // Put away: gone from the live list, its file still there, its lock released.
+  expect(brain.registry.live().some((c) => c === conv)).toBe(false);
+  expect(rig.sessionFile(sid)).not.toBeNull();
+  expect(acquireLock(homeIn(rig.sessionsDir!, sid), sid, 'another-process').status).toBe('acquired');
+});
+
+test('close clear writes the session closed and releases its lock', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'the cleared answer' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  await client.send(id, 'begin');
+  await rig.until(() => !conv.busy);
+  const sid = conv.sessionId!;
+
+  expect(await client.close(id, 'clear')).toEqual({ ok: true });
+  // A restart does not continue it; its rows stay on disk for `/resume`, and the lock is
+  // free for another process.
+  expect(rig.sessionFile(sid)?.closed).toBe(true);
+  expect(rig.sessionFile(sid)?.messages.some((m) => m.role === 'assistant' && m.content === 'the cleared answer')).toBe(true);
+  expect(brain.registry.live().some((c) => c === conv)).toBe(false);
+  expect(acquireLock(homeIn(rig.sessionsDir!, sid), sid, 'another-process').status).toBe('acquired');
+});
+
+test('persist writes the session as it stands', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'kept on disk' }]);
+  const { rig, client, conv, id } = clientOn(model);
+  await client.send(id, 'begin');
+  await rig.until(() => !conv.busy);
+  // Let a save the turn scheduled land first, so the change below is the verb's own.
+  await new Promise((r) => setTimeout(r, 300));
+  conv.title = 'kept by the persist verb';
+  expect(rig.sessionFile(conv.sessionId)?.title).not.toBe('kept by the persist verb');
+
+  expect(await client.persist(id)).toEqual({ ok: true });
+  expect(rig.sessionFile(conv.sessionId)?.title).toBe('kept by the persist verb');
+});
+
+test('the lifecycle verbs name a session and refuse a kind they do not carry', async () => {
+  const model = new ScriptedModel();
+  const { brain, client, conv } = clientOn(model);
+  const task = brain.registry.fresh({ kind: 'task', policy: { kind: 'always-no', reason: 'read-only' } });
+
+  expect(await client.close('', 'park')).toEqual({ refused: 'close: an id is required' });
+  expect(await client.close(conv.key, 'exit' as never)).toEqual({ refused: 'close: kind must be park, clear or parent' });
+  expect(await client.close(task.key, 'park')).toEqual({ refused: `close: ${task.key} is not a session` });
+  expect(await client.fork('', 'fork')).toEqual({ refused: 'fork: an id is required' });
+  expect(await client.fork(conv.key, 'clear' as never)).toEqual({ refused: 'fork: kind must be fork or btw' });
+  expect(await client.fork(conv.key, 'btw')).toEqual({ refused: "fork: the aside's id is required" });
+  expect(await client.fork(task.key, 'fork')).toEqual({ refused: `fork: ${task.key} is not a session` });
+  expect(await client.persist('')).toEqual({ refused: 'persist: an id is required' });
+  expect(await client.persist(task.key)).toEqual({ refused: `persist: ${task.key} is not a session` });
+});
+
 test("a tool's plan edit tells the clients before the tool returns", async () => {
   let edit!: () => void;
   let finish!: () => void;

@@ -181,9 +181,9 @@ function startDaemon(model: StubModel, reuse?: Daemon): Daemon {
 }
 // A client of the test's own: `close()` ends its connection so nothing of the test is
 // left holding the process open.
-function connect(daemon: Daemon): SocketBrainClient & { close(): void } {
-  const client = new SocketBrainClient(daemon.socket) as SocketBrainClient & { close(): void };
-  cleanups.push(() => client.close());
+function connect(daemon: Daemon): SocketBrainClient {
+  const client = new SocketBrainClient(daemon.socket) as SocketBrainClient;
+  cleanups.push(() => client.closeConnection());
   return client;
 }
 
@@ -191,7 +191,7 @@ function connect(daemon: Daemon): SocketBrainClient & { close(): void } {
 // real socket is the one `Bun.connect` gives (the daemon sees a real peer); the seam is
 // the handler set, so the test can lose the connection the way a network does, and hold
 // the wire down (every re-connect refused) until it lets it back.
-function flappable(daemon: Daemon): { client: SocketBrainClient & { close(): void }; drop: () => void; reconnect: () => void } {
+function flappable(daemon: Daemon): { client: SocketBrainClient; drop: () => void; reconnect: () => void } {
   let dropped: (() => void) | null = null;
   let down = false;
   const connect: ConnectFn = async (opts) => {
@@ -212,8 +212,8 @@ function flappable(daemon: Daemon): { client: SocketBrainClient & { close(): voi
     };
     return conn;
   };
-  const client = new SocketBrainClient(daemon.socket, connect) as SocketBrainClient & { close(): void };
-  cleanups.push(() => client.close());
+  const client = new SocketBrainClient(daemon.socket, connect) as SocketBrainClient;
+  cleanups.push(() => client.closeConnection());
   return {
     client,
     drop: () => { down = true; dropped?.(); },
@@ -384,7 +384,7 @@ async function shutdownUnderSignal(signal: 'SIGTERM' | 'SIGINT' | 'SIGHUP', code
   // TUI closing at that same moment is a client's death: it must add nothing to it.
   const startedAt = Date.now();
   daemon.proc.kill(signal);
-  client.close();
+  client.closeConnection();
   const ended = await exitWithin(daemon.proc);
   // Not swallowed and not lingered: the wait status names the signal that ended it.
   expect(ended).toBe(code);
@@ -745,6 +745,66 @@ test('mark read over the wire turns a done session idle and keeps its answer', a
   expect(await client.markRead('nothing-here')).toEqual({ ok: 'refused', error: 'markRead: no live conversation nothing-here' });
 }, 30_000);
 
+test('the lifecycle verbs cross the wire: a fresh session, its fork, its save and its park are the brain\'s', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script(
+    [{ tool: 'set_outcome', args: { status: 'done', artifact: '!123', summary: 'the parent finished' } }],
+    [{ text: 'Declared.' }],
+  );
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+  await listening(daemon);
+
+  // A fresh session of the daemon's own, named by the id the verb answers; the same id
+  // starts its first turn.
+  const { id } = await client.newSession();
+  expect(id).toBeTruthy();
+  await client.send(id, 'begin');
+  await settleUntil(() => ends.length === 1, 20_000);
+  let parent: { file: string; state: Record<string, unknown> } | undefined;
+  await settleUntil(() => !!(parent = mirrors(daemon).find((m) => m.state.status === 'done' && m.state.outcome !== undefined)), 10_000);
+  const parentId = path.basename(parent!.file).replace(/\.state\.json$/, '');
+  expect(parent!.state.outcome).toMatchObject({ status: 'done', artifact: '!123' });
+
+  // The fork is the brain's copy: the verb answers the row it made, the branch's mirror
+  // carries no outcome, and the parent's keeps its own.
+  const fate = await client.fork(id, 'fork');
+  expect(fate).toMatchObject({ ok: true, title: 'begin (fork)' });
+  if ('refused' in fate) return;
+  let branch: { file: string; state: Record<string, unknown> } | undefined;
+  await settleUntil(() => !!(branch = mirrors(daemon).find((m) => m.state.title === 'begin (fork)')), 10_000);
+  expect(branch!.state.outcome).toBeUndefined();
+  expect(path.basename(branch!.file).replace(/\.state\.json$/, '')).toBe(fate.id);
+  expect(fate.id).not.toBe(parentId);
+
+  // The session as it stands is written on the brain's own disk.
+  expect(await client.persist(id)).toEqual({ ok: true });
+
+  // A kind the lifecycle does not carry is refused by name before the brain sees it.
+  const unknownKind = await rawLine(daemon.socket, { n: 91, op: 'close', id, kind: 'exit' });
+  expect(unknownKind).toMatchObject({ n: 91, ok: false, error: 'close: kind must be park, clear or parent' });
+
+  // A held turn is work of its own: the park is refused in the registry's words; once the
+  // turn ends, the park puts the session away and frees its lock.
+  model.holdNext();
+  await client.send(id, 'a turn to hold');
+  await settleUntil(() => model.requests.length === 3, 20_000);
+  await settleUntil(() => client.snapshot().conversations.some((c) => c.id === id && c.status === 'working'), 10_000);
+  expect(await client.close(id, 'park')).toEqual({
+    refused: 'registry.park: the conversation still has work of its own',
+  });
+  model.release();
+  await settleUntil(() => ends.length === 2, 20_000);
+  expect(await client.close(id, 'park')).toEqual({ ok: true });
+  await settleUntil(() => !client.snapshot().conversations.some((c) => c.id === id), 10_000);
+  // Its file survives the park; its lock does not.
+  expect(fs.existsSync(parent!.file)).toBe(true);
+  expect(fs.existsSync(parent!.file.replace(/\.state\.json$/, '.lock'))).toBe(false);
+}, 30_000);
+
 test('the daemon holds the session lock; a second serve on the same state dir refuses to start', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());
@@ -1038,7 +1098,7 @@ test('reopening attaches to the same session: the queue and the answer are there
   await settleUntil(() => first.snapshot().conversations.some((c) => c.id === 'desk' && c.queue.length === 1));
 
   // The TUI closes mid-turn. Nothing of the queue, the turn or the session goes with it.
-  first.close();
+  first.closeConnection();
   await new Promise((r) => setTimeout(r, 100));
 
   // A reopened client reclaims the same session from a stateless read: the running turn,
@@ -1183,7 +1243,7 @@ test('SIGTERM while a command runs: the shutdown waits for its closing lines, an
 
   const startedAt = Date.now();
   daemon.proc.kill('SIGTERM');
-  client.close();
+  client.closeConnection();
   // The signal's delivery is the daemon's to take: a verb that lands before it is an
   // ordinary attach. Once the shutdown has begun the ask must be answered honestly, so the
   // pin asks again until one lands in that window; a daemon that died first answers none.

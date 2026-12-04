@@ -555,6 +555,39 @@
       ],
       "type": "object"
     },
+    "CloseRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "park",
+            "clear",
+            "parent"
+          ],
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "close",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "kind"
+      ],
+      "type": "object"
+    },
     "ConfirmPrompt": {
       "additionalProperties": {},
       "description": "A y/n the chat's own flows open.",
@@ -836,6 +869,41 @@
       ],
       "type": "object"
     },
+    "ForkRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "fork",
+            "btw"
+          ],
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "fork",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "kind"
+      ],
+      "type": "object"
+    },
     "HoldQueueRequest": {
       "additionalProperties": {},
       "properties": {
@@ -915,6 +983,26 @@
       ],
       "type": "object"
     },
+    "NewSessionRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "newSession",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
     "OkReply": {
       "additionalProperties": {},
       "properties": {
@@ -972,6 +1060,9 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "title": {
+          "type": "string"
         }
       },
       "required": [
@@ -1043,6 +1134,30 @@
         "name",
         "args",
         "at"
+      ],
+      "type": "object"
+    },
+    "PersistRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "persist",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
       ],
       "type": "object"
     },
@@ -2209,6 +2324,18 @@
         },
         {
           "$ref": "#/$defs/RemoveRequest"
+        },
+        {
+          "$ref": "#/$defs/NewSessionRequest"
+        },
+        {
+          "$ref": "#/$defs/CloseRequest"
+        },
+        {
+          "$ref": "#/$defs/ForkRequest"
+        },
+        {
+          "$ref": "#/$defs/PersistRequest"
         },
         {
           "$ref": "#/$defs/AskConfirmRequest"

@@ -43,7 +43,7 @@ class FakeConn implements ClientSocket {
 }
 
 const clients: SocketBrainClient[] = [];
-afterEach(() => { for (const c of clients.splice(0)) c.close(); });
+afterEach(() => { for (const c of clients.splice(0)) c.closeConnection(); });
 
 function wire(): { conns: FakeConn[]; connect: ConnectFn } {
   const conns: FakeConn[] = [];
@@ -482,6 +482,43 @@ test('the engine read refuses an answer that carries no state', async () => {
   const last = conns[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).filter((f) => f.op === 'engine').at(-1)!;
   conns[0]!.say({ n: last.n, ok: true, engine: { plan: [], prompts: [], queue: [], autoMode: 'ask' } });
   await expect(partial).rejects.toThrow('engine: the daemon answered without the state');
+});
+
+// A fresh session is an action, never a read: a frame the connection dies with is refused,
+// never asked again (a second session is not the one the person asked for). A fork's reply
+// names the row it made; one without an id is refused rather than handed on as an empty
+// branch.
+test('a lost fresh session is refused, and a fork answers the row it made', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  const op = (c: FakeConn, name: string) =>
+    c.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).filter((f) => f.op === name).at(-1);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const made = client.newSession();
+  await waitUntil(() => !!op(conns[0]!, 'newSession'), 2_000, 'the new session frame');
+  conns[0]!.say({ n: op(conns[0]!, 'newSession')!.n, ok: true, id: 'desk-2' });
+  expect(await made).toEqual({ id: 'desk-2' });
+
+  // The next frame dies with the connection: nothing says a session exists, so the caller
+  // is told, never invented an id.
+  const lost = client.newSession();
+  await waitUntil(() => conns[0]!.lines().filter((l) => (JSON.parse(l) as { op?: string }).op === 'newSession').length === 2, 2_000, 'the second new session');
+  conns[0]!.drop();
+  await expect(lost).rejects.toThrow('newSession: the request was lost with the connection');
+
+  await waitUntil(() => conns.length === 2, 2_000, 'the reconnect');
+  await waitUntil(() => conns[1]!.lines().length >= 3, 2_000, 'the new handshake');
+  const fork = client.fork('desk', 'fork');
+  await waitUntil(() => !!op(conns[1]!, 'fork'), 2_000, 'the fork frame');
+  conns[1]!.say({ n: op(conns[1]!, 'fork')!.n, ok: false, error: 'fork: the context this question was asked in is gone' });
+  expect(await fork).toEqual({ refused: 'fork: the context this question was asked in is gone' });
+
+  const malformed = client.fork('desk', 'fork');
+  await waitUntil(() => conns[1]!.lines().filter((l) => (JSON.parse(l) as { op?: string }).op === 'fork').length === 2, 2_000, 'the second fork');
+  conns[1]!.say({ n: op(conns[1]!, 'fork')!.n, ok: true });
+  expect(await malformed).toEqual({ refused: 'fork: the daemon answered without the branch' });
 });
 
 // The queue's exits answer with the line(s) the brain removed from its queue; `null` is an

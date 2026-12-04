@@ -86,6 +86,11 @@ const requests: Record<string, Record<string, unknown>> = {
   pushPrompt: { n: 34, op: 'pushPrompt', id: 's1', line: '/notes open' },
   takeBackLast: { n: 35, op: 'takeBackLast', id: 's1' },
   restoreQueue: { n: 36, op: 'restoreQueue', id: 's1' },
+  newSession: { n: 40, op: 'newSession' },
+  close: { n: 41, op: 'close', id: 's1', kind: 'park' },
+  fork: { n: 42, op: 'fork', id: 's1', kind: 'fork' },
+  'fork/btw': { n: 43, op: 'fork', id: 's1', kind: 'btw', text: 'b1' },
+  persist: { n: 44, op: 'persist', id: 's1' },
 };
 
 // Every reply the daemon writes today (src/server/daemon.ts): one per answer shape.
@@ -102,6 +107,8 @@ const replies: Record<string, Record<string, unknown>> = {
   takeBackLast: { n: 35, ok: true, text: 'next' },
   'takeBackLast/none': { n: 37, ok: true, text: null },
   restoreQueue: { n: 36, ok: true, texts: ['next', 'and then'] },
+  newSession: { n: 40, ok: true, id: 's1' },
+  fork: { n: 42, ok: true, id: 's2', title: 'A conversation (fork)' },
   engine: {
     n: 30,
     ok: true,
@@ -156,6 +163,20 @@ test('the auto-mode verb takes only the three modes the picker cycles, and the s
   // The engine read names the same closed set: a mode the chat cannot draw is not state.
   const engine = replies.engine!.engine as { autoMode: string };
   expect(WireReply.safeParse({ ...replies.engine!, engine: { ...engine, autoMode: 'everything' } }).success).toBe(false);
+});
+
+test('the lifecycle verbs carry only the kinds they know, and a fork answers the row it made', () => {
+  for (const kind of ['park', 'clear', 'parent']) {
+    expect(WireRequest.safeParse({ op: 'close', id: 's1', kind }).success).toBe(true);
+  }
+  expect(WireRequest.safeParse({ op: 'close', id: 's1', kind: 'exit' }).success).toBe(false);
+  for (const kind of ['fork', 'btw']) {
+    expect(WireRequest.safeParse({ op: 'fork', id: 's1', kind }).success).toBe(true);
+  }
+  expect(WireRequest.safeParse({ op: 'fork', id: 's1', kind: 'clear' }).success).toBe(false);
+  // A fork's answer names the row it made; a reply that carries only `ok` is not one.
+  expect(WireReply.safeParse(replies.fork!).success).toBe(true);
+  expect(WireReply.safeParse({ n: 42, ok: true }).success).toBe(true);
 });
 
 test("the engine state the wire carries names no environment, and the plan's statuses are the plan's own", () => {

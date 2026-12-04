@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConnectionState, ConvDraw, ConversationInfo, EngineState, MarkReadOutcome, RestoreQueueOutcome, RowData, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConnectionState, ConvDraw, ConversationInfo, EngineState, ForkOutcome, MarkReadOutcome, RestoreQueueOutcome, RowData, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -349,6 +349,64 @@ export class SocketBrainClient implements BrainClient {
   remove(id: string): Promise<WriteOutcome> {
     return this.writeOp('remove', { op: 'remove', id });
   }
+
+  // A fresh session is an ACTION, never a read: a frame that dies with the connection is
+  // refused, never sent again (a second session is not the one the person asked for). The
+  // id is the brain's answer; a reply without one is a malformed answer, refused plainly.
+  newSession(): Promise<{ id: string }> {
+    return new Promise<{ id: string }>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'newSession' };
+      this.pending.set(n, {
+        body,
+        take: (got) => {
+          if (typeof got.id !== 'string' || !got.id) {
+            reject(new Error('newSession: the daemon answered without an id'));
+            return;
+          }
+          resolve({ id: got.id });
+        },
+        fail: reject,
+        lost: () => reject(new Error('newSession: the request was lost with the connection')),
+      });
+      this.push(body);
+    });
+  }
+
+  // The session's end and its write go out once, like every other write on this door: a
+  // frame that dies with the connection is refused in the verb's name, never repeated.
+  close(id: string, kind: 'park' | 'clear' | 'parent'): Promise<WriteOutcome> {
+    return this.writeOp('close', { op: 'close', id, kind });
+  }
+
+  persist(id: string): Promise<WriteOutcome> {
+    return this.writeOp('persist', { op: 'persist', id });
+  }
+
+  // A fork is an action whose reply names the row it made. An answer without an id is not
+  // the branch anything can be shown by: it is refused, never handed to a screen as an
+  // empty one.
+  fork(id: string, kind: 'fork' | 'btw', text?: string): Promise<ForkOutcome> {
+    return new Promise<ForkOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'fork', id, kind, ...(text === undefined ? {} : { text }) };
+      this.pending.set(n, {
+        body,
+        take: (got) => {
+          if (typeof got.id !== 'string' || !got.id) {
+            resolve({ refused: 'fork: the daemon answered without the branch' });
+            return;
+          }
+          resolve({ ok: true, id: got.id, title: typeof got.title === 'string' ? got.title : '' });
+        },
+        refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'fork: the daemon refused the request' }),
+        fail: (e) => resolve({ refused: `fork: ${e.message}` }),
+        lost: () => resolve({ refused: 'fork: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+
   enqueue(id: string, text: string): void {
     this.push({ op: 'enqueue', id, text, origin: inModelShell() ? 'model-shell' : 'person' });
   }
@@ -535,8 +593,9 @@ export class SocketBrainClient implements BrainClient {
 
   // Ends the connection for good — a TUI closing, a test finishing. The interface has no
   // such verb (a client disappears the way a process does); this one lets a caller be
-  // tidy about it.
-  close(): void {
+  // tidy about it. The verb `close(id, kind)` is the session's end and is a different
+  // thing: this method only drops the socket.
+  closeConnection(): void {
     this.ending = true;
     if (this.retry) { clearTimeout(this.retry); this.retry = null; }
     this.queue.length = 0;

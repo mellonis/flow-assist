@@ -374,6 +374,45 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             else answer(peer, n);
             return;
           }
+          case 'newSession': {
+            // A fresh session of the brain's own, answered with the id the client names it
+            // by. The read side reaches every attached client as it joins.
+            const made = await hub!.newSession();
+            answer(peer, n, { id: made.id });
+            return;
+          }
+          case 'close': {
+            // The session's end: `park` writes it, releases its lock and is refused while
+            // it still has work; `clear` writes it closed; `parent` stops its children.
+            if (!id) { refuse(peer, n, 'close: an id is required'); return; }
+            const kind = req.kind === 'park' || req.kind === 'clear' || req.kind === 'parent' ? req.kind : null;
+            if (!kind) { refuse(peer, n, 'close: kind must be park, clear or parent'); return; }
+            const closed = await hub!.close(id, kind);
+            if ('refused' in closed) refuse(peer, n, redactSecrets(closed.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'fork': {
+            // The branch is the brain's: the copy is built from its conversation, never
+            // shipped from a client. The reply names the row it made — its id and title.
+            if (!id) { refuse(peer, n, 'fork: an id is required'); return; }
+            const kind = req.kind === 'fork' || req.kind === 'btw' ? req.kind : null;
+            if (!kind) { refuse(peer, n, 'fork: kind must be fork or btw'); return; }
+            const text = typeof req.text === 'string' ? req.text : undefined;
+            const forked = await hub!.fork(id, kind, text);
+            if ('refused' in forked) refuse(peer, n, redactSecrets(forked.refused));
+            else answer(peer, n, { id: forked.id, title: redactSecrets(forked.title) });
+            return;
+          }
+          case 'persist': {
+            // The session as it stands now is written; a session the daemon does not run is
+            // refused in the verb's own name.
+            if (!id) { refuse(peer, n, 'persist: an id is required'); return; }
+            const kept = await hub!.persist(id);
+            if ('refused' in kept) refuse(peer, n, redactSecrets(kept.refused));
+            else answer(peer, n);
+            return;
+          }
           case 'askConfirm': {
             // A y/n the chat's own flows open (the `/agent` and `/skill` trust question):
             // parked here, settled by whichever client holds the ask, and told to every

@@ -15,8 +15,9 @@ import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { imagesInText } from '../assistant/images.js';
 import { pushHistory } from '../assistant/prompt-history.js';
 import type { ChatMsg, PendingConfirm } from '../assistant/conversation-types.js';
-import { bySomeone, cutTitle, dropEmptyDirs, listSessions, moveSessionToProject, removeSession, renameSession, searchText, sessionRows, sessionTitle, type SessionInfo, type SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, MarkReadOutcome, QueuedData, RestoreQueueOutcome, RowData, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import { bySomeone, closeSession, cutTitle, dropEmptyDirs, listSessions, moveSessionToProject, removeSession, renameSession, searchText, sessionRows, sessionTitle, type SessionInfo, type SessionRow } from '../assistant/sessions.js';
+import { cleanCutApi, closeOpenTurn } from '../assistant/btw.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ForkOutcome, MarkReadOutcome, QueuedData, RestoreQueueOutcome, RowData, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import { emptyDraw } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
@@ -338,10 +339,107 @@ export class LocalBrainClient implements BrainClient {
     });
   }
 
+  // A fresh session of the brain's own. The id is this client's own name for it — its
+  // process key until it keeps a session id — so the first send, save and close all name
+  // the one conversation. A fresh start carries the memory across a clear and the default
+  // shell directory (`Conversation.startFresh`), as `/new` and `/clear` open.
+  async newSession(): Promise<{ id: string }> {
+    this.sync();
+    const c = this.brain.registry.create();
+    c.startFresh();
+    const id = c.key;
+    this.ids.set(c, id);
+    this.brain.registry.show(c);
+    this.watch(c);
+    // The fresh rows (what the memory keeps across a clear) go to a client that draws now,
+    // not only on its next attach.
+    this.fire({ type: 'rows', id, rows: [...c.getSnapshot().messages] as RowData[] });
+    this.tell();
+    return { id };
+  }
+
+  // The session's end, as the person's own verbs ask for it. `park` is the registry's own
+  // put-away: a conversation that still has work of its own is refused in the park's
+  // words and stays live. `clear` writes the session, marks its file closed (a restart
+  // does not continue it) and releases its lock before the conversation closes — the one
+  // `/clear` does, so its rows are on disk for `/resume` and the file a watcher reads
+  // goes. `parent` is a parent's stop: the children stop and the jobs die.
+  async close(id: string, kind: 'park' | 'clear' | 'parent'): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (!id) return { refused: 'close: an id is required' };
+      if (kind !== 'park' && kind !== 'clear' && kind !== 'parent') return { refused: 'close: kind must be park, clear or parent' };
+      const c = this.session('close', id);
+      if (kind === 'park') {
+        this.brain.registry.park(c);
+        return { ok: true };
+      }
+      if (kind === 'clear') {
+        c.save({ silent: true });
+        const sid = c.sessionId;
+        const home = sid ? c.homes.get(sid) ?? this.brain.registry.sessionRoot() : null;
+        if (sid && home) closeSession(home, sid);
+        c.releaseLock();
+      }
+      c.close(kind);
+      this.tell(c);
+      return { ok: true };
+    });
+  }
+
+  // The branch the person asks for. Both kinds are the registry's own fork: a session of
+  // its own beside the original, opening `parent: …` in its journal, one note in its chat
+  // and a toast in the original — and starting with no outcome, whatever the parent
+  // declared (the branch's work declares its own). The wire carries ids and words only:
+  // the copy is built here from the conversation, never shipped from a client.
+  async fork(id: string, kind: 'fork' | 'btw', text?: string): Promise<ForkOutcome> {
+    return this.write(() => {
+      if (!id) return { refused: 'fork: an id is required' };
+      if (kind !== 'fork' && kind !== 'btw') return { refused: 'fork: kind must be fork or btw' };
+      if (kind === 'btw' && !text) return { refused: "fork: the aside's id is required" };
+      const c = this.session('fork', id);
+      let branch: Conversation;
+      if (kind === 'fork') {
+        branch = this.brain.registry.forkOf(c, {
+          title: `${c.title} (fork)`,
+          messages: c.currentRows(),
+          api: closeOpenTurn(cleanCutApi(c.api)),
+        });
+      } else {
+        const out = c.btwFork(text ?? '');
+        if (!out.ok) {
+          return {
+            refused: out.reason === 'gone'
+              ? 'fork: the context this question was asked in is gone'
+              : 'fork: only a finished aside can be forked — this one has no answer',
+          };
+        }
+        branch = out.branch;
+      }
+      this.brain.registry.show(branch);
+      this.sync();
+      const bid = this.idOf(branch);
+      // The copy's rows go to a client that draws the branch now, as a reattach's replay
+      // would carry them.
+      this.fire({ type: 'rows', id: bid, rows: [...branch.getSnapshot().messages] as RowData[] });
+      this.tell();
+      return { ok: true, id: bid, title: branch.title };
+    });
+  }
+
+  // The session as it stands now is written. The write is the session's own — a file
+  // changed elsewhere forks it and says so, exactly as a turn's save does — and a
+  // conversation that has said nothing writes nothing.
+  async persist(id: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      this.session('persist', id).save();
+      return { ok: true };
+    });
+  }
+
   // A picker write's fate: the caller's answer, or the failure's own words. Nothing is
   // half-applied behind a refusal — `renameSession`/`remove`/`moveSessionToProject` take
   // the lock first and write nothing a held session owns.
-  private write(run: () => WriteOutcome): WriteOutcome {
+  private write<T extends { ok: true } | { refused: string }>(run: () => T): T | { refused: string } {
     try { return run(); } catch (e) { return { refused: e instanceof Error ? e.message : String(e) }; }
   }
 
