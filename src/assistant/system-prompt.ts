@@ -4,7 +4,7 @@
 // (src/assistant/conversation.ts, `memoryLists`) and handed in.
 import { chatUser } from '../loader/registry.js';
 import { chatLanguage } from './agent.js';
-import { memoryPromptBlock, type Fact } from './memory-store.js';
+import { memoryPromptBlock, type FactRow } from './memory-store.js';
 import { describePlan, type TodoItem } from './plan.js';
 import { instructionsBlock, type ProjectInstructions } from './project-instructions.js';
 
@@ -83,8 +83,8 @@ export function languageDirective(config: Record<string, unknown>): string {
 // one. The facts are the conversation's project's and the global ones, as read and
 // marked (`markFacts`); one changed outside flow-assist is left out until the person
 // accepts it (`/memory accept`). Nothing stored → '' (no block).
-export function memoryBlock(project: readonly Fact[], global: readonly Fact[]): string {
-  const kept = (facts: readonly Fact[]) => facts.filter((f) => !f.outside);
+export function memoryBlock(project: readonly FactRow[], global: readonly FactRow[]): string {
+  const kept = (facts: readonly FactRow[]) => facts.filter((f) => !f.outside);
   return memoryPromptBlock(kept(project), kept(global));
 }
 

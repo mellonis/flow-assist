@@ -74,6 +74,21 @@ test('a dropped path becomes [Image #1] in the field, and goes to the model as a
   ui.app.unmount();
 });
 
+test('typing while an image attaches is kept: the token lands in the field as it is then', async () => {
+  const { one } = fixtures();
+  const model = new ScriptedModel();
+  model.script([{ text: 'ok' }]);
+  const ui = await boot(model);
+  ui.backend.paste(one);
+  // Typed before the attachment's answer lands: the round trip is the person's field in
+  // between, and the token joins the field as it is when it arrives — a typed line is
+  // never clobbered by a reply.
+  ui.backend.press({ name: 'x' });
+  await settle();
+  expect(ui.backend.lastFrame).toContain('x[Image #1]');
+  ui.app.unmount();
+});
+
 test('Backspace right after the token takes it whole, and the image is not sent', async () => {
   const { one } = fixtures();
   const model = new ScriptedModel();

@@ -10,6 +10,10 @@
 // taken here is the object the chat draws, all of it data. A client that answers a
 // reconnect needs the list and the questions; the transcript rides the event stream.
 import type { SessionRow } from '../assistant/sessions.js';
+// The provider's usage is the wire's own type (`packages/wire`), re-exported here so the
+// client's modules import their serializable shapes from ONE door and the client's graph
+// stays free of the assistant tree.
+export type { TokenUsage } from '@flow-assist/wire';
 
 // ─── what the chat draws ────────────────────────────────────────────────────
 
@@ -187,11 +191,12 @@ export interface ChildDraw {
   closeReason?: 'clear' | 'park' | 'exit' | 'parent';
 }
 
-// How many live children one conversation's snapshot carries, and how many of a child's
-// rows: the read side stays bounded however deep the tree and however long a child's
-// transcript.
-export const CHILD_DRAW_MAX = 20;
-export const CHILD_ROWS_MAX = 400;
+// The watch's draw budget: how many live children one snapshot carries, and how many of
+// a child's rows — the read side stays bounded however deep the tree and however long a
+// child's transcript. The whole budget is what one push may carry, and a child's stream
+// lands it at most once per event-loop turn (`LocalBrainClient` coalesces the push).
+export const WATCH_CHILDREN_MAX = 20;
+export const WATCH_ROWS_MAX = 400;
 // How many `[Image #N]` tokens a snapshot names: the most recent ones. The field's own
 // edits touch tokens it just inserted, and an older token stays in the conversation with
 // its number out of this list.
@@ -216,21 +221,31 @@ export interface SnapData {
   plan?: import('../assistant/plan.js').TodoItem[];
   prompts?: string[];
   shellCwd?: string;
-  // What the frame and the commands read of the session itself: the id the session list
-  // uses, its title and project, the model its requests carry and the effort they ask
-  // for, the compaction's handoff summary, what the last turn cost, when the running
-  // thing began, and the image tokens the conversation holds. Absent is a brain that has
-  // not answered yet, never a value the screen makes up.
-  sessionId?: string;
-  title?: string;
+  // Whether Esc / Ctrl+C have something to stop right now (`Conversation.canStop`): a
+  // run whose abort has already fired holds NO keys, however long it goes on — the
+  // person can always leave. This is the one stop semantic the key handler and the hint
+  // row read; the wire carries it absent for a client from before it, which then treats
+  // it as false.
+  canStop: boolean;
+  // What the frame and the commands read of the session itself: its project, the model
+  // its requests carry and the thinking effort they ask for — the EFFECTIVE values a
+  // turn will run — the compaction's handoff summary, what the last turn cost, when the
+  // running thing began, and the image tokens the conversation holds. `modelSet`/
+  // `effortSet` are the person's own choice over the default (absent = the default:
+  // `ai.model`, the model's own level): the pickers' mark reads them, body text may
+  // show the effective values. The session's own id and title ride the list
+  // (`ConversationInfo`) — one source per name. Absent is a brain that has not answered
+  // yet, never a value the screen makes up.
   project?: string | null;
   model?: string;
+  modelSet?: string;
   effort?: string;
+  effortSet?: string;
   summary?: string;
-  usage?: import('../assistant/agent.js').TokenUsage | null;
+  usage?: import('@flow-assist/wire').TokenUsage | null;
   segmentStartedAt?: number;
   images?: number[];
-  // The live children, capped (`CHILD_DRAW_MAX`/`CHILD_ROWS_MAX`): the watch draws a
+  // The live children, capped (`WATCH_CHILDREN_MAX`/`WATCH_ROWS_MAX`): the watch draws a
   // child's own rows and the ask parked in it without holding the child.
   children?: ChildDraw[];
 }
@@ -242,6 +257,10 @@ export interface SnapData {
 // empty one — a conversation that has not begun has a screen of its own all the same.
 export interface ConvDraw extends SnapData {
   id: string;
+  // The name and the session id as the list carries them (`ConversationInfo`) — the draw
+  // reads info's, one source per name.
+  sessionId?: string;
+  title?: string;
   messages: RowData[];
   ask: AskData | null;
   tree: TreeNodeData[];
@@ -262,6 +281,7 @@ export const emptyDraw = (id: string): ConvDraw => ({
   version: 0,
   messages: NO_ROWS,
   busy: null,
+  canStop: false,
   activity: { label: '', phase: 'thinking', verb: '', toolCount: 0, turnTokens: 0 },
   pendingConfirm: null,
   pendingQuestion: null,
@@ -465,7 +485,6 @@ export interface MemoryRow {
   text: string;
   hash?: string;
   outside?: boolean;
-  plugin?: string;
 }
 
 // What `/memory` reads: both lists and the project's label as the person reads it.
@@ -479,24 +498,6 @@ export interface MemoryData {
 // refusal in the brain's own words (a missing file, a file that is not an image, one over
 // the limit). The client sends the PATH the person chose; the brain reads the file.
 export type AttachImageOutcome = { ok: true; n: number } | { refused: string };
-
-// A session rendered for `/export`: its title and the whole markdown document, as the
-// brain renders it from the journal (each subagent's folded where it began) or, for a
-// session with none, from what its state holds. The client writes it where the person
-// asked; the text is capped on the way out.
-export type ExportOutcome = { ok: true; title: string; text: string } | { refused: string };
-
-// How much of an exported session one wire line carries: a large session's markdown is cut
-// in the middle, head and tail kept, with a note where the cut is — the same shape a tool
-// result over its cap takes. The cap is the wire's, not the journal's: the file it renders
-// from is whole.
-export const EXPORT_MAX = 4_000_000;
-export function capExport(text: string): string {
-  if (text.length <= EXPORT_MAX) return text;
-  const head = Math.floor(EXPORT_MAX * 0.9);
-  const tail = EXPORT_MAX - head;
-  return `${text.slice(0, head)}\n\n… [export cut: ${text.length - EXPORT_MAX} characters]\n\n${text.slice(-tail)}`;
-}
 
 // What a new session carries over from the chat it replaces: the ↑/↓ history, the turn
 // counter, the last verb the status line showed, and the list as the chat last drew it
@@ -678,9 +679,6 @@ export interface BrainClient {
   // `/memory accept`: records the hash the listing showed for each fact, so a fact the
   // host did not write is sent. A fact whose file no longer hashes to it is refused.
   acceptMemory(id: string, facts: Array<{ scope: 'global' | 'project'; id: string; hash: string }>): Promise<WriteOutcome>;
-  // The session as a markdown document for `/export`, rendered by the brain from its
-  // journal (a subagent's folded where it began), or from its state when it has none.
-  exportSession(id: string): Promise<ExportOutcome>;
   // A note the screen says into the conversation — a command's own line (`now in …`,
   // `/memory`'s listing, `/export`'s path). Display only, and the brain's to keep: it is
   // a row of the session as every note the host says is, never the person's words.

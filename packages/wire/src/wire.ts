@@ -191,7 +191,10 @@ const EndData = z.looseObject({
 // What the provider reported for a conversation's last turn: the request's prompt plus the
 // answer it produced, which is the size of the next request to a close approximation.
 // `cachedTokens`/`cacheWriteTokens` are absent when the provider reports none — never 0.
-const TokenUsage = z.looseObject({
+// The TypeScript name of the same shape lives here too, beside its wire: the host reads it
+// from the wire module and nothing on the client's side imports the model's tree.
+export interface TokenUsage { promptTokens: number; completionTokens: number; cachedTokens?: number; cacheWriteTokens?: number }
+const TokenUsageShape = z.looseObject({
   promptTokens: z.number(),
   completionTokens: z.number(),
   cachedTokens: z.number().optional(),
@@ -227,18 +230,21 @@ const SnapData = z.looseObject({
   plan: z.array(TodoItem).optional(),
   prompts: z.array(z.string()).optional(),
   shellCwd: z.string().optional(),
-  // What the frame and the commands read of the session itself: the id the session list
-  // uses, its title and project, the model and effort its requests carry, the handoff
-  // summary, what the last turn cost, when the running thing began, the image tokens it
-  // holds, and the live children the watch draws. Optional: a client from before them
-  // parses, and an absent field is a brain that has not answered yet.
-  sessionId: z.string().optional(),
-  title: z.string().optional(),
+  // What the frame and the commands read of the session itself: its project, the model
+  // and the effort its requests carry — the EFFECTIVE values a turn will run — the
+  // handoff summary, what the last turn cost, when the running thing began, the image
+  // tokens it holds, and the live children the watch draws. `modelSet`/`effortSet` are
+  // the person's own choice over the default (absent = the default). The session's id
+  // and title ride the list (`ConversationInfo`), one source per name. Optional: a client
+  // from before them parses, and an absent field is a brain that has not answered yet.
+  canStop: z.boolean().optional(),
   project: z.string().nullable().optional(),
   model: z.string().optional(),
+  modelSet: z.string().optional(),
   effort: z.string().optional(),
+  effortSet: z.string().optional(),
   summary: z.string().optional(),
-  usage: TokenUsage.nullable().optional(),
+  usage: TokenUsageShape.nullable().optional(),
   segmentStartedAt: z.number().optional(),
   images: z.array(z.number()).optional(),
   children: z.array(ChildDraw).optional(),
@@ -591,7 +597,7 @@ const StartChildSpec = z.looseObject({
 
 // A saved session opened by its id, the screen's on-screen pointer moved, `/compact` and
 // `/btw` run in the brain, the shell's directory moved (`setCwd`), a child the person starts
-// and its later messages and stop, the memory's read and its two writes, and `/export`.
+// and its later messages and stop, and the memory's read and its two writes.
 const OpenSessionRequest = request({ op: z.literal('openSession'), id: z.string() }).meta({ id: 'OpenSessionRequest' });
 const ShowRequest = request({ op: z.literal('show'), id: z.string() }).meta({ id: 'ShowRequest' });
 const CompactRequest = request({ op: z.literal('compact'), id: z.string() }).meta({ id: 'CompactRequest' });
@@ -604,7 +610,6 @@ const StopChildRequest = request({ op: z.literal('stopChild'), id: z.string(), n
 const MemoryRequest = request({ op: z.literal('memory'), id: z.string() }).meta({ id: 'MemoryRequest' });
 const ForgetMemoryRequest = request({ op: z.literal('forgetMemory'), id: z.string(), facts: z.array(z.looseObject({ scope: z.enum(['global', 'project']), id: z.string() })) }).meta({ id: 'ForgetMemoryRequest' });
 const AcceptMemoryRequest = request({ op: z.literal('acceptMemory'), id: z.string(), facts: z.array(z.looseObject({ scope: z.enum(['global', 'project']), id: z.string(), hash: z.string() })) }).meta({ id: 'AcceptMemoryRequest' });
-const ExportSessionRequest = request({ op: z.literal('exportSession'), id: z.string() }).meta({ id: 'ExportSessionRequest' });
 const NoteRequest = request({ op: z.literal('note'), id: z.string(), text: z.string() }).meta({ id: 'NoteRequest' });
 const AttachImageRequest = request({ op: z.literal('attachImage'), id: z.string(), path: z.string() }).meta({ id: 'AttachImageRequest', description: 'An image the person attached, by the path they chose; the brain reads the file.' });
 
@@ -619,7 +624,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   TakeBackLastRequest, RestoreQueueRequest,
   ShellRequest, JobsRequest, KillJobRequest, ShellEnvRequest, InteractiveStartRequest, RecordInteractiveRequest, InteractiveAbortRequest,
   OpenSessionRequest, ShowRequest, CompactRequest, BtwRequest, SetCwdRequest, StartChildRequest, ChildrenRequest, TellChildRequest, StopChildRequest,
-  MemoryRequest, ForgetMemoryRequest, AcceptMemoryRequest, ExportSessionRequest, NoteRequest, AttachImageRequest,
+  MemoryRequest, ForgetMemoryRequest, AcceptMemoryRequest, NoteRequest, AttachImageRequest,
 ]).meta({ id: 'WireRequest', description: 'One request: a verb and its arguments, matched to its reply by `n`.' });
 
 // ─── the answer ─────────────────────────────────────────────────────────────
@@ -649,8 +654,7 @@ const OkReply = z.looseObject({
   // The children a conversation runs, and the person's memory as `/memory` reads it.
   children: ChildrenData.optional(),
   memory: MemoryData.optional(),
-  // `/export`'s title (the markdown rides `text`), and the token an attachment got.
-  title: z.string().optional(),
+  // The token an attachment got.
   image: z.number().optional(),
   outcome: AnswerOutcome.optional(),
 }).meta({ id: 'OkReply' });

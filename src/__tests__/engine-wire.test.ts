@@ -21,11 +21,12 @@ test("the screen's queue, plan, history and cwd never reach a live Conversation"
 
 test("the screen's lifecycle is the client's: it saves, closes, forks and names by verb", () => {
   // No lifecycle write reaches a live conversation: the save, the close, the fork and the
-  // title are the brain's verbs, and the chat's carry rides `newSession`.
+  // title are the brain's verbs (the screen's handle on them is its target — the drop
+  // rule, `src/runtime/chat-target.ts`), and the chat's carry rides `newSession`.
   const live = /\b(?:conv|prev)\.(save\(|forkOf\(|close\()|\bconv\.title\s*=/;
   expect({ found: live.exec(source)?.[0] }).toEqual({ found: undefined });
-  expect(source).toContain('client.rename(at, text)');
-  expect(source).toMatch(/client\.newSession\(carry\)/);
+  expect(source).toContain('target().rename(text)');
+  expect(source).toMatch(/target\(\)\.newSession\(carry\)/);
 });
 
 test("the wire's plan item is the host plan's own — its keys and its statuses, in one order", () => {

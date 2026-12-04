@@ -4,11 +4,36 @@
 // the brain's state that could drift from it and needs no brain of its own. The child
 // slot, the schedule and the journal line live behind `startChild`: a target passes the
 // whole spec and keeps none of the bookkeeping.
+//
+// The rule of what rides the handle: the handle is DISPLAY + EVERY WRITE — the drop rule
+// below is the one identity-at-send mechanism. What rides the CLIENT instead is the
+// transport and the client's own view state: `connection`, the event stream, the
+// read-side list, the uploaded screen (`setScreen`), and the `!!` terminal's own pair
+// (`shellEnv` / `interactive*`), which the terminal drives at its own pace. A call naming
+// ANOTHER conversation is a one-off id and stays a direct `client` call — none of their
+// answers reaches onto the screen beyond the brain's own words and a cache keyed to the
+// conversation they read. Where each one is (src/plugins/assistant.ts): a picker row's
+// `rename`/`remove`/`moveToProject` (a.id), a pushed `openScreen` request answered for
+// its own conversation (`screenOpened(ev.id)`), the job list read for a row of the work
+// picker and the kills it confirms (`jobs`/`killJob` under `asked.key`, and the shells
+// `askLeave` stops — `killJob(at)`), and one keyed completion a run owns: the `!!`
+// terminal's (`runShellCommand`), its pair above paced by the terminal so no one verb
+// carries the run.
 import type {
-  AttachImageOutcome, BrainClient, ChildDraw, ContextData, ConvDraw, MarkReadOutcome,
-  StartChildOutcome, StartChildSpec, WriteOutcome,
+  AnswerOutcome, AttachImageOutcome, BrainClient, ChildDraw, ContextData,
+  ConvDraw, ForkOutcome, JobRow, MarkReadOutcome, MemoryData, OpenOutcome, TokenUsage,
+  WriteOutcome,
 } from '../server/protocol.js';
-import type { TokenUsage } from '../assistant/agent.js';
+
+// The leaf shapes ride the verb signatures themselves (one source per name); none of
+// them is imported from the assistant tree — the client's module graph stays free of it.
+type SendOptions = NonNullable<Parameters<BrainClient['send']>[2]>;
+type AskState = Parameters<BrainClient['setQuestion']>[1];
+type AskQuestion = Parameters<BrainClient['askUser']>[1][number];
+type AutoMode = Parameters<BrainClient['setAutoMode']>[1];
+type CdTarget = Parameters<BrainClient['setCwd']>[1];
+type StartChildSpec = Parameters<BrainClient['startChild']>[1];
+type NewSessionCarry = NonNullable<Parameters<BrainClient['newSession']>[0]>;
 
 export class ChatTarget {
   // The last snapshot the push handed over, and the children it carried by node.
@@ -32,44 +57,99 @@ export class ChatTarget {
     this.off();
   }
 
-  // ── the snapshot's fields
+  // ── the snapshot's fields — a field the brain has not answered yet has no value; the
+  // target never fills one in of its own.
   get snapshot(): ConvDraw { return this.draw; }
   get sessionId(): string | undefined { return this.draw.sessionId; }
-  get title(): string { return this.draw.title ?? ''; }
-  get project(): string | null { return this.draw.project ?? null; }
+  get title(): string | undefined { return this.draw.title; }
+  get project(): string | null | undefined { return this.draw.project; }
+  // The EFFECTIVE values a turn runs, and beside them the person's own choice over the
+  // default (`modelSet`/`effortSet` — absent is the default), which is what a picker
+  // marks as the session's.
   get model(): string | undefined { return this.draw.model; }
+  get modelSet(): string | undefined { return this.draw.modelSet; }
   get effort(): string | undefined { return this.draw.effort; }
-  get summary(): string { return this.draw.summary ?? ''; }
-  get usage(): TokenUsage | null { return this.draw.usage ?? null; }
-  get segmentStartedAt(): number { return this.draw.segmentStartedAt ?? 0; }
+  get effortSet(): string | undefined { return this.draw.effortSet; }
+  get summary(): string | undefined { return this.draw.summary; }
+  get usage(): TokenUsage | null | undefined { return this.draw.usage; }
+  get segmentStartedAt(): number | undefined { return this.draw.segmentStartedAt; }
   get images(): readonly number[] { return this.draw.images ?? []; }
+  // Whether Esc / Ctrl+C have something to stop right now: the same field the key paths
+  // claim on, never `busy` — a run that goes on after its abort holds NO keys.
+  get canStop(): boolean { return this.draw.canStop; }
 
-  // ── the children the push carries
+  // ── the children the push carries (the watch draws these; the `children` verb's own
+  // listing caller arrives with step B's `/agents` rewrite).
   get children(): readonly ChildDraw[] { return [...this.childDraws.values()]; }
   child(node: string): ChildDraw | undefined { return this.childDraws.get(node); }
 
-  // ── the verbs
+  // ── the verbs … turn
+  send(text: string, opts?: SendOptions): Promise<boolean | null> { return this.verb(() => this.client.send(this.id, text, opts)); }
+  enqueue(text: string): void { if (this.live) this.client.enqueue(this.id, text); }
+  stop(key: string): void { if (this.live) this.client.stop(this.id, key); }
+  shell(cmd: string, opts?: { background?: boolean }): Promise<WriteOutcome | null> { return this.verb(() => this.client.shell(this.id, cmd, opts)); }
+  jobs(): Promise<JobRow[] | null> { return this.verb(() => this.client.jobs(this.id)); }
+  killJob(name: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.killJob(this.id, name)); }
+  pushPrompt(line: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.pushPrompt(this.id, line)); }
+  takeBackLast(): Promise<Awaited<ReturnType<BrainClient['takeBackLast']>> | null> { return this.verb(() => this.client.takeBackLast(this.id)); }
+  restoreQueue(): Promise<Awaited<ReturnType<BrainClient['restoreQueue']>> | null> { return this.verb(() => this.client.restoreQueue(this.id)); }
+  holdQueue(): Promise<WriteOutcome | null> { return this.verb(() => this.client.holdQueue(this.id)); }
+  releaseQueue(): Promise<WriteOutcome | null> { return this.verb(() => this.client.releaseQueue(this.id)); }
+
+  // ── the verbs … asks
+  answerConfirm(ok: boolean, opts?: Parameters<BrainClient['answerConfirm']>[2]): Promise<AnswerOutcome | null> { return this.verb(() => this.client.answerConfirm(this.id, ok, opts)); }
+  answerAsk(text: string, opts?: Parameters<BrainClient['answerAsk']>[2]): Promise<AnswerOutcome | null> { return this.verb(() => this.client.answerAsk(this.id, text, opts)); }
+  setQuestion(state: AskState, opts?: Parameters<BrainClient['setQuestion']>[2]): Promise<AnswerOutcome | null> { return this.verb(() => this.client.setQuestion(this.id, state, opts)); }
+  answerQuestion(state: AskState, opts?: Parameters<BrainClient['answerQuestion']>[2]): Promise<AnswerOutcome | null> { return this.verb(() => this.client.answerQuestion(this.id, state, opts)); }
+  stepParentAsk(state: AskState, opts?: Parameters<BrainClient['stepParentAsk']>[2]): Promise<AnswerOutcome | null> { return this.verb(() => this.client.stepParentAsk(this.id, state, opts)); }
+  setAutoMode(mode: AutoMode): Promise<WriteOutcome | null> { return this.verb(() => this.client.setAutoMode(this.id, mode)); }
+  askConfirm(request: { title: string; line: string; hint: string }, name?: 'agent' | 'skill'): Promise<boolean | null> { return this.verb(() => this.client.askConfirm(this.id, request, name)); }
+  askUser(questions: AskQuestion[]): Promise<AskState | null> { return this.verb(() => this.client.askUser(this.id, questions)); }
+
+  // ── the verbs … the conversation and its session
   note(text: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.note(this.id, text)); }
   compact(): Promise<WriteOutcome | null> { return this.verb(() => this.client.compact(this.id)); }
   btw(text: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.btw(this.id, text)); }
   markSeen(): Promise<MarkReadOutcome | null> { return this.verb(() => this.client.markRead(this.id)); }
   attachImage(path: string): Promise<AttachImageOutcome | null> { return this.verb(() => this.client.attachImage(this.id, path)); }
-  // The whole spec goes to the brain: the person's line, the policy, the auto mode and
-  // the child's slot are all decided where the child runs.
-  startChild(spec: StartChildSpec): Promise<StartChildOutcome | null> { return this.verb(() => this.client.startChild(this.id, spec)); }
-  tellChild(node: string, text: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.tellChild(this.id, node, text)); }
-  stopChild(node: string | null): Promise<WriteOutcome | null> { return this.verb(() => this.client.stopChild(this.id, node)); }
+  setCwd(target: CdTarget): Promise<Awaited<ReturnType<BrainClient['setCwd']>> | null> { return this.verb(() => this.client.setCwd(this.id, target)); }
   setModel(model: string | null): Promise<WriteOutcome | null> { return this.verb(() => this.client.setModel(this.id, model)); }
   setEffort(effort: string | null): Promise<WriteOutcome | null> { return this.verb(() => this.client.setEffort(this.id, effort)); }
   context(): Promise<ContextData | null> { return this.verb(() => this.client.context(this.id)); }
+  memory(): Promise<MemoryData | null> { return this.verb(() => this.client.memory(this.id)); }
+  forgetMemory(facts: Parameters<BrainClient['forgetMemory']>[1]): Promise<WriteOutcome | null> { return this.verb(() => this.client.forgetMemory(this.id, facts)); }
+  acceptMemory(facts: Parameters<BrainClient['acceptMemory']>[1]): Promise<WriteOutcome | null> { return this.verb(() => this.client.acceptMemory(this.id, facts)); }
+  engine(): Promise<Awaited<ReturnType<BrainClient['engine']>> | null> { return this.verb(() => this.client.engine(this.id)); }
 
-  // A verb sent for this target, its answer taken only while the screen still holds it:
-  // null is "the screen has left" — never a refusal the brain did not make, and never a
-  // second send to settle it.
+  // ── the verbs … children
+  // The whole spec goes to the brain: the person's line, the policy, the auto mode and
+  // the child's slot are all decided where the child runs.
+  startChild(spec: StartChildSpec): Promise<Awaited<ReturnType<BrainClient['startChild']>> | null> { return this.verb(() => this.client.startChild(this.id, spec)); }
+  tellChild(node: string, text: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.tellChild(this.id, node, text)); }
+  stopChild(node: string | null): Promise<WriteOutcome | null> { return this.verb(() => this.client.stopChild(this.id, node)); }
+
+  // ── the verbs … lifecycle and the picker
+  fork(kind: 'fork' | 'btw', text?: string): Promise<ForkOutcome | null> { return this.verb(() => this.client.fork(this.id, kind, text)); }
+  close(kind: 'park' | 'clear'): Promise<WriteOutcome | null> { return this.verb(() => this.client.close(this.id, kind)); }
+  persist(): Promise<WriteOutcome | null> { return this.verb(() => this.client.persist(this.id)); }
+  newSession(carry?: NewSessionCarry): Promise<{ id: string } | null> { return this.verb(() => this.client.newSession(carry)); }
+  sessions(): Promise<Awaited<ReturnType<BrainClient['sessions']>> | null> { return this.verb(() => this.client.sessions()); }
+  rename(title: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.rename(this.id, title)); }
+
+  // A verb sent for this target: its answer or its refusal, taken only while the screen
+  // still holds it — null is "the screen has left", never something the brain said, and
+  // never a second send to settle it. A rejection is a reply too: one that arrives after
+  // the screen left is dropped with the answer, one that arrives while it is held is the
+  // brain's own error to say.
   private async verb<T>(run: () => Promise<T>): Promise<T | null> {
     if (!this.live) return null;
-    const got = await run();
-    return this.live ? got : null;
+    try {
+      const got = await run();
+      return this.live ? got : null;
+    } catch (e) {
+      if (!this.live) return null;
+      throw e;
+    }
   }
 
   private adopt(): void {

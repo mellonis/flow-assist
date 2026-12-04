@@ -305,7 +305,7 @@ test('on the Anthropic wire the screen comes after the cache breakpoint, and the
   ui.app.unmount();
 });
 
-test('the context meter counts what is on screen', async () => {
+test('the context badge keeps its last reading, and the /context read counts what is on screen', async () => {
   const state = fresh({ items: [{ label: 'small', text: 'x' }] });
   const ui = await bootApp(new ScriptedModel(), 100, 28, guest(state), { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', contextWindow: 20_000 } });
   await ui.press('F');
@@ -313,13 +313,17 @@ test('the context meter counts what is on screen', async () => {
   const before = pct();
   expect(before).toBeGreaterThanOrEqual(0);
   state.items = [{ label: 'big', text: 'y'.repeat(2000) }, { label: 'bigger', text: 'z'.repeat(2000) }];
-  await ui.type('a'); // any draw reads the screen again
-  const after = pct();
-  // ~1000 tokens more in a 20k window: 5 points.
-  expect(after - before).toBeGreaterThanOrEqual(4);
+  // A keystroke redraws and the READING is kept: the measure walks the whole history,
+  // so it is never a per-draw cost — it happens at a turn's end, at a compaction and on
+  // demand (the panel opening below).
+  await ui.type('a');
+  expect(pct()).toBe(before);
+  // The panel's own read is on demand: it measures the screen as it is then — ~1000
+  // tokens more in a 20k window: 5 points — and says what it counted.
   await ui.press('backspace');
   await ui.type('/context');
   await ui.press('return');
+  expect(pct() - before).toBeGreaterThanOrEqual(4);
   expect(flat(ui.backend.lastFrame)).toContain('on screen');
   ui.app.unmount();
 });

@@ -1346,30 +1346,6 @@
       ],
       "type": "object"
     },
-    "ExportSessionRequest": {
-      "additionalProperties": {},
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "n": {
-          "type": "number"
-        },
-        "op": {
-          "const": "exportSession",
-          "type": "string"
-        },
-        "v": {
-          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
-          "type": "number"
-        }
-      },
-      "required": [
-        "op",
-        "id"
-      ],
-      "type": "object"
-    },
     "ForgetMemoryRequest": {
       "additionalProperties": {},
       "properties": {
@@ -1981,9 +1957,6 @@
             "type": "string"
           },
           "type": "array"
-        },
-        "title": {
-          "type": "string"
         }
       },
       "required": [
@@ -3120,6 +3093,9 @@
             }
           ]
         },
+        "canStop": {
+          "type": "boolean"
+        },
         "children": {
           "items": {
             "$ref": "#/$defs/ChildDraw"
@@ -3132,6 +3108,9 @@
         "effort": {
           "type": "string"
         },
+        "effortSet": {
+          "type": "string"
+        },
         "emptyAnswer": {
           "type": "boolean"
         },
@@ -3142,6 +3121,9 @@
           "type": "array"
         },
         "model": {
+          "type": "string"
+        },
+        "modelSet": {
           "type": "string"
         },
         "pendingConfirm": {
@@ -3191,16 +3173,10 @@
         "segmentStartedAt": {
           "type": "number"
         },
-        "sessionId": {
-          "type": "string"
-        },
         "shellCwd": {
           "type": "string"
         },
         "summary": {
-          "type": "string"
-        },
-        "title": {
           "type": "string"
         },
         "usage": {
@@ -4052,9 +4028,6 @@
         },
         {
           "$ref": "#/$defs/AcceptMemoryRequest"
-        },
-        {
-          "$ref": "#/$defs/ExportSessionRequest"
         },
         {
           "$ref": "#/$defs/NoteRequest"

@@ -123,7 +123,6 @@ const requests: Record<string, Record<string, unknown>> = {
   memory: { n: 72, op: 'memory', id: 's1' },
   forgetMemory: { n: 73, op: 'forgetMemory', id: 's1', facts: [{ scope: 'project', id: 'f1' }] },
   acceptMemory: { n: 74, op: 'acceptMemory', id: 's1', facts: [{ scope: 'global', id: 'f2', hash: 'abc' }] },
-  exportSession: { n: 75, op: 'exportSession', id: 's1' },
   note: { n: 76, op: 'note', id: 's1', text: 'now in /project' },
   attachImage: { n: 77, op: 'attachImage', id: 's1', path: '/project/shot.png' },
 };
@@ -150,7 +149,6 @@ const replies: Record<string, Record<string, unknown>> = {
   startChild: { n: 67, ok: true, node: 'n1' },
   children: { n: 68, ok: true, children: { running: [{ node: 'n1', label: 'review', kind: 'subagent', status: 'working' }], ended: [{ label: 'earlier', kind: 'task', outcome: 'answer' }] } },
   memory: { n: 72, ok: true, memory: { global: [{ scope: 'global', id: 'f1', text: 'likes tea' }], project: [], projectLabel: '~/p/app' } },
-  exportSession: { n: 75, ok: true, title: 'A conversation', text: '# A conversation\n' },
   attachImage: { n: 77, ok: true, image: 1 },
   context: {
     n: 78,

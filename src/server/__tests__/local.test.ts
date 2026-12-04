@@ -6,6 +6,7 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { closeRigs, conversationRig } from '../../__tests__/helpers/conversation.ts';
+import { png } from '../../__tests__/helpers/image-fixtures.ts';
 import { homeIn } from '../../__tests__/helpers/session-files.ts';
 import { ScriptedModel, type RecordedRequest } from '../../__tests__/helpers/scripted.ts';
 import { askKey } from '../../assistant/ask.ts';
@@ -16,7 +17,7 @@ import type { ChildSpec } from '../../assistant/conversation-types.ts';
 import type { Make } from '../../loader/plugin.ts';
 import { acquireLock, projectHome, releaseLock } from '../../assistant/sessions.ts';
 import { LocalBrainClient, servicesForBrain } from '../local.ts';
-import type { BrainEvent, RowData } from '../protocol.ts';
+import { WATCH_ROWS_MAX, type BrainEvent, type RowData, type StartChildSpec } from '../protocol.ts';
 
 const brains: Brain[] = [];
 const children: Conversation[] = [];
@@ -62,9 +63,9 @@ const subScript = (model: ScriptedModel) =>
 
 // A child of `conv` whose question stays parked, as a route that settles it later leaves
 // it: the session offers the ask with the child's label as its path.
-function holding(brain: Brain, conv: Conversation, spec: ChildSpec = { kind: 'subagent', label: 'maker', prompt: 'job', by: 'person' }): Conversation {
+function holding(brain: Brain, conv: Conversation, spec: ChildSpec = { kind: 'subagent', label: 'maker', prompt: 'job', by: 'person' }, delayMs = 0): Conversation {
   const journalId = conv.journal({ t: 'row', role: 'user', text: 'q' }, { person: true });
-  const r = scheduleChild(spec, 0, {
+  const r = scheduleChild(spec, delayMs, {
     startChild: (sp) => conv.startChild(sp, journalId),
     slots: brain.registry.children,
     showMessage: () => {},
@@ -922,7 +923,7 @@ test("the pushed read side carries the plan, the prompt history and the shell's 
 
 test("the pushed read side carries the session's name, its model, effort, usage and its images", async () => {
   const model = new ScriptedModel();
-  const { client, conv, id } = clientOn(model);
+  const { rig, client, conv, id } = clientOn(model);
   conv.sessionId = 'sess-1';
   conv.title = 'A named session';
   conv.model = 'the-model';
@@ -930,29 +931,51 @@ test("the pushed read side carries the session's name, its model, effort, usage 
   conv.summary = 'the handoff so far';
   conv.usage = { promptTokens: 120, completionTokens: 30 };
   conv.segmentStartedAt = 1_700_000_000_000;
-  conv.images.set(1, { n: 1, name: 'shot.png', path: '/tmp/shot.png', sha256: 'x', mime: 'image/png', bytes: 10 });
   conv.noticeStateChange();
+  // The image is attached by its own verb, end to end: the PUSH it makes carries
+  // `images: [1]` with NO note in between — a state-changing verb tells what it changed
+  // itself, and a subscription hears exactly that.
+  const shot = path.join(rig.root, 'shot.png');
+  fs.writeFileSync(shot, png(4, 4));
+  // Let the registry's own join news (deferred so a joining conversation lands after the
+  // render that moved) pass first: the push seen below is the attachment's own.
+  await null;
+  const pushed: string[] = [];
+  client.subscribe(() => {
+    const d = client.draw(id);
+    pushed.push(JSON.stringify({ images: d.images ?? [], notes: d.messages.filter((r) => r.role === 'note').length }));
+  });
+  expect(await client.attachImage(id, shot)).toEqual({ ok: true, n: 1 });
+  expect(pushed).toEqual([JSON.stringify({ images: [1], notes: 0 })]);
 
   const draw = client.draw(id);
   expect(draw).toMatchObject({
-    sessionId: 'sess-1',
     title: 'A named session',
+    sessionId: 'sess-1',
     project: conv.currentProject(),
     model: 'the-model',
+    modelSet: 'the-model',
     effort: 'high',
+    effortSet: 'high',
     summary: 'the handoff so far',
     usage: { promptTokens: 120, completionTokens: 30 },
     segmentStartedAt: 1_700_000_000_000,
     images: [1],
+    canStop: false,
   });
-  // The list's entry and the screen are one read: both carry the same fields.
-  const snap = client.snapshot().conversations.find((c) => c.id === id)!.snap;
-  expect(snap).toMatchObject({ title: 'A named session', model: 'the-model', effort: 'high', sessionId: 'sess-1' });
+  // One source per name: the name and the session id ride the list's entry
+  // (`ConversationInfo`) — the snapshot's own fields carry them no more.
+  const info = client.snapshot().conversations.find((c) => c.id === id)!;
+  expect(info.title).toBe('A named session');
+  expect(info.sessionId).toBe('sess-1');
+  expect(info.snap).toMatchObject({ modelSet: 'the-model', effortSet: 'high', canStop: false });
+  expect(info.snap).not.toHaveProperty('title');
+  expect(info.snap).not.toHaveProperty('sessionId');
 });
 
 test("the model and the effort are the session's own, set by their verbs and pushed", async () => {
   const model = new ScriptedModel();
-  const { client, conv, id } = clientOn(model, { ai: { models: { 'fast-model': { reasoning: 'effort' } } } });
+  const { client, conv, id } = clientOn(model, { ai: { models: { 'fast-model': { reasoning: 'effort', effort: 'low' } } } });
   // A switch names a config model, saves it and says it as a note; the effort naming the
   // old model's shape is dropped with it.
   conv.effort = 'high';
@@ -966,19 +989,63 @@ test("the model and the effort are the session's own, set by their verbs and pus
   expect(conv.effort).toBe('high');
   expect(client.draw(id).effort).toBe('high');
   expect(client.draw(id).messages.some((r) => r.content === 'effort: high')).toBe(true);
+  // ONE convention on the snapshot: `model`/`effort` are the EFFECTIVE values — what a
+  // turn will run — and `modelSet`/`effortSet` are the person's own choice over the
+  // default, absent when the session names no choice of its own.
+  expect(client.draw(id)).toMatchObject({ model: 'fast-model', modelSet: 'fast-model', effort: 'high', effortSet: 'high' });
 
   // A level the model's shape cannot say, and a model the config does not name, are
   // refused in the commands' own words — the session keeps what it had.
   expect(await client.setEffort(id, 'max')).toEqual({ refused: "/effort takes low, medium, high or default (the model's own)" });
   expect(await client.setEffort(id, null)).toEqual({ ok: true });
   expect(conv.effort).toBeUndefined();
+  // No override of its own: the effort that runs is the model's own default, and the
+  // person's choice reads absent — never the default spelled as a choice.
+  expect(client.draw(id).effort).toBe('low');
+  expect(client.draw(id).effortSet).toBeUndefined();
   expect(await client.setModel(id, 'no-such-model')).toEqual({ refused: 'no model or role "no-such-model" here (/model lists them)' });
   expect(conv.model).toBe('fast-model');
   expect(await client.setModel(id, null)).toEqual({ ok: true });
   expect(conv.model).toBeUndefined();
+  expect(client.draw(id).modelSet).toBeUndefined();
   // The bare commands take a session, never another kind of conversation.
   expect(await client.setModel('', 'fast-model')).toEqual({ refused: 'setModel: an id is required' });
   expect(await client.setEffort('', 'high')).toEqual({ refused: 'setEffort: an id is required' });
+});
+
+test('a run whose abort has not been noticed holds no keys: canStop is false while it goes on', async () => {
+  const model = new ScriptedModel();
+  const { client, conv, id } = clientOn(model);
+  // A `!!` the terminal is running: the conversation stays busy until its recording
+  // lands or the terminal reports it gone — whatever the program does with the abort.
+  expect(await client.interactiveStart(id, './keep-going')).toEqual({ ok: true });
+  let draw = client.draw(id);
+  expect(draw.busy).toBe('interactive');
+  // Esc / Ctrl+C claim while there is something to stop.
+  expect(draw.canStop).toBe(true);
+  // The person stops it and the program has not noticed: the run goes on and holds NO
+  // keys — the claim is `canStop`, never `busy` — so the person can always leave.
+  expect(conv.stop('^c')).toBe(true);
+  draw = client.draw(id);
+  expect(draw.busy).toBe('interactive');
+  expect(draw.canStop).toBe(false);
+});
+
+test("a child the person starts is the brain's own work: its journal line and its auto mode", async () => {
+  const model = new ScriptedModel();
+  const { rig, client, conv, id } = clientOn(model);
+  // The WHOLE spec passes over one verb, and what the brain does with it is its own
+  // work: a screen keeping any of the bookkeeping — the person's line, the slot, the
+  // child's mode — is a second brain. Drive the verb alone and read the brain's state.
+  const spec: StartChildSpec = { kind: 'subagent', label: 'helper', prompt: 'look at it', journalLine: '/subagent look at it', writes: 'ask', autoMode: 'reads' };
+  const started = await client.startChild(id, spec);
+  expect(started).toMatchObject({ ok: true });
+  // The person's line is their own row and the journal's — kept where the work runs.
+  expect(conv.currentRows().some((m) => m.role === 'user' && m.content === '/subagent look at it')).toBe(true);
+  // And the child runs under the mode the spec named, set by the brain itself.
+  await rig.until(() => conv.children.size > 0, 5_000);
+  const child = [...conv.children][0];
+  expect(child!.getSnapshot().autoMode).toBe('reads');
 });
 
 test("the context read is the brain's own: its reading and the recall line's counts", async () => {
@@ -1017,6 +1084,51 @@ test("the pushed read side carries a child's rows and the ask that reaches the p
   // One channel: the list's own entry carries the same children.
   expect((client.snapshot().conversations.find((c) => c.id === id)!.snap.children ?? [])
     .some((c) => c.node === child.key)).toBe(true);
+});
+
+test("the watch's draw budget is named on the wire: a child's transcript draws its LAST rows only", async () => {
+  const model = new ScriptedModel();
+  const { brain, client, conv, id } = clientOn(model);
+  const child = holding(brain, conv);
+  await null;
+  await new Promise((r) => setImmediate(r));
+  // A transcript longer than the budget: the watch draws its most recent rows, bounded
+  // however long a child runs — one named budget on the wire, one source per name.
+  child.setRows(Array.from({ length: WATCH_ROWS_MAX + 5 }, (_, i) => ({ role: 'note', content: `row ${i}` })));
+  let held: { rows: RowData[] } | undefined;
+  for (let i = 0; i < 50 && held?.rows.length !== WATCH_ROWS_MAX; i++) {
+    await new Promise((r) => setImmediate(r));
+    held = (client.draw(id).children ?? []).find((c) => c.node === child.key);
+  }
+  expect(held!.rows).toHaveLength(WATCH_ROWS_MAX);
+  expect(held!.rows.at(-1)!.content).toBe(`row ${WATCH_ROWS_MAX + 4}`);
+  expect(held!.rows[0]!.content).toBe(`row 5`);
+});
+
+test("a child's stream pushes once per event-loop turn, not once per row", async () => {
+  const model = new ScriptedModel();
+  const { brain, client, conv, id } = clientOn(model);
+  // A child whose turn has not begun yet (its schedule delay holds it): the rows below
+  // land alone, with no engine movement of a run in the window to blur the count.
+  const child = holding(brain, conv, undefined, 60_000);
+  await null;
+  await new Promise((r) => setImmediate(r));
+  let pushes = 0;
+  client.subscribe(() => pushes++);
+  // One event-loop turn of a stream: rows landing back to back.
+  child.pushNote('one');
+  child.pushNote('two');
+  child.pushNote('three');
+  await new Promise((r) => setImmediate(r));
+  // ONE push carries the whole burst — the rows as they are at the turn's end. Every push
+  // rebuilds each drawn screen and serializes the whole snapshot for every client, so a
+  // child's stream coalesces; a verb's own push is immediate as ever (it tells what it
+  // changed).
+  expect(pushes).toBe(1);
+  const held = (client.draw(id).children ?? []).find((c) => c.node === child.key);
+  expect(held!.rows.map((r) => r.content).slice(-3)).toEqual(['one', 'two', 'three']);
+  // The delay's timer goes with the child the harness closes below (its schedule is
+  // behind `startChild`, and a close takes an armed child out of it).
 });
 
 test('takeBackLast hands the last queued line back, restoreQueue hands them all', async () => {

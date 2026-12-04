@@ -17,8 +17,8 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ExportOutcome, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
-import { capExport, emptyDraw, NO_ROWS } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
 // not part of the typecheck (the same convention as `src/remote/transport-socket.ts`).
@@ -65,9 +65,9 @@ const sameDraw = (a: ConvDraw, b: ConvDraw): boolean =>
   a.messages === b.messages && a.status === b.status && a.busy === b.busy && a.autoMode === b.autoMode
   && a.continueOffer === b.continueOffer && a.emptyAnswer === b.emptyAnswer && a.version === b.version
   && JSON.stringify([a.activity, a.pendingConfirm, a.pendingQuestion, a.queued, a.ask, a.tree, a.plan, a.prompts, a.shellCwd,
-    a.sessionId, a.title, a.project, a.model, a.effort, a.summary, a.usage, a.segmentStartedAt, a.images, a.children])
+    a.sessionId, a.title, a.project, a.canStop, a.model, a.modelSet, a.effort, a.effortSet, a.summary, a.usage, a.segmentStartedAt, a.images, a.children])
     === JSON.stringify([b.activity, b.pendingConfirm, b.pendingQuestion, b.queued, b.ask, b.tree, b.plan, b.prompts, b.shellCwd,
-      b.sessionId, b.title, b.project, b.model, b.effort, b.summary, b.usage, b.segmentStartedAt, b.images, b.children]);
+      b.sessionId, b.title, b.project, b.canStop, b.model, b.modelSet, b.effort, b.effortSet, b.summary, b.usage, b.segmentStartedAt, b.images, b.children]);
 
 // The whole engine state an answer must be: a reply that lacks a field, or carries one of
 // the wrong kind, is a malformed `ok` — refused plainly, never handed to a screen with
@@ -281,7 +281,9 @@ export class SocketBrainClient implements BrainClient {
   private buildDraw(id: string): ConvDraw {
     const info = this.snap.conversations.find((c) => c.id === id);
     const next: ConvDraw = info
-      ? { id, ...info.snap, messages: this.rowsById.get(id) ?? NO_ROWS, ask: info.ask, tree: info.tree, status: info.status }
+      // The draw reads the list's own `sessionId`/`title` (one source per name) and
+      // treats an absent `canStop` — a frame from before it — as "nothing to stop".
+      ? { id, ...info.snap, canStop: info.snap.canStop ?? false, ...(info.sessionId ? { sessionId: info.sessionId } : {}), title: info.title, messages: this.rowsById.get(id) ?? NO_ROWS, ask: info.ask, tree: info.tree, status: info.status }
       : emptyDraw(id);
     const prev = this.draws.get(id);
     const kept = prev && sameDraw(prev, next) ? prev : next;
@@ -614,31 +616,6 @@ export class SocketBrainClient implements BrainClient {
         refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'attachImage: the daemon refused the request' }),
         fail: (e) => resolve({ refused: `attachImage: ${e.message}` }),
         lost: () => resolve({ refused: 'attachImage: the request was lost with the connection' }),
-      });
-      this.push(body);
-    });
-  }
-
-  // `/export` is a read of the session as a document: a drop asks again, and the text is
-  // capped before it ever reaches the screen (the brain caps too; a wagon-1 daemon that
-  // does not is still held to the same ceiling here).
-  exportSession(id: string): Promise<ExportOutcome> {
-    return new Promise<ExportOutcome>((resolve) => {
-      const n = ++this.seq;
-      const body = { n, op: 'exportSession', id };
-      this.pending.set(n, {
-        body,
-        read: true,
-        take: (got) => {
-          if (typeof got.text !== 'string') {
-            resolve({ refused: 'exportSession: the daemon answered without the document' });
-            return;
-          }
-          resolve({ ok: true, title: typeof got.title === 'string' ? got.title : '', text: capExport(got.text) });
-        },
-        refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'exportSession: the daemon refused the request' }),
-        fail: (e) => resolve({ refused: `exportSession: ${e.message}` }),
-        lost: () => { /* a read is asked again on the next connection */ },
       });
       this.push(body);
     });
@@ -1127,7 +1104,7 @@ export class SocketBrainClient implements BrainClient {
   private heard(line: string): void {
     let got: {
       push?: string; snapshot?: BrainSnapshot; event?: BrainEvent;
-      n?: number; ok?: boolean; error?: string; stale?: true; outcome?: AnswerOutcome; conversations?: ConversationInfo[]; rows?: Array<{ id: string; rows: RowData[] }>; state?: AskState; sessions?: SessionRow[]; children?: ChildrenData; memory?: MemoryData; title?: string; cwd?: string; node?: string; image?: number;
+      n?: number; ok?: boolean; error?: string; stale?: true; outcome?: AnswerOutcome; conversations?: ConversationInfo[]; rows?: Array<{ id: string; rows: RowData[] }>; state?: AskState; sessions?: SessionRow[]; children?: ChildrenData; memory?: MemoryData; cwd?: string; node?: string; image?: number;
     };
     try { got = JSON.parse(line) as typeof got; } catch { return; }
     if (got.push === 'snapshot' && got.snapshot) { this.snap = got.snapshot; this.tell(); return; }

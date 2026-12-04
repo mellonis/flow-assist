@@ -39,6 +39,11 @@ export interface Fact {
   outside?: boolean;
 }
 
+// A fact as the READ side takes it — its words and the checks an accept is held to. The
+// stamp of the file (`mtimeMs`) and the tool that wrote it (`plugin`) are the store's own
+// and travel nowhere: not the lists `/memory` shows, not the prompt's index.
+export type FactRow = Omit<Fact, 'mtimeMs' | 'plugin'>;
+
 const CYRILLIC: Record<string, string> = {
   а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'i', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r',
   с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
@@ -118,7 +123,7 @@ export function readFacts(ws: string): Fact[] {
   return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
-export function indexLine(f: Fact, prefix = ''): string {
+export function indexLine(f: { id: string; name: string; description: string }, prefix = ''): string {
   return `- [${nameOf(f.name)}](${prefix}${f.id}.md) — ${oneLine(f.description)}`;
 }
 
@@ -182,9 +187,9 @@ export function removeFact(ws: string, id: string): boolean {
 // what the tool writes, and this bounds a directory filled by hand or by a large
 // migrated list; the rest is named, with where to read it.
 export const MEMORY_PROMPT_LINES = 40;
-export function memoryPromptBlock(project: Fact[], global: Fact[]): string {
+export function memoryPromptBlock(project: FactRow[], global: FactRow[]): string {
   if (!project.length && !global.length) return '';
-  const part = (title: string, facts: Fact[], scope: string) => (facts.length ? [
+  const part = (title: string, facts: FactRow[], scope: string) => (facts.length ? [
     title,
     ...facts.slice(0, MEMORY_PROMPT_LINES).map((f) => indexLine(f, `${MEMORY_DIR}/`)),
     ...(facts.length > MEMORY_PROMPT_LINES ? [`+${facts.length - MEMORY_PROMPT_LINES} more — workspace_read ${MEMORY_DIR}/${MEMORY_INDEX} (scope "${scope}")`] : []),

@@ -695,6 +695,10 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           case 'startChild': {
             // A child the person starts: the brain schedules it, gives it its slot and runs
             // its first turn. The reply names the node a later message and a stop reach.
+            // This is the most powerful verb that carries no `origin` claim: the spec's
+            // `by: 'person'` and its journal line are the client's word for the person's
+            // own voice, taken as a claim and never as proof — one more case of the
+            // records that stop the accident, not a same-user process that forges them.
             if (!id) { refuse(peer, n, 'startChild: an id is required'); return; }
             const spec = childSpec(req.spec);
             if (typeof spec === 'string') { refuse(peer, n, spec); return; }
@@ -774,15 +778,6 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             const attached = await hub!.attachImage(id, req.path);
             if ('refused' in attached) refuse(peer, n, redactSecrets(attached.refused));
             else answer(peer, n, { image: attached.n });
-            return;
-          }
-          case 'exportSession': {
-            // `/export`: the session as a markdown document, rendered here from its
-            // journal. The text is capped by the brain, and redacted like every line.
-            if (!id) { refuse(peer, n, 'exportSession: an id is required'); return; }
-            const doc = await hub!.exportSession(id);
-            if ('refused' in doc) refuse(peer, n, redactSecrets(doc.refused));
-            else answer(peer, n, { title: redactSecrets(doc.title), text: redactSecrets(doc.text) });
             return;
           }
           case 'askConfirm': {

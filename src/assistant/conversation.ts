@@ -1300,6 +1300,10 @@ export class Conversation {
     this.dismissQuestion();
     this.stopKey = glyph;
     this.abort?.abort();
+    // The stop is a state change like any other: what it changed — `canStop` going false
+    // while the run may go on un-noticed — is pushed at once, so the keys and the hint
+    // agree on the frame the person is looking at.
+    this.noticeStateChange();
     return true;
   }
 
@@ -2373,6 +2377,9 @@ export class Conversation {
     this.images.set(ref.n, ref);
     // Read once, here: the bytes the person attached are the ones sent.
     this.imageData.set(imageKey(ref), dataUrl(ref.mime, l.data));
+    // Every state-changing verb tells what it changed: the attachment moves `images` on
+    // the pushed read side, and nothing depends on a note riding beside it.
+    this.noticeStateChange();
     return ref.n;
   }
   // An image on its way to the provider: the bytes read when it was attached, or —

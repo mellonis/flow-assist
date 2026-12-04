@@ -723,11 +723,11 @@ test('a pipeline left working with no outcome is resumed over the socket and fin
   const model = new StubModel().start();
   cleanups.push(() => model.stop());
   const RECOVERY = 'No outcome is set — read your journal, check what is already done, finish, and set an outcome.';
-  model.script([{ text: 'Checked the ticket; the draft MR is not ready yet.' }]).holdNext();
   model.script(
+    [{ text: 'Checked the ticket; the draft MR is not ready yet.' }],
     [{ tool: 'set_outcome', args: { status: 'done', artifact: 'draft MR !123', summary: 'resumed and finished' } }],
     [{ text: 'Finished the draft and declared it.' }],
-  );
+  ).holdNext();
   const daemon = startDaemon(model);
   const client = connect(daemon);
   const ends: string[] = [];
@@ -1376,27 +1376,6 @@ test('the memory verbs read the files and write them: /memory lists, forgets, an
   fs.writeFileSync(path.join(globalWs, 'memory', 'f2.md'), '---\nname: two\ndescription: second\ntype: note\n---\ntwo\n');
   const refused = await client.acceptMemory('desk', [{ scope: 'global', id: 'f2', hash: 'not-the-hash' }]);
   expect('refused' in refused && refused.refused).toContain('changed since it was shown');
-}, 30_000);
-
-test('/export renders the session on the brain: the title and the words it holds come back', async () => {
-  const model = new StubModel().start();
-  cleanups.push(() => model.stop());
-  model.script([{ text: 'the exported answer' }]);
-  const daemon = startDaemon(model);
-  const client = connect(daemon);
-  const ends: string[] = [];
-  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
-  await listening(daemon);
-
-  await client.send('desk', 'export this session');
-  await settleUntil(() => ends.length === 1, 20_000);
-  const doc = await client.exportSession('desk');
-  expect(doc).toMatchObject({ ok: true, title: expect.any(String) });
-  if (!('ok' in doc)) return;
-  expect(doc.text).toContain('export this session');
-  expect(doc.text).toContain('the exported answer');
-  // A conversation nothing was said in has nothing to export.
-  expect(await client.exportSession('empty')).toEqual({ refused: 'exportSession: no live conversation empty' });
 }, 30_000);
 
 test('an image is attached by its path on the wire: the brain reads it, and a bad path refuses honestly', async () => {
@@ -2590,3 +2569,26 @@ test('a turn with two applied writes marks writeApplied once; a read-only turn m
   // A turn whose tool changed nothing of the person's reloads nothing.
   expect(marks).toEqual(['desk']);
 }, 40_000);
+
+test("the /context reading includes the client's uploaded screen — that is why it lives on the brain", async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'Ready.' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+  await listening(daemon);
+
+  await client.send('desk', 'hello');
+  await settleUntil(() => ends.length === 1, 20_000);
+  const reading = await client.context('desk');
+  const before = reading.reading.parts.find((p) => p.label === 'on screen')?.tokens ?? 0;
+  // The screen the person is looking at NOW lives on the brain — it ends every request —
+  // so the reading the next request is held to counts it.
+  client.setScreen('desk', [{ label: 'Board: Frontend', text: 'a column of work items '.repeat(40) }]);
+  const after = await client.context('desk');
+  const onScreen = after.reading.parts.find((p) => p.label === 'on screen');
+  expect(onScreen).toBeDefined();
+  expect(onScreen!.tokens).toBeGreaterThan(before);
+}, 30_000);

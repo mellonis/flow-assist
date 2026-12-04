@@ -663,10 +663,6 @@ test('the value-carrying verbs refuse a malformed answer and never invent one fo
   conns[0]!.say({ n: lastN(), ok: true, memory: { global: [], project: [] } });
   await expect(memory).rejects.toThrow('memory: the daemon answered without the lists');
 
-  const doc = client.exportSession('desk');
-  conns[0]!.say({ n: lastN(), ok: true, title: 'a session' });
-  expect(await doc).toEqual({ refused: 'exportSession: the daemon answered without the document' });
-
   const child = client.startChild('desk', { kind: 'subagent', label: 'helper', prompt: 'work', journalLine: '/subagent work' });
   conns[0]!.say({ n: lastN(), ok: true });
   expect(await child).toEqual({ refused: 'startChild: the daemon answered without the child' });

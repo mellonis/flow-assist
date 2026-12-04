@@ -26,14 +26,12 @@ import { scheduleChild } from '../assistant/child-schedule.js';
 import { acceptFact } from '../assistant/memory-trust.js';
 import { readFacts, removeFact, writeIndex } from '../assistant/memory-store.js';
 import { workspaceFor } from '../assistant/workspace.js';
-import { exportMarkdown, readJournal, rowOf, type JournalEvent } from '../assistant/journal.js';
-import { journalPath, subJournalPath } from '../assistant/sessions.js';
 import { cdChatTarget } from '../assistant/shell.js';
-import { keepSpoke } from '../assistant/conversation-session.js';
 import { modelChoice, modelRows } from '../assistant/model-roles.js';
-import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices } from '../assistant/thinking.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ExportOutcome, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
-import { CHILD_DRAW_MAX, CHILD_ROWS_MAX, IMAGE_TOKENS_MAX, capExport, emptyDraw } from './protocol.js';
+import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortLevel } from '../assistant/thinking.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import type { FactRow } from '../assistant/memory-store.js';
+import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
 // the command the call stands for, else the tool and its arguments.
@@ -586,6 +584,9 @@ export class LocalBrainClient implements BrainClient {
       } else {
         return { refused: 'setCwd: target must be default, previous or a directory' };
       }
+      // Every state-changing verb calls noticeStateChange() itself: the moved `shellCwd`
+      // reaches the pushed read side without leaning on any note said beside it.
+      c.noticeStateChange();
       return { ok: true, cwd: c.shell.cwd() };
     });
   }
@@ -676,9 +677,9 @@ export class LocalBrainClient implements BrainClient {
   // when the host did not write it.
   async memory(id: string): Promise<MemoryData> {
     const lists = this.session('memory', id).memoryLists();
-    const row = (scope: 'global' | 'project') => (f: { id: string; name: string; description: string; type: string; text: string; hash?: string; outside?: boolean; plugin?: string }): MemoryRow => ({
+    const row = (scope: 'global' | 'project') => (f: FactRow): MemoryRow => ({
       scope, id: f.id, name: f.name, description: f.description, type: f.type, text: f.text,
-      ...(f.hash ? { hash: f.hash } : {}), ...(f.outside ? { outside: true } : {}), ...(f.plugin ? { plugin: f.plugin } : {}),
+      ...(f.hash ? { hash: f.hash } : {}), ...(f.outside ? { outside: true } : {}),
     });
     return {
       global: lists.global.map(row('global')),
@@ -749,26 +750,6 @@ export class LocalBrainClient implements BrainClient {
       const loaded = loadImageFile(spelled, c.shell.cwd(), limits.maxBytes);
       if (!loaded.ok) return { refused: `attachImage: ${loaded.error}` };
       return { ok: true, n: c.attachImage(loaded) };
-    });
-  }
-
-  // The session as a markdown document: from its journal when it has one (each subagent's
-  // folded where it began), else from the rows its state holds, saying the beginning may
-  // be missing. The text is capped before it leaves the brain.
-  async exportSession(id: string): Promise<ExportOutcome> {
-    return this.write(() => {
-      const c = this.session('exportSession', id);
-      const msgs = c.messages as unknown as Record<string, unknown>[];
-      if (!msgs.some((m) => keepSpoke(String(m.role)))) return { refused: '/export: nothing to export yet — nothing has been said in this session' };
-      const sid = c.sessionId;
-      const title = c.title || sessionTitle(msgs);
-      const home = sid ? (c.homes.get(sid) ?? null) : null;
-      let events: JournalEvent[] | null = null;
-      try { events = home ? readJournal(journalPath(home, sid!)) : null; } catch { /* no journal */ }
-      const md = events
-        ? exportMarkdown(events, { title, id: sid!, child: (childId) => { try { return readJournal(subJournalPath(home!, sid!, childId)); } catch { return null; } } })
-        : exportMarkdown(msgs.filter((m) => m.role !== 'system').map((m) => rowOf(m, c.deps.viewRenderers())).filter((e): e is JournalEvent => e !== null), { title, id: sid || 'unsaved', noJournal: true });
-      return { ok: true, title, text: capExport(md) };
     });
   }
 
@@ -909,6 +890,9 @@ export class LocalBrainClient implements BrainClient {
       const row = modelRows(c.deps.config().ai).find((r) => r.name === asked.trim());
       c.pushNote(`model: ${row?.label ?? asked.trim()}`);
       c.save();
+      // Every state-changing verb calls noticeStateChange() itself: the note beside it is
+      // a note, and may go its own way.
+      c.noticeStateChange();
       return { ok: true };
     });
   }
@@ -928,6 +912,8 @@ export class LocalBrainClient implements BrainClient {
       c.effort = key === EFFORT_RESET ? undefined : key;
       c.pushNote(`effort: ${key}`);
       c.save();
+      // Every state-changing verb calls noticeStateChange() itself (see `setModel`).
+      c.noticeStateChange();
       return { ok: true };
     });
   }
@@ -1300,7 +1286,8 @@ export class LocalBrainClient implements BrainClient {
   // The live descendants of a watched conversation, subscribed to its tell: a child's own
   // row, ask or end moves the session's snapshot, which is where a client that draws no
   // live object reads the child. Runs again whenever the tree moves, so a child that
-  // started or ended joins or leaves the set.
+  // started or ended joins or leaves the set. A child's STREAM is coalesced by
+  // `tellCoalesced`: one push per event-loop turn, never one per row.
   private syncTree(root: Conversation): void {
     const held = this.treeWatched.get(root) ?? new Map<Conversation, () => void>();
     const live = new Set<Conversation>();
@@ -1313,8 +1300,28 @@ export class LocalBrainClient implements BrainClient {
     };
     walk(root);
     for (const [child, off] of [...held]) if (!live.has(child)) { off(); held.delete(child); }
-    for (const child of live) if (!held.has(child)) held.set(child, child.subscribe(() => this.tell(root)));
+    for (const child of live) if (!held.has(child)) held.set(child, child.subscribe(() => this.tellCoalesced(root)));
     this.treeWatched.set(root, held);
+  }
+
+  // A child's stream lands its rows in bursts, and every push rebuilds every drawn screen
+  // and serializes the whole snapshot for every client. So a watched child's move does
+  // not push by itself: it marks the session and one push leaves at the END of the
+  // event-loop turn (`setImmediate`), carrying the rows as they are then — at most one
+  // push per turn however many rows landed in it. A verb's own tell (and the events) are
+  // immediate as ever: only the child stream coalesces.
+  private tellSoonRoots = new Set<Conversation>();
+  private tellQueued = false;
+  private tellCoalesced(root: Conversation): void {
+    this.tellSoonRoots.add(root);
+    if (this.tellQueued) return;
+    this.tellQueued = true;
+    setImmediate(() => {
+      this.tellQueued = false;
+      const moved = [...this.tellSoonRoots];
+      this.tellSoonRoots.clear();
+      for (const c of moved) this.tell(c);
+    });
   }
 
   private unwatch(c: Conversation): void {
@@ -1374,11 +1381,17 @@ export class LocalBrainClient implements BrainClient {
       plan: c.plan.snapshot(),
       prompts: [...c.prompts],
       shellCwd: c.shell.cwd(),
-      ...(c.sessionId ? { sessionId: c.sessionId } : {}),
-      title: c.title,
       project: c.currentProject(),
+      // `canStop` is the stop semantic the keys and the hint row agree on: a run whose
+      // abort has already fired holds no keys, however long it goes on.
+      canStop: c.canStop(),
+      // `model`/`effort` are the EFFECTIVE values a turn runs; `modelSet`/`effortSet` are
+      // the person's own choice over the default (absent = the default, and a picker
+      // marks the choice the session names).
       ...(c.effectiveModel() !== undefined ? { model: c.effectiveModel() } : {}),
-      ...(c.effort !== undefined ? { effort: c.effort } : {}),
+      ...(c.model !== undefined ? { modelSet: c.model } : {}),
+      ...(() => { const level = effortLevel(c.deps.config().ai, c.effectiveModel(), c.effort); return level !== undefined ? { effort: level } : {}; })(),
+      ...(c.effort !== undefined ? { effortSet: c.effort } : {}),
       summary: c.summary,
       usage: c.usage,
       segmentStartedAt: c.segmentStartedAt,
@@ -1394,13 +1407,13 @@ export class LocalBrainClient implements BrainClient {
     const out: ChildDraw[] = [];
     const walk = (c: Conversation, path: string[]): void => {
       for (const child of c.children) {
-        if (child.closed || out.length >= CHILD_DRAW_MAX) continue;
+        if (child.closed || out.length >= WATCH_CHILDREN_MAX) continue;
         const at = [...path, child.label];
         out.push({
           node: child.key,
           label: child.label,
           path: at,
-          rows: child.getSnapshot().messages.slice(-CHILD_ROWS_MAX) as RowData[],
+          rows: child.getSnapshot().messages.slice(-WATCH_ROWS_MAX) as RowData[],
           ask: this.askWithin(root, child),
           ...(child.lastEnd ? { end: child.lastEnd } : {}),
           ...(child.closeReason ? { closeReason: child.closeReason } : {}),
@@ -1496,7 +1509,9 @@ export class LocalBrainClient implements BrainClient {
   private buildDraw(id: string): ConvDraw {
     const c = this.find(id);
     const draw: ConvDraw = c
-      ? { id, ...this.snapOf(c), messages: c.getSnapshot().messages as readonly ChatMsg[] as RowData[], ask: this.askOf(c), tree: c.tree(), status: this.statusOf(c) }
+      // The name and the session id are composed here from the same source the list's
+      // entry names (`ConversationInfo`) — one source per name, never twice on the wire.
+      ? { id, ...(c.sessionId ? { sessionId: c.sessionId } : {}), title: c.title, ...this.snapOf(c), messages: c.getSnapshot().messages as readonly ChatMsg[] as RowData[], ask: this.askOf(c), tree: c.tree(), status: this.statusOf(c) }
       : emptyDraw(id);
     this.draws.set(id, { conv: c ?? null, draw });
     return draw;
