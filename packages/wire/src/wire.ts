@@ -247,6 +247,15 @@ const SnapData = z.looseObject({
   usage: TokenUsageShape.nullable().optional(),
   segmentStartedAt: z.number().optional(),
   images: z.array(z.number()).optional(),
+  btwPending: z.number().optional(),
+  btwDialog: z.looseObject({
+    btwId: z.string(),
+    question: z.string(),
+    answer: z.string(),
+    duration: z.number(),
+  }).nullable().optional(),
+  lastEnd: EndData.nullable().optional(),
+  notice: z.looseObject({ text: z.string(), level: z.literal('error'), seq: z.number() }).nullable().optional(),
   children: z.array(ChildDraw).optional(),
 }).meta({ id: 'SnapData', description: 'The drawn state of a conversation beyond its transcript and its list fields, and what its screen reads of the session itself.' });
 
@@ -490,6 +499,7 @@ const NewSessionCarry = z.looseObject({
   turn: z.number().optional(),
   verb: z.string().optional(),
   drawnRows: z.array(RowData).nullable().optional(),
+  carryFrom: z.string().optional(),
 }).meta({ id: 'NewSessionCarry', description: 'What a new session carries over from the chat it replaces.' });
 
 // The lifecycle verbs: a fresh session (answered with the id this client names it by), the
@@ -543,6 +553,7 @@ const RestoreQueueRequest = request({ op: z.literal('restoreQueue'), id: z.strin
 // world `!!` runs in; `recordInteractive` lands a terminal `!!` recording as data.
 const ShellRequest = request({ op: z.literal('shell'), id: z.string(), cmd: z.string(), background: z.boolean().optional() }).meta({ id: 'ShellRequest' });
 const JobsRequest = request({ op: z.literal('jobs'), id: z.string() }).meta({ id: 'JobsRequest' });
+const JobOutputRequest = request({ op: z.literal('jobOutput'), id: z.string(), name: z.string() }).meta({ id: 'JobOutputRequest' });
 const KillJobRequest = request({ op: z.literal('killJob'), id: z.string(), name: z.string() }).meta({ id: 'KillJobRequest' });
 const ShellEnvRequest = request({ op: z.literal('shellEnv'), id: z.string() }).meta({ id: 'ShellEnvRequest' });
 const InteractiveStartRequest = request({ op: z.literal('interactiveStart'), id: z.string(), line: z.string() }).meta({ id: 'InteractiveStartRequest' });
@@ -561,7 +572,19 @@ const ChildRow = z.looseObject({
 const ChildrenData = z.looseObject({
   running: z.array(ChildRow),
   ended: z.array(z.looseObject({ label: z.string(), kind: z.enum(['task', 'subagent']), outcome: z.string() })),
-}).meta({ id: 'ChildrenData', description: 'The children a conversation runs and the ones that ended.' });
+  endedShells: z.array(ShellData),
+}).meta({ id: 'ChildrenData', description: 'The children a conversation runs and the ones that ended, with the ended shells the panel lists.' });
+
+// A background shell's output as its pager draws it: the console data the view already
+// knows, and when the job started.
+const JobOutputData = z.looseObject({
+  data: z.looseObject({
+    command: z.string(),
+    cwd: z.string(),
+    text: z.string(),
+  }),
+  startedAt: z.number(),
+}).meta({ id: 'JobOutputData', description: "A background shell's output, as its pager draws it." });
 
 // The person's memory as `/memory` reads it: each fact with the scope whose file holds it.
 const MemoryData = z.looseObject({
@@ -588,7 +611,7 @@ const StartChildSpec = z.looseObject({
   summary: z.string().optional(),
   agent: z.looseObject({ id: z.string(), hash: z.string(), source: z.string() }).optional(),
   toolGroups: z.array(z.string()).optional(),
-  skills: z.array(z.looseObject({ id: z.string(), source: z.string(), path: z.string(), hash: z.string(), framed: z.string() })).optional(),
+  skills: z.array(z.looseObject({ id: z.string(), source: z.string(), path: z.string(), hash: z.string() })).optional(),
   head: z.string().optional(),
   model: z.string().optional(),
   writes: z.enum(['ask', 'allow', 'deny']).optional(),
@@ -611,6 +634,10 @@ const MemoryRequest = request({ op: z.literal('memory'), id: z.string() }).meta(
 const ForgetMemoryRequest = request({ op: z.literal('forgetMemory'), id: z.string(), facts: z.array(z.looseObject({ scope: z.enum(['global', 'project']), id: z.string() })) }).meta({ id: 'ForgetMemoryRequest' });
 const AcceptMemoryRequest = request({ op: z.literal('acceptMemory'), id: z.string(), facts: z.array(z.looseObject({ scope: z.enum(['global', 'project']), id: z.string(), hash: z.string() })) }).meta({ id: 'AcceptMemoryRequest' });
 const NoteRequest = request({ op: z.literal('note'), id: z.string(), text: z.string() }).meta({ id: 'NoteRequest' });
+const PluginNoteRequest = request({ op: z.literal('pluginNote'), id: z.string(), text: z.string() }).meta({ id: 'PluginNoteRequest', description: "A plugin's news into a conversation; a running turn holds it to its end." });
+const RetireRequest = request({ op: z.literal('retire'), id: z.string() }).meta({ id: 'RetireRequest', description: 'The screen leaves a conversation; the brain parks it now or once its work is done.' });
+const AnswerSeenRequest = request({ op: z.literal('answerSeen'), id: z.string(), node: z.string() }).meta({ id: 'AnswerSeenRequest', description: "A child's later answer was read on screen: its row stops saying answered." });
+const SetDraftRequest = request({ op: z.literal('setDraft'), id: z.string(), text: z.string() }).meta({ id: 'SetDraftRequest', description: "The chat's field as the session keeps it." });
 const AttachImageRequest = request({ op: z.literal('attachImage'), id: z.string(), path: z.string() }).meta({ id: 'AttachImageRequest', description: 'An image the person attached, by the path they chose; the brain reads the file.' });
 
 export const WireRequest = z.discriminatedUnion('op', [
@@ -622,9 +649,9 @@ export const WireRequest = z.discriminatedUnion('op', [
   AskConfirmRequest, AskUserRequest, EnqueueRequest, SetScreenRequest, ScreenOpenedRequest, ResumeRequest, PostRequest,
   EngineRequest, ContextRequest, SetModelRequest, SetEffortRequest, SetAutoModeRequest, HoldQueueRequest, ReleaseQueueRequest, PushPromptRequest,
   TakeBackLastRequest, RestoreQueueRequest,
-  ShellRequest, JobsRequest, KillJobRequest, ShellEnvRequest, InteractiveStartRequest, RecordInteractiveRequest, InteractiveAbortRequest,
+  ShellRequest, JobsRequest, JobOutputRequest, KillJobRequest, ShellEnvRequest, InteractiveStartRequest, RecordInteractiveRequest, InteractiveAbortRequest,
   OpenSessionRequest, ShowRequest, CompactRequest, BtwRequest, SetCwdRequest, StartChildRequest, ChildrenRequest, TellChildRequest, StopChildRequest,
-  MemoryRequest, ForgetMemoryRequest, AcceptMemoryRequest, NoteRequest, AttachImageRequest,
+  MemoryRequest, ForgetMemoryRequest, AcceptMemoryRequest, NoteRequest, PluginNoteRequest, RetireRequest, AnswerSeenRequest, SetDraftRequest, AttachImageRequest,
 ]).meta({ id: 'WireRequest', description: 'One request: a verb and its arguments, matched to its reply by `n`.' });
 
 // ─── the answer ─────────────────────────────────────────────────────────────
@@ -642,6 +669,7 @@ const OkReply = z.looseObject({
   engine: EngineState.optional(),
   context: ContextData.optional(),
   jobs: z.array(ShellData).optional(),
+  jobOutput: JobOutputData.optional(),
   shellEnv: ShellWorld.optional(),
   // A queue exit's answer: the line ↑ took back (null — nothing was queued) or the texts a
   // failed run handed to the field.

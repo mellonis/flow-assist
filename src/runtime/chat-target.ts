@@ -77,9 +77,25 @@ export class ChatTarget {
   // Whether Esc / Ctrl+C have something to stop right now: the same field the key paths
   // claim on, never `busy` — a run that goes on after its abort holds NO keys.
   get canStop(): boolean { return this.draw.canStop; }
+  // The rest of the drawn state the screen reads: the live tree, the ask that reaches the
+  // person, the turn's own marks and the `/btw` asides. Same fields, same names — a read
+  // the brain has not answered is empty, never a value the target makes up.
+  get tree(): ConvDraw['tree'] { return this.draw.tree; }
+  get status(): ConvDraw['status'] { return this.draw.status; }
+  get ask(): ConvDraw['ask'] { return this.draw.ask; }
+  get pendingConfirm(): ConvDraw['pendingConfirm'] { return this.draw.pendingConfirm; }
+  get pendingQuestion(): ConvDraw['pendingQuestion'] { return this.draw.pendingQuestion; }
+  get queued(): ConvDraw['queued'] { return this.draw.queued; }
+  get autoMode(): ConvDraw['autoMode'] { return this.draw.autoMode; }
+  get continueOffer(): boolean { return this.draw.continueOffer; }
+  get busy(): ConvDraw['busy'] { return this.draw.busy; }
+  get btwPending(): number { return this.draw.btwPending ?? 0; }
+  get btwDialog(): ConvDraw['btwDialog'] { return this.draw.btwDialog ?? null; }
+  get lastEnd(): ConvDraw['lastEnd'] { return this.draw.lastEnd ?? null; }
+  get notice(): ConvDraw['notice'] { return this.draw.notice ?? null; }
 
-  // ── the children the push carries (the watch draws these; the `children` verb's own
-  // listing caller arrives with step B's `/agents` rewrite).
+  // ── the children the push carries: the watch draws their rows and the ask parked in
+  // them. The `childListing` verb answers the ended lists beside them.
   get children(): readonly ChildDraw[] { return [...this.childDraws.values()]; }
   child(node: string): ChildDraw | undefined { return this.childDraws.get(node); }
 
@@ -108,9 +124,12 @@ export class ChatTarget {
 
   // ── the verbs … the conversation and its session
   note(text: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.note(this.id, text)); }
+  pluginNote(text: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.pluginNote(this.id, text)); }
+  setDraft(text: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.setDraft(this.id, text)); }
   compact(): Promise<WriteOutcome | null> { return this.verb(() => this.client.compact(this.id)); }
   btw(text: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.btw(this.id, text)); }
   markSeen(): Promise<MarkReadOutcome | null> { return this.verb(() => this.client.markRead(this.id)); }
+  answerSeen(node: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.answerSeen(this.id, node)); }
   attachImage(path: string): Promise<AttachImageOutcome | null> { return this.verb(() => this.client.attachImage(this.id, path)); }
   setCwd(target: CdTarget): Promise<Awaited<ReturnType<BrainClient['setCwd']>> | null> { return this.verb(() => this.client.setCwd(this.id, target)); }
   setModel(model: string | null): Promise<WriteOutcome | null> { return this.verb(() => this.client.setModel(this.id, model)); }
@@ -125,12 +144,21 @@ export class ChatTarget {
   // The whole spec goes to the brain: the person's line, the policy, the auto mode and
   // the child's slot are all decided where the child runs.
   startChild(spec: StartChildSpec): Promise<Awaited<ReturnType<BrainClient['startChild']>> | null> { return this.verb(() => this.client.startChild(this.id, spec)); }
+  childListing(): Promise<Awaited<ReturnType<BrainClient['children']>> | null> { return this.verb(() => this.client.children(this.id)); }
   tellChild(node: string, text: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.tellChild(this.id, node, text)); }
   stopChild(node: string | null): Promise<WriteOutcome | null> { return this.verb(() => this.client.stopChild(this.id, node)); }
+  jobOutput(name: string): Promise<Awaited<ReturnType<BrainClient['jobOutput']>> | null> { return this.verb(() => this.client.jobOutput(this.id, name)); }
+  // Outside data into this conversation's inbox: the host's own channel, framed as data
+  // and never the person's words.
+  post(text: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.post(this.id, text)); }
 
   // ── the verbs … lifecycle and the picker
+  // The brain's on-screen pointer moves to this conversation: the toasts that name a
+  // session and the wake rules read it. The screen says it at every adoption.
+  show(): Promise<OpenOutcome | null> { return this.verb(() => this.client.show(this.id)); }
   fork(kind: 'fork' | 'btw', text?: string): Promise<ForkOutcome | null> { return this.verb(() => this.client.fork(this.id, kind, text)); }
   close(kind: 'park' | 'clear'): Promise<WriteOutcome | null> { return this.verb(() => this.client.close(this.id, kind)); }
+  retire(): Promise<WriteOutcome | null> { return this.verb(() => this.client.retire(this.id)); }
   persist(): Promise<WriteOutcome | null> { return this.verb(() => this.client.persist(this.id)); }
   newSession(carry?: NewSessionCarry): Promise<{ id: string } | null> { return this.verb(() => this.client.newSession(carry)); }
   sessions(): Promise<Awaited<ReturnType<BrainClient['sessions']>> | null> { return this.verb(() => this.client.sessions()); }

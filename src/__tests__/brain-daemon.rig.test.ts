@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { INTERACTIVE_LEAVE_GRACE_MS, SocketBrainClient, type ConnectFn } from '../server/client';
+import { ChatTarget } from '../runtime/chat-target';
 import type { BrainEvent, JobRow } from '../server/protocol';
 import { askKey } from '../assistant/ask';
 import { SCREEN_NOT_PERSON } from '../assistant/screen-context';
@@ -893,6 +894,29 @@ test('an answer to a question already answered says stale, in the reply, not in 
   expect(history).toContain('alpha please');
   expect(history).not.toContain('beta please');
   expect(history).not.toContain('gamma please');
+}, 30_000);
+
+// The screen's handle over the socket: it draws the ask the daemon's push carries and
+// answers it with the target's own verb, the same shape the in-process app uses.
+test('a ChatTarget over the socket draws the ask and answers it', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script(
+    [{ tool: 'ask_user', args: { questions: [{ question: 'which one?', options: [{ label: 'alpha' }, { label: 'beta' }] }] } }],
+    [{ text: 'the target answered' }],
+  );
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  await listening(daemon);
+  const target = new ChatTarget(client, 'desk');
+  await client.send('desk', 'ask me');
+  await settleUntil(() => target.ask?.kind === 'question');
+  const askId = target.ask!.identity?.askId;
+  const fate = await target.answerAsk('alpha please', { ...(askId ? { askId } : {}) });
+  expect(fate).toEqual({ ok: 'applied' });
+  await settleUntil(() => model.requests.length === 2);
+  expect(JSON.stringify(model.requests[1]!.messages)).toContain('alpha please');
+  target.dispose();
 }, 30_000);
 
 test('an answer’s raw reply states the ask’s fate: applied, stale, refused — and no id is refused by name', async () => {

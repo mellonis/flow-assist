@@ -571,6 +571,15 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             else refuse(peer, n, read.error);
             return;
           }
+          case 'answerSeen': {
+            // A child's later answer was read on screen: its tree row stops saying `answered`.
+            if (!id) { refuse(peer, n, 'answerSeen: an id is required'); return; }
+            if (typeof req.node !== 'string' || !req.node) { refuse(peer, n, 'answerSeen: a node is required'); return; }
+            const seen = await hub!.answerSeen(id, req.node);
+            if ('refused' in seen) refuse(peer, n, redactSecrets(seen.refused));
+            else answer(peer, n);
+            return;
+          }
           case 'sessions': {
             // The picker's list and its statuses are the brain's: read over the socket,
             // redacted like every line that leaves this process.
@@ -769,6 +778,32 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             else answer(peer, n);
             return;
           }
+          case 'pluginNote': {
+            // A plugin's news into a conversation: held to a running turn's end there.
+            if (!id) { refuse(peer, n, 'pluginNote: an id is required'); return; }
+            if (typeof req.text !== 'string' || !req.text.trim()) { refuse(peer, n, 'pluginNote: a line is required'); return; }
+            const noted = await hub!.pluginNote(id, redactSecrets(req.text));
+            if ('refused' in noted) refuse(peer, n, redactSecrets(noted.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'setDraft': {
+            // The chat's field, as the session keeps it; not drawn, so nothing is reported.
+            if (!id) { refuse(peer, n, 'setDraft: an id is required'); return; }
+            if (typeof req.text !== 'string') { refuse(peer, n, 'setDraft: text is required'); return; }
+            const kept = await hub!.setDraft(id, req.text);
+            if ('refused' in kept) refuse(peer, n, redactSecrets(kept.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'retire': {
+            // The screen left this conversation; the brain decides park-now or park-later.
+            if (!id) { refuse(peer, n, 'retire: an id is required'); return; }
+            const retired = await hub!.retire(id);
+            if ('refused' in retired) refuse(peer, n, redactSecrets(retired.refused));
+            else answer(peer, n);
+            return;
+          }
           case 'attachImage': {
             // The person attached an image: the PATH crosses the socket, never the bytes.
             // The brain reads the file, checks it and keeps the ref; a path it cannot read
@@ -906,6 +941,14 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // every line that leaves this process (a command may carry a pasted secret).
             if (!id) { refuse(peer, n, 'jobs: an id is required'); return; }
             answer(peer, n, { jobs: redactDeep(await hub!.jobs(id)) });
+            return;
+          }
+          case 'jobOutput': {
+            // One background shell's output as its pager draws it: a read, redacted at
+            // the boundary like every line that leaves this process.
+            if (!id) { refuse(peer, n, 'jobOutput: an id is required'); return; }
+            if (typeof req.name !== 'string' || !req.name) { refuse(peer, n, 'jobOutput: a job name is required'); return; }
+            answer(peer, n, { jobOutput: redactDeep(await hub!.jobOutput(id, req.name)) });
             return;
           }
           case 'killJob': {

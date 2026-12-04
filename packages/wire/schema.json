@@ -236,6 +236,35 @@
       ],
       "type": "object"
     },
+    "AnswerSeenRequest": {
+      "additionalProperties": {},
+      "description": "A child's later answer was read on screen: its row stops saying answered.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "node": {
+          "type": "string"
+        },
+        "op": {
+          "const": "answerSeen",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "node"
+      ],
+      "type": "object"
+    },
     "AskAnswer": {
       "additionalProperties": {},
       "properties": {
@@ -852,7 +881,7 @@
     },
     "ChildrenData": {
       "additionalProperties": {},
-      "description": "The children a conversation runs and the ones that ended.",
+      "description": "The children a conversation runs and the ones that ended, with the ended shells the panel lists.",
       "properties": {
         "ended": {
           "items": {
@@ -881,6 +910,12 @@
           },
           "type": "array"
         },
+        "endedShells": {
+          "items": {
+            "$ref": "#/$defs/ShellData"
+          },
+          "type": "array"
+        },
         "running": {
           "items": {
             "$ref": "#/$defs/ChildRow"
@@ -890,7 +925,8 @@
       },
       "required": [
         "running",
-        "ended"
+        "ended",
+        "endedShells"
       ],
       "type": "object"
     },
@@ -1560,6 +1596,68 @@
       ],
       "type": "object"
     },
+    "JobOutputData": {
+      "additionalProperties": {},
+      "description": "A background shell's output, as its pager draws it.",
+      "properties": {
+        "data": {
+          "additionalProperties": {},
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "cwd",
+            "text"
+          ],
+          "type": "object"
+        },
+        "startedAt": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "data",
+        "startedAt"
+      ],
+      "type": "object"
+    },
+    "JobOutputRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "const": "jobOutput",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
     "JobsRequest": {
       "additionalProperties": {},
       "properties": {
@@ -1794,6 +1892,9 @@
       "additionalProperties": {},
       "description": "What a new session carries over from the chat it replaces.",
       "properties": {
+        "carryFrom": {
+          "type": "string"
+        },
         "drawnRows": {
           "anyOf": [
             {
@@ -1902,6 +2003,9 @@
         },
         "image": {
           "type": "number"
+        },
+        "jobOutput": {
+          "$ref": "#/$defs/JobOutputData"
         },
         "jobs": {
           "items": {
@@ -2113,6 +2217,35 @@
       "required": [
         "op",
         "id"
+      ],
+      "type": "object"
+    },
+    "PluginNoteRequest": {
+      "additionalProperties": {},
+      "description": "A plugin's news into a conversation; a running turn holds it to its end.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "pluginNote",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "text"
       ],
       "type": "object"
     },
@@ -2398,6 +2531,31 @@
         "id",
         "text",
         "origin"
+      ],
+      "type": "object"
+    },
+    "RetireRequest": {
+      "additionalProperties": {},
+      "description": "The screen leaves a conversation; the brain parks it now or once its work is done.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "retire",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
       ],
       "type": "object"
     },
@@ -2769,6 +2927,35 @@
       ],
       "type": "object"
     },
+    "SetDraftRequest": {
+      "additionalProperties": {},
+      "description": "The chat's field as the session keeps it.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "setDraft",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
     "SetEffortRequest": {
       "additionalProperties": {},
       "description": "/effort: one of the model's own levels, or null for its default.",
@@ -3077,6 +3264,40 @@
           ],
           "type": "string"
         },
+        "btwDialog": {
+          "anyOf": [
+            {
+              "additionalProperties": {},
+              "properties": {
+                "answer": {
+                  "type": "string"
+                },
+                "btwId": {
+                  "type": "string"
+                },
+                "duration": {
+                  "type": "number"
+                },
+                "question": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "btwId",
+                "question",
+                "answer",
+                "duration"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "btwPending": {
+          "type": "number"
+        },
         "busy": {
           "anyOf": [
             {
@@ -3120,11 +3341,49 @@
           },
           "type": "array"
         },
+        "lastEnd": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EndData"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "model": {
           "type": "string"
         },
         "modelSet": {
           "type": "string"
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "additionalProperties": {},
+              "properties": {
+                "level": {
+                  "const": "error",
+                  "type": "string"
+                },
+                "seq": {
+                  "type": "number"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text",
+                "level",
+                "seq"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "pendingConfirm": {
           "anyOf": [
@@ -3336,9 +3595,6 @@
           "items": {
             "additionalProperties": {},
             "properties": {
-              "framed": {
-                "type": "string"
-              },
               "hash": {
                 "type": "string"
               },
@@ -3356,8 +3612,7 @@
               "id",
               "source",
               "path",
-              "hash",
-              "framed"
+              "hash"
             ],
             "type": "object"
           },
@@ -3979,6 +4234,9 @@
           "$ref": "#/$defs/JobsRequest"
         },
         {
+          "$ref": "#/$defs/JobOutputRequest"
+        },
+        {
           "$ref": "#/$defs/KillJobRequest"
         },
         {
@@ -4031,6 +4289,18 @@
         },
         {
           "$ref": "#/$defs/NoteRequest"
+        },
+        {
+          "$ref": "#/$defs/PluginNoteRequest"
+        },
+        {
+          "$ref": "#/$defs/RetireRequest"
+        },
+        {
+          "$ref": "#/$defs/AnswerSeenRequest"
+        },
+        {
+          "$ref": "#/$defs/SetDraftRequest"
         },
         {
           "$ref": "#/$defs/AttachImageRequest"

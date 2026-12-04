@@ -245,6 +245,16 @@ export interface SnapData {
   usage?: import('@flow-assist/wire').TokenUsage | null;
   segmentStartedAt?: number;
   images?: number[];
+  // The `/btw` asides that run now, and the dialog an answered one opened: the screen
+  // draws both from the push, never from a live conversation.
+  btwPending?: number;
+  btwDialog?: { btwId: string; question: string; answer: string; duration: number } | null;
+  // How the last run ended: what a failed turn's queue restore and a command's own
+  // elapsed time read (`turn-end`'s data, carried with the drawn state).
+  lastEnd?: EndData | null;
+  // The last notice the brain said (a failure's line), with a sequence a client uses to
+  // tell a repeat from a new one.
+  notice?: { text: string; level: 'error'; seq: number } | null;
   // The live children, capped (`WATCH_CHILDREN_MAX`/`WATCH_ROWS_MAX`): the watch draws a
   // child's own rows and the ask parked in it without holding the child.
   children?: ChildDraw[];
@@ -446,6 +456,17 @@ export interface ChildRow {
 export interface ChildrenData {
   running: ChildRow[];
   ended: Array<{ label: string; kind: 'task' | 'subagent'; outcome: string }>;
+  // The background shells that ended and whose rows are no longer in the tree (opened,
+  // or ended by the person): the agents panel lists them beside the ended children.
+  endedShells: ShellData[];
+}
+
+// A background shell's output, read on demand: the same console data its pager draws,
+// with when it started. The text is the job's bounded ring (`shell.jobChars`), never a
+// second cap.
+export interface JobOutput {
+  data: import('../assistant/console-view.js').ConsoleData;
+  startedAt: number;
 }
 
 // A child the person starts (`/subagent`): the spec `Conversation.startChild` takes, with
@@ -461,7 +482,7 @@ export interface StartChildSpec {
   summary?: string;
   agent?: { id: string; hash: string; source: string };
   toolGroups?: string[];
-  skills?: Array<{ id: string; source: string; path: string; hash: string; framed: string }>;
+  skills?: Array<{ id: string; source: string; path: string; hash: string }>;
   head?: string;
   model?: string;
   writes?: 'ask' | 'allow' | 'deny';
@@ -509,6 +530,9 @@ export interface NewSessionCarry {
   turn?: number;
   verb?: string;
   drawnRows?: import('../assistant/conversation-types.js').ChatMsg[] | null;
+  // The conversation this one replaces: its held plugin news (a turn's own, kept for its
+  // end) lands in the fresh one, as the person's new screen.
+  carryFrom?: string;
 }
 
 // What a queue exit did: the line ↑ handed back (`null` — nothing was queued, the queue's
@@ -594,6 +618,9 @@ export interface BrainClient {
   // it came) moves to `idle`. The answer, its time and the transcript are untouched — the
   // read mark is only `seenAt` moving past `answeredAt`.
   markRead(id: string): Promise<MarkReadOutcome>;
+  // A child's later answer was read on screen (the watch opened on it): its row stops
+  // saying `answered`.
+  answerSeen(id: string, node: string): Promise<WriteOutcome>;
   // The brain's session list: every session it can find, newest first, with the picker's
   // statuses as the BRAIN reads them — its live conversations' own work (`working`,
   // `waiting`), a genuine foreign lock (`held`), the brain's seen-mark (`done`), else
@@ -683,6 +710,16 @@ export interface BrainClient {
   // `/memory`'s listing, `/export`'s path). Display only, and the brain's to keep: it is
   // a row of the session as every note the host says is, never the person's words.
   note(id: string, text: string): Promise<WriteOutcome>;
+  // A plugin's news into a conversation: held to the turn's end while one runs, as the
+  // live conversation's own `pluginNote` does, and said as a row after it.
+  pluginNote(id: string, text: string): Promise<WriteOutcome>;
+  // What the chat's field holds, as a session keeps it: the text a save writes and a
+  // restart restores. A /command, a `!command` or a bang level is no draft; the screen
+  // sends '' for those.
+  setDraft(id: string, text: string): Promise<WriteOutcome>;
+  // The screen leaves this conversation for another: quiescent, the brain parks it now;
+  // otherwise it stays headless with its work and is parked once that work is done.
+  retire(id: string): Promise<WriteOutcome>;
   // An image the person attached, by the PATH they gave: the brain reads the file (the
   // person's own keystroke is the force that lets the host read it as an image), checks
   // its magic bytes and size, and keeps the ref — `images/<sha256>.<ext>`, the session
@@ -699,6 +736,9 @@ export interface BrainClient {
   // under the name the tree draws. A model probe that never settled into a job is not in
   // it, and a read end leaves it (its record stays for `/agents`).
   jobs(id: string): Promise<JobRow[]>;
+  // One background shell's output, running or ended, as its pager draws it. A name the
+  // conversation's subtree does not hold is refused in the verb's own words.
+  jobOutput(id: string, name: string): Promise<JobOutput>;
   // Ends a running background shell of the conversation's subtree, as the person's own
   // kill. A name nothing runs is refused in the verb's own words.
   killJob(id: string, name: string): Promise<WriteOutcome>;

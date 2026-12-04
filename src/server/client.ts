@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -383,6 +383,10 @@ export class SocketBrainClient implements BrainClient {
     });
   }
 
+  answerSeen(id: string, node: string): Promise<WriteOutcome> {
+    return this.writeOp('answerSeen', { op: 'answerSeen', id, node });
+  }
+
   // The brain's session list is a READ: a drop asks the daemon again on the next
   // connection, and the answer is whatever the brain holds then.
   sessions(): Promise<SessionRow[]> {
@@ -597,6 +601,18 @@ export class SocketBrainClient implements BrainClient {
     return this.writeOp('note', { op: 'note', id, text });
   }
 
+  pluginNote(id: string, text: string): Promise<WriteOutcome> {
+    return this.writeOp('pluginNote', { op: 'pluginNote', id, text });
+  }
+
+  setDraft(id: string, text: string): Promise<WriteOutcome> {
+    return this.writeOp('setDraft', { op: 'setDraft', id, text });
+  }
+
+  retire(id: string): Promise<WriteOutcome> {
+    return this.writeOp('retire', { op: 'retire', id });
+  }
+
   // The person attached an image by its path: only the path crosses the wire; the brain
   // reads the file and answers the token number. An action: a lost frame is refused, never
   // retried (the file may have been read once already).
@@ -747,6 +763,31 @@ export class SocketBrainClient implements BrainClient {
             return;
           }
           resolve(got.jobs);
+        },
+        fail: reject,
+        lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
+  }
+
+  // One background shell's output is a READ: the pager may poll it while the job
+  // prints, and a reconnect asks the brain again. An answer without the console data is
+  // refused rather than drawn as an empty pager.
+  jobOutput(id: string, name: string): Promise<JobOutput> {
+    return new Promise<JobOutput>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'jobOutput', id, name };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => {
+          const out = got.jobOutput as JobOutput | undefined;
+          if (!out || typeof out !== 'object' || !out.data || typeof out.data.text !== 'string' || typeof out.startedAt !== 'number') {
+            reject(new Error('jobOutput: the daemon answered without the output'));
+            return;
+          }
+          resolve(out);
         },
         fail: reject,
         lost: () => { /* a read is asked again on the next connection */ },

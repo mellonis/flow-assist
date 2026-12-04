@@ -27,9 +27,10 @@ import { acceptFact } from '../assistant/memory-trust.js';
 import { readFacts, removeFact, writeIndex } from '../assistant/memory-store.js';
 import { workspaceFor } from '../assistant/workspace.js';
 import { cdChatTarget } from '../assistant/shell.js';
+import { jobConsoleData } from '../assistant/console-view.js';
 import { modelChoice, modelRows } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortLevel } from '../assistant/thinking.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import type { FactRow } from '../assistant/memory-store.js';
 import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
 
@@ -96,6 +97,18 @@ function answeredBy(state: AskState, text: string): AskState {
   return { ...state, done: true, answers: [{ question: question.question, labels: [], other: text }] };
 }
 
+// Every brain this process's in-process door was built over, for a test's teardown: the
+// chat keeps no registry of its own, so the door that talks to the brain closes them the
+// way a program exit does (`closeAll`, which stops children and releases locks).
+const localBrains = new Set<Brain>();
+export const closeLocalBrainsForTests = (): void => {
+  for (const brain of localBrains) {
+    try { brain.stateFiles.stop(); } catch { /* a mirror is never fatal */ }
+    brain.registry.closeAll('exit');
+  }
+  localBrains.clear();
+};
+
 export class LocalBrainClient implements BrainClient {
   // Each live conversation's id for as long as it lives here: its session id once it has
   // one, its process key before. Pinned at first sight, so a conversation that gains its
@@ -126,6 +139,7 @@ export class LocalBrainClient implements BrainClient {
   private readonly draws = new Map<string, { conv: Conversation | null; draw: ConvDraw }>();
 
   constructor(private readonly brain: Brain) {
+    localBrains.add(brain);
     // The registry's own changes — a session parked, a kept one moved to waiting, a
     // conversation joining — move the list and what ids name; the conversations' own
     // changes are watched below.
@@ -303,6 +317,18 @@ export class LocalBrainClient implements BrainClient {
   // A client read a session's end: the picker's `done` moves to `idle`. The read mark is
   // the registry's (a session's status is the read side's); the id here is this client's
   // own name, so it is resolved first and the session id handed over.
+  async answerSeen(id: string, node: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.target(id);
+      if (!c) return { refused: notLive('answerSeen', id).error };
+      const child = this.nodeIn(c, node);
+      if (!child) return { refused: `answerSeen: no node ${node}` };
+      child.seeAnswer();
+      this.tell();
+      return { ok: true };
+    });
+  }
+
   async markRead(id: string): Promise<MarkReadOutcome> {
     const c = this.target(id);
     if (!c) return notLive('markRead', id);
@@ -404,6 +430,16 @@ export class LocalBrainClient implements BrainClient {
     this.sync();
     const c = this.brain.registry.create(carry);
     c.startFresh();
+    // News the conversation left was holding for its turn's end follows the person to
+    // the fresh one.
+    if (carry?.carryFrom) {
+      const prev = this.find(carry.carryFrom);
+      if (prev) {
+        const held = prev.laterNotes;
+        prev.laterNotes = [];
+        for (const line of held) c.pluginNote(line);
+      }
+    }
     const id = c.key;
     this.ids.set(c, id);
     this.watch(c);
@@ -537,6 +573,9 @@ export class LocalBrainClient implements BrainClient {
     const c = this.target(id);
     if (!c) return { refused: notLive('show', id).error };
     if (c.kind !== 'session') return { refused: `show: ${id} is not a session` };
+    // On screen again: a session kept headless stops being the person's waiting work and
+    // is nobody's to park when it comes to rest.
+    this.brain.registry.reclaim(c);
     this.brain.registry.show(c);
     return { ok: true };
   }
@@ -640,6 +679,7 @@ export class LocalBrainClient implements BrainClient {
     return {
       running,
       ended: c.endedChildren.map((e) => ({ label: e.label, kind: e.kind, outcome: e.outcome })),
+      endedShells: c.endedShellsListed().map((job) => this.shellData(job)),
     };
   }
 
@@ -733,6 +773,37 @@ export class LocalBrainClient implements BrainClient {
       const c = this.session('note', id);
       c.pushNote(text);
       c.noticeStateChange();
+      return { ok: true };
+    });
+  }
+
+  // A plugin's news into a conversation: held to the turn's end while one runs.
+  async pluginNote(id: string, text: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (typeof text !== 'string' || !text) return { refused: 'pluginNote: a line is required' };
+      const c = this.session('pluginNote', id);
+      c.pluginNote(text);
+      c.noticeStateChange();
+      return { ok: true };
+    });
+  }
+
+  // The chat's field, as the session keeps it: the text a save writes and a restart
+  // restores. Not drawn, so no client is told; the next save reads it.
+  async setDraft(id: string, text: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('setDraft', id);
+      c.keptDraft = typeof text === 'string' ? text : '';
+      return { ok: true };
+    });
+  }
+
+  // The screen leaves a conversation: the registry parks it now when quiescent, else keeps
+  // it headless and parks it when its work is done.
+  async retire(id: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('retire', id);
+      this.brain.registry.retire(c);
       return { ok: true };
     });
   }
@@ -945,15 +1016,29 @@ export class LocalBrainClient implements BrainClient {
   // model probe that never settled into a job is not in it.
   async jobs(id: string): Promise<JobRow[]> {
     const c = this.session('jobs', id);
-    return c.workJobs().map(({ job, owner }) => ({
+    return c.workJobs().map(({ job, owner }) => this.shellData(job, owner.parent ? owner.label : 'this chat'));
+  }
+
+  // One background shell's output as its pager draws it: the running job or an ended one,
+  // here or below. The job keeps its own bounded buffer and the console data's caps are the
+  // view's, so nothing is cut twice.
+  async jobOutput(id: string, name: string): Promise<JobOutput> {
+    const c = this.session('jobOutput', id);
+    const found = c.jobByKey(`job:${name}`) ?? c.endedShellById(name);
+    if (!found) throw new Error(`jobOutput: no job ${name} here`);
+    return { data: jobConsoleData(found.job), startedAt: found.job.startedAt };
+  }
+
+  private shellData(job: import('../assistant/shell-job.js').ShellJob, owner?: string): ShellData {
+    return {
       id: job.id,
       command: job.command,
       state: job.statusText,
       running: job.running,
       ms: job.ms,
       lines: job.lines,
-      owner: owner.parent ? owner.label : 'this chat',
-    }));
+      ...(owner ? { owner } : {}),
+    };
   }
 
   // A job the person ends: the running one the subtree holds under that name, as their
@@ -1396,6 +1481,10 @@ export class LocalBrainClient implements BrainClient {
       usage: c.usage,
       segmentStartedAt: c.segmentStartedAt,
       images: [...c.images.keys()].slice(-IMAGE_TOKENS_MAX),
+      btwPending: c.btwPending,
+      btwDialog: c.btwDialog ? { ...c.btwDialog } : null,
+      lastEnd: c.lastEnd ?? null,
+      notice: c.lastNotice,
       children: this.childDraws(c),
     };
   }

@@ -243,6 +243,11 @@ export class Conversation {
   busyKind: BusyKind = 'turn';
   // How the last piece of work ended; null before the first.
   lastEnd: TurnEnd | null = null;
+  // The last notice the host said (a failure's line): the screen draws it in the field's
+  // place until a later notice replaces it. `seq` lets a client tell a repeat from a new
+  // one when the same words are said twice.
+  lastNotice: { text: string; level: 'error'; seq: number } | null = null;
+  private noticeSeq = 0;
   inTurn = false;
   // Which turn a view belongs to — groups never span two. Never reset: it belongs to
   // the chat's whole history, and a conversation that replaces another in the chat
@@ -516,6 +521,7 @@ export class Conversation {
   // The handlers are the host's (the chat's view, the registry): they run as nobody's
   // work, like the listeners `tell` calls.
   emit(ev: ConversationEvent): void {
+    if (ev.type === 'notice') this.lastNotice = { text: ev.text, level: ev.level, seq: ++this.noticeSeq };
     outsideWork(() => { for (const fn of [...(this.handlers.get(ev.type) ?? [])]) fn(ev); });
     if ((ev.type === 'confirm' || ev.type === 'ask-parent') && this.parent) this.askedUp();
   }
@@ -1594,6 +1600,7 @@ export class Conversation {
     };
     this.btwAsks.set(btwId, ask);
     this.btwPending += 1;
+    this.changed(true);
     this.persist();
     this.deps.notify();
     void this.btwExchange(btwId, ask);
@@ -1676,6 +1683,7 @@ export class Conversation {
       mode: ask.mode,
     }, { person: true });
     this.btwPending = Math.max(0, this.btwPending - 1);
+    this.changed(true);
     if (out.error === BTW_CLOSED_ERROR) {
       if (ask.mode === 'dialog') this.btwDialogRows.delete(btwId);
       else this.setRows((cur) => cur.map((m) => (m.role === 'btw-answer' && m.btwId === btwId ? row : m)));
@@ -1692,6 +1700,7 @@ export class Conversation {
       if (kept) this.btwDialogRows.set(btwId, { ...kept, answer: row });
       this.closeBtwDialog();
       this.btwDialog = { btwId, question: ask.question, answer: out.text || out.error || '', duration: ms };
+      this.changed(true);
       this.persist();
       this.deps.notify();
       return;
@@ -1704,8 +1713,10 @@ export class Conversation {
   // Put the `/btw` dialog away. Its exchange's state — the pair a fork reads — goes
   // with it: what a replaced or closed dialog showed cannot be forked from.
   closeBtwDialog(): void {
-    if (this.btwDialog) this.btwDialogRows.delete(this.btwDialog.btwId);
+    if (!this.btwDialog) return;
+    this.btwDialogRows.delete(this.btwDialog.btwId);
     this.btwDialog = null;
+    this.changed(true);
   }
 
   // Branch the conversation at the question a `/btw` aside asked: the tangent becomes a
