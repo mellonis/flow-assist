@@ -108,8 +108,8 @@ function headingShape(stripped: string): { section: (typeof HANDOFF_SECTIONS)[nu
 // The Done lane's claim lines: what sits under a Done heading until the next heading
 // that is the heading itself, one line each, list marks aside — label-shaped prose
 // ("Claims: …", "Claims.") with it, which names no lane and hides nothing — and the
-// tail a Done-shaped heading carries, which is that lane's first claim. The lane may
-// stand empty or say "none" — nothing was seen here — and say so honestly.
+// tail a Done-shaped line carries, which is a claim wherever the line lands. The lane
+// may stand empty or say "none" — nothing was seen here — and say so honestly.
 function doneClaims(text: string): string[] {
   const claims: string[] = [];
   const push = (claim: string) => { if (claim && !/^\(?none\)?[.!]?$/i.test(claim)) claims.push(claim); };
@@ -117,25 +117,24 @@ function doneClaims(text: string): string[] {
   for (const raw of text.split('\n')) {
     const stripped = raw.replace(MARKS, '').trim();
     const shape = headingShape(stripped);
-    // The heading on its own — the spelling's remainder is nothing but its own marks —
-    // moves between lanes and carries no claim of its own, list mark or not. Everything
-    // else is prose of the lane it sits in: every line of the Done lane but the heading
-    // itself is a claim with a receipt behind it, a list item named like another section
-    // included ("- Claims: fixed the gate", "- Claims."), alone or not — it opens no
-    // lane and lets no later line out, and the retry's "move the line to `Claims`" is
-    // exactly what it owes.
-    if (shape && (shape.tail === null || !LIST_ITEM.test(raw))) {
-      if (shape.tail === null) { inDone = shape.section === 'Done (verified)'; continue; }
-      // A heading that says more than its spelling is no boundary either. Its tail
-      // answers in the lane the heading names: a Done tail is checked like any Done line
-      // and opens the Done lane where it lands; a tail naming another lane is a claim of
-      // that lane — a Claims claim carries no receipt.
-      if (shape.section === 'Done (verified)') {
-        inDone = true;
-        push(shape.tail);
-      }
+    // The invariant, line by line. The lane starts closed. A line whose spelling's
+    // remainder — its marks and any bullet aside — is nothing but its own marks is
+    // the heading itself and moves lanes wherever it lands. A Done-shaped line with
+    // a tail, bulleted or not, opens the Done lane wherever it lands, and its tail is
+    // ALWAYS a checked Done claim — a tail that empties out leaves nothing to check.
+    // A heading tail naming another lane is that lane's claim, exempt from the
+    // receipt rule (`**Claims:** …` is not checked) and no lane switch. Every other
+    // line of the open Done lane is a checked Done claim — a list item that says more
+    // than any heading included ("- Claims: …", "- Facts learned: …", "- Claims."),
+    // and the retry's "move the line to `Claims`" is exactly what it owes. Lines
+    // outside the Done lane are untouched.
+    if (shape && shape.tail === null) { inDone = shape.section === 'Done (verified)'; continue; }
+    if (shape && shape.section === 'Done (verified)' && shape.tail !== null) {
+      inDone = true;
+      push(shape.tail);
       continue;
     }
+    if (shape && !LIST_ITEM.test(raw)) continue;
     if (!inDone) continue;
     push(shape?.tail || stripped);
   }

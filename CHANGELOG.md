@@ -42,8 +42,12 @@ What each version of flow-assist brought, newest first. The version is the one i
   results. A list item named like another section (`- Claims: …`, `- Facts learned: …`,
   `- Claims.`) is not the heading at all: in the `Done` lane it is a claim like any line
   there, alone or not, with a receipt behind it, and the retry's "move the line to
-  `Claims`" is exactly what it owes. A commit receipt is an abbreviation with digits
-  and a–f letters in it, not a word or a number run.
+  `Claims`" is exactly what it owes. A Done-shaped line with a tail — bulleted or not,
+  list-marked or not (`- Done (verified): …`, `Done, …`, `**done**: y`) — opens the
+  `Done` lane wherever it lands and its tail is always a checked claim, so no
+  unverified line rides behind it; a stray prose `Done: …` written inside `Claims`
+  earns the retry too, which tells the writer to move the line. A commit receipt is an
+  abbreviation with digits and a–f letters in it, not a word or a number run.
 
 - **Every presented handoff says whose account it is.** Wherever a handoff summary
   reaches the model — the summary block of every message after a compaction, a

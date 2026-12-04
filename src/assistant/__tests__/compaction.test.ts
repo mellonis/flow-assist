@@ -115,6 +115,80 @@ test('a punctuation-only section word is prose of its lane and switches no lane'
   }
 });
 
+test('the done gate holds the class: one matrix of fragments and verdicts', () => {
+  // The invariant, row by row: the lane starts closed; a heading on its own — the
+  // spelling's remainder, its marks and any bullet aside, is nothing but its own
+  // marks — moves lanes wherever it lands; a Done-shaped line with a tail, bulleted
+  // or not, opens the Done lane wherever it lands and its tail is always a checked
+  // Done claim; every other line of the open Done lane is a checked claim; lines
+  // outside the Done lane are untouched.
+  const frame = (mid: string) => [
+    '## Goal', 'Port the engine to the new toolchain.',
+    mid,
+    '## In progress', 'Castling. Next step: run `pmt test castling`.',
+    '## Open decisions', 'none',
+    '## Facts learned', '- `pmt` needs `--std 2`.',
+  ].join('\n');
+  const refused = (claim: string) => `Done line "${claim}" carries no result behind it`;
+  const rows: Array<[string, string, string | null]> = [
+    ['a receipted Done claim under the real heading passes',
+      frame('## Done (verified)\n- Ran bun test — 137 pass\n## Claims\n- The w key probably switches views.'), null],
+    ['a bare Done claim under the real heading is refused',
+      frame('## Done (verified)\n- Ran the tests\n## Claims\nnone'), refused('Ran the tests')],
+    ['the tail on the Done heading itself is checked',
+      frame('## Done (verified): implemented the widget\n## Claims\nnone'), refused('implemented the widget')],
+    ['the tail on the Done heading with its receipt passes',
+      frame('## Done (verified): implemented the widget — bun test, 137 pass\n## Claims\nnone'), null],
+    ['a bold done tail is checked wherever it lands',
+      frame('Claims: The w key probably switches views.\n**done**: y'), refused('y')],
+    ['a bulleted Done declaration checks its own tail',
+      frame('- Done (verified): implemented the widget\n## Claims\nnone'), refused('implemented the widget')],
+    ['a bulleted Done declaration holds the bare claim after it',
+      frame('- Done (verified): fixed the gate — bun test, 137 pass\n- Ran the tests\n## Claims\nnone'), refused('Ran the tests')],
+    ['a Done-shaped line inside the open lane is a claim of that lane',
+      frame('## Done (verified)\n- Ran bun test — 137 pass\n- Done, implemented the widget\n## Claims\nnone'), refused('implemented the widget')],
+    ['a Done-shaped line inside the open lane keeps the gate on',
+      frame('## Done (verified)\n- Done (verified): fixed the gate — bun test, 137 pass\n- Ran the tests\n## Claims\nnone'), refused('Ran the tests')],
+    ['a Claims label bullet in the Done lane is a claim',
+      frame('## Done (verified)\n- Claims: implemented the widget\n## Claims\nnone'), refused('implemented the widget')],
+    ['a Facts learned label bullet in the Done lane is a claim',
+      frame('## Done (verified)\n- Facts learned: the cache dropped\n## Claims\nnone'), refused('the cache dropped')],
+    ['a punctuation-only Claims bullet in the Done lane is a claim',
+      frame('## Done (verified)\n- Claims.\n## Claims\nnone'), refused('Claims.')],
+    ['a Claims label bullet lets no later line out',
+      frame('## Done (verified)\n- Claims: implemented the widget\n- Ran the tests\n## Claims\nnone'), refused('Ran the tests')],
+    ['a punctuation-only section word lets no later line out',
+      frame('## Done (verified)\n- Claims.\n- Ran the tests\n## Claims\nnone'), refused('Ran the tests')],
+    ['a Claims, tail lets no later line out',
+      frame('## Done (verified)\n- Claims,\n- Ran the tests\n## Claims\nnone'), refused('Ran the tests')],
+    ['a Facts learned. tail lets no later line out',
+      frame('## Done (verified)\n- Facts learned.\n- Ran the tests\n## Claims\nnone'), refused('Ran the tests')],
+    ['bare Claims: with an empty tail moves lanes',
+      frame('## Done (verified)\n- Ran bun test — 137 pass\nClaims:\nThe w key probably switches views.'), null],
+    ['a Claims: bullet with an empty tail moves lanes',
+      frame('## Done (verified)\n- Ran bun test — 137 pass\n- Claims:\nThe w key probably switches views.'), null],
+    ['a bold Claims tail mid-lane is its own lane\'s claim and is exempt',
+      frame('## Done (verified)\n**Claims:** The w key probably switches views.\n- Ran bun test — 137 pass\n## Claims\nnone'), null],
+    ['a receipted commit line beside a declined call passes',
+      frame('## Done (verified)\n- commit a1b2c3d "engine: moves" — src/engine.pm; `pmt deploy` — Declined\n## Claims\nnone'), null],
+    ['the Claims-lane marker beside a receipted Done line stays untouched',
+      frame('## Done (verified)\n- Ran bun test — 137 pass\n## Claims\n- Claims: nothing new'), null],
+    ['the same label bullet beside a receipted Done line is refused by name',
+      frame('## Done (verified)\n- Ran bun test — 137 pass\n- Claims: nothing new\n## Claims\nnone'), refused('nothing new')],
+    ['a fully Claims fragment is untouched',
+      frame('## Done (verified)\nnone\n## Claims\n- Should work.\n- Claims: nothing new'), null],
+  ];
+  const wrong: string[] = [];
+  for (const [name, fragment, expected] of rows) {
+    const p = summaryProblem(fragment, 100);
+    const ok = expected === null
+      ? p === null
+      : typeof p === 'string' && p.includes(expected);
+    if (!ok) wrong.push(`${name}: expected ${expected ?? 'null'}, got ${JSON.stringify(p)}`);
+  }
+  expect(wrong).toEqual([]);
+});
+
 test('a commit receipt is hex letters beside digits — not a word, not a number run', () => {
   // "decade", "123456" and "20261203" name no commit; a real abbreviation does.
   expect(summaryProblem(lanes(['Shipped the decade fix']), 100)).toContain('Shipped the decade fix');
