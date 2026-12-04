@@ -225,6 +225,20 @@
     `5` or `"5"` the same way. The schema's `id` is `anyOf` a string or an integer (as
     `tools_load`'s `names` is), so a model used to numbered plans is not refused a
     round for sending one.
+  - **Evidence for `done`.** A claim of `done` — `complete`, or a `set` entry
+    reaching `done` — names `evidence`: the ids of the tool calls that finished the
+    work (root on `complete`, per entry in `todos`; one id reads as a list of one).
+    Each ref is answered against the journal's `call` rows of the conversation
+    (`journalReceipts` in `src/assistant/receipts.ts`, the same ids `findToolResult`
+    takes, built at the call from the rows as they stand), and the ids are kept on
+    the item — `snapshot()`, the session file and `load()` carry them, so a restart
+    keeps what a claim stands on. Refused — one message, the plan rendered after it,
+    nothing changed — without refs, without the resolver a conversation's journal
+    builds (`ctx.receipts`; a bare `execChatTool` refuses `done` outright), or
+    naming a call no recorded result answers (the resolver's own words); a `set`
+    batch is all-or-nothing. An item already `done` claims nothing new: re-listed,
+    it needs no `evidence` and keeps its refs; leaving `done` for another state
+    takes them off the item.
   - **The reminder.** When work ran in a round (a call of any tool but `todo` that
     came back ok or applied) and the plan has items pending and none in progress,
     `agentChat` appends `PLAN_REMINDER` to the round's last such result — never to a

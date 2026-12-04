@@ -5,6 +5,57 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **A receipt resolves against the journal.** A claim's receipt is a reference to a
+  tool call; it backs the claim when the session's journal recorded that call's result —
+  the record that survives a compaction and a restart, where the live tool-result
+  history does not. A call with no recorded result backs nothing and is refused; a
+  failed or declined call's recorded result is a receipt like any other.
+
+- **A `todo` claim of `done` carries its evidence.** Marking a plan item done —
+  `complete`, or a `set` entry reaching `done` — names `evidence`: the ids of the
+  tool calls that finished the work. Each is answered against the session's
+  journal and the ids are kept on the item, saved with the session. Without
+  evidence, or naming a call no recorded result answers, the claim is refused and
+  the plan is left as it was — a `set` batch all-or-nothing. An item already done
+  needs no new evidence and keeps the refs it stands on. The two refusals say what
+  is missing: one that names no refs asks for the tool call that finished the work;
+  one that named refs with no conversation journal to resolve them against says
+  exactly that.
+
+- **A done-list names its receipts.** A list presented as done, implemented or
+  verified names only items with a receipt in this conversation — the tool call or
+  command and the result seen. A checkbox or a task title is not a receipt; what has
+  none goes under "claimed, not verified" or into the list of what is not done.
+
+- **The summary splits `Done (verified)` from `Claims`.** Every `Done` line of a
+  handoff names the result behind it — the commit (hash and subject) and the file
+  path, the command and what it answered (`bun test` — 137 pass), the write that
+  returned success. What is believed but not
+  verified — capabilities, what "should work", promises not yet checked — goes under
+  `Claims`, a legal and honorable lane, never a punishment. The summary gate refuses a
+  `Done` line with no result behind it, and its retry asks for the line moved to
+  `Claims`, not dressed up. Section-shaped prose gets no free passage: a claim riding
+  a heading's tail is checked like any `Done` line, and a section word written inside
+  the `Done` lane switches no lane — only the heading on its own, its marks aside, is a
+  heading, so `Claims.` or `Facts learned.` written mid-lane is prose of that lane and
+  a punctuation tail never closes the gate — the lines after it still answer for their
+  results. A list item named like another section (`- Claims: …`, `- Facts learned: …`,
+  `- Claims.`) is not the heading at all: in the `Done` lane it is a claim like any line
+  there, alone or not, with a receipt behind it, and the retry's "move the line to
+  `Claims`" is exactly what it owes. A Done-shaped line with a tail — bulleted or not,
+  list-marked or not (`- Done (verified): …`, `Done, …`, `**done**: y`) — opens the
+  `Done` lane wherever it lands and its tail is always a checked claim, so no
+  unverified line rides behind it; a stray prose `Done: …` written inside `Claims`
+  earns the retry too, which tells the writer to move the line. A commit receipt is an
+  abbreviation with digits and a–f letters in it, not a word or a number run.
+
+- **Every presented handoff says whose account it is.** Wherever a handoff summary
+  reaches the model — the summary block of every message after a compaction, a
+  restarted session, a message folded mid-turn — it carries a fixed note: the handoff
+  is the previous model's own account of itself. Its `Done (verified)` lines are
+  verified only as far as their receipts and the working tree confirm them; its
+  `Claims` lines are unchecked statements, not facts.
+
 - **`/btw` — a quick side question over the conversation — and `/fork`.** `/btw
   <question>` gets one answer from what the conversation already holds, without the
   exchange ever entering it, and runs beside whatever the conversation is doing. An ask

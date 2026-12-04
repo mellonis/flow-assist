@@ -301,13 +301,15 @@ test('a plan finished in the turn goes when the answer ends; one with work left 
   // A finished plan disappears when the turn's answer ends; left as is it would hang
   // over the chat as "· 2 done" until the next plan replaced it.
   const model = new ScriptedModel();
+  // Each scripted response numbers its calls from `call_0`; a claim of done cites the
+  // call the journal recorded before it (a repeated id resolves to its latest result).
   model.script(
     [{ tool: 'todo', args: { action: 'add', items: ['read the diff', 'run the tests'] } }],
-    [{ tool: 'todo', args: { action: 'complete', text: 'read the diff' } }],
-    [{ tool: 'todo', args: { action: 'complete', text: 'run the tests' } }],
+    [{ tool: 'todo', args: { action: 'complete', text: 'read the diff', evidence: ['call_0'] } }],
+    [{ tool: 'todo', args: { action: 'complete', text: 'run the tests', evidence: ['call_0'] } }],
     [{ text: 'All done.' }],
     [{ tool: 'todo', args: { action: 'add', items: ['write the summary', 'send it'] } }],
-    [{ tool: 'todo', args: { action: 'complete', text: 'write the summary' } }],
+    [{ tool: 'todo', args: { action: 'complete', text: 'write the summary', evidence: ['call_0'] } }],
     [{ text: 'Half way.' }],
   );
   const ui = await bootApp(model, 100, 30);

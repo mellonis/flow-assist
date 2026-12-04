@@ -4,6 +4,7 @@
 // (src/assistant/conversation.ts, `memoryLists`) and handed in.
 import { chatUser } from '../loader/registry.js';
 import { chatLanguage } from './agent.js';
+import { HANDOFF_NOTE } from './compaction.js';
 import { memoryPromptBlock, type Fact } from './memory-store.js';
 import { describePlan, type TodoItem } from './plan.js';
 import { instructionsBlock, type ProjectInstructions } from './project-instructions.js';
@@ -66,7 +67,12 @@ export function baseStatic(config: Record<string, unknown>): string {
   // what it did on screen. The final answer is not a step, so the line is
   // asked for before a call only.
   const chatLang = chatLanguage(config.ai as Record<string, unknown>);
-  const directive = `Always respond in ${chatLang}. Answer concisely and to the point: only the outcome, and no retelling of your own moves in the final answer. Before you call a tool, write ONE short line that starts with "Next:" and says what you are about to do — nothing else between calls, no plans, no commentary, no repetition of what you already said. Do not begin the final answer with "Next:". Never claim you changed, created or deleted something unless a write tool actually returned success for it; if a write was declined or errored, say so instead. If the user asks why you did not run a tool, or says they do not see its result, do NOT just restate that the tool was already called («it’s already done», «it was scheduled»): actually re-run it now, or ask the user to confirm the repeat («run it again?»). Never claim a result you have not seen returned.`;
+  // Two claims clamps live here. A write claim stands on a write tool that
+  // returned success; a done-list claim stands on a receipt — the tool call or
+  // command and the result seen — never on a checkbox or a task title, which
+  // mark intent, not outcome. What has no receipt goes under "claimed, not
+  // verified" or into the not-done list.
+  const directive = `Always respond in ${chatLang}. Answer concisely and to the point: only the outcome, and no retelling of your own moves in the final answer. Before you call a tool, write ONE short line that starts with "Next:" and says what you are about to do — nothing else between calls, no plans, no commentary, no repetition of what you already said. Do not begin the final answer with "Next:". Never claim you changed, created or deleted something unless a write tool actually returned success for it; if a write was declined or errored, say so instead. A list you present as done, implemented or verified names only items with a receipt in this conversation: the tool call or command and the result you have seen. A checkbox or a task title is not a receipt; everything else goes under "claimed, not verified" or into a list of what is not done. If the user asks why you did not run a tool, or says they do not see its result, do NOT just restate that the tool was already called («it’s already done», «it was scheduled»): actually re-run it now, or ask the user to confirm the repeat («run it again?»). Never claim a result you have not seen returned.`;
   // Write-language directive. The tracker named tracker tools here; the host is
   // tracker-agnostic, so it is generalized to any write/persist tool.
   const writeLangDirective = `When you write or persist content (a write tool: memory, config set/unset, fs, or any tool that writes), write in ${chatLang}.`;
@@ -102,9 +108,10 @@ export function planBlock(plan: readonly TodoItem[]): string {
 
 // The compacted part of the conversation, as the system context carries it —
 // read fresh wherever it is used: an automatic compaction mid-turn changes it
-// between two rounds of one message.
+// between two rounds of one message. Every handoff as it is presented carries the
+// anchor note (./compaction.ts) after it: whose account the handoff is.
 export const summaryBlock = (summary: string): string =>
-  (summary ? `Summary of the conversation so far (older turns were compacted):\n${summary}` : '');
+  (summary ? `Summary of the conversation so far (older turns were compacted):\n${summary}\n\n${HANDOFF_NOTE}` : '');
 
 export const projectBlock = (project: ProjectInstructions): string => instructionsBlock(project);
 

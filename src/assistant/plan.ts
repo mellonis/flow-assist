@@ -9,6 +9,7 @@
 // (`ctx.plan`). In-memory only — it is a scratchpad for the turn at hand, not the
 // cross-session `memory` file.
 import { checkboxMarker } from '@flowtty/react';
+import type { ReceiptResolver } from './receipts.js';
 
 export type TodoStatus = 'pending' | 'in_progress' | 'done';
 export interface TodoItem {
@@ -18,6 +19,11 @@ export interface TodoItem {
   id: string;
   text: string;
   status: TodoStatus;
+  // The refs a claim of `done` stands on — the ids of tool calls the journal recorded
+  // (./receipts.ts) — set on the item as it is marked done and kept by the snapshot and
+  // by `load` (a restart must not lose what a claim stands on). An item already `done`
+  // claims nothing new and keeps the refs it has; nothing not `done` carries any.
+  evidence?: string[];
 }
 
 export interface Plan {
@@ -27,9 +33,11 @@ export interface Plan {
   reset(): void;
   // Puts back a plan saved with a session (a restart must not lose it). A saved plan
   // may carry numeric ids: `5` reads as `t5`.
-  load(items: { id: number | string; text: string; status: string }[]): void;
+  load(items: { id: number | string; text: string; status: string; evidence?: string[] }[]): void;
   // The `todo` tool. Returns the text the model reads; calls `notify` after a change.
-  exec(args: Record<string, unknown>, notify?: () => void): string;
+  // `receipts` answers whether a reference backs a claim (./receipts.ts) and is required
+  // for any claim of `done` — without it, `done` is refused.
+  exec(args: Record<string, unknown>, notify?: () => void, receipts?: ReceiptResolver): string;
 }
 
 // The plan's markers are flowtty's checkbox glyphs (`checkboxMarker`, frame `none`):
@@ -80,12 +88,43 @@ function normalizeId(v: unknown): string | null {
 }
 const idNumber = (id: string) => Number(id.slice(1));
 
+// The refs a call names as `evidence` — the ids of the tool calls that finished the
+// work. A list of them (or one id on its own); blanks name nothing.
+function normalizeEvidence(v: unknown): string[] {
+  const one = (s: unknown) => (typeof s === 'string' ? s.trim() : '');
+  return (Array.isArray(v) ? v.map(one) : [one(v)]).filter(Boolean);
+}
+
+// What a claim of `done` stands on once checked: the refs to keep on the item, or the
+// refusal.
+type DoneClaim = { refs: string[] | undefined } | { refused: string };
+
 export function createPlan(): Plan {
   let items: TodoItem[] = [];
   let nextId = 1;
   const newId = () => `t${nextId++}`;
 
   const render = (): string => (items.length ? describePlan(items) : 'Plan is empty — add items with todo action=add.');
+
+  // A claim of `done` is a claim about finished work, and it carries its evidence: the
+  // refs to tool calls the journal recorded with their results, each checked through the
+  // call's `receipts` (./receipts.ts) — named by the call, and never assumed. Refused with
+  // the plan rendered after the message and nothing changed: no refs named, no resolver
+  // to hold them against (a caller with no conversation's journal), or a ref no recorded
+  // call answers. An item already `done` claims nothing new — named no refs, it keeps the
+  // refs its own claim stands on.
+  const evidenceFor = (prev: TodoItem | undefined, named: string[], receipts: ReceiptResolver | undefined): DoneClaim => {
+    if (!named.length && prev?.status === 'done') return { refs: prev.evidence };
+    if (!named.length) return { refused: `Plan item cannot be marked done without evidence — name the tool call that finished it.\n${render()}` };
+    // Refs were named and there is nothing to resolve them against — a caller with no
+    // conversation's journal. The message says that, not that the claim named nothing.
+    if (!receipts) return { refused: `Plan item cannot be marked done: evidence was named but no conversation journal is reachable to resolve it against.\n${render()}` };
+    for (const ref of named) {
+      const hit = receipts(ref);
+      if (!hit.ok) return { refused: `Plan item cannot be marked done: ${hit.error}.\n${render()}` };
+    }
+    return { refs: named };
+  };
 
   // Which item a mutating action targets: by `id` when one is given, else by `text` —
   // exactly, then ignoring case. Never by a fragment: "33" must not find "item 32 and
@@ -106,18 +145,23 @@ export function createPlan(): Plan {
   const reset = () => { items = []; nextId = 1; };
 
   return {
-    snapshot: () => items.map((t) => ({ ...t })),
+    snapshot: () => items.map((t) => ({ ...t, ...(t.evidence ? { evidence: [...t.evidence] } : {}) })),
     reset,
     load(saved) {
       items = [];
       for (const t of Array.isArray(saved) ? saved : []) {
         const id = t ? normalizeId(t.id) : null;
         if (!id || typeof t.text !== 'string' || items.some((x) => x.id === id)) continue;
-        items.push({ id, text: t.text, status: normalizeTodoStatus(t.status) });
+        const item: TodoItem = { id, text: t.text, status: normalizeTodoStatus(t.status) };
+        // A claim's evidence travels with the claim: an item that is `done` keeps the
+        // refs it stands on across a restart and claims nothing new at its load.
+        const refs = normalizeEvidence(t.evidence);
+        if (refs.length && item.status === 'done') item.evidence = [...refs];
+        items.push(item);
       }
       nextId = items.reduce((m, t) => Math.max(m, idNumber(t.id)), 0) + 1;
     },
-    exec(args, notify) {
+    exec(args, notify, receipts) {
       const action = String(args.action ?? '').trim();
       if (action === 'list') return render();
       if (action === 'set') {
@@ -128,21 +172,32 @@ export function createPlan(): Plan {
         // left": the same as `clear`, so a finished task leaves no stale `▾ plan`.
         const arr = Array.isArray(args.todos) ? (args.todos as Array<Record<string, unknown>>) : [];
         const wanted = arr
-          .map((raw) => ({ text: String(raw?.text ?? '').trim(), status: normalizeTodoStatus(raw?.status) }))
+          .map((raw) => ({ text: String(raw?.text ?? '').trim(), status: normalizeTodoStatus(raw?.status), evidence: normalizeEvidence(raw?.evidence) }))
           .filter((t) => t.text);
         // Matched as `resolve` matches text: exactly first, then ignoring case — a
         // re-cased item is the same item.
         const left = [...items];
-        const keep = (text: string): string | undefined => {
+        const keep = (text: string): TodoItem | undefined => {
           let at = left.findIndex((t) => t.text === text);
           if (at === -1) at = left.findIndex((t) => t.text.toLowerCase() === text.toLowerCase());
-          return at === -1 ? undefined : left.splice(at, 1)[0]!.id;
+          return at === -1 ? undefined : left.splice(at, 1)[0];
         };
         const kept = wanted.map((t) => keep(t.text));
-        if (kept.every((id) => id === undefined)) nextId = 1;
+        // Every claim of `done` is checked before a single item is built: one bad
+        // reference refuses the whole call and the plan keeps the shape it had.
+        const claims: DoneClaim[] = wanted.map((t, i) => (t.status === 'done' ? evidenceFor(kept[i], t.evidence, receipts) : { refs: undefined }));
+        const refused = claims.find((c): c is { refused: string } => 'refused' in c);
+        if (refused) return refused.refused;
+        if (kept.every((k) => k === undefined)) nextId = 1;
         const next: TodoItem[] = [];
         for (const [i, t] of wanted.entries()) {
-          next.push({ id: kept[i] ?? newId(), text: t.text, status: t.status });
+          const prev = kept[i];
+          const item: TodoItem = { id: prev?.id ?? newId(), text: t.text, status: t.status };
+          if (t.status === 'done') {
+            const refs = (claims[i] as { refs: string[] | undefined }).refs;
+            if (refs?.length) item.evidence = [...refs];
+          }
+          next.push(item);
         }
         items = next;
         if (!next.length) nextId = 1;
@@ -172,7 +227,19 @@ export function createPlan(): Plan {
         const hit = resolve(args);
         if ('error' in hit) return hit.error;
         const t = items[hit.idx]!;
-        t.status = action === 'start' ? 'in_progress' : action === 'complete' ? 'done' : 'pending';
+        if (action === 'complete') {
+          const claim = evidenceFor(t, normalizeEvidence(args.evidence), receipts);
+          if ('refused' in claim) return claim.refused;
+          t.status = 'done';
+          if (claim.refs?.length) t.evidence = [...claim.refs];
+          else delete t.evidence;
+          notify?.();
+          return `${describeItem(t)}.`;
+        }
+        // Taking a claim back takes its refs with it: an evidence ref stands behind a
+        // claim that is made, and this one is no longer.
+        t.status = action === 'start' ? 'in_progress' : 'pending';
+        delete t.evidence;
         notify?.();
         return `${describeItem(t)}.`;
       }

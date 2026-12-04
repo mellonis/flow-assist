@@ -4,12 +4,13 @@
 import path from 'node:path';
 import { taskRoundsOf, transcriptSoFar, type ChatMessage, type compactConversation, type TokenUsage, type ToolRun } from './agent.js';
 import type { AskQuestion } from './ask.js';
-import { RESUMED_NOTE, autoCompactLimits, overThreshold } from './compaction.js';
+import { HANDOFF_NOTE, RESUMED_NOTE, autoCompactLimits, overThreshold } from './compaction.js';
 import { batcher, LIVE_REDRAW_MS } from './coalesce.js';
 import { CANNOT_ASK_DECLINE, READ_ONLY_TASK_DECLINE, confirmFor, parkedAt } from './confirm-policy.js';
 import { estimateTokens, short as shortTokens } from './context-meter.js';
 import { imagesInText, isImageRefusal, wireMessages, type ImageRef } from './images.js';
 import { callEndEvent, callStartEvent, outputJournal } from './journal.js';
+import { journalReceipts } from './receipts.js';
 import { answerCeiling, llmOpts, withModel } from './llm-endpoint.js';
 import { thinkingOf } from './thinking.js';
 import { baseModel, modelWindow } from './model-roles.js';
@@ -516,8 +517,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // The person's message stays, the rest is the handoff; what they
         // queued since goes after it, as it would have without the compaction.
         // An inbox turn's message is the framed item: the history keeps it as a `bg` entry,
-        // the provider reads it as a `user` message with the frame intact.
-        const resumed: ChatMessage = round === 0 ? asked : { ...asked, content: `${asked.content}\n\n${RESUMED_NOTE}` };
+        // the provider reads it as a `user` message with the frame intact. The notes beside
+        // the message say the work continues from the handoff (`RESUMED_NOTE`) and whose
+        // account that handoff is (`HANDOFF_NOTE`).
+        const resumed: ChatMessage = round === 0 ? asked : { ...asked, content: `${asked.content}\n\n${RESUMED_NOTE}\n\n${HANDOFF_NOTE}` };
         c.summary = result.summary;
         c.usage = null; // the measured size was of the history just replaced
         c.api = [opts.fromInbox ? { ...resumed, role: 'bg' } : resumed];
@@ -538,6 +541,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // own work is its result — never the session's outcome.
         setOutcome: c.kind === 'session' ? (o: OutcomeInput) => c.setOutcome(o) : undefined,
         shell: c.shell,
+        // A claim's evidence answers against the journal's rows as they stand at the
+        // call (./receipts.ts): the turn journals its tool calls while it runs, and a
+        // `todo` claim of `done` must see the one it names.
+        receipts: () => journalReceipts(c.journalRows(journalId)),
         // The background shells of this conversation: started, read and ended by the model's
         // tools (src/loader/tools-shell.ts), and by no other conversation's.
         jobs: c.jobPort(),

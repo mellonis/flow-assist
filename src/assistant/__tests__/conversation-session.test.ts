@@ -3,8 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Conversation } from '../conversation.ts';
+import { journalRowsTo } from '../conversation-session.ts';
 import { readJournal } from '../journal.ts';
 import { SESSION_VERSION, journalPath, loadSession, newSessionId, projectHome, saveSession, sessionFingerprint, type Session } from '../sessions.ts';
+import { systemPromptOf } from '../conversation-turn.ts';
+import { summaryBlock } from '../system-prompt.ts';
+import { HANDOFF_NOTE } from '../compaction.js';
 import type { ViewPort } from '../conversation-types.ts';
 import { fakeDeps } from './conversation-deps.ts';
 
@@ -38,6 +42,20 @@ test('nothing said: no id, no file, and journal lines wait for the first thing k
   const lines = readJournal(journalPath(c.homes.get(id)!, id))!;
   expect(lines.map((l) => l.t)).toEqual(['start', 'row', 'row']);
   expect(lines[1]!.text).toBe('held');
+});
+
+test('a journal that exists but does not read is reported in the log', () => {
+  const dir = tmp();
+  const deps = fakeDeps({ sessionsDir: () => dir });
+  const c = new Conversation(deps);
+  const id = c.journal({ t: 'row', role: 'user', text: 'first' }, { person: true });
+  // Not a journal sits where the journal should be: the read fails, and a read that
+  // fails is a line in the log — never silence.
+  const file = journalPath(c.homes.get(id)!, id);
+  fs.rmSync(file);
+  fs.mkdirSync(file, { recursive: true });
+  expect(journalRowsTo(c, id)).toEqual([]);
+  expect(deps.log).toEqual([`[session] journal not read: ${file}`]);
 });
 
 test('an opened session saves with the field\'s draft and its prompts, and keeps its id', () => {
@@ -280,4 +298,19 @@ test('a child has no state file: its mode is not written anywhere', async () => 
   expect(files()).toEqual(before);
   expect(loadSession(home, c.sessionId)!.autoMode).toBeUndefined();
   expect(c.autoMode).toBe('ask');
+});
+
+// ─── Every presented handoff carries the anchor note (../compaction.ts) ────────
+
+test('a restored session presents the note', () => {
+  const dir = tmp();
+  const home = projectHome(dir, null);
+  const s = session({ summary: '## Goal\nRESTARTED-HANDOFF' });
+  saveSession(home, s);
+  const c = Conversation.restore(fakeDeps({ sessionsDir: () => dir }), loadSession(home, s.id)!, sessionFingerprint(home, s.id), home);
+  // The summary block the next message replays carries the note beside the handoff.
+  expect(summaryBlock(c.summary)).toContain(HANDOFF_NOTE);
+  const prompt = systemPromptOf(c)!;
+  expect(prompt).toContain('RESTARTED-HANDOFF');
+  expect(prompt).toContain(HANDOFF_NOTE);
 });

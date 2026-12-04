@@ -44,7 +44,7 @@ test('the compaction asks for the handoff sections, carries the previous summary
   // The instruction is the handoff's, with every section; the conversation is one
   // user message of text, and there is no previous handoff yet.
   const first = system(model, 1);
-  for (const s of ['## Goal', '## Done', '## In progress', '## Open decisions', '## Facts learned']) expect(first).toContain(s);
+  for (const s of ['## Goal', '## Done (verified)', '## Claims', '## In progress', '## Open decisions', '## Facts learned']) expect(first).toContain(s);
   expect(first).toMatch(/no question to the person/);
   expect(req(model, 1).messages.map((m) => m.role)).toEqual(['system', 'user']);
   expect(userText(model, 1)).toContain('user: the first question');
@@ -88,7 +88,7 @@ test('an answer that is not a handoff is asked for once more, with the reason', 
   await ui.press('F');
   await ask(ui, 'the first question');
   await compact(ui);
-  expect(userText(model, 2)).toMatch(/not a usable handoff: it is missing the sections Goal, Done, In progress, Open decisions, Facts learned/);
+  expect(userText(model, 2)).toMatch(/not a usable handoff: it is missing the sections Goal, Done \(verified\), Claims, In progress, Open decisions, Facts learned/);
   await ask(ui, 'the second question');
   expect(model.requests).toHaveLength(4); // one retry, not more
   expect(system(model, 3)).toContain('RETRIED');

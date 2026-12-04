@@ -11,6 +11,17 @@ test('the base names the language and the person, and asks for the Next: shape',
   expect(baseStatic({})).not.toContain('You are talking to');
 });
 
+test('the done-list rule requires receipts', () => {
+  const s = baseStatic({});
+  expect(s).toContain('done, implemented or verified');
+  expect(s).toContain('names only items with a receipt');
+  expect(s).toContain('the result you have seen');
+});
+
+test('the claims lane is named in the prompt', () => {
+  expect(baseStatic({})).toContain('claimed, not verified');
+});
+
 test('empty parts are left out and the order is base, screens, memory, project, plan, summary', () => {
   const p = systemParts({}, '## Screens\n- demo — key F2', '## Your memory\nm', [{ id: 't1', text: 'do it', status: 'pending' }], 'older turns');
   const joined = joinSystem(p, '## Project instructions\nx')!;

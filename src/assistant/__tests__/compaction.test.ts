@@ -7,12 +7,221 @@ import { hasToolMarkup, markupToolNames, stripToolMarkup } from '../tool-markup.
 
 const handoff = (extra = '') => [
   '## Goal', 'Port the engine to the new toolchain.',
-  '## Done', '- commit a1b2c3d "engine: moves" — src/engine.pm; `pmt build` works.',
+  '## Done (verified)', '- commit a1b2c3d "engine: moves" — src/engine.pm; `pmt build` passed.',
+  '## Claims', '- `pmt test castling` should work on the new toolchain.',
   '## In progress', 'Castling. Next step: run `pmt test castling`.',
   '## Open decisions', 'none',
   '## Facts learned', '- `pmt` needs `--std 2`.',
   extra,
 ].join('\n');
+
+// A handoff whose Done and Claims lanes say these lines.
+const lanes = (done: string[], claims: string[] = []) => [
+  '## Goal', 'Port the engine to the new toolchain.',
+  '## Done (verified)', ...done.map((l) => `- ${l}`),
+  '## Claims', ...claims.map((l) => `- ${l}`),
+  '## In progress', 'Castling. Next step: run `pmt test castling`.',
+  '## Open decisions', 'none',
+  '## Facts learned', '- `pmt` needs `--std 2`.',
+].join('\n');
+
+test('a done line without a result is refused', () => {
+  const p = summaryProblem(lanes(['Implemented the widget']), 100);
+  expect(p).toMatch(/Done line/);
+  expect(p).toContain('Implemented the widget');
+  expect(summaryProblem(lanes(['Ran the tests']), 100)).toContain('Ran the tests');
+});
+
+test('a done line with its result passes', () => {
+  expect(summaryProblem(lanes(['Ran bun test — 137 pass']), 100)).toBeNull();
+  // A negative result is a result: a declined call and an error are receipts too.
+  expect(summaryProblem(lanes(['`pmt deploy` — Declined', 'the write to src/api.ts returned Error']), 100)).toBeNull();
+});
+
+test('the claim riding a heading tail is checked like any Done line', () => {
+  // The tail is the lane's first claim: `## Done (verified): …` is not a way to state
+  // something unverified without answering for it.
+  const tails = (doneHead: string) => [
+    '## Goal', 'Port the engine to the new toolchain.',
+    doneHead,
+    '## Claims', '- `pmt test castling` should work on the new toolchain.',
+    '## In progress', 'Castling. Next step: run `pmt test castling`.',
+    '## Open decisions', 'none',
+    '## Facts learned', '- `pmt` needs `--std 2`.',
+  ].join('\n');
+  const p = summaryProblem(tails('## Done (verified): implemented the widget'), 100);
+  expect(p).toMatch(/Done line/);
+  expect(p).toContain('implemented the widget');
+  expect(summaryProblem(tails('## Done (verified): implemented the widget — bun test, 137 pass'), 100)).toBeNull();
+});
+
+test('a Done line that begins with a section word claims instead of hiding', () => {
+  // `- Done, implemented the widget` is a claim of the Done lane, checked like any —
+  // never a heading nothing sits under.
+  const p = summaryProblem(lanes(['Done, implemented the widget']), 100);
+  expect(p).toMatch(/Done line/);
+  expect(p).toContain('implemented the widget');
+});
+
+test('a section word inside the Done lane switches no lane and exempts nothing', () => {
+  // `- Claims: …` and `- Facts learned: …` mid-lane are prose, never a lane switch:
+  // every later Done line still answers for its result — and so do they, pinned below.
+  expect(summaryProblem(lanes(['Claims: implemented the widget', 'Ran the tests']), 100)).toContain('Ran the tests');
+  expect(summaryProblem(lanes(['Facts learned: the parser is picky', 'Ran the tests']), 100)).toContain('Ran the tests');
+  // A claim of the Claims lane needs no receipt — in its own lane; the marker moved
+  // there is a marker still, and the receipted Done line beside it passes.
+  expect(summaryProblem(lanes(['Ran bun test — 137 pass'], ['Claims: nothing new']), 100)).toBeNull();
+});
+
+test('a label shaped bullet in the Done lane is a claim like any line there', () => {
+  // `- Claims: …` is not the heading and hides nothing: in the Done lane it is a claim,
+  // alone or not, and answers for the result behind it — the retry's "move the line to
+  // `Claims`" is exactly what the line owes.
+  const p = summaryProblem(lanes(['Claims: implemented the widget']), 100);
+  expect(p).toMatch(/Done line/);
+  expect(p).toContain('implemented the widget');
+  const f = summaryProblem(lanes(['Facts learned: the cache dropped']), 100);
+  expect(f).toMatch(/Done line/);
+  expect(f).toContain('the cache dropped');
+  const bare = summaryProblem(lanes(['Claims.']), 100);
+  expect(bare).toMatch(/Done line/);
+  expect(bare).toContain('Claims.');
+});
+
+test('a heading tail of another lane carries no receipt here', () => {
+  // `**Claims:** …` is a heading with its claim in the tail, and the tail answers in
+  // the lane the heading names — a Claims claim needs no receipt. This holds the line
+  // apart from a list item of the same words, which is a Done claim (pinned above).
+  const text = [
+    '## Goal', 'Port the engine to the new toolchain.',
+    '## Done (verified)', '**Claims:** The w key probably switches views.', '- Ran bun test — 137 pass',
+    '## Claims', 'none',
+    '## In progress', 'Castling. Next step: run `pmt test castling`.',
+    '## Open decisions', 'none',
+    '## Facts learned', '- `pmt` needs `--std 2`.',
+  ].join('\n');
+  expect(summaryProblem(text, 100)).toBeNull();
+});
+
+test('a punctuation-only section word is prose of its lane and switches no lane', () => {
+  // `Claims.`, `Claims,` and `Facts learned.` end in sentence punctuation — not the
+  // heading's own marks — so they are prose of the lane they sit in, never the
+  // heading on its own: the gate stays on and the line after them answers for its
+  // result. The same probe with `Claims:` and a prose tail behaves identically.
+  for (const word of ['Claims.', 'Claims,', 'Facts learned.', 'Claims: implemented the widget']) {
+    const p = summaryProblem(lanes([word, 'Ran the tests']), 100);
+    expect(p).toMatch(/Done line/);
+    expect(p).toContain('Ran the tests');
+  }
+});
+
+test('the done gate holds the class: one matrix of fragments and verdicts', () => {
+  // The invariant, row by row: the lane starts closed; a heading on its own — the
+  // spelling's remainder, its marks and any bullet aside, is nothing but its own
+  // marks — moves lanes wherever it lands; a Done-shaped line with a tail, bulleted
+  // or not, opens the Done lane wherever it lands and its tail is always a checked
+  // Done claim; every other line of the open Done lane is a checked claim; lines
+  // outside the Done lane are untouched.
+  const frame = (mid: string) => [
+    '## Goal', 'Port the engine to the new toolchain.',
+    mid,
+    '## In progress', 'Castling. Next step: run `pmt test castling`.',
+    '## Open decisions', 'none',
+    '## Facts learned', '- `pmt` needs `--std 2`.',
+  ].join('\n');
+  const refused = (claim: string) => `Done line "${claim}" carries no result behind it`;
+  const rows: Array<[string, string, string | null]> = [
+    ['a receipted Done claim under the real heading passes',
+      frame('## Done (verified)\n- Ran bun test — 137 pass\n## Claims\n- The w key probably switches views.'), null],
+    ['a bare Done claim under the real heading is refused',
+      frame('## Done (verified)\n- Ran the tests\n## Claims\nnone'), refused('Ran the tests')],
+    ['the tail on the Done heading itself is checked',
+      frame('## Done (verified): implemented the widget\n## Claims\nnone'), refused('implemented the widget')],
+    ['the tail on the Done heading with its receipt passes',
+      frame('## Done (verified): implemented the widget — bun test, 137 pass\n## Claims\nnone'), null],
+    ['a bold done tail is checked wherever it lands',
+      frame('Claims: The w key probably switches views.\n**done**: y'), refused('y')],
+    ['a bulleted Done declaration checks its own tail',
+      frame('- Done (verified): implemented the widget\n## Claims\nnone'), refused('implemented the widget')],
+    ['a bulleted Done declaration holds the bare claim after it',
+      frame('- Done (verified): fixed the gate — bun test, 137 pass\n- Ran the tests\n## Claims\nnone'), refused('Ran the tests')],
+    ['a Done-shaped line inside the open lane is a claim of that lane',
+      frame('## Done (verified)\n- Ran bun test — 137 pass\n- Done, implemented the widget\n## Claims\nnone'), refused('implemented the widget')],
+    ['a Done-shaped line inside the open lane keeps the gate on',
+      frame('## Done (verified)\n- Done (verified): fixed the gate — bun test, 137 pass\n- Ran the tests\n## Claims\nnone'), refused('Ran the tests')],
+    ['a Claims label bullet in the Done lane is a claim',
+      frame('## Done (verified)\n- Claims: implemented the widget\n## Claims\nnone'), refused('implemented the widget')],
+    ['a Facts learned label bullet in the Done lane is a claim',
+      frame('## Done (verified)\n- Facts learned: the cache dropped\n## Claims\nnone'), refused('the cache dropped')],
+    ['a punctuation-only Claims bullet in the Done lane is a claim',
+      frame('## Done (verified)\n- Claims.\n## Claims\nnone'), refused('Claims.')],
+    ['a Claims label bullet lets no later line out',
+      frame('## Done (verified)\n- Claims: implemented the widget\n- Ran the tests\n## Claims\nnone'), refused('Ran the tests')],
+    ['a punctuation-only section word lets no later line out',
+      frame('## Done (verified)\n- Claims.\n- Ran the tests\n## Claims\nnone'), refused('Ran the tests')],
+    ['a Claims, tail lets no later line out',
+      frame('## Done (verified)\n- Claims,\n- Ran the tests\n## Claims\nnone'), refused('Ran the tests')],
+    ['a Facts learned. tail lets no later line out',
+      frame('## Done (verified)\n- Facts learned.\n- Ran the tests\n## Claims\nnone'), refused('Ran the tests')],
+    ['bare Claims: with an empty tail moves lanes',
+      frame('## Done (verified)\n- Ran bun test — 137 pass\nClaims:\nThe w key probably switches views.'), null],
+    ['a Claims: bullet with an empty tail moves lanes',
+      frame('## Done (verified)\n- Ran bun test — 137 pass\n- Claims:\nThe w key probably switches views.'), null],
+    ['a bold Claims tail mid-lane is its own lane\'s claim and is exempt',
+      frame('## Done (verified)\n**Claims:** The w key probably switches views.\n- Ran bun test — 137 pass\n## Claims\nnone'), null],
+    ['a receipted commit line beside a declined call passes',
+      frame('## Done (verified)\n- commit a1b2c3d "engine: moves" — src/engine.pm; `pmt deploy` — Declined\n## Claims\nnone'), null],
+    ['the Claims-lane marker beside a receipted Done line stays untouched',
+      frame('## Done (verified)\n- Ran bun test — 137 pass\n## Claims\n- Claims: nothing new'), null],
+    ['the same label bullet beside a receipted Done line is refused by name',
+      frame('## Done (verified)\n- Ran bun test — 137 pass\n- Claims: nothing new\n## Claims\nnone'), refused('nothing new')],
+    ['a fully Claims fragment is untouched',
+      frame('## Done (verified)\nnone\n## Claims\n- Should work.\n- Claims: nothing new'), null],
+  ];
+  const wrong: string[] = [];
+  for (const [name, fragment, expected] of rows) {
+    const p = summaryProblem(fragment, 100);
+    const ok = expected === null
+      ? p === null
+      : typeof p === 'string' && p.includes(expected);
+    if (!ok) wrong.push(`${name}: expected ${expected ?? 'null'}, got ${JSON.stringify(p)}`);
+  }
+  expect(wrong).toEqual([]);
+});
+
+test('a commit receipt is hex letters beside digits — not a word, not a number run', () => {
+  // "decade", "123456" and "20261203" name no commit; a real abbreviation does.
+  expect(summaryProblem(lanes(['Shipped the decade fix']), 100)).toContain('Shipped the decade fix');
+  expect(summaryProblem(lanes(['commit 123456 — src/engine.pm']), 100)).toContain('commit 123456');
+  expect(summaryProblem(lanes(['commit 20261203 — src/engine.pm']), 100)).toContain('20261203');
+  expect(summaryProblem(lanes(['Shipped the parser fix in 4f2a9c1']), 100)).toBeNull();
+});
+
+test('a done line naming a commit by its hash carries its receipt', () => {
+  // The instruction names this shape itself: the commit (hash and subject) and the
+  // file path, or the commit named inline.
+  expect(summaryProblem(lanes(['commit a1b2c3d "engine: moves" — src/engine.pm']), 100)).toBeNull();
+  expect(summaryProblem(lanes(['Shipped the parser fix in 4f2a9c1']), 100)).toBeNull();
+  // The shape is a hash beside a commit or work word — not a bare statement, which
+  // stays refused.
+  expect(summaryProblem(lanes(['Ran the tests']), 100)).toContain('Ran the tests');
+  expect(summaryProblem(lanes(['Implemented the widget']), 100)).toContain('Implemented the widget');
+});
+
+test('a claims line needs no receipt', () => {
+  const p = summaryProblem(lanes(['none'], ['The w key probably switches views.']), 100);
+  expect(p).toBeNull();
+  // And an empty Done lane — nothing was verified here — says so silently.
+  expect(summaryProblem(lanes([], ['The w key probably switches views.']), 100)).toBeNull();
+});
+
+test('the sections carry both lanes', () => {
+  const text = compactionInstruction();
+  expect(text).toContain('## Done (verified)');
+  expect(text).toContain('## Claims');
+  expect(text).toMatch(/legal and honorable/);
+  expect(text).toMatch(/never a punishment/);
+});
 
 test('the instruction names every section, and asks for no question and no pleasantries', () => {
   const text = compactionInstruction();
@@ -27,7 +236,9 @@ test('a handoff with every section and a sensible size passes', () => {
 });
 
 test('headings are found loosely: bold, a colon, another case', () => {
-  const loose = '**Goal:** x\n**done**: y\nIN PROGRESS — z\nOpen questions: none\nFacts learned:\n- w';
+  // A heading that carries its statement in its tail answers for it: the `done` tail
+  // here names its result, and the tails of the other lanes need none.
+  const loose = '**Goal:** x\n**done**: y — bun test, 137 pass\nClaims: The w key probably switches views.\nIN PROGRESS — z\nOpen questions: none\nFacts learned:\n- w';
   expect(summaryProblem(loose, 100)).toBeNull();
 });
 
@@ -56,6 +267,11 @@ test('short is under 1% of the compacted tokens AND under the character floor', 
 test('the retry note says what was wrong', () => {
   expect(retryNote('it is too short')).toContain('it is too short');
   expect(retryNote('x')).toMatch(/again/);
+  // It names as many sections as the handoff has — never a hard-coded count.
+  expect(retryNote('x')).toContain(`all ${HANDOFF_SECTIONS.length} sections`);
+  // A Done line with no result moves to `Claims` — never dressed up.
+  expect(retryNote('its Done line "Ran the tests" carries no result behind it')).toContain('move the line to `Claims`');
+  expect(retryNote('x')).toMatch(/rather than dressing it up/);
 });
 
 test('tool-call markup is detected and stripped, closed or cut off', () => {
