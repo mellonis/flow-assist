@@ -237,9 +237,10 @@
     and a session saved before sources existed loads with none.
   - **Unassigned promises.** A source that leaves the plan without its item being
     `done` — `remove`, `clear`, or a `set` that omits the item — stays as an open
-    record beside the plan (`PromiseItem`: `{ source, text }`, `text` the item's last
-    text while it carried the source), one record per source: a second item sharing
-    it replaces the first, so two items sharing a source leave one promise. An item
+    record beside the plan when no other live item carries it (`PromiseItem`:
+    `{ source, text }`, `text` the item's last text while it carried the source), one
+    record per source: a second item sharing it replaces the first, so two items
+    sharing a source leave one promise once both are gone. An item
     `add`ed, `set` or `update`d naming a real source claims that source's open record
     back — the promise belongs to the plan again. An item moved to `<no source>` or
     another source releases the old one as an open record when no other live item

@@ -146,6 +146,10 @@ export function createPlan(): Plan {
   // A source is the same source ignoring case, as a target is the same text ignoring
   // case: a re-cased reference claims or releases the record it names.
   const sameSource = (a: string, b: string | undefined): boolean => !!b && (a === b || a.toLowerCase() === b.toLowerCase());
+  // A source another live item still carries is not unassigned: the inventory is only
+  // the design lines no task answers to.
+  const carried = (source: string, live: readonly TodoItem[]): boolean =>
+    live.some((t) => !!t.source && sameSource(source, t.source));
   const openPromises = (): PromiseItem[] => promises.filter((p) => !p.decision);
 
   // The visible inventory — the open records, in insertion order, each by the source
@@ -310,15 +314,15 @@ export function createPlan(): Plan {
         }
         items = next;
         // The sources the old plan carried and the new one does not: a dropped item's
-        // source becomes an open promise, and an item moved off a source releases it
-        // when no new item carries it. A source the new plan carries is claimed below,
-        // so a source still on a live item never sits in the inventory.
+        // source becomes an open promise when no new item carries it, and an item moved
+        // off a source releases it on the same condition. A source the new plan carries
+        // is claimed below.
         for (const gone of left) {
-          if (gone.status !== 'done' && gone.source) releasePromise(gone.source, gone.text);
+          if (gone.status !== 'done' && gone.source && !carried(gone.source, next)) releasePromise(gone.source, gone.text);
         }
         for (const [i, prev] of kept.entries()) {
           if (!prev?.source || sameSource(prev.source, next[i]!.source)) continue;
-          if (!next.some((t) => t.source && sameSource(prev.source!, t.source))) releasePromise(prev.source, prev.text);
+          if (!carried(prev.source, next)) releasePromise(prev.source, prev.text);
         }
         for (const item of next) claimPromise(item.source);
         if (!next.length) nextId = 1;
@@ -405,8 +409,7 @@ export function createPlan(): Plan {
         else delete item.source;
         // An item moved off its source returns that source to the inventory — with the
         // text it carried while it answered to it — when no other live item carries it.
-        if (priorSource && !sameSource(priorSource, named.source)
-          && !items.some((t) => t !== item && t.source && sameSource(priorSource, t.source))) {
+        if (priorSource && !sameSource(priorSource, named.source) && !carried(priorSource, items)) {
           releasePromise(priorSource, priorText);
         }
         claimPromise(named.source);
@@ -418,13 +421,18 @@ export function createPlan(): Plan {
         if ('error' in hit) return hit.error;
         const removed = items[hit.idx]!;
         items = items.filter((t) => t.id !== removed.id);
-        // A removed item that was not done leaves its source unassigned; a done item's
-        // source is closed by its claim and leaves nothing.
-        if (removed.status !== 'done' && removed.source) releasePromise(removed.source, removed.text);
+        // A removed item that was not done leaves its source unassigned when no other
+        // live item carries it; a done item's source is closed by its claim and leaves
+        // nothing.
+        if (removed.status !== 'done' && removed.source && !carried(removed.source, items)) {
+          releasePromise(removed.source, removed.text);
+        }
         notify?.();
         return `Plan item ${removed.id} (${removed.text}) removed.`;
       }
       if (action === 'clear') {
+        // Every item leaves, so nothing carries a source afterwards: each sourced item
+        // that was not done leaves its source, one record per source.
         for (const t of items) if (t.status !== 'done' && t.source) releasePromise(t.source, t.text);
         reset();
         notify?.();

@@ -425,6 +425,18 @@ test('deciding on nothing named is refused, and a decision without a reason is r
   expect(plan.promises()).toEqual([{ source: 'the unread counter', text: 'count it' }]);
 });
 
+test('removing one of two items sharing a source leaves no promise while the other carries it', () => {
+  const plan = createPlan();
+  plan.exec({ action: 'add', items: [
+    { text: 'count it', source: 'the unread counter' },
+    { text: 'draw it', source: 'the unread counter' },
+  ] });
+  plan.exec({ action: 'remove', id: 't1' });
+  // The sibling still answers to the source, so nothing is unassigned.
+  expect(plan.promises()).toEqual([]);
+  expect(plan.exec({ action: 'list' })).not.toContain('Unassigned promises');
+});
+
 test('two items sharing a source leave one promise when both drop', () => {
   const plan = createPlan();
   plan.exec({ action: 'add', items: [
@@ -432,10 +444,18 @@ test('two items sharing a source leave one promise when both drop', () => {
     { text: 'draw it', source: 'the unread counter' },
   ] });
   plan.exec({ action: 'remove', id: 't1' });
-  // One record per source: the shared source has one promise, with the last text.
-  expect(plan.promises()).toEqual([{ source: 'the unread counter', text: 'count it' }]);
+  expect(plan.promises()).toEqual([]); // the other item still carries it
   plan.exec({ action: 'remove', id: 't2' });
+  // Both gone: one record per source, with the last text.
   expect(plan.promises()).toEqual([{ source: 'the unread counter', text: 'draw it' }]);
+  // `clear` drops both at once and leaves the same one record.
+  const cleared = createPlan();
+  cleared.exec({ action: 'add', items: [
+    { text: 'count it', source: 'the unread counter' },
+    { text: 'draw it', source: 'the unread counter' },
+  ] });
+  cleared.exec({ action: 'clear' });
+  expect(cleared.promises()).toEqual([{ source: 'the unread counter', text: 'draw it' }]);
 });
 
 test('a decided promise whose source reappears is a new promise — the decision is not swallowed', () => {
