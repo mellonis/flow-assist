@@ -14,7 +14,8 @@
     "typecheck:src": "tsc --noEmit",
     "typecheck:tests": "tsc -p tsconfig.test.json",
     "test": "bun test",
-    "test:binary": "FLOW_ASSIST_BINARY_TEST=1 bun test src/__tests__/binary.test.ts"
+    "test:binary": "FLOW_ASSIST_BINARY_TEST=1 bun test src/__tests__/binary.test.ts",
+    "ui:check": "bun scripts/ui-frames.ts --expect"
   },
   "dependencies": {
     "@flow-assist/remote": "workspace:*",

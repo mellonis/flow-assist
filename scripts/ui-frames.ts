@@ -5,12 +5,19 @@
 //   bun scripts/ui-frames.ts --size 120x36 streaming
 //   bun scripts/ui-frames.ts --color input   # real ANSI colours, for your terminal
 //   bun scripts/ui-frames.ts --styles input  # colours spelled out per row, for a log or a diff
+//   bun scripts/ui-frames.ts --expect        # check the declarations (bun run ui:check)
 //
 // Each scenario boots the REAL app on a test backend, plays a scripted model
 // (no network, no key, no cost) and prints the frame at named checkpoints. It is
 // how a display change gets looked at before and after: the same script, the same
-// moments, two outputs to compare. It asserts nothing — behaviour belongs in the
-// tests, this is for eyes.
+// moments, two outputs to compare.
+//
+// Two modes. By default the script is for eyes: a checkpoint's declared expectations
+// print as verdict lines beside the frame and stop nothing. With `--expect` the same
+// run is a check: every declared string is verified against the frame at its
+// checkpoint, a scenario that declared nothing prints `no checks`, and the run ends
+// with its totals — exit 1 if any string missed, 0 if all held, 2 for an unknown
+// scenario or an explicit `--size` (the set is checked at its canonical size only).
 //
 // A model turn is a list of steps: text (streamed in chunks), a tool call, or a
 // `hold` that freezes the stream until the scenario releases it — which is how a
@@ -21,6 +28,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ScriptedModel, bootApp, settle, settleUntil } from '../src/__tests__/helpers/scripted.ts';
+import { checkCount, checkFrameExpect, heldLine, missedLines, noChecks, totalsLine, type FrameExpect } from '../src/__tests__/helpers/ui-expect.ts';
 import type { Make } from '../src/loader/plugin.ts';
 
 const argv = process.argv.slice(2);
@@ -28,7 +36,11 @@ const sizeAt = argv.indexOf('--size');
 const [W, H] = (sizeAt >= 0 ? argv[sizeAt + 1]! : '100x28').split('x').map(Number) as [number, number];
 const COLOR = argv.includes('--color');
 const STYLES = argv.includes('--styles');
+// `--expect` checks every declaration against the frame at the one canonical size, so
+// the regression set has a single frame shape to hold; the eyes modes may take any.
+const EXPECT = argv.includes('--expect');
 const wanted = argv.filter((a, i) => !a.startsWith('--') && !(sizeAt >= 0 && i === sizeAt + 1));
+if (EXPECT && sizeAt >= 0) { console.error('--expect checks the canonical size — drop --size'); process.exit(2); }
 
 // ─── styled output ────────────────────────────────────────────────────────────
 type CellStyle = { fg?: string; bg?: string; bold?: boolean; dim?: boolean; underline?: boolean; inverse?: boolean };
@@ -67,17 +79,38 @@ function styledFrame(buf: CellBuffer): string {
   return rows.join('\n');
 }
 
+// ─── the declarations ─────────────────────────────────────────────────────────
+// A checkpoint's declaration is checked against the text its frame prints, at the
+// moment it prints. `declared` counts one scenario's checks; `tally` is the run's,
+// for the line the gate exits on.
+const tally = { scenario: '', checks: 0, missed: 0 };
+let declared = 0;
+
+function report(title: string, expect: FrameExpect, text: string) {
+  const checks = checkCount(expect);
+  if (!checks) return;
+  declared += checks;
+  tally.checks += checks;
+  const verdict = checkFrameExpect(expect, text);
+  if (verdict.ok) { console.log(heldLine(tally.scenario, title, checks)); return; }
+  for (const line of missedLines(tally.scenario, title, verdict)) console.log(line);
+  tally.missed += verdict.missing.length + verdict.unexpected.length;
+}
+
 // ─── the rig ──────────────────────────────────────────────────────────────────
 // The chat opens as a window over the screen here, as in the tests (bootApp's default);
 // the `panel` scenarios dock it, at sizes of their own.
 async function boot(model: ScriptedModel, guests?: (make: Make) => never[], extra: Record<string, unknown> = {}, size?: { w: number; h: number; chatMode?: 'panel' | 'window' | 'full'; startDir?: string }) {
   const ui = await bootApp(model, size?.w ?? W, size?.h ?? H, guests, extra, { chatMode: size?.chatMode, startDir: size?.startDir });
-  const frame = (title: string) => {
+  const frame = (title: string, expect?: FrameExpect) => {
     const buf = ui.backend.lastBuffer;
-    if ((COLOR || STYLES) && buf) { console.log(`\n┏━━ ${title}\n${styledFrame(buf)}`); return; }
-    const lines = ui.backend.lastFrame.split('\n').map((l) => l.replace(/\s+$/, ''));
-    while (lines.length && !lines.at(-1)) lines.pop();
-    console.log(`\n┏━━ ${title}\n${lines.join('\n')}`);
+    if ((COLOR || STYLES) && buf) console.log(`\n┏━━ ${title}\n${styledFrame(buf)}`);
+    else {
+      const lines = ui.backend.lastFrame.split('\n').map((l) => l.replace(/\s+$/, ''));
+      while (lines.length && !lines.at(-1)) lines.pop();
+      console.log(`\n┏━━ ${title}\n${lines.join('\n')}`);
+    }
+    if (expect) report(title, expect, ui.backend.lastFrame);
   };
   return { ...ui, frame };
 }
@@ -441,7 +474,12 @@ const names = wanted.length ? wanted : Object.keys(scenarios);
 for (const name of names) {
   const run = scenarios[name];
   if (!run) { console.error(`unknown scenario "${name}" — have: ${Object.keys(scenarios).join(', ')}`); process.exit(2); }
+  tally.scenario = name;
+  declared = 0;
   console.log(`\n\n════════ ${name}${ownSize(name) ? '' : ` (${W}×${H})`} ════════`);
   await run();
+  if (EXPECT) for (const line of noChecks(declared)) console.log(line);
 }
-process.exit(0);
+if (!EXPECT) process.exit(0);
+console.log(`\n${totalsLine(names.length, tally.checks, tally.missed)}`);
+process.exit(tally.missed ? 1 : 0);
