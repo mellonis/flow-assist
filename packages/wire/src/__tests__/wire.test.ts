@@ -86,6 +86,12 @@ const requests: Record<string, Record<string, unknown>> = {
   pushPrompt: { n: 34, op: 'pushPrompt', id: 's1', line: '/notes open' },
   takeBackLast: { n: 35, op: 'takeBackLast', id: 's1' },
   restoreQueue: { n: 36, op: 'restoreQueue', id: 's1' },
+  shell: { n: 50, op: 'shell', id: 's1', cmd: 'bun test' },
+  'shell/background': { n: 51, op: 'shell', id: 's1', cmd: 'bun test &', background: true },
+  jobs: { n: 52, op: 'jobs', id: 's1' },
+  killJob: { n: 53, op: 'killJob', id: 's1', name: 'sh-1' },
+  shellEnv: { n: 54, op: 'shellEnv', id: 's1' },
+  recordInteractive: { n: 55, op: 'recordInteractive', id: 's1', record: { recording: 'hello\n', argv: ['echo hi'], result: { code: 0, ms: 12, recorded: true } } },
   newSession: { n: 40, op: 'newSession' },
   'newSession/carry': { n: 45, op: 'newSession', carry: { prompts: ['a question', '/notes open'], turn: 7, verb: 'Reading', drawnRows: [{ role: 'note', content: 'as drawn' }] } },
   close: { n: 41, op: 'close', id: 's1', kind: 'park' },
@@ -108,6 +114,8 @@ const replies: Record<string, Record<string, unknown>> = {
   takeBackLast: { n: 35, ok: true, text: 'next' },
   'takeBackLast/none': { n: 37, ok: true, text: null },
   restoreQueue: { n: 36, ok: true, texts: ['next', 'and then'] },
+  jobs: { n: 52, ok: true, jobs: [{ id: 'sh-1', command: 'sleep 30', state: 'running', running: true, ms: 10, lines: 0 }] },
+  shellEnv: { n: 54, ok: true, shellEnv: { cwd: '/project', env: { HOME: '/home/me', PATH: '/bin' } } },
   newSession: { n: 40, ok: true, id: 's1' },
   fork: { n: 42, ok: true, id: 's2' },
   engine: {
@@ -192,6 +200,15 @@ test("the engine state the wire carries names no environment, and the plan's sta
   expect(Object.keys(document.$defs.EngineState.properties).sort()).toEqual(['autoMode', 'plan', 'prompts', 'queue', 'shellCwd']);
   expect(Object.keys(document.$defs.EngineState.properties).some((k) => /env/i.test(k))).toBe(false);
   expect(document.$defs.TodoItem.properties.status.enum).toEqual(['pending', 'in_progress', 'done']);
+});
+
+test("the only environment on the wire is the shell world a terminal's !! runs in", () => {
+  const document = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as {
+    $defs: { ShellWorld: { properties: Record<string, unknown> }; JobRow: { properties: Record<string, unknown> } };
+  };
+  expect(Object.keys(document.$defs.ShellWorld.properties).sort()).toEqual(['cwd', 'env']);
+  // A job row names its command, never the world it ran in.
+  expect(Object.keys(document.$defs.JobRow.properties).some((k) => /env/i.test(k))).toBe(false);
 });
 
 test('the checked-in schema.json is what gen produces from the source', () => {

@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConnectionState, ConvDraw, ConversationInfo, EngineState, ForkOutcome, MarkReadOutcome, NewSessionCarry, RestoreQueueOutcome, RowData, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConnectionState, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, NewSessionCarry, RestoreQueueOutcome, RowData, ShellWorld, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -435,6 +435,65 @@ export class SocketBrainClient implements BrainClient {
       });
       this.push(body);
     });
+  }
+
+  // The person's shell runs on the brain: `!command` and `!cmd &` are one action, sent
+  // once — a frame lost with the connection is refused in the verb's name, never
+  // repeated (a command already on the wire is not started twice).
+  shell(id: string, cmd: string, opts?: { background?: boolean }): Promise<WriteOutcome> {
+    return this.writeOp('shell', { op: 'shell', id, cmd, ...(opts?.background ? { background: true } : {}) });
+  }
+
+  // The background shells of the conversation's subtree are a READ: a drop asks the
+  // daemon again on the next connection, and the answer is what the brain holds then.
+  jobs(id: string): Promise<JobRow[]> {
+    return new Promise<JobRow[]>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'jobs', id };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => resolve(Array.isArray(got.jobs) ? got.jobs as JobRow[] : []),
+        fail: reject,
+        lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
+  }
+
+  // A job the person ends goes out once, like every other write on this door.
+  killJob(id: string, name: string): Promise<WriteOutcome> {
+    return this.writeOp('killJob', { op: 'killJob', id, name });
+  }
+
+  // The world a terminal's `!!` runs in is a READ: the brain's answer belongs to the
+  // brain, so a reconnect asks it again rather than leaving the caller waiting.
+  shellEnv(id: string): Promise<ShellWorld> {
+    return new Promise<ShellWorld>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'shellEnv', id };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => {
+          const world = got.shellEnv as ShellWorld | undefined;
+          if (!world || typeof world.cwd !== 'string' || !world.env || typeof world.env !== 'object') {
+            reject(new Error('shellEnv: the daemon answered without the world'));
+            return;
+          }
+          resolve(world);
+        },
+        fail: reject,
+        lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
+  }
+
+  // The terminal's `!!` recording is an ACTION: it lands once, and a frame lost with the
+  // connection is refused, never re-sent (one run's recording is never landed twice).
+  recordInteractive(id: string, record: InteractiveRecord): Promise<WriteOutcome> {
+    return this.writeOp('recordInteractive', { op: 'recordInteractive', id, record });
   }
 
   // The engine's write verbs go out once and answer the write family's fate, as every

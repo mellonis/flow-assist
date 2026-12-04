@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Conversation } from '../conversation.ts';
+import { landInteractiveRun } from '../conversation-shell.ts';
+import { INTERACTIVE_ASK } from '../interactive.ts';
 import { readJournal } from '../journal.ts';
 import { journalPath } from '../sessions.ts';
 import { fakeDeps } from './conversation-deps.ts';
@@ -39,6 +41,39 @@ test('cd sticks inside the roots', async () => {
   const c = inRoot(root);
   await c.runShell('cd sub');
   expect(c.shell.cwd()).toBe(path.join(root, 'sub'));
+});
+
+test('a terminal !! recording lands as today\'s block, journal, history line and host ask', async () => {
+  const root = rootWithSub();
+  const sessions = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-sh-s-'));
+  const c = inRoot(root, sessions);
+  const sent: string[] = [];
+  c.send = ((text: string) => { sent.push(text); return Promise.resolve(true); }) as typeof c.send;
+  const fate = await landInteractiveRun(c, {
+    recording: 'Your name? Hello, Ruslan!\n',
+    argv: ['./greet.sh'],
+    result: { code: 1, ms: 1200, pwd: root, recorded: true },
+  });
+  expect(fate).toEqual({ ok: true });
+  expect(c.rows().at(-1)).toMatchObject({ role: 'shell', command: './greet.sh' });
+  expect(String(c.rows().at(-1)!.content)).toContain('‼ ./greet.sh');
+  expect(String(c.rows().at(-1)!.content)).toContain('Hello, Ruslan!');
+  expect(String(c.rows().at(-1)!.content)).toContain('exit 1');
+  expect(c.api.at(-1)).toMatchObject({ role: 'shell' });
+  expect(c.prompts).toEqual(['!!./greet.sh']);
+  expect(c.lastEnd).toMatchObject({ kind: 'interactive', outcome: 'done' });
+  await new Promise((r) => setTimeout(r, 10));
+  expect(sent).toEqual([INTERACTIVE_ASK]);
+  const lines = readJournal(journalPath(c.homes.get(c.sessionId)!, c.sessionId))!;
+  expect(lines.map((l) => l.t)).toEqual(['start', 'shell', 'shell-out', 'shell-end']);
+  expect(lines.find((l) => l.t === 'shell')).toMatchObject({ interactive: true, command: './greet.sh' });
+});
+
+test('a terminal !! upload is refused while the conversation already runs something', async () => {
+  const root = rootWithSub();
+  const c = inRoot(root);
+  c.busy = true;
+  expect(await landInteractiveRun(c, { recording: 'x\n', argv: ['echo hi'] })).toEqual({ refused: expect.stringContaining('busy') });
 });
 
 test('a stopped command ends stopped and leaves the queue to the chat', async () => {

@@ -19,7 +19,8 @@ import { completePath, completeSlash, listDirectory, type ChatCommandDef } from 
 import type { CompleteResult } from '../config/commands.js';
 import { redactDeep, redactSecrets } from '../assistant/secrets.js';
 import { copyTarget, copyToClipboard } from '../assistant/copy.js';
-import { cdChatTarget, realOf, shellAutoRun, shellRoots, startNote, tildePath } from '../assistant/shell.js';
+import { cdChatTarget, realOf, shellAutoRun, shellLimits, shellRoots, startNote, tildePath } from '../assistant/shell.js';
+import { runTerminalInteractive, type InteractiveDeps } from '../assistant/interactive.js';
 import {
   JOURNAL_DAYS, KEEP_SESSIONS, acquireLock, cutTitle, journalPath, subJournalPath, listSessions, loadSession, lockPath,
   pickToContinue, projectSessions, pruneSessions, sessionFingerprint,
@@ -1739,10 +1740,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // turn for the inbox, or one a run's end sent for a queued message, leaves
               // whatever is being typed, or recalled, as it is.
               if (!ev.fromInbox && !ev.steered) { histAt.current = null; histShown.current = ''; }
-              // Neither the host's ask nor a follow-up turn came from the field: whatever is
-              // being typed there (keys pressed right as the program handed the terminal
-              // back, a half-written message) stays.
-              if (!ev.hostAsk && !ev.fromInbox && !ev.steered) { setInput(''); inputRef.current = ''; setCursor(0); }
+              // Neither the host's ask, a follow-up turn, nor a `!!` landed from the
+              // terminal came from the field: whatever is being typed there (keys pressed
+              // right as the program handed the terminal back, a half-written message)
+              // stays.
+              if (!ev.hostAsk && !ev.fromInbox && !ev.steered && !ev.prepared) { setInput(''); inputRef.current = ''; setCursor(0); }
               // The error line says how the last run ended; a follow-up turn that is not the
               // person's own leaves it on screen.
               if (!ev.steered) setError(null);
@@ -1791,17 +1793,46 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           };
 
           // `!command` / `!!command`: refused while anything runs, and said how to use when empty
-          // (the chat's own words); the conversation runs it (src/assistant/conversation-shell.ts).
+          // (the chat's own words). `!` and `!cmd &` run on the brain (`client.shell`); `!!`
+          // hands the TERMINAL to the program, with the brain's directory and environment
+          // (`shellEnv`) and its recording uploaded as data (`recordInteractive`).
           const runShellCommand = (cmd: string, interactive = false): void => {
-            if (conv.busy && (interactive || backgroundCommand(cmd) === null)) { setError('an answer or a command is still running — wait, or stop it with Esc'); return; }
+            const target = conv;
+            const id = target.key;
+            if (target.busy && (interactive || backgroundCommand(cmd) === null)) { setError('an answer or a command is still running — wait, or stop it with Esc'); return; }
             if (!cmd) { setError(interactive ? '!! runs an interactive program with the terminal — e.g. !!git add -p' : '! runs a shell command — e.g. !git status'); return; }
-            // A trailing `&` starts a background shell: the field is free at once.
+            // A trailing `&` starts a background shell: the field is free at once. A start the
+            // brain refuses keeps the typed line, as a foreground refusal does.
             const background = interactive ? null : backgroundCommand(cmd);
             if (background !== null) {
-              if (conv.runBackground(background, cmd)) { setField(''); setError(null); setBangLevel(0); }
+              void client.shell(id, cmd, { background: true }).then((fate) => {
+                // The answer belongs to the conversation that ASKED: a /resume in between leaves
+                // another session's field in front, and this refusal is not its.
+                if (convRef.current?.key !== id) return;
+                if ('refused' in fate) { setError(fate.refused); return; }
+                setField(''); setError(null); setBangLevel(0);
+              });
               return;
             }
-            void conv.runShell(cmd, interactive);
+            if (interactive) {
+              // The terminal is the program's from here; the field empties as a `!command`'s
+              // does, and the brain hears nothing until the recording comes back.
+              setField(''); setError(null); setBangLevel(0);
+              const svc = host.services as { suspend?: <T>(fn: () => T | Promise<T>) => Promise<T>; interactive?: InteractiveDeps };
+              void runTerminalInteractive(client, id, cmd, {
+                maxChars: shellLimits(host.config as { shell?: unknown }).maxChars,
+                suspend: svc.suspend ?? (async (fn) => fn()),
+                ...(svc.interactive ? { deps: svc.interactive } : {}),
+              }).then((fate) => {
+                if (convRef.current?.key !== id) return;
+                if ('refused' in fate) setError(fate.refused);
+              });
+              return;
+            }
+            void client.shell(id, cmd).then((fate) => {
+              if (convRef.current?.key !== id) return;
+              if ('refused' in fate) setError(fate.refused);
+            });
           };
 
           // ── in-chat commands ── `/context` says how full the model's context is,

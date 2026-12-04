@@ -927,6 +927,141 @@
       ],
       "type": "object"
     },
+    "InteractiveRecord": {
+      "additionalProperties": {},
+      "description": "A terminal's `!!` recording and how the run ended.",
+      "properties": {
+        "argv": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "recording": {
+          "type": "string"
+        },
+        "result": {
+          "additionalProperties": {},
+          "properties": {
+            "code": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "cut": {
+              "type": "number"
+            },
+            "error": {
+              "type": "string"
+            },
+            "ms": {
+              "type": "number"
+            },
+            "pwd": {
+              "type": "string"
+            },
+            "recorded": {
+              "type": "boolean"
+            },
+            "signal": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "recording",
+        "argv"
+      ],
+      "type": "object"
+    },
+    "JobRow": {
+      "additionalProperties": {},
+      "description": "One background shell as a client lists it: its name, command, state, age and line count.",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lines": {
+          "type": "number"
+        },
+        "ms": {
+          "type": "number"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "command",
+        "state",
+        "running",
+        "ms",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "JobsRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "jobs",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "KillJobRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "const": "killJob",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
     "MarkReadRequest": {
       "additionalProperties": {},
       "properties": {
@@ -1055,6 +1190,12 @@
         "id": {
           "type": "string"
         },
+        "jobs": {
+          "items": {
+            "$ref": "#/$defs/JobRow"
+          },
+          "type": "array"
+        },
         "n": {
           "type": "number"
         },
@@ -1076,6 +1217,9 @@
             "$ref": "#/$defs/SessionRow"
           },
           "type": "array"
+        },
+        "shellEnv": {
+          "$ref": "#/$defs/ShellWorld"
         },
         "snapshot": {
           "$ref": "#/$defs/BrainSnapshot"
@@ -1268,6 +1412,34 @@
       },
       "required": [
         "text"
+      ],
+      "type": "object"
+    },
+    "RecordInteractiveRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "recordInteractive",
+          "type": "string"
+        },
+        "record": {
+          "$ref": "#/$defs/InteractiveRecord"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "record"
       ],
       "type": "object"
     },
@@ -1761,6 +1933,84 @@
         "running",
         "ms",
         "lines"
+      ],
+      "type": "object"
+    },
+    "ShellEnvRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "shellEnv",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ShellRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "background": {
+          "type": "boolean"
+        },
+        "cmd": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "shell",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "cmd"
+      ],
+      "type": "object"
+    },
+    "ShellWorld": {
+      "additionalProperties": {},
+      "description": "The directory and environment a terminal's `!!` runs in.",
+      "properties": {
+        "cwd": {
+          "type": "string"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "cwd",
+        "env"
       ],
       "type": "object"
     },
@@ -2403,6 +2653,21 @@
         },
         {
           "$ref": "#/$defs/RestoreQueueRequest"
+        },
+        {
+          "$ref": "#/$defs/ShellRequest"
+        },
+        {
+          "$ref": "#/$defs/JobsRequest"
+        },
+        {
+          "$ref": "#/$defs/KillJobRequest"
+        },
+        {
+          "$ref": "#/$defs/ShellEnvRequest"
+        },
+        {
+          "$ref": "#/$defs/RecordInteractiveRequest"
         }
       ]
     },

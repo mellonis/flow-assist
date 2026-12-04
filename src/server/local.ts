@@ -17,8 +17,10 @@ import { pushHistory } from '../assistant/prompt-history.js';
 import type { ChatMsg, PendingConfirm } from '../assistant/conversation-types.js';
 import { bySomeone, closeSession, cutTitle, dropEmptyDirs, listSessions, moveSessionToProject, removeSession, renameSession, searchText, sessionRows, sessionTitle, type SessionInfo, type SessionRow } from '../assistant/sessions.js';
 import { cleanCutApi, closeOpenTurn } from '../assistant/btw.js';
+import { backgroundCommand } from '../assistant/background-bang.js';
+import { landInteractiveRun, startBackgroundShell } from '../assistant/conversation-shell.js';
 import { redactSecrets } from '../assistant/secrets.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ForkOutcome, MarkReadOutcome, NewSessionCarry, QueuedData, RestoreQueueOutcome, RowData, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, NewSessionCarry, QueuedData, RestoreQueueOutcome, RowData, ShellWorld, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import { emptyDraw } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
@@ -512,6 +514,78 @@ export class LocalBrainClient implements BrainClient {
       autoMode: c.autoMode,
       shellCwd: c.shell.cwd(),
     };
+  }
+
+  // ── the person's own shell, where the brain runs it
+  // `!command` and `!cmd &`: the conversation's own directory, roots and process. The
+  // foreground run is started and answered as accepted (its rows and end go down the
+  // stream); a background one answers the job's start or the refusal its own words.
+  async shell(id: string, cmd: string, opts: { background?: boolean } = {}): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (!id) return { refused: 'shell: an id is required' };
+      if (typeof cmd !== 'string' || !cmd.trim()) return { refused: 'shell: a command is required' };
+      const c = this.session('shell', id);
+      if (opts.background) {
+        const command = backgroundCommand(cmd);
+        if (command === null) return { refused: 'shell: a background command ends with &' };
+        return startBackgroundShell(c, command, cmd);
+      }
+      // A foreground command is refused while the conversation works, as the field's own
+      // check is; a background one is not — the field is free at once.
+      if (c.busy) return { refused: 'shell: an answer or a command is still running — wait, or stop it with Esc' };
+      void c.runShell(cmd);
+      return { ok: true };
+    });
+  }
+
+  // The background shells this conversation and its children hold: running and the last
+  // twenty that ended, each under the name the tree draws (`sh-1`).
+  async jobs(id: string): Promise<JobRow[]> {
+    const c = this.session('jobs', id);
+    const rows: JobRow[] = [];
+    const walk = (x: Conversation): void => {
+      for (const job of [...x.jobs.values(), ...x.endedShellJobs]) {
+        rows.push({ id: job.id, command: job.command, state: job.statusText, running: job.running, ms: job.ms, lines: job.lines });
+      }
+      for (const child of x.children) walk(child);
+    };
+    walk(c);
+    return rows;
+  }
+
+  // A job the person ends: the running one the subtree holds under that name, as their
+  // own kill. A name nothing runs is refused, never a quiet success.
+  async killJob(id: string, name: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (!id) return { refused: 'killJob: an id is required' };
+      if (typeof name !== 'string' || !name) return { refused: 'killJob: a job name is required' };
+      const c = this.session('killJob', id);
+      const found = c.jobByKey(`job:${name}`);
+      if (!found) return { refused: `killJob: no job ${name} runs here` };
+      if (!found.owner.killJob(found.job, 'person')) return { refused: `killJob: ${name} is not running` };
+      return { ok: true };
+    });
+  }
+
+  // The world a terminal's `!!` runs in: the brain's shell directory and the person's own
+  // whole environment. This is the one reply that carries an environment; the engine
+  // read beside it still names the directory alone.
+  async shellEnv(id: string): Promise<ShellWorld> {
+    const c = this.session('shellEnv', id);
+    const env: Record<string, string> = {};
+    for (const [name, value] of Object.entries(process.env)) if (typeof value === 'string') env[name] = value;
+    return { cwd: c.shell.cwd(), env };
+  }
+
+  // The recording a terminal's `!!` made: landed exactly as an in-process run lands, its
+  // turn and its outcome the brain's.
+  async recordInteractive(id: string, record: InteractiveRecord): Promise<WriteOutcome> {
+    try {
+      const c = this.session('recordInteractive', id);
+      return await landInteractiveRun(c, record);
+    } catch (e) {
+      return { refused: `recordInteractive: ${e instanceof Error ? e.message : String(e)}` };
+    }
   }
 
   // The auto mode is the conversation's (and rides its session file): the three rungs the

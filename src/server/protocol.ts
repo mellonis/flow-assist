@@ -62,6 +62,48 @@ export interface EndData {
 
 // ─── what the read side lists ───────────────────────────────────────────────
 
+// One background shell as a client lists it: its name (`sh-1`), the command, how it
+// stands (`running`, `exited 3`, `killed (person)`), and how long and how many lines it
+// has printed. The tree's `ShellData` carries the same words for the row it draws.
+export interface JobRow {
+  id: string;
+  command: string;
+  state: string;
+  running: boolean;
+  ms: number;
+  lines: number;
+}
+
+// The world a terminal's `!!` runs in, read from the brain: the conversation's shell
+// directory and the environment its commands start from. This is the ONE reply that
+// carries an environment, and only the `!!` spawn reads it: the person's own program
+// keeps the whole environment, while every other reply (the engine state, a job row)
+// names the directory alone.
+export interface ShellWorld {
+  cwd: string;
+  env: Record<string, string>;
+}
+
+// What the terminal reports when its `!!` program comes back: the cleaned, redacted
+// recording, the command as the person typed it (one shell line per argv entry, so the
+// brain never re-parses it), and how the run ended. The recording is capped where every
+// interactive recording already is (`shell.maxChars`) and is the text `recall` stubs
+// later — the verb invents no second cap. `result` is absent for a client that can only
+// say what was recorded.
+export interface InteractiveRecord {
+  recording: string;
+  argv: string[];
+  result?: {
+    code?: number | null;
+    signal?: string;
+    error?: string;
+    ms?: number;
+    pwd?: string;
+    cut?: number;
+    recorded?: boolean;
+  };
+}
+
 // How a conversation reads to the picker: `working` — a turn, a command or a child of it
 // at work; `waiting` — a y/n or a question for the person; `done` — an answer nobody has
 // read; `idle` — neither.
@@ -403,6 +445,25 @@ export interface BrainClient {
   // for at once — the chat leaves a session knowing its file holds what it showed. A
   // conversation with nothing said writes nothing, its own state.
   persist(id: string): Promise<WriteOutcome>;
+  // The person's own `!command` and `!cmd &`, run where the brain runs: its directory,
+  // its roots and its process. The block and its output cross the stream as today's
+  // `shell`/`shell-out`/`shell-end` rows; the answer says only whether the verb took the
+  // command up. `background` starts the job (`cmd` is the line as typed, its trailing `&`
+  // included) and leaves the field free.
+  shell(id: string, cmd: string, opts?: { background?: boolean }): Promise<WriteOutcome>;
+  // The background shells of the conversation and the conversations below it: running
+  // ones and the last twenty that ended, each under the name the tree draws.
+  jobs(id: string): Promise<JobRow[]>;
+  // Ends a running background shell of the conversation's subtree, as the person's own
+  // kill. A name nothing runs is refused in the verb's own words.
+  killJob(id: string, name: string): Promise<WriteOutcome>;
+  // The world a terminal's `!!` runs in — the one reader of a conversation's environment.
+  // It is a read: a reconnect asks again for the brain's directory and environment.
+  shellEnv(id: string): Promise<ShellWorld>;
+  // The recording a terminal's `!!` made, landed on the brain exactly as an in-process
+  // interactive run lands: its block, its history line, its journal lines and the host's
+  // `INTERACTIVE_ASK` follow-up turn. A conversation already running something refuses it.
+  recordInteractive(id: string, record: InteractiveRecord): Promise<WriteOutcome>;
   enqueue(id: string, text: string): void;
   // The engine state the screen reads: the plan snapshot, the prompt history, the queued
   // texts, the auto mode and the shell's working directory, in one answer. A read of a

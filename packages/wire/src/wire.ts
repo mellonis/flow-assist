@@ -21,6 +21,15 @@ const ShellData = z.looseObject({
   lines: z.number(),
 }).meta({ id: 'ShellData', description: 'What a background shell adds to its tree node.' });
 
+const JobRow = z.looseObject({
+  id: z.string(),
+  command: z.string(),
+  state: z.string(),
+  running: z.boolean(),
+  ms: z.number(),
+  lines: z.number(),
+}).meta({ id: 'JobRow', description: 'One background shell as a client lists it: its name, command, state, age and line count.' });
+
 const TreeNodeData = z.looseObject({
   key: z.string(),
   label: z.string(),
@@ -230,6 +239,32 @@ const EngineState = z.looseObject({
   shellCwd: z.string(),
 }).meta({ id: 'EngineState', description: "A conversation's plan, prompt history, queue, auto mode and shell cwd." });
 
+// The world a terminal's `!!` runs in: the brain's shell directory and the environment
+// its commands start from. The ONE reply that carries an environment, read only by the
+// `!!` spawn; every other read names the directory alone.
+const ShellWorld = z.looseObject({
+  cwd: z.string(),
+  env: z.record(z.string(), z.string()),
+}).meta({ id: 'ShellWorld', description: "The directory and environment a terminal's `!!` runs in." });
+
+// What the terminal reports when its `!!` program comes back: the cleaned, redacted
+// recording, the command as the person typed it (one shell line per argv entry), and how
+// the run ended. The recording is capped where every interactive recording already is —
+// `shell.maxChars` — so the verb adds no cap of its own.
+const InteractiveRecord = z.looseObject({
+  recording: z.string(),
+  argv: z.array(z.string()),
+  result: z.looseObject({
+    code: z.number().nullable().optional(),
+    signal: z.string().optional(),
+    error: z.string().optional(),
+    ms: z.number().optional(),
+    pwd: z.string().optional(),
+    cut: z.number().optional(),
+    recorded: z.boolean().optional(),
+  }).optional(),
+}).meta({ id: 'InteractiveRecord', description: "A terminal's `!!` recording and how the run ended." });
+
 // ─── the live stream ────────────────────────────────────────────────────────
 
 const RowsEvent = z.looseObject({ type: z.literal('rows'), id: z.string(), rows: z.array(RowData) }).meta({ id: 'RowsEvent' });
@@ -392,6 +427,15 @@ const PushPromptRequest = request({ op: z.literal('pushPrompt'), id: z.string(),
 // boundary like every line that leaves the daemon.
 const TakeBackLastRequest = request({ op: z.literal('takeBackLast'), id: z.string() }).meta({ id: 'TakeBackLastRequest' });
 const RestoreQueueRequest = request({ op: z.literal('restoreQueue'), id: z.string() }).meta({ id: 'RestoreQueueRequest' });
+// The shell: the person's `!command` runs on the brain (its directory, roots and
+// process); `!cmd &` is the same verb with `background`, `cmd` the line as typed. `jobs`
+// and `killJob` list and end the background shells; `shellEnv` is the one read of the
+// world `!!` runs in; `recordInteractive` lands a terminal `!!` recording as data.
+const ShellRequest = request({ op: z.literal('shell'), id: z.string(), cmd: z.string(), background: z.boolean().optional() }).meta({ id: 'ShellRequest' });
+const JobsRequest = request({ op: z.literal('jobs'), id: z.string() }).meta({ id: 'JobsRequest' });
+const KillJobRequest = request({ op: z.literal('killJob'), id: z.string(), name: z.string() }).meta({ id: 'KillJobRequest' });
+const ShellEnvRequest = request({ op: z.literal('shellEnv'), id: z.string() }).meta({ id: 'ShellEnvRequest' });
+const RecordInteractiveRequest = request({ op: z.literal('recordInteractive'), id: z.string(), record: InteractiveRecord }).meta({ id: 'RecordInteractiveRequest' });
 
 export const WireRequest = z.discriminatedUnion('op', [
   SnapshotRequest, AttachRequest, SubscribeRequest, EventsRequest,
@@ -402,6 +446,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   AskConfirmRequest, AskUserRequest, EnqueueRequest, ResumeRequest, PostRequest,
   EngineRequest, SetAutoModeRequest, HoldQueueRequest, ReleaseQueueRequest, PushPromptRequest,
   TakeBackLastRequest, RestoreQueueRequest,
+  ShellRequest, JobsRequest, KillJobRequest, ShellEnvRequest, RecordInteractiveRequest,
 ]).meta({ id: 'WireRequest', description: 'One request: a verb and its arguments, matched to its reply by `n`.' });
 
 // ─── the answer ─────────────────────────────────────────────────────────────
@@ -417,6 +462,8 @@ const OkReply = z.looseObject({
   sessions: z.array(SessionRow).optional(),
   state: AskState.optional(),
   engine: EngineState.optional(),
+  jobs: z.array(JobRow).optional(),
+  shellEnv: ShellWorld.optional(),
   // A queue exit's answer: the line ↑ took back (null — nothing was queued) or the texts a
   // failed run handed to the field.
   text: z.string().nullable().optional(),

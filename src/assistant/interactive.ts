@@ -24,6 +24,7 @@ import { redactSecrets } from './secrets.js';
 import type { ShellResult } from './shell.js';
 import { sanitizeViewText } from './views.js';
 import { withPwdTrailer } from './shell.js';
+import type { InteractiveRecord, ShellWorld } from '../server/protocol.js';
 
 // What the model is asked once an interactive run is recorded. It goes as the
 // person's message (the host's, and drawn as such), after the recording.
@@ -240,6 +241,10 @@ export interface InteractiveDeps {
 }
 export interface InteractiveOptions {
   cwd: string;
+  // The environment the program starts from; absent — this process's whole one. The
+  // terminal's `!!` passes the brain's own environment here (`shellEnv`), so both bang
+  // levels run in the same world.
+  env?: Record<string, string>;
   // Hands the terminal over for the duration of `fn` (flowtty's `suspend`).
   suspend: <T>(fn: () => T | Promise<T>) => Promise<T>;
   maxChars: number; // how much of the recording's END the model is given (shell.maxChars)
@@ -289,7 +294,7 @@ export async function runInteractive(cmd: string, opts: InteractiveOptions, deps
     const t0 = Date.now();
     // The signals are held around the WHOLE hand-over — taken before the terminal
     // goes and given back only after it is the app's again.
-    const outcome = await holdSignals(signals, () => opts.suspend(() => spawnFn(run.file, run.args, { cwd: opts.cwd, env: process.env })));
+    const outcome = await holdSignals(signals, () => opts.suspend(() => spawnFn(run.file, run.args, { cwd: opts.cwd, env: opts.env ?? process.env })));
     const ms = Date.now() - t0;
     let raw = '';
     let skipped = 0;
@@ -317,5 +322,56 @@ export async function runInteractive(cmd: string, opts: InteractiveOptions, deps
     return { recorded: !!flavor && !outcome.error, result };
   } finally {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* a temp dir */ }
+  }
+}
+
+// ── The terminal's half (a client of a brain) ───────────────────────────────
+// What the terminal's `!!` needs of its brain: the world to run in, and the door its
+// recording lands through. The brain's `shellEnv` is the only reader of a conversation's
+// environment, and `recordInteractive` is the only way a recording becomes the brain's.
+export interface InteractiveWire {
+  shellEnv(id: string): Promise<ShellWorld>;
+  recordInteractive(id: string, record: InteractiveRecord): Promise<{ ok: true } | { refused: string }>;
+}
+
+export interface TerminalInteractiveOptions {
+  maxChars: number;
+  suspend: <T>(fn: () => T | Promise<T>) => Promise<T>;
+  deps?: InteractiveDeps;
+}
+
+// `!!` on the terminal: ask the brain for its directory and environment, hand the
+// terminal to the program, and give the recording back as data. The turn the recording
+// opens is the brain's; this side owns the TTY and nothing the conversation keeps.
+export async function runTerminalInteractive(
+  wire: InteractiveWire, id: string, cmd: string, opts: TerminalInteractiveOptions,
+): Promise<{ ok: true } | { refused: string }> {
+  let world: ShellWorld;
+  try {
+    world = await wire.shellEnv(id);
+  } catch (e) {
+    return { refused: `!!: the brain did not hand over its shell: ${(e as Error).message}` };
+  }
+  try {
+    const run = await runInteractive(cmd, { cwd: world.cwd, env: world.env, maxChars: opts.maxChars, suspend: opts.suspend }, opts.deps ?? {});
+    const r = run.result;
+    return await wire.recordInteractive(id, {
+      recording: r.output,
+      // The shell line the person typed is ONE entry: the brain never re-parses it.
+      argv: [cmd],
+      result: {
+        code: r.code,
+        ms: r.ms,
+        cut: r.cut,
+        recorded: run.recorded,
+        ...(r.error ? { error: r.error } : {}),
+        ...(r.signal ? { signal: r.signal } : {}),
+        ...(r.pwd ? { pwd: r.pwd } : {}),
+      },
+    });
+  } catch (e) {
+    // A program that could not be started, or a brain that could not take the
+    // recording: the terminal's run leaves nothing behind, and the person is told.
+    return { refused: `!!: ${(e as Error).message}` };
   }
 }

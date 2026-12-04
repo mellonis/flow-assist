@@ -42,7 +42,7 @@ import { createPluginRepo, type PluginRepo } from '../loader/repo.js';
 import { fetchPluginFromRegistry } from '../loader/registry-download.js';
 import { projectRoot, availableDir, enabledDir } from '../install.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../views/modals.js';
-import type { AnswerOutcome, BrainEvent, NewSessionCarry, SkillSend, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
+import type { AnswerOutcome, BrainEvent, InteractiveRecord, NewSessionCarry, SkillSend, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
 
 // The built-in modal renderers, as `main` hands them to the loader: a plugin whose shape
 // draws a view reads them, and a daemon loads plugins the same way the TUI does.
@@ -204,6 +204,17 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // to. A request that is not an object is refused by the verb that wanted it.
     const askState = (raw: unknown): AskState | null =>
       raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as AskState : null;
+    // The terminal's `!!` upload: the recording and the command's argv are required, the
+    // run's own result optional. A shape the brain cannot land is refused by name before
+    // it reaches the conversation.
+    const interactiveRecord = (raw: unknown): InteractiveRecord | string => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'recordInteractive: the recording is required';
+      const r = raw as { recording?: unknown; argv?: unknown; result?: unknown };
+      if (typeof r.recording !== 'string') return 'recordInteractive: recording must be a string';
+      if (!Array.isArray(r.argv) || r.argv.some((a) => typeof a !== 'string')) return 'recordInteractive: argv must be an array of strings';
+      if (r.result !== undefined && (!r.result || typeof r.result !== 'object' || Array.isArray(r.result))) return 'recordInteractive: result must be an object';
+      return raw as InteractiveRecord;
+    };
     // Who wrote a message into a living session, as the wire states it. This is a CLAIM,
     // not a proof: a same-user process can forge it (the socket is 0600 in the host state
     // dir, so the boundary is the machine's user by construction). What the check stops is
@@ -454,6 +465,54 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // leaves this process like every other line — redacted first.
             if (!id) { refuse(peer, n, 'engine: an id is required'); return; }
             answer(peer, n, { engine: redactDeep(await hub!.engine(id)) });
+            return;
+          }
+          case 'shell': {
+            // The person's `!command` and `!cmd &` run on the brain: its directory, its
+            // roots, its process. The rows and the end go down the stream; the reply says
+            // only whether the verb took the command up.
+            if (!id) { refuse(peer, n, 'shell: an id is required'); return; }
+            if (typeof req.cmd !== 'string') { refuse(peer, n, 'shell: a command is required'); return; }
+            const took = await hub!.shell(id, req.cmd, req.background === true ? { background: true } : {});
+            if ('refused' in took) refuse(peer, n, redactSecrets(took.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'jobs': {
+            // The background shells of the conversation's subtree: a read, redacted like
+            // every line that leaves this process (a command may carry a pasted secret).
+            if (!id) { refuse(peer, n, 'jobs: an id is required'); return; }
+            answer(peer, n, { jobs: redactDeep(await hub!.jobs(id)) });
+            return;
+          }
+          case 'killJob': {
+            // The person ends a background shell of the conversation's subtree.
+            if (!id) { refuse(peer, n, 'killJob: an id is required'); return; }
+            if (typeof req.name !== 'string' || !req.name) { refuse(peer, n, 'killJob: a job name is required'); return; }
+            const killed = await hub!.killJob(id, req.name);
+            if ('refused' in killed) refuse(peer, n, redactSecrets(killed.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'shellEnv': {
+            // The world a terminal's `!!` runs in — the ONE read that carries an
+            // environment, and the one reply that is not redacted: a value replaced by
+            // its mark would run the person's program with a mark for its token. The
+            // socket is the user's own (0600, in the host state dir).
+            if (!id) { refuse(peer, n, 'shellEnv: an id is required'); return; }
+            answer(peer, n, { shellEnv: await hub!.shellEnv(id) });
+            return;
+          }
+          case 'recordInteractive': {
+            // The terminal's `!!` came back: its recording lands on the brain as data,
+            // with the same block, journal lines and follow-up ask an in-process run
+            // leaves. The upload's shape is checked by name before the brain sees it.
+            if (!id) { refuse(peer, n, 'recordInteractive: an id is required'); return; }
+            const record = interactiveRecord(req.record);
+            if (typeof record === 'string') { refuse(peer, n, record); return; }
+            const landed = await hub!.recordInteractive(id, record);
+            if ('refused' in landed) refuse(peer, n, redactSecrets(landed.refused));
+            else answer(peer, n);
             return;
           }
           case 'setAutoMode': {

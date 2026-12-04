@@ -13,7 +13,8 @@ import { capConsoleData, renderConsole } from '../console-view';
 import { Conversation } from '../conversation.ts';
 import { withPwdTrailer } from '../shell';
 import { sessionTitle } from '../sessions';
-import { cleanRecording, flavorFrom, holdSignals, INTERACTIVE_ASK, readTail, runInteractive, scriptCommand, type InteractiveSpawn } from '../interactive';
+import { cleanRecording, flavorFrom, holdSignals, INTERACTIVE_ASK, readTail, runInteractive, runTerminalInteractive, scriptCommand, type InteractiveSpawn, type InteractiveWire } from '../interactive';
+import type { InteractiveRecord } from '../../server/protocol.ts';
 import { fakeDeps } from './conversation-deps.ts';
 
 const ESC = '\u001b';
@@ -287,6 +288,49 @@ test('runInteractive reports a program killed by a signal as that signal', async
   expect(r.result.code).toBeNull();
   expect(r.result.signal).toBe('SIGKILL');
   expect(r.result.output).toBe('partial');
+});
+
+test('runInteractive starts the program in the directory and the environment it is given', async () => {
+  let seen: { cwd: string; env: NodeJS.ProcessEnv } | null = null;
+  const spawn: InteractiveSpawn = async (_f, args, opts) => {
+    seen = opts;
+    fs.writeFileSync(args[1]!, 'ok\r\n');
+    return { code: 0, signal: null };
+  };
+  await runInteractive('env', {
+    cwd: '/brain/world',
+    env: { PATH: '/brain/bin', MARK: 'from-the-brain' },
+    suspend: async (fn) => fn(),
+    maxChars: 100,
+  }, { detect: () => 'bsd', spawn, signals: new EventEmitter() });
+  expect(seen!.cwd).toBe('/brain/world');
+  expect(seen!.env.MARK).toBe('from-the-brain');
+  // `!!` keeps the person's own environment: no pager or prompt guard is added here.
+  expect(seen!.env.PAGER).toBeUndefined();
+});
+
+test('the terminal half of !!: the world comes from the brain and the recording goes back as data', async () => {
+  const calls: Array<{ cwd: string; mark: string | undefined }> = [];
+  const spawn: InteractiveSpawn = async (_f, args, { cwd, env }) => {
+    calls.push({ cwd, mark: env.MARK });
+    fs.writeFileSync(args[1]!, `in ${cwd}\r\n`);
+    return { code: 3, signal: null };
+  };
+  const records: Array<{ id: string; record: InteractiveRecord }> = [];
+  const wire: InteractiveWire = {
+    shellEnv: async (id) => ({ cwd: `/brain/${id}`, env: { MARK: 'brain-env' } }),
+    recordInteractive: async (id, record) => { records.push({ id, record }); return { ok: true }; },
+  };
+  const fate = await runTerminalInteractive(wire, 's1', 'echo hi', {
+    maxChars: 1000,
+    suspend: async (fn) => fn(),
+    deps: { detect: () => 'bsd', spawn, signals: new EventEmitter() },
+  });
+  expect(fate).toEqual({ ok: true });
+  expect(calls).toEqual([{ cwd: '/brain/s1', mark: 'brain-env' }]);
+  expect(records).toHaveLength(1);
+  expect(records[0]!.id).toBe('s1');
+  expect(records[0]!.record).toMatchObject({ argv: ['echo hi'], recording: 'in /brain/s1', result: { code: 3, recorded: true } });
 });
 
 test('a stopped !!command reaches the boundary: one turn-end, the queue runs, no ask turn', async () => {

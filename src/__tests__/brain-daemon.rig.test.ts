@@ -9,13 +9,25 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SocketBrainClient, type ConnectFn } from '../server/client';
-import type { BrainEvent } from '../server/protocol';
+import type { BrainEvent, JobRow } from '../server/protocol';
 import { askKey } from '../assistant/ask';
+import { INTERACTIVE_ASK } from '../assistant/interactive';
 import { acquireLock, newSessionId, releaseLock } from '../assistant/sessions';
 import { settleUntil as settleUntilShared } from './helpers/scripted';
 import { homeIn, listTree, sessionFiles, sessionIdOf } from './helpers/session-files';
 
 const settleUntil = (ok: () => boolean, ms = 20_000) => settleUntilShared(ok, { ms });
+// A condition that may need a verb answered between reads (a job list, the daemon's own
+// disk): polled on a real timer, bounded, and failing with its own name.
+async function until(ok: () => boolean | Promise<boolean>, ms = 20_000): Promise<void> {
+  const end = Date.now() + ms;
+  for (;;) {
+    if (await ok()) return;
+    if (Date.now() >= end) break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error('until: the condition never held');
+}
 const ROOT = process.cwd();
 const SOCKET_NAME = 'flow-assist.sock';
 
@@ -427,6 +439,115 @@ test('serve: a client sends a message and sees rows stream back over the socket'
   expect(lastUser(model.requests[0]!)).toBe('what is up');
   await settleUntil(() => client.snapshot().conversations.some((c) => c.id === 'desk'));
   expect(client.snapshot().conversations.map((c) => c.id)).toEqual(['desk']);
+});
+
+test('a !command runs on the daemon: its rows, its end and its journal name the brain\'s world', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'anchored' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  await listening(daemon);
+  await client.send('desk', 'begin');
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'));
+
+  const fate = await client.shell('desk', 'echo marker-shell');
+  expect(fate).toEqual({ ok: true });
+  // The block crosses the socket as today's `shell` row, with the command's output and
+  // the line under it; the run's end is the `shell` kind.
+  await settleUntil(() => events.some((ev) => ev.type === 'rows'
+    && ev.rows.some((r) => r.role === 'shell' && String(r.content).includes('marker-shell') && String(r.content).includes('exit 0'))));
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk' && ev.end.kind === 'shell' && ev.end.outcome === 'done'));
+
+  // It ran where the brain runs: the daemon's own shell root, not the test's cwd.
+  await settleUntil(() => sessionFiles(daemon.sessions).length > 0);
+  const id = sessionIdNow(daemon);
+  await settleUntil(() => journalOf(daemon, id).some((e) => e.t === 'shell' && e.command === 'echo marker-shell'));
+  const shell = journalOf(daemon, id).find((e) => e.t === 'shell')!;
+  expect(shell.cwd).toBe(path.join(daemon.dir, 'root'));
+  expect(journalOf(daemon, id).map((e) => e.t)).toEqual(expect.arrayContaining(['shell', 'shell-out', 'shell-end']));
+});
+
+test('a !cmd & job round-trips over the socket: shell starts it, jobs lists it, killJob ends it', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'anchored' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  await listening(daemon);
+  await client.send('desk', 'begin');
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'));
+
+  expect(await client.shell('desk', 'sleep 30 &', { background: true })).toEqual({ ok: true });
+  let rows: JobRow[] = [];
+  await until(async () => (rows = await client.jobs('desk')).some((j) => j.id === 'sh-1' && j.running));
+  expect(rows.find((j) => j.id === 'sh-1')).toMatchObject({ command: 'sleep 30', state: 'running', running: true });
+
+  expect(await client.killJob('desk', 'sh-1')).toEqual({ ok: true });
+  await until(async () => !(await client.jobs('desk')).some((j) => j.id === 'sh-1' && j.running));
+  expect((await client.jobs('desk')).find((j) => j.id === 'sh-1')).toMatchObject({ running: false, state: 'killed (person)' });
+  // A name nothing runs is refused in the verb's own words.
+  expect(await client.killJob('desk', 'sh-1')).toMatchObject({ refused: expect.stringContaining('sh-1') });
+});
+
+test('shellEnv is the one read of the brain\'s world: its cwd and whole environment, for !! only', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'anchored' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  await listening(daemon);
+  await client.send('desk', 'begin');
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'));
+
+  const world = await client.shellEnv('desk');
+  expect(world.cwd).toBe(path.join(daemon.dir, 'root'));
+  // The person's own environment, not a withheld one: `!!` is their program.
+  expect(world.env.HOME).toBe(process.env.HOME ?? '');
+  expect(world.env.PATH).toBe(process.env.PATH ?? '');
+  // The engine read still carries the directory alone — no environment anywhere near it.
+  expect(Object.keys(await client.engine('desk')).sort()).toEqual(['autoMode', 'plan', 'prompts', 'queue', 'shellCwd']);
+});
+
+test('a terminal !! upload lands as the brain\'s shell row, journal and INTERACTIVE_ASK turn', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'anchored' }], [{ text: 'It greeted Ruslan.' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  await listening(daemon);
+  await client.send('desk', 'begin');
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'));
+
+  const fate = await client.recordInteractive('desk', {
+    recording: 'Your name? Hello, Ruslan!\n',
+    argv: ['./greet.sh'],
+    result: { code: 1, ms: 1200, pwd: path.join(daemon.dir, 'root'), recorded: true },
+  });
+  expect(fate).toEqual({ ok: true });
+  await settleUntil(() => events.some((ev) => ev.type === 'rows' && ev.rows.some((r) => r.role === 'shell'
+    && String(r.content).includes('‼ ./greet.sh') && String(r.content).includes('Hello, Ruslan!') && String(r.content).includes('exit 1'))));
+  // The recording starts the host's ask as a turn of the brain's, exactly as in-process:
+  // a second request, the first being the anchor turn.
+  await settleUntil(() => model.requests.length === 2);
+  await settleUntil(() => events.filter((ev) => ev.type === 'turn-end' && ev.id === 'desk' && ev.end.kind === 'turn').length === 2);
+  const sent = model.requests.at(-1)!.messages as Array<{ role: string; content?: unknown }>;
+  expect(lastUser(model.requests.at(-1)!)).toContain(INTERACTIVE_ASK);
+  const shellMsg = sent.find((m) => m.role === 'user' && String(m.content).includes('The person ran an interactive program'))!;
+  expect(String(shellMsg.content)).toContain('Hello, Ruslan!');
+  expect(String(shellMsg.content)).toContain('./greet.sh');
+  await settleUntil(() => sessionFiles(daemon.sessions).length > 0);
+  const id = sessionIdNow(daemon);
+  await settleUntil(() => journalOf(daemon, id).some((e) => e.t === 'shell' && e.interactive === true));
+  expect(journalOf(daemon, id).filter((e) => e.t === 'shell').at(-1)).toMatchObject({ interactive: true, command: './greet.sh' });
 });
 
 test('a declared outcome rides the mirror a menubar reads, within a tick of the turn\'s end', async () => {
