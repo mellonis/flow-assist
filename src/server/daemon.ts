@@ -397,7 +397,8 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           }
           case 'fork': {
             // The branch is the brain's: the copy is built from its conversation, never
-            // shipped from a client. The reply names the row it made — its id and title.
+            // shipped from a client. The reply names the row it made by its id alone; a
+            // branch's title is its own, read where the branch is drawn.
             if (!id) { refuse(peer, n, 'fork: an id is required'); return; }
             const kind = req.kind === 'fork' || req.kind === 'btw' ? req.kind : null;
             if (!kind) { refuse(peer, n, 'fork: kind must be fork or btw'); return; }

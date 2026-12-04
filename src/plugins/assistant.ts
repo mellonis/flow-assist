@@ -2176,12 +2176,18 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               void client.newSession(carry).then(({ id }) => {
                 if (convRef.current?.key !== at) return;
                 const next = liveById(id);
-                if (!next) { setError('a new session was made, but this chat cannot show it'); return; }
+                if (!next) { setError('a new session was made, but this chat cannot show it'); host.notify(); return; }
                 adopt(next);
                 for (const n of held) next.pluginNote(n);
                 resetView();
-                if (closeFate && 'refused' in closeFate) setError(redactSecrets(closeFate.refused));
-              }, (e) => { if (convRef.current?.key === at) setError(redactSecrets((e as Error).message)); });
+                if (closeFate && 'refused' in closeFate) { setError(redactSecrets(closeFate.refused)); host.notify(); }
+              }, (e) => {
+                // The session stays on screen; the line is a change of no key, so it is
+                // followed by the host's notify, as every error line in this chat is.
+                if (convRef.current?.key !== at) return;
+                setError(redactSecrets((e as Error).message));
+                host.notify();
+              });
             };
             // `/new` leaves the session as it is (parked, or kept while it works or waits);
             // `/clear` writes it, marks its file closed and releases its lock — the brain's

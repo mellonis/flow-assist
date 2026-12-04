@@ -178,9 +178,9 @@ test('the lifecycle verbs carry only the kinds they know, and a fork answers the
     expect(WireRequest.safeParse({ op: 'fork', id: 's1', kind }).success).toBe(true);
   }
   expect(WireRequest.safeParse({ op: 'fork', id: 's1', kind: 'clear' }).success).toBe(false);
-  // A fork's answer names the row it made — the id, no word of the branch's own.
+  // A fork's answer names the row it made by id alone; its exact shape is pinned at the
+  // verbs that send it (the local door and the daemon rig), not from this file's literal.
   expect(WireReply.safeParse(replies.fork!).success).toBe(true);
-  expect('title' in replies.fork!).toBe(false);
 });
 
 test("the engine state the wire carries names no environment, and the plan's statuses are the plan's own", () => {
