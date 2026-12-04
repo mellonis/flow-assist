@@ -38,7 +38,7 @@ import type { ViewRecord } from './views.js';
 import type { ToolDef } from '../loader/tools.js';
 import { workspaceFor } from './workspace.js';
 import { asBackgroundWork, asConversationWork, asForegroundWork, outsideWork, workOwner } from '../runtime/background-work.js';
-import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, pluginItem, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type SendOptions, type TurnEnd, type TreeNode, type ViewPort, type WriteOrigin } from './conversation-types.js';
+import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, pluginItem, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type InteractiveRun, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type SendOptions, type TurnEnd, type TreeNode, type ViewPort, type WriteOrigin } from './conversation-types.js';
 import { outcomeInput } from './outcome.js';
 import {
   applySession, closeOwnFile, currentProject, ensureSessionId, journal, journaledChatLLM, journalTo, journalToOwnFile, keepPersonWork, markRead, markSeen, newSubJournalId, persist, pushNote,
@@ -249,6 +249,9 @@ export class Conversation {
   // counts on from it.
   turn = 0;
   abort: AbortController | null = null;
+  // A terminal's `!!` the brain is holding busy while its program runs: its command, the
+  // world it was handed, and the abort `stop` reaches. One at a time.
+  interactiveRun: InteractiveRun | null = null;
   // Which key stopped the running turn or `!command`: '' for Esc (and for a reset that
   // aborts it), the cap otherwise (`^c`) — the quiet line under the answer and a
   // command's outcome say `stopped (^c)`. Cleared when one starts.
@@ -776,6 +779,20 @@ export class Conversation {
       if (found) return found;
     }
     return null;
+  }
+  // The background shells the work picker lists — the SAME set the tree draws, so
+  // `BrainClient.jobs` and the picker cannot drift: the kept jobs that run and the ends
+  // nobody has opened yet, across this conversation's subtree. A model `run_command`
+  // probe that never settled into a job is not in it, and an end that has been read
+  // leaves (its record stays for `/agents`, which lists read ends separately).
+  workJobs(): Array<{ job: ShellJob; owner: Conversation }> {
+    const out: Array<{ job: ShellJob; owner: Conversation }> = [];
+    const walk = (c: Conversation): void => {
+      for (const job of c.shellRows()) out.push({ job, owner: c });
+      for (const child of c.children) walk(child);
+    };
+    walk(this);
+    return out;
   }
   // The running, shown jobs of this conversation and of every one below it.
   shownJobs(): ShellJob[] {

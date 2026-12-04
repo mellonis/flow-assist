@@ -13,7 +13,7 @@ import { keyGlyph } from '../playback/keys.js';
 import { callOf } from './conversation-types.js';
 import { redactSecrets } from './secrets.js';
 import type { Conversation } from './conversation.js';
-import type { InteractiveRecord } from '../server/protocol.js';
+import type { InteractiveRecord, WriteOutcome } from '../server/protocol.js';
 
 // ── `!command &` — the person starts a background shell (./shell-job.ts) ──
 // The same command, directory and whole environment as `!command`; but the conversation is
@@ -58,29 +58,42 @@ export function startBackgroundShell(c: Conversation, command: string, line: str
 // not here): its recording and how it ended arrive as `landInteractiveRun`'s data, and
 // this function gives them the same block, history line, journal and ask an in-process
 // run leaves — only the spawn in the middle is skipped.
-export async function runShell(c: Conversation, cmd: string, interactive = false, prepared?: { result: ShellResult; recorded: boolean }): Promise<void> {
-  c.busy = true; // closed synchronously, as in a turn
-  c.busyKind = interactive ? 'interactive' : 'shell';
-  pushHistory(c.prompts, encodeBangLine(interactive ? 2 : 1, cmd));
-  c.setEmptyAnswer(false); c.setContinueOffer(false);
-  c.setToolCount(0);
-  c.setBusyDrawn(true);
-  // The mark says how it ran, `!` or `‼`.
-  c.setToolLabel(`${runMark(interactive)} ${cmd.length > 60 ? `${cmd.slice(0, 60)}…` : cmd}`);
-  // A prepared run already happened on the terminal: its clock is the run's, not the
-  // landing's.
-  c.turnStartedAt = prepared ? Date.now() - prepared.result.ms : Date.now();
-  // The command is the only thing running, so the segment is the whole of it.
-  c.beginSegment();
-  // The chat: the history walk ends, the field empties (the command is in its block from
-  // here on), the error line goes, the ticker starts, the Esc arm goes. A prepared run
-  // ran on the terminal and its field was emptied when it began, so the landing leaves
-  // whatever the person typed since.
-  c.emit({ type: 'turn-start', kind: c.busyKind, label: c.toolLabel, ...(prepared ? { prepared: true } : {}) });
-  const abort = new AbortController();
+// A `!!` the terminal is running: `startInteractiveRun` opened it and this is what the
+// recording lands with — the run's own clock, directory and abort, so `stop` during the
+// window reaches the same run the landing closes.
+export interface PreparedShellRun {
+  result: ShellResult;
+  recorded: boolean;
+  abort: AbortController;
+  startedAt: number;
+  cwd: string;
+}
+
+export async function runShell(c: Conversation, cmd: string, interactive = false, prepared?: PreparedShellRun): Promise<void> {
+  // A prepared run was begun by `startInteractiveRun`: the brain is already busy, the
+  // turn-start went out, the ↑ line is kept, and the abort is the one `stop` reaches.
+  // Only the end is left to do.
+  if (!prepared) {
+    c.busy = true; // closed synchronously, as in a turn
+    c.busyKind = interactive ? 'interactive' : 'shell';
+    pushHistory(c.prompts, encodeBangLine(interactive ? 2 : 1, cmd));
+    c.setEmptyAnswer(false); c.setContinueOffer(false);
+    c.setToolCount(0);
+    c.setBusyDrawn(true);
+    // The mark says how it ran, `!` or `‼`.
+    c.setToolLabel(`${runMark(interactive)} ${cmd.length > 60 ? `${cmd.slice(0, 60)}…` : cmd}`);
+    c.turnStartedAt = Date.now();
+    // The command is the only thing running, so the segment is the whole of it.
+    c.beginSegment();
+    // The chat: the history walk ends, the field empties (the command is in its block from
+    // here on), the error line goes, the ticker starts, the Esc arm goes.
+    c.emit({ type: 'turn-start', kind: c.busyKind, label: c.toolLabel });
+  }
+  const abort = prepared?.abort ?? new AbortController();
   c.abort = abort;
-  c.stopKey = '';
-  const cwd = c.shell.cwd();
+  if (!prepared) c.stopKey = '';
+  if (prepared) c.turnStartedAt = prepared.startedAt;
+  const cwd = prepared?.cwd ?? c.shell.cwd();
   const { timeoutMs, maxChars } = shellLimits(c.deps.config() as { shell?: unknown });
   let stopped = false;
   let failed = false;
@@ -133,6 +146,9 @@ export async function runShell(c: Conversation, cmd: string, interactive = false
       r = prepared.result;
       recorded = prepared.recorded;
     } else if (interactive) {
+      // The in-process `!!`: this branch belongs to direct `Conversation` callers and
+      // the assistant's in-process shell tests. The TUI's `!!` arrives with `prepared`
+      // after the terminal ran the program and only this landing path is shared.
       const svc = c.deps.services() as { suspend?: <T>(fn: () => T | Promise<T>) => Promise<T>; interactive?: InteractiveDeps };
       const run = await runInteractive(cmd, { cwd, maxChars, suspend: svc.suspend ?? (async (fn) => fn()) }, svc.interactive ?? {});
       r = run.result;
@@ -257,32 +273,101 @@ export async function runShell(c: Conversation, cmd: string, interactive = false
   }
 }
 
-// The brain's half of `!!`: the terminal ran the program (`runTerminalInteractive` in
+// The terminal's `!!` begins: the conversation is BUSY from here — a background shell's
+// wake, a turn or another client cannot take it — until its recording lands
+// (`landInteractiveRun`) or the run is released (`abortInteractiveRun`). The ↑ line is
+// kept at the start, as it is for a `!`; the block and the journal are the landing's.
+export function startInteractiveRun(c: Conversation, line: string): WriteOutcome {
+  const cmd = String(line ?? '').trim();
+  if (!cmd) return { refused: 'interactiveStart: a command is required' };
+  if (c.closed) return { refused: 'interactiveStart: this conversation has ended' };
+  if (c.busy || c.interactiveRun) return { refused: 'interactiveStart: an answer or a command is still running — wait, or stop it with Esc' };
+  const abort = new AbortController();
+  c.busy = true;
+  c.busyKind = 'interactive';
+  pushHistory(c.prompts, encodeBangLine(2, cmd));
+  c.setEmptyAnswer(false); c.setContinueOffer(false);
+  c.setToolCount(0);
+  c.setBusyDrawn(true);
+  c.setToolLabel(`${runMark(true)} ${cmd.length > 60 ? `${cmd.slice(0, 60)}…` : cmd}`);
+  c.turnStartedAt = Date.now();
+  c.beginSegment();
+  // The terminal took the field's command when it began: the landing must not clear what
+  // the person typed since (`prepared`).
+  c.emit({ type: 'turn-start', kind: 'interactive', label: c.toolLabel, prepared: true });
+  c.abort = abort;
+  c.stopKey = '';
+  c.interactiveRun = { line: cmd, cwd: c.shell.cwd(), startedAt: c.turnStartedAt, abort };
+  c.deps.notify();
+  return { ok: true };
+}
+
+// The terminal's `!!` did not come back with a recording: let the conversation go. One
+// `turn-end` says the run failed — the TUI draws the error and gives the command back to
+// the field — and a second abort (a lost reply, a closed conversation) is a no-op.
+export function abortInteractiveRun(c: Conversation, reason: string): WriteOutcome {
+  const run = c.interactiveRun;
+  if (!run) return { ok: true };
+  c.interactiveRun = null;
+  // The program is the person's terminal's; the brain only stops waiting for it.
+  run.abort.abort();
+  if (c.closed) return { ok: true };
+  c.busy = false;
+  c.setBusyDrawn(false);
+  c.setToolLabel('');
+  c.abort = null;
+  c.lastEnd = { kind: 'interactive', outcome: 'failed', ms: Math.max(0, Date.now() - run.startedAt) };
+  // The run left no block and no model message; the reason is the caller's to show (the
+  // terminal's own words), never a journal line for a program that produced nothing.
+  void reason;
+  c.persist();
+  c.emit({ type: 'turn-end', end: c.lastEnd });
+  c.afterTurn(false);
+  c.deps.notify();
+  return { ok: true };
+}
+
+// The brain's half of `!!`: the terminal ran the program (``runTerminalInteractive`` in
 // ./interactive.ts) and its recording comes back as data. The block, the model's copy,
 // the history line, the journal lines and the host's ask are the ones an in-process run
 // leaves; only the process itself ran on the person's terminal, in the directory and
 // environment `shellEnv` handed over.
-export async function landInteractiveRun(c: Conversation, upload: InteractiveRecord): Promise<{ ok: true } | { refused: string }> {
+export async function landInteractiveRun(c: Conversation, upload: InteractiveRecord): Promise<WriteOutcome> {
+  const run = c.interactiveRun;
   const cmd = (upload.argv ?? []).join(' ').trim();
   if (!cmd) return { refused: 'recordInteractive: a command is required' };
-  if (c.busy) return { refused: 'recordInteractive: the conversation is still busy — the recording was not landed' };
+  if (!run) return { refused: 'recordInteractive: no interactive run is in flight' };
+  if (cmd !== run.line) return { refused: 'recordInteractive: the recording is for another command' };
+  // The exit word and the directory the run ended in are what make the block, the model
+  // copy and a `cd` inside `!!` honest; a client that cannot say them is refused, and the
+  // run stays in flight for its caller to abort.
+  if (!upload.result || typeof upload.result !== 'object') return { refused: 'recordInteractive: the run result is required' };
+  c.interactiveRun = null;
   const { maxChars } = shellLimits(c.deps.config() as { shell?: unknown });
   // The terminal already cleaned, redacted and capped its recording; the brain repeats
   // the redaction with ITS secret set (a daemon's environment may hold values the
-  // terminal's does not) and keeps the same existing cap, `shell.maxChars`.
+  // terminal's does not) and keeps the same existing cap, `shell.maxChars`. The terminal
+  // caps what it uploads by ITS config's value; the model copy is the brain's, re-capped
+  // here.
   const recording = redactSecrets(String(upload.recording ?? ''));
   const over = Math.max(0, recording.length - maxChars);
   const result: ShellResult = {
-    code: upload.result?.code ?? null,
+    code: upload.result.code ?? null,
     output: over ? recording.slice(-maxChars) : recording,
-    cut: over + Math.max(0, upload.result?.cut ?? 0),
+    cut: over + Math.max(0, upload.result.cut ?? 0),
     timedOut: false,
     stopped: false,
-    ms: Math.max(0, upload.result?.ms ?? 0),
-    ...(upload.result?.error ? { error: upload.result.error } : {}),
-    ...(upload.result?.signal ? { signal: upload.result.signal } : {}),
-    ...(upload.result?.pwd ? { pwd: upload.result.pwd } : {}),
+    ms: Math.max(0, upload.result.ms ?? 0),
+    ...(upload.result.error ? { error: upload.result.error } : {}),
+    ...(upload.result.signal ? { signal: upload.result.signal } : {}),
+    ...(upload.result.pwd ? { pwd: upload.result.pwd } : {}),
   };
-  await runShell(c, cmd, true, { result, recorded: upload.result?.recorded !== false });
+  await runShell(c, cmd, true, {
+    result,
+    recorded: upload.result.recorded !== false,
+    abort: run.abort,
+    startedAt: run.startedAt,
+    cwd: run.cwd,
+  });
   return { ok: true };
 }

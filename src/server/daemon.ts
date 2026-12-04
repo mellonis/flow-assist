@@ -212,7 +212,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       const r = raw as { recording?: unknown; argv?: unknown; result?: unknown };
       if (typeof r.recording !== 'string') return 'recordInteractive: recording must be a string';
       if (!Array.isArray(r.argv) || r.argv.some((a) => typeof a !== 'string')) return 'recordInteractive: argv must be an array of strings';
-      if (r.result !== undefined && (!r.result || typeof r.result !== 'object' || Array.isArray(r.result))) return 'recordInteractive: result must be an object';
+      // Required: without the exit word and the directory the run ended in the brain would
+      // invent an `exit ?` and lose a `cd`.
+      if (!r.result || typeof r.result !== 'object' || Array.isArray(r.result)) return 'recordInteractive: result is required';
       return raw as InteractiveRecord;
     };
     // Who wrote a message into a living session, as the wire states it. This is a CLAIM,
@@ -503,6 +505,16 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             answer(peer, n, { shellEnv: await hub!.shellEnv(id) });
             return;
           }
+          case 'interactiveStart': {
+            // The terminal's `!!` begins: the brain holds the conversation busy from here,
+            // so a background shell's wake or another client cannot take the window.
+            if (!id) { refuse(peer, n, 'interactiveStart: an id is required'); return; }
+            if (typeof req.line !== 'string' || !req.line.trim()) { refuse(peer, n, 'interactiveStart: a command is required'); return; }
+            const started = await hub!.interactiveStart(id, req.line);
+            if ('refused' in started) refuse(peer, n, redactSecrets(started.refused));
+            else answer(peer, n);
+            return;
+          }
           case 'recordInteractive': {
             // The terminal's `!!` came back: its recording lands on the brain as data,
             // with the same block, journal lines and follow-up ask an in-process run
@@ -512,6 +524,16 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             if (typeof record === 'string') { refuse(peer, n, record); return; }
             const landed = await hub!.recordInteractive(id, record);
             if ('refused' in landed) refuse(peer, n, redactSecrets(landed.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'interactiveAbort': {
+            // The terminal's run did not return a recording: let the conversation go. The
+            // reason is the terminal's own words, kept out of the journal — it never ran
+            // here — and redacted on the refusal path like every line.
+            if (!id) { refuse(peer, n, 'interactiveAbort: an id is required'); return; }
+            const aborted = await hub!.interactiveAbort(id, typeof req.reason === 'string' ? req.reason : '');
+            if ('refused' in aborted) refuse(peer, n, redactSecrets(aborted.refused));
             else answer(peer, n);
             return;
           }

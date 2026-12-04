@@ -541,3 +541,12 @@ test('the queue exits carry the lines the brain hands back', async () => {
   expect(await reply('takeBackLast', { text: null }, () => client.takeBackLast('desk'))).toEqual({ ok: true, text: null });
   expect(await reply('restoreQueue', { texts: ['one', 'two'] }, () => client.restoreQueue('desk'))).toEqual({ ok: true, texts: ['one', 'two'] });
 });
+
+test('the daemon answers an environment in exactly one place: the shellEnv reply', () => {
+  // A source pin beside the schema's: no other reply may carry an environment, so the
+  // world a terminal's `!!` runs in has one door. A line that answers it is named.
+  const source = fs.readFileSync(new URL('../daemon.ts', import.meta.url), 'utf8');
+  const sites = source.split('\n').filter((line) => /answer\([^)]*shellEnv/.test(line));
+  expect(sites).toHaveLength(1);
+  expect(sites[0]).toContain('shellEnv');
+});

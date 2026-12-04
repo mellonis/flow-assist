@@ -10,6 +10,8 @@ import { hostStateDir } from '../config/load.ts';
 import type { Conversation } from '../assistant/conversation.ts';
 import { exportMarkdown } from '../assistant/journal.ts';
 import type { ShellJob } from '../assistant/shell-job.ts';
+import { landInteractiveRun, startInteractiveRun } from '../assistant/conversation-shell.ts';
+import { INTERACTIVE_ASK } from '../assistant/interactive.ts';
 import { ScriptedModel } from './helpers/scripted';
 import { closeRigs, conversationRig, type Rig } from './helpers/conversation';
 import { homeIn } from './helpers/session-files';
@@ -82,6 +84,56 @@ test('a job that is killed says by whom in its end line', async () => {
   expect(jobEvents(rig, c, 'job-end')[0]).toMatchObject({ id: 'sh-1', killed: true, by: 'model' });
   expect(jobEvents(rig, c, 'job-end')[0]).not.toHaveProperty('code');
   expect(exportMarkdown(rig.journal(c.sessionId), { title: '', id: c.sessionId })).toContain('*killed (model) ·');
+});
+
+test('the work picker\'s one shell list: kept jobs and UNREAD ends, never an abandoned probe', async () => {
+  const rig = rigWith();
+  const c = rig.conv;
+  // A probe the model's run_command leaves behind (never kept, never on screen).
+  const probe = c.jobPort().start({ command: 'sleep 30', cwd: c.shell.cwd(), by: 'model' });
+  if (!('job' in probe)) throw new Error('refused');
+  strays.push(probe.job.pid!);
+  expect(c.workJobs()).toEqual([]);
+  probe.job.kill('model');
+  await probe.job.wait(3000);
+  expect(c.workJobs()).toEqual([]);
+  // A kept job that ends is the picker's until the person opens it — the same set the
+  // tree draws. Its record stays for `/agents`; the list and the tree drop the read end.
+  const j = await start(c, 'echo kept; sleep 0.2');
+  await j.wait(3000);
+  await rig.until(() => c.jobs.size === 0);
+  expect(c.workJobs().map((x) => x.job.id)).toEqual([j.id]);
+  c.readJob(j);
+  expect(c.workJobs()).toEqual([]);
+  expect(c.endedShellById(j.id)?.job).toBe(j);
+});
+
+test('an interactive run holds the inbox: a model job\'s wake cannot take a turn before the recording lands', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'anchored' }], [{ text: 'looked' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('hi');
+  await rig.idle();
+  expect(model.requests).toHaveLength(1);
+  // A job the MODEL started ends a moment after the terminal window opens.
+  const r = rig.conv.startJob({ command: 'echo wake; sleep 0.3', cwd: rig.conv.shell.cwd(), by: 'model' });
+  if (!('job' in r)) throw new Error(r.refused);
+  strays.push(r.job.pid!);
+  expect(startInteractiveRun(rig.conv, 'echo hi')).toEqual({ ok: true });
+  await r.job.wait(3000);
+  // The end is held by the busy window: no request, no false turn.
+  await new Promise((res) => setTimeout(res, 400));
+  expect(model.requests).toHaveLength(1);
+  const ends: string[] = [];
+  rig.conv.on('turn-end', (ev) => ends.push(ev.end.outcome));
+  expect(await landInteractiveRun(rig.conv, {
+    recording: 'hi\n', argv: ['echo hi'], result: { code: 0, ms: 5, pwd: rig.root, recorded: true },
+  })).toEqual({ ok: true });
+  await rig.until(() => model.requests.length === 2);
+  expect(String(rig.sent(1).at(-1)!.content)).toContain(INTERACTIVE_ASK);
+  // The held end never invented a failed/stopped end of its own.
+  expect(ends.filter((x) => x === 'failed')).toEqual([]);
+  await rig.idle();
 });
 
 test('a running job is held beside the children; an ended one keeps its record and buffer, the last twenty', async () => {

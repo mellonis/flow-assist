@@ -330,8 +330,13 @@ export async function runInteractive(cmd: string, opts: InteractiveOptions, deps
 // recording lands through. The brain's `shellEnv` is the only reader of a conversation's
 // environment, and `recordInteractive` is the only way a recording becomes the brain's.
 export interface InteractiveWire {
+  // The run begins on the brain: it holds the conversation busy until the recording lands
+  // or `interactiveAbort` lets it go — a wake cannot take the window.
+  interactiveStart(id: string, line: string): Promise<{ ok: true } | { refused: string }>;
   shellEnv(id: string): Promise<ShellWorld>;
   recordInteractive(id: string, record: InteractiveRecord): Promise<{ ok: true } | { refused: string }>;
+  // The terminal's run did not return a recording: let the brain's run go.
+  interactiveAbort(id: string, reason: string): Promise<{ ok: true } | { refused: string }>;
 }
 
 export interface TerminalInteractiveOptions {
@@ -346,18 +351,28 @@ export interface TerminalInteractiveOptions {
 export async function runTerminalInteractive(
   wire: InteractiveWire, id: string, cmd: string, opts: TerminalInteractiveOptions,
 ): Promise<{ ok: true } | { refused: string }> {
+  // The brain is busy from here, across the terminal's window; every failure below lets
+  // it go before the reason goes back to the caller.
+  const started = await wire.interactiveStart(id, cmd);
+  if ('refused' in started) return started;
+  const release = async (reason: string): Promise<void> => {
+    try { await wire.interactiveAbort(id, reason); } catch { /* the brain is gone; the run is its own to recover */ }
+  };
   let world: ShellWorld;
   try {
     world = await wire.shellEnv(id);
   } catch (e) {
-    return { refused: `!!: the brain did not hand over its shell: ${(e as Error).message}` };
+    const reason = `!!: the brain did not hand over its shell: ${(e as Error).message}`;
+    await release(reason);
+    return { refused: reason };
   }
   try {
     const run = await runInteractive(cmd, { cwd: world.cwd, env: world.env, maxChars: opts.maxChars, suspend: opts.suspend }, opts.deps ?? {});
     const r = run.result;
-    return await wire.recordInteractive(id, {
+    const landed = await wire.recordInteractive(id, {
       recording: r.output,
-      // The shell line the person typed is ONE entry: the brain never re-parses it.
+      // The shell line the person typed is ONE entry: the brain joins entries with a
+      // space and never re-parses one.
       argv: [cmd],
       result: {
         code: r.code,
@@ -369,9 +384,13 @@ export async function runTerminalInteractive(
         ...(r.pwd ? { pwd: r.pwd } : {}),
       },
     });
+    if ('refused' in landed) await release(landed.refused);
+    return landed;
   } catch (e) {
     // A program that could not be started, or a brain that could not take the
     // recording: the terminal's run leaves nothing behind, and the person is told.
-    return { refused: `!!: ${(e as Error).message}` };
+    const reason = `!!: ${(e as Error).message}`;
+    await release(reason);
+    return { refused: reason };
   }
 }

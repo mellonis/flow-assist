@@ -72,7 +72,7 @@ import { pluginItem, type ChatMsg, type ConversationEvent, type ConversationSnap
 import { Conversation, workHome } from '../assistant/conversation.js';
 import { ConversationRegistry } from '../assistant/registry.js';
 import type { Brain } from '../assistant/brain.js';
-import type { BrainClient, ConnectionState, ConvDraw, WriteOutcome } from '../server/protocol.js';
+import type { BrainClient, ConnectionState, ConvDraw, JobRow, WriteOutcome } from '../server/protocol.js';
 import type { TodoItem } from '../assistant/plan.js';
 import { queueWait } from '../assistant/queue-wait.js';
 import { brainLostLine, interruptedRows } from '../assistant/brain-lost.js';
@@ -538,6 +538,24 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             get: () => client.draw(convRef.current!.key),
           };
           const snap = useSyncExternalStore(drawHook.current.subscribe, drawHook.current.get);
+          // The work picker's ONE shell list, read from the brain (`client.jobs`): the
+          // panel, the leave question and both stop routes read this cache, so they agree
+          // on the intended set the tree draws — the kept jobs that run and the ends
+          // nobody has opened (a probe never joins it; a read end leaves it). It is asked
+          // again whenever the tree moves (the effect below; the tree is where a job's
+          // start and end land) and after every job verb.
+          const jobCache = ui.useRef<{ id: string; rows: JobRow[] }>({ id: '', rows: [] });
+          const jobRows = (id = convRef.current?.key): JobRow[] => (jobCache.current.id === id ? jobCache.current.rows : []);
+          const refreshJobs = (id = convRef.current?.key): void => {
+            if (!id) return;
+            void client.jobs(id).then((rows) => {
+              if (convRef.current?.key !== id) return;
+              const moved = jobCache.current.id !== id || JSON.stringify(jobCache.current.rows) !== JSON.stringify(rows);
+              jobCache.current = { id, rows };
+              if (moved) host.notify();
+            }, () => { /* a read: the next movement asks again */ });
+          };
+          ui.useEffect(() => { refreshJobs(); }, [snap.tree, snap.busy]);
           // The engine state a screen draws rides the read side: the plan, the ↑/↓
           // history and the shell's directory come with every pushed snapshot, beside the
           // queue and the auto mode the snapshot already carries. The display reads them
@@ -1730,7 +1748,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // offered changed, and nothing in this conversation's own snapshot says so.
             asking: () => { setAskTick((t) => t + 1); host.notify(); },
             // The live children changed: draw again. The root's own `notify` redraws the host.
-            tree: () => { setAskTick((t) => t + 1); },
+            tree: () => { setAskTick((t) => t + 1); refreshJobs(); },
             'turn-start': (ev) => {
               // The command leaves the field the moment it is submitted, as a sent
               // message does (it is in ↑ already); what the person types while it runs
@@ -1797,10 +1815,20 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // hands the TERMINAL to the program, with the brain's directory and environment
           // (`shellEnv`) and its recording uploaded as data (`recordInteractive`).
           const runShellCommand = (cmd: string, interactive = false): void => {
-            const target = conv;
-            const id = target.key;
-            if (target.busy && (interactive || backgroundCommand(cmd) === null)) { setError('an answer or a command is still running — wait, or stop it with Esc'); return; }
+            const id = convRef.current!.key;
+            // The gate is the READ side, never a local conversation: `snap.busy` is what the
+            // brain pushed, and a brain that is gone refuses instead of running anything here.
+            if (client.connection !== 'up') { setError(brainLostLine(client.connection) ?? 'the brain is gone'); return; }
+            if (snap.busy !== null && (interactive || backgroundCommand(cmd) === null)) { setError('an answer or a command is still running — wait, or stop it with Esc'); return; }
             if (!cmd) { setError(interactive ? '!! runs an interactive program with the terminal — e.g. !!git add -p' : '! runs a shell command — e.g. !git status'); return; }
+            // A refused terminal run gives the command back to an UNTOUCHED field (the person
+            // typed nothing since it left); anything typed meanwhile is theirs and stays.
+            const restore = (level: 1 | 2): void => {
+              if (convRef.current?.key !== id) return;
+              if (inputRef.current !== '' || bangLevelRef.current !== 0) return;
+              setField(cmd);
+              setBangLevel(level);
+            };
             // A trailing `&` starts a background shell: the field is free at once. A start the
             // brain refuses keeps the typed line, as a foreground refusal does.
             const background = interactive ? null : backgroundCommand(cmd);
@@ -1811,12 +1839,15 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (convRef.current?.key !== id) return;
                 if ('refused' in fate) { setError(fate.refused); return; }
                 setField(''); setError(null); setBangLevel(0);
+                refreshJobs(id);
               });
               return;
             }
             if (interactive) {
-              // The terminal is the program's from here; the field empties as a `!command`'s
-              // does, and the brain hears nothing until the recording comes back.
+              // The terminal is the program's from here; the brain holds the conversation busy
+              // from `interactiveStart` until the recording lands. The terminal caps what it
+              // uploads by the CLIENT's `shell.maxChars`; the brain re-caps with its own and
+              // that copy is the model's — configs may diverge.
               setField(''); setError(null); setBangLevel(0);
               const svc = host.services as { suspend?: <T>(fn: () => T | Promise<T>) => Promise<T>; interactive?: InteractiveDeps };
               void runTerminalInteractive(client, id, cmd, {
@@ -1825,13 +1856,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 ...(svc.interactive ? { deps: svc.interactive } : {}),
               }).then((fate) => {
                 if (convRef.current?.key !== id) return;
-                if ('refused' in fate) setError(fate.refused);
+                if ('refused' in fate) { restore(2); setError(fate.refused); host.notify(); return; }
+                refreshJobs(id);
               });
               return;
             }
             void client.shell(id, cmd).then((fate) => {
               if (convRef.current?.key !== id) return;
-              if ('refused' in fate) setError(fate.refused);
+              if ('refused' in fate) { restore(1); setError(fate.refused); host.notify(); }
             });
           };
 
@@ -2124,18 +2156,23 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // the answer runs it. true while the question is up too: the switch is taken over by
           // it (a picker closes), not refused.
           const askLeave = (prev: Conversation, go: () => boolean, refused?: () => void): boolean => {
-            if (!prev.shownJobs().length) return go();
+            // The list is the brain's (`client.jobs`), not a local conversation's: the same
+            // set the work picker draws. A running row is what the question is about.
+            const running = (): JobRow[] => jobRows(prev.key).filter((r) => r.running);
+            refreshJobs(prev.key);
+            if (!running().length) return go();
             if (prev.confirm || prev.question) { setError('background shells are running — answer the question that waits first, then leave'); return false; }
             const done = (stop: boolean) => {
-              if (stop) for (const j of prev.shownJobs()) (j.owner as Conversation).killJob(j, 'person');
+              if (stop) for (const j of running()) void client.killJob(prev.key, j.id);
               dropPanel();
+              refreshJobs(prev.key);
               if (!go()) refused?.();
               host.notify();
             };
             openPanel({
               title: 'Background shells are running — stop them, or keep them running?',
               follow: true,
-              rows: () => prev.shownJobs().map((j) => ({ id: j.id, text: `${j.id} · ${j.command.replace(/\s+/g, ' ').slice(0, 80)} running`, detail: formatDuration(j.ms) })),
+              rows: () => running().map((j) => ({ id: j.id, text: `${j.id} · ${j.command.replace(/\s+/g, ' ').slice(0, 80)} running`, detail: formatDuration(j.ms) })),
               keys: [
                 { key: 's', label: 'stop', run: () => { done(true); return undefined; } },
                 { key: 'k', label: 'keep running', run: () => { done(false); return undefined; } },
@@ -2442,14 +2479,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // Every shell of a conversation's subtree the registry still holds: the running
           // ones and the ended records each conversation keeps (`shell_list`'s view of
           // them), with the conversation that owns each.
-          const workShells = (asked: Conversation): Map<string, { job: ShellJob; owner: Conversation }> => {
-            const map = new Map<string, { job: ShellJob; owner: Conversation }>();
-            const walk = (c: Conversation) => {
-              for (const job of [...c.jobs.values(), ...c.endedShellJobs]) map.set(job.id, { job, owner: c });
-              for (const child of c.children) walk(child);
-            };
-            walk(asked);
-            return map;
+          const workShells = (asked: Conversation): Map<string, JobRow> => {
+            refreshJobs(asked.key);
+            return new Map(jobRows(asked.key).map((r) => [r.id, r]));
           };
           // The picker's rows over a conversation's subtree — the subagent tree and the
           // session's background shells, as `workRows` lays them out — and, from the same
@@ -2492,11 +2524,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             }
             // The shells: one row each, `<state> — <owner>`; the conversation's own are
             // the chat's.
-            const jobs: WorkJob[] = [...workShells(asked).values()].map(({ job, owner }) => ({
+            const jobs: WorkJob[] = [...workShells(asked).values()].map((job) => ({
               id: job.id,
               command: job.command.replace(/\s+/g, ' ').trim(),
-              state: job.statusText,
-              owner: owner.parent ? owner.label : 'this chat',
+              state: job.state,
+              owner: job.owner ?? 'this chat',
             }));
             return { rows: workRows(subs, jobs, Date.now()), waiting: subs.filter((s) => s.asking).length };
           };
@@ -2563,8 +2595,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   setPanel(null);
                   return undefined;
                 }
-                const found = shells().get(id.slice('shell:'.length));
-                if (found) { openJobView(found.job, found.owner); setPanel(null); return undefined; }
+                const name = id.slice('shell:'.length);
+                if (!shells().has(name)) return 'it is gone — nothing to open';
+                // The output itself is still the live job's (no output verb yet); the LIST
+                // and the stop are the brain's. Task 8's output verb replaces this lookup.
+                const found = asked.jobByKey(`job:${name}`) ?? asked.endedShellById(name);
+                if (!found) return 'its output is not here — the brain holds it';
+                openJobView(found.job, found.owner);
+                setPanel(null);
                 return undefined;
               },
             };
@@ -2579,8 +2617,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (row.startsWith('shell:')) {
                   const found = shells().get(row.slice('shell:'.length));
                   if (!found) return 'it is gone — nothing to kill';
-                  if (!found.job.running) return 'it has ended — nothing to kill';
-                  pending = { kind: 'shell', id: found.job.id };
+                  if (!found.running) return 'it has ended — nothing to kill';
+                  pending = { kind: 'shell', id: found.id };
                   return undefined;
                 }
                 if (!row.startsWith('sub:')) return undefined;
@@ -2610,8 +2648,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   if (p.kind === 'shell') {
                     const found = shells().get(p.id);
                     if (!found) return 'it is gone — nothing was killed';
-                    if (!found.job.running) return 'it has ended — nothing to kill';
-                    found.owner.killJob(found.job, 'person');
+                    if (!found.running) return 'it has ended — nothing to kill';
+                    void client.killJob(asked.key, p.id).then((fate) => {
+                      if (convRef.current?.key !== asked.key) return;
+                      if ('refused' in fate) setError(fate.refused);
+                      refreshJobs(asked.key);
+                      host.notify();
+                    });
                     host.notify();
                     return undefined;
                   }
@@ -3017,7 +3060,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               }
               case 'new':
                 // The question about background shells stands in the field's place.
-                if (conv.shownJobs().length) setField('');
+                if (jobRows(conv.key).some((r) => r.running)) setField('');
                 startNew();
                 return;
               case 'fork': {
@@ -3027,7 +3070,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // — a running turn keeps going there (`leave`'s retire), the branch
                 // starts from what is complete, its history's open turn closed the way
                 // a stop closes it. Mid-turn is allowed.
-                if (conv.shownJobs().length) setField(''); // the shells' question stands in the field's place
+                if (jobRows(conv.key).some((r) => r.running)) setField(''); // the shells' question stands in the field's place
                 askLeave(convRef.current!, () => {
                   const prev = convRef.current!;
                   const at = prev.key;
@@ -3136,7 +3179,22 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   },
                 };
                 const answerKeys: PanelKeyDef[] = [
-                  { key: 'y', label: 'yes', run: (id) => { const key = asking; asking = null; if (key !== null && key === id) { const shell = asked.jobByKey(key); if (shell) shell.owner.killJob(shell.job, 'person'); else asked.nodeByKey(key)?.stopSubtree('x'); } host.notify(); return undefined; } },
+                  { key: 'y', label: 'yes', run: (id) => {
+                    const key = asking; asking = null;
+                    if (key !== null && key === id) {
+                      if (key.startsWith('job:')) {
+                        const name = key.slice('job:'.length);
+                        void client.killJob(asked.key, name).then((fate) => {
+                          if (convRef.current?.key !== asked.key) return;
+                          if ('refused' in fate) setError(fate.refused);
+                          refreshJobs(asked.key);
+                          host.notify();
+                        });
+                      } else asked.nodeByKey(key)?.stopSubtree('x');
+                    }
+                    host.notify();
+                    return undefined;
+                  } },
                   { key: 'n', label: 'no', run: () => { asking = null; return undefined; } },
                 ];
                 openPanel({

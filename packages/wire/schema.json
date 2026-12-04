@@ -927,6 +927,34 @@
       ],
       "type": "object"
     },
+    "InteractiveAbortRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "interactiveAbort",
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "reason"
+      ],
+      "type": "object"
+    },
     "InteractiveRecord": {
       "additionalProperties": {},
       "description": "A terminal's `!!` recording and how the run ended.",
@@ -973,40 +1001,36 @@
       },
       "required": [
         "recording",
-        "argv"
+        "argv",
+        "result"
       ],
       "type": "object"
     },
-    "JobRow": {
+    "InteractiveStartRequest": {
       "additionalProperties": {},
-      "description": "One background shell as a client lists it: its name, command, state, age and line count.",
       "properties": {
-        "command": {
-          "type": "string"
-        },
         "id": {
           "type": "string"
         },
-        "lines": {
-          "type": "number"
-        },
-        "ms": {
-          "type": "number"
-        },
-        "running": {
-          "type": "boolean"
-        },
-        "state": {
+        "line": {
           "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "interactiveStart",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
         }
       },
       "required": [
+        "op",
         "id",
-        "command",
-        "state",
-        "running",
-        "ms",
-        "lines"
+        "line"
       ],
       "type": "object"
     },
@@ -1192,7 +1216,7 @@
         },
         "jobs": {
           "items": {
-            "$ref": "#/$defs/JobRow"
+            "$ref": "#/$defs/ShellData"
           },
           "type": "array"
         },
@@ -1905,7 +1929,7 @@
     },
     "ShellData": {
       "additionalProperties": {},
-      "description": "What a background shell adds to its tree node.",
+      "description": "What a background shell adds to its tree node, and one row of the jobs list.",
       "properties": {
         "command": {
           "type": "string"
@@ -1918,6 +1942,9 @@
         },
         "ms": {
           "type": "number"
+        },
+        "owner": {
+          "type": "string"
         },
         "running": {
           "type": "boolean"
@@ -2667,7 +2694,13 @@
           "$ref": "#/$defs/ShellEnvRequest"
         },
         {
+          "$ref": "#/$defs/InteractiveStartRequest"
+        },
+        {
           "$ref": "#/$defs/RecordInteractiveRequest"
+        },
+        {
+          "$ref": "#/$defs/InteractiveAbortRequest"
         }
       ]
     },

@@ -62,18 +62,6 @@ export interface EndData {
 
 // ─── what the read side lists ───────────────────────────────────────────────
 
-// One background shell as a client lists it: its name (`sh-1`), the command, how it
-// stands (`running`, `exited 3`, `killed (person)`), and how long and how many lines it
-// has printed. The tree's `ShellData` carries the same words for the row it draws.
-export interface JobRow {
-  id: string;
-  command: string;
-  state: string;
-  running: boolean;
-  ms: number;
-  lines: number;
-}
-
 // The world a terminal's `!!` runs in, read from the brain: the conversation's shell
 // directory and the environment its commands start from. This is the ONE reply that
 // carries an environment, and only the `!!` spawn reads it: the person's own program
@@ -85,15 +73,17 @@ export interface ShellWorld {
 }
 
 // What the terminal reports when its `!!` program comes back: the cleaned, redacted
-// recording, the command as the person typed it (one shell line per argv entry, so the
-// brain never re-parses it), and how the run ended. The recording is capped where every
-// interactive recording already is (`shell.maxChars`) and is the text `recall` stubs
-// later — the verb invents no second cap. `result` is absent for a client that can only
-// say what was recorded.
+// recording, the command as the person typed it (`argv` holds shell lines, the terminal's
+// `!!` sends exactly `[line]`; the brain joins entries with one space and never
+// re-parses them), and how the run ended. `result` is required: without the exit word and
+// the directory the run ended in, the brain would invent an `exit ?` and lose a `cd`.
+// The recording is capped where every interactive recording already is
+// (`shell.maxChars`) and is the text `recall` stubs later — the verb invents no second
+// cap.
 export interface InteractiveRecord {
   recording: string;
   argv: string[];
-  result?: {
+  result: {
     code?: number | null;
     signal?: string;
     error?: string;
@@ -112,7 +102,9 @@ export type ConversationStatus = 'working' | 'waiting' | 'done' | 'idle';
 // A descendant an agent tree draws, a background shell included (`shell`).
 export type NodeStatus = 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle';
 
-// What a background shell adds to its tree node.
+// What a background shell adds to its tree node. The same shape is one row of `jobs`:
+// `owner` names the subagent whose shell it is (absent for the chat's own), so the picker
+// has one definition for the tree and the wire list and they cannot drift.
 export interface ShellData {
   id: string;
   command: string;
@@ -120,7 +112,10 @@ export interface ShellData {
   running: boolean;
   ms: number;
   lines: number;
+  owner?: string;
 }
+// A background shell as the picker lists it — the tree's own shape, not a copy.
+export type JobRow = ShellData;
 
 // One live descendant of a conversation: a task, a subagent, or a background shell.
 // `latest` is the tool it runs, else the verb of its round while it works, else ''.
@@ -460,10 +455,20 @@ export interface BrainClient {
   // The world a terminal's `!!` runs in — the one reader of a conversation's environment.
   // It is a read: a reconnect asks again for the brain's directory and environment.
   shellEnv(id: string): Promise<ShellWorld>;
+  // The terminal's `!!` begins: the conversation is now in its BUSY interactive-run state
+  // — a wake, a turn or another client cannot take it — until `recordInteractive` lands
+  // or `interactiveAbort` releases it. `line` is the command as typed. A conversation
+  // already running something is refused.
+  interactiveStart(id: string, line: string): Promise<WriteOutcome>;
   // The recording a terminal's `!!` made, landed on the brain exactly as an in-process
   // interactive run lands: its block, its history line, its journal lines and the host's
-  // `INTERACTIVE_ASK` follow-up turn. A conversation already running something refuses it.
+  // `INTERACTIVE_ASK` follow-up turn. It settles the run `interactiveStart` opened; a
+  // recording for another command, or a run that is not in flight, is refused.
   recordInteractive(id: string, record: InteractiveRecord): Promise<WriteOutcome>;
+  // The terminal's `!!` did not come back with a recording (a refused start, a lost
+  // upload, a program that could not run): the brain lets the conversation go. One
+  // `turn-end` says the run failed; a second abort is a no-op.
+  interactiveAbort(id: string, reason: string): Promise<WriteOutcome>;
   enqueue(id: string, text: string): void;
   // The engine state the screen reads: the plan snapshot, the prompt history, the queued
   // texts, the auto mode and the shell's working directory, in one answer. A read of a

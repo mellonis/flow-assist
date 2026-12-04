@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Conversation } from '../conversation.ts';
-import { landInteractiveRun } from '../conversation-shell.ts';
+import { abortInteractiveRun, landInteractiveRun, startInteractiveRun } from '../conversation-shell.ts';
 import { INTERACTIVE_ASK } from '../interactive.ts';
 import { readJournal } from '../journal.ts';
 import { journalPath } from '../sessions.ts';
@@ -49,6 +49,7 @@ test('a terminal !! recording lands as today\'s block, journal, history line and
   const c = inRoot(root, sessions);
   const sent: string[] = [];
   c.send = ((text: string) => { sent.push(text); return Promise.resolve(true); }) as typeof c.send;
+  expect(startInteractiveRun(c, './greet.sh')).toEqual({ ok: true });
   const fate = await landInteractiveRun(c, {
     recording: 'Your name? Hello, Ruslan!\n',
     argv: ['./greet.sh'],
@@ -69,11 +70,68 @@ test('a terminal !! recording lands as today\'s block, journal, history line and
   expect(lines.find((l) => l.t === 'shell')).toMatchObject({ interactive: true, command: './greet.sh' });
 });
 
-test('a terminal !! upload is refused while the conversation already runs something', async () => {
+test('a terminal !! is busy from its start; the recording lands the block, the journal and the ask', async () => {
+  const root = rootWithSub();
+  const sessions = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-sh-s-'));
+  const c = inRoot(root, sessions);
+  const sent: string[] = [];
+  c.send = ((text: string) => { sent.push(text); return Promise.resolve(true); }) as typeof c.send;
+  const ends: unknown[] = [];
+  c.on('turn-end', (ev) => ends.push(ev.end));
+
+  expect(startInteractiveRun(c, 'echo hi')).toEqual({ ok: true });
+  // The brain holds the window the terminal owns: a wake or another client sees busy.
+  expect(c.busy).toBe(true);
+  expect(c.busyKind).toBe('interactive');
+  expect(c.canStop()).toBe(true);
+  expect(c.prompts).toEqual(['!!echo hi']);
+
+  expect(await landInteractiveRun(c, {
+    recording: 'printed\n',
+    argv: ['echo hi'],
+    result: { code: 0, ms: 5, pwd: root, recorded: true },
+  })).toEqual({ ok: true });
+  expect(c.rows().at(-1)).toMatchObject({ role: 'shell', command: 'echo hi' });
+  expect(c.lastEnd).toMatchObject({ kind: 'interactive', outcome: 'done' });
+  await new Promise((r) => setTimeout(r, 10));
+  expect(sent).toEqual([INTERACTIVE_ASK]);
+  expect(ends).toHaveLength(1);
+  const lines = readJournal(journalPath(c.homes.get(c.sessionId)!, c.sessionId))!;
+  expect(lines.map((l) => l.t)).toEqual(['start', 'shell', 'shell-out', 'shell-end']);
+});
+
+test('a terminal !! with no result is refused and stays in flight; abort lets it go once, failed', async () => {
+  const root = rootWithSub();
+  const c = inRoot(root);
+  const ends: Array<{ kind: string; outcome: string }> = [];
+  c.on('turn-end', (ev) => ends.push(ev.end as { kind: string; outcome: string }));
+  expect(startInteractiveRun(c, 'echo hi')).toEqual({ ok: true });
+  // The exit word and the ending directory are not optional: an absent result would invent
+  // an `exit ?` and lose a `cd`.
+  expect(await landInteractiveRun(c, { recording: 'x\n', argv: ['echo hi'] } as never))
+    .toEqual({ refused: expect.stringContaining('result') });
+  expect(c.busy).toBe(true);
+  expect(abortInteractiveRun(c, 'the terminal went away')).toEqual({ ok: true });
+  expect(c.busy).toBe(false);
+  expect(c.interactiveRun).toBeNull();
+  expect(ends).toEqual([expect.objectContaining({ kind: 'interactive', outcome: 'failed' })]);
+  // A late abort (a lost reply) is a no-op, not a second end.
+  expect(abortInteractiveRun(c, 'again')).toEqual({ ok: true });
+  expect(ends).toHaveLength(1);
+});
+
+test('a terminal !! cannot start over a running conversation, and a recording for another command is refused', async () => {
   const root = rootWithSub();
   const c = inRoot(root);
   c.busy = true;
-  expect(await landInteractiveRun(c, { recording: 'x\n', argv: ['echo hi'] })).toEqual({ refused: expect.stringContaining('busy') });
+  expect(startInteractiveRun(c, 'echo hi')).toEqual({ refused: expect.stringContaining('running') });
+  c.busy = false;
+  expect(startInteractiveRun(c, 'echo hi')).toEqual({ ok: true });
+  expect(await landInteractiveRun(c, {
+    recording: 'x\n', argv: ['echo other'], result: { code: 0, ms: 1 },
+  })).toEqual({ refused: expect.stringContaining('another command') });
+  expect(c.interactiveRun?.line).toBe('echo hi');
+  abortInteractiveRun(c, 'test');
 });
 
 test('a stopped command ends stopped and leaves the queue to the chat', async () => {

@@ -83,6 +83,17 @@ export const callOf = (m: ChatMsg): string | undefined => (m.views as ViewRecord
 // `flow-assist "<prompt>"` — nobody to ask, no screen, no journal, no session file.
 export type ConversationKind = 'session' | 'task' | 'subagent' | 'oneshot';
 export type BusyKind = 'turn' | 'shell' | 'interactive' | 'command';
+
+// A terminal's `!!` that the brain holds while the program runs: the command, the world
+// it was handed, its clock and the abort `stop` reaches. It exists from
+// `interactiveStart` until the recording lands or `interactiveAbort` lets go, so the
+// conversation is busy across the window the terminal owns.
+export interface InteractiveRun {
+  line: string;
+  cwd: string;
+  startedAt: number;
+  abort: AbortController;
+}
 export type ConversationStatus = 'working' | 'waiting' | 'done' | 'idle';
 // 'parent': a task stopped because the conversation that holds it was cleared, or
 // stopped with the task holding it.

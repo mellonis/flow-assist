@@ -18,7 +18,7 @@ import type { ChatMsg, PendingConfirm } from '../assistant/conversation-types.js
 import { bySomeone, closeSession, cutTitle, dropEmptyDirs, listSessions, moveSessionToProject, removeSession, renameSession, searchText, sessionRows, sessionTitle, type SessionInfo, type SessionRow } from '../assistant/sessions.js';
 import { cleanCutApi, closeOpenTurn } from '../assistant/btw.js';
 import { backgroundCommand } from '../assistant/background-bang.js';
-import { landInteractiveRun, startBackgroundShell } from '../assistant/conversation-shell.js';
+import { abortInteractiveRun, landInteractiveRun, startBackgroundShell, startInteractiveRun } from '../assistant/conversation-shell.js';
 import { redactSecrets } from '../assistant/secrets.js';
 import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, NewSessionCarry, QueuedData, RestoreQueueOutcome, RowData, ShellWorld, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import { emptyDraw } from './protocol.js';
@@ -538,19 +538,20 @@ export class LocalBrainClient implements BrainClient {
     });
   }
 
-  // The background shells this conversation and its children hold: running and the last
-  // twenty that ended, each under the name the tree draws (`sh-1`).
+  // The background shells the work picker lists — the SAME set the tree draws: the kept
+  // jobs that run and the ends nobody has opened, across the conversation's subtree. A
+  // model probe that never settled into a job is not in it.
   async jobs(id: string): Promise<JobRow[]> {
     const c = this.session('jobs', id);
-    const rows: JobRow[] = [];
-    const walk = (x: Conversation): void => {
-      for (const job of [...x.jobs.values(), ...x.endedShellJobs]) {
-        rows.push({ id: job.id, command: job.command, state: job.statusText, running: job.running, ms: job.ms, lines: job.lines });
-      }
-      for (const child of x.children) walk(child);
-    };
-    walk(c);
-    return rows;
+    return c.workJobs().map(({ job, owner }) => ({
+      id: job.id,
+      command: job.command,
+      state: job.statusText,
+      running: job.running,
+      ms: job.ms,
+      lines: job.lines,
+      owner: owner.parent ? owner.label : 'this chat',
+    }));
   }
 
   // A job the person ends: the running one the subtree holds under that name, as their
@@ -577,6 +578,14 @@ export class LocalBrainClient implements BrainClient {
     return { cwd: c.shell.cwd(), env };
   }
 
+  // The terminal's `!!` begins here: the conversation is busy until its recording lands.
+  async interactiveStart(id: string, line: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (!id) return { refused: 'interactiveStart: an id is required' };
+      return startInteractiveRun(this.session('interactiveStart', id), line);
+    });
+  }
+
   // The recording a terminal's `!!` made: landed exactly as an in-process run lands, its
   // turn and its outcome the brain's.
   async recordInteractive(id: string, record: InteractiveRecord): Promise<WriteOutcome> {
@@ -586,6 +595,18 @@ export class LocalBrainClient implements BrainClient {
     } catch (e) {
       return { refused: `recordInteractive: ${e instanceof Error ? e.message : String(e)}` };
     }
+  }
+
+  // The terminal's run did not return a recording: let the conversation go. An id no live
+  // conversation holds has nothing to release, so a lost reply's late abort is a no-op.
+  async interactiveAbort(id: string, reason: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      if (!id) return { refused: 'interactiveAbort: an id is required' };
+      const c = this.find(id);
+      if (!c) return { ok: true };
+      if (c.kind !== 'session') return { refused: `interactiveAbort: ${id} is not a session` };
+      return abortInteractiveRun(c, String(reason ?? ''));
+    });
   }
 
   // The auto mode is the conversation's (and rides its session file): the three rungs the

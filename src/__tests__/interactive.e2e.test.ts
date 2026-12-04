@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { InteractiveDeps, InteractiveSpawn } from '../assistant/interactive';
+import type { BrainClient } from '../server/protocol';
 import { INTERACTIVE_ASK } from '../assistant/interactive';
 import { ScriptedModel, bootApp, settle, settleUntil as settleUntilShared } from './helpers/scripted';
 
@@ -38,15 +39,16 @@ const PROGRAM = [
   'exit 1',
 ].join('\n');
 
-interface Seen { suspendedWhileRunning: boolean[]; recordings: string[]; argv: string[][]; commands: string[] }
+interface Seen { suspendedWhileRunning: boolean[]; recordings: string[]; argv: string[][]; commands: string[]; envs: NodeJS.ProcessEnv[] }
 function fakeScript(seen: Seen, backend: () => { suspended: boolean }): InteractiveSpawn {
-  return async (file, args, { cwd }) => {
+  return async (file, args, { cwd, env }) => {
     seen.argv.push([file, ...args]);
+    seen.envs.push(env);
     seen.suspendedWhileRunning.push(backend().suspended);
     const rec = args[1]!;
     seen.recordings.push(rec);
     seen.commands.push(fs.readFileSync(args.at(-1)!, 'utf8'));
-    const p = Bun.spawn([args[2]!, ...args.slice(3)], { cwd, env: { ...process.env }, stdin: new TextEncoder().encode('Ruslan\n'), stdout: 'pipe', stderr: 'pipe' });
+    const p = Bun.spawn([args[2]!, ...args.slice(3)], { cwd, env, stdin: new TextEncoder().encode('Ruslan\n'), stdout: 'pipe', stderr: 'pipe' });
     const out = await new Response(p.stdout).text();
     const code = await p.exited;
     fs.writeFileSync(rec, `^D\b\b${out.replace(/\n/g, '\r\n')}`);
@@ -54,15 +56,42 @@ function fakeScript(seen: Seen, backend: () => { suspended: boolean }): Interact
   };
 }
 
-async function boot(model: ScriptedModel, root: string, deps: (backend: () => { suspended: boolean }) => InteractiveDeps, cols = 110) {
+async function boot(
+  model: ScriptedModel, root: string, deps: (backend: () => { suspended: boolean }) => InteractiveDeps, cols = 110,
+  opts: { brainClient?: (local: BrainClient) => BrainClient } = {},
+) {
   let ui: Awaited<ReturnType<typeof bootApp>> | null = null;
   const backend = () => ui!.backend;
-  ui = await bootApp(model, cols, 32, undefined, { shell: { roots: [root] } }, { interactive: deps(backend) });
+  ui = await bootApp(model, cols, 32, undefined, { shell: { roots: [root] } }, { interactive: deps(backend), ...(opts.brainClient ? { brainClient: opts.brainClient } : {}) });
   await ui.press('F');
   return ui;
 }
 
-const newSeen = (): Seen => ({ suspendedWhileRunning: [], recordings: [], argv: [], commands: [] });
+const newSeen = (): Seen => ({ suspendedWhileRunning: [], recordings: [], argv: [], commands: [], envs: [] });
+
+// A brain whose `!!` world is the test's: the terminal must run in exactly this
+// environment, never a merge with its own process.
+const worldShell = (env: Record<string, string>) => (local: BrainClient): BrainClient => new Proxy(local, {
+  get(target, prop) {
+    if (prop === 'shellEnv') return async (id: string) => ({ cwd: (await target.shellEnv(id)).cwd, env });
+    const value = Reflect.get(target, prop);
+    return typeof value === 'function' ? value.bind(target) : value;
+  },
+});
+
+// A brain whose recording upload is refused: the TUI restores the typed command and
+// releases the run it opened.
+const refusingUpload = (aborts: string[]) => (local: BrainClient): BrainClient => new Proxy(local, {
+  get(target, prop) {
+    if (prop === 'recordInteractive') return async () => ({ refused: 'the brain did not take the recording' });
+    if (prop === 'interactiveAbort') return async (id: string, reason: string) => {
+      aborts.push(reason);
+      return target.interactiveAbort(id, reason);
+    };
+    const value = Reflect.get(target, prop);
+    return typeof value === 'function' ? value.bind(target) : value;
+  },
+});
 
 test('!!command hands the terminal over, shows the cleaned recording as its view, and asks the model to look at it', async () => {
   const root = rootDir();
@@ -233,6 +262,8 @@ test('a program that cannot run: its temp files go, the error is said, and no tu
   expect(dir).not.toBe('');
   expect(fs.existsSync(dir)).toBe(false);
   expect(model.requests).toHaveLength(0);
+  // The refused run gives the command back to the untouched field, at its bang level.
+  expect(ui.backend.lastFrame.split('\n').some((r) => /‼ top[\s│]*$/.test(r))).toBe(true);
   ui.app.unmount();
 });
 
@@ -390,5 +421,39 @@ test('the ask leaves the field alone: text typed as the terminal came back is st
   await settleUntil(() => ui.backend.lastFrame.includes('Looked.'));
   expect(model.requests).toHaveLength(1);
   expect(ui.backend.lastFrame).toContain('❯ draft');
+  ui.app.unmount();
+});
+
+
+test('!! runs in the cwd and the WHOLE environment the brain handed over', async () => {
+  const root = rootDir();
+  const model = new ScriptedModel();
+  model.script([{ text: 'Looked.' }]);
+  const seen = newSeen();
+  const env = { PATH: process.env.PATH ?? '/bin:/usr/bin', FA_BRAIN_WORLD: 'only' };
+  const ui = await boot(model, root, (b) => ({ detect: () => 'bsd', spawn: fakeScript(seen, b), signals: new EventEmitter() }), 110, { brainClient: worldShell(env) });
+  await ui.type('!!echo hi');
+  await ui.press('return');
+  await settleUntil(() => model.requests.length === 1);
+  // Exact equality: a merge with the terminal's own process would bring HOME, TOKEN and
+  // the rest of this test's environment along.
+  expect(seen.envs[0]).toEqual(env);
+  expect(seen.envs[0]!.HOME).toBeUndefined();
+  ui.app.unmount();
+});
+
+test('a !! whose recording the brain refuses releases the run and gives the command back', async () => {
+  const root = rootDir();
+  const model = new ScriptedModel();
+  model.script([{ text: 'never' }]);
+  const seen = newSeen();
+  const aborts: string[] = [];
+  const ui = await boot(model, root, (b) => ({ detect: () => 'bsd', spawn: fakeScript(seen, b), signals: new EventEmitter() }), 110, { brainClient: refusingUpload(aborts) });
+  await ui.type('!!echo hi');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('did not take the recording'));
+  expect(aborts).toEqual([expect.stringContaining('did not take the recording')]);
+  expect(ui.backend.lastFrame.split('\n').some((r) => /‼ echo hi[\s│]*$/.test(r))).toBe(true);
+  expect(model.requests).toHaveLength(0);
   ui.app.unmount();
 });

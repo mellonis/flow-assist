@@ -91,7 +91,9 @@ const requests: Record<string, Record<string, unknown>> = {
   jobs: { n: 52, op: 'jobs', id: 's1' },
   killJob: { n: 53, op: 'killJob', id: 's1', name: 'sh-1' },
   shellEnv: { n: 54, op: 'shellEnv', id: 's1' },
+  interactiveStart: { n: 56, op: 'interactiveStart', id: 's1', line: 'echo hi' },
   recordInteractive: { n: 55, op: 'recordInteractive', id: 's1', record: { recording: 'hello\n', argv: ['echo hi'], result: { code: 0, ms: 12, recorded: true } } },
+  interactiveAbort: { n: 57, op: 'interactiveAbort', id: 's1', reason: 'the terminal went away' },
   newSession: { n: 40, op: 'newSession' },
   'newSession/carry': { n: 45, op: 'newSession', carry: { prompts: ['a question', '/notes open'], turn: 7, verb: 'Reading', drawnRows: [{ role: 'note', content: 'as drawn' }] } },
   close: { n: 41, op: 'close', id: 's1', kind: 'park' },
@@ -163,6 +165,13 @@ test("the wire source describes today's frames 1:1: every op name and frame key 
   expect(opNamesOf(WireRequest)).toEqual(Object.keys(requests).filter((k) => !k.includes('/')).sort());
 });
 
+test("a terminal !! upload requires the run's result; a client that cannot say how it ended is refused", () => {
+  const base = { recording: 'hi\n', argv: ['echo hi'] };
+  expect(WireRequest.safeParse({ op: 'recordInteractive', id: 's1', record: { ...base, result: { code: 0 } } }).success).toBe(true);
+  const refused = WireRequest.safeParse({ op: 'recordInteractive', id: 's1', record: base });
+  expect(refused.success).toBe(false);
+});
+
 test('the auto-mode verb takes only the three modes the picker cycles, and the schema refuses another', () => {
   for (const mode of ['ask', 'reads', 'all']) {
     expect(WireRequest.safeParse({ op: 'setAutoMode', id: 's1', mode }).success).toBe(true);
@@ -203,13 +212,36 @@ test("the engine state the wire carries names no environment, and the plan's sta
 });
 
 test("the only environment on the wire is the shell world a terminal's !! runs in", () => {
-  const document = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as {
-    $defs: { ShellWorld: { properties: Record<string, unknown> }; JobRow: { properties: Record<string, unknown> } };
-  };
-  expect(Object.keys(document.$defs.ShellWorld.properties).sort()).toEqual(['cwd', 'env']);
-  // A job row names its command, never the world it ran in.
-  expect(Object.keys(document.$defs.JobRow.properties).some((k) => /env/i.test(k))).toBe(false);
+  const document = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+  // Scan the whole artifact, not one named def: a second op or def that grew an env-shaped
+  // property fails here without being named in the source.
+  const hits = envPaths(document);
+  expect(hits.sort()).toEqual(['$.$defs.OkReply.properties.shellEnv', '$.$defs.ShellWorld.properties.env']);
+  const defs = document.$defs as Record<string, { properties?: Record<string, unknown> }>;
+  expect(Object.keys(defs.ShellWorld!.properties!).sort()).toEqual(['cwd', 'env']);
+  // The tree's shell row and the jobs list are ONE definition, so they cannot drift.
+  expect(defs).not.toHaveProperty('JobRow');
+  expect(Object.keys(defs.ShellData!.properties!)).toEqual(expect.arrayContaining(['id', 'command', 'state', 'running', 'ms', 'lines', 'owner']));
 });
+
+// Every PROPERTY path whose name looks like an environment, anywhere in the artifact.
+// A definition's own name (`ShellEnvRequest`) is not a property: only keys under a
+// `properties` map count, so a request that merely mentions the world by name is fine.
+function envPaths(value: unknown, at = '$'): string[] {
+  if (Array.isArray(value)) return value.flatMap((v, i) => envPaths(v, `${at}[${i}]`));
+  if (!value || typeof value !== 'object') return [];
+  const out: string[] = [];
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    const here = `${at}.${key}`;
+    if (key === 'properties' && child && typeof child === 'object' && !Array.isArray(child)) {
+      for (const prop of Object.keys(child as Record<string, unknown>)) {
+        if (/env/i.test(prop)) out.push(`${here}.${prop}`);
+      }
+    }
+    out.push(...envPaths(child, here));
+  }
+  return out;
+}
 
 test('the checked-in schema.json is what gen produces from the source', () => {
   const generated = renderSchema();

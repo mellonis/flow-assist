@@ -488,8 +488,10 @@ test('a !cmd & job round-trips over the socket: shell starts it, jobs lists it, 
   expect(rows.find((j) => j.id === 'sh-1')).toMatchObject({ command: 'sleep 30', state: 'running', running: true });
 
   expect(await client.killJob('desk', 'sh-1')).toEqual({ ok: true });
-  await until(async () => !(await client.jobs('desk')).some((j) => j.id === 'sh-1' && j.running));
-  expect((await client.jobs('desk')).find((j) => j.id === 'sh-1')).toMatchObject({ running: false, state: 'killed (person)' });
+  // The person ended it: they asked for the end, so no unread row waits — the list and
+  // the tree drop it at once (the toast is the end they see).
+  await until(async () => !(await client.jobs('desk')).some((j) => j.id === 'sh-1'));
+  expect(await client.jobs('desk')).toEqual([]);
   // A name nothing runs is refused in the verb's own words.
   expect(await client.killJob('desk', 'sh-1')).toMatchObject({ refused: expect.stringContaining('sh-1') });
 });
@@ -515,6 +517,38 @@ test('shellEnv is the one read of the brain\'s world: its cwd and whole environm
   expect(Object.keys(await client.engine('desk')).sort()).toEqual(['autoMode', 'plan', 'prompts', 'queue', 'shellCwd']);
 });
 
+test('an interactive run is the brain\'s busy window: start holds it, abort lets it go once', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'anchored' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  await listening(daemon);
+  await client.send('desk', 'begin');
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'));
+
+  expect(await client.interactiveStart('desk', '!!echo hi')).toEqual({ ok: true });
+  // The read side is the window: the snapshot says busy before the terminal writes a byte.
+  await settleUntil(() => client.snapshot().conversations.find((c) => c.id === 'desk')?.snap.busy === 'interactive');
+  expect(await client.interactiveStart('desk', '!!echo again')).toMatchObject({ refused: expect.stringContaining('running') });
+  // A foreground shell cannot take the window either, from this client or another.
+  expect(await client.shell('desk', 'echo no')).toMatchObject({ refused: expect.stringContaining('running') });
+  // A recording with no result is refused by name and leaves the run in flight.
+  const noResult = await rawLine(daemon.socket, { n: 91, op: 'recordInteractive', id: 'desk', record: { recording: 'x\n', argv: ['echo hi'] } });
+  expect(noResult.ok).toBe(false);
+  expect(String(noResult.error)).toContain('result');
+
+  expect(await client.interactiveAbort('desk', 'the terminal went away')).toEqual({ ok: true });
+  await settleUntil(() => client.snapshot().conversations.find((c) => c.id === 'desk')?.snap.busy === null);
+  expect(events.filter((ev) => ev.type === 'turn-end' && ev.end.kind === 'interactive')).toHaveLength(1);
+  // A late abort (a lost reply) is a no-op; the conversation is free again.
+  expect(await client.interactiveAbort('desk', 'again')).toEqual({ ok: true });
+  expect(await client.shell('desk', 'echo yes')).toEqual({ ok: true });
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.end.kind === 'shell'));
+});
+
 test('a terminal !! upload lands as the brain\'s shell row, journal and INTERACTIVE_ASK turn', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());
@@ -527,6 +561,7 @@ test('a terminal !! upload lands as the brain\'s shell row, journal and INTERACT
   await client.send('desk', 'begin');
   await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'));
 
+  expect(await client.interactiveStart('desk', './greet.sh')).toEqual({ ok: true });
   const fate = await client.recordInteractive('desk', {
     recording: 'Your name? Hello, Ruslan!\n',
     argv: ['./greet.sh'],

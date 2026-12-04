@@ -62,6 +62,16 @@ const sameDraw = (a: ConvDraw, b: ConvDraw): boolean =>
 // The whole engine state an answer must be: a reply that lacks a field, or carries one of
 // the wrong kind, is a malformed `ok` — refused plainly, never handed to a screen with
 // holes.
+// One job row a reply must carry whole: a malformed list is refused, never handed to the
+// work picker with holes (the same rule as `engine`).
+const isJobRows = (v: unknown): v is JobRow[] => Array.isArray(v) && v.every((j) => {
+  if (!j || typeof j !== 'object') return false;
+  const r = j as { id?: unknown; command?: unknown; state?: unknown; running?: unknown; ms?: unknown; lines?: unknown; owner?: unknown };
+  return typeof r.id === 'string' && typeof r.command === 'string' && typeof r.state === 'string'
+    && typeof r.running === 'boolean' && typeof r.ms === 'number' && typeof r.lines === 'number'
+    && (r.owner === undefined || typeof r.owner === 'string');
+});
+
 const isEngineState = (v: unknown): v is EngineState => {
   if (!v || typeof v !== 'object') return false;
   const s = v as { plan?: unknown; prompts?: unknown; queue?: unknown; autoMode?: unknown; shellCwd?: unknown };
@@ -445,7 +455,9 @@ export class SocketBrainClient implements BrainClient {
   }
 
   // The background shells of the conversation's subtree are a READ: a drop asks the
-  // daemon again on the next connection, and the answer is what the brain holds then.
+  // daemon again on the next connection, and the answer is what the brain holds then. A
+  // reply without the list, or with a row missing a field, is refused — never read as
+  // "no jobs", which would hide a running shell from the work picker.
   jobs(id: string): Promise<JobRow[]> {
     return new Promise<JobRow[]>((resolve, reject) => {
       const n = ++this.seq;
@@ -453,7 +465,13 @@ export class SocketBrainClient implements BrainClient {
       this.pending.set(n, {
         body,
         read: true,
-        take: (got) => resolve(Array.isArray(got.jobs) ? got.jobs as JobRow[] : []),
+        take: (got) => {
+          if (!isJobRows(got.jobs)) {
+            reject(new Error('jobs: the daemon answered without the list'));
+            return;
+          }
+          resolve(got.jobs);
+        },
         fail: reject,
         lost: () => { /* a read is asked again on the next connection */ },
       });
@@ -490,10 +508,24 @@ export class SocketBrainClient implements BrainClient {
     });
   }
 
-  // The terminal's `!!` recording is an ACTION: it lands once, and a frame lost with the
-  // connection is refused, never re-sent (one run's recording is never landed twice).
+  // The terminal's `!!` begins as an action: the brain holds the conversation busy until
+  // the recording lands or the abort releases it.
+  interactiveStart(id: string, line: string): Promise<WriteOutcome> {
+    return this.writeOp('interactiveStart', { op: 'interactiveStart', id, line });
+  }
+
+  // The terminal's `!!` recording is an ACTION, at most once: it lands once, and a frame
+  // lost with the connection is refused, never re-sent (one run's recording is never
+  // landed twice). The terminal deletes its temp recording on return, so a drop during
+  // the upload discards the person's recorded run; the TUI restores the typed command
+  // and calls `interactiveAbort` — no idempotent run id is grown for this.
   recordInteractive(id: string, record: InteractiveRecord): Promise<WriteOutcome> {
     return this.writeOp('recordInteractive', { op: 'recordInteractive', id, record });
+  }
+
+  // Letting go is an action too; a lost abort leaves the run to the next `stop`/abort.
+  interactiveAbort(id: string, reason: string): Promise<WriteOutcome> {
+    return this.writeOp('interactiveAbort', { op: 'interactiveAbort', id, reason });
   }
 
   // The engine's write verbs go out once and answer the write family's fate, as every
