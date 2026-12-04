@@ -2252,10 +2252,18 @@ export class Conversation {
   // The model a request of this conversation carries — its own, else `ai.model`.
   effectiveModel(): string | undefined { return this.model ?? baseModel(this.deps.config().ai); }
   contextWindow(): number { return modelWindow(this.deps.config().ai, this.effectiveModel()); }
+  // What this conversation's requests end with as the person's screen: the host's
+  // per-conversation screen when it keeps one (the daemon's upload, `screenOf`), else
+  // the App's one list (`chatContext`). Read at request-build, never kept on the
+  // conversation: not in `api`, not in the session, not in the journal.
+  screenItems(): ContextItem[] {
+    const own = this.deps.screenOf?.(this);
+    return own ?? this.deps.screen();
+  }
   // How full the model's context is (assistant/context-meter.ts). `extra` is what
   // the history will hold beyond `api` (a turn's transcript so far), and
   // `measure: false` asks for the estimate even when a figure was reported.
-  contextReading(screen: ContextItem[] = this.deps.screen(), extra: ChatMessage[] = [], measure = true): ContextReading {
+  contextReading(screen: ContextItem[] = this.screenItems(), extra: ChatMessage[] = [], measure = true): ContextReading {
     const cfg = this.deps.config();
     const u = measure ? this.usage : null;
     return readContext(

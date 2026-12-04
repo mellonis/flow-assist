@@ -550,3 +550,25 @@ test('the daemon answers an environment in exactly one place: the shellEnv reply
   expect(sites).toHaveLength(1);
   expect(sites[0]).toContain('shellEnv');
 });
+
+test('a screen is uploaded once per change, and sent again on a reconnect', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+  conns[0]!.say({ n: 0, ok: true });
+  const screens = (c: FakeConn) => c.lines().filter((l) => l.includes('"op":"setScreen"'));
+
+  const board = [{ label: 'Board', text: 'cursor on ABC-12' }];
+  client.setScreen('desk', board);
+  await waitUntil(() => screens(conns[0]!).length === 1, 2_000, 'the upload');
+  // The same screen twice is one upload: the render that asked again costs nothing.
+  client.setScreen('desk', board);
+  expect(screens(conns[0]!)).toHaveLength(1);
+
+  // A brain that went away has no screen: a reconnect hands it the last one again.
+  conns[0]!.drop();
+  await waitUntil(() => conns.length === 2, 2_000, 'the reconnect');
+  conns[1]!.say({ n: 0, ok: true });
+  await waitUntil(() => screens(conns[1]!).length === 1, 2_000, 'the re-upload');
+});

@@ -390,7 +390,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       // What the screens show, read again before every round of the turn and
       // sent at the END of its request, after the conversation — past what the
       // provider caches, and never into the history.
-      requestTail: shape.screen ? () => screenBlock(c.deps.screen()) : undefined,
+      requestTail: shape.screen ? () => screenBlock(c.screenItems()) : undefined,
       // The system prompt with the project's instructions as they are before
       // each round — a `cd` in this turn is seen by its next round.
       // The summary is read fresh too: an automatic compaction between two

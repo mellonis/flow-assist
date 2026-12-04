@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConnectionState, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, NewSessionCarry, RestoreQueueOutcome, RowData, ShellWorld, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConnectionState, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, NewSessionCarry, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -193,6 +193,10 @@ export class SocketBrainClient implements BrainClient {
   // it — or when the brain's answer refills it after a gap). `draws` remembers each screen
   // so a rebuilt one stands for its predecessor when nothing in it moved (`sameDraw`).
   private readonly rowsById = new Map<string, RowData[]>();
+  // The last screen uploaded for each conversation, with the key it was uploaded under:
+  // a render that asks again with the same screen sends nothing, and a brain that went
+  // away and came back is handed the last one again (see `setConnection`).
+  private readonly screens = new Map<string, { key: string; items: ScreenItem[] }>();
   private readonly draws = new Map<string, ConvDraw>();
   // The refill every connection asks for (below): one at a time, so a flap asks again
   // rather than piling reads up.
@@ -212,7 +216,7 @@ export class SocketBrainClient implements BrainClient {
   private setConnection(next: ConnectionState, dialect?: string): void {
     if (this.state === next) return;
     this.state = next;
-    if (next === 'up') this.fire({ type: 'up' });
+    if (next === 'up') { this.resendScreens(); this.fire({ type: 'up' }); }
     else if (next === 'down') this.fire({ type: 'down' });
     else this.fire({ type: 'refused', dialect: dialect ?? next.slice('refused('.length, -1) });
   }
@@ -426,6 +430,30 @@ export class SocketBrainClient implements BrainClient {
 
   enqueue(id: string, text: string): void {
     this.push({ op: 'enqueue', id, text, origin: inModelShell() ? 'model-shell' : 'person' });
+  }
+
+  // What the person sees now: uploaded as one fire-and-forget line, only when the items
+  // move (the key is their JSON), and again on a reconnect — a brain that went away has
+  // no screen. Last write wins on the brain; nothing waits for an answer.
+  setScreen(id: string, items: ScreenItem[]): void {
+    if (!id) return;
+    const key = JSON.stringify(items);
+    if (this.screens.get(id)?.key === key) return;
+    this.screens.set(id, { key, items });
+    this.push({ op: 'setScreen', id, items });
+  }
+
+  // What this client did with an `openScreen` request, in its own words. The reply is a
+  // verb (at most once): a lost frame is refused, never repeated — the waiting `ui_open`
+  // then reads the brain's own timeout refusal, not a second attempt.
+  screenOpened(id: string, request: string, result: ScreenOpenedResult): Promise<WriteOutcome> {
+    return this.writeOp('screenOpened', { op: 'screenOpened', id, request, result });
+  }
+
+  // Every screen this client last uploaded, to a connection that has just answered its
+  // handshake: the brain may be a new one, and the screen is what makes a request honest.
+  private resendScreens(): void {
+    for (const [id, screen] of this.screens) this.push({ op: 'setScreen', id, items: screen.items });
   }
 
   // The engine state is a READ: a drop asks the daemon again on the next connection, and

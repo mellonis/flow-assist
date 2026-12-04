@@ -529,6 +529,12 @@
           "$ref": "#/$defs/ToastEvent"
         },
         {
+          "$ref": "#/$defs/OpenScreenEvent"
+        },
+        {
+          "$ref": "#/$defs/WriteAppliedEvent"
+        },
+        {
           "$ref": "#/$defs/UpEvent"
         },
         {
@@ -1270,6 +1276,40 @@
       ],
       "type": "object"
     },
+    "OpenScreenEvent": {
+      "additionalProperties": {},
+      "description": "The brain asks the client to open a plugin screen.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": {},
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "request": {
+          "type": "string"
+        },
+        "type": {
+          "const": "openScreen",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "request",
+        "plugin",
+        "params"
+      ],
+      "type": "object"
+    },
     "Outcome": {
       "additionalProperties": {},
       "description": "How a session's work ended, as the model's set_outcome declared it.",
@@ -1733,6 +1773,92 @@
       ],
       "type": "object"
     },
+    "ScreenItem": {
+      "additionalProperties": {},
+      "description": "One item of what the person's screens show now.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "text"
+      ],
+      "type": "object"
+    },
+    "ScreenOpenedRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "screenOpened",
+          "type": "string"
+        },
+        "request": {
+          "type": "string"
+        },
+        "result": {
+          "$ref": "#/$defs/ScreenOpenedResult"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "request",
+        "result"
+      ],
+      "type": "object"
+    },
+    "ScreenOpenedResult": {
+      "anyOf": [
+        {
+          "additionalProperties": {},
+          "properties": {
+            "deferred": {
+              "type": "boolean"
+            },
+            "ok": {
+              "const": true,
+              "type": "boolean"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": {},
+          "properties": {
+            "refused": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "refused"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "What the client did with an openScreen request, in its own words."
+    },
     "SendOpts": {
       "additionalProperties": false,
       "description": "What a `send` may carry besides its text; the daemon refuses any other key.",
@@ -1924,6 +2050,37 @@
         "op",
         "id",
         "state"
+      ],
+      "type": "object"
+    },
+    "SetScreenRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ScreenItem"
+          },
+          "type": "array"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "setScreen",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "items"
       ],
       "type": "object"
     },
@@ -2655,6 +2812,12 @@
           "$ref": "#/$defs/EnqueueRequest"
         },
         {
+          "$ref": "#/$defs/SetScreenRequest"
+        },
+        {
+          "$ref": "#/$defs/ScreenOpenedRequest"
+        },
+        {
           "$ref": "#/$defs/ResumeRequest"
         },
         {
@@ -2703,6 +2866,24 @@
           "$ref": "#/$defs/InteractiveAbortRequest"
         }
       ]
+    },
+    "WriteAppliedEvent": {
+      "additionalProperties": {},
+      "description": "A chat turn applied at least one write; the client reloads what it shows.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "const": "writeApplied",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "type": "object"
     },
     "WriteOrigin": {
       "description": "Who wrote a message into a living session.",

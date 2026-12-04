@@ -1089,3 +1089,37 @@ test("a tool's plan edit tells the clients before the tool returns", async () =>
   await rig.until(() => !conv.busy);
   expect(conv.plan.snapshot().map((t) => t.text)).toEqual(['write it']);
 });
+
+test('a screen handed to the brain ends the request, capped as chatContext caps it', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'Seen.' }]);
+  const rig = conversationRig(model);
+  let client!: LocalBrainClient;
+  const brain = createBrain({
+    config: () => rig.config,
+    services: () => rig.services as unknown as Record<string, unknown>,
+    notify: () => {},
+    sessionsDir: () => rig.sessionsDir,
+    canAsk: true,
+    exitHook: false,
+    screenOf: (c) => client.screenItems(c),
+  });
+  brains.push(brain);
+  client = new LocalBrainClient(brain);
+  client.start('desk');
+  const conv = client.conversation('desk')!;
+
+  // The same ceilings `collectContext` applies (src/assistant/screen-context.ts): a label
+  // 120 code points, a text 2000 — cleaned before it can reach a model.
+  client.setScreen('desk', [{ label: 'L'.repeat(200), text: 'x'.repeat(3000) }]);
+  const [capped] = client.screenItems(conv);
+  expect(Array.from(capped!.label)).toHaveLength(120);
+  expect(Array.from(capped!.text)).toHaveLength(2000);
+
+  client.setScreen('desk', [{ label: 'Board', text: 'cursor on ABC-12' }]);
+  await client.send('desk', 'what is on screen?');
+  await rig.until(() => model.requests.length === 1, 5_000);
+  const last = String(model.requests[0]!.messages.at(-1)?.content ?? '');
+  expect(last).toContain('label="Board"');
+  expect(last).toContain('cursor on ABC-12');
+});

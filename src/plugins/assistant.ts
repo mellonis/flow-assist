@@ -57,6 +57,7 @@ import { ensureWorkspace, workspaceFor, workspaceNote, workspaceRoot } from '../
 import { CONTEXT_WARN_AT, cacheLine, contextBadge, short, type ContextReading } from '../assistant/context-meter.js';
 import { recallLine } from '../assistant/recall.js';
 import { contextTitle, type ContextItem } from '../assistant/screen-context.js';
+import { replyForOpen } from '../runtime/screens.js';
 import {
   IMAGES_OFF, imageLimits, imagesInText, insertToken, loadImageFile, pastedPaths, readClipboardImage, removeTokenAt,
   type ClipboardImage, type LoadedOk,
@@ -885,6 +886,26 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               } else if (ev.type === 'refused') {
                 setConnection(`refused(${ev.dialect})`);
                 host.notify();
+              } else if (ev.type === 'openScreen') {
+                // The brain apart asks this client to open a screen: the client's own
+                // screens service decides (never over a draft, a `: line or a waiting
+                // ask), and its answer is what the model reads. A request for a
+                // conversation this screen does not draw opens nothing.
+                const shown = convRef.current;
+                const id = shown ? (shown.sessionId || shown.key) : '';
+                if (id && ev.id !== id) {
+                  void client.screenOpened(ev.id, ev.request, { refused: 'Not opened: this session is not on screen — the person is in another one.' });
+                  return;
+                }
+                const screens = (host.services as { screens?: import('../runtime/screens.js').Screens }).screens;
+                void replyForOpen(screens, ev).then((result) => client.screenOpened(ev.id, ev.request, result));
+              } else if (ev.type === 'writeApplied') {
+                // One marker per chat turn that applied a write: every plugin reloads
+                // what it shows, once. A write of a session this screen does not draw
+                // changes nothing on it.
+                const shown = convRef.current;
+                const id = shown ? (shown.sessionId || shown.key) : '';
+                if (!id || ev.id === id) void (host.services as { afterWrite?: () => Promise<void> }).afterWrite?.();
               }
             });
           }, [client]);

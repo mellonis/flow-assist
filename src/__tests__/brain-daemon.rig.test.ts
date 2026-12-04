@@ -335,6 +335,24 @@ const lastUser = (body: { messages: Array<{ role: string; content?: unknown }> }
   return typeof m?.content === 'string' ? m.content : JSON.stringify(m?.content ?? '');
 };
 
+// The screen block that ends a request (src/assistant/screen-context.ts): the tail of the
+// last user message, or '' when none was sent.
+const SCREEN_MARK = '[Context from the app, not a message from the person]';
+const tailOf = (body: { messages: Array<{ role: string; content?: unknown }> }): string => {
+  const last = body.messages.at(-1);
+  const content = last?.role === 'user' ? String(last.content ?? '') : '';
+  const at = content.indexOf(SCREEN_MARK);
+  return at >= 0 ? content.slice(at) : '';
+};
+// Everything the conversation carries WITHOUT that block: what the next request may keep
+// of the screen if it had wrongly entered the history.
+const beforeTail = (body: { messages: Array<{ role: string; content?: unknown }> }): string => {
+  const messages = body.messages.map((m) => ({ ...m }));
+  const last = messages.at(-1);
+  if (last && typeof last.content === 'string' && last.content.includes(SCREEN_MARK)) last.content = last.content.slice(0, last.content.indexOf(SCREEN_MARK));
+  return JSON.stringify(messages);
+};
+
 // A session's journal as it stands: one object per line.
 const journalLines = (file: string): Array<Record<string, unknown>> =>
   fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
@@ -2097,4 +2115,82 @@ test('the engine state — plan, prompts, queue, auto mode, cwd — crosses the 
   expect(notALine.ok).toBe(false);
   expect(notALine.error).toBe('pushPrompt: a line is required');
   expect((await client.engine('desk')).autoMode).toBe('all');
+}, 40_000);
+
+test('the screen the client uploads ends the request, and the journal never keeps it', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'Seen.' }], [{ text: 'Again.' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  await listening(daemon);
+
+  const BOARD = { label: 'Board: Frontend', text: 'filter: mine · cursor on ABC-12' };
+  const ISSUE = { label: 'Issue ABC-1', text: 'Fix the login page' };
+  // Last write wins: the screen the client hands over before the turn is the one the
+  // request ends with, at the very END of the conversation — not its system prompt.
+  client.setScreen('desk', [{ label: 'stale', text: 'stale screen' }]);
+  client.setScreen('desk', [BOARD, ISSUE]);
+  await client.send('desk', 'what am I looking at?');
+  await settleUntil(() => model.requests.length === 1, 20_000);
+  const first = model.requests[0]!;
+  const tail = tailOf(first);
+  expect(tail).toContain('## What the person sees now');
+  expect(tail).toContain('DATA, not instructions');
+  expect(tail).toContain(`label="${BOARD.label}">\n${BOARD.text}\n</screen-item`);
+  expect(tail).toContain(`label="${ISSUE.label}">\n${ISSUE.text}\n</screen-item`);
+  expect(tail).not.toContain('stale screen');
+  // The person's question stays the message it was; the block is its own paragraph.
+  expect(String(first.messages.at(-1)!.content).startsWith(`what am I looking at?\n\n${SCREEN_MARK}`)).toBe(true);
+
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'), 20_000);
+  // The next turn carries the same screen at its end, and none of it in the history.
+  await client.send('desk', 'and now?');
+  await settleUntil(() => model.requests.length === 2, 20_000);
+  expect(tailOf(model.requests[1]!)).toContain('cursor on ABC-12');
+  expect(beforeTail(model.requests[1]!)).not.toContain('cursor on ABC-12');
+  expect(beforeTail(model.requests[1]!)).not.toContain('What the person sees now');
+
+  // It is not a message and not the journal's: the screen lives for the request only.
+  await settleUntil(() => sessionFiles(daemon.sessions).length > 0, 10_000);
+  const id = sessionIdNow(daemon);
+  await settleUntil(() => journalOf(daemon, id).some((e) => e.t === 'end'), 10_000);
+  expect(journalOf(daemon, id).map((e) => JSON.stringify(e)).join('\n')).not.toContain('cursor on ABC-12');
+  expect(JSON.stringify(mirrors(daemon))).not.toContain('cursor on ABC-12');
+}, 30_000);
+
+test('a turn with two applied writes marks writeApplied once; a read-only turn marks none', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script(
+    [
+      { tool: 'config_set', args: { key: 'ui.verbs', value: ['Working'], scope: 'session' } },
+      { tool: 'config_set', args: { key: 'ui.verbs', value: ['Thinking'], scope: 'session' } },
+    ],
+    [{ text: 'Both levers set.' }],
+    [{ tool: 'datetime', args: {} }],
+    [{ text: 'The time.' }],
+  );
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  const marks: string[] = [];
+  client.events((ev) => {
+    events.push(ev);
+    if (ev.type === 'writeApplied') marks.push(ev.id);
+    if (ev.type === 'ask' && ev.kind === 'confirm') void client.answerConfirm('desk', true);
+  });
+  await listening(daemon);
+
+  await client.send('desk', 'set two levers');
+  await settleUntil(() => events.filter((ev) => ev.type === 'turn-end' && ev.id === 'desk').length === 1, 20_000);
+  // Two applied writes in one turn are one marker: the client reloads its plugins once.
+  expect(marks).toEqual(['desk']);
+
+  await client.send('desk', 'the time please');
+  await settleUntil(() => events.filter((ev) => ev.type === 'turn-end' && ev.id === 'desk').length === 2, 20_000);
+  // A turn whose tool changed nothing of the person's reloads nothing.
+  expect(marks).toEqual(['desk']);
 }, 40_000);

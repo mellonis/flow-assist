@@ -269,6 +269,23 @@ const TurnEndEvent = z.looseObject({ type: z.literal('turn-end'), id: z.string()
 const AskEvent = z.looseObject({ type: z.literal('ask'), id: z.string(), kind: z.enum(['confirm', 'question', 'user']), body: z.string() }).meta({ id: 'AskEvent' });
 const AskDoneEvent = z.looseObject({ type: z.literal('ask-done'), id: z.string(), ok: z.boolean().nullable() }).meta({ id: 'AskDoneEvent' });
 const ToastEvent = z.looseObject({ type: z.literal('toast'), text: z.string() }).meta({ id: 'ToastEvent' });
+// One item of what the person's screens show now (`chatContext`): a label and its text,
+// cleaned and capped by the brain before a model can read it.
+const ScreenItem = z.looseObject({ label: z.string(), text: z.string() })
+  .meta({ id: 'ScreenItem', description: "One item of what the person's screens show now." });
+// The brain asks the client that draws the screens to open one: `plugin` is the screen's
+// key as `<plugin>:<screen>`, `request` is the identity the answer must present, and
+// `params` are the ones the screen declares.
+const OpenScreenEvent = z.looseObject({
+  type: z.literal('openScreen'),
+  id: z.string(),
+  request: z.string(),
+  plugin: z.string(),
+  params: z.record(z.string(), z.unknown()),
+}).meta({ id: 'OpenScreenEvent', description: 'The brain asks the client to open a plugin screen.' });
+// A chat turn applied at least one write: one marker per turn, whatever the write count.
+const WriteAppliedEvent = z.looseObject({ type: z.literal('writeApplied'), id: z.string() })
+  .meta({ id: 'WriteAppliedEvent', description: 'A chat turn applied at least one write; the client reloads what it shows.' });
 // The client's own connection state, on the same stream a view already subscribes to:
 // `up` — the daemon answered the handshake; `down` — the socket is gone; `refused` —
 // a daemon of another dialect ended the connection, and `dialect` names it.
@@ -276,7 +293,7 @@ const UpEvent = z.looseObject({ type: z.literal('up') }).meta({ id: 'UpEvent' })
 const DownEvent = z.looseObject({ type: z.literal('down') }).meta({ id: 'DownEvent' });
 const RefusedEvent = z.looseObject({ type: z.literal('refused'), dialect: z.string() }).meta({ id: 'RefusedEvent' });
 
-const BrainEvent = z.discriminatedUnion('type', [RowsEvent, TurnEndEvent, AskEvent, AskDoneEvent, ToastEvent, UpEvent, DownEvent, RefusedEvent])
+const BrainEvent = z.discriminatedUnion('type', [RowsEvent, TurnEndEvent, AskEvent, AskDoneEvent, ToastEvent, OpenScreenEvent, WriteAppliedEvent, UpEvent, DownEvent, RefusedEvent])
   .meta({ id: 'BrainEvent', description: 'What a client hears as the brain works.' });
 
 // ─── the write side: one request per verb ───────────────────────────────────
@@ -403,6 +420,15 @@ const PersistRequest = request({ op: z.literal('persist'), id: z.string() }).met
 const AskConfirmRequest = request({ op: z.literal('askConfirm'), id: z.string(), request: ConfirmPrompt, name: z.enum(['agent', 'skill']).optional() }).meta({ id: 'AskConfirmRequest' });
 const AskUserRequest = request({ op: z.literal('askUser'), id: z.string(), questions: z.array(AskQuestion) }).meta({ id: 'AskUserRequest' });
 const EnqueueRequest = request({ op: z.literal('enqueue'), id: z.string(), text: z.string(), origin: WriteOrigin.optional() }).meta({ id: 'EnqueueRequest' });
+// What the person sees now, uploaded by the client that draws it: last write wins on the
+// brain, never a message and never the journal's. `screenOpened` is that client's answer
+// to an `openScreen` push, in its own words.
+const SetScreenRequest = request({ op: z.literal('setScreen'), id: z.string(), items: z.array(ScreenItem) }).meta({ id: 'SetScreenRequest' });
+const ScreenOpenedResult = z.union([
+  z.looseObject({ ok: z.literal(true), deferred: z.boolean().optional(), text: z.string() }),
+  z.looseObject({ refused: z.string() }),
+]).meta({ id: 'ScreenOpenedResult', description: "What the client did with an openScreen request, in its own words." });
+const ScreenOpenedRequest = request({ op: z.literal('screenOpened'), id: z.string(), request: z.string(), result: ScreenOpenedResult }).meta({ id: 'ScreenOpenedRequest' });
 // The person's own words into a living session; the daemon reads `origin` and refuses a
 // voice that is not the person's.
 const ResumeRequest = request({ op: z.literal('resume'), id: z.string(), text: z.string(), origin: WriteOrigin }).meta({ id: 'ResumeRequest' });
@@ -442,7 +468,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest,
   SessionsRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
   NewSessionRequest, CloseRequest, ForkRequest, PersistRequest,
-  AskConfirmRequest, AskUserRequest, EnqueueRequest, ResumeRequest, PostRequest,
+  AskConfirmRequest, AskUserRequest, EnqueueRequest, SetScreenRequest, ScreenOpenedRequest, ResumeRequest, PostRequest,
   EngineRequest, SetAutoModeRequest, HoldQueueRequest, ReleaseQueueRequest, PushPromptRequest,
   TakeBackLastRequest, RestoreQueueRequest,
   ShellRequest, JobsRequest, KillJobRequest, ShellEnvRequest, InteractiveStartRequest, RecordInteractiveRequest, InteractiveAbortRequest,

@@ -38,13 +38,17 @@ import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
 import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
 import { createServices } from '../runtime/services.js';
+import { BUILTIN_PLUGINS, createRemoteScreens, type ScreenResult } from '../runtime/screens.js';
+import { createScreenBroker } from './screen-broker.js';
+import { buildKeys } from '../loader/registry.js';
+import { workOwner } from '../runtime/background-work.js';
 import { loadPlugins } from '../loader/build.js';
 import { assembleToolRegistry } from '../loader/tools.js';
 import { createPluginRepo, type PluginRepo } from '../loader/repo.js';
 import { fetchPluginFromRegistry } from '../loader/registry-download.js';
 import { projectRoot, availableDir, enabledDir } from '../install.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../views/modals.js';
-import type { AnswerOutcome, BrainEvent, InteractiveRecord, NewSessionCarry, SkillSend, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
+import type { AnswerOutcome, BrainEvent, InteractiveRecord, NewSessionCarry, ScreenItem, ScreenOpenedResult, SkillSend, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
 
 // The built-in modal renderers, as `main` hands them to the loader: a plugin whose shape
 // draws a view reads them, and a daemon loads plugins the same way the TUI does.
@@ -137,7 +141,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // We own the name: a socket file a dead daemon left behind is removed before binding.
     try { fs.unlinkSync(socket); } catch { /* nothing stale to remove */ }
     const plugins = await loadPlugins({ config, repo, renders, enabledDir });
-    const tools = assembleToolRegistry({ plugins, config, repo: repo as never });
+    const tools = assembleToolRegistry({ plugins, config, repo: repo as never, screens: true });
     const services = createServices({ config, tools, repo, onExit: () => {} });
     // The host's channels into one brain: a toast the services raise (a session left
     // waiting, a background shell's end, the registry's failed park) reaches the wire; the
@@ -152,6 +156,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       sessionsDir: () => sessionsDir(config),
       // R7: a y/n round-trips to a client and waits; with none attached it stays parked.
       canAsk: true,
+      // The screen the client uploaded for this conversation, appended where the App's
+      // `chatContext` is appended in process — at the very end of every request.
+      screenOf: (c) => hub?.screenItems(c) ?? [],
       // The daemon is the process that owns its sessions: it flushes them at exit.
       exitHook: true,
     });
@@ -206,6 +213,39 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     hub.subscribe(() => broadcast({ push: 'snapshot', snapshot: redactDeep(hub!.snapshot()) }));
     hub.events((ev) => broadcast({ push: 'event', event: redactDeep(ev) }));
 
+    // The client draws the plugins' screens; the brain validates and asks it, and the
+    // model reads the client's answer (src/runtime/screens.ts, src/server/screen-broker.ts).
+    const screenBroker = createScreenBroker({
+      clients: () => {
+        let listening = 0;
+        for (const peer of peers) if (peer.wants.events) listening += 1;
+        return listening;
+      },
+      idOf: (owner) => {
+        let c = owner as unknown as Conversation;
+        while (c.parent) c = c.parent;
+        return hub!.idFor(c);
+      },
+      push: (event) => broadcast({ push: 'event', event }),
+    });
+    (daemonServices as Record<string, unknown>).screens = createRemoteScreens({
+      plugins,
+      builtins: BUILTIN_PLUGINS,
+      disabled: new Set(),
+      untrusted: () => [],
+      starting: () => [],
+      keys: buildKeys(plugins, config),
+      request: (screen, params) => screenBroker.request(workOwner(), screen, params),
+      log: (line) => console.error(line),
+    });
+    // The chat turn's end is the marker (`Conversation.runTurn`): at least one write was
+    // applied, so every plugin on the client re-reads what it shows. One event per turn,
+    // whatever the turn's write count.
+    (daemonServices as Record<string, unknown>).afterWrite = () => {
+      const owner = workOwner();
+      if (owner && typeof (owner as { key?: unknown }).key === 'string') hub!.writeApplied(owner as Conversation);
+    };
+
     // The rows a conversation already holds, for a client that arrives mid-session: the
     // hub says them once to a listener that is dropped at once.
     const backlog = (): BrainEvent[] => {
@@ -258,6 +298,32 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       // invent an `exit ?` and lose a `cd`.
       if (!r.result || typeof r.result !== 'object' || Array.isArray(r.result)) return 'recordInteractive: result is required';
       return raw as InteractiveRecord;
+    };
+    // The screen a client uploads: a list of items, each a label and a text. Anything
+    // else is refused by name before the brain cleans and stores it.
+    const screenItems = (raw: unknown): ScreenItem[] | string => {
+      if (!Array.isArray(raw)) return 'setScreen: items must be a list';
+      const items: ScreenItem[] = [];
+      for (const one of raw) {
+        if (!one || typeof one !== 'object' || Array.isArray(one)) return 'setScreen: an item is a label and a text';
+        const { label, text } = one as { label?: unknown; text?: unknown };
+        if (typeof label !== 'string' || typeof text !== 'string') return 'setScreen: an item is a label and a text';
+        items.push({ label, text });
+      }
+      return items;
+    };
+    // What the client did with an `openScreen` request, in its own words: opened (or
+    // deferred), or refused for a reason. Empty words are no answer and are refused by
+    // name rather than handed to the model.
+    const screenOpenedResult = (raw: unknown): ScreenOpenedResult | string => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'screenOpened: the result is required';
+      const r = raw as { ok?: unknown; deferred?: unknown; text?: unknown; refused?: unknown };
+      if (r.ok === true) {
+        if (typeof r.text !== 'string' || !r.text.trim()) return 'screenOpened: the result text is required';
+        return { ok: true, ...(r.deferred === true ? { deferred: true } : {}), text: r.text };
+      }
+      if (typeof r.refused === 'string' && r.refused.trim()) return { refused: r.refused };
+      return 'screenOpened: the result must say ok or refused';
     };
     // Who wrote a message into a living session, as the wire states it. This is a CLAIM,
     // not a proof: a same-user process can forge it (the socket is 0600 in the host state
@@ -500,6 +566,34 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             const voice = personVoice('enqueue', req.origin);
             if (voice) { refuse(peer, n, voice); return; }
             hub!.enqueue(id, typeof req.text === 'string' ? req.text : '');
+            answer(peer, n);
+            return;
+          }
+          case 'setScreen': {
+            // What the person's screens show now, uploaded by the client that draws them.
+            // It is never a message and never the journal's: the brain keeps it for this
+            // conversation's request ends. A screen that arrives before the conversation
+            // has a turn is stored under the client's id and read when the turn builds.
+            if (!id) { refuse(peer, n, 'setScreen: an id is required'); return; }
+            const items = screenItems(req.items);
+            if (typeof items === 'string') { refuse(peer, n, items); return; }
+            hub!.setScreen(id, items);
+            answer(peer, n);
+            return;
+          }
+          case 'screenOpened': {
+            // The client's answer to an `openScreen` push, in its own words. A reply for
+            // a request no one waits on (or another conversation's) settles nothing: the
+            // request id is the identity a reply must present, and the waiting tool goes
+            // on to its own answer or the bound.
+            if (!id) { refuse(peer, n, 'screenOpened: an id is required'); return; }
+            if (typeof req.request !== 'string' || !req.request) { refuse(peer, n, 'screenOpened: the request is required'); return; }
+            const result = screenOpenedResult(req.result);
+            if (typeof result === 'string') { refuse(peer, n, result); return; }
+            const screen: ScreenResult = 'ok' in result
+              ? { ok: true, ...(result.deferred ? { deferred: true } : {}), text: result.text }
+              : { ok: false, text: result.refused };
+            screenBroker.answer(id, req.request, screen);
             answer(peer, n);
             return;
           }

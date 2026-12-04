@@ -213,6 +213,10 @@ export interface ConversationDeps {
   pluginToken: symbol | undefined;
   viewRenderers: () => ViewRenderers;
   screen: () => ContextItem[];
+  // A screen bound to the conversation that asks for it, where the host keeps one per
+  // conversation (the daemon's stored upload): read at request-build, ahead of `screen`.
+  // Absent — the App's screens are one list for every conversation.
+  screenOf?: (c: Conversation) => ContextItem[];
   afterWrite: () => void;
   notify: () => void;
   showMessage: (text: string) => void;

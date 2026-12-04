@@ -18,6 +18,9 @@ export interface BrainInit {
   withhold?: readonly string[];
   // Told each repeat of a failed model request, besides the log (ConversationDeps).
   retryNotice?: (line: string) => void;
+  // A conversation's own screen (the daemon's uploaded one), read at request-build;
+  // absent — the App's `chatContext` is one list for every conversation.
+  screenOf?: (c: import('./conversation.js').Conversation) => import('./screen-context.js').ContextItem[];
   // One exit hook for the registry (`closeAll('exit')` at the process's exit).
   exitHook?: boolean;
 }
@@ -41,6 +44,7 @@ export function createBrain(init: BrainInit): Brain {
     ...(init.pluginToken !== undefined ? { pluginToken: init.pluginToken } : {}),
     ...(init.withhold !== undefined ? { withhold: init.withhold } : {}),
     ...(init.retryNotice ? { retryNotice: init.retryNotice } : {}),
+    ...(init.screenOf ? { screenOf: init.screenOf } : {}),
     exitHook: init.exitHook,
   });
   // The state files a menu-bar watcher reads (state-file.ts): each live session's

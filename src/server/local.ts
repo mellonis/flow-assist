@@ -20,7 +20,8 @@ import { cleanCutApi, closeOpenTurn } from '../assistant/btw.js';
 import { backgroundCommand } from '../assistant/background-bang.js';
 import { abortInteractiveRun, landInteractiveRun, startBackgroundShell, startInteractiveRun } from '../assistant/conversation-shell.js';
 import { redactSecrets } from '../assistant/secrets.js';
-import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, NewSessionCarry, QueuedData, RestoreQueueOutcome, RowData, ShellWorld, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import { capItems, cleanItem, type ContextItem } from '../assistant/screen-context.js';
+import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, ConnectionState, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ForkOutcome, InteractiveRecord, JobRow, MarkReadOutcome, NewSessionCarry, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import { emptyDraw } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
@@ -83,6 +84,11 @@ export class LocalBrainClient implements BrainClient {
   // one, its process key before. Pinned at first sight, so a conversation that gains its
   // session id mid-turn does not change its name under a client.
   private readonly ids = new Map<Conversation, string>();
+  // The last screen each client handed over for a conversation, by the id the client
+  // names it with: last write wins, cleaned and capped once on the way in
+  // (`cleanItem`/`capItems`, the same pipeline `chatContext` uses). Never saved and never
+  // a message — the request build reads it at the very end of every request.
+  private readonly screens = new Map<string, ContextItem[]>();
   // What tells the client a conversation moved: its own subscription (rows, queue, ask,
   // busy) and the events it reports.
   private readonly watched = new Map<Conversation, () => void>();
@@ -501,6 +507,49 @@ export class LocalBrainClient implements BrainClient {
     this.resolve('enqueue', id).enqueue(text);
   }
 
+  // The screen the person's plugins show now, handed over by the client that draws them:
+  // last write wins, and the items are cleaned and capped HERE — before a model can ever
+  // read them — by the same pipeline `chatContext` uses (`cleanItem`/`capItems`). The
+  // screen is never a message and never the journal's: it lives in this map until the
+  // conversation it names moves on or a later screen replaces it.
+  setScreen(id: string, items: ScreenItem[]): void {
+    if (!id) return;
+    const clean = capItems((Array.isArray(items) ? items : []).map(cleanItem).filter((it): it is ContextItem => it !== null));
+    this.screens.set(id, clean);
+  }
+
+  // The in-process door opens screens itself (`services.screens` is the App's): no
+  // `openScreen` request ever crosses it, so nothing waits for an answer here.
+  async screenOpened(_id: string, _request: string, _result: ScreenOpenedResult): Promise<WriteOutcome> {
+    return { ok: true };
+  }
+
+  // The screen this conversation's requests end with, read at request-build time: the
+  // last one its client handed over under the name this client knows it by. A child's
+  // screen is its session's.
+  screenItems(c: Conversation): ContextItem[] {
+    return this.screens.get(this.idOf(this.rootSession(c))) ?? [];
+  }
+
+  // The id the client knows a conversation by (`idOf`), for the events the brain sends
+  // back to that client: a screen request names the conversation its answer belongs to.
+  idFor(c: Conversation): string { return this.idOf(c); }
+
+  // A chat turn applied at least one write: the marker its client reloads its plugins
+  // from (`afterWrite`). One per turn — the turn's own end is where it is raised — and
+  // the conversation named is the session whose work it is, a child's writes included.
+  writeApplied(c: Conversation): void {
+    this.fire({ type: 'writeApplied', id: this.idOf(this.rootSession(c)) });
+  }
+
+  // The session at the top of a conversation's tree: a screen and a reload belong to the
+  // session the person draws, never to a task or a subagent below it.
+  private rootSession(c: Conversation): Conversation {
+    let root = c;
+    while (root.parent) root = root.parent;
+    return root;
+  }
+
   // The engine state one conversation holds. Every list is a copy: a client reads the
   // brain's plan, history and queue without holding the objects the brain still edits.
   // The environment is never read here: the terminal's `!!` is the only thing that reads
@@ -875,7 +924,9 @@ export class LocalBrainClient implements BrainClient {
   private unwatch(c: Conversation): void {
     this.watched.get(c)?.();
     this.watched.delete(c);
+    const id = this.ids.get(c);
     this.ids.delete(c);
+    if (id) this.screens.delete(id);
     this.lastOffered.delete(c);
   }
 

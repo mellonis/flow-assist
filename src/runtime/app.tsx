@@ -78,14 +78,13 @@ import { renderCommandPanel, renderCompletionList } from '../views/modals.js';
 import { redactDeep } from '../assistant/secrets.js';
 import { isRemotePlugin, stopRemotePlugin } from '../remote/index.js';
 import { UntrustedPluginError } from '../loader/build.js';
-import { createScreens } from './screens.js';
+import { BUILTIN_PLUGINS, createScreens } from './screens.js';
 import { agentPluginsOf } from '../assistant/agent-plugins.js';
 import { outsideWork } from './background-work.js';
 import { FOOTER_ROWS, TITLE_ROWS, chatModeOf, panelLayout, type ChatMode, type PanelLayout } from './panel-layout.js';
 
 // The host's own plugins: they ARE the host, so the start screen does not list them
 // among the guests.
-const BUILTIN_PLUGINS = ['core', 'assistant', 'keycaps', 'log'];
 // The host's furniture drawn over everything, the docked chat included, and the corner
 // of the terminal each piece places itself from: the reminder is laid out over the
 // whole terminal from its top-left corner, and the keycaps panel floats in from the

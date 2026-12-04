@@ -28,6 +28,7 @@
 // the plugin to close one, when it declared how.
 import type { Plugin } from '../loader/plugin.js';
 import type { Untrusted } from '../loader/trust.js';
+import type { ScreenOpenedResult } from '../server/protocol.js';
 import { bindingGlyph } from '../playback/keys.js';
 import { toolArgsError } from '../assistant/tool-args.js';
 import { sanitizeGroupDescription } from '../assistant/tool-loading.js';
@@ -68,6 +69,10 @@ export interface ScreenResult {
 
 // The host's own panels, by the names a model or a plugin might try: never openable.
 export const HOST_PANELS = ['plugins', 'mcp', 'sessions', 'session', 'settings', 'config', 'help', 'log', 'chat', 'context', 'trust'];
+
+// The plugins the host builds into itself: they have no `screens` a client opens, and
+// their names are never a plugin's to open.
+export const BUILTIN_PLUGINS: string[] = ['core', 'assistant', 'keycaps', 'log'];
 
 const isDecl = (v: unknown): v is ScreenDecl => !!v && typeof v === 'object' && typeof (v as ScreenDecl).open === 'function';
 
@@ -124,6 +129,10 @@ export interface Screens {
   dropFor: (owner: object) => void;
   // The system prompt's `## Screens` block; '' with nothing to list.
   promptBlock: () => string;
+  // A screens service whose opens are the CLIENT'S (`createRemoteScreens`, the brain
+  // apart): the client is the screen, so the daemon's session is on screen while it
+  // listens, and `ui_open` does not refuse it as unattached. Absent on the App's own.
+  remote?: true;
 }
 
 // What one plugin's line lists at most of its screens and of its tools, and how long the
@@ -134,13 +143,28 @@ const capped = (items: string[]): string => (items.length > LINE_ITEMS_MAX ? `${
 
 type Resolved = { plugin: Plugin; name: string; decl: ScreenDecl; key: string };
 
-export function createScreens(d: ScreensDeps): Screens {
-  // `owner`: whose work deferred it (src/runtime/background-work.ts); undefined for an
-  // open nobody's turn made — a plugin's own key.
-  const deferred: Array<{ r: Resolved; params: Record<string, unknown>; owner: WorkOwner | undefined }> = [];
+// What the rules read of a plugin list. The App has each plugin's runtime (`apiOf`); the
+// brain apart (`createRemoteScreens`) has none, and leaves the "still starting" check to
+// `starting()` — the client, which owns the runtime, decides what it can open.
+export interface ScreenRuleDeps {
+  plugins: Plugin[];
+  builtins: string[];
+  disabled: ReadonlySet<string>;
+  untrusted: () => Untrusted[];
+  starting: () => string[];
+  apiOf?: (name: string) => unknown;
+}
+
+// The one set of rules both doors open screens by (docs/plugins.md): who may be opened,
+// and which of its declared screens a name resolves to. A refusal is a sentence a tool
+// can hand back as it is.
+function screenRules(d: ScreenRuleDeps): {
+  usable: (p: Plugin) => boolean;
+  pluginRefusal: (name: string) => string | null;
+  resolve: (from: string | null, screen: string) => Resolved | string;
+} {
   const builtin = (name: string) => d.builtins.includes(name);
   const usable = (p: Plugin) => !builtin(p.name) && !d.disabled.has(p.name) && !d.untrusted().some((u) => u.name === p.name);
-
   // Why a plugin's screens cannot be opened now; null — they can.
   const pluginRefusal = (name: string): string | null => {
     if (!name) return 'no screen named — give the plugin\'s name';
@@ -151,10 +175,9 @@ export function createScreens(d: ScreensDeps): Screens {
       if (d.starting().includes(name)) return `${said(name, 40)} is still starting — try again in a moment`;
       return `no plugin ${said(name, 40)} is loaded`;
     }
-    if (!d.apiOf(name)) return `${said(name, 40)} is still starting — try again in a moment`;
+    if (d.apiOf && !d.apiOf(name)) return `${said(name, 40)} is still starting — try again in a moment`;
     return null;
   };
-
   const resolve = (from: string | null, screen: string): Resolved | string => {
     const raw = String(screen ?? '').trim();
     const at = raw.indexOf(':');
@@ -173,6 +196,64 @@ export function createScreens(d: ScreensDeps): Screens {
     }
     return { plugin, name, decl, key: `${pluginName}:${name}` };
   };
+  return { usable, pluginRefusal, resolve };
+}
+
+// The system prompt's `## Screens` block, for either door: the plugins the person can
+// open, one line each. Past its size the rest are counted, not listed.
+export function promptBlockOf(d: ScreenRuleDeps & { keys: Record<string, string[]> }): string {
+  const { usable } = screenRules(d);
+  const lines: string[] = [];
+  for (const p of d.plugins) {
+    if (!usable(p)) continue;
+    const all = screensOf(p);
+    const entry = entryScreen(p);
+    const keys = (p.entry ?? []).map((a) => bindingGlyph(d.keys[a])).filter(Boolean);
+    if (!all.length && !keys.length) continue;
+    const what = all.length ? capped(all.map(([n, s]) => said(s.title ?? n, 40))) : said(p.description ?? '', 80);
+    const tools = [...new Set(all.flatMap(([, s]) => s.tools ?? []))].map((t) => said(t, 60));
+    const entryOwn = !!entry?.[1].tools?.length;
+    const how = [...(entry && !entryOwn ? [`ui_open("${p.name}")`] : []), ...tools];
+    const parts = [what, keys.length ? `key ${keys.join(' / ')}` : '', how.length ? `open with ${capped(how)}` : 'the person opens it with its key'].filter(Boolean);
+    lines.push(`- ${p.name} — ${parts.join(' · ')}`);
+  }
+  if (!lines.length) return '';
+  // The block rides on every request: past its size the rest of the plugins are
+  // counted, not listed.
+  let size = 0;
+  const kept = lines.filter((l) => (size += l.length + 1) <= PROMPT_BLOCK_MAX);
+  if (kept.length < lines.length) kept.push(`- +${lines.length - kept.length} more plugins`);
+  return [
+    '## Screens',
+    'The plugins\' screens the person can see, one line each: what they show, the key the person presses, and how you open one. Open a screen when the person asks to see it. The host\'s own panels (:plugins, /mcp, the sessions, settings) are the person\'s to open, never yours.',
+    ...kept,
+  ].join('\n');
+}
+
+// What `ui_open(name)` names: a plugin's entry screen, validated — or the sentence the
+// model reads instead. The two doors share it, so a refusal says the same thing.
+function uiOpenTarget(pluginRefusal: (name: string) => string | null, plugins: Plugin[], nameIn: string): { key: string } | { text: string } {
+  const raw = String(nameIn ?? '').trim();
+  const at = raw.indexOf(':');
+  const pluginName = at > 0 ? raw.slice(0, at) : raw;
+  const no = pluginRefusal(pluginName);
+  if (no) return { text: `Not opened: ${no}.` };
+  const plugin = plugins.find((p) => p.name === pluginName)!;
+  const entry = entryScreen(plugin);
+  const tools = [...new Set(screensOf(plugin).flatMap(([, s]) => s.tools ?? []))];
+  const own = tools.length ? ` — its screens open with its own tools: ${tools.join(', ')}` : '';
+  if (!entry) return { text: `Not opened: ${pluginName} has no screen ui_open can open${own || ' — the person opens it with its key'}.` };
+  if (at > 0 && raw.slice(at + 1) !== entry[0]) return { text: `Not opened: ui_open opens ${pluginName}'s entry screen (${entry[0]})${own}.` };
+  const required = (entry[1].params as { required?: unknown } | undefined)?.required;
+  if (Array.isArray(required) && required.length) return { text: `Not opened: ${pluginName}'s entry screen needs ${required.join(', ')}${own}.` };
+  return { key: `${pluginName}:${entry[0]}` };
+}
+
+export function createScreens(d: ScreensDeps): Screens {
+  // `owner`: whose work deferred it (src/runtime/background-work.ts); undefined for an
+  // open nobody's turn made — a plugin's own key.
+  const deferred: Array<{ r: Resolved; params: Record<string, unknown>; owner: WorkOwner | undefined }> = [];
+  const { pluginRefusal, resolve } = screenRules(d);
 
   const run = async (r: Resolved, params: Record<string, unknown>): Promise<ScreenResult> => {
     let label = '';
@@ -254,20 +335,9 @@ export function createScreens(d: ScreensDeps): Screens {
       return { ok: true, screen: r.key, text: `Closed ${r.key}.` };
     },
     uiOpen: async (nameIn) => {
-      const raw = String(nameIn ?? '').trim();
-      const at = raw.indexOf(':');
-      const pluginName = at > 0 ? raw.slice(0, at) : raw;
-      const no = pluginRefusal(pluginName);
-      if (no) return { ok: false, text: `Not opened: ${no}.` };
-      const plugin = d.plugins.find((p) => p.name === pluginName)!;
-      const entry = entryScreen(plugin);
-      const tools = [...new Set(screensOf(plugin).flatMap(([, s]) => s.tools ?? []))];
-      const own = tools.length ? ` — its screens open with its own tools: ${tools.join(', ')}` : '';
-      if (!entry) return { ok: false, text: `Not opened: ${pluginName} has no screen ui_open can open${own || ' — the person opens it with its key'}.` };
-      if (at > 0 && raw.slice(at + 1) !== entry[0]) return { ok: false, text: `Not opened: ui_open opens ${pluginName}'s entry screen (${entry[0]})${own}.` };
-      const required = (entry[1].params as { required?: unknown } | undefined)?.required;
-      if (Array.isArray(required) && required.length) return { ok: false, text: `Not opened: ${pluginName}'s entry screen needs ${required.join(', ')}${own}.` };
-      return open(null, `${pluginName}:${entry[0]}`, {});
+      const target = uiOpenTarget(pluginRefusal, d.plugins, nameIn);
+      if ('text' in target) return { ok: false, text: target.text };
+      return open(null, target.key, {});
     },
     afterTurn: (ok) => {
       // A stopped or failed turn drops what it deferred first, whatever still waits for
@@ -287,32 +357,76 @@ export function createScreens(d: ScreensDeps): Screens {
         d.log(`[screens] ${x.r.key} not opened — its session was left`);
       }
     },
-    promptBlock: () => {
-      const lines: string[] = [];
-      for (const p of d.plugins) {
-        if (!usable(p)) continue;
-        const all = screensOf(p);
-        const entry = entryScreen(p);
-        const keys = (p.entry ?? []).map((a) => bindingGlyph(d.keys[a])).filter(Boolean);
-        if (!all.length && !keys.length) continue;
-        const what = all.length ? capped(all.map(([n, s]) => said(s.title ?? n, 40))) : said(p.description ?? '', 80);
-        const tools = [...new Set(all.flatMap(([, s]) => s.tools ?? []))].map((t) => said(t, 60));
-        const entryOwn = !!entry?.[1].tools?.length;
-        const how = [...(entry && !entryOwn ? [`ui_open("${p.name}")`] : []), ...tools];
-        const parts = [what, keys.length ? `key ${keys.join(' / ')}` : '', how.length ? `open with ${capped(how)}` : 'the person opens it with its key'].filter(Boolean);
-        lines.push(`- ${p.name} — ${parts.join(' · ')}`);
-      }
-      if (!lines.length) return '';
-      // The block rides on every request: past its size the rest of the plugins are
-      // counted, not listed.
-      let size = 0;
-      const kept = lines.filter((l) => (size += l.length + 1) <= PROMPT_BLOCK_MAX);
-      if (kept.length < lines.length) kept.push(`- +${lines.length - kept.length} more plugins`);
-      return [
-        '## Screens',
-        'The plugins\' screens the person can see, one line each: what they show, the key the person presses, and how you open one. Open a screen when the person asks to see it. The host\'s own panels (:plugins, /mcp, the sessions, settings) are the person\'s to open, never yours.',
-        ...kept,
-      ].join('\n');
-    },
+    promptBlock: () => promptBlockOf(d),
   };
+}
+
+// ─── the brain apart ────────────────────────────────────────────────────────
+// The daemon has no screen: the client draws the plugins, and only it can put one up or
+// decide that the person's typing comes first. This service keeps the same rules for
+// WHO may be opened and WHICH screen a name means (one `screenRules`), and hands the
+// open itself to the client — its answer is what the model reads.
+export interface RemoteScreensDeps extends ScreenRuleDeps {
+  keys: Record<string, string[]>;
+  // Asks the client that draws the screens; resolves with what it says happened.
+  request: (screen: string, params: Record<string, unknown>) => Promise<ScreenResult>;
+  log: (line: string) => void;
+}
+
+export function createRemoteScreens(d: RemoteScreensDeps): Screens {
+  const { pluginRefusal, resolve } = screenRules(d);
+
+  const open = async (from: string | null, screen: string, paramsIn?: unknown): Promise<ScreenResult> => {
+    // A background task runs apart from the screen: whatever it calls opens nothing.
+    if (inBackgroundWork()) return { ok: false, text: 'Not opened: screens are not opened from background work.' };
+    const r = resolve(from, screen);
+    if (typeof r === 'string') return { ok: false, text: `Not opened: ${r}.` };
+    if (paramsIn != null && (typeof paramsIn !== 'object' || Array.isArray(paramsIn))) return { ok: false, screen: r.key, text: `Not opened: ${r.key}'s params are an object.` };
+    const params = (paramsIn ?? {}) as Record<string, unknown>;
+    if (r.decl.params) {
+      const bad = toolArgsError(r.key, r.decl.params as never, params);
+      if (bad) return { ok: false, screen: r.key, text: `Not opened: ${bad}` };
+    } else if (Object.keys(params).length) {
+      return { ok: false, screen: r.key, text: `Not opened: ${r.key} takes no params.` };
+    }
+    d.log(`[screens] ${r.key} → the client`);
+    return d.request(r.key, params);
+  };
+
+  return {
+    open,
+    // A screen the client draws is closed by the client's own key: the brain's plugin
+    // has no state to take down (the client's instance does).
+    close: async (from, screen) => {
+      const r = resolve(from, screen);
+      if (typeof r === 'string') return { ok: false, text: `Not closed: ${r}.` };
+      return { ok: false, screen: r.key, text: `Not closed: ${r.key} is on the client — Esc closes it there.` };
+    },
+    uiOpen: async (nameIn) => {
+      const target = uiOpenTarget(pluginRefusal, d.plugins, nameIn);
+      if ('text' in target) return { ok: false, text: target.text };
+      d.log(`[screens] ${target.key} → the client`);
+      return d.request(target.key, {});
+    },
+    // Deferral is the client's now: it knows the field, the `:` line and the waiting
+    // ask. Nothing is held on the brain's side.
+    afterTurn: () => {},
+    settle: () => {},
+    pending: () => [],
+    dropFor: () => {},
+    promptBlock: () => promptBlockOf(d),
+    remote: true,
+  };
+}
+
+// What the client's own screens service did with an `openScreen` push, as the wire
+// carries it back: the result's `text` is the client's sentence, handed on untouched.
+export async function replyForOpen(screens: Screens | undefined, ev: { plugin: string; params?: Record<string, unknown> }): Promise<ScreenOpenedResult> {
+  if (!screens) return { refused: 'Not opened: no screens are mounted on this client.' };
+  try {
+    const res = await screens.open(null, ev.plugin, ev.params ?? {});
+    return res.ok ? { ok: true, ...(res.deferred ? { deferred: true } : {}), text: res.text } : { refused: res.text };
+  } catch (e) {
+    return { refused: `Not opened: ${e instanceof Error ? e.message : String(e)}` };
+  }
 }

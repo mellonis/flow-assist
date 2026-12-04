@@ -336,6 +336,29 @@ test('a confirmed write asks the plugins to reload what they show', async () => 
   ui.app.unmount();
 });
 
+test('two applied writes in one turn reload the plugins once', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'rename_doc', args: { title: 'One' } }, { tool: 'rename_doc', args: { title: 'Two' } }],
+    [{ text: 'Both renamed.' }],
+  );
+  const state = fresh({ subject: 'DOC-7' });
+  const ui = await bootApp(model, 100, 28, guest(state));
+  await ui.press('F');
+  await ui.type('rename it twice');
+  await ui.press('return');
+  await settle(10);
+  await ui.press('y');
+  // The second call's y/n is a new one, with its own arguments on screen.
+  await settleUntil(() => ui.backend.lastFrame.includes('"title":"Two"'), 100);
+  await ui.press('y');
+  await settleUntil(() => model.requests.length === 2, 100);
+  await settle(10);
+  // One turn, one reload: a plugin's re-read is not free, and N writes are still one turn.
+  expect(state.refreshes).toBe(1);
+  ui.app.unmount();
+});
+
 test('a declined write, or a write that failed, reloads nothing', async () => {
   const model = new ScriptedModel();
   model.script(

@@ -268,6 +268,20 @@ export type ConnectionState = 'up' | 'down' | `refused(${string})`;
 
 // ─── the live stream ────────────────────────────────────────────────────────
 
+// One item of what the person's screens show now, as `chatContext` hands it to the
+// model (`src/assistant/screen-context.ts`): a label and the text under it. The client
+// uploads these with `setScreen`; they are capped and cleaned there, before a model can
+// read them.
+export interface ScreenItem {
+  label: string;
+  text: string;
+}
+
+// What the client did with an `openScreen` request, in its own words: opened (or
+// deferred — accepted and opened when the chat is free), or refused for a reason. The
+// brain hands `text` to the model verbatim; it never rephrases a client decision.
+export type ScreenOpenedResult = { ok: true; deferred?: boolean; text: string } | { refused: string };
+
 // What a client hears as the brain works, each item data the client draws itself. The
 // connection events are the client's own view of the socket (`ConnectionState`), carried
 // on the same stream so a view subscribes once.
@@ -280,6 +294,13 @@ export type BrainEvent =
   // dismissal or a close never grants consent).
   | { type: 'ask-done'; id: string; ok: boolean | null }
   | { type: 'toast'; text: string }
+  // The screen to open, for the client that draws the screens: `plugin` is the screen's
+  // key as `<plugin>:<screen>`, and `request` names this ask so the answer cannot settle
+  // another one. The client decides by its own deferral rules and answers `screenOpened`.
+  | { type: 'openScreen'; id: string; request: string; plugin: string; params: Record<string, unknown> }
+  // A chat turn applied at least one write: the client reloads what it shows
+  // (`afterWrite`). One marker per turn, whatever the turn's write count.
+  | { type: 'writeApplied'; id: string }
   | { type: 'up' }
   | { type: 'down' }
   | { type: 'refused'; dialect: string };
@@ -474,6 +495,16 @@ export interface BrainClient {
   // `turn-end` says the run failed; a second abort is a no-op.
   interactiveAbort(id: string, reason: string): Promise<WriteOutcome>;
   enqueue(id: string, text: string): void;
+  // The screen the person is looking at NOW, as its plugins describe it: the client
+  // uploads it whenever it changes (last write wins), and the brain appends it at the
+  // very END of the conversation's every request — after the history, past what a
+  // provider caches, outside the model's history and the journal. Cleaned and capped
+  // where `chatContext` caps it; empty items mean nothing is on screen.
+  setScreen(id: string, items: ScreenItem[]): void;
+  // What the client did with an `openScreen` request, in its own words. `request` is the
+  // one the push carried: a reply for another request (or another conversation) settles
+  // nothing. The brain hands the answer to the waiting `ui_open` as it stands.
+  screenOpened(id: string, request: string, result: ScreenOpenedResult): Promise<WriteOutcome>;
   // The engine state the screen reads: the plan snapshot, the prompt history, the queued
   // texts, the auto mode and the shell's working directory, in one answer. A read of a
   // conversation, never of the environment; a non-session is refused in the verb's name.
