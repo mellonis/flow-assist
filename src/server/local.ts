@@ -1461,6 +1461,9 @@ export class LocalBrainClient implements BrainClient {
     for (const off of this.treeWatched.get(c)?.values() ?? []) off();
     this.treeWatched.delete(c);
     this.ids.delete(c);
+    // A coalesced child push this conversation armed goes with its watch: the flush that
+    // carries it never re-reads or notifies for a conversation nothing watches.
+    this.tellSoonRoots.delete(c);
     // The uploaded screen stays: it is the client's view state, not the conversation's,
     // and a resume under the same id reads it at its first request. It is replaced only
     // by a later upload (or read under another name; `screenItems`).

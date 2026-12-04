@@ -98,7 +98,7 @@ test('a chat target reads the fields the push carries', () => {
     summary: target.summary,
     usage: target.usage,
     segmentStartedAt: target.segmentStartedAt,
-    images: [...target.images],
+    images: target.images,
     canStop: target.canStop,
   }).toEqual({
     sessionId: 'sess-1',
@@ -132,6 +132,7 @@ test('a field the brain has not answered has no value: the target never invents 
     summary: target.summary,
     usage: target.usage,
     segmentStartedAt: target.segmentStartedAt,
+    images: target.images,
     canStop: target.canStop,
   }).toEqual({
     sessionId: undefined,
@@ -144,6 +145,7 @@ test('a field the brain has not answered has no value: the target never invents 
     summary: undefined,
     usage: undefined,
     segmentStartedAt: undefined,
+    images: undefined,
     canStop: false,
   });
   target.dispose();

@@ -2757,7 +2757,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               host.notify();
             }, () => { /* the next tree movement asks again */ });
           };
-          const endedChildRows = () => endedChildrenRef.current.ended.map((e) => ({ ...e, ms: 0, tokens: 0 }));
+          // An ended child's row keeps the end's own numbers: `ms`/`tokens` are the brain's
+          // (absent when the end reported none), never a zero the screen writes over them.
+          const endedChildRows = () => endedChildrenRef.current.ended;
           // The picker's rows over a conversation's subtree — the subagent tree and the
           // session's background shells, as `workRows` lays them out — and, from the same
           // walk, how many of them wait on the PERSON. The picker draws the rows, the `↓`
@@ -4922,10 +4924,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // answer settled, its row added beside the drawn list — never into it.
           const watchFate = watching ? fateOn(watching.node, offeredAskId(watchAsk)) : null;
           // A live child past `WATCH_CHILDREN_MAX` has no `ChildDraw`: the watch says why
-          // its list is empty instead of drawing nothing, and the tree's `asks` flag keeps
-          // its request counted in the work strip.
-          const watchCapped = watching && watching.ended === null && !watchChild && watchedNode?.asks
-            ? 'past the screen\'s 20-child budget — its rows are not carried; its request still waits'
+          // its list is empty instead of drawing nothing — every time the push left its
+          // rows out, whatever waits in it (the tree's `asks` flag keeps a request counted
+          // in the work strip either way). Rows the watch kept are rows drawn: no notice
+          // stands over them, and the notice names a request only when one waits.
+          const watchCapped = watching && watching.ended === null && !watchChild && !watchRows.length
+            ? `past the screen's 20-child budget — its rows are not carried${watchedNode?.asks ? '; its request still waits' : ''}`
             : null;
           const watchView: WatchView | null = watching ? {
             // The labels from the session down to the node, as the watch recorded them.

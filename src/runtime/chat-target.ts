@@ -75,7 +75,9 @@ export class ChatTarget {
   get summary(): string | undefined { return this.draw.summary; }
   get usage(): TokenUsage | null | undefined { return this.draw.usage; }
   get segmentStartedAt(): number | undefined { return this.draw.segmentStartedAt; }
-  get images(): readonly number[] { return this.draw.images ?? []; }
+  // The images attached to the conversation, as the push lists them; an unanswered read
+  // has no value here either — a reader that wants "none known" says `?? []` itself.
+  get images(): ConvDraw['images'] { return this.draw.images; }
   // Whether Esc / Ctrl+C have something to stop right now: the same field the key paths
   // claim on, never `busy` — a run that goes on after its abort holds NO keys.
   get canStop(): boolean { return this.draw.canStop; }

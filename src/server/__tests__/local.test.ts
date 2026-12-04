@@ -1131,6 +1131,27 @@ test("a child's stream pushes once per event-loop turn, not once per row", async
   // behind `startChild`, and a close takes an armed child out of it).
 });
 
+test('the pending child-stream push dies with the watch: a conversation it left hears no re-read', async () => {
+  const model = new ScriptedModel();
+  const { brain, client, conv } = clientOn(model);
+  const child = holding(brain, conv, undefined, 60_000);
+  await null;
+  await new Promise((r) => setImmediate(r));
+  let pushes = 0;
+  client.subscribe(() => pushes++);
+  // A child's row arms one coalesced push for the end of the event-loop turn; the
+  // conversation closes before that turn runs. The watch dies with it and the pending
+  // push with the watch: no re-read and no notify stands behind a conversation nothing
+  // watches.
+  child.pushNote('one');
+  conv.close('clear');
+  await null;
+  const heard = pushes;
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  expect(pushes).toBe(heard);
+});
+
 test('takeBackLast hands the last queued line back, restoreQueue hands them all', async () => {
   const model = new ScriptedModel();
   const { client, conv, id } = clientOn(model);
