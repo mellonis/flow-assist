@@ -154,8 +154,12 @@ export class ChatTarget {
 
   // ── the verbs … lifecycle and the picker
   // The brain's on-screen pointer moves to this conversation: the toasts that name a
-  // session and the wake rules read it. The screen says it at every adoption.
-  show(): Promise<OpenOutcome | null> { return this.verb(() => this.client.show(this.id)); }
+  // session and the wake rules read it, and an end that lands while the screen SHOWS it
+  // is seen at its landing. `end: false` says the screen draws this conversation but not
+  // its end right now — a cover is over it, or the chat is closed — and what lands stays
+  // unread until the screen shows it again. The screen says it at every adoption and at
+  // every change of what covers it.
+  show(opts?: { end?: boolean }): Promise<OpenOutcome | null> { return this.verb(() => this.client.show(this.id, opts)); }
   fork(kind: 'fork' | 'btw', text?: string): Promise<ForkOutcome | null> { return this.verb(() => this.client.fork(this.id, kind, text)); }
   close(kind: 'park' | 'clear'): Promise<WriteOutcome | null> { return this.verb(() => this.client.close(this.id, kind)); }
   retire(): Promise<WriteOutcome | null> { return this.verb(() => this.client.retire(this.id)); }

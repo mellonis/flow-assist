@@ -91,6 +91,8 @@ export async function runShell(c: Conversation, cmd: string, interactive = false
   }
   const abort = prepared?.abort ?? new AbortController();
   c.abort = abort;
+  // What the keys may stop moves with the abort: the read side is told (see `runTurn`).
+  c.noticeStateChange();
   if (!prepared) c.stopKey = '';
   if (prepared) c.turnStartedAt = prepared.startedAt;
   const cwd = prepared?.cwd ?? c.shell.cwd();
@@ -296,6 +298,8 @@ export function startInteractiveRun(c: Conversation, line: string): WriteOutcome
   // the person typed since (`prepared`).
   c.emit({ type: 'turn-start', kind: 'interactive', label: c.toolLabel, prepared: true });
   c.abort = abort;
+  // What the keys may stop moves with the abort: the read side is told (see `runTurn`).
+  c.noticeStateChange();
   c.stopKey = '';
   c.interactiveRun = { line: cmd, cwd: c.shell.cwd(), startedAt: c.turnStartedAt, abort };
   c.deps.notify();

@@ -303,6 +303,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   c.emit({ type: 'turn-start', kind: 'turn', label: '', ...(opts.hostAsk ? { hostAsk: true } : {}), ...(opts.fromInbox ? { fromInbox: true } : {}), ...(opts.steered ? { steered: true } : {}) });
   const abort = new AbortController();
   c.abort = abort;
+  // What the keys may stop moves with the abort: the read side is told, so the hint row
+  // never draws a turn it says it cannot stop (`canStop`).
+  c.noticeStateChange();
   c.stopKey = '';
   const ai = (cfg.ai ?? {}) as Record<string, any>;
   let failed = false, aborted = false;
@@ -1082,6 +1085,8 @@ export function runCommand(c: Conversation, label: string, fn: (signal: AbortSig
   c.busyKind = 'command';
   const abort = new AbortController();
   c.abort = abort;
+  // What the keys may stop moves with the abort (see `runTurn`): the read side is told.
+  c.noticeStateChange();
   c.stopKey = '';
   const stopped = new Promise<never>((_, reject) => abort.signal.addEventListener('abort', () => reject(new DOMException('stopped', 'AbortError')), { once: true }));
   let ok = false;

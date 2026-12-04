@@ -286,11 +286,13 @@ export class ConversationRegistry {
   // A client read a live session's end: the picker's `done` moves to `idle`, and the read
   // side is told. The answer, its time and the transcript are untouched — only `seenAt`
   // moves past `answeredAt`. A session this process does not hold is refused by name; the
-  // daemon answers for the sessions it runs.
+  // daemon answers for the sessions it runs. Read is also how a session stops being owed:
+  // the attention bookkeeping forgets it (`forget`), for this read and the list's.
   markRead(id: string): { ok: true } | { ok: 'refused'; error: string } {
     const c = this.bySession(id);
     if (!c) return { ok: 'refused', error: `markRead: no live session ${id}` };
     c.markRead();
+    this.forget(id);
     this.notifyChange();
     return { ok: true };
   }
@@ -445,6 +447,17 @@ export class ConversationRegistry {
   // opened here (`forget`). The badge counts them (`attention`); the picker's own `done`
   // is the file's. It does not outlive the process.
   private readonly unseen = new Set<string>();
+  // Whether one session is owed an unread, as the list rows carry it (`SessionRow.unseen`):
+  // a put-away one the bookkeeping remembers, or a live one left that holds its own
+  // unread answer or a later answer of a subagent the person started. The session on
+  // screen is owed nothing — `show`/`markRead` forget it.
+  owedUnread(id: string): boolean {
+    if (this.unseen.has(id)) return true;
+    const c = this.bySession(id);
+    if (!c || c.closed || c.kind !== 'session' || !c.headless) return false;
+    if (this.statusOf(id) === 'waiting') return false;
+    return this.keptUnread.has(c) || c.unreadAnswers().length > 0;
+  }
   forget(id: string): void {
     if (this.unseen.delete(id)) this.notifyChange();
   }

@@ -221,6 +221,9 @@ export interface SnapData {
   plan?: import('../assistant/plan.js').TodoItem[];
   prompts?: string[];
   shellCwd?: string;
+  // The directory the shell captured at creation — the app's own start — beside the one
+  // it ended up in (`shellCwd`): the start-up note is about the captured one.
+  shellStart?: string;
   // Whether Esc / Ctrl+C have something to stop right now (`Conversation.canStop`): a
   // run whose abort has already fired holds NO keys, however long it goes on — the
   // person can always leave. This is the one stop semantic the key handler and the hint
@@ -373,6 +376,11 @@ export type BrainEvent =
   // dismissal or a close never grants consent).
   | { type: 'ask-done'; id: string; askId?: string; ok: boolean | null }   // `askId` names the ask that settled — the same id the answers present
   | { type: 'toast'; text: string }
+  // What landed together in a conversation's inbox (a background result, a plugin's
+  // post): its count and the key an alert names — the first line of the first item, cut
+  // where every alert line is. One event per landing; the items' text is the rows', never
+  // this carrier's.
+  | { type: 'inbox'; id: string; count: number; key: string }
   // The screen to open, for the client that draws the screens: `plugin` carries the
   // screen's TARGET key as `<plugin>:<screen>` (the plugin part names who declares it).
   // `request` names this ask so the answer cannot settle another one; the client decides
@@ -452,13 +460,16 @@ export interface ChildRow {
 }
 
 // The children of a conversation: the running ones, then the ones that ended — the same
-// two lists `Conversation.runningChildren`/`endedChildren` keep, as plain data.
+// two lists `Conversation.runningChildren`/`endedChildren` keep, as plain data. An ended
+// child's `ms`/`tokens` are what its own end reported; absent is "not reported", and a row
+// never invents a duration or a count.
 export interface ChildrenData {
   running: ChildRow[];
-  ended: Array<{ label: string; kind: 'task' | 'subagent'; outcome: string }>;
+  ended: Array<{ label: string; kind: 'task' | 'subagent'; outcome: string; ms?: number; tokens?: number }>;
   // The background shells that ended and whose rows are no longer in the tree (opened,
   // or ended by the person): the agents panel lists them beside the ended children.
-  endedShells: ShellData[];
+  // Absent is a peer that lists none — never a missing list to dereference.
+  endedShells?: ShellData[];
 }
 
 // A background shell's output, read on demand: the same console data its pager draws,
@@ -624,7 +635,11 @@ export interface BrainClient {
   // The brain's session list: every session it can find, newest first, with the picker's
   // statuses as the BRAIN reads them — its live conversations' own work (`working`,
   // `waiting`), a genuine foreign lock (`held`), the brain's seen-mark (`done`), else
-  // `idle` — and the outcome a session declared (`outcome`), which changes no status.
+  // `idle` — the outcome a session declared (`outcome`), which changes no status, and the
+  // brain's attention mark (`unseen`): a put-away answer nobody here has read. Every read
+  // reconciles that mark against the rows it found — one whose file is gone or read, or
+  // which another process holds, is owed to nobody — so the badge counts what the list
+  // says, never a guess.
   sessions(): Promise<SessionRow[]>;
   // The picker's writes, carried out by the brain that holds the sessions' locks. A
   // session a live process holds is refused in the brain's own words, and a session this
@@ -667,9 +682,13 @@ export interface BrainClient {
   // whose file cannot be read, is refused in the verb's own words.
   openSession(id: string): Promise<OpenOutcome>;
   // The conversation the screen draws NOW moves the brain's on-screen pointer: the toasts
-  // that name a session ("— in «title»") and the wake rules read it. A closed or unknown
-  // id is refused; the screen drops the reply if it has drawn another conversation since.
-  show(id: string): Promise<OpenOutcome>;
+  // that name a session ("— in «title»") and the wake rules read it, and an end that lands
+  // while the screen SHOWS it is seen at its landing (`seenAt === answeredAt`). `end:
+  // false` says the screen draws the conversation but not its end right now — a picker, a
+  // pager or a panel covers it, or the chat is closed — and what lands there stays unread
+  // until the screen shows it again. A closed or unknown id is refused; the screen drops
+  // the reply if it has drawn another conversation since.
+  show(id: string, opts?: { end?: boolean }): Promise<OpenOutcome>;
   // `/compact`: the conversation's history is compacted into its handoff summary by the
   // brain, the model reading it there. An answer is acceptance, the end arrives as an
   // event; a conversation that cannot compact is refused in its own words.

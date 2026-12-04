@@ -136,7 +136,10 @@ export function subagentListing(running: readonly RunningChild[], ended: readonl
   });
   for (const e of ended) {
     const verdict = e.outcome === 'answer' ? 'done' : e.outcome === 'failed' ? 'failed' : e.outcome === 'stopped' ? 'stopped' : e.outcome;
-    lines.push(`${e.label}${e.kind === 'task' ? ' (task)' : ''} · ${verdict} · ${formatDuration(e.ms)}${e.tokens ? ` · ${tokenText(e.tokens)} tokens` : ''}`);
+    // What its end reported is printed; where it reported nothing (a child stopped
+    // before it cost anything measurable), the line says only how it ended.
+    const spent = e.ms !== undefined ? ` · ${formatDuration(e.ms)}` : '';
+    lines.push(`${e.label}${e.kind === 'task' ? ' (task)' : ''} · ${verdict}${spent}${e.tokens ? ` · ${tokenText(e.tokens)} tokens` : ''}`);
   }
   return lines.join('\n');
 }

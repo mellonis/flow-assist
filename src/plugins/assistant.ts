@@ -480,10 +480,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // screen has moved on adopts nothing.
           const convRef = ui.useRef<ChatTarget | null>(null);
           const switchSeq = ui.useRef(0);
-          // The screen adopted a saved session (or the start-up continue did): the start
-          // directory is that session's own, so the "started outside the roots" toast is
-          // not said for it.
-          const openedSavedRef = ui.useRef(false);
           const [, setScreenEpoch] = ui.useState(0);
           // The labels of the last `/subagent` listing and the conversation it described:
           // `/subagent stop <n>` reads a number against that listing, not the live list.
@@ -883,20 +879,75 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             }
             pickerRef.current = next; setPickerState(next); if (!next) markSeenRef.current(); host.notify();
           };
+          // The brain's session list, what the attention badge counts: every row carries
+          // the brain's own attention state — `unseen` (a put-away answer nobody here has
+          // read) and the status of a session that waits. A PARKED session has no live
+          // conversation to read it off, which is exactly the one the badge exists for.
+          // Filled by every read of the list (the picker's own, and the loader's) and
+          // re-read on the brain's movements, coalesced: one read per burst, never one
+          // per row.
+          const badgeRowsRef = ui.useRef<SessionRow[]>([]);
+          const [, setBadgeTick] = ui.useState(0);
+          ui.useEffect(() => {
+            let live = true;
+            let timer: ReturnType<typeof setTimeout> | null = null;
+            const load = (): void => {
+              if (timer !== null) return;
+              timer = setTimeout(() => {
+                timer = null;
+                void client.sessions().then((rows) => {
+                  if (!live) return;
+                  badgeRowsRef.current = rows;
+                  setBadgeTick((n) => n + 1);
+                  host.notify();
+                }, () => { /* a read; the next movement asks again */ });
+              }, 250);
+            };
+            load();
+            const off = client.subscribe(load);
+            return () => { live = false; if (timer !== null) clearTimeout(timer); off(); };
+          }, []);
           // The list as the picker draws it, as the BRAIN lists it (`client.sessions`): the
           // brain's statuses (its running work, a genuine foreign lock, its
           // seen-mark) and the outcome a session declared. The only thing this process adds
           // is the lock word `here` — a session the brain runs that is not the one on screen.
-          const mapPickerRows = (read: SessionRow[]): SessionRow[] =>
-            read.map((r) => (r.lock === 'ours' && r.id !== snap.sessionId ? { ...r, lock: 'here' } : r));
-          // The brain's list, as the picker draws it; every read is a fresh answer.
-          const refreshPickerRows = async (): Promise<SessionRow[]> => mapPickerRows(await client.sessions());
+          const mapPickerRows = (read: SessionRow[]): SessionRow[] => {
+            // Read at call time: a listener outlives the render whose `snap` it closed
+            // over, and the id mints the rows of the very conversation it names.
+            const mine = client.draw(convId()).sessionId;
+            return read.map((r) => (r.lock === 'ours' && r.id !== mine ? { ...r, lock: 'here' } : r));
+          };
+          // The brain's list, as the picker draws it; every read is a fresh answer — and
+          // the badge counts the very rows the read returned (`sessions` reconciles what
+          // the brain owes at every read).
+          const refreshPickerRows = async (): Promise<SessionRow[]> => {
+            const rows = mapPickerRows(await client.sessions());
+            badgeRowsRef.current = rows;
+            setBadgeTick((n) => n + 1);
+            return rows;
+          };
           // A read that fails (a brain gone, an old daemon that cannot list sessions) is
           // said in the chat's own error line rather than disappearing into a rejection.
           const pickerReadFailed = (e: unknown): void => {
             setError(e instanceof Error ? e.message : String(e));
             host.notify();
           };
+          // An open picker follows the brain: when a session held here is put away (or one
+          // is left to run headless), the list is read again — in its list mode only,
+          // since a reload would drop a rename being typed or a delete being confirmed;
+          // the return to the list catches up (`setPicker`).
+          ui.useEffect(() => client.subscribe(() => {
+            const p = pickerRef.current;
+            if (!p) return;
+            if (p.mode !== 'list') { missedRef.current = true; return; }
+            const seq = pickerOpenSeq.current;
+            void refreshPickerRows().then((rows) => {
+              const cur = pickerRef.current;
+              if (!cur || cur.mode !== 'list' || pickerOpenSeq.current !== seq) return;
+              const reloaded = pickerReload(cur, rows, cur.notice);
+              pickerRef.current = reloaded; setPickerState(reloaded); host.notify();
+            }, pickerReadFailed);
+          }), []);
           // The statuses of the sessions the brain runs now, from its read side — the
           // list is read when the picker opens and after a write, but a turn that ends
           // while the picker covers the chat must move its row at once. A conversation is
@@ -968,6 +1019,18 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 }
                 const screens = (host.services as { screens?: import('../runtime/screens.js').Screens }).screens;
                 void replyForOpen(screens, ev).then((result) => client.screenOpened(ev.id, ev.request, result));
+              } else if (ev.type === 'inbox') {
+                // What landed in the conversation this chat draws while its chat is
+                // closed: counted unread on the footer, and said once per landing beyond
+                // the counter — the first line of the first item and how many more
+                // (AGENTS.md, the inbox contract). One the chat shows needs neither: its
+                // own `◆` rows are the news, and one the chat has left drives nothing.
+                if (!owned(ev.id) || openRef.current) return;
+                unreadRef.current += ev.count;
+                setUnread(unreadRef.current);
+                publish({ unread: unreadRef.current });
+                (host.services as { alert?: (title: string, body?: string) => void }).alert?.('flow-assist', ev.count > 1 ? `${ev.key} (+${ev.count - 1} more)` : ev.key);
+                host.notify();
               } else if (ev.type === 'writeApplied') {
                 // One marker per chat turn that applied a write: every plugin reloads
                 // what it shows, once. A write of a session this screen does not draw
@@ -1366,7 +1429,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 return;
               }
               const s = loadSession(last.dir, last.id);
-              openedSavedRef.current = true;
               adopt(last.id);
               if (s) applySessionView(s);
               (host.services as Record<string, any>).showMessage?.(`Continued «${s?.title || 'the last session'}» — /new starts a new one, /sessions lists them all`);
@@ -1398,6 +1460,22 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return () => clearTimeout(timer);
           }, [input, bangLevel]);
           markSeenRef.current = () => { void convRef.current?.markSeen(); };
+          // Whether the screen shows this conversation's END right now — the chat is open
+          // and no picker, pager, panel or watch stands in the list's place — and the
+          // brain's claim of it (`show`'s `end`): what lands while the end is on screen is
+          // seen AT its landing; what lands behind a cover or a closed chat stays unread
+          // until the screen shows it again. Re-said when the claim flips and whenever the
+          // drawn conversation changes (an adoption claims its end before the covers are
+          // known).
+          const endClaimedRef = ui.useRef<{ id: string; end: boolean } | null>(null);
+          ui.useEffect(() => {
+            const end = openRef.current && !pickerRef.current && !pagerRef.current && !panelRef.current && !watchRef.current;
+            const id = convRef.current?.id ?? '';
+            const held = endClaimedRef.current;
+            if (held && held.id === id && held.end === end) return;
+            endClaimedRef.current = { id, end };
+            void convRef.current?.show({ end });
+          });
           // The watch (ask-children-spec.md (watching a child)): the chat keeps drawing the session, and
           // draws `node`'s rows in the list's place. The child is not on the read side as a
           // conversation: its `ChildDraw` rides the session's push, and a node that leaves
@@ -1536,20 +1614,26 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const screenNow = (): ContextItem[] => {
             try { return (host.services as { chatContext?: () => ContextItem[] }).chatContext?.() ?? []; } catch { return []; }
           };
-          // Said once per launch, before the project note: only when nothing already set
-          // the directory (a continued session's own `shellCwd` decides where it goes
-          // instead) and the app's start directory was outside every configured root, so
-          // the first one took over. A TOAST (`showMessage`), not a note: a continued
-          // session that starts outside the roots every time it is opened — restarted
-          // daily, say — would otherwise gain one more permanent row and journal line per
-          // launch, forever; the toast is seen and gone, never part of what a save keeps.
+          // Said once per launch, before the project note: the app's start directory —
+          // the one the shell captures, not the one the shell ended up in — was outside
+          // every configured root, so the first one took over. A TOAST (`showMessage`),
+          // not a note: a continued session that starts outside the roots every time it
+          // is opened — restarted daily, say — would otherwise gain one more permanent
+          // row and journal line per launch, forever; the toast is seen and gone, never
+          // part of what a save keeps.
           const startNoteSaid = ui.useRef(false);
           ui.useEffect(() => {
-            if (startNoteSaid.current || openedSavedRef.current || snap.shellCwd === undefined) return;
+            if (startNoteSaid.current || snap.shellStart === undefined) return;
             startNoteSaid.current = true;
-            const note = startNote(host.config as Record<string, unknown>, snap.shellCwd);
-            if (note) (host.services as Record<string, any>).showMessage?.(note);
-          }, [snap.shellCwd]);
+            // One toast line shows one message: the note is said past the launch's own
+            // continuations (the start-up continue greets in the same slot), so the
+            // note is the toast the person is left with — every launch, continued or not.
+            const timer = setTimeout(() => {
+              const note = startNote(host.config as Record<string, unknown>, snap.shellStart);
+              if (note) (host.services as Record<string, any>).showMessage?.(note);
+            }, 0);
+            return () => clearTimeout(timer);
+          }, [snap.shellStart]);
           // The memory an older host kept in one list moves into the global workspace once
           // (src/assistant/memory-store.ts), and the person is told — what was one list for
           // every project is every project's now, and some of it may belong to one project
@@ -2164,7 +2248,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   } else setError(redactSecrets(fate.refused));
                   if (fromPicker) {
                     void refreshPickerRows().then((rows) => {
-                      setPicker(pickerReload(pickerStart(rows, snap.project ?? null), rows, redactSecrets(fate.refused)));
+                      // The row's own title names the session — a brain refusal names its
+                      // id. A held one is the picker's own sentence, as a refused switch
+                      // after the leave question says it.
+                      const notice = held ? `"${title || id}" is open in another flow-assist process — it cannot be opened here` : redactSecrets(fate.refused);
+                      setPicker(pickerReload(pickerStart(rows, snap.project ?? null), rows, notice));
                     }, pickerReadFailed);
                   }
                   host.notify();
@@ -2902,7 +2990,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const setEffort = (asked: string): boolean => {
             const ai = host.config.ai;
             const key = asked.trim().toLowerCase();
-            const levels = effortChoices(ai, snap.model);
+            // The model the conversation runs NOW, not the one the render that made this
+            // panel drew: a model pick's push can land between the panel's rows and its
+            // key (`ConvDraw.model` is the EFFECTIVE model the panel must judge).
+            const levels = effortChoices(ai, convRef.current?.model ?? snap.model);
             if (key !== EFFORT_RESET && !levels?.includes(key)) {
               // A typo leaves the line as typed, as /auto, /notes and /mode do.
               setError(levels ? `/effort takes ${levels.join(', ')} or default (the model's own)` : NO_THINKING_SHAPE);
@@ -2977,13 +3068,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // another one — so the request asks the new model's own default.
                 const ai = host.config.ai;
                 const set = (asked: string): boolean => {
-                  const got = modelChoice(ai, asked);
+                  const key = asked.trim();
+                  const got = modelChoice(ai, key);
                   // A typo leaves the line as typed, as /auto, /notes and /mode do.
                   if ('error' in got) { setError(got.error); return false; }
                   setField('');
-                  // The brain sets the model, drops the old model's effort, says it as a
-                  // note and saves the session.
-                  void target().setModel(got.model ?? null).then((fate) => {
+                  // The brain is told the CHOICE the person named — its row's own name —
+                  // not what it resolves to: its note names that row (`model: deep →
+                  // big-model`), and the model itself is the brain's own to resolve, keep
+                  // and save. `null` is the reset — the config's own.
+                  void target().setModel(got.model === null ? null : key).then((fate) => {
                     if (fate && 'refused' in fate) setError(redactSecrets(fate.refused));
                     host.notify();
                   }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
@@ -5008,13 +5102,15 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             bgWaiting: chatWork.waiting,
             // The `/btw` asides that run now: the hint strip pulses `‡ btw` while one does.
             btwPending: snap.btwPending ?? 0,
-            // The other sessions that wait for an answer or ended unread: the one on
-            // screen never counts itself.
+            // The other sessions that wait for an answer or ended unread — the LIST's
+            // rows carry it (the brain's `unseen` mark and its waiting status), so a
+            // session put away unread counts although no live conversation stands for
+            // it. The one on screen never counts itself.
             ...(() => {
-              const others = client.snapshot().conversations.filter((c) => c.id !== convId());
+              const others = badgeRowsRef.current.filter((r) => r.id !== convId() && r.id !== snap.sessionId);
               return {
-                waitingElsewhere: others.filter((c) => c.status === 'waiting' || !!c.ask).length,
-                unreadElsewhere: others.filter((c) => c.status === 'done').length,
+                waitingElsewhere: others.filter((r) => r.status === 'waiting').length,
+                unreadElsewhere: others.filter((r) => r.unseen === true).length,
               };
             })(),
             ...(() => {

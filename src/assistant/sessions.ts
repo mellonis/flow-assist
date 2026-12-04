@@ -523,7 +523,10 @@ export function dropEmptyDirs(dir: string, root: string): void {
 // lower-cased — at most SEARCH_TEXT_MAX characters per session, the NEWEST kept, since
 // the word a person looks for is most often one said lately.
 export const SEARCH_TEXT_MAX = 64 * 1024;
-export interface SessionRow { id: string; title: string; updatedAt: string; turns: number; bytes: number; lock: LockState; status: SessionStatus; outcome?: Outcome; text: string; dir: string; project: string | null }
+// One session as the list carries it. `unseen` is the brain's attention mark — a put-away
+// answer nobody here has read (the registry's `unseen` bookkeeping) — carried so a screen
+// counts what the brain owes the person; absent is "not owed".
+export interface SessionRow { id: string; title: string; updatedAt: string; turns: number; bytes: number; lock: LockState; status: SessionStatus; outcome?: Outcome; unseen?: boolean; text: string; dir: string; project: string | null }
 
 // What a session is doing, for the picker to say — the brain's own reading of its live
 // conversations and of what is on disk: `working` and `waiting` are a live conversation

@@ -399,7 +399,9 @@ export function frameAnswer(who: { kind: string; label: string }, text: string, 
 }
 // What a conversation remembers of a child whose result is in: plain data, never the
 // conversation itself.
-export interface EndedChild { label: string; kind: ChildSpec['kind']; outcome: ChildResult['outcome']; ms: number; tokens: number }
+// A child that ended, as the listing and the panel draw it: what its own end reported —
+// `ms` and `tokens` — absent where it reported neither, never invented as 0.
+export interface EndedChild { label: string; kind: ChildSpec['kind']; outcome: ChildResult['outcome']; ms?: number; tokens?: number }
 // A child still counted, as a listing reads it. `startedAt`: when its turn began (null
 // before); `until`: when its delay ends (null unless it is delayed).
 // `waiting`: a y/n parked; `asks`: a question to its parent waits for the answer.

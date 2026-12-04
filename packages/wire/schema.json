@@ -677,6 +677,9 @@
           "$ref": "#/$defs/ToastEvent"
         },
         {
+          "$ref": "#/$defs/InboxEvent"
+        },
+        {
           "$ref": "#/$defs/OpenScreenEvent"
         },
         {
@@ -897,8 +900,14 @@
               "label": {
                 "type": "string"
               },
+              "ms": {
+                "type": "number"
+              },
               "outcome": {
                 "type": "string"
+              },
+              "tokens": {
+                "type": "number"
               }
             },
             "required": [
@@ -925,8 +934,7 @@
       },
       "required": [
         "running",
-        "ended",
-        "endedShells"
+        "ended"
       ],
       "type": "object"
     },
@@ -1486,6 +1494,32 @@
       "required": [
         "op",
         "id"
+      ],
+      "type": "object"
+    },
+    "InboxEvent": {
+      "additionalProperties": {},
+      "description": "What landed together in a conversation's inbox: its count and the first line of its first item.",
+      "properties": {
+        "count": {
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "type": {
+          "const": "inbox",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "count",
+        "key"
       ],
       "type": "object"
     },
@@ -2833,6 +2867,9 @@
         "turns": {
           "type": "number"
         },
+        "unseen": {
+          "type": "boolean"
+        },
         "updatedAt": {
           "type": "string"
         }
@@ -3199,6 +3236,9 @@
     "ShowRequest": {
       "additionalProperties": {},
       "properties": {
+        "end": {
+          "type": "boolean"
+        },
         "id": {
           "type": "string"
         },
@@ -3433,6 +3473,9 @@
           "type": "number"
         },
         "shellCwd": {
+          "type": "string"
+        },
+        "shellStart": {
           "type": "string"
         },
         "summary": {

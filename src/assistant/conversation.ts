@@ -505,7 +505,11 @@ export class Conversation {
   }
 
   // ── the chat that draws it
+  // The chat's own view of this conversation (a host that draws it directly), else the
+  // screen's claim through the `show` verb's `end` word: whether the end is on screen now
+  // (`shows`). A screen that leaves or covers the conversation retracts the claim.
   port: ViewPort | null = null;
+  claimedEnd = false;
   // The draft as the port last had it, for a save made while no port is attached
   // (`snapshotSession`).
   keptDraft = '';
@@ -631,8 +635,9 @@ export class Conversation {
     this.port = null;
   }
   get attached(): boolean { return this.port !== null; }
-  // The attached port's `showsEnd()`; false with none.
-  shows(): boolean { return this.port?.showsEnd() ?? false; }
+  // The attached port's `showsEnd()`, else what the screen claimed through `show`; false
+  // with neither — what lands then stays unread.
+  shows(): boolean { return this.port?.showsEnd() ?? this.claimedEnd; }
   // The list as the chat last drew it, or `messages` when none was drawn. A save and the
   // notes read `currentRows`, which asks this only while a port draws the conversation.
   rows(): ChatMsg[] { return this.drawnRows ?? this.messages; }
@@ -978,7 +983,9 @@ export class Conversation {
     // What waits in the inbox lands as rows first, so the journal and export keep it.
     this.landInbox();
     this.close('park');
-    this.release({ label: this.label, kind: this.kind as EndedChild['kind'], outcome: 'stopped', ms: 0, tokens: 0 });
+    // Its own run reported nothing to count here: the record says how it ended, and what
+    // it cost is where its runs said it.
+    this.release({ label: this.label, kind: this.kind as EndedChild['kind'], outcome: 'stopped' });
   }
   // The conversation that started this one stops counting it; `ended` is what it remembers.
   private release(ended: EndedChild | null): void {
@@ -1468,7 +1475,7 @@ export class Conversation {
       // What waits in its inbox lands as rows first, so its journal and export keep it.
       child.landInbox();
       child.close('park');
-      child.release({ label: spec.label, kind: spec.kind, outcome: r.outcome, ms: r.ms ?? 0, tokens: r.tokens ?? 0 });
+      child.release({ label: spec.label, kind: spec.kind, outcome: r.outcome, ...(r.ms !== undefined ? { ms: r.ms } : {}), ...(r.tokens !== undefined ? { tokens: r.tokens } : {}) });
     };
     const run = async (): Promise<ChildResult> => {
       // A child runs once: a second `run` sends nothing on the closed child.
@@ -1505,7 +1512,7 @@ export class Conversation {
         // watches the count reach 0 finds the result already in. Untracked even when the
         // delivery throws, so a child is never counted forever. A subagent that goes on
         // stays counted until it ends.
-        if (!goesOn) child.release(stopped ? null : { label: spec.label, kind: spec.kind, outcome: r.outcome, ms: r.ms ?? 0, tokens: r.tokens ?? 0 });
+        if (!goesOn) child.release(stopped ? null : { label: spec.label, kind: spec.kind, outcome: r.outcome, ...(r.ms !== undefined ? { ms: r.ms } : {}), ...(r.tokens !== undefined ? { tokens: r.tokens } : {}) });
       }
       if (goesOn) afterAnswer(r.outcome === 'answer');
       return { ...r, delivered, ...(landedIn ? { landedIn } : {}), ...(stopped ? { stoppedWithParent: true as const } : {}) };

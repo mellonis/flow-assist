@@ -65,9 +65,9 @@ const sameDraw = (a: ConvDraw, b: ConvDraw): boolean =>
   a.messages === b.messages && a.status === b.status && a.busy === b.busy && a.autoMode === b.autoMode
   && a.continueOffer === b.continueOffer && a.emptyAnswer === b.emptyAnswer && a.version === b.version
   && JSON.stringify([a.activity, a.pendingConfirm, a.pendingQuestion, a.queued, a.ask, a.tree, a.plan, a.prompts, a.shellCwd,
-    a.sessionId, a.title, a.project, a.canStop, a.model, a.modelSet, a.effort, a.effortSet, a.summary, a.usage, a.segmentStartedAt, a.images, a.children])
+    a.shellStart, a.sessionId, a.title, a.project, a.canStop, a.model, a.modelSet, a.effort, a.effortSet, a.summary, a.usage, a.segmentStartedAt, a.images, a.children])
     === JSON.stringify([b.activity, b.pendingConfirm, b.pendingQuestion, b.queued, b.ask, b.tree, b.plan, b.prompts, b.shellCwd,
-      b.sessionId, b.title, b.project, b.canStop, b.model, b.modelSet, b.effort, b.effortSet, b.summary, b.usage, b.segmentStartedAt, b.images, b.children]);
+      b.shellStart, b.sessionId, b.title, b.project, b.canStop, b.model, b.modelSet, b.effort, b.effortSet, b.summary, b.usage, b.segmentStartedAt, b.images, b.children]);
 
 // The whole engine state an answer must be: a reply that lacks a field, or carries one of
 // the wrong kind, is a malformed `ok` — refused plainly, never handed to a screen with
@@ -82,19 +82,28 @@ const isJobRows = (v: unknown): v is JobRow[] => Array.isArray(v) && v.every((j)
     && (r.owner === undefined || typeof r.owner === 'string');
 });
 
+const isShellRow = (r: unknown): boolean => isJobRows([r]);
+
 const isChildrenData = (v: unknown): v is ChildrenData => {
   if (!v || typeof v !== 'object') return false;
-  const d = v as { running?: unknown; ended?: unknown };
+  const d = v as { running?: unknown; ended?: unknown; endedShells?: unknown };
   const row = (r: unknown): boolean => !!r && typeof r === 'object'
     && typeof (r as { node?: unknown }).node === 'string'
     && typeof (r as { label?: unknown }).label === 'string'
     && ((r as { kind?: unknown }).kind === 'task' || (r as { kind?: unknown }).kind === 'subagent')
     && typeof (r as { status?: unknown }).status === 'string';
+  // An ended row's `ms`/`tokens` are what its end reported: present, they are numbers —
+  // never read as 0 for a row that reported none.
   const ended = (r: unknown): boolean => !!r && typeof r === 'object'
     && typeof (r as { label?: unknown }).label === 'string'
     && ((r as { kind?: unknown }).kind === 'task' || (r as { kind?: unknown }).kind === 'subagent')
-    && typeof (r as { outcome?: unknown }).outcome === 'string';
-  return Array.isArray(d.running) && d.running.every(row) && Array.isArray(d.ended) && d.ended.every(ended);
+    && typeof (r as { outcome?: unknown }).outcome === 'string'
+    && ((r as { ms?: unknown }).ms === undefined || typeof (r as { ms?: unknown }).ms === 'number')
+    && ((r as { tokens?: unknown }).tokens === undefined || typeof (r as { tokens?: unknown }).tokens === 'number');
+  // `endedShells` is optional (a peer that lists none answers none); present, it is a
+  // list of whole job rows — unreadable ones are a refusal, never holes at the panel.
+  const shells = d.endedShells === undefined || (Array.isArray(d.endedShells) && d.endedShells.every(isShellRow));
+  return Array.isArray(d.running) && d.running.every(row) && Array.isArray(d.ended) && d.ended.every(ended) && shells;
 };
 
 const isMemoryData = (v: unknown): v is MemoryData => {
@@ -460,8 +469,8 @@ export class SocketBrainClient implements BrainClient {
     return this.openOp('openSession', { op: 'openSession', id });
   }
 
-  show(id: string): Promise<OpenOutcome> {
-    return this.openOp('show', { op: 'show', id });
+  show(id: string, opts?: { end?: boolean }): Promise<OpenOutcome> {
+    return this.openOp('show', { op: 'show', id, ...(opts?.end !== undefined ? { end: opts.end } : {}) });
   }
 
   // One verb whose answer is "it ran" or "it refused", in the brain's own words.
@@ -536,7 +545,8 @@ export class SocketBrainClient implements BrainClient {
   }
 
   // The children are a READ: a drop asks the daemon again, and the answer is what the
-  // brain holds then. A reply without the two lists is refused, never read as "none".
+  // brain holds then. A reply without the running list is refused, never read as "none";
+  // a reply that lists no ended shells answers none (`endedShells` is optional).
   children(id: string): Promise<ChildrenData> {
     return new Promise<ChildrenData>((resolve, reject) => {
       const n = ++this.seq;
@@ -549,7 +559,7 @@ export class SocketBrainClient implements BrainClient {
             reject(new Error('children: the daemon answered without the list'));
             return;
           }
-          resolve(got.children);
+          resolve({ ...got.children, endedShells: got.children.endedShells ?? [] });
         },
         fail: reject,
         lost: () => { /* a read is asked again on the next connection */ },

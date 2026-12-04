@@ -343,7 +343,11 @@ export class LocalBrainClient implements BrainClient {
   // the brain's own (a turn, a `!command`, a child at work, a y/n or question waiting),
   // never the disk's last write; `held` is a genuinely foreign lock; `done` is the
   // brain's seen-mark as the file carries it. A live conversation whose file is not
-  // written yet is listed too — the brain knows it before disk does.
+  // written yet is listed too — the brain knows it before disk does. Every row carries
+  // the brain's attention mark (`unseen`), and every read reconciles the mark against
+  // what the list found: a put-away session another process holds now, or whose file
+  // reads as read, is no longer owed here, nor is one whose file is gone
+  // (`forget`/`keepUnseen`, the registry's own bookkeeping).
   async sessions(): Promise<SessionRow[]> {
     const root = this.brain.registry.sessionRoot();
     if (!root) return [];
@@ -366,7 +370,10 @@ export class LocalBrainClient implements BrainClient {
         text: searchText(messages), dir: c.homes.get(id) ?? root, project: c.sessionProject ?? null,
       });
     }
-    return rows.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+    rows.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+    for (const r of rows) if (r.lock === 'held' || (r.lock === 'free' && r.status !== 'done')) this.brain.registry.forget(r.id);
+    this.brain.registry.keepUnseen(rows.map((r) => r.id));
+    return rows.map((r) => (this.brain.registry.owedUnread(r.id) ? { ...r, unseen: true } : r));
   }
 
   // A picker write names a session no conversation here runs: its file and lock are the
@@ -568,15 +575,25 @@ export class LocalBrainClient implements BrainClient {
   }
 
   // The conversation the screen draws now moves the brain's on-screen pointer — the one the
-  // result toasts and the wake rules read. Only a session is a screen's conversation.
-  async show(id: string): Promise<OpenOutcome> {
+  // result toasts and the wake rules read. Only a session is a screen's conversation. The
+  // screen also says whether it shows the conversation's END (`end`, absent means yes):
+  // an end that lands while it does is seen AT its landing, one that lands behind a cover
+  // or a closed chat stays unread. Showing is also where an unread stops being owed: the
+  // read clears the attention bookkeeping and marks the end seen.
+  async show(id: string, opts?: { end?: boolean }): Promise<OpenOutcome> {
     const c = this.target(id);
     if (!c) return { refused: notLive('show', id).error };
     if (c.kind !== 'session') return { refused: `show: ${id} is not a session` };
+    c.claimedEnd = opts?.end !== false;
     // On screen again: a session kept headless stops being the person's waiting work and
     // is nobody's to park when it comes to rest.
     this.brain.registry.reclaim(c);
     this.brain.registry.show(c);
+    if (c.claimedEnd && c.sessionId) {
+      c.markSeen();
+      this.brain.registry.forget(c.sessionId);
+      this.tell(c);
+    }
     return { ok: true };
   }
 
@@ -678,7 +695,13 @@ export class LocalBrainClient implements BrainClient {
     }));
     return {
       running,
-      ended: c.endedChildren.map((e) => ({ label: e.label, kind: e.kind, outcome: e.outcome })),
+      // The end each one carried: `ms`/`tokens` are what it reported, and absent is "not
+      // reported" — the row never invents a duration or a count of 0.
+      ended: c.endedChildren.map((e) => ({
+        label: e.label, kind: e.kind, outcome: e.outcome,
+        ...(e.ms !== undefined ? { ms: e.ms } : {}),
+        ...(e.tokens !== undefined ? { tokens: e.tokens } : {}),
+      })),
       endedShells: c.endedShellsListed().map((job) => this.shellData(job)),
     };
   }
@@ -799,10 +822,12 @@ export class LocalBrainClient implements BrainClient {
   }
 
   // The screen leaves a conversation: the registry parks it now when quiescent, else keeps
-  // it headless and parks it when its work is done.
+  // it headless and parks it when its work is done. The screen's claim to its end goes
+  // with the leave — what lands after is nobody's to see at once.
   async retire(id: string): Promise<WriteOutcome> {
     return this.write(() => {
       const c = this.session('retire', id);
+      c.claimedEnd = false;
       this.brain.registry.retire(c);
       return { ok: true };
     });
@@ -1344,6 +1369,14 @@ export class LocalBrainClient implements BrainClient {
     // the list.
     offs.push(c.on('turn-start', () => { this.syncTree(c); this.tell(c); }));
     offs.push(c.on('turn-end', (ev) => { this.tell(c); this.fire({ type: 'turn-end', id: this.idOf(c), end: ev.end }); }));
+    // What landed together in the conversation's inbox: one event per landing, a count
+    // and the key an alert names — the first line of the first item, cut where every
+    // alert line is and redacted at the door. The items' text is the rows'.
+    offs.push(c.on('inbox', (ev) => {
+      this.tell(c);
+      const key = redactSecrets(String(ev.items[0] ?? '').split('\n')[0] ?? '').slice(0, 120);
+      this.fire({ type: 'inbox', id: this.idOf(c), count: ev.items.length, key });
+    }));
     offs.push(c.on('tree', () => { this.syncTree(c); this.tell(c); }));
     offs.push(c.on('children', () => { this.syncTree(c); this.tell(c); }));
     // A y/n or question of the conversation, and a y/n or question of a descendant
@@ -1466,6 +1499,9 @@ export class LocalBrainClient implements BrainClient {
       plan: c.plan.snapshot(),
       prompts: [...c.prompts],
       shellCwd: c.shell.cwd(),
+      // The directory the shell captured at creation — the app's own start — beside the
+      // one it ended up in: the start-up note is about the captured one.
+      shellStart: c.shell.start(),
       project: c.currentProject(),
       // `canStop` is the stop semantic the keys and the hint row agree on: a run whose
       // abort has already fired holds no keys, however long it goes on.

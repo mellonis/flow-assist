@@ -230,6 +230,9 @@ const SnapData = z.looseObject({
   plan: z.array(TodoItem).optional(),
   prompts: z.array(z.string()).optional(),
   shellCwd: z.string().optional(),
+  // The directory the shell captured at creation (the app's own start), beside the one it
+  // ended up in (`shellCwd`).
+  shellStart: z.string().optional(),
   // What the frame and the commands read of the session itself: its project, the model
   // and the effort its requests carry — the EFFECTIVE values a turn will run — the
   // handoff summary, what the last turn cost, when the running thing began, the image
@@ -358,6 +361,12 @@ const AskEvent = z.looseObject({
 // name for one ask).
 const AskDoneEvent = z.looseObject({ type: z.literal('ask-done'), id: z.string(), askId: z.string().optional(), ok: z.boolean().nullable() }).meta({ id: 'AskDoneEvent' });
 const ToastEvent = z.looseObject({ type: z.literal('toast'), text: z.string() }).meta({ id: 'ToastEvent' });
+// What landed together in a conversation's inbox (a background result, a plugin's post):
+// the count and the key the alert names — the first line of the first item, cut where
+// every alert line is. One event per landing, and never the items' text: the rows are the
+// transcript's, and this carrier is a count and a key.
+const InboxEvent = z.looseObject({ type: z.literal('inbox'), id: z.string(), count: z.number(), key: z.string() })
+  .meta({ id: 'InboxEvent', description: 'What landed together in a conversation\'s inbox: its count and the first line of its first item.' });
 // One item of what the person's screens show now (`chatContext`): a label and its text,
 // cleaned and capped by the brain before a model can read it.
 const ScreenItem = z.looseObject({ label: z.string(), text: z.string() })
@@ -383,7 +392,7 @@ const UpEvent = z.looseObject({ type: z.literal('up') }).meta({ id: 'UpEvent' })
 const DownEvent = z.looseObject({ type: z.literal('down') }).meta({ id: 'DownEvent' });
 const RefusedEvent = z.looseObject({ type: z.literal('refused'), dialect: z.string() }).meta({ id: 'RefusedEvent' });
 
-const BrainEvent = z.discriminatedUnion('type', [RowsEvent, TurnEndEvent, AskEvent, AskDoneEvent, ToastEvent, OpenScreenEvent, WriteAppliedEvent, UpEvent, DownEvent, RefusedEvent])
+const BrainEvent = z.discriminatedUnion('type', [RowsEvent, TurnEndEvent, AskEvent, AskDoneEvent, ToastEvent, InboxEvent, OpenScreenEvent, WriteAppliedEvent, UpEvent, DownEvent, RefusedEvent])
   .meta({ id: 'BrainEvent', description: 'What a client hears as the brain works.' });
 
 // ─── the write side: one request per verb ───────────────────────────────────
@@ -433,6 +442,9 @@ const SessionRow = z.looseObject({
   project: z.string().nullable(),
   status: z.enum(['working', 'waiting', 'done', 'held', 'idle']),
   outcome: Outcome.optional(),
+  // The brain's attention mark: a put-away answer nobody here has read (the registry's
+  // `unseen` bookkeeping, reconciled at every read of this list). Absent is "not owed".
+  unseen: z.boolean().optional(),
   updatedAt: z.string(),
   // `here` is the CLIENT's word for a session this process runs that is not the one on
   // screen; the brain never sends it (its live sessions read `ours`).
@@ -571,8 +583,11 @@ const ChildRow = z.looseObject({
 }).meta({ id: 'ChildRow', description: 'One child a conversation runs, as the listing and the panel read it.' });
 const ChildrenData = z.looseObject({
   running: z.array(ChildRow),
-  ended: z.array(z.looseObject({ label: z.string(), kind: z.enum(['task', 'subagent']), outcome: z.string() })),
-  endedShells: z.array(ShellData),
+  // `ms`/`tokens` are what the child's own end reported; absent is "not reported" — a row
+  // never invents a duration or a count of 0.
+  ended: z.array(z.looseObject({ label: z.string(), kind: z.enum(['task', 'subagent']), outcome: z.string(), ms: z.number().optional(), tokens: z.number().optional() })),
+  // Optional: a peer that lists no ended shells answers none (or omits the key).
+  endedShells: z.array(ShellData).optional(),
 }).meta({ id: 'ChildrenData', description: 'The children a conversation runs and the ones that ended, with the ended shells the panel lists.' });
 
 // A background shell's output as its pager draws it: the console data the view already
@@ -622,7 +637,10 @@ const StartChildSpec = z.looseObject({
 // `/btw` run in the brain, the shell's directory moved (`setCwd`), a child the person starts
 // and its later messages and stop, and the memory's read and its two writes.
 const OpenSessionRequest = request({ op: z.literal('openSession'), id: z.string() }).meta({ id: 'OpenSessionRequest' });
-const ShowRequest = request({ op: z.literal('show'), id: z.string() }).meta({ id: 'ShowRequest' });
+// The on-screen pointer: the client draws this conversation now. `end` says whether it
+// also shows its END — absent means yes, `false` is a cover over it (a picker, a pager, a
+// panel) or a chat closed: what lands then stays unread until the shows again.
+const ShowRequest = request({ op: z.literal('show'), id: z.string(), end: z.boolean().optional() }).meta({ id: 'ShowRequest' });
 const CompactRequest = request({ op: z.literal('compact'), id: z.string() }).meta({ id: 'CompactRequest' });
 const BtwRequest = request({ op: z.literal('btw'), id: z.string(), text: z.string() }).meta({ id: 'BtwRequest' });
 const SetCwdRequest = request({ op: z.literal('setCwd'), id: z.string(), target: CdTarget }).meta({ id: 'SetCwdRequest' });

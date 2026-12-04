@@ -663,11 +663,13 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           }
           case 'show': {
             // The conversation the client draws now moves the brain's on-screen pointer —
-            // what result toasts and the wake rules read. A closed or unknown id is
-            // refused; a client that has drawn another one since drops the refusal or the
-            // acceptance alike.
+            // what result toasts and the wake rules read, and what sees an end at its
+            // landing. `end: false` is a cover over it or a chat closed: what lands stays
+            // unread. A closed or unknown id is refused; a client that has drawn another
+            // one since drops the refusal or the acceptance alike.
             if (!id) { refuse(peer, n, 'show: an id is required'); return; }
-            const shown = await hub!.show(id);
+            const claim = (req as { end?: unknown }).end;
+            const shown = await hub!.show(id, claim === false ? { end: false } : claim === true ? { end: true } : undefined);
             if ('refused' in shown) refuse(peer, n, redactSecrets(shown.refused));
             else answer(peer, n);
             return;
