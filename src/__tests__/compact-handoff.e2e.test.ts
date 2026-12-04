@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SESSION_VERSION, newSessionId, saveSession } from '../assistant/sessions.ts';
-import { ScriptedModel, bootApp, handoff, settle } from './helpers/scripted';
+import { ScriptedModel, bootApp, handoff, settle, settleUntil } from './helpers/scripted';
 import { hereHome, hereProject, sessionFiles } from './helpers/session-files';
 
 import { nativeFetch } from './helpers/test-setup.ts';
@@ -187,12 +187,27 @@ test('an open promise survives the fold', async () => {
   expect(prompt).toContain('Unassigned promises — each needs a task or a decision:');
   expect(prompt).toContain('◇ the unread counter — count it');
   // The promise rides the session state too, not only the summary the model wrote.
-  await new Promise((r) => setTimeout(r, 400)); // the save is 250 ms after the turn
-  const [file] = sessionFiles(dir);
-  const saved = JSON.parse(fs.readFileSync(path.join(dir, file!), 'utf8'));
+  // The save is debounced (250 ms after the turn), so wait on the written record itself
+  // rather than a fixed sleep that a slow load could outrun.
+  const savedAt = (): Record<string, unknown> | null => {
+    const [file] = sessionFiles(dir);
+    if (!file) return null;
+    try {
+      return JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  };
+  const promise = [{ source: 'the unread counter', text: 'count it' }];
+  await settleUntil(
+    () => JSON.stringify(savedAt()?.promises) === JSON.stringify(promise),
+    { ms: 3000 },
+    'the session file carries the open promise',
+  );
+  const saved = savedAt()!;
   expect(saved.summary).toContain('## Promises');
   expect(saved.summary).toContain('the unread counter');
-  expect(saved.promises).toEqual([{ source: 'the unread counter', text: 'count it' }]);
+  expect(saved.promises).toEqual(promise);
   ui.app.unmount();
 
   // A restart reopens the session: the block still lists the promise beside the handoff.

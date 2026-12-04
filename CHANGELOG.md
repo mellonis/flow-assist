@@ -10,7 +10,8 @@ What each version of flow-assist brought, newest first. The version is the one i
   the `ui-frames` scenario that shows it, and stands on an `--expect` run of that
   scenario. The whole task is called done, ready or fixed only behind a named
   reviewer's verdict; with none, the answer says what was done and what remains,
-  "claimed, not verified".
+  "claimed, not verified". The host reads no `Verdict:` line: the verdict is trusted
+  prose honored by convention, never parsed or verified.
 
 - **The handoff carries the design's unassigned promises.** The compaction handoff has a
   `Promises` lane beside `Claims`: what the design promised that no task carries — one
@@ -26,14 +27,6 @@ What each version of flow-assist brought, newest first. The version is the one i
   closed by a decision stays the audit trail and is not shown, and an empty inventory
   adds nothing.
 
-- **A plan item names the design line it implements.** Every `todo` entry that
-  creates or changes an item — `add`, `set`, `update` — names its `source`: a short
-  reference to the design line, or `<no source>` ("not from the design"). A call that
-  leaves it out is refused and the plan is left as it was, so a rewrite cannot quietly
-  erase a link; a plain-string `add` entry is refused on the same rule. `todo list`
-  echoes each stored source as `[← source]`, and the source is saved with the session
-  and loaded back with its item.
-
 - **A dropped design line becomes an unassigned promise.** An item that leaves the
   plan without being done — `remove`, `clear`, or a `set` that omits it — leaves its
   `source` as an open promise beside the plan when no other live item carries it, one
@@ -41,6 +34,14 @@ What each version of flow-assist brought, newest first. The version is the one i
   claims it back; `todo decide` closes one with a `reason` (kept as the record's
   decision, no longer listed), and `todo list` shows the open promises under the plan.
   Promises and their decisions are saved with the session and loaded back.
+
+- **A plan item names the design line it implements.** Every `todo` entry that
+  creates or changes an item — `add`, `set`, `update` — names its `source`: a short
+  reference to the design line, or `<no source>` ("not from the design"). A call that
+  leaves it out is refused and the plan is left as it was, so a rewrite cannot quietly
+  erase a link; a plain-string `add` entry is refused on the same rule. `todo list`
+  echoes each stored source as `[← source]`, and the source is saved with the session
+  and loaded back with its item.
 
 - **A receipt resolves against the journal.** A claim's receipt is a reference to a
   tool call; it backs the claim when the session's journal recorded that call's result —

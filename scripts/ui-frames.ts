@@ -184,7 +184,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     await ui.type('/');
     ui.frame('"/" typed: the first command is offered, the others are named', { has: ['compact', 'context', 'btw', 'diff', '1/29', '❯ /compact'] });
     await ui.type('co');
-    ui.frame('"/co" typed: one candidate left', { has: ['compact', 'context', 'copy'], not: ['btw', '1/29'] });
+    ui.frame('"/co" typed: the list narrowed to three candidates', { has: ['compact', 'context', 'copy'], not: ['btw', '1/29'] });
     await ui.press('tab');
     ui.frame('Tab pressed: the command is taken', { has: ['❯ /compact'], not: ['1/29'] });
     await ui.press('escape');

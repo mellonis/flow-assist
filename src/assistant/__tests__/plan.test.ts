@@ -268,6 +268,17 @@ test('a plain string add entry is refused — a source is named, not defaulted',
   expect(plan.snapshot()).toEqual([]);
 });
 
+test('an entry with no text is refused as such, not as a missing source', () => {
+  const plan = createPlan();
+  const noText = 'text is required';
+  // Text is checked before source: an entry that names no item cannot be answered
+  // with the source rule, which is about an item that does exist.
+  expect(plan.exec({ action: 'add', items: [null] })).toContain(noText);
+  expect(plan.exec({ action: 'add', items: [''] })).toContain(noText);
+  expect(plan.exec({ action: 'add', items: [{ text: '   ', source: '<no source>' }] })).toContain(noText);
+  expect(plan.snapshot()).toEqual([]);
+});
+
 test("the list echoes each item's source", () => {
   const plan = createPlan();
   plan.exec({ action: 'add', items: [{ text: 'count it', source: 'the unread counter' }] });

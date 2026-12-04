@@ -643,6 +643,8 @@ The verdict line is the last line of the review's report. A completion claim in 
 final answer names the verdict of an `@reviewer` run it stands on: "done", "ready" or
 "fixed" on the task as a whole, with no verdict behind it, says what was done and what
 remains instead. The review reads the design, never the plan the code was written from.
+The host reads no `Verdict:` line — the verdict is trusted prose honored by convention,
+never parsed or verified.
 
 ## Skills
 

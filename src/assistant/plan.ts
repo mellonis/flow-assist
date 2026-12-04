@@ -340,12 +340,12 @@ export function createPlan(): Plan {
         const entries: { text: string; sourceRaw: unknown }[] = [];
         if (Array.isArray(args.items)) {
           for (const raw of args.items as unknown[]) {
-            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-              return `Plan items name their source — the design line each item implements, or <no source>.\n${render()}`;
-            }
-            const entry = raw as Record<string, unknown>;
-            const text = String(entry.text ?? '').trim();
-            if (text) entries.push({ text, sourceRaw: entry.source });
+            // Text first, then source: an entry that names no item is answered for the
+            // missing text, not with the rule about an item's source.
+            const entry = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : undefined;
+            const text = String(entry ? entry.text ?? '' : raw ?? '').trim();
+            if (!text) return 'text is required — the plan item to add.';
+            entries.push({ text, sourceRaw: entry?.source });
           }
         }
         if (!entries.length) {
