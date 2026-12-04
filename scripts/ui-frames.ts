@@ -83,13 +83,14 @@ function styledFrame(buf: CellBuffer): string {
 // A checkpoint's declaration is checked against the text its frame prints, at the
 // moment it prints. `declared` counts one scenario's checks; `tally` is the run's,
 // for the line the gate exits on.
-const tally = { scenario: '', checks: 0, missed: 0 };
+const tally = { scenario: '', checkpoints: 0, checks: 0, missed: 0 };
 let declared = 0;
 
 function report(title: string, expect: FrameExpect, text: string) {
   const checks = checkCount(expect);
   if (!checks) return;
   declared += checks;
+  tally.checkpoints += 1;
   tally.checks += checks;
   const verdict = checkFrameExpect(expect, text);
   if (verdict.ok) { console.log(heldLine(tally.scenario, title, checks)); return; }
@@ -289,18 +290,23 @@ const scenarios: Record<string, () => Promise<void>> = {
     model.script(
       [{ tool: 'subagent', args: { task: 'count the TODO comments in the repo' } }],
       [{ text: 'Started it in the background.' }],
-      [{ text: 'There are 14 TODO comments.' }], // the nested run
+      // The nested run is frozen mid-work (a hold) while the person types: the frame is
+      // taken while the task verifiably runs, and released before the result frame.
+      [{ hold: true }, { text: 'There are 14 TODO comments.' }], // the nested run
       [{ text: 'The background task finished: 14 TODO comments.' }], // the reply to its result
     );
     const ui = await boot(model);
     await ui.press('F');
     await ui.type('count the TODOs in the background');
     await ui.press('return');
-    await settle(12);
+    // The start is waited for, not hoped for: the frame is taken when the tool trail
+    // shows the task went out.
+    await settleUntil(() => ui.backend.lastFrame.includes('Started it in the background.'), { ms: 4000 }, 'the background task started');
     ui.frame('task handed to the background', { has: ['count the TODOs in the background', 'Started it in the background.', '+ 1 tool'] });
     await ui.type('meanwhile, a new question');
-    ui.frame('typing while the background task runs', { has: ['meanwhile, a new question'] });
-    await settle(40);
+    ui.frame('typing while the background task runs', { has: ['meanwhile, a new question'], not: ['The background task finished'] });
+    model.release();
+    await settleUntil(() => ui.backend.lastFrame.includes('The background task finished: 14 TODO comments.'), { ms: 4000 }, 'the background result arrived');
     ui.frame('background result arrived', { has: ['◆ count the TODO comments in the repo finished:', 'The background task finished: 14 TODO comments.'] });
     ui.app.unmount();
   },
@@ -490,5 +496,5 @@ for (const name of names) {
   if (EXPECT) for (const line of noChecks(declared)) console.log(line);
 }
 if (!EXPECT) process.exit(0);
-console.log(`\n${totalsLine(names.length, tally.checks, tally.missed)}`);
+console.log(`\n${totalsLine(names.length, tally.checkpoints, tally.checks, tally.missed)}`);
 process.exit(tally.missed ? 1 : 0);

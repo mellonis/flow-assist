@@ -21,7 +21,7 @@ export const missedLines = (scenario: string, checkpoint: string, miss: { missin
   ...miss.unexpected.map((s) => `MISS ${scenario} · ${checkpoint} — unexpected: "${s}"`),
 ];
 
-export const totalsLine = (scenarios: number, checks: number, missed: number): string => `scenarios: ${scenarios} · checks: ${checks} · missed: ${missed}`;
+export const totalsLine = (scenarios: number, checkpoints: number, checks: number, missed: number): string => `scenarios: ${scenarios} · checkpoints: ${checkpoints} · checks: ${checks} · missed: ${missed}`;
 
 export const NO_CHECKS = 'no checks';
 

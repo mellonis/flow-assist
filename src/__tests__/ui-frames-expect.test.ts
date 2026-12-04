@@ -16,7 +16,7 @@ const run = async (...args: string[]) => {
 test('--expect runs the scenario and ends with the run totals', async () => {
   const { code, stdout } = await run('--expect', 'input');
   expect(code).toBe(0);
-  expect(stdout).toMatch(/scenarios: 1 · checks: \d+ · missed: 0/);
+  expect(stdout).toMatch(/scenarios: 1 · checkpoints: \d+ · checks: \d+ · missed: 0/);
 }, 60_000);
 
 test('--expect refuses an explicit --size', async () => {

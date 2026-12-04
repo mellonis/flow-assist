@@ -53,7 +53,7 @@ describe('the report lines', () => {
   });
 
   test("a run's totals count the scenarios, the checks and the strings that missed", () => {
-    expect(totalsLine(3, 9, 2)).toBe('scenarios: 3 · checks: 9 · missed: 2');
+    expect(totalsLine(3, 5, 9, 2)).toBe('scenarios: 3 · checkpoints: 5 · checks: 9 · missed: 2');
   });
 
   test('a scenario with no checks is marked, not green', () => {

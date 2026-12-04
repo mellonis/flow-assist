@@ -22,7 +22,9 @@ function fencedBlocks(markdown: string): { info: string; body: string; intro: st
     let k = i - 1;
     // skip the one blank line between the paragraph and the fence
     if (k >= 0 && lines[k].trim() === '') k--;
-    for (; k >= 0 && lines[k].trim() !== ''; k--) intro.unshift(lines[k].trim());
+    // The paragraph ends at a blank line — or at a fence right above: two adjacent
+    // fenced blocks never share one intro.
+    for (; k >= 0 && lines[k].trim() !== '' && !/^```\s*$/.test(lines[k]); k--) intro.unshift(lines[k].trim());
     blocks.push({ info: open[1], body: lines.slice(i + 1, close).join('\n'), intro: intro.join(' ') });
     i = close + 1;
   }
