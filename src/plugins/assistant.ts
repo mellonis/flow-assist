@@ -555,17 +555,38 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // `autoMode` carries the same value in a fresh read outside a push. A key may
           // move it before the push that says it moved, so the last target a key asked for
           // stands in until the read side agrees — two ⇧⇥ in one tick count twice.
-          const autoWanted = ui.useRef<AutoMode | null>(null);
-          if (autoWanted.current !== null && snap.autoMode === autoWanted.current) autoWanted.current = null;
-          const shownAuto = (): AutoMode => autoWanted.current ?? snap.autoMode;
-          // The same for ⇥'s hold on the last queued line: the brain's push clears the
-          // target, so two ⇥ in one tick hold and then let go.
-          const holdWanted = ui.useRef<boolean | null>(null);
-          if (holdWanted.current !== null && (snap.queued.at(-1)?.hold === true) === holdWanted.current) holdWanted.current = null;
-          const shownHeld = (): boolean => holdWanted.current ?? snap.queued.at(-1)?.hold === true;
+          const autoWanted = ui.useRef<{ of: string; mode: AutoMode } | null>(null);
+          if (autoWanted.current !== null) {
+            // A target belongs to the conversation it was pressed in: a switch drops it,
+            // and the read side's own value clears it when the brain agrees.
+            if (autoWanted.current.of !== conv.key) autoWanted.current = null;
+            else if (snap.autoMode === autoWanted.current.mode) autoWanted.current = null;
+          }
+          const shownAuto = (): AutoMode =>
+            autoWanted.current?.of === conv.key ? autoWanted.current.mode : snap.autoMode;
+          // The same for ⇥'s hold, scoped to the line it was pressed on: a delivered line,
+          // a switch or the brain's own push drops the target, so a later ⇥ asks about the
+          // line it sees, not the one that is gone.
+          const holdWanted = ui.useRef<{ of: string; at: number; text: string; held: boolean } | null>(null);
+          if (holdWanted.current !== null) {
+            const want = holdWanted.current;
+            const last = snap.queued.at(-1);
+            if (want.of !== conv.key) holdWanted.current = null;
+            else if (!last || snap.queued.length - 1 !== want.at || last.text !== want.text) holdWanted.current = null;
+            else if (last.hold === want.held) holdWanted.current = null;
+          }
+          const shownHeld = (): boolean => {
+            const want = holdWanted.current;
+            const last = snap.queued.at(-1);
+            return want !== null && want.of === conv.key && snap.queued.length - 1 === want.at && last?.text === want.text
+              ? want.held
+              : last?.hold === true;
+          };
           // A `/command` the chat runs itself joins the brain's ↑/↓ history: the verb
-          // appends it with `pushHistory`'s dedup and tells the clients, so the pushed read
-          // the next ↑ reads already has it and the session saves it.
+          // appends it with `pushHistory`'s dedup and tells the clients. The pushed read
+          // catches up when the answer lands — over a socket that is one round trip — so an
+          // ↑ pressed in between may still offer the history without it; the line itself
+          // stands as typed.
           const rememberPrompt = (line: string): void => {
             void client.pushPrompt(convRef.current!.key, line).catch(() => { /* the line stands as typed */ });
           };
@@ -574,10 +595,17 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // the error line, and the mode on screen stays where it was. The line that says
           // what the mode now is comes with the brain's answer, never before it.
           const setAutoMode = (mode: AutoMode): Promise<void> => {
-            autoWanted.current = mode;
-            return client.setAutoMode(convRef.current!.key, mode).then((fate) => {
+            const id = convRef.current!.key;
+            autoWanted.current = { of: id, mode };
+            return client.setAutoMode(id, mode).then((fate) => {
+              // The answer belongs to the conversation that asked: a /resume before it
+              // drops the target and says nothing into the session now on screen.
+              if (convRef.current?.key !== id) {
+                if (autoWanted.current?.of === id) autoWanted.current = null;
+                return;
+              }
               if ('refused' in fate) {
-                if (autoWanted.current === mode) autoWanted.current = null;
+                if (autoWanted.current?.of === id && autoWanted.current.mode === mode) autoWanted.current = null;
                 setError(fate.refused);
                 host.notify();
                 return;
@@ -943,7 +971,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const restoreQueue = () => {
             // The queue is the brain's: it hands the lines back and empties itself, and the
             // field takes them when the verb answers — ahead of whatever was typed meanwhile.
-            void client.restoreQueue(convRef.current!.key).then((fate) => {
+            // The answer belongs to the conversation that asked: a /resume in between puts
+            // another session's field in front, and these lines are not its.
+            const id = convRef.current!.key;
+            void client.restoreQueue(id).then((fate) => {
+              if (convRef.current?.key !== id) return;
               if ('refused' in fate || !fate.texts.length) return;
               const draft = bangLevelRef.current && inputRef.current ? encodeBangLine(bangLevelRef.current as 1 | 2, inputRef.current) : inputRef.current;
               const text = [...fate.texts, draft].filter((t) => t.trim()).join('\n\n');
@@ -1470,11 +1502,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const diffTimer = ui.useRef<ReturnType<typeof setTimeout> | null>(null);
           const walkDiff = async () => {
             if (diffBusy.current) { diffAgain.current = true; return; }
+            // A directory the brain has not named yet is no walk at all: the check stands
+            // before the busy flag, so a refused walk leaves no latch behind (`diffAgain`
+            // is only ever set while a walk exists to clear it).
+            const scope = diffScope();
+            if (scope === null) { setDiffLoading(false); return; }
             diffBusy.current = true;
             const seq = ++diffWalked.current;
             if (!diffLoadedRef.current) setDiffLoading(true);
-            const scope = diffScope();
-            if (scope === null) { setDiffLoading(false); return; }
             try {
               // The walk reads the person's choices at walk time — the source and
               // the base map above — so a picker's choice is just another walk.
@@ -3998,8 +4033,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   stampTyping();
                   disarmEsc();
                   // The line leaves the brain's queue; the field takes it when the verb
-                  // answers (the brain's own copy, redacted at a socket's boundary).
-                  void client.takeBackLast(conv.key).then((fate) => {
+                  // answers (the brain's own copy, redacted at a socket's boundary). A
+                  // /resume before the answer moves the field to another session, whose
+                  // text this is not.
+                  const id = conv.key;
+                  void client.takeBackLast(id).then((fate) => {
+                    if (convRef.current?.key !== id) return;
                     if ('refused' in fate) { setError(fate.refused); host.notify(); return; }
                     if (fate.text !== null) setField(fate.text);
                   });
@@ -4155,10 +4194,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // step again: the queue is the brain's, so the key asks it to move. The
                 // target stands until the brain's push agrees, so two ⇥ in one tick count.
                 const held = shownHeld();
-                holdWanted.current = !held;
-                void (held ? client.releaseQueue(conv.key) : client.holdQueue(conv.key)).then((fate) => {
+                const id = conv.key;
+                const at = queued.length - 1;
+                holdWanted.current = { of: id, at, text: queued[at]!.text, held: !held };
+                void (held ? client.releaseQueue(id) : client.holdQueue(id)).then((fate) => {
                   if (!('refused' in fate)) return;
-                  if (holdWanted.current === !held) holdWanted.current = null;
+                  const want = holdWanted.current;
+                  if (want?.of === id && want.at === at && want.text === queued[at]!.text) holdWanted.current = null;
+                  // A refusal belongs to the conversation that asked; another session on
+                  // screen did not press the key.
+                  if (convRef.current?.key !== id) return;
                   setError(fate.refused);
                   host.notify();
                 });

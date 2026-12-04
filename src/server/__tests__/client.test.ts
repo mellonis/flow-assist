@@ -475,6 +475,13 @@ test('the engine read refuses an answer that carries no state', async () => {
   const frame = conns[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).find((f) => f.op === 'engine')!;
   conns[0]!.say({ n: frame.n, ok: true });
   await expect(asked).rejects.toThrow('engine: the daemon answered without the state');
+
+  // A state with holes is refused whole: one missing field is not a screen's state.
+  const partial = client.engine('desk');
+  await waitUntil(() => conns[0]!.lines().filter((l) => (JSON.parse(l) as { op?: string }).op === 'engine').length === 2, 2_000, 'the second engine frame');
+  const last = conns[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).filter((f) => f.op === 'engine').at(-1)!;
+  conns[0]!.say({ n: last.n, ok: true, engine: { plan: [], prompts: [], queue: [], autoMode: 'ask' } });
+  await expect(partial).rejects.toThrow('engine: the daemon answered without the state');
 });
 
 // The queue's exits answer with the line(s) the brain removed from its queue; `null` is an

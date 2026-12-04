@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import { LineSplitter } from '@flow-assist/remote';
 import { WIRE_V } from '@flow-assist/wire';
 import { inModelShell } from '../config/load.js';
+import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
 import type { AnswerOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, ConnectionState, ConvDraw, ConversationInfo, EngineState, MarkReadOutcome, RestoreQueueOutcome, RowData, TakeBackOutcome, WriteOutcome } from './protocol.js';
@@ -57,6 +58,24 @@ const sameDraw = (a: ConvDraw, b: ConvDraw): boolean =>
   && a.continueOffer === b.continueOffer && a.emptyAnswer === b.emptyAnswer && a.version === b.version
   && JSON.stringify([a.activity, a.pendingConfirm, a.pendingQuestion, a.queued, a.ask, a.tree, a.plan, a.prompts, a.shellCwd])
     === JSON.stringify([b.activity, b.pendingConfirm, b.pendingQuestion, b.queued, b.ask, b.tree, b.plan, b.prompts, b.shellCwd]);
+
+// The whole engine state an answer must be: a reply that lacks a field, or carries one of
+// the wrong kind, is a malformed `ok` — refused plainly, never handed to a screen with
+// holes.
+const isEngineState = (v: unknown): v is EngineState => {
+  if (!v || typeof v !== 'object') return false;
+  const s = v as { plan?: unknown; prompts?: unknown; queue?: unknown; autoMode?: unknown; shellCwd?: unknown };
+  const item = (t: unknown): boolean =>
+    !!t && typeof t === 'object'
+    && typeof (t as { id?: unknown }).id === 'string'
+    && typeof (t as { text?: unknown }).text === 'string'
+    && typeof (t as { status?: unknown }).status === 'string';
+  return Array.isArray(s.plan) && s.plan.every(item)
+    && Array.isArray(s.prompts) && s.prompts.every((p) => typeof p === 'string')
+    && Array.isArray(s.queue) && s.queue.every((q) => typeof q === 'string')
+    && typeof s.autoMode === 'string' && (AUTO_CYCLE as readonly string[]).includes(s.autoMode)
+    && typeof s.shellCwd === 'string';
+};
 
 // The outcome an answer verb's reply carries: the `outcome` object the daemon writes, else
 // the older bare words (`ok`, `stale`, `error`) a wagon-1 daemon answers with. One shape
@@ -345,14 +364,13 @@ export class SocketBrainClient implements BrainClient {
         body,
         read: true,
         take: (got) => {
-          const state = got.engine as EngineState | undefined;
-          // A malformed `ok` never reaches the screen as `undefined`: the read it asked
-          // for is refused in the verb's own name, and the last pushed state stands.
-          if (!state || !Array.isArray(state.plan) || !Array.isArray(state.prompts) || !Array.isArray(state.queue)) {
+          // A malformed `ok` never reaches the screen: the read it asked for is refused
+          // in the verb's own name, and the last pushed state stands.
+          if (!isEngineState(got.engine)) {
             reject(new Error('engine: the daemon answered without the state'));
             return;
           }
-          resolve(state);
+          resolve(got.engine);
         },
         fail: reject,
         lost: () => { /* a read is asked again on the next connection */ },
