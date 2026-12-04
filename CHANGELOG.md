@@ -39,8 +39,11 @@ What each version of flow-assist brought, newest first. The version is the one i
   the `Done` lane switches no lane — only the heading on its own, its marks aside, is a
   heading, so `Claims.` or `Facts learned.` written mid-lane is prose of that lane and
   a punctuation tail never closes the gate — the lines after it still answer for their
-  results. A commit receipt is an abbreviation with digits and a–f letters in it,
-  not a word or a number run.
+  results. A list item named like another section (`- Claims: …`, `- Facts learned: …`,
+  `- Claims.`) is not the heading at all: in the `Done` lane it is a claim like any line
+  there, alone or not, with a receipt behind it, and the retry's "move the line to
+  `Claims`" is exactly what it owes. A commit receipt is an abbreviation with digits
+  and a–f letters in it, not a word or a number run.
 
 - **Every presented handoff says whose account it is.** Wherever a handoff summary
   reaches the model — the summary block of every message after a compaction, a

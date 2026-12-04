@@ -86,6 +86,9 @@ const SPELLING: Record<(typeof HANDOFF_SECTIONS)[number], RegExp> = {
   'Facts learned': /^facts(?: learned)?(?![a-z])/i,
 };
 
+// A line written as a list item: a bullet or a numbered mark before its content.
+const LIST_ITEM = /^[\s>#]*(?:[-+\u2013\u2014*]|\d+[.)])\s+/;
+
 // The heading a line carries, when it starts with one: which section, and what the line
 // says past the spelling. The tail is null only when the remainder after the spelling is
 // nothing but the heading's own marks (space, `:`, `*`, `_`) — the heading on its own.
@@ -103,9 +106,10 @@ function headingShape(stripped: string): { section: (typeof HANDOFF_SECTIONS)[nu
 }
 
 // The Done lane's claim lines: what sits under a Done heading until the next heading
-// that is the heading itself, one line each, list marks aside — and the tail a
-// Done-shaped heading carries, which is that lane's first claim. The lane may stand
-// empty or say "none" — nothing was seen here — and say so honestly.
+// that is the heading itself, one line each, list marks aside — label-shaped prose
+// ("Claims: …", "Claims.") with it, which names no lane and hides nothing — and the
+// tail a Done-shaped heading carries, which is that lane's first claim. The lane may
+// stand empty or say "none" — nothing was seen here — and say so honestly.
 function doneClaims(text: string): string[] {
   const claims: string[] = [];
   const push = (claim: string) => { if (claim && !/^\(?none\)?[.!]?$/i.test(claim)) claims.push(claim); };
@@ -113,14 +117,19 @@ function doneClaims(text: string): string[] {
   for (const raw of text.split('\n')) {
     const stripped = raw.replace(MARKS, '').trim();
     const shape = headingShape(stripped);
-    if (shape) {
+    // The heading on its own — the spelling's remainder is nothing but its own marks —
+    // moves between lanes and carries no claim of its own, list mark or not. Everything
+    // else is prose of the lane it sits in: every line of the Done lane but the heading
+    // itself is a claim with a receipt behind it, a list item named like another section
+    // included ("- Claims: fixed the gate", "- Claims."), alone or not — it opens no
+    // lane and lets no later line out, and the retry's "move the line to `Claims`" is
+    // exactly what it owes.
+    if (shape && (shape.tail === null || !LIST_ITEM.test(raw))) {
       if (shape.tail === null) { inDone = shape.section === 'Done (verified)'; continue; }
-      // A line that says more than its heading is prose, never a boundary: only the
-      // heading on its own moves between lanes, or a section word written inside the
-      // Done lane would let every line after it out of the gate. Its tail answers in the
-      // lane the heading names — a Done tail is checked like any Done line, and a tail
-      // naming another lane is no Done claim and skips nothing after it. A Done-shaped
-      // line opens the lane where it lands.
+      // A heading that says more than its spelling is no boundary either. Its tail
+      // answers in the lane the heading names: a Done tail is checked like any Done line
+      // and opens the Done lane where it lands; a tail naming another lane is a claim of
+      // that lane — a Claims claim carries no receipt.
       if (shape.section === 'Done (verified)') {
         inDone = true;
         push(shape.tail);
@@ -128,7 +137,7 @@ function doneClaims(text: string): string[] {
       continue;
     }
     if (!inDone) continue;
-    push(stripped);
+    push(shape?.tail || stripped);
   }
   return claims;
 }

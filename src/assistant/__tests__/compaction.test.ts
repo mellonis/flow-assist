@@ -63,14 +63,44 @@ test('a Done line that begins with a section word claims instead of hiding', () 
   expect(p).toContain('implemented the widget');
 });
 
-test('a section word inside the Done lane exempts no line but its own tail', () => {
-  // `- Claims: …` and `**Facts learned:** …` mid-lane read as prose, never as a lane
-  // switch: every later Done line still answers for its result.
+test('a section word inside the Done lane switches no lane and exempts nothing', () => {
+  // `- Claims: …` and `- Facts learned: …` mid-lane are prose, never a lane switch:
+  // every later Done line still answers for its result — and so do they, pinned below.
   expect(summaryProblem(lanes(['Claims: implemented the widget', 'Ran the tests']), 100)).toContain('Ran the tests');
   expect(summaryProblem(lanes(['Facts learned: the parser is picky', 'Ran the tests']), 100)).toContain('Ran the tests');
-  // A tail of the Claims lane — its proper heading or mid-lane the same — needs no
-  // receipt; the line after it does.
-  expect(summaryProblem(lanes(['Claims: nothing new', 'Ran bun test — 137 pass']), 100)).toBeNull();
+  // A claim of the Claims lane needs no receipt — in its own lane; the marker moved
+  // there is a marker still, and the receipted Done line beside it passes.
+  expect(summaryProblem(lanes(['Ran bun test — 137 pass'], ['Claims: nothing new']), 100)).toBeNull();
+});
+
+test('a label shaped bullet in the Done lane is a claim like any line there', () => {
+  // `- Claims: …` is not the heading and hides nothing: in the Done lane it is a claim,
+  // alone or not, and answers for the result behind it — the retry's "move the line to
+  // `Claims`" is exactly what the line owes.
+  const p = summaryProblem(lanes(['Claims: implemented the widget']), 100);
+  expect(p).toMatch(/Done line/);
+  expect(p).toContain('implemented the widget');
+  const f = summaryProblem(lanes(['Facts learned: the cache dropped']), 100);
+  expect(f).toMatch(/Done line/);
+  expect(f).toContain('the cache dropped');
+  const bare = summaryProblem(lanes(['Claims.']), 100);
+  expect(bare).toMatch(/Done line/);
+  expect(bare).toContain('Claims.');
+});
+
+test('a heading tail of another lane carries no receipt here', () => {
+  // `**Claims:** …` is a heading with its claim in the tail, and the tail answers in
+  // the lane the heading names — a Claims claim needs no receipt. This holds the line
+  // apart from a list item of the same words, which is a Done claim (pinned above).
+  const text = [
+    '## Goal', 'Port the engine to the new toolchain.',
+    '## Done (verified)', '**Claims:** The w key probably switches views.', '- Ran bun test — 137 pass',
+    '## Claims', 'none',
+    '## In progress', 'Castling. Next step: run `pmt test castling`.',
+    '## Open decisions', 'none',
+    '## Facts learned', '- `pmt` needs `--std 2`.',
+  ].join('\n');
+  expect(summaryProblem(text, 100)).toBeNull();
 });
 
 test('a punctuation-only section word is prose of its lane and switches no lane', () => {
