@@ -22,6 +22,12 @@ test('the claims lane is named in the prompt', () => {
   expect(baseStatic({})).toContain('claimed, not verified');
 });
 
+test('the claims clamps name the scenario and the verdict', () => {
+  const s = baseStatic({});
+  expect(s).toContain('A claim about what the UI does names the ui-frames scenario that shows it, and stands on an --expect run of that scenario.');
+  expect(s).toContain('Call the whole task done, ready or fixed only behind a named reviewer\'s verdict; with none, say what was done and what remains — "claimed, not verified".');
+});
+
 test('empty parts are left out and the order is base, screens, memory, project, plan, summary', () => {
   const p = systemParts({}, '## Screens\n- demo — key F2', '## Your memory\nm', [{ id: 't1', text: 'do it', status: 'pending' }], 'older turns');
   const joined = joinSystem(p, '## Project instructions\nx')!;

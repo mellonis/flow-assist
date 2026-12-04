@@ -5,6 +5,13 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **A UI claim names its run; a whole-task claim names its verdict.** The system
+  prompt's claims clamps carry two more rules. A claim about what the UI does names
+  the `ui-frames` scenario that shows it, and stands on an `--expect` run of that
+  scenario. The whole task is called done, ready or fixed only behind a named
+  reviewer's verdict; with none, the answer says what was done and what remains,
+  "claimed, not verified".
+
 - **The handoff carries the design's unassigned promises.** The compaction handoff has a
   `Promises` lane beside `Claims`: what the design promised that no task carries — one
   unassigned promise per line, each with its design line — or `none` when every promise

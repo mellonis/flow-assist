@@ -493,17 +493,17 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
       type: 'function',
       function: {
         name: 'todo',
-        description: 'The task plan (`▾ plan`), in its own order; changes only here. `start`/`complete` mark an item; `complete` names `evidence` — the tool-call ids that finished it — or is refused. Every entry that creates or changes an item names its `source`: the design line, or `<no source>`; leaving it out is refused. A dropped source becomes an unassigned promise until an item names it or `decide` closes it with a `reason`. Target by `id` or exact `text`; `set` replaces the whole list.',
+        description: 'The task plan (`▾ plan`), its own order; changes only here. `start`/`complete` mark an item; `complete` names `evidence` or is refused. Entries that create or change an item name `source` — the design line, or `<no source>` — or are refused. A dropped source is an unassigned promise until an item names it or `decide` closes it with a `reason`. Target by `id` or exact `text`; `set` replaces the whole list.',
         parameters: { type: 'object', properties: {
-          action: { type: 'string', enum: ['list', 'set', 'add', 'start', 'complete', 'uncomplete', 'update', 'remove', 'clear', 'decide'], description: 'list — plan and promises; set — replace with `todos`; add — append; start/complete/uncomplete — state; update — `text` and `source` (needs `id`); remove; clear; decide — close a promise with `reason`.' },
-          todos: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, source: { type: 'string', description: 'Design line or <no source>.' }, status: { type: 'string', enum: ['pending', 'in_progress', 'done'] }, evidence: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], description: 'Tool-call ids that finished it; required on done.' } }, required: ['text', 'source'] }, description: 'For `set`: the full plan, each { text, source, status?, evidence? }; [] clears.' },
-          items: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, source: { type: 'string', description: 'Design line or <no source>.' } }, required: ['text', 'source'] }, description: 'For `add`: each { text, source }; plain strings are refused.' },
-          text: { type: 'string', description: 'For add/update: the text. For start/complete/uncomplete/remove: the item, exact then case-insensitive. For decide: its source or text.' },
+          action: { type: 'string', enum: ['list', 'set', 'add', 'start', 'complete', 'uncomplete', 'update', 'remove', 'clear', 'decide'], description: 'list — plan and promises; set — replace with `todos`; add — append; start/complete/uncomplete — state; update — `text`/`source` (needs `id`); remove; clear; decide — close a promise with `reason`.' },
+          todos: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, source: { type: 'string', description: 'Design line or <no source>.' }, status: { type: 'string', enum: ['pending', 'in_progress', 'done'] }, evidence: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], description: 'Tool-call ids that finished it; required on done.' } }, required: ['text', 'source'] }, description: '`set`: the full plan, each { text, source, status?, evidence? }; [] clears.' },
+          items: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, source: { type: 'string', description: 'Design line or <no source>.' } }, required: ['text', 'source'] }, description: '`add`: each { text, source }, not plain strings.' },
+          text: { type: 'string', description: 'add/update: the text; start/complete/uncomplete/remove: the item — exact, then case-insensitive; decide: its source or text.' },
           source: { type: 'string', description: 'Design line or <no source>.' },
           reason: { type: 'string', description: 'The reason: no task is needed.' },
           // A string (`t3`) or an integer: a model used to numbered plans sends `5`, and
           // refusing it would cost a round each time; `Plan` reads `5` and `"5"` as `t5`.
-          id: { anyOf: [{ type: 'string' }, { type: 'integer' }], description: 'The item\'s id (`t3`); alternative to `text`.' },
+          id: { anyOf: [{ type: 'string' }, { type: 'integer' }], description: 'The item\'s id (`t3`), instead of `text`.' },
           // The ids run_command's `stdinFrom` takes; one string reads as a list of one.
           evidence: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }], description: 'Tool-call ids that finished it; a done item keeps its refs.' },
         }, required: ['action'] },

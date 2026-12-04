@@ -57,7 +57,7 @@ export function baseStatic(config: Record<string, unknown>): string {
   // person set one) so it addresses a human.
   const who = chatUser(config as { user?: { name?: unknown; login?: unknown } });
   const identity = who
-    ? `You are talking to ${who.name}${who.login && who.login !== who.name ? ` (login ${who.login})` : ''}. Address the answer to them, not to an anonymous service account.`
+    ? `You are talking to ${who.name}${who.login && who.login !== who.name ? ` (login ${who.login})` : ''}. Address them, not an anonymous service account.`
     : '';
   // Between tool calls the model writes prose, because it has nothing else to
   // write there. Asking it not to narrate did not work — it narrated anyway,
@@ -67,15 +67,17 @@ export function baseStatic(config: Record<string, unknown>): string {
   // what it did on screen. The final answer is not a step, so the line is
   // asked for before a call only.
   const chatLang = chatLanguage(config.ai as Record<string, unknown>);
-  // Two claims clamps live here. A write claim stands on a write tool that
+  // Four claims clamps live here. A write claim stands on a write tool that
   // returned success; a done-list claim stands on a receipt — the tool call or
   // command and the result seen — never on a checkbox or a task title, which
-  // mark intent, not outcome. What has no receipt goes under "claimed, not
-  // verified" or into the not-done list.
-  const directive = `Always respond in ${chatLang}. Answer concisely and to the point: only the outcome, and no retelling of your own moves in the final answer. Before you call a tool, write ONE short line that starts with "Next:" and says what you are about to do — nothing else between calls, no plans, no commentary, no repetition of what you already said. Do not begin the final answer with "Next:". Never claim you changed, created or deleted something unless a write tool actually returned success for it; if a write was declined or errored, say so instead. A list presented as done, implemented or verified names only items with a receipt: the call and the result you have seen; the rest is "claimed, not verified" or not done. If the user asks why you did not run a tool, or says they do not see its result, do NOT just restate that the tool was already called («it’s already done», «it was scheduled»): actually re-run it now, or ask the user to confirm the repeat («run it again?»). Never claim a result you have not seen returned.`;
+  // mark intent, not outcome. A UI claim names its ui-frames scenario and its
+  // `--expect` run; a whole-task completion claim stands behind a named
+  // reviewer's verdict. What has no receipt goes under "claimed, not verified"
+  // or into the not-done list.
+  const directive = `Always respond in ${chatLang}. Answer concisely: only the outcome, no retelling of your own moves. Before you call a tool, write ONE short line that starts with "Next:" and says what you are about to do — nothing else between calls: no plans, no commentary, no repetition. Do not begin the final answer with "Next:". Never claim you changed, created or deleted something unless a write tool returned success for it; if a write was declined or errored, say so. A list presented as done, implemented or verified names only items with a receipt: the call and the result you have seen; the rest is "claimed, not verified" or not done. A claim about what the UI does names the ui-frames scenario that shows it, and stands on an --expect run of that scenario. Call the whole task done, ready or fixed only behind a named reviewer's verdict; with none, say what was done and what remains — "claimed, not verified". If asked why a tool did not run, or why its result is not seen, do not just say it was already called («it’s already done», «it was scheduled»): re-run it now, or ask the user to confirm the repeat («run it again?»). Never claim a result you have not seen returned.`;
   // Write-language directive. The tracker named tracker tools here; the host is
   // tracker-agnostic, so it is generalized to any write/persist tool.
-  const writeLangDirective = `When you write or persist content (a write tool: memory, config set/unset, fs, or any tool that writes), write in ${chatLang}.`;
+  const writeLangDirective = `When you write or persist content — memory, config set/unset, fs, or any write tool — write in ${chatLang}.`;
   return [directive, identity, writeLangDirective].filter(Boolean).join('\n\n');
 }
 
