@@ -254,6 +254,53 @@ test('askUser parks a question with its identity and resolves when the ask is an
   expect(done.answers[0]?.other).toBe('mine');
 });
 
+test('askUser refuses while a question waits: the first ask keeps its promise', async () => {
+  const model = new ScriptedModel();
+  const { rig, client, id } = clientOn(model);
+
+  const first = client.askUser(id, [{ question: 'first?', options: [] }]);
+  await rig.until(() => !!client.snapshot().conversations[0]?.ask, 5_000);
+  // The ask slot holds one question: a second one is refused in the verb's own words and
+  // parks nothing — the first asker's promise is the one that must survive.
+  const second = await Promise.race([
+    client.askUser(id, [{ question: 'second?', options: [] }]).then(() => 'parked', (e: Error) => e.message),
+    new Promise<string>((r) => setTimeout(() => r('still waiting'), 1_000)),
+  ]);
+  expect(second).toBe('askUser: a question is already waiting for its answer');
+  const ask = client.snapshot().conversations[0]!.ask!;
+  expect(ask.body).toBe('first?');
+
+  const submitted = askKey(askKey(ask.state!, { name: 'paste', text: 'mine' }), { name: 'return' });
+  expect(await client.answerQuestion(id, submitted, { askId: ask.identity!.askId })).toEqual({ ok: 'applied' });
+  const done = await first;
+  expect(done.answers[0]?.other).toBe('mine');
+});
+
+test('one name for one ask: the ask event, the parent ask and its identity all say the same id', async () => {
+  const model = new ScriptedModel();
+  subScript(model).script([{ tool: 'ask_parent', args: { question: 'which one?' } }], [{ text: 'done' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  const child = holding(brain, conv);
+  await rig.until(() => child.parentAsk !== null, 5_000);
+  await rig.until(() => events.some((e) => e.type === 'ask' && e.kind === 'user'), 2_000);
+
+  // One ask, one name and one clock: what the events carry, what the parent ask shows and
+  // what the identity holds are all the same id — never a second family beside it.
+  const ask = child.parentAsk!;
+  expect(ask.id).toBe(ask.identity!.askId);
+  expect(ask.at).toBe(Date.parse(ask.identity!.at));
+  const said = events.find((e): e is Extract<BrainEvent, { type: 'ask' }> => e.type === 'ask' && e.kind === 'user')!;
+  expect(said.identity?.askId).toBe(ask.identity!.askId);
+
+  // The answer verbs name that same id: a wrong one is stale, the named one applies.
+  expect(await client.answerAsk(id, 'not this one', { askId: 'ask-not-this-one' })).toEqual({ ok: 'stale' });
+  await client.answerAsk(id, 'the blue one', { askId: ask.identity!.askId });
+  await rig.until(() => child.parentAsk === null, 5_000);
+  await rig.until(() => model.requests.some((r) => resultsOf(r).some((t) => t.includes('the blue one'))), 5_000);
+});
+
 test('a child’s tree move and parked question invalidate the cached snapshot and reach the client', async () => {
   const model = new ScriptedModel();
   subScript(model).script([{ tool: 'ask_parent', args: { question: 'which one?' } }], [{ text: 'done' }]);

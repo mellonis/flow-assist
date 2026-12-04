@@ -4,7 +4,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { askKey } from '../assistant/ask.ts';
 import { scheduleChild } from '../assistant/child-schedule.ts';
-import { parkedAt } from '../assistant/confirm-policy.ts';
+import { newAskStamp } from '../assistant/ask.ts';
 import { NO_ANSWER, type Conversation } from '../assistant/conversation.ts';
 import type { ChildSpec } from '../assistant/conversation-types.ts';
 import { exportMarkdown } from '../assistant/journal.ts';
@@ -115,7 +115,7 @@ test('a y/n and a question pending together are one wait; settling one keeps it,
   expect(counts(rig).waiting).toBe(1);
   // A y/n parked beside the question, as the child's own events say it.
   child.confirm = { name: 'run_command', args: '', resolve: () => {} };
-  child.emit({ type: 'confirm', request: { name: 'run_command', args: '', at: parkedAt() } });
+  child.emit({ type: 'confirm', request: { name: 'run_command', args: '', ...newAskStamp() } });
   expect(counts(rig)).toEqual({ held: 0, waiting: 1, background: 1 });
   child.answerParentAsk('a', 'model');
   expect(counts(rig)).toEqual({ held: 0, waiting: 1, background: 1 });
@@ -133,7 +133,7 @@ test('a y/n settled first, then the question: still one wait, then none', async 
   const child = holding(rig, spec('maker', 'job'));
   await rig.until(() => child.parentAsk !== null);
   child.confirm = { name: 'run_command', args: '', resolve: () => {} };
-  child.emit({ type: 'confirm', request: { name: 'run_command', args: '', at: parkedAt() } });
+  child.emit({ type: 'confirm', request: { name: 'run_command', args: '', ...newAskStamp() } });
   child.confirm = null;
   child.emit({ type: 'confirm', request: null });
   expect(counts(rig)).toEqual({ held: 0, waiting: 1, background: 1 });

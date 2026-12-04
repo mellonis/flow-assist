@@ -130,14 +130,16 @@ export interface TurnEnd {
 }
 
 // A y/n waiting on a write, as the block draws it — or the settings-file guard's own y/n
-// (`name: 'config'`), which brings its own title, hint and whole-text flag.
-// `at` is when it was parked (ms since the epoch, never repeated within a process), which
-// orders the requests of a conversation's children oldest first.
+// (`name: 'config'`), which brings its own title, hint and whole-text flag. An ask is its
+// `identity` (`./ask.ts`): the same stamped request is drawn and carried by the `confirm`
+// event, and `at` READS THE CLOCK OFF that identity (`askTime`), never a clock of its own —
+// it orders the requests of a conversation's children oldest first.
 export interface PendingConfirm { name: string; args: string; command?: string; line?: string; input?: string; title?: string; hint?: string; whole?: boolean; at: number; identity?: AskIdentity }
 
 // A question a task or a subagent put to the conversation that started it (`ask_parent`),
-// as the events and the tree show it. `at` orders it against the y/n parked in the same tree.
-export interface ParentAskInfo { id: string; text: string; at: number; identity?: AskIdentity }
+// as the events and the tree show it. `id` and `at` read off `identity` — one ask, one name
+// and one clock — and `at` orders it against the y/n parked in the same tree.
+export interface ParentAskInfo { id: string; text: string; at: number; identity: AskIdentity }
 
 // A question for the person as the chat draws it: the one-item free-text ask the person
 // steps with the `ask_user` keys, held in the child that asked.

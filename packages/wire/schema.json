@@ -286,6 +286,9 @@
     "AskDoneEvent": {
       "additionalProperties": {},
       "properties": {
+        "askId": {
+          "type": "string"
+        },
         "id": {
           "type": "string"
         },

@@ -649,9 +649,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const [connection, setConnection] = ui.useState<ConnectionState>(client.connection);
           const cutRef = ui.useRef<{ src: unknown; rows: ChatMsg[] } | null>(null);
           // The quiet line an answer got back when the brain did not take it: the ask was
-          // settled by another hand (`stale`) or the verb refused it. Display only — the
-          // brain owns the record, and the line repeats the reply rather than inventing one.
-          const fateRef = ui.useRef<{ of: string; text: string } | null>(null);
+          // settled by another hand (`stale`), the verb refused it, or the reply died with
+          // the connection — in which case nothing is known and the line says so. Display
+          // only and transient, keyed to the ask it names and to the surface whose answer
+          // it was: it clears for a new ask, for an applied answer and when another fate
+          // replaces it, and no save or journal keeps it — `conv.drawnRows` holds the
+          // conversation's own rows alone, and the line is added beside the list at draw.
+          const fateRef = ui.useRef<{ node: string; askId?: string; text: string } | null>(null);
           const liveRows = snap.messages as ChatMsg[];
           const cut = interruptedRows(connection, snap.busy, snap.messages);
           let messages = liveRows;
@@ -661,10 +665,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             }
             messages = cutRef.current.rows;
           }
-          // The fate line rides the conversation that asked: a reply that lands after the
-          // chat moved on is dropped with its answer.
-          const fate = fateRef.current?.of === conv.key ? fateRef.current.text : null;
-          if (fate) messages = [...messages, { role: 'note', content: fate, quiet: true }];
           // What a lost brain says on screen is a line of the host's, redacted like every
           // other line it draws from something outside.
           const lostLine = brainLostLine(connection);
@@ -1514,23 +1514,39 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // already says it in the contract's words (drawn above), so the refusal is one
           // line: the message stays in the field and no local turn is ever started.
           const refusedGone = (): boolean => brainLostLine(client.connection) !== null;
-          // What an answer the brain did not take says, quietly and near the answer: the
-          // ask was settled by another hand, or the verb refused it. The line repeats the
-          // reply — the client never invents an outcome, and nothing is sent twice.
+          // What an answer the brain did not take says, quietly and near the answer: the ask
+          // was settled by another hand, the verb refused it — or the reply died with the
+          // connection, in which case the truth is that NOTHING is known (the brain may have
+          // applied the answer with only its reply dead). The line repeats the reply — the
+          // client never invents an outcome, and nothing is sent twice.
           const answerFate = (fate: AnswerOutcome): string | null =>
             fate.ok === 'applied' ? null
               : fate.ok === 'stale' ? 'That answer arrived after the ask was settled — nothing was sent twice.'
-                : `That answer was not taken: ${fate.error}`;
-          // A reply is written only to the conversation that asked: the id is captured at
-          // send, and a landing after the chat moved on is dropped.
-          const answered = (of: string, call: Promise<AnswerOutcome>): void => {
+                : fate.ok === 'lost' ? 'The brain did not say whether that answer was taken — the reply died with the connection.'
+                  : `That answer was not taken: ${fate.error}`;
+          // The fate drawn on one surface: it stands beside the list while that surface
+          // holds the ask it names, or none at all — a NEW ask clears it (a fate line never
+          // stands beside one), as an applied answer does.
+          const fateOn = (node: string, openAskId: string | undefined): string | null => {
+            const f = fateRef.current;
+            if (!f || f.node !== node) return null;
+            if (openAskId && openAskId !== f.askId) { fateRef.current = null; return null; }
+            return f.text;
+          };
+          // A reply is written only where the answer was given: the chat's own list for the
+          // conversation's key, the watch panel of the node a scoped answer settled — and
+          // keyed to the ask the answer named.
+          const answered = (node: string, askId: string | undefined, call: Promise<AnswerOutcome>): void => {
             void call.then((fate) => {
-              if (convRef.current?.key !== of) return;
+              if (fate.ok === 'applied') {
+                if (fateRef.current?.node === node) { fateRef.current = null; host.notify(); }
+                return;
+              }
               const text = answerFate(fate);
               if (!text) return;
-              fateRef.current = { of, text: redactSecrets(text) };
+              fateRef.current = { node, ...(askId ? { askId } : {}), text: redactSecrets(text) };
               host.notify();
-            }, () => { /* a frame lost with the connection is the standing line's, not an answer's fate */ });
+            }, () => { /* a frame that never left is the standing line's matter, not an answer's fate */ });
           };
           // The brain writes a session (the write a turn's end coalesces, asked for at
           // once). A refusal is the log's, never a line in the person's field: the save is
@@ -3980,9 +3996,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (asked && w.ask) { w = { ...w, ask: false }; setWatch(w); }
                 if (asked?.kind === 'confirm' && askArmed && watchAskShape(dock?.panel.width ?? width) === 'block' && (key.name === 'y' || key.name === 'n') && !key.ctrl && !key.meta) {
                   // The owner's y/n, settled through the client: the same scope the watch
-                  // drew it from (`node`), answered in the brain that owns the wait.
+                  // drew it from (`node`), answered in the brain that owns the wait. The
+                  // answer's fate draws in the watch, where the person gave it.
                   if (refusedGone()) return true;
-                  answered(conv.key, client.answerConfirm(conv.key, key.name === 'y', { node: w.node.key, ...(offeredAskId(asked) ? { askId: offeredAskId(asked) } : {}) }));
+                  answered(w.node.key, offeredAskId(asked), client.answerConfirm(conv.key, key.name === 'y', { node: w.node.key, ...(offeredAskId(asked) ? { askId: offeredAskId(asked) } : {}) }));
                   return true;
                 }
                 // A question of the node: its keys are the question's, after the pause; the
@@ -3992,7 +4009,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     // The wizard the ask carries, stepped with the chat's own key machine
                     // and taken back to the brain in one verb.
                     if (refusedGone()) return true;
-                    answered(conv.key, client.stepParentAsk(conv.key, askKey(asked.request.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current))), { node: w.node.key, ...(offeredAskId(asked) ? { askId: offeredAskId(asked) } : {}) }));
+                    answered(w.node.key, offeredAskId(asked), client.stepParentAsk(conv.key, askKey(asked.request.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current))), { node: w.node.key, ...(offeredAskId(asked) ? { askId: offeredAskId(asked) } : {}) }));
                   }
                   return true;
                 }
@@ -4049,8 +4066,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // refused `stale` at the wire and records nothing).
                 if (refusedGone()) return true;
                 const askId = conv.question.identity.askId;
-                if (next.done) answered(conv.key, client.answerQuestion(conv.key, next, { askId }));
-                else answered(conv.key, client.setQuestion(conv.key, next, { askId }));
+                if (next.done) answered(conv.key, askId, client.answerQuestion(conv.key, next, { askId }));
+                else answered(conv.key, askId, client.setQuestion(conv.key, next, { askId }));
                 return true;
               }
               // The context panel holds the keys while it is up; Esc or ⏎ put it away.
@@ -4062,9 +4079,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (ownArmedAt.current !== null && askClock.now() - ownArmedAt.current < ASK_ARM_MS) return true;
                 if (refusedGone()) return true;
                 const askId = conv.confirmDrawn?.identity?.askId;
-                if (key.name === 'escape' && conv.confirm.name === 'skill') { answered(conv.key, client.answerConfirm(conv.key, false, { by: 'dismiss', ...(askId ? { askId } : {}) })); return true; }
-                if (key.name === 'escape' || key.name === 'n') { answered(conv.key, client.answerConfirm(conv.key, false, { ...(askId ? { askId } : {}) })); return true; }
-                if (key.name === 'y' || key.name === 'return') { answered(conv.key, client.answerConfirm(conv.key, true, { ...(askId ? { askId } : {}) })); return true; }
+                if (key.name === 'escape' && conv.confirm.name === 'skill') { answered(conv.key, askId, client.answerConfirm(conv.key, false, { by: 'dismiss', ...(askId ? { askId } : {}) })); return true; }
+                if (key.name === 'escape' || key.name === 'n') { answered(conv.key, askId, client.answerConfirm(conv.key, false, { ...(askId ? { askId } : {}) })); return true; }
+                if (key.name === 'y' || key.name === 'return') { answered(conv.key, askId, client.answerConfirm(conv.key, true, { ...(askId ? { askId } : {}) })); return true; }
                 return true;
               }
               // A subagent's y/n, offered while the list is what the chat shows: `y` or `n`
@@ -4074,7 +4091,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               const childAsk = childAskNow();
               if (childAsk?.kind === 'confirm' && askArmed && childShape(dock?.panel.width ?? width) === 'block' && (key.name === 'y' || key.name === 'n') && !key.ctrl && !key.meta) {
                 if (refusedGone()) return true;
-                answered(conv.key, client.answerConfirm(conv.key, key.name === 'y', { ...(offeredAskId(childAsk) ? { askId: offeredAskId(childAsk) } : {}) }));
+                answered(conv.key, offeredAskId(childAsk), client.answerConfirm(conv.key, key.name === 'y', { ...(offeredAskId(childAsk) ? { askId: offeredAskId(childAsk) } : {}) }));
                 return true;
               }
               // A subagent's question, drawn on an empty field: its keys are the question's.
@@ -4082,10 +4099,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // every key while the typing grace holds the block back.
               if (childAsk?.kind === 'ask' && childShape(dock?.panel.width ?? width) === 'block' && !childHeldNow(childAsk) && askTaken(childAsk.request, askArmed)) {
                 // The wizard steps from the live offer (`childAskNow`'s own read of
-                // `c.offered()`, its `request.state`), and is answered where the brain
-                // keeps the wait — through the client.
+                // `c.offered()`, its `request.state`), and is answered where the brain keeps
+                // the wait — through the client. A submit carries the person's own words,
+                // one line (`answerAsk`); a step or a dismissal carries the state itself.
                 if (refusedGone()) return true;
-                answered(conv.key, client.stepParentAsk(conv.key, askKey(childAsk.request.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current))), { ...(offeredAskId(childAsk) ? { askId: offeredAskId(childAsk) } : {}) }));
+                const next = askKey(childAsk.request.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current)));
+                const askId = offeredAskId(childAsk);
+                if (next.done && !next.cancelled) answered(conv.key, askId, client.answerAsk(conv.key, (next.answers[0]?.other ?? '').trim(), { ...(askId ? { askId } : {}) }));
+                else answered(conv.key, askId, client.stepParentAsk(conv.key, next, { ...(askId ? { askId } : {}) }));
                 return true;
               }
               // The `/btw` dialog (`ui.btw dialog`, docs/usage.md): the answered aside
@@ -4595,11 +4616,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const watchAskIsBlock = watchAsk ? watchAskShape(dock?.panel.width ?? width) === 'block' : false;
           const offeredNow = watching ? convRef.current!.offered() : null;
           const elsewhere = watchElsewhere();
+          // The fate line where the person answered: the watch panel of the node a scoped
+          // answer settled, its row added beside the drawn list — never into it.
+          const watchFate = watching ? fateOn(watching.node.key, offeredAskId(watchAsk)) : null;
           const watchView: WatchView | null = watching ? {
             // Read while the node lives: a task that ends hands its children up, and a child's
             // labels from the session change with it.
             path: watching.ended === null ? watchPath(watching.node) : watching.path,
-            rows: chatRows(watchSnap.messages as Parameters<typeof chatRows>[0], { ...rowOpts(watchFolds), forkKey: '' }),
+            rows: chatRows((watchFate ? [...(watchSnap.messages as ChatMsg[]), { role: 'note', content: watchFate }] : watchSnap.messages) as Parameters<typeof chatRows>[0], { ...rowOpts(watchFolds), forkKey: '' }),
             state: watchState(watchedNode, watching.ended),
             ended: watching.ended !== null,
             ask: watching.ask ? stopQuestion({ label: watching.node.label, below: watchedNode?.below ?? 0 }) : null,
@@ -4612,8 +4636,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The chat's own work, read ONCE for the door's count and for who waits on the
           // person — the hint's badge and the strip's rows come from the same walk.
           const chatWork = workRowsOf(conv);
+          // The chat's fate line stands at the end of what is drawn, keyed to the ask that
+          // surface shows now (`childAskNow` included — the child's block standing in the
+          // field's place is a chat ask). It is ADDED beside the list at draw: `messages`,
+          // `conv.drawnRows` and everything a save or the journal keeps stay the
+          // conversation's own rows.
+          const chatFate = fateOn(conv.key, snap.pendingQuestion?.identity?.askId ?? snap.pendingConfirm?.identity?.askId ?? offeredAskId(childAskNow()));
           const chatProps: Record<string, unknown> = {
-            width, height, theme: host.config.theme, messages, input, streaming, error, standing, toolLabel, phase, verb, cursor, escArmed,
+            width, height, theme: host.config.theme, messages: chatFate ? [...messages, { role: 'note', content: chatFate }] : messages, input, streaming, error, standing, toolLabel, phase, verb, cursor, escArmed,
             // An armed Ctrl+C / Ctrl+D / Ctrl+Z (the App's, `^c again to exit`) — drawn
             // where `Esc again to exit` is.
             armedHint: (host.services as { armedHint?: string }).armedHint ?? '',

@@ -651,7 +651,8 @@ export class SocketBrainClient implements BrainClient {
 
   // One answer verb's frame and the fate its reply carries: `applied`, `stale` or
   // `refused` with the daemon's words. The frame is an action, never a read — a drop
-  // settles it as lost, not as something to ask again.
+  // settles it as `lost`, not as something to ask again: the brain may have applied the
+  // answer with only its reply dead, so nothing is claimed on its behalf.
   private answerOp(verb: string, body: Record<string, unknown>): Promise<AnswerOutcome> {
     return new Promise<AnswerOutcome>((resolve) => {
       const n = ++this.seq;
@@ -661,7 +662,7 @@ export class SocketBrainClient implements BrainClient {
         take: (got) => resolve(answerOutcomeOf(got)),
         refused: (got) => resolve(answerOutcomeOf(got)),
         fail: (e) => resolve({ ok: 'refused', error: `${verb}: ${e.message}` }),
-        lost: () => resolve({ ok: 'refused', error: `${verb}: the request was lost with the connection` }),
+        lost: () => resolve({ ok: 'lost' }),
       });
       this.push(frameBody);
     });

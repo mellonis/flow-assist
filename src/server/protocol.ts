@@ -295,7 +295,7 @@ export type BrainEvent =
   // A host ask the client parked (`askConfirm`) is settled — by its answer, or by a stop
   // or reset that closed it. `ok`: the person's key, or null — nobody consented (a
   // dismissal or a close never grants consent).
-  | { type: 'ask-done'; id: string; ok: boolean | null }
+  | { type: 'ask-done'; id: string; askId?: string; ok: boolean | null }   // `askId` names the ask that settled — the same id the answers present
   | { type: 'toast'; text: string }
   // The screen to open, for the client that draws the screens: `plugin` carries the
   // screen's TARGET key as `<plugin>:<screen>` (the plugin part names who declares it).
@@ -324,7 +324,12 @@ export interface SkillSend {
 // `stale` — first submit wins, and the ask was already answered (or is gone), so nothing
 // moved; `refused` — the verb could not run, in its own words. A wire refusal carries the
 // same object under `outcome`, so a client reads one shape however the door answered.
-export type AnswerOutcome = { ok: 'applied' } | { ok: 'stale' } | { ok: 'refused'; error: string };
+// What an answer verb did: applied, stale (another consumer's answer got there first),
+// refused in the daemon's words, or `lost` — a frame that died with the connection. `lost`
+// claims nothing: the brain may have applied the answer with only its reply dead, so it is
+// never on the wire (a reply that arrives carries `applied`, `stale` or `refused`) and
+// never reads as a refusal.
+export type AnswerOutcome = { ok: 'applied' } | { ok: 'stale' } | { ok: 'refused'; error: string } | { ok: 'lost' };
 
 // What a read mark did: the session's `done` moved to `idle` (or was never `done`), or the
 // verb could not run, in its own words.

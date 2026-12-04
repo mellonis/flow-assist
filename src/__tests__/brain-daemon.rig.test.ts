@@ -960,6 +960,36 @@ test('askUser crosses the wire: another client answers the parked question by it
   expect(await answerer.answerQuestion(id, submitted, { askId: ask.identity!.askId })).toEqual({ ok: 'stale' });
 }, 30_000);
 
+test('a second askUser is refused in the verb\'s name while the first waits, and a shape it cannot run is refused by name', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  const daemon = startDaemon(model);
+  const asker = connect(daemon);
+  const answerer = connect(daemon);
+  const events: BrainEvent[] = [];
+  answerer.events((ev) => events.push(ev));
+  const { id } = await asker.newSession();
+
+  // A shape with no question in it is refused by name before anything parks — never as an
+  // empty ask whose body says nothing.
+  const empty = await rawLine(daemon.socket, { n: 33, op: 'askUser', id, questions: [] });
+  expect(empty).toMatchObject({ n: 33, ok: false, error: 'askUser: questions must be a non-empty list of question objects' });
+
+  const asked = asker.askUser(id, [{ question: 'which one?', header: 'Pick', options: [{ label: 'alpha' }, { label: 'beta' }] }]);
+  await settleUntil(() => answerer.snapshot().conversations.some((c) => c.id === id && c.ask?.kind === 'question'), 20_000);
+  // A second question while one waits is refused in the verb's name and parks nothing:
+  // the first ask's promise is the one that must survive.
+  const second = await rawLine(daemon.socket, { n: 34, op: 'askUser', id, questions: [{ question: 'and another?', options: [] }] });
+  expect(second).toMatchObject({ n: 34, ok: false, error: 'askUser: a question is already waiting for its answer' });
+  const ask = answerer.snapshot().conversations.find((c) => c.id === id)!.ask!;
+  expect(ask.body).toBe('which one?');
+
+  const submitted = askKey(ask.state!, { name: '1' });
+  expect(await answerer.answerQuestion(id, submitted, { askId: ask.identity!.askId })).toEqual({ ok: 'applied' });
+  const settled = await asked;
+  expect(settled.answers[0]?.labels).toEqual(['alpha']);
+}, 30_000);
+
 test('a malformed y/n answer is refused by name, and the call behind it never runs', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());
@@ -1258,9 +1288,14 @@ test('a y/n parked by a connection that ends stays offered, and the next client 
   const nextEvents: BrainEvent[] = [];
   next.events((ev) => nextEvents.push(ev));
   const before = await next.attach();
-  expect(before.conversations.find((c) => c.id === 'desk')!.ask).toMatchObject({ kind: 'confirm', body: 'skill «demo»' });
+  const named = before.conversations.find((c) => c.id === 'desk')!.ask!;
+  expect(named).toMatchObject({ kind: 'confirm', body: 'skill «demo»' });
   next.answerConfirm('desk', true);
   await settleUntil(() => nextEvents.some((ev) => ev.type === 'ask-done' && ev.id === 'desk' && ev.ok === true), 5_000);
+  // One name for one ask on the wire: the event that says it is done names it by the same
+  // id the answers present and the read side carries.
+  const done = nextEvents.find((ev) => ev.type === 'ask-done')!;
+  expect(done.askId).toBe(named.identity!.askId);
   expect((await next.attach()).conversations.find((c) => c.id === 'desk')!.ask).toBeNull();
 }, 30_000);
 

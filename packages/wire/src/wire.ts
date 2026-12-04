@@ -283,7 +283,10 @@ const AskEvent = z.looseObject({
   body: z.string(),
   identity: AskIdentity.optional(),
 }).meta({ id: 'AskEvent' });
-const AskDoneEvent = z.looseObject({ type: z.literal('ask-done'), id: z.string(), ok: z.boolean().nullable() }).meta({ id: 'AskDoneEvent' });
+// An ask that settled, however it settled: `id` is the conversation that held it, `askId`
+// names the ask itself — the same id the read side carries and the answers present (one
+// name for one ask).
+const AskDoneEvent = z.looseObject({ type: z.literal('ask-done'), id: z.string(), askId: z.string().optional(), ok: z.boolean().nullable() }).meta({ id: 'AskDoneEvent' });
 const ToastEvent = z.looseObject({ type: z.literal('toast'), text: z.string() }).meta({ id: 'ToastEvent' });
 // One item of what the person's screens show now (`chatContext`): a label and its text,
 // cleaned and capped by the brain before a model can read it.

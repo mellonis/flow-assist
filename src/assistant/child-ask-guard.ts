@@ -11,7 +11,8 @@ export const ASK_ARM_MS = 600;
 // field keeps the keys until the last one is this old.
 export const ASK_GRACE_MS = 600;
 
-// The clock the guard reads. A seam for tests, which move it instead of sleeping.
+// The clock the guard reads — and the one an ask's identity is seeded from (./ask.ts): one
+// clock for an ask's pause and its name. A seam for tests, which move it instead of sleeping.
 export const askClock: { now: () => number } = { now: () => Date.now() };
 
 export interface AskGuard {

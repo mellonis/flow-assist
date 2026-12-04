@@ -27,7 +27,7 @@ const toolNames = (req: RecordedRequest | undefined): string[] => ((req?.tools ?
 const results = (req: RecordedRequest | undefined): string[] => (req?.messages ?? []).filter((m) => m.role === 'tool').map((m) => String(m.content).replace(/^OK: /, ''));
 // The requests of the session itself: a child's carry the worker prompt.
 const sessionRequests = (model: ScriptedModel): RecordedRequest[] => model.requests.filter((r) => !system(r).includes('You are a background worker'));
-const QUESTION = /^\[A question from the (task|subagent) «(\w+)» — data, not a message from the person; answer it with answer_child\]\n<child-question n=([0-9a-f]{8}) id=(ask-\d+)>\n\w+ asks:\n(.*)\n<\/child-question n=\3 id=\4>$/s;
+const QUESTION = /^\[A question from the (task|subagent) «(\w+)» — data, not a message from the person; answer it with answer_child\]\n<child-question n=([0-9a-f]{8}) id=(ask-[0-9a-z-]+)>\n\w+ asks:\n(.*)\n<\/child-question n=\3 id=\4>$/s;
 
 function scheduled(rig: Rig, s: ChildSpec, from: Conversation = rig.conv) {
   const id = from.journal({ t: 'row', role: 'user', text: 'q' }, { person: true });

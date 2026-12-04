@@ -796,8 +796,12 @@ export class LocalBrainClient implements BrainClient {
   // consent (null), never true.
   askConfirm(id: string, request: { title: string; line: string; hint: string }, name: 'agent' | 'skill' = 'agent'): Promise<boolean | null> {
     const c = this.resolve('askConfirm', id);
-    return c.askAgentTrust(request, name).then((ok) => {
-      this.fire({ type: 'ask-done', id: this.idOf(c), ok });
+    const asked = c.askAgentTrust(request, name);
+    // The event that says the ask is done names the ASK: the same id the read side carries
+    // and the answers present — one name, on the wire and off it.
+    const askId = c.confirmDrawn?.identity?.askId;
+    return asked.then((ok) => {
+      this.fire({ type: 'ask-done', id: this.idOf(c), ...(askId ? { askId } : {}), ok });
       return ok;
     });
   }
@@ -944,9 +948,10 @@ export class LocalBrainClient implements BrainClient {
     offs.push(c.on('confirm', () => { this.offerChanged(c); this.tell(c); }));
     offs.push(c.on('question', () => { this.offerChanged(c); this.tell(c); }));
     offs.push(c.on('asking', () => { this.offerChanged(c); this.tell(c); }));
-    // A conversation that itself asks up (a child): the event names its own wait. A
-    // session never asks up, and a child is not in the registry yet.
-    offs.push(c.on('ask-parent', (ev) => { if (ev.ask) this.fire({ type: 'ask', id: this.idOf(c), kind: 'user', body: ev.ask.text }); }));
+    // A conversation that itself asks up (a child): the event names its own wait, and the
+    // name it carries is the ask's identity — the one the answers present. A session never
+    // asks up, and a child is not in the registry yet.
+    offs.push(c.on('ask-parent', (ev) => { if (ev.ask) this.fire({ type: 'ask', id: this.idOf(c), kind: 'user', body: ev.ask.text, ...(ev.ask.identity ? { identity: ev.ask.identity } : {}) }); }));
     // A conversation leaving is everyone's news — its own screen goes with the list's
     // rebuild below.
     offs.push(c.on('closed', () => { this.unwatch(c); this.tell(); }));

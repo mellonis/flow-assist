@@ -166,6 +166,176 @@ test('an answer the brain refuses is said quietly too, in the verb’s own words
   ui.app.unmount();
 });
 
+test('a lost answer frame never claims the answer was not taken: the truth is that nothing is known', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'ask_user', args: { questions: [{ question: 'Which branch?', options: [{ label: 'master' }, { label: 'develop' }] }] } }],
+    [{ text: 'Fine.' }],
+  );
+  // The reply died with the connection: the brain may have applied the answer with only
+  // its reply dead, so the client says it does not know — it never invents a refusal.
+  const lostAnswers = (local: BrainClient): BrainClient => new Proxy(local, {
+    get(target, prop, receiver) {
+      if (prop === 'answerQuestion') return () => Promise.resolve({ ok: 'lost' } as const);
+      const value = Reflect.get(target, prop, receiver) as unknown;
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+  const ui = await bootApp(model, 110, 30, undefined, {}, { brainClient: lostAnswers });
+  await ui.press('F');
+  await ui.type('which branch should I use?');
+  await ui.press('return');
+  await settleUi(15);
+  await ui.press('1');
+  await settleUi(10);
+  expect(ui.backend.lastFrame).toContain('The brain did not say whether that answer was taken');
+  expect(ui.backend.lastFrame).not.toContain('That answer was not taken');
+  expect(ui.backend.lastFrame).not.toContain('That answer arrived after the ask was settled');
+  ui.app.unmount();
+});
+
+test('the fate line is display state: a save keeps no fate row', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-ask-fate-'));
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'ask_user', args: { questions: [{ question: 'Which branch?', options: [{ label: 'master' }, { label: 'develop' }] }] } }],
+    [{ hold: true }, { tool: 'ask_user', args: { questions: [{ question: 'Which port?', options: [{ label: '8080' }, { label: '9090' }] }] } }],
+    [{ text: 'Fine.' }],
+  );
+  // The second of two consumers racing one ask: the answer goes in, and the reply says
+  // `stale`. What the person reads is the quiet line — display state, nothing more.
+  const racy = (local: BrainClient): BrainClient => new Proxy(local, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver) as unknown;
+      if (prop === 'answerQuestion') return async (id: string, ...rest: unknown[]) => {
+        await (value as (...a: unknown[]) => unknown).call(target, id, ...rest);
+        return { ok: 'stale' } as const;
+      };
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+  const ui = await bootApp(model, 110, 30, undefined, { sessions: { dir } }, { brainClient: racy });
+  await ui.press('F');
+  await ui.type('which branch should I use?');
+  await ui.press('return');
+  await settleUi(15);
+  await ui.press('1');
+  await settleUi(15);
+  // With the model held before its next ask, the line stands beside what the chat draws.
+  expect(ui.backend.lastFrame).toContain('That answer arrived after the ask was settled — nothing was sent twice.');
+  // The state file and the journal keep no fate row: it is display state, not history — a
+  // resume restores what the save kept, and the fate line is not one of the rows.
+  ui.app.unmount();
+  const written = listTree(dir).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
+  expect(written).not.toContain('That answer arrived after the ask was settled');
+  expect(written).not.toContain('nothing was sent twice');
+});
+
+test('a new ask clears the fate line: it never stands beside one', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'ask_user', args: { questions: [{ question: 'Which branch?', options: [{ label: 'master' }, { label: 'develop' }] }] } }],
+    [{ hold: true }, { tool: 'ask_user', args: { questions: [{ question: 'Which port?', options: [{ label: '8080' }, { label: '9090' }] }] } }],
+    [{ text: 'Fine.' }],
+  );
+  const racy = (local: BrainClient): BrainClient => new Proxy(local, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver) as unknown;
+      if (prop === 'answerQuestion') return async (id: string, ...rest: unknown[]) => {
+        await (value as (...a: unknown[]) => unknown).call(target, id, ...rest);
+        return { ok: 'stale' } as const;
+      };
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+  const ui = await bootApp(model, 110, 30, undefined, {}, { brainClient: racy });
+  await ui.press('F');
+  await ui.type('which branch should I use?');
+  await ui.press('return');
+  await settleUi(15);
+  await ui.press('1');
+  await settleUi(15);
+  expect(ui.backend.lastFrame).toContain('That answer arrived after the ask was settled — nothing was sent twice.');
+  // The model goes on and asks again: the fate line clears the moment the NEW ask parks.
+  model.release();
+  await settleUi(15);
+  expect(ui.backend.lastFrame).toContain('Which port?');
+  expect(ui.backend.lastFrame).not.toContain('That answer arrived after the ask was settled');
+  ui.app.unmount();
+});
+
+test('the answers present the ask id the snapshot names (a spy on the TUI\'s own verbs)', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'ask_user', args: { questions: [{ question: 'Which branch?', options: [{ label: 'master' }, { label: 'develop' }] }] } }],
+    [{ text: 'Fine.' }],
+  );
+  const seen: Array<{ verb: string; asked?: string; named?: string }> = [];
+  const spying = (local: BrainClient): BrainClient => new Proxy(local, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver) as unknown;
+      if (prop === 'answerQuestion' || prop === 'setQuestion' || prop === 'answerConfirm') {
+        return (id: string, ...rest: unknown[]) => {
+          const opts = rest.at(-1) as { askId?: string } | undefined;
+          const ask = target.snapshot().conversations.find((c) => c.ask)?.ask as { identity?: { askId?: string } } | null | undefined;
+          seen.push({ verb: String(prop), asked: opts?.askId, named: ask?.identity?.askId });
+          return (value as (...a: unknown[]) => unknown).call(target, id, ...rest);
+        };
+      }
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+  const ui = await bootApp(model, 110, 30, undefined, {}, { brainClient: spying });
+  await ui.press('F');
+  await ui.type('which branch should I use?');
+  await ui.press('return');
+  await settleUi(15);
+  await ui.type('the typed one');
+  await settleUi(4);
+  await ui.press('return');
+  await settleUi(20);
+  expect(seen.some((s) => s.verb === 'answerQuestion')).toBe(true);
+  expect(seen.every((s) => s.verb === 'setQuestion' || s.verb === 'answerQuestion')).toBe(true);
+  // The id the key handler presents is the ask's own name — the one the read side lists —
+  // on every answer verb it touches.
+  expect(seen.map((s) => s.asked)).toEqual(seen.map((s) => s.named));
+  for (const s of seen) expect(String(s.asked)).toMatch(/^ask-/);
+  ui.app.unmount();
+});
+
+test('a y/n answer presents the ask id the snapshot names too', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-ask-spy-')));
+  const model = new ScriptedModel();
+  model.script([{ tool: 'run_command', args: { command: 'echo spy-confirm' } }], [{ text: 'Ran.' }]);
+  const seen: Array<{ verb: string; asked?: string; named?: string }> = [];
+  const spying = (local: BrainClient): BrainClient => new Proxy(local, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver) as unknown;
+      if (prop === 'answerConfirm') {
+        return (id: string, ...rest: unknown[]) => {
+          const opts = rest.at(-1) as { askId?: string } | undefined;
+          const ask = target.snapshot().conversations.find((c) => c.ask)?.ask as { identity?: { askId?: string } } | null | undefined;
+          seen.push({ verb: 'answerConfirm', asked: opts?.askId, named: ask?.identity?.askId });
+          return (value as (...a: unknown[]) => unknown).call(target, id, ...rest);
+        };
+      }
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+  const ui = await bootApp(model, 110, 30, undefined, { shell: { roots: [root] } }, { brainClient: spying });
+  await ui.press('F');
+  await ui.type('run that');
+  await ui.press('return');
+  await settleUi(15);
+  expect(ui.backend.lastFrame).toContain('echo spy-confirm');
+  await ui.press('y');
+  await settleUi(20);
+  expect(seen.map((s) => s.verb)).toEqual(['answerConfirm']);
+  expect(seen[0]!.asked).toBe(seen[0]!.named);
+  expect(String(seen[0]!.asked)).toMatch(/^ask-/);
+  ui.app.unmount();
+});
+
 test('the narration that led into the question reads in full while it waits, and stays so once answered', async () => {
   const model = new ScriptedModel();
   model.script(

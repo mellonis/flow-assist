@@ -2,10 +2,10 @@
 // waits, the session it is saved as. The chat draws one and drives it (AGENTS.md, "The chat — the contracts").
 import crypto from 'node:crypto';
 import { apiHistory, requestTools, type ChatMessage, type TokenUsage } from './agent.js';
-import { askShown, askStart, newAskIdentity, type AskIdentity, type AskQuestion, type AskState } from './ask.js';
+import { askShown, askStart, askTime, newAskIdentity, newAskStamp, type AskIdentity, type AskQuestion, type AskState } from './ask.js';
 import type { AutoMode } from './auto.js';
 import { btwAnswer, btwCutHolds, btwCutMark, btwMode, btwTimeoutError, btwWrap, cleanCutApi, closeOpenTurn, BTW_CLOSED_ERROR, BTW_TIMEOUT_MS, type BtwCut } from './btw.js';
-import { childPolicy, parkedAt, type ConfirmPolicy } from './confirm-policy.js';
+import { childPolicy, type ConfirmPolicy } from './confirm-policy.js';
 import { readContext, type ContextReading } from './context-meter.js';
 import { dataUrl, imageLimits, imagesInText, readImageData, type ImageRef, type LoadedOk, type ResolvedImage } from './images.js';
 import { queueWait } from './queue-wait.js';
@@ -62,7 +62,7 @@ const TREE_HOLD_MS = 200;
 // What a child is told when the conversation it asked does not take its question.
 export const NO_ANSWER = 'no answer — proceed on your best assumption and name it in your result';
 // Distinguishes the questions of one process.
-let parentAskSeq = 0;
+
 // Distinguishes the `/btw` asides of one process (their `btwId` pairs the rows).
 let btwAsks = 0;
 // The questions routed to a conversation's model that are not settled, by id: who asked and
@@ -484,9 +484,11 @@ export class Conversation {
   }
   setBusyDrawn(on: boolean): void { this.draw('busyDrawn', on, true); }
   // An ask parks with its identity: the client presents it back so a late answer cannot
-  // settle another ask — or one that is gone.
+  // settle another ask — or one that is gone. A request that arrives without one is
+  // stamped here, its `at` read off that same identity — one name and one clock.
   drawConfirm(p: PendingConfirm | null): void {
-    this.draw('confirmDrawn', p && !p.identity ? { ...p, identity: newAskIdentity() } : p, true);
+    const stamp = p ? (p.identity ? { identity: p.identity, at: askTime(p.identity) } : newAskStamp()) : null;
+    this.draw('confirmDrawn', p && stamp ? { ...p, ...stamp } : p, true);
   }
   drawQuestion(q: AskState | null): void {
     this.draw('questionDrawn', q && !q.identity ? { ...q, identity: newAskIdentity() } : q, true);
@@ -602,7 +604,7 @@ export class Conversation {
     const walk = (c: Conversation): void => {
       for (const child of c.children) {
         const a = child.parentAsk;
-        if (a && parentAskDestination(child) === 'person' && (!best || a.at < best.ask.at)) best = { label: child.label, ask: { id: a.id, text: a.text, at: a.at } };
+        if (a && parentAskDestination(child) === 'person' && (!best || a.at < best.ask.at)) best = { label: child.label, ask: { id: a.id, text: a.text, at: a.at, identity: a.identity } };
         walk(child);
       }
     };
@@ -1779,8 +1781,10 @@ export class Conversation {
   // whoever settles it with `answerParentAsk`.
   askParent(text: string): Promise<string> {
     if (this.parentAsk) return Promise.resolve('ask_parent: a question is already waiting for its answer');
-    const identity = newAskIdentity();
-    const info: ParentAskInfo = { id: `ask-${++parentAskSeq}`, text, at: parkedAt(), identity };
+    // The identity is the ask's one name and one clock: `id` and `at` read off it, and the
+    // events, the journal and the answer verbs all name that id.
+    const { identity, at } = newAskStamp();
+    const info: ParentAskInfo = { id: identity.askId, text, at, identity };
     this.journal({ t: 'ask-parent', id: info.id, question: text });
     // Parked before the route runs: a route that delivers can settle it before it returns.
     const state = { ...askStart([{ question: text, header: `from «${this.label}»`, options: [] }]), identity };
@@ -1882,7 +1886,9 @@ export class Conversation {
   askAgentTrust(r: { title: string; line: string; hint: string }, name: 'agent' | 'skill' = 'agent'): Promise<boolean | null> {
     return new Promise<boolean | null>((resolve) => {
       this.confirm = { name, args: '', resolve: (ok, by = 'person') => resolve(by === 'person' ? ok : null) };
-      const request: PendingConfirm = { name, args: '', title: r.title, line: r.line, whole: true, hint: r.hint, at: parkedAt() };
+      // The ask's identity is minted where the request is made: the drawn block, the
+      // `confirm` event and the answer's `askId` all name one ask, on one clock.
+      const request: PendingConfirm = { name, args: '', title: r.title, line: r.line, whole: true, hint: r.hint, ...newAskStamp() };
       this.drawConfirm(request);
       this.emit({ type: 'confirm', request, host: true });
       this.deps.notify();
@@ -1891,6 +1897,10 @@ export class Conversation {
   // `ask_user`: the same kind of pause as the y/n, but the person picks among options.
   // The chat steps the state key by key (src/assistant/ask.ts) and hands it back.
   askUser(questions: AskQuestion[]): Promise<AskState> {
+    // The ask slot holds ONE question: a second `ask_user` while one waits is refused with
+    // `askParent`'s own words, in the verb's own name — never parked over the first, whose
+    // asker's promise would be dropped on the floor.
+    if (this.question) return Promise.reject(new Error('askUser: a question is already waiting for its answer'));
     return new Promise<AskState>((resolve) => {
       const identity = newAskIdentity();
       const state = { ...askStart(questions), identity };

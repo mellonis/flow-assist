@@ -281,7 +281,11 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       const fate = redactDeep(await outcome);
       if (fate.ok === 'applied') answer(peer, n, { outcome: fate });
       else if (fate.ok === 'stale') refuse(peer, n, STALE_ANSWER, { stale: true, outcome: fate });
-      else refuse(peer, n, fate.error, { outcome: fate });
+      else if (fate.ok === 'refused') refuse(peer, n, fate.error, { outcome: fate });
+      // `lost` is the CLIENT's word for a frame that died with the connection — the daemon
+      // is the one answering, so it never crosses this door; if a caller ever hands one
+      // back, the reply claims nothing on the brain's behalf.
+      else refuse(peer, n, 'unknown: the brain did not say whether that answer was taken', { outcome: fate });
     };
     // An answer verb refused before it reached the brain (a missing wizard state, a
     // settlement the wire does not carry): the reply names the verb and carries the same
@@ -295,6 +299,27 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // to. A request that is not an object is refused by the verb that wanted it.
     const askState = (raw: unknown): AskState | null =>
       raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as AskState : null;
+    // The questions `askUser` parks: one to four questions, each a question line and a list
+    // of options (a free-text question holds none). A shape the brain cannot run is refused
+    // BY NAME (`questions[0].options[1].label is required`), never parked as an empty ask
+    // whose body says nothing.
+    const askQuestions = (raw: unknown): AskQuestion[] | string => {
+      if (!Array.isArray(raw) || raw.length === 0) return 'askUser: questions must be a non-empty list of question objects';
+      for (const [i, q] of raw.entries()) {
+        if (!q || typeof q !== 'object' || Array.isArray(q)) return `askUser: questions[${i}] must be a question object`;
+        const { question, options, header, multiSelect } = q as { question?: unknown; options?: unknown; header?: unknown; multiSelect?: unknown };
+        if (typeof question !== 'string' || !question.trim()) return `askUser: questions[${i}].question is required`;
+        if (!Array.isArray(options)) return `askUser: questions[${i}].options must be a list of options`;
+        for (const [j, o] of options.entries()) {
+          if (!o || typeof o !== 'object' || Array.isArray(o)) return `askUser: questions[${i}].options[${j}] must be a label and a description`;
+          const label = (o as { label?: unknown }).label;
+          if (typeof label !== 'string' || !label.trim()) return `askUser: questions[${i}].options[${j}].label is required`;
+        }
+        if (header !== undefined && typeof header !== 'string') return `askUser: questions[${i}].header must be a string`;
+        if (multiSelect !== undefined && typeof multiSelect !== 'boolean') return `askUser: questions[${i}].multiSelect must be a boolean`;
+      }
+      return raw as AskQuestion[];
+    };
     // The terminal's `!!` upload: the recording, the command's argv and the run's own
     // result are all required. Without the result the brain would invent an `exit ?` and
     // lose a `cd`. A shape the brain cannot land is refused by name before it reaches the
@@ -580,14 +605,17 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // The chat's own question wizard: parked on the brain, its identity on the read
             // side and the `ask` event. Whoever holds the ask answers it; the reply carries
             // the state the wizard settled with. A shape the brain cannot run is refused by
-            // name before it reaches the conversation.
+            // name before it reaches the conversation — and a second question while one
+            // waits is handed back in the verb's own name, carrying nothing away.
             if (!id) { refuse(peer, n, 'askUser: an id is required'); return; }
-            if (!Array.isArray(req.questions) || req.questions.some((q) => !q || typeof q !== 'object' || Array.isArray(q))) {
-              refuse(peer, n, 'askUser: questions must be a list of question objects');
-              return;
+            const questions = askQuestions(req.questions);
+            if (typeof questions === 'string') { refuse(peer, n, questions); return; }
+            try {
+              answer(peer, n, { state: redactDeep(await hub!.askUser(id, questions)) });
+            } catch (e) {
+              const why = e instanceof Error ? e.message : String(e);
+              refuse(peer, n, redactSecrets(why.startsWith('askUser') ? why : `askUser: ${why}`));
             }
-            const settled = redactDeep(await hub!.askUser(id, req.questions as AskQuestion[]));
-            answer(peer, n, { state: settled });
             return;
           }
           case 'enqueue': {

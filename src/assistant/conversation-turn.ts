@@ -6,7 +6,8 @@ import { taskRoundsOf, transcriptSoFar, type ChatMessage, type compactConversati
 import type { AskQuestion } from './ask.js';
 import { RESUMED_NOTE, autoCompactLimits, overThreshold } from './compaction.js';
 import { batcher, LIVE_REDRAW_MS } from './coalesce.js';
-import { CANNOT_ASK_DECLINE, READ_ONLY_TASK_DECLINE, confirmFor, parkedAt } from './confirm-policy.js';
+import { newAskStamp } from './ask.js';
+import { CANNOT_ASK_DECLINE, READ_ONLY_TASK_DECLINE, confirmFor } from './confirm-policy.js';
 import { estimateTokens, short as shortTokens } from './context-meter.js';
 import { imagesInText, isImageRefusal, wireMessages, type ImageRef } from './images.js';
 import { callEndEvent, callStartEvent, outputJournal } from './journal.js';
@@ -1179,7 +1180,9 @@ export function askConfigChanges(c: Conversation): Promise<void> {
       asking.set(change.path, c);
       const answer = await new Promise<boolean | null>((resolve) => {
         c.confirm = { name: 'config', args: '', resolve: (ok, by = 'person') => resolve(by === 'person' ? ok : null) };
-        const request = { name: 'config', args: '', title: `⚠ ${change.file} changed outside flow-assist — apply? (y/n)`, line: change.lines.join('\n'), whole: true, hint: `y applies it now · n puts the accepted settings back and keeps the change beside the file`, at: parkedAt() };
+        // The ask's identity is minted where the request is made: the drawn block, the
+        // `confirm` event and the answer's `askId` all name one ask, on one clock.
+        const request = { name: 'config', args: '', title: `⚠ ${change.file} changed outside flow-assist — apply? (y/n)`, line: change.lines.join('\n'), whole: true, hint: `y applies it now · n puts the accepted settings back and keeps the change beside the file`, ...newAskStamp() };
         c.drawConfirm(request);
         // The settings guard's y/n, not a tool's: a view that closes its panels for a tool's y/n leaves them here.
         c.emit({ type: 'confirm', request, host: true });
