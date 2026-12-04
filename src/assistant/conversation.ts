@@ -634,7 +634,9 @@ export class Conversation {
     this.keptDraft = port.draft();
     this.port = null;
   }
-  get attached(): boolean { return this.port !== null; }
+  // A screen draws it: the view's port, or the screen pointer a client moved to it (the
+  // App reads a handle, so a session on screen may have no port here at all).
+  get attached(): boolean { return this.port !== null || this.deps.current?.() === this; }
   // The attached port's `showsEnd()`, else what the screen claimed through `show`; false
   // with neither — what lands then stays unread.
   shows(): boolean { return this.port?.showsEnd() ?? this.claimedEnd; }
@@ -2314,7 +2316,7 @@ export class Conversation {
       // The tools the next request will CARRY — with tools on demand, the core ones,
       // what was loaded and the index; not every tool there is.
       // The history as it goes out: a stubbed item counts as its stub, not its content.
-      { system: [baseStatic(cfg), this.screensBlock(), projectBlock(this.project), agentsNowOf(this), skillsNowOf(this)].filter(Boolean).join('\n\n'), memory: this.memoryBlock(), plan: planBlock(this.plan.snapshot()), summary: summaryBlock(this.summary), screen: screenBlock(screen), tools: requestTools(this.deps.pluginAiTools() as ToolDef[], toolLoadingMode(cfg.ai), this.toolSet), messages: [...this.sentHistory(), ...extra] },
+      { system: [baseStatic(cfg), this.screensBlock(), projectBlock(this.project), agentsNowOf(this), skillsNowOf(this)].filter(Boolean).join('\n\n'), memory: this.memoryBlock(false), plan: planBlock(this.plan.snapshot()), summary: summaryBlock(this.summary), screen: screenBlock(screen), tools: requestTools(this.deps.pluginAiTools() as ToolDef[], toolLoadingMode(cfg.ai), this.toolSet), messages: [...this.sentHistory(), ...extra] },
       this.contextWindow(),
       u ? u.promptTokens + u.completionTokens : undefined,
     );
@@ -2340,20 +2342,23 @@ export class Conversation {
     };
   }
   // The prompt's memory index (src/assistant/system-prompt.ts, `memoryBlock`), from the
-  // facts as read now.
-  memoryBlock(): string {
+  // facts as read now. `say` is false for a LOOK at the context (`contextReading`, the
+  // meter and `/context`): a reading never plants a row in the conversation it reads.
+  memoryBlock(say = true): string {
     // A record gone missing while the app runs sends nothing, and says so once for the
     // host, and once in each conversation that has not said it. A conversation the chat
     // left says it in its own rows only: nobody draws them, so the host's flag stays for
     // the one on screen.
     // A child draws its rows for nobody: it says nothing and spends nobody's flag.
-    const missing = memoryRecordNotes('later');
-    if (missing.length && !this.parent && !this.memoryMissingSaid && !this.memoryNoteHere) {
-      this.memoryNoteHere = true;
-      if (!this.headless) this.memoryMissingSaid = true;
-      for (const n of missing) this.pluginNote(n);
+    const missing = say ? memoryRecordNotes('later') : [];
+    if (say) {
+      if (missing.length && !this.parent && !this.memoryMissingSaid && !this.memoryNoteHere) {
+        this.memoryNoteHere = true;
+        if (!this.headless) this.memoryMissingSaid = true;
+        for (const n of missing) this.pluginNote(n);
+      }
+      if (!missing.length) { this.memoryMissingSaid = false; this.memoryNoteHere = false; }
     }
-    if (!missing.length) { this.memoryMissingSaid = false; this.memoryNoteHere = false; }
     const l = this.memoryLists();
     return memoryBlock(l.project, l.global);
   }

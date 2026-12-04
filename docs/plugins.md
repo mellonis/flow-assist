@@ -37,7 +37,7 @@ notes/
 ```
 
 ```json
-{ "name": "notes", "version": "0.1.0", "hostApi": 3, "flowtty": ">=1.0.0-alpha.42 <1.0.0-alpha.43",
+{ "name": "notes", "version": "0.1.0", "hostApi": 4, "flowtty": ">=1.0.0-alpha.42 <1.0.0-alpha.43",
   "description": "A notebook the assistant reads and writes", "tools": ["notes"] }
 ```
 
@@ -51,7 +51,7 @@ A manifest may also list `agents` — paths of agent files inside the plugin's d
 a Markdown file that describes a named subagent (docs/usage.md, "Agent files"):
 
 ```json
-{ "name": "notes", "version": "0.1.0", "hostApi": 3, "agents": ["agents/summarize.md"] }
+{ "name": "notes", "version": "0.1.0", "hostApi": 4, "agents": ["agents/summarize.md"] }
 ```
 
 An agent is named `<plugin>/<file name without .md>` (`notes/summarize`), and `@summarize`
@@ -69,7 +69,7 @@ A manifest may also list `skills` — directories inside the plugin's directory,
 is accepted too:
 
 ```json
-{ "name": "notes", "version": "0.1.0", "hostApi": 3, "skills": ["skills/new-ticket"] }
+{ "name": "notes", "version": "0.1.0", "hostApi": 4, "skills": ["skills/new-ticket"] }
 ```
 
 A skill is named `<plugin>/<directory name>` (`notes/new-ticket`), and `new-ticket` reaches it
@@ -107,13 +107,16 @@ runs as a client of the machine's one brain (`docs/usage.md`, "The one brain"):
   `"brainOnly": true` in its manifest:
 
   ```json
-  { "name": "mcp", "version": "0.1.0", "hostApi": 3, "tools": ["mcp"], "brainOnly": true }
+  { "name": "mcp", "version": "0.1.0", "hostApi": 4, "tools": ["mcp"], "brainOnly": true }
   ```
 
   The TUI then never imports its module: its dependencies, its MCP connections and its
   `setup()` stay in the daemon. A plugin with both halves that cannot tolerate two
   `setup()` calls says `"brainOnly": true` the same way and is loaded brain-side only.
-  The `:plugins` panel honours the declaration wherever it loads a plugin.
+  The `:plugins` panel honours the declaration wherever it loads a plugin. Its settings
+  are set from a shell (`flow-assist config set plugins.<name>.<key> <value>`, which
+  reads every plugin's schema): the screen's `:` line cannot check a key of a plugin it
+  never loads, and its refusal names that command.
 - `afterWrite` fires on the CLIENT's instance (the one whose screen shows the document),
   once per turn that applied a write. A brain-only plugin has no screen to reload, so the
   daemon does not call its `afterWrite`.
@@ -654,7 +657,7 @@ setup: ({ host }) => { /* once, before any component mounts: seed a store */ },
   {
     "name": "board",
     "version": "0.1.0",
-    "hostApi": 3,
+    "hostApi": 4,
     "flowtty": ">=1.0.0-alpha.42 <1.0.0-alpha.43",
     "colors": {
       "dark":  { "laneBg": "${base.panelBg}", "laneText": "${base.text}", "alert": "#ff8787" },
@@ -783,7 +786,8 @@ make('tutor', {
 - **In the one-shot prompt** there is no screen and no `setup`: your tool has no `host`
   to call, and should say so.
 - An older host ignores `screens` and has no `host.open`: check that it is there. It is
-  an addition — the host API number stays what it is (see [Compatibility](#compatibility)).
+  an addition — additive members do not move the host API number (see
+  [Compatibility](#compatibility)).
 
 ## A plugin in another language
 
@@ -802,7 +806,7 @@ plugin (checked the same way — [Compatibility](#compatibility)) plus how its p
 reached:
 
 ```json
-{ "name": "remote-login", "version": "0.1.0", "hostApi": 3, "flowtty": ">=1.0.0-alpha.42 <1.0.0-alpha.43",
+{ "name": "remote-login", "version": "0.1.0", "hostApi": 4, "flowtty": ">=1.0.0-alpha.42 <1.0.0-alpha.43",
   "run": ["bun", "src/index.ts"] }
 ```
 
@@ -1062,9 +1066,9 @@ its stdout. Nothing here is specific to `@flow-assist/remote` — a plugin in C,
 language that reads stdin and writes stdout, exchanges lines exactly like these:
 
 ```
-→ {"jsonrpc":"2.0","id":1,"method":"hello","params":{"hostApi":3,"flowtty":"1.0.0-alpha.37","size":{"terminal":{"width":80,"height":24},"surface":{"width":80,"height":22}},"config":{},"idleMs":60000}}
+→ {"jsonrpc":"2.0","id":1,"method":"hello","params":{"hostApi":4,"flowtty":"1.0.0-alpha.37","size":{"terminal":{"width":80,"height":24},"surface":{"width":80,"height":22}},"config":{},"idleMs":60000}}
 ← {"jsonrpc":"2.0","method":"frame","params":{"surface":null,"keycaps":[],"keys":{"consume":["open"]}}}
-← {"jsonrpc":"2.0","id":1,"result":{"hostApi":3,"name":"remote-login","keys":{"open":"S","next":"tab","login":"enter","close":"esc"},"entry":["open"],"commands":[],"tools":[]}}
+← {"jsonrpc":"2.0","id":1,"result":{"hostApi":4,"name":"remote-login","keys":{"open":"S","next":"tab","login":"enter","close":"esc"},"entry":["open"],"commands":[],"tools":[]}}
 → {"jsonrpc":"2.0","method":"resize","params":{"terminal":{"width":100,"height":29},"surface":{"width":100,"height":23}}}
 → {"jsonrpc":"2.0","method":"focus"}
 ← {"jsonrpc":"2.0","method":"frame","params":{"surface":null,"keycaps":[],"keys":{"consume":["open"]}}}
@@ -1301,7 +1305,7 @@ member of `host` or `ui` a plugin checks for before it uses it (`screens` and
 must run on an older host too checks for each.
 
 A plugin that cannot run here is skipped — the rest load — and said so: `plugins ls`
-shows `incompatible: built for host API 1, host provides 3` (or `incompatible: needs
+shows `incompatible: built for host API 1, host provides 4` (or `incompatible: needs
 flowtty ^1.1.0, host has 1.0.0-alpha.37`) beside it — a plugin linked into
 `plugins-enabled/` from a repository of its own is listed too, marked `(linked)` — the log (`L`) has a line, and
 `plugins install` refuses it — an archive before anything is unpacked into place. A

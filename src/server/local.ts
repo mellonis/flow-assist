@@ -162,7 +162,8 @@ export class LocalBrainClient implements BrainClient {
   // The brain's settings re-read onto the running config: `ai.*` applies at once (the
   // per-request read sees it), and every structural key is named for a restart.
   reload(): Promise<ReloadOutcome> {
-    return Promise.resolve({ ok: true, ...reloadConfig(this.brain.config()) });
+    const fate = reloadConfig(this.brain.config());
+    return Promise.resolve('refused' in fate ? fate : { ok: true, ...fate });
   }
 
   // ── the read side
@@ -579,7 +580,7 @@ export class LocalBrainClient implements BrainClient {
       if (!id) return { refused: 'openSession: an id is required' };
       const live = this.find(id);
       if (live) {
-        return live.kind === 'session' ? { ok: true } : { refused: `openSession: ${id} is not a session` };
+        return live.kind === 'session' ? { ok: true, takenBack: true, draft: live.keptDraft } : { refused: `openSession: ${id} is not a session` };
       }
       const root = this.rootOf('openSession');
       const info = listSessions(root).find((s) => s.id === id);
@@ -612,6 +613,9 @@ export class LocalBrainClient implements BrainClient {
     // is nobody's to park when it comes to rest.
     this.brain.registry.reclaim(c);
     this.brain.registry.show(c);
+    // A settings file changed while the host was off is asked about in the chat that
+    // draws this conversation now (the App supplies the guard's service).
+    void c.askConfigChanges();
     if (c.claimedEnd && c.sessionId) {
       c.markSeen();
       this.brain.registry.forget(c.sessionId);

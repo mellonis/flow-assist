@@ -51,12 +51,12 @@ import { consoleBridge } from './runtime/console-log.js';
 import { Conversation } from './assistant/conversation.js';
 import { oneShotOutcome } from './assistant/oneshot.js';
 import { createBrain } from './assistant/brain.js';
-import { daemonAnswers, attachDaemon, type AttachOutcome } from './server/client.js';
+import { daemonAnswers, attachDaemon, type AttachOutcome, type SocketBrainClient } from './server/client.js';
 import { daemonSocketPath, serve, startDetachedDaemon, stopDaemon, type DetachOutcome, type StopOutcome } from './server/daemon.js';
 import { exitOnSignals, runExitHooks } from './assistant/sessions.js';
 import { ONESHOT_WITHHELD } from './assistant/conversation-turn.js';
 import { createServices } from './runtime/services.js';
-import type { BrainClient, ReloadOutcome } from './server/protocol.js';
+import type { ReloadOutcome } from './server/protocol.js';
 import { hostVersion } from './version.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from './views/modals.js';
 import { purgePluginMemories } from './runtime/services/memory.js';
@@ -200,7 +200,17 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
       const action = parseServeArgs(parsed.args);
       if (action === 'stop') { await runServeStop(hostStateDir(), io); return; }
       if (action === 'detach') { await runServeDetach(hostStateDir(), io); return; }
-      if (action === 'reload') { await runServeReload(hostStateDir(), io); return; }
+      if (action === 'reload') {
+        // The model's own shell cannot reload the person's settings: a reload approves
+        // `ai.*`, and the model never approves it for the person.
+        if (inModelShell()) {
+          io.err('serve --reload: a model-run process cannot reload the person\'s settings');
+          process.exitCode = 2;
+          return;
+        }
+        await runServeReload(hostStateDir(), io);
+        return;
+      }
       // A refusal is a failure: the usage text goes to stderr with exit 2, while a daemon
       // that could not start exits 1 with its log.
       if (action !== 'serve') { printUsage(io.err); process.exitCode = 2; return; }
@@ -349,7 +359,7 @@ export async function runServeReload(
 export async function runDaemonTui(
   stateDir: string,
   io: ConfigIo = consoleIo,
-  tui: (client: BrainClient) => Promise<void>,
+  tui: (client: SocketBrainClient) => Promise<void>,
   raise: (dir: string) => Promise<DetachOutcome> = startDetachedDaemon,
   attach: (socket: string) => Promise<AttachOutcome> = attachDaemon,
 ): Promise<void> {
@@ -358,7 +368,7 @@ export async function runDaemonTui(
   const attached = await attach(outcome.socket);
   switch (attached.kind) {
     case 'up':
-      await tui(attached.client as unknown as BrainClient);
+      await tui(attached.client);
       return;
     case 'refused':
       // VERBATIM: the one command that ends a daemon of another wire. The CLI says the
@@ -728,7 +738,7 @@ export function interactiveRefusal(stdout: { isTTY?: boolean }, stdin: { isTTY?:
   ].join('\n');
 }
 
-async function runInteractive(config: Record<string, unknown>, repo: PluginRepo, client: BrainClient): Promise<void> {
+async function runInteractive(config: Record<string, unknown>, repo: PluginRepo, client: SocketBrainClient): Promise<void> {
   const refusal = interactiveRefusal(process.stdout, process.stdin);
   if (refusal) {
     console.error(refusal);
@@ -770,11 +780,10 @@ async function runInteractive(config: Record<string, unknown>, repo: PluginRepo,
     exiting = true;
     // The brain is another process: this client only lets go of its socket. Its live
     // turns and its sessions stay where they are (a client merely detaches).
-    try { (client as unknown as { closeConnection?(): void }).closeConnection?.(); } catch { /* a closed connection is already gone */ }
-    // The sessions' exit hooks first, while nothing has been awaited: every live
-    // conversation is saved, unlocked and closed, and each task still running says so in
-    // its session's journal (./assistant/registry.ts, `closeAll`). The unmount after it
-    // finds nothing left to write.
+    try { client.closeConnection(); } catch { /* a closed connection is already gone */ }
+    // Whatever exit hooks this process registered run first, while nothing is awaited —
+    // a remote plugin's transport, a timer of the client's own. This process holds no
+    // conversation: the brain keeps them, and a client that leaves only detaches.
     runExitHooks();
     // Each in its own try: a failing unmount never keeps the process from exiting.
     try { handle?.unmount(); } catch (e) { process.stderr.write(`unmount failed: ${(e as Error)?.message ?? e}\n`); }
@@ -817,21 +826,14 @@ function printUsage(out: (line: string) => void = consoleIo.out, opts: { daemonR
       'Usage:',
       '  flow-assist                       Start the TUI on the machine\'s one brain,',
       '                                    raising the daemon when it is not up',
-      '  flow-assist config <cmd> ...      get|set|unset|help on host config',
-      '  flow-assist plugins <cmd> ...     ls|install|trust|remove|update plugins',
-      '  flow-assist serve                 Run the session brain as a daemon',
-      '  flow-assist serve --stop          Stop the running session brain',
-      '  flow-assist serve --detach        Raise the daemon detached (-d)',
-      '  flow-assist serve --reload        Re-read the settings; ai.* applies live,',
-      '                                    structural settings wait for a restart',
-      '  flow-assist <prompt>              One-shot chat with the loaded tool registry;',
-      '                                    it declines every write, as it cannot ask',
-      '  flow-assist --allow-writes <prompt>',
-      '                                    One-shot chat whose writes run unasked, each said',
-      '                                    on stderr (config_set, an unlisted web_fetch and',
-      '                                    a plugin\'s run_command are still declined)',
-      '  flow-assist --help                Show this help',
-      '  flow-assist --version             Show the host version',
+      '  flow-assist serve                 Run the session brain as a daemon; --stop,',
+      '                                    --detach (-d), --reload (ai.* applies live,',
+      '                                    the rest waits for a restart)',
+      '  flow-assist config <cmd> ...      get|set|unset|help — one key at a time',
+      '  flow-assist plugins <cmd> ...     ls|install|trust|remove|update',
+      '  flow-assist <prompt>              One shot, no session; declines every write',
+      '                                    unless --allow-writes, each said on stderr',
+      '  flow-assist --help | --version',
     ].join('\n'),
   );
 }

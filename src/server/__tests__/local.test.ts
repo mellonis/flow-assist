@@ -1371,8 +1371,9 @@ test('openSession restores a parked session on the local door, and a live one op
   const live = brain.registry.bySession(sid);
   expect(live).toBeDefined();
   expect(live!.messages.some((m) => String(m.content ?? '').includes('the answer to keep'))).toBe(true);
-  // A session already live opens as it stands; an unknown one is refused by name.
-  expect(await client.openSession(sid)).toEqual({ ok: true });
+  // A session already live opens as it stands — taken back with the draft the brain
+  // kept — and an unknown one is refused by name.
+  expect(await client.openSession(sid)).toMatchObject({ ok: true, takenBack: true });
   expect(await client.openSession('no-such-session')).toEqual({ refused: 'openSession: no session no-such-session' });
 });
 

@@ -2294,6 +2294,27 @@ test('a model-shell origin is refused: the model cannot pose as the person', asy
   expect(model.requests).toHaveLength(1);
 }, 30_000);
 
+test('reload is the person\'s claim: a model-shell origin is refused, and the person\'s own command is answered', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'the first answer' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const ends: string[] = [];
+  client.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+  await client.send('desk', 'begin');
+  await settleUntil(() => ends.length === 1, 20_000);
+
+  const posed = await rawLine(daemon.socket, { n: 120, op: 'reload', origin: 'model-shell' });
+  expect(posed).toMatchObject({ n: 120, ok: false });
+  expect(String(posed.error)).toContain('model');
+  // A frame with no origin is a wagon-1 client: today's behaviour stands, the reload runs.
+  const asked = await rawLine(daemon.socket, { n: 121, op: 'reload' });
+  expect(asked).toMatchObject({ n: 121, ok: true });
+  expect(Array.isArray(asked.applied)).toBe(true);
+  expect(Array.isArray(asked.needsRestart)).toBe(true);
+}, 30_000);
+
 test('the voice each verb carries: plugin resume and person post are refused, absent origin is today', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());

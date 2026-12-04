@@ -1369,7 +1369,9 @@ The TUI is a client of it:
 
 - `flow-assist` alone raises the daemon when it is not answering and attaches the TUI to
   it. There is no second, private brain behind the screen: every conversation, every
-  command, every answer goes over the socket.
+  command, every answer goes over the socket. It needs a terminal on both ends (stdin
+  and stdout); without one it says so and names the one-shot `flow-assist "your
+  question"`, which works anywhere.
 - `flow-assist serve --detach` (`-d`) raises the daemon detached and returns. It says
   `flow-assist serve: listening on <socket> (pid N)` once the socket answers, or
   `a daemon is already running (pid N)` when one that answers is up.
@@ -1398,7 +1400,9 @@ per machine" is about conversational clients.
 
 The TUI loads the plugins whose screens it draws; a tools-only (MCP) plugin is the
 daemon's alone and is never imported by the screen (`docs/plugins.md`, "Where the halves
-run").
+run"). Its settings are therefore set from a shell — `flow-assist config set
+plugins.<name>.<key> <value>` — because the `:` line cannot check a schema that process
+does not load; its refusal names that command.
 
 ## How the work ends: the outcome
 

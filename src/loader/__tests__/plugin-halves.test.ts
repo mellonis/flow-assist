@@ -13,7 +13,7 @@ import { createPluginRepo } from '../repo';
 function writePlugin(root: string, name: string, manifest: Record<string, unknown>, body: string): string {
   const dir = path.join(root, 'plugins-available', name);
   fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ name, version: '0.1.0', hostApi: 3, ...manifest }));
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ name, version: '0.1.0', hostApi: 4, ...manifest }));
   fs.writeFileSync(path.join(dir, 'src', 'index.ts'), body);
   fs.symlinkSync(dir, path.join(root, 'plugins-enabled', name));
   return dir;

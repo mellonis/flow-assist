@@ -69,7 +69,12 @@ test('a /clear whose new session fails says one redacted line on the session it 
   const ui = await bootApp(model, 100, 28, undefined, {}, {
     brainClient: (base) => new Proxy(base, {
       get(target, prop) {
-        if (prop === 'newSession') return async () => { throw new Error(`newSession: the token ${secret} is not allowed`); };
+        // The failure is the /clear's own: the mount's first session is the brain's
+        // bootstrap and goes through the same verb.
+        if (prop === 'newSession') return async (carry?: unknown) => {
+          if (carry === undefined) return Reflect.get(target, prop).call(target);
+          throw new Error(`newSession: the token ${secret} is not allowed`);
+        };
         const value = Reflect.get(target, prop);
         return typeof value === 'function' ? value.bind(target) : value;
       },

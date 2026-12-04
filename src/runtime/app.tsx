@@ -932,6 +932,12 @@ export async function renderApp(
       const k = (hostBase.store as { keycaps?: { toggle?: (a: string) => void } } | undefined)?.keycaps;
       if (k?.toggle) k.toggle(arg);
     };
+    // A key this screen cannot check — a tools-only plugin's settings, which the daemon
+    // loads and the client does not — names the command that reads every plugin's schema.
+    const configWayOut = (key: string, verb: 'set' | 'unset', error: string): string =>
+      /^config: unknown key plugins\./.test(error)
+        ? `${error} — flow-assist config ${verb} ${key}${verb === 'set' ? ' <value>' : ''} reads every plugin's schema; this screen does not load that plugin`
+        : error;
     const runConfigCmd = (arg: string): void => {
       const parts = String(arg ?? '').trim().split(/\s+/).filter(Boolean);
       const { sub, key, value, session } = parseConfigArgs(parts);
@@ -944,14 +950,14 @@ export async function renderApp(
       // value is live at once wherever it is read when it is used.
       if (sub === 'set' && key && value !== undefined) {
         const res = setConfigValue(config, key, parseValue(unquoteValue(value)), { scope: session ? 'session' : 'saved', pluginConfigs: pluginConfigs(plugins), surfaceKeys: loadedSurfaceKeys });
-        toast.showMessage(res.ok ? `${describeConfigValue(key, res.value, session ? 'session' : 'local')}${res.restart ? ` — ${RESTART_NOTE}` : ''}` : res.error);
+        toast.showMessage(res.ok ? `${describeConfigValue(key, res.value, session ? 'session' : 'local')}${res.restart ? ` — ${RESTART_NOTE}` : ''}` : configWayOut(key, 'set', res.error));
         return;
       }
       // The reverse (`unsetConfigValue`): the session's value goes, and without --session
       // the saved one too; the line says what the key is now and where that comes from.
       if (sub === 'unset' && key) {
         const res = unsetConfigValue(config, key, { scope: session ? 'session' : 'saved', pluginConfigs: pluginConfigs(plugins) });
-        toast.showMessage(res.ok ? `config: unset ${key} — now ${describeConfigValue(key, res.value, configSource(config, key))}${res.restart ? ` — ${RESTART_NOTE}` : ''}` : res.error);
+        toast.showMessage(res.ok ? `config: unset ${key} — now ${describeConfigValue(key, res.value, configSource(config, key))}${res.restart ? ` — ${RESTART_NOTE}` : ''}` : configWayOut(key, 'unset', res.error));
         return;
       }
       if (sub === 'migrate-theme') {

@@ -2064,6 +2064,18 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
   // ABOVE the view — a block opening — is not that, and must never trip it.
   const asked = messages.reduce((n, x) => n + (x.role === 'user' || x.role === 'shell' ? 1 : 0), 0);
   useEffect(() => { box.current?.scrollToEnd(); }, [asked]);
+  // An ask whose rows did not change the list's geometry (a conversation taken back at
+  // a place, its rows already counted): no measure follows the render, so the ask is
+  // carried here from the last one. A measure that does come consumes it in `see`.
+  useEffect(() => {
+    const want = wanted.current;
+    const x = metrics.current;
+    if (!want || !x) return;
+    wanted.current = null;
+    done.current = want.n;
+    const lead = x.viewportHeight >= MIN_ROWS_TO_PIN ? 1 : 0;
+    box.current?.scrollTo(Math.max(0, x.maxScrollTop - (want.row - (want.pin ? lead : 0))));
+  }, [scrollTo]);
 
   // What the rows are built from, kept the same object across a render that changed
   // none of it — a keystroke in the field below re-renders this list, and a fresh

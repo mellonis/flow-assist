@@ -584,7 +584,13 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // clients as well as drawn here: the daemon's own notify draws nothing, so without
         // this the plan would wait for the round's commit. The tell coalesces as any other
         // does, and reaches the clients while the tool still runs.
-        notify: () => { c.deps.notify(); c.noticeStateChange(); },
+        // The host's own notify is kept — a local screen redraws by it — and the
+        // conversation's change is marked beside it.
+        notify: () => {
+          const hostNotify = (c.deps.services() as { notify?: () => void }).notify;
+          if (hostNotify) hostNotify(); else c.deps.notify();
+          c.noticeStateChange();
+        },
         // A run a tool starts through the host's LLM service — a plugin tool asking
         // the model — has its calls journaled by the host, in this turn's session
         // (following a fork). No tool is handed a way to write to the journal itself.

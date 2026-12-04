@@ -438,23 +438,45 @@ function writeSettings(filePath: string, next: Record<string, unknown>, opts: { 
 // `session: false` reads the files alone — for a caller that writes the result back to
 // a file, which must never carry a session value into it. With the guard armed each
 // file is what the host last accepted (above).
-export function loadConfig(opts?: { localPath?: string; session?: boolean; acceptFiles?: boolean }): Record<string, unknown> {
-  // A reload is the person's own command: the files as they are now are what it applies,
-  // and they are recorded as accepted (a change behind a running app is asked about, not
-  // taken silently; `serve --reload` is the person's answer).
-  const read = (p: string): Record<string, unknown> | null => {
-    if (!opts?.acceptFiles) return readSettings(p);
-    const seen = observe(p);
-    recordAccepted(p, { hash: seen.hash, content: seen.content });
-    SEEN.set(p, seen);
-    return seen.content ? structuredClone(seen.content) : null;
-  };
+export function loadConfig(opts?: { localPath?: string; session?: boolean }): Record<string, unknown> {
+  const read = (p: string): Record<string, unknown> | null => readSettings(p);
   const base = read(configPath()) ?? {};
   const local = read(opts?.localPath ?? configLocalPath()) ?? {};
   const merged = deepMerge(structuredClone(base), structuredClone(local));
   if (opts?.session !== false) for (const [key, value] of SESSION) setDeep(merged, key, structuredClone(value));
   LAYERS.set(merged, { base, local });
   return merged;
+}
+
+// The settings files as `serve --reload` reads them: the raw text, parsed, with nothing
+// recorded. A file that exists and is not a JSON object refuses the reload in its own
+// words (`parseObject` null covers no file, a read error and a text that is not an
+// object; only the first two are "no file"). `accept()` is what records the files as
+// accepted — the caller runs it only after the apply succeeds.
+export function readConfigForReload(opts: { localPath?: string } = {}): { ok: true; config: Record<string, unknown>; accept: () => void } | { ok: false; refused: string } {
+  const files: Array<{ path: string; seen: Seen }> = [];
+  let bad: string | null = null;
+  const read = (p: string): Record<string, unknown> => {
+    const seen = observe(p);
+    files.push({ path: p, seen });
+    if (seen.hash !== 'missing' && seen.content === null) {
+      bad ??= `${path.basename(p)} is not a JSON object`;
+      return {};
+    }
+    return seen.content ? structuredClone(seen.content) : {};
+  };
+  const base = read(configPath());
+  const local = read(opts.localPath ?? configLocalPath());
+  if (bad) return { ok: false, refused: `reload: ${bad} — nothing was applied` };
+  const merged = deepMerge(structuredClone(base), structuredClone(local));
+  for (const [key, value] of SESSION) setDeep(merged, key, structuredClone(value));
+  const accept = (): void => {
+    for (const { path: p, seen } of files) {
+      SEEN.set(p, seen);
+      recordAccepted(p, { hash: seen.hash, content: seen.content });
+    }
+  };
+  return { ok: true, config: merged, accept };
 }
 
 // Whether the session holds `key`, a key above it or one under it — then the value

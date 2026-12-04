@@ -5,6 +5,13 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **Host API 4.** A plugin built for host API 3 must declare `hostApi: 4` (a list may
+  include it) and stop reading the App's `host.services.brain` and
+  `host.services.daemonClient`, which are gone: the chat reads the brain through
+  `host.services.brainClient`, and a tools-only plugin declares `"brainOnly": true` so
+  the screen never imports it (docs/plugins.md, "Where the halves run"). The loader
+  refuses a manifest that does not name 4.
+
 - **The TUI is a client: one brain per machine.** `flow-assist` alone raises the session
   daemon when it is not answering and attaches the screen to it; every conversation,
   command and answer goes over the socket, and the client never starts a local turn or

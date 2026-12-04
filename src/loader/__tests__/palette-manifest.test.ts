@@ -70,7 +70,7 @@ test('the loader hands a plugin the palette and preview its manifest declares; a
 });
 
 test('a manifest built for host API 2 is incompatible on this host', () => {
-  expect(pluginCompat({ hostApi: 2 }, THIS_HOST)).toEqual({ ok: false, reason: 'incompatible: built for host API 2, host provides 3' });
+  expect(pluginCompat({ hostApi: 2 }, THIS_HOST)).toEqual({ ok: false, reason: 'incompatible: built for host API 2, host provides 4' });
 });
 
 test('the keys a plugin surface draws come from its manifest, and an unreadable one answers nothing', () => {

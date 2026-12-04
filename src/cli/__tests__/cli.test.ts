@@ -198,6 +198,66 @@ test('serve --reload prints what applied and what waits for a restart, in the CL
     process.exitCode = before ?? 0;
   }
 });
+// The help leads with the two truths — the bare command and `serve` — and keeps config,
+// plugins and the one-shot to one line each: no dump of a subcommand's flags.
+test('the help leads with the two ways in, and the rest is one line each', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const xdg = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-cli-help-'));
+  try {
+    const cli = path.join(import.meta.dir, '..', '..', 'cli.ts');
+    const env = { ...process.env, XDG_CONFIG_HOME: xdg, NODE_ENV: 'production' };
+    const run = spawnSync('bun', [cli, '--help'], { env, encoding: 'utf8' });
+    const out = `${run.stdout}${run.stderr}`;
+    expect(out).toContain('Usage:');
+    // The two truths lead: `flow-assist` alone, then `serve`.
+    const tui = out.indexOf('flow-assist                       Start the TUI');
+    const serve = out.indexOf('flow-assist serve');
+    expect(tui).toBeGreaterThanOrEqual(0);
+    expect(serve).toBeGreaterThan(tui);
+    // `serve`'s flags are named under its one entry, never as lines of their own.
+    expect(out).toContain('--stop');
+    expect(out).toContain('--detach (-d)');
+    expect(out).toContain('--reload');
+    expect(out).not.toContain('flow-assist serve --stop');
+    expect(out).not.toContain('flow-assist serve --detach');
+    expect(out).not.toContain('flow-assist serve --reload');
+    // The rest: one line each.
+    expect(out).toContain('get|set|unset|help');
+    expect(out).toContain('ls|install|trust|remove|update');
+    expect(out).toContain('--allow-writes');
+  } finally {
+    fs.rmSync(xdg, { recursive: true, force: true });
+  }
+});
+
+// The model's own shell cannot reload the person's settings: a reload approves `ai.*`,
+// and the model never approves that for the person. The refusal is the real CLI process's,
+// before any socket is opened.
+test('serve --reload is refused from a model-run process, in its own words', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const xdg = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-cli-reload-model-'));
+  try {
+    const cli = path.join(import.meta.dir, '..', '..', 'cli.ts');
+    const env = { ...process.env, XDG_CONFIG_HOME: xdg, NODE_ENV: 'production', FLOW_ASSIST_MODEL_SHELL: '1' };
+    const run = spawnSync('bun', [cli, 'serve', '--reload'], { env, encoding: 'utf8' });
+    expect(run.status).toBe(2);
+    expect(run.stdout).toBe('');
+    expect(run.stderr).toContain('serve --reload: a model-run process cannot reload the person\'s settings');
+    // The person's own command still speaks to a daemon (that it finds none is its line,
+    // not a refusal for the origin): no daemon runs in this temp state dir.
+    const person = spawnSync('bun', [cli, 'serve', '--reload'], { env: { ...env, FLOW_ASSIST_MODEL_SHELL: undefined }, encoding: 'utf8' });
+    expect(person.stderr).not.toContain('model-run process');
+  } finally {
+    fs.rmSync(xdg, { recursive: true, force: true });
+  }
+});
+
 test('the interactive screen is refused without a terminal, in a sentence — not a stack trace', () => {
   const yes = () => true;
   const no = () => false;

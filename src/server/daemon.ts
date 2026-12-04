@@ -27,7 +27,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { LineSplitter } from '@flow-assist/remote';
 import { WIRE_V } from '@flow-assist/wire';
-import { hostStateDir, loadConfig } from '../config/load.js';
+import { applyConfigChange, checkConfigFiles, declineConfigChange, guardConfigFiles, hostStateDir, loadConfig } from '../config/load.js';
 import { createBrain } from '../assistant/brain.js';
 import type { Conversation } from '../assistant/conversation.js';
 import { WRITE_ORIGINS } from '../assistant/conversation-types.js';
@@ -43,7 +43,7 @@ import { createScreenBroker } from './screen-broker.js';
 import { buildKeys } from '../loader/registry.js';
 import { workOwner } from '../runtime/background-work.js';
 import { loadPlugins } from '../loader/build.js';
-import { assembleToolRegistry } from '../loader/tools.js';
+import { assembleToolRegistry, pluginConfigs } from '../loader/tools.js';
 import { createPluginRepo, type PluginRepo } from '../loader/repo.js';
 import { fetchPluginFromRegistry } from '../loader/registry-download.js';
 import { projectRoot, availableDir, enabledDir } from '../install.js';
@@ -152,6 +152,15 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // host side is the base services' own no-ops — nothing here draws.
     let hub: LocalBrainClient | null = null;
     const daemonServices = servicesForBrain(services as unknown as Record<string, unknown>, (text) => hub?.toast(text));
+    // A settings file changed outside the host is asked about in the chat before it is
+    // applied: the daemon is the process that owns the file and the turns, so the guard
+    // is armed here (`serve` starts it from `main`).
+    guardConfigFiles();
+    (daemonServices as Record<string, unknown>).configChanges = {
+      check: () => checkConfigFiles(),
+      apply: (change: Parameters<typeof applyConfigChange>[1]) => applyConfigChange(config, change, { pluginConfigs: pluginConfigs(plugins) }),
+      decline: (change: Parameters<typeof declineConfigChange>[0]) => declineConfigChange(change),
+    };
     const brain = createBrain({
       config: () => config,
       services: () => daemonServices,
@@ -486,7 +495,10 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           case 'reload': {
             // The settings files read again: `ai.*` laid on the running config (the brain
             // reads it per request), every structural key named for the person's restart.
-            // A turn in flight is never touched.
+            // A turn in flight is never touched. The origin is the person's claim, as on
+            // `send`: this command approves `ai.*`, and the model never approves it.
+            const no = personVoice('reload', (req as { origin?: unknown }).origin);
+            if (no) { refuse(peer, n, no); return; }
             const report = await hub!.reload();
             if ('refused' in report) refuse(peer, n, redactSecrets(report.refused));
             else answer(peer, n, { applied: report.applied, needsRestart: report.needsRestart });
@@ -674,7 +686,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             if (!id) { refuse(peer, n, 'openSession: an id is required'); return; }
             const opened = await hub!.openSession(id);
             if ('refused' in opened) refuse(peer, n, redactSecrets(opened.refused));
-            else answer(peer, n);
+            else answer(peer, n, opened.takenBack ? { takenBack: true, ...(opened.draft !== undefined ? { draft: opened.draft } : {}) } : {});
             return;
           }
           case 'show': {

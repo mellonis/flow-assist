@@ -1,0 +1,68 @@
+// `serve --reload`: re-reading the settings files must be a refusal when a file does
+// not parse, and an apply that is atomic enough to leave nothing half-done — the
+// guard's law, "a settings file the host did not accept is never applied silently".
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { acceptedConfigPath, checkConfigFiles, guardConfigFiles, hostStateDir, loadConfig, resetSessionConfig, unguardConfigFiles } from '../load';
+import { reloadConfig } from '../reload';
+
+const local = () => path.join(hostStateDir(), 'config.local.json');
+const external = (file: string, text: string) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+  const t = new Date(Date.now() + 5000);
+  fs.utimesSync(file, t, t);
+};
+const arm = () => { loadConfig(); guardConfigFiles(); };
+
+beforeEach(() => { fs.rmSync(acceptedConfigPath(), { force: true }); });
+
+afterEach(() => {
+  unguardConfigFiles();
+  resetSessionConfig();
+  fs.rmSync(local(), { force: true });
+  fs.rmSync(acceptedConfigPath(), { force: true });
+});
+
+test('a file that exists but does not parse refuses the reload, and nothing is applied or recorded', () => {
+  arm();
+  const running: Record<string, unknown> = { ai: { model: 'kept' } };
+  external(local(), '{"ai": {"model": "broken"');
+  const report = reloadConfig(running);
+  expect(report).toMatchObject({ refused: expect.stringContaining('config.local.json') });
+  expect('applied' in report).toBe(false);
+  // The running brain still reads what it read before the typo.
+  expect((running.ai as { model?: string }).model).toBe('kept');
+  // The malformed text was not recorded as accepted: the guard still asks about it.
+  expect(checkConfigFiles()).toHaveLength(1);
+});
+
+test('a file that parses to something other than an object refuses the reload too', () => {
+  arm();
+  const running: Record<string, unknown> = { ai: { model: 'kept' } };
+  external(local(), '["not", "a", "settings", "object"]');
+  const report = reloadConfig(running);
+  expect(report).toMatchObject({ refused: expect.stringContaining('config.local.json') });
+  expect((running.ai as { model?: string }).model).toBe('kept');
+});
+
+test('a reload that applies is recorded as accepted only after the apply succeeds', () => {
+  arm();
+  const running: Record<string, unknown> = { ai: { model: 'old' } };
+  external(local(), JSON.stringify({ ai: { model: 'new' } }));
+  const report = reloadConfig(running);
+  expect(report).toEqual({ applied: ['ai.model'], needsRestart: [] });
+  expect((running.ai as { model?: string }).model).toBe('new');
+  expect(checkConfigFiles()).toEqual([]);
+});
+
+test('a rebuild that fails puts every touched key back and refuses in its own words', () => {
+  const running: Record<string, unknown> = { ai: { model: 'old', disabledTools: ['a'] } };
+  const report = reloadConfig(running, {
+    load: () => ({ ai: { model: 'new', disabledTools: ['a', 'b'] } }),
+    rebuildTools: () => { throw new Error('the registry refused b'); },
+  });
+  expect(report).toEqual({ refused: 'reload: the registry refused b — nothing was applied' });
+  expect(running.ai).toEqual({ model: 'old', disabledTools: ['a'] });
+});

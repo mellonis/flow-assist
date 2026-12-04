@@ -463,7 +463,9 @@ export class SocketBrainClient implements BrainClient {
   reload(): Promise<ReloadOutcome> {
     return new Promise<ReloadOutcome>((resolve) => {
       const n = ++this.seq;
-      const body = { n, op: 'reload' };
+      // The reload is the person's command: a model-run process declares itself, and
+      // the daemon refuses it (the model never approves `ai.*` for the person).
+      const body = { n, op: 'reload', origin: inModelShell() ? 'model-shell' : 'person' };
       this.pending.set(n, {
         body,
         take: (got) => {
@@ -588,7 +590,7 @@ export class SocketBrainClient implements BrainClient {
       const frameBody = { n, ...body };
       this.pending.set(n, {
         body: frameBody,
-        take: () => resolve({ ok: true }),
+        take: (got) => resolve(got.takenBack === true ? { ok: true, takenBack: true, ...(typeof got.draft === 'string' ? { draft: got.draft } : {}) } : { ok: true }),
         refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : `${verb}: the daemon refused the request` }),
         fail: (e) => resolve({ refused: `${verb}: ${e.message}` }),
         lost: () => resolve({ refused: `${verb}: the request was lost with the connection` }),

@@ -192,3 +192,18 @@ test('only the host\'s own config_set is drawn as a config set line: a plugin\'s
   expect(configLineOf('config_set', args)).toBe(`config set --session ui.verbs '["x"]'`);
   expect(configLineOf('mcp:config_set', args)).toBeNull();
 });
+
+// The `:config` line validates a plugin's key against the plugins THIS process loaded: a
+// tools-only plugin's settings are not here (the daemon loads them). The refusal names
+// the way out, the CLI command that reads every plugin.
+test('a plugin setting this screen cannot check names the CLI command that can', async () => {
+  const ui = await bootApp(new ScriptedModel(), 200, 30);
+  await ui.press(':');
+  await ui.type('config set plugins.ghost.flag true');
+  await ui.press('return');
+  await settle(4);
+  const frame = ui.backend.lastFrame;
+  expect(frame).toContain('config: unknown key plugins.ghost.flag');
+  expect(frame).toContain('flow-assist config set plugins.ghost.flag <value>');
+  ui.app.unmount();
+});

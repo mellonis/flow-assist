@@ -445,7 +445,14 @@ export type ForkOutcome = { ok: true; id: string } | { refused: string };
 // What opening a saved session or moving the brain's on-screen pointer did: the verb ran,
 // or it could not, in its own words. Neither creates a conversation the reply names — a
 // session is opened under its own id, and the screen draws it by that id.
-export type OpenOutcome = { ok: true } | { refused: string };
+export type OpenOutcome = {
+  ok: true;
+  // A session the brain still holds live, taken back rather than read from its file:
+  // the screen restores what it remembered of it while it was away, and the draft is
+  // the brain's own (a failed turn's queue comes back ahead of it while it is away).
+  takenBack?: boolean;
+  draft?: string;
+} | { refused: string };
 
 // What `serve --reload` did to the running brain: the settings applied live (under `ai`,
 // which the brain reads per request) and the changed structural keys that wait for a new

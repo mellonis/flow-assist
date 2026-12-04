@@ -1567,14 +1567,21 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The notes mode and the folds of a conversation the chat shows: its remembered
           // ones when it left them (`leave`), else a conversation's start — the config's
           // notes mode and everything folded. The pager is closed either way.
-          const restoreView = (of?: string) => {
+          const restoreView = (of?: string, rows?: ChatMsg[]) => {
             const m = of ? viewMemory.current.get(of) : undefined;
             if (m) {
               setNotes(m.notes);
               const folds = recalledFolds(m);
               setFolds(folds);
-              // After the folds: the row counts what is laid out with them.
-              if (m.place) askScroll(anchorRow(drawn(), rowOpts(folds), m.place));
+              // After the folds: the row counts what is laid out with them, over the
+              // conversation being taken back — the rows drawn here may still be the
+              // one being left's until the next render, so its own rows are asked for.
+              // A take-back lands them in one commit whose follow-to-the-end runs after
+              // this ask, so the ask is made once the list has drawn them.
+              if (m.place) {
+                const at = anchorRow(rows ?? drawn(), rowOpts(folds), m.place);
+                if (rows) setTimeout(() => askScroll(at), 0); else askScroll(at);
+              }
               else toEndRef.current?.(); // left at its end: the list keeps no offset of the one left
             } else {
               setNotes(configNotes()); // its own answer to how the steps are drawn
@@ -1586,8 +1593,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The chat's half of opening a saved session.
           // `of` is the conversation taken back, when it is one the chat left: its
           // remembered folds and notes mode replace those two resets.
-          const applySessionView = (s: Session, of?: string) => {
-            restoreView(of);
+          const applySessionView = (s: Session, of?: string, rows?: ChatMsg[]) => {
+            restoreView(of, rows);
             dropPanel();
             histAt.current = null;
             setBangLevel(0); // the level is never saved — a restored draft is plain text
@@ -1598,18 +1605,25 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             if (caret && caret.text === s.draft) setCursor(caret.at);
           };
           // ── Esc-exit logic (double Esc) ─────────────────────────────────────────
+          // The arm is read from a ref as well as the state: the second Esc of a pair
+          // may arrive before the render that carries the first, and a key pair must
+          // not need a frame between its presses.
+          const escArmRef = ui.useRef(0);
           const armEsc = () => {
             if (escTimer.current) clearTimeout(escTimer.current);
-            setEscArmAt(Date.now());
+            escArmRef.current = Date.now();
+            setEscArmAt(escArmRef.current);
             // Self-disarm: if after the first Esc nothing is pressed for a while, the
             // arm fades so a stray Esc later does not eject from the chat unintentionally.
-            escTimer.current = setTimeout(() => { setEscArmAt(0); escTimer.current = null; host.notify(); }, 3200);
+            escTimer.current = setTimeout(() => { escArmRef.current = 0; setEscArmAt(0); escTimer.current = null; host.notify(); }, 3200);
           };
           const disarmEsc = () => {
             if (escTimer.current) { clearTimeout(escTimer.current); escTimer.current = null; }
+            escArmRef.current = 0;
             setEscArmAt(0);
           };
-          const escArmed = escArmAt > 0 && (Date.now() - escArmAt) < 3200;
+          const escArmedNow = () => escArmRef.current > 0 && (Date.now() - escArmRef.current) < 3200;
+          const escArmed = escArmedNow();
 
           // What the person's screens show now, as the plugins describe it
           // (src/assistant/screen-context.ts). Read fresh for every request — every
@@ -2224,7 +2238,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The session already on screen stays as it is: only the view is refreshed.
           // true — the switch is taken up.
           // `dir` — the directory its file is in (a list's row says).
-          const openSession = (id: string, title: string, dir: string, fromPicker = false): boolean => {
+          const openSession = (id: string, title: string, dir: string, fromPicker = false, remember = ''): boolean => {
             const prev = convRef.current;
             if (!sessDir || !prev) return false;
             persist(prev.id);
@@ -2267,7 +2281,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const left = convRef.current;
                 if (left) leave(left.id);
                 adopt(id);
-                applySessionView({ draft: s?.draft ?? '' } as Session);
+                // A session the brain still held live is taken back as it was left: its
+                // folds, notes mode, place and caret, and the draft the brain kept (a
+                // failed turn's queue comes back ahead of it while it is away). One
+                // read from its file opens as any saved session does.
+                const draft = fate.takenBack && fate.draft !== undefined ? fate.draft : (s?.draft ?? '');
+                applySessionView({ draft } as Session, fate.takenBack ? id : undefined, fate.takenBack ? (convRef.current?.snapshot.messages as ChatMsg[]) : undefined);
+                // The `/resume <n>` that led here is ↑'s, in the session it resumed.
+                if (remember) void client.pushPrompt(id, remember);
                 (host.services as Record<string, any>).showMessage?.(`Resumed «${s?.title || title || 'session'}»`);
                 host.notify();
               }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
@@ -2444,7 +2465,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return true;
           };
           // The chat leaves `prev` for another: its clock, listings and panels go, and its
-          // folds and notes mode are remembered by id for when the same session comes back.
+          // folds and notes mode are remembered for when the same session comes back. The
+          // key is the SESSION's own id — what the picker and `/resume` name it by — not
+          // the handle's, which is pinned to a process key before a session has one.
           const leave = (prev: string) => {
             endWatch();
             // The clock, the `/memory` listing, an open `/context` and the diff panel are the
@@ -2454,7 +2477,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             memoryShownRef.current = null;
             if (contextOpenRef.current) setContextOpen(false);
             closeDiff();
-            viewMemory.current.set(prev, rememberView(foldsRef.current, notesRef.current, viewportRef.current && !viewportRef.current.atEnd ? rowAnchor(drawn(), rowOpts(foldsRef.current), viewportRef.current.scrollTop) : null, draftCaret()));
+            viewMemory.current.set(snap.sessionId ?? prev, rememberView(foldsRef.current, notesRef.current, viewportRef.current && !viewportRef.current.atEnd ? rowAnchor(drawn(), rowOpts(foldsRef.current), viewportRef.current.scrollTop) : null, draftCaret()));
             while (viewMemory.current.size > KEEP_VIEWS) viewMemory.current.delete(viewMemory.current.keys().next().value!);
             void client.setDraft(prev, fieldDraft());
             // A session left at rest is parked — written and its lock released. One with a
@@ -2502,9 +2525,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 resetView();
                 if (closeFate && 'refused' in closeFate) { setError(redactSecrets(closeFate.refused)); host.notify(); }
               }, (e) => {
-                // The session stays on screen; the line is a change of no key, so it is
-                // followed by the host's notify, as every error line in this chat is. A
-                // rejection for a screen that left is dropped by the same rule.
+                // The session stays on screen, and the failure is its outcome: the
+                // screen is reset (the field and the error line were the one left's)
+                // and ONE redacted line says what happened, after the reset that would
+                // otherwise clear it. A rejection for a screen that left is dropped by
+                // the same rule (the verb answers null then, never a rejection).
+                resetView();
                 setError(redactSecrets((e as Error).message));
                 host.notify();
               });
@@ -3362,7 +3388,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 }
                 const pick = Number.isInteger(n) && n >= 1 ? list[n - 1] : undefined;
                 if (!pick) { setError(`/resume takes a number from the list (1–${list.length})`); return; }
-                openSession(pick.id, pick.title, pick.dir);
+                openSession(pick.id, pick.title, pick.dir, false, `/${cmd.trim()}`);
                 return;
               }
               case 'sessions':
@@ -3758,6 +3784,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     return;
                   }
                   const framed = `${frameSkill(skill, skill.body)}\n\n${line.text || SKILL_DEFAULT_TEXT}`;
+                  // The line is the command, and it is in ↑ already: a send takes the
+                  // field, as a message typed there does.
+                  setField('');
                   const sent = await send(skillTyped(id, line.text), { skill: { id, source: skill.source.kind, path: skill.path, hash: skill.hash, framed } });
                   if (!sent) {
                     setField(typed);
@@ -3839,7 +3868,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             void convRef.current?.markSeen(); // the session's end is on screen now
             disarmEsc();
             host.notify();
-            if (initialText?.trim()) send(initialText);
+            // The text a caller brought is sent, not left in the field: an `:ask` line
+            // takes the field as a message typed there does.
+            if (initialText?.trim()) {
+              setInput('');
+              inputRef.current = '';
+              setCursor(0);
+              send(initialText);
+            }
           };
 
           // `/mode`: the chat moves and keeps everything it holds (the App's slots do not
@@ -4608,7 +4644,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // edits above, its walk back onto the line it already holds is not.
               stampTyping();
               // Any key except the second Esc disarms the exit.
-              if (key.name !== 'escape' && escArmAt > 0) disarmEsc();
+              if (key.name !== 'escape' && escArmRef.current > 0) disarmEsc();
               // ── Bang level: `!` on an EMPTY field steps it UP (0 → 1 shell mode →
               // 2 interactive mode) instead of being typed — the field never holds the
               // bang itself, unlike the legacy path below. After other text, or
@@ -4705,7 +4741,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   disarmEsc();
                   return true;
                 }
-                if (escArmed) { closeChat(); return true; }
+                if (escArmedNow()) { closeChat(); return true; }
                 armEsc();
                 return true;
               }
@@ -5120,9 +5156,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             bgCount: chatWork.rows.length + (() => {
               const others = client.snapshot().conversations.filter((c) => c.id !== convId());
               return others.reduce((n, c) => {
+                // The work of a session the chat left: its shells, each child still
+                // arming, queued or running, and its own turn while one runs. A
+                // session whose only work is a shell is counted once, by the shell.
                 const shells = c.tree.filter((t) => t.kind === 'shell' && t.status === 'working').length;
-                // A session whose only work is a shell is counted once, by the shell.
-                return n + shells + (shells === 0 && c.status === 'working' ? 1 : 0);
+                const children = c.tree.filter((t) => t.kind !== 'shell' && (t.status === 'working' || t.status === 'queued' || t.status === 'delayed')).length;
+                const own = c.snap.busy === 'turn' ? 1 : 0;
+                return n + shells + children + own;
               }, 0);
             })(),
             // This chat's own work — the same walk the `↓` key opens on (`workRowsOf`):
