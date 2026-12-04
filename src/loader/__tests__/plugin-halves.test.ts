@@ -1,0 +1,81 @@
+// The plugin half-loading split (docs/plugins.md, "Where the halves run"): a plugin whose
+// manifest says `brainOnly` is the daemon's alone — the client skips it BEFORE importing
+// its module, so its tools, its MCP connections and its `setup` stay in the brain. A
+// plugin with a client half loads in both processes, and the panel that loads one while
+// the app runs honours the same declaration.
+import { expect, test } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { loadPlugins, loadTrustedPlugin } from '../build';
+import { createPluginRepo } from '../repo';
+
+function writePlugin(root: string, name: string, manifest: Record<string, unknown>, body: string): string {
+  const dir = path.join(root, 'plugins-available', name);
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ name, version: '0.1.0', hostApi: 3, ...manifest }));
+  fs.writeFileSync(path.join(dir, 'src', 'index.ts'), body);
+  fs.symlinkSync(dir, path.join(root, 'plugins-enabled', name));
+  return dir;
+}
+
+function machine(): { root: string; enabledDir: string; availableDir: string; trust: { file: string; modelShell: boolean } } {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-halves-'));
+  const availableDir = path.join(root, 'plugins-available');
+  const enabledDir = path.join(root, 'plugins-enabled');
+  fs.mkdirSync(availableDir, { recursive: true });
+  fs.mkdirSync(enabledDir, { recursive: true });
+  return { root, enabledDir, availableDir, trust: { file: path.join(root, 'plugins.trusted.json'), modelShell: false } };
+}
+
+test('the client never imports a brain-only plugin; a two-half plugin loads in both processes', async () => {
+  const m = machine();
+  const slothMark = path.join(m.root, 'sloth.imported');
+  const painterMark = path.join(m.root, 'painter.imported');
+  writePlugin(m.root, 'sloth', { brainOnly: true }, `
+import fs from 'node:fs';
+fs.writeFileSync(${JSON.stringify(slothMark)}, 'imported');
+export default function build({ make }: any) { return make('sloth', { name: 'sloth', tools: [] }); }
+`);
+  writePlugin(m.root, 'painter', {}, `
+import fs from 'node:fs';
+fs.writeFileSync(${JSON.stringify(painterMark)}, 'imported');
+export default function build({ make }: any) { return make('painter', { name: 'painter', surface: 'main', components: {} }); }
+`);
+  const repo = createPluginRepo({ availableDir: m.availableDir, enabledDir: m.enabledDir, projectRoot: m.root });
+  const load = (role: 'brain' | 'client') => loadPlugins({ config: {}, repo, renders: {}, enabledDir: m.enabledDir, trust: m.trust, role });
+
+  // The client's process: sloth's module is never imported (its marker is absent), the
+  // two-half plugin is (its screen is drawn here).
+  const client = await load('client');
+  const clientNames = client.map((p) => p.name);
+  expect(clientNames).toContain('painter');
+  expect(clientNames).not.toContain('sloth');
+  expect(fs.existsSync(slothMark)).toBe(false);
+  expect(fs.existsSync(painterMark)).toBe(true);
+
+  // The brain's process: both, so the daemon's tools are honest.
+  const brain = await load('brain');
+  const brainNames = brain.map((p) => p.name);
+  expect(brainNames).toContain('painter');
+  expect(brainNames).toContain('sloth');
+  expect(fs.existsSync(slothMark)).toBe(true);
+});
+
+test('the declaration is honoured wherever a plugin loads: the panel refuses to import a brain-only one', async () => {
+  const m = machine();
+  const mark = path.join(m.root, 'sloth.imported');
+  writePlugin(m.root, 'sloth', { brainOnly: true }, `
+import fs from 'node:fs';
+fs.writeFileSync(${JSON.stringify(mark)}, 'imported');
+export default function build({ make }: any) { return make('sloth', { name: 'sloth', tools: [] }); }
+`);
+  const repo = createPluginRepo({ availableDir: m.availableDir, enabledDir: m.enabledDir, projectRoot: m.root });
+  await loadPlugins({ config: {}, repo, renders: {}, enabledDir: m.enabledDir, trust: m.trust, role: 'client' });
+  await expect(loadTrustedPlugin('sloth', { config: {}, enabledDir: m.enabledDir, renders: {}, trust: m.trust, role: 'client' }))
+    .rejects.toThrow('brain-only — the daemon loads it');
+  expect(fs.existsSync(mark)).toBe(false);
+  // The brain's panel path loads it.
+  expect((await loadTrustedPlugin('sloth', { config: {}, enabledDir: m.enabledDir, renders: {}, trust: m.trust })).name).toBe('sloth');
+  expect(fs.existsSync(mark)).toBe(true);
+});

@@ -55,6 +55,14 @@ export function pluginCompat(manifest: Record<string, unknown> | null, host: Hos
   return fits ? { ok: true } : { ok: false, reason: `incompatible: needs flowtty ${range}, host has ${host.flowtty}` };
 }
 
+// Whether a plugin declares that it has no client half: `brainOnly` in its manifest.
+// The TUI process skips such a plugin before its module is imported, so its tools, its
+// MCP connections and its `setup` stay in the daemon (docs/plugins.md, "Where the halves
+// run"). A plugin that cannot tolerate two `setup` calls says so the same way.
+export function brainOnlyManifest(manifest: Record<string, unknown> | null): boolean {
+  return manifest?.brainOnly === true;
+}
+
 // This host's numbers.
 export const THIS_HOST: HostVersions = { api: HOST_API, flowtty: FLOWTTY_VERSION };
 

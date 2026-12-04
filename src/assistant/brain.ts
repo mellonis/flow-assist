@@ -27,6 +27,9 @@ export interface BrainInit {
 
 export interface Brain {
   registry: ConversationRegistry;
+  // The running config this brain's conversations read (the App's object, or a daemon's
+  // own): a reload lays the live values on the same object.
+  config: () => Record<string, unknown>;
   // The mirror's writer (state-file.ts): `stop` ends it, `flushNow` ticks it once.
   stateFiles: { stop(): void; flushNow(): void };
   closeAll(reason: 'exit' | 'server'): void;
@@ -59,6 +62,7 @@ export function createBrain(init: BrainInit): Brain {
   let closed = false;
   return {
     registry,
+    config: init.config,
     stateFiles,
     // The one ordered shutdown of a brain, run once however often it is asked: a second
     // signal, a client detaching while it runs or a re-entrant call finds the work done.

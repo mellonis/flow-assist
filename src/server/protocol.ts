@@ -447,6 +447,11 @@ export type ForkOutcome = { ok: true; id: string } | { refused: string };
 // session is opened under its own id, and the screen draws it by that id.
 export type OpenOutcome = { ok: true } | { refused: string };
 
+// What `serve --reload` did to the running brain: the settings applied live (under `ai`,
+// which the brain reads per request) and the changed structural keys that wait for a new
+// process. A daemon that cannot reload says so in its own words.
+export type ReloadOutcome = { ok: true; applied: string[]; needsRestart: string[] } | { refused: string };
+
 // Where `/cd` sends the shell: the default directory (`/clear` and `/new` reset to it),
 // where it was before the last move, or a directory the client resolved and checked
 // against the roots as the brain will hold it.
@@ -637,6 +642,10 @@ export interface BrainClient {
   // it came) moves to `idle`. The answer, its time and the transcript are untouched — the
   // read mark is only `seenAt` moving past `answeredAt`.
   markRead(id: string): Promise<MarkReadOutcome>;
+  // The daemon re-reads its settings files: the values under `ai` are laid on the
+  // running config (the brain reads them per request), and every other changed key is
+  // named in `needsRestart` for the person's own `serve --stop` and `serve`.
+  reload(): Promise<ReloadOutcome>;
   // A child's later answer was read on screen (the watch opened on it): its row stops
   // saying `answered`.
   answerSeen(id: string, node: string): Promise<WriteOutcome>;

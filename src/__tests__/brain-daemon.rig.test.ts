@@ -66,7 +66,7 @@ type Step = { text: string } | { tool: string; args: unknown } | { text: string;
 
 class StubModel {
   private turns: Step[][] = [];
-  readonly requests: Array<{ messages: Array<{ role: string; content?: unknown }>; stream?: boolean }> = [];
+  readonly requests: Array<{ messages: Array<{ role: string; content?: unknown }>; stream?: boolean; model?: string }> = [];
   private server: Server | null = null;
   // The request the next turn waits on, and the handle that lets it go: a turn held here
   // is running on the daemon, which is where a client's death must leave it.
@@ -98,7 +98,7 @@ class StubModel {
   }
 
   private async serve(req: Request): Promise<Response> {
-    const body = (await req.json()) as { messages: Array<{ role: string; content?: unknown }>; stream?: boolean };
+    const body = (await req.json()) as { messages: Array<{ role: string; content?: unknown }>; stream?: boolean; model?: string };
     this.requests.push(body);
     const worker = body.messages.some((m) => m.role === 'system' && String(m.content).includes('You are a background worker'));
     if (worker && this.workerFailure) {
@@ -2615,4 +2615,54 @@ test("the /context reading includes the client's uploaded screen — that is why
   const onScreen = after.reading.parts.find((p) => p.label === 'on screen');
   expect(onScreen).toBeDefined();
   expect(onScreen!.tokens).toBeGreaterThan(before);
+}, 30_000);
+
+// `serve --reload` is the brain's own: the settings files are read again, `ai.*` is laid
+// on the running config (the model loop reads it per request), and a structural key is
+// named for the restart the person chooses — a turn in flight is never touched.
+test('serve --reload applies ai.model live and names a structural key for a restart', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'the new model answers.' }]);
+  const daemon = startDaemon(model);
+  await listening(daemon);
+  const client = connect(daemon);
+  await settleUntil(() => client.connection === 'up', 20_000);
+  expect(await client.hello()).toBe(true);
+
+  const file = path.join(daemon.stateDir, 'config.json');
+  const next = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, any>;
+  next.ai.model = 'fast-model';
+  next.sessions.dir = path.join(daemon.dir, 'sessions-elsewhere');
+  fs.writeFileSync(file, JSON.stringify(next));
+
+  const report = await client.reload();
+  expect(report).toMatchObject({ ok: true, applied: expect.arrayContaining(['ai.model']), needsRestart: expect.arrayContaining(['sessions.dir']) });
+
+  // The next turn runs the model the reload applied, not the one the daemon started with.
+  const { id } = await client.newSession();
+  await client.send(id, 'which model are you?');
+  await settleUntil(() => model.requests.length >= 1, 20_000);
+  expect(model.requests.at(-1)?.model).toBe('fast-model');
+  // The sessions' directory is structural: the running brain still files where it did.
+  expect(client.snapshot()).toBeDefined();
+  expect(fs.existsSync(daemon.sessions)).toBe(true);
+}, 30_000);
+
+// Exception 2's promise: the request builder's project instructions come from the
+// conversation's shell cwd, read by the BRAIN per round. A socket client never uploads
+// AGENTS.md; the daemon reads the same files in-process code reads.
+test('a request over the socket carries the AGENTS.md of the conversation\'s cwd — the brain reads it per round', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'read the project.' }]);
+  const daemon = startDaemon(model);
+  await listening(daemon);
+  fs.writeFileSync(path.join(daemon.dir, 'root', 'AGENTS.md'), '# Root\nRIG PROJECT RULE 77: read me before answering.\n');
+  const client = connect(daemon);
+  const { id } = await client.newSession();
+  await client.send(id, 'what are the project rules?');
+  await settleUntil(() => model.requests.length >= 1, 20_000);
+  const system = model.requests[0]?.messages.find((m) => m.role === 'system');
+  expect(String(system?.content ?? '')).toContain('RIG PROJECT RULE 77');
 }, 30_000);

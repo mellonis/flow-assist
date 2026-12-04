@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -170,6 +170,68 @@ export async function daemonAnswers(socketPath: string): Promise<boolean> {
   } catch { return false; }
 }
 
+// What attaching to the machine's daemon gave: a client that answered its handshake and
+// carries the flip's verbs, a daemon this build may not claim (another wire, or one
+// without `hello`), or a handshake that never came. The CLI says its one line for a
+// refusal and never stops the daemon: it may hold live turns and other clients.
+export type AttachOutcome =
+  | { kind: 'up'; client: SocketBrainClient }
+  | { kind: 'refused'; reason: 'wire' | 'verbs' }
+  | { kind: 'failed'; error: string };
+
+export interface AttachOptions {
+  // How long the handshake may take before the attach counts as failed.
+  timeoutMs?: number;
+  // The seam a test drives: a client of its own over the same socket.
+  newClient?: (socket: string) => SocketBrainClient;
+}
+
+// The TUI's attach: one socket client, its handshake awaited before a screen is built,
+// and the flip's own `hello` asked after it. A wagon-1 daemon answers the handshake (the
+// wire only grows inside a dialect) but not `hello`; a daemon of another dialect refuses
+// the handshake by name. Either is a meeting the CLI must not fix by killing anything.
+export async function attachDaemon(socketPath: string, opts: AttachOptions = {}): Promise<AttachOutcome> {
+  const client = (opts.newClient ?? ((socket: string) => new SocketBrainClient(socket)))(socketPath);
+  const timeoutMs = opts.timeoutMs ?? 5_000;
+  const state = await new Promise<'up' | 'refused' | 'timeout'>((resolve) => {
+    let done = false;
+    let off = (): void => {};
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (next: 'up' | 'refused' | 'timeout'): void => {
+      if (done) return;
+      done = true;
+      off();
+      if (timer) clearTimeout(timer);
+      resolve(next);
+    };
+    const seen = (): 'up' | 'refused' | null =>
+      client.connection === 'up' ? 'up' : client.connection.startsWith('refused') ? 'refused' : null;
+    // The handshake may have been answered between the constructor and this listener:
+    // the state is checked first and again after subscribing, so no `up` is missed.
+    const now = seen();
+    if (now) { finish(now); return; }
+    off = client.events((ev) => {
+      if (ev.type === 'up') finish('up');
+      else if (ev.type === 'refused') finish('refused');
+    });
+    const late = seen();
+    if (late) { finish(late); return; }
+    // Not unref'd: a pending attach is work the CLI waits for, and a timer that does not
+    // hold the loop lets the process end with nothing printed.
+    timer = setTimeout(() => finish('timeout'), timeoutMs);
+  });
+  if (state === 'refused') { client.closeConnection(); return { kind: 'refused', reason: 'wire' }; }
+  if (state === 'timeout') {
+    client.closeConnection();
+    return { kind: 'failed', error: `the daemon did not answer its handshake — see the serve log beside ${socketPath}` };
+  }
+  // The flip's own verb: a daemon from before the flip refuses it by name, and the
+  // client never claims such a brain as its own.
+  const flip = await client.hello();
+  if (!flip) { client.closeConnection(); return { kind: 'refused', reason: 'verbs' }; }
+  return { kind: 'up', client };
+}
+
 // One outbound frame and how much of it the connection took. `n` is the request number a
 // reply is matched by (a read's, or the handshake snapshot's).
 interface Frame { bytes: Uint8Array; sent: number; handshake: boolean; n?: number }
@@ -265,6 +327,25 @@ export class SocketBrainClient implements BrainClient {
 
   // ── the connection
   get connection(): ConnectionState { return this.state; }
+
+  // The flip's own greeting, asked once by `attachDaemon`: a daemon from before the flip
+  // answers an unknown verb by name, and this resolves false rather than pretending the
+  // brain carries what the client will ask next. Never a read: the answer belongs to the
+  // connection that carried it.
+  hello(): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'hello' };
+      this.pending.set(n, {
+        body,
+        take: (got) => resolve((got as { flip?: unknown }).flip === 1),
+        refused: () => resolve(false),
+        fail: () => resolve(false),
+        lost: () => resolve(false),
+      });
+      this.push(body);
+    });
+  }
 
   private setConnection(next: ConnectionState, dialect?: string): void {
     if (this.state === next) return;
@@ -375,6 +456,32 @@ export class SocketBrainClient implements BrainClient {
   }
   stepParentAsk(id: string, state: AskState, opts?: { node?: string; askId?: string }): Promise<AnswerOutcome> {
     return this.answerOp('stepParentAsk', { op: 'stepParentAsk', id, state, ...(opts?.node ? { node: opts.node } : {}), ...(opts?.askId ? { askId: opts.askId } : {}) });
+  }
+  // The daemon re-reads its settings files: `ai.*` applies live (the brain reads it per
+  // request), every changed structural key is named for the person's restart. The reply
+  // carries both lists whole or is refused — never a half-read answer.
+  reload(): Promise<ReloadOutcome> {
+    return new Promise<ReloadOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'reload' };
+      this.pending.set(n, {
+        body,
+        take: (got) => {
+          const applied = (got as { applied?: unknown }).applied;
+          const needsRestart = (got as { needsRestart?: unknown }).needsRestart;
+          if (!Array.isArray(applied) || !applied.every((k) => typeof k === 'string')
+            || !Array.isArray(needsRestart) || !needsRestart.every((k) => typeof k === 'string')) {
+            resolve({ refused: 'reload: the daemon answered without the lists' });
+            return;
+          }
+          resolve({ ok: true, applied: applied as string[], needsRestart: needsRestart as string[] });
+        },
+        refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'reload: the daemon refused the request' }),
+        fail: (e) => resolve({ refused: `reload: ${e.message}` }),
+        lost: () => resolve({ refused: 'reload: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
   }
   // A client read a session's end: the picker's `done` moves to `idle`. The daemon's
   // answer says applied or refused, in its own words.

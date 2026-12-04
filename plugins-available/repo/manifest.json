@@ -5,5 +5,6 @@
   "flowtty": ">=1.0.0-alpha.42 <1.0.0-alpha.43",
   "description": "Local clones + git context",
   "tools": ["repo"],
-  "skills": ["skills/change-discipline"]
+  "skills": ["skills/change-discipline"],
+  "brainOnly": true
 }

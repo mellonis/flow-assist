@@ -661,6 +661,13 @@ const RetireRequest = request({ op: z.literal('retire'), id: z.string() }).meta(
 const AnswerSeenRequest = request({ op: z.literal('answerSeen'), id: z.string(), node: z.string() }).meta({ id: 'AnswerSeenRequest', description: "A child's later answer was read on screen: its row stops saying answered." });
 const SetDraftRequest = request({ op: z.literal('setDraft'), id: z.string(), text: z.string() }).meta({ id: 'SetDraftRequest', description: "The chat's field as the session keeps it." });
 const AttachImageRequest = request({ op: z.literal('attachImage'), id: z.string(), path: z.string() }).meta({ id: 'AttachImageRequest', description: 'An image the person attached, by the path they chose; the brain reads the file.' });
+// The flip's greeting: asked once when a client attaches, before a screen is built. A
+// daemon from before the flip answers an unknown verb by name; a daemon of the flip says
+// `flip: 1`. The dialect number stays 1 — this is an additive verb.
+const HelloRequest = request({ op: z.literal('hello') }).meta({ id: 'HelloRequest', description: 'Is this daemon the flip\'s brain — one that carries the client\'s verbs?' });
+// `serve --reload`: the daemon re-reads its settings and answers what took effect now and
+// what waits for a new process.
+const ReloadRequest = request({ op: z.literal('reload') }).meta({ id: 'ReloadRequest', description: 'Re-read config*.json; ai.* applies live, structural keys need a restart.' });
 
 export const WireRequest = z.discriminatedUnion('op', [
   SnapshotRequest, AttachRequest, SubscribeRequest, EventsRequest,
@@ -674,6 +681,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   ShellRequest, JobsRequest, JobOutputRequest, KillJobRequest, ShellEnvRequest, InteractiveStartRequest, RecordInteractiveRequest, InteractiveAbortRequest,
   OpenSessionRequest, ShowRequest, CompactRequest, BtwRequest, SetCwdRequest, StartChildRequest, ChildrenRequest, TellChildRequest, StopChildRequest,
   MemoryRequest, ForgetMemoryRequest, AcceptMemoryRequest, NoteRequest, PluginNoteRequest, RetireRequest, AnswerSeenRequest, SetDraftRequest, AttachImageRequest,
+  HelloRequest, ReloadRequest,
 ]).meta({ id: 'WireRequest', description: 'One request: a verb and its arguments, matched to its reply by `n`.' });
 
 // ─── the answer ─────────────────────────────────────────────────────────────
@@ -706,6 +714,12 @@ const OkReply = z.looseObject({
   memory: MemoryData.optional(),
   // The token an attachment got.
   image: z.number().optional(),
+  // The flip's greeting: 1 from a daemon that carries the client's verbs.
+  flip: z.number().optional(),
+  // `serve --reload`'s answer: the settings that applied live, and the structural ones
+  // that wait for a new process.
+  applied: z.array(z.string()).optional(),
+  needsRestart: z.array(z.string()).optional(),
   outcome: AnswerOutcome.optional(),
 }).meta({ id: 'OkReply' });
 

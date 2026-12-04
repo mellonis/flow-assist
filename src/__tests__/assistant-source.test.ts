@@ -37,3 +37,15 @@ test('a switch opens the session on the brain and shows the handle it adopts', (
   expect(code).toContain('client.openSession(id)');
   expect(code).toContain('void next.show()');
 });
+
+test('the App builds no brain: the one door is the client it is handed', () => {
+  // The flip's eviction: the runtime's screen is a client of the machine's brain. A
+  // local brain would put a second one behind the screen; the in-process door lives in
+  // `serve` and in a test rig only.
+  const app = fs.readFileSync(path.join(import.meta.dir, '..', 'runtime', 'app.tsx'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+  expect(app).not.toMatch(/createBrain|LocalBrainClient|servicesForBrain/);
+  expect(app).not.toMatch(/from '\.\.\/server\/local\.js'/);
+  expect(app).toContain('brainClient(services)');
+});

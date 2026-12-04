@@ -107,6 +107,14 @@ export type ConfigSource = 'session' | 'local' | 'config' | 'default';
 type ConfigLayers = { base: Record<string, unknown>; local: Record<string, unknown> };
 const LAYERS = new WeakMap<object, ConfigLayers>();
 
+// The file layers a fresh read carries, given to the running config a reload keeps:
+// what `config get`/`configValue` answer afterwards is what the files say now (and what
+// the next start reads), while the values the running process did not take stay old.
+export function rememberLayers(target: Record<string, unknown>, source: Record<string, unknown>): void {
+  const layers = LAYERS.get(source);
+  if (layers) LAYERS.set(target, layers);
+}
+
 // ─── The guard ───────────────────────────────────────────────────────────────
 // Config is the person's, and a command the model runs can write a file as well as
 // anyone. So the host keeps, in its own state (`config.accepted.json`, 0600), the text
@@ -430,9 +438,19 @@ function writeSettings(filePath: string, next: Record<string, unknown>, opts: { 
 // `session: false` reads the files alone — for a caller that writes the result back to
 // a file, which must never carry a session value into it. With the guard armed each
 // file is what the host last accepted (above).
-export function loadConfig(opts?: { localPath?: string; session?: boolean }): Record<string, unknown> {
-  const base = readSettings(configPath()) ?? {};
-  const local = readSettings(opts?.localPath ?? configLocalPath()) ?? {};
+export function loadConfig(opts?: { localPath?: string; session?: boolean; acceptFiles?: boolean }): Record<string, unknown> {
+  // A reload is the person's own command: the files as they are now are what it applies,
+  // and they are recorded as accepted (a change behind a running app is asked about, not
+  // taken silently; `serve --reload` is the person's answer).
+  const read = (p: string): Record<string, unknown> | null => {
+    if (!opts?.acceptFiles) return readSettings(p);
+    const seen = observe(p);
+    recordAccepted(p, { hash: seen.hash, content: seen.content });
+    SEEN.set(p, seen);
+    return seen.content ? structuredClone(seen.content) : null;
+  };
+  const base = read(configPath()) ?? {};
+  const local = read(opts?.localPath ?? configLocalPath()) ?? {};
   const merged = deepMerge(structuredClone(base), structuredClone(local));
   if (opts?.session !== false) for (const [key, value] of SESSION) setDeep(merged, key, structuredClone(value));
   LAYERS.set(merged, { base, local });

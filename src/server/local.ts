@@ -33,6 +33,8 @@ import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortLevel } from '../
 import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import type { FactRow } from '../assistant/memory-store.js';
 import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
+import { reloadConfig } from '../config/reload.js';
+import type { ReloadOutcome } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
 // the command the call stands for, else the tool and its arguments.
@@ -104,7 +106,9 @@ const localBrains = new Set<Brain>();
 export const closeLocalBrainsForTests = (): void => {
   for (const brain of localBrains) {
     try { brain.stateFiles.stop(); } catch { /* a mirror is never fatal */ }
-    brain.registry.closeAll('exit');
+    // A rig may hand the door a double with no registry (src/server/__tests__/client.ts):
+    // closing it is nothing, never a throw that would keep the next test's fetch mocked.
+    try { (brain.registry as { closeAll?: (reason: 'exit') => void } | undefined)?.closeAll?.('exit'); } catch { /* a double is never fatal */ }
   }
   localBrains.clear();
 };
@@ -154,6 +158,12 @@ export class LocalBrainClient implements BrainClient {
   // A brain in this process is never away: the seam says so for the one code path the
   // chat and a socket client share, and no connection event is ever raised here.
   get connection(): ConnectionState { return 'up'; }
+
+  // The brain's settings re-read onto the running config: `ai.*` applies at once (the
+  // per-request read sees it), and every structural key is named for a restart.
+  reload(): Promise<ReloadOutcome> {
+    return Promise.resolve({ ok: true, ...reloadConfig(this.brain.config()) });
+  }
 
   // ── the read side
   snapshot(): BrainSnapshot {

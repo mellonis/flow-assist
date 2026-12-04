@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import { WIRE_V } from '@flow-assist/wire';
 import { BRAIN_GONE, BRAIN_REFUSED, brainLostLine } from '../../assistant/brain-lost.ts';
 import { WRITE_ORIGINS } from '../../assistant/conversation-types.ts';
-import { SocketBrainClient, type ClientSocket, type ConnectFn } from '../client.ts';
+import { SocketBrainClient, attachDaemon, type ClientSocket, type ConnectFn } from '../client.ts';
 import { LocalBrainClient } from '../local.ts';
 import type { BrainEvent } from '../protocol.ts';
 
@@ -674,4 +674,42 @@ test('the value-carrying verbs refuse a malformed answer and never invent one fo
   expect(await lost).toEqual({ refused: 'openSession: the request was lost with the connection' });
   await waitUntil(() => conns.length === 2, 2_000, 'the reconnect');
   expect(conns[1]!.lines().some((l) => l.includes('openSession'))).toBe(false);
+});
+
+// The TUI's attach: the handshake is awaited before a screen, and the flip's greeting is
+// asked after it. A wagon-1 daemon answers the handshake (the wire only grows inside a
+// dialect) but not `hello`: the CLI's meeting, not a brain this client may claim.
+test('attachDaemon refuses a daemon that answers the handshake but not the flip\'s greeting', async () => {
+  let closed = false;
+  const old = {
+    connection: 'down' as const,
+    events: (fn: (ev: BrainEvent) => void) => { setTimeout(() => fn({ type: 'up' }), 0); return () => {}; },
+    hello: async () => false,
+    closeConnection: () => { closed = true; },
+  };
+  const out = await attachDaemon('/sock', { newClient: () => old as never, timeoutMs: 200 });
+  expect(out).toEqual({ kind: 'refused', reason: 'verbs' });
+  expect(closed).toBe(true);
+});
+
+test('attachDaemon says up for a daemon of the flip, and a silent handshake is a failure', async () => {
+  let closed = false;
+  const flip = {
+    connection: 'down' as const,
+    events: (fn: (ev: BrainEvent) => void) => { setTimeout(() => fn({ type: 'up' }), 0); return () => {}; },
+    hello: async () => true,
+    closeConnection: () => { closed = true; },
+  };
+  const up = await attachDaemon('/sock', { newClient: () => flip as never, timeoutMs: 200 });
+  expect(up.kind).toBe('up');
+
+  const silent = {
+    connection: 'down' as const,
+    events: () => () => {},
+    hello: async () => true,
+    closeConnection: () => { closed = true; },
+  };
+  const gone = await attachDaemon('/sock', { newClient: () => silent as never, timeoutMs: 20 });
+  expect(gone.kind).toBe('failed');
+  expect(closed).toBe(true);
 });

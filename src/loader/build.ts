@@ -39,7 +39,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { appliesOnRestart, modelMaySave, modelMaySet } from '../config/schema.js';
-import { THIS_HOST, pluginCompat, readPluginManifest } from './compat.js';
+import { brainOnlyManifest, THIS_HOST, pluginCompat, readPluginManifest } from './compat.js';
 import { readManifestPalette } from './palette-manifest.js';
 import { isRemoteManifest, remotePlugin, transportFor } from '../remote/index.js';
 import { refreshToolRegistry } from './tools.js';
@@ -138,6 +138,10 @@ export interface LoadPluginsOptions {
   trust?: TrustOptions;
   // Why each plugin was skipped, by name — the `:plugins` panel's `skipped: <why>`.
   skipped?: Map<string, string>;
+  // Which process is loading: `client` skips every plugin whose manifest declares
+  // `brainOnly` before its module is imported (the TUI never loads a brain-only plugin);
+  // absent or `brain` loads the brain's whole set (docs/plugins.md, "Where the halves run").
+  role?: 'brain' | 'client';
 }
 
 // What loading one enabled plugin needs — at start, and again while the app runs (the
@@ -155,6 +159,9 @@ export interface LoadOneOptions {
   // Where to load it from, when not through its link: the target its trust was checked
   // at (`loadTrustedPlugin`).
   dir?: string;
+  // `client` refuses a plugin whose manifest says `brainOnly` before its code is
+  // imported: the declaration is honoured wherever a plugin loads, the panel included.
+  role?: 'brain' | 'client';
 }
 
 // A plugin the person does not trust now: not loaded (./trust.ts).
@@ -177,10 +184,13 @@ export async function loadTrustedPlugin(name: string, opts: LoadOneOptions & { t
 // remote plugin's transport and handshake, or a JS plugin's module imported and built.
 // Rejects with why it cannot load — the loader's skip. The plugin's own `ready` is not
 // awaited here.
-export async function loadEnabledPlugin(name: string, { config, enabledDir, renders = {}, make = makeFactory(config as MakeFactoryConfig), remoteTransport, log, note, dir }: LoadOneOptions): Promise<Plugin> {
+export async function loadEnabledPlugin(name: string, { config, enabledDir, renders = {}, make = makeFactory(config as MakeFactoryConfig), remoteTransport, log, note, dir, role }: LoadOneOptions): Promise<Plugin> {
   const at = dir ?? join(enabledDir, name);
   // Whether it can run here is read from its manifest before any of its code runs.
   const manifest = readPluginManifest(at);
+  // A plugin with no client half is the daemon's alone: the client never imports it,
+  // and the panel that loads one says why instead of doing it (docs/plugins.md).
+  if (role === 'client' && brainOnlyManifest(manifest)) throw new Error('brain-only — the daemon loads it');
   const compat = pluginCompat(manifest, THIS_HOST);
   if (!compat.ok) throw new Error(compat.reason);
   if (compat.note) note?.(`[plugins] ${name} ${compat.note}`);
@@ -237,6 +247,7 @@ export async function loadPlugins({
   trustNotes = [],
   trust,
   skipped,
+  role,
 }: LoadPluginsOptions): Promise<Plugin[]> {
   const skip = (name: string, why: string) => {
     const line = skipLine(name, why);
@@ -277,6 +288,11 @@ export async function loadPlugins({
     }
     enabled = listed.filter((n) => check.trusted.includes(n));
     trustedAt = check.at;
+    // The client's set: a plugin its manifest calls `brainOnly` is not part of it, and
+    // its module is never imported here (docs/plugins.md, "Where the halves run").
+    if (role === 'client') {
+      enabled = enabled.filter((name) => !brainOnlyManifest(readPluginManifest(trustedAt[name] ?? join(enabledDir, name))));
+    }
   }
   late?.order(enabled);
   const loads = enabled.map(async (name): Promise<Plugin | null> => {
@@ -300,7 +316,7 @@ export async function loadPlugins({
       return null;
     }
     if (compat.note) notes.push(`[plugins] ${name} ${compat.note}`);
-    const loading = loadEnabledPlugin(name, { config, enabledDir, renders, make, remoteTransport, log, dir });
+    const loading = loadEnabledPlugin(name, { config, enabledDir, renders, make, remoteTransport, log, dir, role });
     // A remote plugin is not waited for in the app: it joins when its handshake is done.
     if (late && isRemoteManifest(manifest)) {
       late.expect(name, loading);

@@ -7,6 +7,7 @@ import { consoleBridge, consoleLogLines } from '../console-log';
 import { renderApp } from '../app';
 import { loadPlugins } from '../../loader/build';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../../views/modals';
+import { localBrainRig } from '../../__tests__/helpers/local-rig.ts';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -57,7 +58,7 @@ test('the log shows a console line at once — one printed during a render too, 
   const renders = { chat: renderChatModal, help: renderHelp, log: renderLogModal, reminder: renderReminder };
   const plugins = await loadPlugins({ config, repo, renders: renders as never });
   try {
-    const handle = await renderApp(backend, { plugins: [...plugins, guest as never], config, onExit: () => {}, consoleLog: bridge });
+    const handle = await renderApp(backend, { plugins: [...plugins, guest as never], config, onExit: () => {}, consoleLog: bridge, brainClient: localBrainRig(config).factory });
     for (let i = 0; i < 4; i++) { await flush(); await tick(); }
     backend.press({ name: 'L', shift: true });
     for (let i = 0; i < 4; i++) { await flush(); await tick(); }
@@ -92,7 +93,7 @@ test('a view that prints on every render does not redraw the app in a loop', asy
     },
   };
   const backend = new TestBackend(100, 30);
-  const handle = await renderApp(backend, { plugins: [guest as never], config: {}, onExit: () => {}, consoleLog: bridge });
+  const handle = await renderApp(backend, { plugins: [guest as never], config: {}, onExit: () => {}, consoleLog: bridge, brainClient: localBrainRig({}).factory });
   const until = Date.now() + 500;
   while (Date.now() < until) { await flush(); await new Promise((r) => setTimeout(r, 10)); }
   handle.unmount();

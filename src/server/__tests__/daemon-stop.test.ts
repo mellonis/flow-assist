@@ -219,6 +219,7 @@ test('serve --stop parses; -d/--detach parse; any bare word or unknown flag afte
   expect(parseServeArgs(['--stop'])).toBe('stop');
   expect(parseServeArgs(['-d'])).toBe('detach');
   expect(parseServeArgs(['--detach'])).toBe('detach');
+  expect(parseServeArgs(['--reload'])).toBe('reload');
   expect(parseServeArgs(['stop'])).toBe('usage');
   expect(parseServeArgs(['--detatch'])).toBe('usage');
   expect(parseServeArgs(['foo'])).toBe('usage');

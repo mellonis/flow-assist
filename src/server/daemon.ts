@@ -87,7 +87,7 @@ const SETTLE_MAX_MS = 1_000;
 
 // Where the daemon listens: the host state dir's own file, resolved on every call (under
 // `bun test` a temp dir of the process, never the person's).
-export const daemonSocketPath = (): string => path.join(hostStateDir(), DAEMON_SOCKET);
+export const daemonSocketPath = (stateDir: string = hostStateDir()): string => path.join(stateDir, DAEMON_SOCKET);
 
 export interface ServeDeps {
   // The config and the plugin repository `main` already read; a standalone call reads its
@@ -247,10 +247,13 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       log: (line) => console.error(line),
     });
     // The chat turn's end is the marker (`Conversation.runTurn`): at least one write was
-    // applied, so every plugin on the client re-reads what it shows. One event per turn,
-    // whatever the turn's write count. The only call sites are a turn's end under
-    // `asConversationWork`; an absent owner is a host bug — say nothing rather than
-    // invent a conversation.
+    // applied, so every plugin on the CLIENT re-reads what it shows — the client's
+    // instance is the one whose screen holds the document. One event per turn, whatever
+    // the turn's write count. A brain-only plugin (`brainOnly` in its manifest) has no
+    // screen and no client instance, so its `afterWrite` is not called here; the marker
+    // is the client's (docs/plugins.md, "Where the halves run"). The only call sites are
+    // a turn's end under `asConversationWork`; an absent owner is a host bug — say
+    // nothing rather than invent a conversation.
     (daemonServices as Record<string, unknown>).afterWrite = () => {
       const owner = workOwner();
       if (owner && typeof (owner as { key?: unknown }).key === 'string') hub!.writeApplied(owner as Conversation);
@@ -476,6 +479,19 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           case 'snapshot':
             answer(peer, n, { snapshot: redactDeep(hub!.snapshot()) });
             return;
+          case 'hello':
+            // The flip's greeting: the marker a client checks before it builds a screen.
+            answer(peer, n, { flip: 1 });
+            return;
+          case 'reload': {
+            // The settings files read again: `ai.*` laid on the running config (the brain
+            // reads it per request), every structural key named for the person's restart.
+            // A turn in flight is never touched.
+            const report = await hub!.reload();
+            if ('refused' in report) refuse(peer, n, redactSecrets(report.refused));
+            else answer(peer, n, { applied: report.applied, needsRestart: report.needsRestart });
+            return;
+          }
           case 'attach': {
             // A client's re-answer: the running conversations and their rows, read from the
             // brain now — a client that reattached shows what it missed from this answer,

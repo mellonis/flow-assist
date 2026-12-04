@@ -490,7 +490,7 @@ test('returning from rename reads the brain again, so a session added behind the
   const sid = sessionIdOf(source.n);
   const copy = newSessionId();
   fs.writeFileSync(path.join(homeIn(dir, sid), `${copy}.json`), JSON.stringify({ ...source.s, id: copy, title: 'appeared meanwhile' }), { mode: 0o600 });
-  (t.ui.services.brain as unknown as { registry: { create(): unknown } }).registry.create();
+  (t.ui.brain as unknown as { registry: { create(): unknown } }).registry.create();
   await settle();
 
   await t.ui.press('escape'); // back to the list

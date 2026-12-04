@@ -1476,6 +1476,27 @@
       ],
       "type": "object"
     },
+    "HelloRequest": {
+      "additionalProperties": {},
+      "description": "Is this daemon the flip's brain — one that carries the client's verbs?",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "hello",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
     "HoldQueueRequest": {
       "additionalProperties": {},
       "properties": {
@@ -2017,6 +2038,12 @@
         "accepted": {
           "type": "boolean"
         },
+        "applied": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "children": {
           "$ref": "#/$defs/ChildrenData"
         },
@@ -2034,6 +2061,9 @@
         },
         "engine": {
           "$ref": "#/$defs/EngineState"
+        },
+        "flip": {
+          "type": "number"
         },
         "id": {
           "type": "string"
@@ -2055,6 +2085,12 @@
         },
         "n": {
           "type": "number"
+        },
+        "needsRestart": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "node": {
           "type": "string"
@@ -2460,6 +2496,27 @@
       "required": [
         "op",
         "id"
+      ],
+      "type": "object"
+    },
+    "ReloadRequest": {
+      "additionalProperties": {},
+      "description": "Re-read config*.json; ai.* applies live, structural keys need a restart.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "reload",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
       ],
       "type": "object"
     },
@@ -4356,6 +4413,12 @@
         },
         {
           "$ref": "#/$defs/AttachImageRequest"
+        },
+        {
+          "$ref": "#/$defs/HelloRequest"
+        },
+        {
+          "$ref": "#/$defs/ReloadRequest"
         }
       ]
     },

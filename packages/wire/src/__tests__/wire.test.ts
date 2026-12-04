@@ -130,6 +130,8 @@ const requests: Record<string, Record<string, unknown>> = {
   retire: { n: 85, op: 'retire', id: 's1' },
   answerSeen: { n: 86, op: 'answerSeen', id: 's1', node: 'n1' },
   attachImage: { n: 77, op: 'attachImage', id: 's1', path: '/project/shot.png' },
+  hello: { n: 88, op: 'hello' },
+  reload: { n: 89, op: 'reload' },
 };
 
 // Every reply the daemon writes today (src/server/daemon.ts): one per answer shape.
@@ -156,6 +158,8 @@ const replies: Record<string, Record<string, unknown>> = {
   children: { n: 68, ok: true, children: { running: [{ node: 'n1', label: 'review', kind: 'subagent', status: 'working' }], ended: [{ label: 'earlier', kind: 'task', outcome: 'answer' }], endedShells: [{ id: 'sh-2', command: 'echo bye', state: 'exited 5', running: false, ms: 300, lines: 1 }] } },
   memory: { n: 72, ok: true, memory: { global: [{ scope: 'global', id: 'f1', text: 'likes tea' }], project: [], projectLabel: '~/p/app' } },
   attachImage: { n: 77, ok: true, image: 1 },
+  hello: { n: 88, ok: true, flip: 1 },
+  reload: { n: 89, ok: true, applied: ['ai.model'], needsRestart: ['sessions.dir'] },
   context: {
     n: 78,
     ok: true,

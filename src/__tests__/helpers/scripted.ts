@@ -36,6 +36,7 @@ import { setStartDirForTests, shellRoots } from '../../assistant/shell.ts';
 // owns this, and the harness imports the door DIRECTLY: the screen's module graph never
 // pulls in the live-conversation tree.
 import { closeLocalBrainsForTests } from '../../server/local.js';
+import { localBrainRig } from './local-rig.ts';
 import { trackDisposable } from './disposal.ts';
 import { nativeFetch } from './test-setup.ts';
 import type { ClipboardImage } from '../../assistant/images.ts';
@@ -479,13 +480,16 @@ export async function bootApp(model: ScriptedModel, cols = 100, rows = 28, guest
   const firstRoot = rootsHere[0];
   setStartDirForTests(opts.startDir ?? (firstRoot && fs.existsSync(firstRoot) ? firstRoot : null));
   let app: Awaited<ReturnType<typeof renderApp>>;
+  // The test's brain runs in this process: the App is handed its in-process client, and
+  // `opts.brainClient` wraps it (a proxy that fails one verb, a gate that holds a reply).
+  const rig = localBrainRig(config, opts.brainClient);
   try {
     app = await renderApp(backend, { plugins, config, tools, late, untrusted, site, trustNotes: opts.trustNotes, onExit: () => { exits++; }, toastMs: opts.toastMs, pluginsNote: opts.pluginsNote, frameMeter: opts.frameMeter, clipboardImage: opts.clipboardImage ?? (() => ({ ok: false, none: true, error: 'no image on the clipboard' })),
       // `!!command` never reaches the machine's own `script` or signals from a test: with
       // no `interactive` given, there is no `script`, the program "runs" at once and
       // exits 0, and the signal hold works on an emitter of its own.
       interactive: opts.interactive ?? { detect: () => null, spawn: async () => ({ code: 0, signal: null }), signals: new EventEmitter() },
-      ...(opts.brainClient ? { brainClient: opts.brainClient } : {}) });
+      brainClient: rig.factory });
   } finally {
     setStartDirForTests(null);
   }
@@ -501,6 +505,9 @@ export async function bootApp(model: ScriptedModel, cols = 100, rows = 28, guest
   let closed = false;
   const handle = {
     backend, app, press, type, exits: () => exits, config, tools, plugins, site, trust, services: app.services,
+    // The test's in-process door's brain: a test moves the brain itself (a session added
+    // behind the picker) the way the chat's own client does.
+    brain: rig.brain(),
     get closed() { return closed; },
     async close() {
       if (closed) return;
