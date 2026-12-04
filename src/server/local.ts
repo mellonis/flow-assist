@@ -10,7 +10,7 @@
 // data events.
 import type { Brain } from '../assistant/brain.js';
 import type { Conversation } from '../assistant/conversation.js';
-import type { AskQuestion, AskState } from '../assistant/ask.js';
+import type { AskIdentity, AskQuestion, AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { imagesInText } from '../assistant/images.js';
 import { pushHistory } from '../assistant/prompt-history.js';
@@ -39,7 +39,15 @@ const questionBody = (s: AskState): string =>
 // depth asking the same words is a different wait).
 const sameAsk = (a: AskData | null, b: AskData | null): boolean =>
   a === b || (!!a && !!b && a.kind === b.kind && a.body === b.body && a.owner === b.owner
-    && a.path.length === b.path.length && a.path.every((label, i) => label === b.path[i]));
+    && a.path.length === b.path.length && a.path.every((label, i) => label === b.path[i])
+    // An identity is the ask's own name: a redraw of the same wizard is not a new ask.
+    && (a.identity?.askId ?? null) === (b.identity?.askId ?? null));
+
+// Whether an answer that presents an `askId` names the waiting ask. A client that
+// presents nothing answers the wait as it stands (a wagon-1 client); one that presents
+// another ask's id — or the id of one already settled — settles nothing.
+const answeredAsk = (askId: string | undefined, identity: AskIdentity | undefined): boolean =>
+  askId === undefined || identity?.askId === askId;
 
 // What the brain reads of the host: the host's services, live, with the channels that are
 // a TOAST copied into the client's stream as they are raised. `showMessage` and `alert`
@@ -198,21 +206,25 @@ export class LocalBrainClient implements BrainClient {
   // node or below it; without it, the conversation's own y/n first, then the child y/n
   // the snapshot names. First submit wins: an answer with nothing waiting there is
   // `stale`, and a conversation this client cannot name is refused by it.
-  async answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string }): Promise<AnswerOutcome> {
+  async answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string; askId?: string }): Promise<AnswerOutcome> {
     const dismiss = opts?.by === 'dismiss';
     const c = this.target(id);
     if (!c) return notLive('answerConfirm', id);
     if (opts?.node !== undefined) {
       const asked = this.offeredNode(c, opts.node);
-      if (asked?.kind !== 'confirm') return { ok: 'stale' };
+      if (asked?.kind !== 'confirm' || !answeredAsk(opts.askId, asked.request.identity)) return { ok: 'stale' };
       asked.owner.answerConfirm(dismiss ? false : ok, dismiss ? 'dismiss' : 'person');
       return { ok: 'applied' };
     }
-    if (c.confirm) { c.answerConfirm(dismiss ? false : ok, dismiss ? 'dismiss' : 'person'); return { ok: 'applied' }; }
+    if (c.confirm) {
+      if (!answeredAsk(opts?.askId, c.confirmDrawn?.identity)) return { ok: 'stale' };
+      c.answerConfirm(dismiss ? false : ok, dismiss ? 'dismiss' : 'person');
+      return { ok: 'applied' };
+    }
     // The y/n of a child, offered by the conversation: the owner settles it, and only the
     // oldest offered one — the same ask the snapshot names.
     const offered = c.offered();
-    if (offered?.kind !== 'confirm') return { ok: 'stale' };
+    if (offered?.kind !== 'confirm' || !answeredAsk(opts?.askId, offered.request.identity)) return { ok: 'stale' };
     offered.owner.answerConfirm(dismiss ? false : ok, dismiss ? 'dismiss' : 'person');
     return { ok: 'applied' };
   }
@@ -220,42 +232,57 @@ export class LocalBrainClient implements BrainClient {
   // The person's words instead of a step through the keys: the conversation's own question
   // (the model's `ask_user`), else the question a child parked below it (the owner answers
   // it), else — when the conversation itself is the one asking — its own parent ask.
-  async answerAsk(id: string, text: string): Promise<AnswerOutcome> {
+  async answerAsk(id: string, text: string, opts?: { askId?: string }): Promise<AnswerOutcome> {
     const c = this.target(id);
     if (!c) return notLive('answerAsk', id);
-    if (c.question) { c.answerQuestion(answeredBy(c.question.state, text)); return { ok: 'applied' }; }
+    if (c.question) {
+      if (!answeredAsk(opts?.askId, c.question.identity)) return { ok: 'stale' };
+      c.answerQuestion(answeredBy(c.question.state, text));
+      return { ok: 'applied' };
+    }
     const offered = c.offered();
-    if (offered?.kind === 'ask') { offered.owner.stepParentAsk(answeredBy(offered.request.state, text)); return { ok: 'applied' }; }
-    if (c.parentAsk) { c.stepParentAsk(answeredBy(c.parentAsk.state, text)); return { ok: 'applied' }; }
+    if (offered?.kind === 'ask') {
+      if (!answeredAsk(opts?.askId, offered.request.identity ?? offered.request.state.identity)) return { ok: 'stale' };
+      offered.owner.stepParentAsk(answeredBy(offered.request.state, text));
+      return { ok: 'applied' };
+    }
+    if (c.parentAsk) {
+      if (!answeredAsk(opts?.askId, c.parentAsk.identity ?? c.parentAsk.state.identity)) return { ok: 'stale' };
+      c.stepParentAsk(answeredBy(c.parentAsk.state, text));
+      return { ok: 'applied' };
+    }
     return { ok: 'stale' };
   }
 
   // The question wizard, stepped by the person's keys on the state the read side carries:
   // an unfinished state redraws the block, a done one settles the question and records it
   // — the FIRST one; a question already settled answers `stale` and records nothing.
-  async setQuestion(id: string, state: AskState): Promise<AnswerOutcome> {
+  async setQuestion(id: string, state: AskState, opts?: { askId?: string }): Promise<AnswerOutcome> {
     const c = this.target(id);
     if (!c) return notLive('setQuestion', id);
     if (!c.question) return { ok: 'stale' };
+    if (!answeredAsk(opts?.askId ?? state.identity?.askId, c.question.identity)) return { ok: 'stale' };
     c.setQuestion(state);
     return { ok: 'applied' };
   }
 
-  async answerQuestion(id: string, state: AskState): Promise<AnswerOutcome> {
+  async answerQuestion(id: string, state: AskState, opts?: { askId?: string }): Promise<AnswerOutcome> {
     const c = this.target(id);
     if (!c) return notLive('answerQuestion', id);
     if (!c.question) return { ok: 'stale' };
+    if (!answeredAsk(opts?.askId ?? state.identity?.askId, c.question.identity)) return { ok: 'stale' };
     c.answerQuestion(state);
     return { ok: 'applied' };
   }
 
   // A question a child parked for the person: the owner node's own wait (`stepParentAsk`
   // settles a submitted state and steps the rest), scoped by `node` as `answerConfirm` is.
-  async stepParentAsk(id: string, state: AskState, opts?: { node?: string }): Promise<AnswerOutcome> {
+  async stepParentAsk(id: string, state: AskState, opts?: { node?: string; askId?: string }): Promise<AnswerOutcome> {
     const c = this.target(id);
     if (!c) return notLive('stepParentAsk', id);
     const asked = opts?.node !== undefined ? this.offeredNode(c, opts.node) : c.offered();
     if (asked?.kind !== 'ask') return { ok: 'stale' };
+    if (!answeredAsk(opts?.askId ?? state.identity?.askId, asked.request.identity ?? asked.request.state.identity)) return { ok: 'stale' };
     asked.owner.stepParentAsk(state);
     return { ok: 'applied' };
   }
@@ -946,7 +973,7 @@ export class LocalBrainClient implements BrainClient {
     const ask = this.askOf(c);
     const prev = this.lastOffered.get(c) ?? null;
     this.lastOffered.set(c, ask);
-    if (ask && !sameAsk(prev, ask)) this.fire({ type: 'ask', id: this.idOf(c), kind: ask.kind, body: ask.body });
+    if (ask && !sameAsk(prev, ask)) this.fire({ type: 'ask', id: this.idOf(c), kind: ask.kind, body: ask.body, ...(ask.identity ? { identity: ask.identity } : {}) });
   }
 
   // What waits for the person in a conversation: its own y/n first, then its own
@@ -954,13 +981,15 @@ export class LocalBrainClient implements BrainClient {
   // data and the question's wizard ride along (`request`, `state`), with the node whose
   // wait it is — what a scoped answer settles.
   private askOf(c: Conversation): AskData | null {
-    if (c.confirmDrawn) return { kind: 'confirm', body: confirmBody(c.confirmDrawn), path: [], owner: c.key, request: c.confirmDrawn };
-    if (c.questionDrawn) return { kind: 'question', body: questionBody(c.questionDrawn), path: [], owner: c.key, state: c.questionDrawn };
+    if (c.confirmDrawn) return { kind: 'confirm', body: confirmBody(c.confirmDrawn), path: [], owner: c.key, request: c.confirmDrawn, ...(c.confirmDrawn.identity ? { identity: c.confirmDrawn.identity } : {}) };
+    if (c.questionDrawn) return { kind: 'question', body: questionBody(c.questionDrawn), path: [], owner: c.key, state: c.questionDrawn, ...(c.questionDrawn.identity ? { identity: c.questionDrawn.identity } : {}) };
     const offered = c.offered();
     if (!offered) return null;
-    return offered.kind === 'confirm'
-      ? { kind: 'confirm', body: confirmBody(offered.request), path: offered.path, owner: offered.owner.key, request: offered.request }
-      : { kind: 'user', body: offered.request.text, path: offered.path, owner: offered.owner.key, state: offered.request.state };
+    if (offered.kind === 'confirm') {
+      return { kind: 'confirm', body: confirmBody(offered.request), path: offered.path, owner: offered.owner.key, request: offered.request, ...(offered.request.identity ? { identity: offered.request.identity } : {}) };
+    }
+    const identity = offered.request.identity ?? offered.request.state.identity;
+    return { kind: 'user', body: offered.request.text, path: offered.path, owner: offered.owner.key, state: offered.request.state, ...(identity ? { identity } : {}) };
   }
 
   // The drawn state beyond the list: the `ConversationSnapshot` fields the chat renders,

@@ -306,20 +306,20 @@ export class SocketBrainClient implements BrainClient {
   // The answer verbs: each goes out ONCE and its reply says the ask's fate. An answer
   // frame the connection dies with is never repeated; its caller is told the verb was
   // lost, in the verb's own name, rather than left waiting.
-  answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string }): Promise<AnswerOutcome> {
-    return this.answerOp('answerConfirm', { op: 'answerConfirm', id, ok, ...(opts?.by ? { by: opts.by } : {}), ...(opts?.node ? { node: opts.node } : {}) });
+  answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string; askId?: string }): Promise<AnswerOutcome> {
+    return this.answerOp('answerConfirm', { op: 'answerConfirm', id, ok, ...(opts?.by ? { by: opts.by } : {}), ...(opts?.node ? { node: opts.node } : {}), ...(opts?.askId ? { askId: opts.askId } : {}) });
   }
-  answerAsk(id: string, text: string): Promise<AnswerOutcome> {
-    return this.answerOp('answerAsk', { op: 'answerAsk', id, text });
+  answerAsk(id: string, text: string, opts?: { askId?: string }): Promise<AnswerOutcome> {
+    return this.answerOp('answerAsk', { op: 'answerAsk', id, text, ...(opts?.askId ? { askId: opts.askId } : {}) });
   }
-  setQuestion(id: string, state: AskState): Promise<AnswerOutcome> {
-    return this.answerOp('setQuestion', { op: 'setQuestion', id, state });
+  setQuestion(id: string, state: AskState, opts?: { askId?: string }): Promise<AnswerOutcome> {
+    return this.answerOp('setQuestion', { op: 'setQuestion', id, state, ...(opts?.askId ? { askId: opts.askId } : {}) });
   }
-  answerQuestion(id: string, state: AskState): Promise<AnswerOutcome> {
-    return this.answerOp('answerQuestion', { op: 'answerQuestion', id, state });
+  answerQuestion(id: string, state: AskState, opts?: { askId?: string }): Promise<AnswerOutcome> {
+    return this.answerOp('answerQuestion', { op: 'answerQuestion', id, state, ...(opts?.askId ? { askId: opts.askId } : {}) });
   }
-  stepParentAsk(id: string, state: AskState, opts?: { node?: string }): Promise<AnswerOutcome> {
-    return this.answerOp('stepParentAsk', { op: 'stepParentAsk', id, state, ...(opts?.node ? { node: opts.node } : {}) });
+  stepParentAsk(id: string, state: AskState, opts?: { node?: string; askId?: string }): Promise<AnswerOutcome> {
+    return this.answerOp('stepParentAsk', { op: 'stepParentAsk', id, state, ...(opts?.node ? { node: opts.node } : {}), ...(opts?.askId ? { askId: opts.askId } : {}) });
   }
   // A client read a session's end: the picker's `done` moves to `idle`. The daemon's
   // answer says applied or refused, in its own words.
@@ -701,8 +701,8 @@ export class SocketBrainClient implements BrainClient {
     });
   }
 
-  // The chat's own question wizard is not carried over the daemon yet: the request is
-  // refused with that in so many words (the flow that asked may show it), never dropped.
+  // The chat's own question wizard: the request parks the ask on the daemon and answers
+  // when whoever holds it settles it. The reply carries the settled state.
   askUser(id: string, questions: AskQuestion[]): Promise<AskState> {
     return new Promise<AskState>((resolve, reject) => {
       const n = ++this.seq;

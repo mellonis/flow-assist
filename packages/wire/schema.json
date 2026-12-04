@@ -36,6 +36,9 @@
     "AnswerAskRequest": {
       "additionalProperties": {},
       "properties": {
+        "askId": {
+          "type": "string"
+        },
         "id": {
           "type": "string"
         },
@@ -64,6 +67,9 @@
     "AnswerConfirmRequest": {
       "additionalProperties": {},
       "properties": {
+        "askId": {
+          "type": "string"
+        },
         "by": {
           "enum": [
             "person",
@@ -150,6 +156,9 @@
     "AnswerQuestionRequest": {
       "additionalProperties": {},
       "properties": {
+        "askId": {
+          "type": "string"
+        },
         "id": {
           "type": "string"
         },
@@ -234,10 +243,13 @@
     },
     "AskData": {
       "additionalProperties": {},
-      "description": "What waits for the person in a conversation.",
+      "description": "What waits for the person in a conversation, with the ask's identity.",
       "properties": {
         "body": {
           "type": "string"
+        },
+        "identity": {
+          "$ref": "#/$defs/AskIdentity"
         },
         "kind": {
           "enum": [
@@ -336,6 +348,9 @@
         "id": {
           "type": "string"
         },
+        "identity": {
+          "$ref": "#/$defs/AskIdentity"
+        },
         "kind": {
           "enum": [
             "confirm",
@@ -354,6 +369,23 @@
         "id",
         "kind",
         "body"
+      ],
+      "type": "object"
+    },
+    "AskIdentity": {
+      "additionalProperties": {},
+      "description": "An ask's identity, presented back by a client that lost its turn.",
+      "properties": {
+        "askId": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "askId",
+        "at"
       ],
       "type": "object"
     },
@@ -399,7 +431,7 @@
     },
     "AskState": {
       "additionalProperties": {},
-      "description": "The question wizard's state, stepped key by key.",
+      "description": "The question wizard's state, stepped key by key, with the ask's identity.",
       "properties": {
         "answers": {
           "items": {
@@ -418,6 +450,9 @@
             "$ref": "#/$defs/AskDraft"
           },
           "type": "array"
+        },
+        "identity": {
+          "$ref": "#/$defs/AskIdentity"
         },
         "index": {
           "type": "number"
@@ -1339,7 +1374,7 @@
     },
     "PendingConfirm": {
       "additionalProperties": {},
-      "description": "A y/n waiting on a write, as its block draws it.",
+      "description": "A y/n waiting on a write, as its block draws it, with the ask's identity.",
       "properties": {
         "args": {
           "type": "string"
@@ -1352,6 +1387,9 @@
         },
         "hint": {
           "type": "string"
+        },
+        "identity": {
+          "$ref": "#/$defs/AskIdentity"
         },
         "input": {
           "type": "string"
@@ -2028,6 +2066,9 @@
     "SetQuestionRequest": {
       "additionalProperties": {},
       "properties": {
+        "askId": {
+          "type": "string"
+        },
         "id": {
           "type": "string"
         },
@@ -2362,6 +2403,9 @@
     "StepParentAskRequest": {
       "additionalProperties": {},
       "properties": {
+        "askId": {
+          "type": "string"
+        },
         "id": {
           "type": "string"
         },

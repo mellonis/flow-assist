@@ -188,6 +188,72 @@ test('a confirm ask arrives as an ask event and answerConfirm resolves it', asyn
   expect(model.requests).toHaveLength(2);
 });
 
+test('an ask carries its identity: a wrong askId is stale and the one it names answers the same ask', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'ask_user', args: { questions: [{ question: 'which one?', options: [{ label: 'alpha' }, { label: 'beta' }] }] } }],
+    [{ text: 'beta it is' }],
+  );
+  const { rig, client, conv, id } = clientOn(model);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+
+  await client.send(id, 'ask me');
+  await rig.until(() => !!client.snapshot().conversations[0]?.ask, 5_000);
+  const ask = client.snapshot().conversations[0]!.ask!;
+  expect(ask).toMatchObject({ kind: 'question', identity: { askId: expect.any(String), at: expect.any(String) } });
+  // The event says the same identity the read side does: a client that caught only one of
+  // them can present the ask back.
+  const event = events.find((e): e is Extract<BrainEvent, { type: 'ask' }> => e.type === 'ask' && e.kind === 'question')!;
+  expect(event.identity).toEqual(ask.identity);
+
+  const submitted = askKey(ask.state!, { name: '2' });
+  // An askId that is not the waiting ask settles nothing, and the ask stays.
+  expect(await client.answerQuestion(id, submitted, { askId: 'ask-not-this-one' })).toEqual({ ok: 'stale' });
+  expect(client.snapshot().conversations[0]!.ask?.identity?.askId).toBe(ask.identity!.askId);
+  // The id the ask carries answers it; first submit wins, and the second is stale.
+  expect(await client.answerQuestion(id, submitted, { askId: ask.identity!.askId })).toEqual({ ok: 'applied' });
+  expect(await client.answerQuestion(id, submitted, { askId: ask.identity!.askId })).toEqual({ ok: 'stale' });
+  await rig.until(() => !conv.busy, 5_000);
+  const result = (model.requests[1]!.messages as { role: string; content?: string }[]).find((m) => m.role === 'tool');
+  expect(String(result?.content)).toContain('beta');
+});
+
+test('a y/n carries its identity too: a stale askId leaves it waiting and one mark settles it', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'run_command', args: { command: 'echo once-for-ask-id' } }], [{ text: 'done' }]);
+  const { rig, client, conv, id } = clientOn(model);
+
+  await client.send(id, 'run it');
+  await rig.until(() => !!client.snapshot().conversations[0]?.ask, 5_000);
+  const ask = client.snapshot().conversations[0]!.ask!;
+  expect(ask).toMatchObject({ kind: 'confirm', identity: { askId: expect.any(String), at: expect.any(String) } });
+
+  expect(await client.answerConfirm(id, true, { askId: 'ask-not-this-one' })).toEqual({ ok: 'stale' });
+  expect(conv.confirm).not.toBeNull();
+  // One ask, one mark: the id it carries settles it, and a second answer is stale.
+  expect(await client.answerConfirm(id, true, { askId: ask.identity!.askId })).toEqual({ ok: 'applied' });
+  expect(await client.answerConfirm(id, true, { askId: ask.identity!.askId })).toEqual({ ok: 'stale' });
+  await rig.until(() => !conv.busy, 5_000);
+  expect(model.requests).toHaveLength(2);
+});
+
+test('askUser parks a question with its identity and resolves when the ask is answered', async () => {
+  const model = new ScriptedModel();
+  const { rig, client, id } = clientOn(model);
+
+  const asked = client.askUser(id, [{ question: 'your own words?', options: [] }]);
+  await rig.until(() => !!client.snapshot().conversations[0]?.ask, 5_000);
+  const ask = client.snapshot().conversations[0]!.ask!;
+  expect(ask).toMatchObject({ kind: 'question', identity: { askId: expect.any(String) } });
+
+  const submitted = askKey(askKey(ask.state!, { name: 'paste', text: 'mine' }), { name: 'return' });
+  expect(await client.answerQuestion(id, submitted, { askId: ask.identity!.askId })).toEqual({ ok: 'applied' });
+  const done = await asked;
+  expect(done.done).toBe(true);
+  expect(done.answers[0]?.other).toBe('mine');
+});
+
 test('a child’s tree move and parked question invalidate the cached snapshot and reach the client', async () => {
   const model = new ScriptedModel();
   subScript(model).script([{ tool: 'ask_parent', args: { question: 'which one?' } }], [{ text: 'done' }]);
@@ -343,6 +409,10 @@ test('a node-scoped step settles the wait it names, and a second submit is stale
   expect(state.questions[0]?.question).toBe('which one?');
   const submitted = askKey(askKey(state, { name: 'paste', text: 'the other one' }), { name: 'return' });
   expect(submitted.done).toBe(true);
+  // The child's ask carries its identity, and another id settles nothing.
+  expect(info.ask!.identity).toMatchObject({ askId: expect.any(String), at: expect.any(String) });
+  expect(await client.stepParentAsk(id, submitted, { node: child.key, askId: 'ask-not-this-one' })).toEqual({ ok: 'stale' });
+  expect(child.parentAsk).not.toBeNull();
 
   expect(await client.stepParentAsk(id, submitted, { node: child.key })).toEqual({ ok: 'applied' });
   await rig.until(() => model.requests.some((r) => resultsOf(r).some((t) => t.includes('The person answered: the other one'))), 5_000);

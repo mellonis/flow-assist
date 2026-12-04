@@ -928,6 +928,38 @@ test('an answer’s raw reply states the ask’s fate: applied, stale, refused �
   expect(JSON.stringify(model.requests[1]!.messages)).toContain('alpha please');
 }, 30_000);
 
+test('askUser crosses the wire: another client answers the parked question by its askId, the asker reads the state', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  const daemon = startDaemon(model);
+  const asker = connect(daemon);
+  const answerer = connect(daemon);
+  const events: BrainEvent[] = [];
+  answerer.events((ev) => events.push(ev));
+
+  // A live conversation for the question to park in; the wizard itself spends no turn.
+  const { id } = await asker.newSession();
+  const asked = asker.askUser(id, [{ question: 'which one?', header: 'Pick', options: [{ label: 'alpha' }, { label: 'beta' }] }]);
+  await settleUntil(() => answerer.snapshot().conversations.some((c) => c.id === id && c.ask?.kind === 'question'), 20_000);
+  const ask = answerer.snapshot().conversations.find((c) => c.id === id)!.ask!;
+  expect(ask.identity).toMatchObject({ askId: expect.any(String), at: expect.any(String) });
+  // The ask event carries the same identity the read side does.
+  const event = events.find((e): e is Extract<BrainEvent, { type: 'ask' }> => e.type === 'ask' && e.id === id && e.kind === 'question')!;
+  expect(event.identity).toEqual(ask.identity);
+
+  const submitted = askKey(ask.state!, { name: '1' });
+  // An askId that is not the waiting ask settles nothing; the one the ask names settles
+  // it, and the asking client's request answers with the state the wizard ended in.
+  expect(await answerer.answerQuestion(id, submitted, { askId: 'ask-not-this-one' })).toEqual({ ok: 'stale' });
+  expect(await answerer.answerQuestion(id, submitted, { askId: ask.identity!.askId })).toEqual({ ok: 'applied' });
+  const settled = await asked;
+  expect(settled.done).toBe(true);
+  expect(settled.answers[0]?.labels).toEqual(['alpha']);
+  // One ask, one mark: the wait is gone and a second answer is stale.
+  await settleUntil(() => answerer.snapshot().conversations.find((c) => c.id === id)?.ask === null, 10_000);
+  expect(await answerer.answerQuestion(id, submitted, { askId: ask.identity!.askId })).toEqual({ ok: 'stale' });
+}, 30_000);
+
 test('a malformed y/n answer is refused by name, and the call behind it never runs', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());
@@ -1154,9 +1186,6 @@ test('a /skill send crosses the wire, and a verb the wire cannot carry is answer
   await settleUntil(() => model.requests.length === 1);
   expect(lastUser(model.requests[0]!)).toBe('SKILL BODY\n/skill demo');
 
-  // A verb the daemon cannot carry says so, naming itself — never a silent no-op.
-  const asked = await rawLine(daemon.socket, { n: 7, op: 'askUser', questions: [{ question: 'value?', options: [] }] });
-  expect(asked).toEqual({ n: 7, ok: false, error: 'askUser is unavailable over the daemon' });
   // `answerConfirm` carries `person` and `dismiss` (the dismissal pin is "dismiss never
   // grants consent"); a settlement it does not carry is refused by name.
   const dismissed = await rawLine(daemon.socket, { n: 8, op: 'answerConfirm', id: 'skillful', ok: false, by: 'reset' });

@@ -49,6 +49,13 @@ const QueuedData = z.looseObject({
   image: z.boolean().optional(),
 }).meta({ id: 'QueuedData', description: 'A message the person sent while something ran, whether it was held to the turn end, and whether it names an image.' });
 
+// An ask's identity: the smallest thing a client can present back after losing its turn.
+// `at` is when the ask parked, `askId` is opaque and unique across a brain's restarts.
+const AskIdentity = z.looseObject({
+  askId: z.string(),
+  at: z.string(),
+}).meta({ id: 'AskIdentity', description: "An ask's identity, presented back by a client that lost its turn." });
+
 const AskOption = z.looseObject({
   label: z.string(),
   description: z.string().optional(),
@@ -82,7 +89,8 @@ const AskState = z.looseObject({
   answers: z.array(AskAnswer),
   done: z.boolean(),
   cancelled: z.boolean(),
-}).meta({ id: 'AskState', description: "The question wizard's state, stepped key by key." });
+  identity: AskIdentity.optional(),
+}).meta({ id: 'AskState', description: "The question wizard's state, stepped key by key, with the ask's identity." });
 
 // A y/n waiting on a write, as its block draws it.
 const PendingConfirm = z.looseObject({
@@ -95,7 +103,8 @@ const PendingConfirm = z.looseObject({
   hint: z.string().optional(),
   whole: z.boolean().optional(),
   at: z.number(),
-}).meta({ id: 'PendingConfirm', description: 'A y/n waiting on a write, as its block draws it.' });
+  identity: AskIdentity.optional(),
+}).meta({ id: 'PendingConfirm', description: "A y/n waiting on a write, as its block draws it, with the ask's identity." });
 
 // What waits for the person: a y/n, the model's `ask_user`, or a child's question.
 const AskData = z.looseObject({
@@ -105,7 +114,8 @@ const AskData = z.looseObject({
   owner: z.string(),
   request: PendingConfirm.optional(),
   state: AskState.optional(),
-}).meta({ id: 'AskData', description: 'What waits for the person in a conversation.' });
+  identity: AskIdentity.optional(),
+}).meta({ id: 'AskData', description: "What waits for the person in a conversation, with the ask's identity." });
 
 const Activity = z.looseObject({
   label: z.string(),
@@ -266,7 +276,13 @@ const InteractiveRecord = z.looseObject({
 
 const RowsEvent = z.looseObject({ type: z.literal('rows'), id: z.string(), rows: z.array(RowData) }).meta({ id: 'RowsEvent' });
 const TurnEndEvent = z.looseObject({ type: z.literal('turn-end'), id: z.string(), end: EndData }).meta({ id: 'TurnEndEvent' });
-const AskEvent = z.looseObject({ type: z.literal('ask'), id: z.string(), kind: z.enum(['confirm', 'question', 'user']), body: z.string() }).meta({ id: 'AskEvent' });
+const AskEvent = z.looseObject({
+  type: z.literal('ask'),
+  id: z.string(),
+  kind: z.enum(['confirm', 'question', 'user']),
+  body: z.string(),
+  identity: AskIdentity.optional(),
+}).meta({ id: 'AskEvent' });
 const AskDoneEvent = z.looseObject({ type: z.literal('ask-done'), id: z.string(), ok: z.boolean().nullable() }).meta({ id: 'AskDoneEvent' });
 const ToastEvent = z.looseObject({ type: z.literal('toast'), text: z.string() }).meta({ id: 'ToastEvent' });
 // One item of what the person's screens show now (`chatContext`): a label and its text,
@@ -381,17 +397,20 @@ const EventsRequest = request({ op: z.literal('events') }).meta({ id: 'EventsReq
 // and today's behaviour), and a declared one that is not the person's is refused.
 const SendRequest = request({ op: z.literal('send'), id: z.string(), text: z.string(), opts: SendOpts.optional(), origin: WriteOrigin.optional() }).meta({ id: 'SendRequest' });
 const StopRequest = request({ op: z.literal('stop'), id: z.string(), key: z.string() }).meta({ id: 'StopRequest' });
+// An answer may present the ask's identity back (`askId`): a client that lost its turn
+// proves which ask it answers, and an ask that is gone or another one answers `stale`.
 const AnswerConfirmRequest = request({
   op: z.literal('answerConfirm'),
   id: z.string(),
   ok: z.boolean(),
   by: z.enum(['person', 'dismiss']).optional(),
   node: z.string().optional(),
+  askId: z.string().optional(),
 }).meta({ id: 'AnswerConfirmRequest' });
-const AnswerAskRequest = request({ op: z.literal('answerAsk'), id: z.string(), text: z.string() }).meta({ id: 'AnswerAskRequest' });
-const SetQuestionRequest = request({ op: z.literal('setQuestion'), id: z.string(), state: AskState }).meta({ id: 'SetQuestionRequest' });
-const AnswerQuestionRequest = request({ op: z.literal('answerQuestion'), id: z.string(), state: AskState }).meta({ id: 'AnswerQuestionRequest' });
-const StepParentAskRequest = request({ op: z.literal('stepParentAsk'), id: z.string(), state: AskState, node: z.string().optional() }).meta({ id: 'StepParentAskRequest' });
+const AnswerAskRequest = request({ op: z.literal('answerAsk'), id: z.string(), text: z.string(), askId: z.string().optional() }).meta({ id: 'AnswerAskRequest' });
+const SetQuestionRequest = request({ op: z.literal('setQuestion'), id: z.string(), state: AskState, askId: z.string().optional() }).meta({ id: 'SetQuestionRequest' });
+const AnswerQuestionRequest = request({ op: z.literal('answerQuestion'), id: z.string(), state: AskState, askId: z.string().optional() }).meta({ id: 'AnswerQuestionRequest' });
+const StepParentAskRequest = request({ op: z.literal('stepParentAsk'), id: z.string(), state: AskState, node: z.string().optional(), askId: z.string().optional() }).meta({ id: 'StepParentAskRequest' });
 const MarkReadRequest = request({ op: z.literal('markRead'), id: z.string() }).meta({ id: 'MarkReadRequest' });
 // The picker's session list and its writes: the brain reads the list and holds the
 // sessions' locks; `moveToProject` names the project's mirror or null for the top level.

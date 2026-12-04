@@ -163,6 +163,9 @@ export interface AskData {
   owner: string;
   request?: import('../assistant/conversation-types.js').PendingConfirm;
   state?: import('../assistant/ask.js').AskState;
+  // The ask's identity, stamped when it parked: a client that lost its turn presents it
+  // back, so an answer can only settle the ask it actually saw.
+  identity?: import('../assistant/ask.js').AskIdentity;
 }
 
 // The drawn state of a conversation beyond its transcript and the list's fields: the
@@ -288,7 +291,7 @@ export type ScreenOpenedResult = { ok: true; deferred?: boolean; text: string } 
 export type BrainEvent =
   | { type: 'rows'; id: string; rows: RowData[] }
   | { type: 'turn-end'; id: string; end: EndData }
-  | { type: 'ask'; id: string; kind: 'confirm' | 'question' | 'user'; body: string }
+  | { type: 'ask'; id: string; kind: 'confirm' | 'question' | 'user'; body: string; identity?: import('../assistant/ask.js').AskIdentity }
   // A host ask the client parked (`askConfirm`) is settled — by its answer, or by a stop
   // or reset that closed it. `ok`: the person's key, or null — nobody consented (a
   // dismissal or a close never grants consent).
@@ -406,20 +409,23 @@ export interface BrainClient {
   // grants consent — whatever `ok` says, the call behind it does not run (the skill y/n's
   // Esc gives the person's line back). `node` scopes the answer the way the chat's watch
   // does: the oldest y/n parked in that tree node or below it (the whole tree without
-  // `node`). The outcome says what happened to the ask: first submit wins.
-  answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string }): Promise<AnswerOutcome>;
+  // `node`). The outcome says what happened to the ask: first submit wins, and an
+  // `askId` that is not the waiting ask answers `stale`.
+  answerConfirm(id: string, ok: boolean, opts?: { by?: 'person' | 'dismiss'; node?: string; askId?: string }): Promise<AnswerOutcome>;
   // The person's words instead of a step through the keys: the conversation's own
   // question (the model's `ask_user`), else the question a child parked below it, else —
-  // when the conversation itself is the one asking — its own parent ask.
-  answerAsk(id: string, text: string): Promise<AnswerOutcome>;
+  // when the conversation itself is the one asking — its own parent ask. An `askId`
+  // names the ask an answer belongs to; another (or a gone) ask answers `stale`.
+  answerAsk(id: string, text: string, opts?: { askId?: string }): Promise<AnswerOutcome>;
   // The question wizard, stepped key by key (`src/assistant/ask.ts`): `setQuestion`
   // moves the state as it stands on screen, `answerQuestion` submits it. The FIRST
-  // submit settles the question and records one row for it; a second is stale.
-  setQuestion(id: string, state: import('../assistant/ask.js').AskState): Promise<AnswerOutcome>;
-  answerQuestion(id: string, state: import('../assistant/ask.js').AskState): Promise<AnswerOutcome>;
+  // submit settles the question and records one row for it; a second is stale, and an
+  // `askId` that is not the waiting question is stale too.
+  setQuestion(id: string, state: import('../assistant/ask.js').AskState, opts?: { askId?: string }): Promise<AnswerOutcome>;
+  answerQuestion(id: string, state: import('../assistant/ask.js').AskState, opts?: { askId?: string }): Promise<AnswerOutcome>;
   // A question a child parked for the person (`ask_parent`): the same step/submit pair,
   // scoped by `node` as `answerConfirm` is; a submitted state settles the child's wait.
-  stepParentAsk(id: string, state: import('../assistant/ask.js').AskState, opts?: { node?: string }): Promise<AnswerOutcome>;
+  stepParentAsk(id: string, state: import('../assistant/ask.js').AskState, opts?: { node?: string; askId?: string }): Promise<AnswerOutcome>;
   // A client read a session's end: the picker's `done` (an answer nobody has shown since
   // it came) moves to `idle`. The answer, its time and the transcript are untouched — the
   // read mark is only `seenAt` moving past `answeredAt`.
@@ -544,8 +550,8 @@ export interface BrainClient {
   // or null — a dismissal or a close never grants consent.
   askConfirm(id: string, request: { title: string; line: string; hint: string }, name?: 'agent' | 'skill'): Promise<boolean | null>;
   // A question the chat's own flows open on a conversation (`Conversation.askUser`), the
-  // person's answers as the wizard ends. The daemon does not carry this verb yet and
-  // answers with its name; the in-process client asks its brain.
+  // person's answers as the wizard ends. It parks on the brain and answers when whoever
+  // holds the ask settles it; the ask's identity rides the read side and the `ask` event.
   askUser(id: string, questions: import('../assistant/ask.js').AskQuestion[]): Promise<import('../assistant/ask.js').AskState>;
 }
 

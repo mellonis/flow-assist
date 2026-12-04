@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { askKey, askPageCount, askResult, askRows, askShown, askStart, askSubmitRows, askTabs, parseAskArgs, type AskDraft, type AskState } from '../ask';
+import { askKey, askPageCount, askResult, askRows, askShown, askStart, askSubmitRows, askTabs, newAskIdentity, parseAskArgs, type AskDraft, type AskState } from '../ask';
+import { askClock } from '../child-ask-guard';
 
 // Key names are the ones flowtty's decoder really produces — checked against
 // `decodeKeys`: the space bar is ' ' (there is no 'space'), Enter is 'return'
@@ -10,6 +11,22 @@ const press = (state: AskState, ...names: string[]) => names.reduce((s, name) =>
 const type = (state: AskState, text: string) => [...text].reduce((s, c) => askKey(s, { name: c }), state);
 // The working state of the page on screen (`AskState` holds one `AskDraft` per question).
 const draft = (state: AskState): AskDraft => state.drafts[state.index]!;
+
+test('an ask identity is seeded by the clock a test moves', () => {
+  const realNow = askClock.now;
+  askClock.now = () => 1_700_000_000_000;
+  try {
+    const first = newAskIdentity();
+    const second = newAskIdentity();
+    // The parked-at is the clock's own reading, in the wire's ISO spelling.
+    expect(first.at).toBe(new Date(1_700_000_000_000).toISOString());
+    // Two asks from one millisecond apart still have names of their own.
+    expect(first.askId).not.toBe(second.askId);
+    expect(first.askId.startsWith('ask-')).toBe(true);
+  } finally {
+    askClock.now = realNow;
+  }
+});
 
 const one = {
   questions: [{

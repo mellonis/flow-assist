@@ -13,6 +13,7 @@ import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../
 import { ScriptedModel, bootApp, settle as settleUi } from './helpers/scripted';
 import { listTree } from './helpers/session-files';
 
+import type { BrainClient } from '../server/protocol.ts';
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
 // The plan is module-level state: leave none behind for the suites that follow.
@@ -108,6 +109,61 @@ test.each([[110, 40, 'window'], [100, 22, 'window'], [100, 22, 'panel']] as cons
     expect(backend.lastFrame).toContain('→ merge');
   }
   handle.unmount();
+});
+
+test('an answer to an ask another consumer settled is said quietly, never silently dropped', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'ask_user', args: { questions: [{ question: 'Which branch?', options: [{ label: 'master' }, { label: 'develop' }] }] } }],
+    [{ text: 'Fine.' }],
+  );
+  // The client lost its turn: the ask was settled elsewhere, and its answer's verbs say so.
+  const staleAnswers = (local: BrainClient): BrainClient => new Proxy(local, {
+    get(target, prop, receiver) {
+      if (prop === 'answerQuestion') return () => Promise.resolve({ ok: 'stale' } as const);
+      const value = Reflect.get(target, prop, receiver) as unknown;
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+  const ui = await bootApp(model, 110, 30, undefined, {}, { brainClient: staleAnswers });
+  await ui.press('F');
+  await ui.type('which branch should I use?');
+  await ui.press('return');
+  await settleUi(15);
+  expect(ui.backend.lastFrame).toContain('Which branch?');
+
+  await ui.press('1');
+  await settleUi(10);
+  // The answer's fate is on screen, quietly: the ask was settled by another hand and
+  // nothing was answered twice. The client answered nothing: the question stays the
+  // brain's to settle.
+  expect(ui.backend.lastFrame).toContain('That answer arrived after the ask was settled — nothing was sent twice.');
+  expect(ui.backend.lastFrame).toContain('Which branch?');
+  ui.app.unmount();
+});
+
+test('an answer the brain refuses is said quietly too, in the verb’s own words', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'ask_user', args: { questions: [{ question: 'Which branch?', options: [{ label: 'master' }, { label: 'develop' }] }] } }],
+    [{ text: 'Fine.' }],
+  );
+  const refusing = (local: BrainClient): BrainClient => new Proxy(local, {
+    get(target, prop, receiver) {
+      if (prop === 'answerQuestion') return () => Promise.resolve({ ok: 'refused', error: 'the ask is gone' } as const);
+      const value = Reflect.get(target, prop, receiver) as unknown;
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+  const ui = await bootApp(model, 110, 30, undefined, {}, { brainClient: refusing });
+  await ui.press('F');
+  await ui.type('which branch should I use?');
+  await ui.press('return');
+  await settleUi(15);
+  await ui.press('1');
+  await settleUi(10);
+  expect(ui.backend.lastFrame).toContain('That answer was not taken: the ask is gone');
+  ui.app.unmount();
 });
 
 test('the narration that led into the question reads in full while it waits, and stays so once answered', async () => {

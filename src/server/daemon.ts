@@ -33,7 +33,7 @@ import type { Conversation } from '../assistant/conversation.js';
 import { WRITE_ORIGINS } from '../assistant/conversation-types.js';
 import { acquireLock, defaultPidAlive, lockPath, makeLockToken, readLock, releaseLock, sessionsDir } from '../assistant/sessions.js';
 import { redactDeep, redactSecrets } from '../assistant/secrets.js';
-import type { AskState } from '../assistant/ask.js';
+import type { AskQuestion, AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
 import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
@@ -437,32 +437,41 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             if (typeof req.ok !== 'boolean') { refuseAnswer(peer, n, 'answerConfirm: ok must be true or false'); return; }
             const by = req.by === undefined ? 'person' : String(req.by);
             if (by !== 'person' && by !== 'dismiss') { refuseAnswer(peer, n, `answerConfirm by ${by} is unavailable over the daemon`); return; }
-            const opts: { by?: 'person' | 'dismiss'; node?: string } = {};
+            const opts: { by?: 'person' | 'dismiss'; node?: string; askId?: string } = {};
             if (by === 'dismiss') opts.by = 'dismiss';
             if (typeof req.node === 'string' && req.node) opts.node = req.node;
+            if (typeof req.askId === 'string' && req.askId) opts.askId = req.askId;
             await settle(peer, n, hub!.answerConfirm(id, req.ok, opts));
             return;
           }
-          case 'answerAsk':
-            await settle(peer, n, hub!.answerAsk(id, typeof req.text === 'string' ? req.text : ''));
+          case 'answerAsk': {
+            const opts: { askId?: string } = {};
+            if (typeof req.askId === 'string' && req.askId) opts.askId = req.askId;
+            await settle(peer, n, hub!.answerAsk(id, typeof req.text === 'string' ? req.text : '', opts));
             return;
+          }
           case 'setQuestion': {
             const state = askState(req.state);
             if (!state) { refuseAnswer(peer, n, 'setQuestion: the wizard state is required'); return; }
-            await settle(peer, n, hub!.setQuestion(id, state));
+            const opts: { askId?: string } = {};
+            if (typeof req.askId === 'string' && req.askId) opts.askId = req.askId;
+            await settle(peer, n, hub!.setQuestion(id, state, opts));
             return;
           }
           case 'answerQuestion': {
             const state = askState(req.state);
             if (!state) { refuseAnswer(peer, n, 'answerQuestion: the wizard state is required'); return; }
-            await settle(peer, n, hub!.answerQuestion(id, state));
+            const opts: { askId?: string } = {};
+            if (typeof req.askId === 'string' && req.askId) opts.askId = req.askId;
+            await settle(peer, n, hub!.answerQuestion(id, state, opts));
             return;
           }
           case 'stepParentAsk': {
             const state = askState(req.state);
             if (!state) { refuseAnswer(peer, n, 'stepParentAsk: the wizard state is required'); return; }
-            const opts: { node?: string } = {};
+            const opts: { node?: string; askId?: string } = {};
             if (typeof req.node === 'string' && req.node) opts.node = req.node;
+            if (typeof req.askId === 'string' && req.askId) opts.askId = req.askId;
             await settle(peer, n, hub!.stepParentAsk(id, state, opts));
             return;
           }
@@ -567,11 +576,20 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             answer(peer, n);
             return;
           }
-          case 'askUser':
-            // The chat's own question wizard is not carried over the daemon yet: refused
-            // by name — the flow that wanted it may say so — never a silent no-op.
-            refuse(peer, n, 'askUser is unavailable over the daemon');
+          case 'askUser': {
+            // The chat's own question wizard: parked on the brain, its identity on the read
+            // side and the `ask` event. Whoever holds the ask answers it; the reply carries
+            // the state the wizard settled with. A shape the brain cannot run is refused by
+            // name before it reaches the conversation.
+            if (!id) { refuse(peer, n, 'askUser: an id is required'); return; }
+            if (!Array.isArray(req.questions) || req.questions.some((q) => !q || typeof q !== 'object' || Array.isArray(q))) {
+              refuse(peer, n, 'askUser: questions must be a list of question objects');
+              return;
+            }
+            const settled = redactDeep(await hub!.askUser(id, req.questions as AskQuestion[]));
+            answer(peer, n, { state: settled });
             return;
+          }
           case 'enqueue': {
             const voice = personVoice('enqueue', req.origin);
             if (voice) { refuse(peer, n, voice); return; }

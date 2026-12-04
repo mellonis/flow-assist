@@ -4,7 +4,7 @@ import type { PreloadedSkill } from './agent-skills.js';
 import type { AgentOpts, AgentResult, ChatMessage } from './agent.js';
 import type { ChildSlots } from './registry.js';
 import type { JobKilledBy, JobSpec, ShellJob, ShellJobs } from './shell-job.js';
-import type { AskState } from './ask.js';
+import type { AskIdentity, AskState } from './ask.js';
 import type { AutoMode } from './auto.js';
 import type { ContextItem } from './screen-context.js';
 import type { TurnPart } from './step.js';
@@ -133,11 +133,11 @@ export interface TurnEnd {
 // (`name: 'config'`), which brings its own title, hint and whole-text flag.
 // `at` is when it was parked (ms since the epoch, never repeated within a process), which
 // orders the requests of a conversation's children oldest first.
-export interface PendingConfirm { name: string; args: string; command?: string; line?: string; input?: string; title?: string; hint?: string; whole?: boolean; at: number }
+export interface PendingConfirm { name: string; args: string; command?: string; line?: string; input?: string; title?: string; hint?: string; whole?: boolean; at: number; identity?: AskIdentity }
 
 // A question a task or a subagent put to the conversation that started it (`ask_parent`),
 // as the events and the tree show it. `at` orders it against the y/n parked in the same tree.
-export interface ParentAskInfo { id: string; text: string; at: number }
+export interface ParentAskInfo { id: string; text: string; at: number; identity?: AskIdentity }
 
 // A question for the person as the chat draws it: the one-item free-text ask the person
 // steps with the `ask_user` keys, held in the child that asked.

@@ -22,8 +22,21 @@
 
 import { editorReducer } from '@flowtty/core';
 import { isPrintable } from '@flowtty/core';
+import { askClock } from './child-ask-guard.js';
 
 export interface AskOption { label: string; description?: string }
+
+// An ask's identity: the smallest thing a client can present back after losing its turn.
+// `at` is when the ask parked, `askId` is opaque and unique across a brain's restarts.
+export interface AskIdentity { askId: string; at: string }
+
+// The clock a test moves is the identity's seed too: an ask parked at a known moment has
+// a known `at`, and the per-process sequence keeps two asks from one millisecond apart.
+let askSeq = 0;
+export function newAskIdentity(): AskIdentity {
+  const now = askClock.now();
+  return { askId: `ask-${now.toString(36)}-${++askSeq}`, at: new Date(now).toISOString() };
+}
 export interface AskQuestion { question: string; header?: string; options: AskOption[]; multiSelect?: boolean }
 export interface AskAnswer { question: string; labels: string[]; other?: string }
 
@@ -80,6 +93,9 @@ export interface AskState {
   answers: AskAnswer[];
   done: boolean;
   cancelled: boolean;
+  // The ask this wizard belongs to, when it is a live ask rather than a pure state: the
+  // client presents it back so a late answer cannot settle another question.
+  identity?: AskIdentity;
 }
 
 // A question with no options is a free-text question: its field is open from the start, so

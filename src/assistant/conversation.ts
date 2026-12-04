@@ -2,7 +2,7 @@
 // waits, the session it is saved as. The chat draws one and drives it (AGENTS.md, "The chat — the contracts").
 import crypto from 'node:crypto';
 import { apiHistory, requestTools, type ChatMessage, type TokenUsage } from './agent.js';
-import { askShown, askStart, type AskQuestion, type AskState } from './ask.js';
+import { askShown, askStart, newAskIdentity, type AskIdentity, type AskQuestion, type AskState } from './ask.js';
 import type { AutoMode } from './auto.js';
 import { btwAnswer, btwCutHolds, btwCutMark, btwMode, btwTimeoutError, btwWrap, cleanCutApi, closeOpenTurn, BTW_CLOSED_ERROR, BTW_TIMEOUT_MS, type BtwCut } from './btw.js';
 import { childPolicy, parkedAt, type ConfirmPolicy } from './confirm-policy.js';
@@ -288,7 +288,7 @@ export class Conversation {
   liveSeen = new Set<string>();
   liveTimer: ReturnType<typeof setTimeout> | null = null;
   confirm: { name: string; args: string; input?: string; resolve: (ok: boolean, by?: 'person' | 'stop' | 'reset' | 'dismiss') => void } | null = null;   // a write's y/n, or the settings guard's (`name: 'config'`)
-  question: { state: AskState; resolve: (done: AskState) => void } | null = null;
+  question: { state: AskState; identity: AskIdentity; resolve: (done: AskState) => void } | null = null;
   // The question this task or subagent put to the conversation that started it, until it
   // is answered (`ask_parent`): one at a time. It counts as a wait, as a y/n does.
   parentAsk: (ChildQuestion & { resolve: (answer: string) => void }) | null = null;
@@ -483,8 +483,14 @@ export class Conversation {
     this.changed();
   }
   setBusyDrawn(on: boolean): void { this.draw('busyDrawn', on, true); }
-  drawConfirm(p: PendingConfirm | null): void { this.draw('confirmDrawn', p, true); }
-  drawQuestion(q: AskState | null): void { this.draw('questionDrawn', q, true); }
+  // An ask parks with its identity: the client presents it back so a late answer cannot
+  // settle another ask — or one that is gone.
+  drawConfirm(p: PendingConfirm | null): void {
+    this.draw('confirmDrawn', p && !p.identity ? { ...p, identity: newAskIdentity() } : p, true);
+  }
+  drawQuestion(q: AskState | null): void {
+    this.draw('questionDrawn', q && !q.identity ? { ...q, identity: newAskIdentity() } : q, true);
+  }
   get status(): ConversationStatus {
     if (this.confirm || this.question || this.parentAsk) return 'waiting';
     if (this.busy) return 'working';
@@ -1773,10 +1779,11 @@ export class Conversation {
   // whoever settles it with `answerParentAsk`.
   askParent(text: string): Promise<string> {
     if (this.parentAsk) return Promise.resolve('ask_parent: a question is already waiting for its answer');
-    const info: ParentAskInfo = { id: `ask-${++parentAskSeq}`, text, at: parkedAt() };
+    const identity = newAskIdentity();
+    const info: ParentAskInfo = { id: `ask-${++parentAskSeq}`, text, at: parkedAt(), identity };
     this.journal({ t: 'ask-parent', id: info.id, question: text });
     // Parked before the route runs: a route that delivers can settle it before it returns.
-    const state = askStart([{ question: text, header: `from «${this.label}»`, options: [] }]);
+    const state = { ...askStart([{ question: text, header: `from «${this.label}»`, options: [] }]), identity };
     const waiting = new Promise<string>((resolve) => { this.parentAsk = { ...info, state, resolve }; });
     const now = this.routeParentAsk(info);
     if (now) {
@@ -1885,8 +1892,9 @@ export class Conversation {
   // The chat steps the state key by key (src/assistant/ask.ts) and hands it back.
   askUser(questions: AskQuestion[]): Promise<AskState> {
     return new Promise<AskState>((resolve) => {
-      const state = askStart(questions);
-      this.question = { state, resolve };
+      const identity = newAskIdentity();
+      const state = { ...askStart(questions), identity };
+      this.question = { state, identity, resolve };
       this.drawQuestion(state);
       // The chat: a question is answered in the conversation — a pager over it closes.
       this.emit({ type: 'question', state, parked: true });
@@ -1895,8 +1903,9 @@ export class Conversation {
   }
   setQuestion(state: AskState): void {
     if (!this.question) return;
-    this.question.state = state;
-    this.drawQuestion(state);
+    const next = state.identity ? state : { ...state, identity: this.question.identity };
+    this.question.state = next;
+    this.drawQuestion(next);
     this.deps.notify();
   }
   answerQuestion(done: AskState, opts: { record?: boolean } = {}): void {
