@@ -329,7 +329,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // to. A request that is not an object is refused by the verb that wanted it.
     const askState = (raw: unknown): AskState | null =>
       raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as AskState : null;
-    // The questions `askUser` parks: one to four questions, each a question line and a list
+    // The questions `askUser` parks: one or more questions, each a question line and a list
     // of options (a free-text question holds none). A shape the brain cannot run is refused
     // BY NAME (`questions[0].options[1].label is required`), never parked as an empty ask
     // whose body says nothing.

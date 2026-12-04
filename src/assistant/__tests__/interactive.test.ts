@@ -353,7 +353,10 @@ test('the terminal half of !! aborts the brain run when the program or the uploa
     suspend: async (fn) => fn(),
     deps: {
       detect: () => null,
-      spawn: async (_f, args) => { fs.writeFileSync(args[1]!, 'ok\r\n'); return { code: 0, signal: null }; },
+      // No `script`: the argv has no recording file, and the spawn is only a stub —
+      // nothing is written. A write to `args[1]` here would be a file named by the `-c`
+      // body, in the working directory.
+      spawn: async () => ({ code: 0, signal: null }),
       signals: new EventEmitter(),
     },
   });

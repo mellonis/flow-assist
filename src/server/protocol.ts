@@ -829,7 +829,9 @@ export interface BrainClient {
   // nothing. The brain hands the answer to the waiting `ui_open` as it stands.
   screenOpened(id: string, request: string, result: ScreenOpenedResult): Promise<WriteOutcome>;
   // The engine state the screen reads: the plan snapshot, the prompt history, the queued
-  // texts, the auto mode and the shell's working directory, in one answer. A read of a
+  // texts, the auto mode and the shell's directory. It is kept as wire surface until a
+  // WIRE_V bump: the additive law freezes a verb's removal, and no production caller reads
+  // it today — the screen draws the same state from `draw()`'s snapshot. A read of a
   // conversation, never of the environment; a non-session is refused in the verb's name.
   engine(id: string): Promise<EngineState>;
   // How full the conversation's next request would be, as `/context` draws it: the
