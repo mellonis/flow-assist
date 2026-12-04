@@ -1107,9 +1107,12 @@ export function runCommand(c: Conversation, label: string, fn: (signal: AbortSig
     .finally(() => {
       if (c.abort === abort) c.abort = null;
       c.busy = false;
+      // The end this command reports is set BEFORE the busy mark clears: the draw that
+      // first says "nothing runs" carries this end, so the screen's one busy edge reads
+      // the command's own failure and gives its queue back.
+      c.lastEnd = { kind: 'command', outcome: ok ? 'done' : abort.signal.aborted ? 'stopped' : 'failed', ms: Date.now() - c.turnStartedAt, ...(failure ? { error: failure } : {}) };
       c.setBusyDrawn(false);
       c.setToolLabel('');
-      c.lastEnd = { kind: 'command', outcome: ok ? 'done' : abort.signal.aborted ? 'stopped' : 'failed', ms: Date.now() - c.turnStartedAt, ...(failure ? { error: failure } : {}) };
       // The chat: the ticker stops, and a failed command's queue comes back into the
       // field.
       c.emit({ type: 'turn-end', end: c.lastEnd });

@@ -760,6 +760,9 @@ export class Conversation {
           key: child.key, label: child.label, kind: child.kind as TreeNode['kind'], depth, status: s.status,
           latest: s.status === 'working' ? child.toolLabel || child.verb : '', startedAt: s.startedAt, until: s.until, below: 0,
           ...(s.answered ? { answered: true } : {}),
+          // The flag the work strip reads: a request the PERSON can answer, in this node
+          // or below it, even when the watch's draw budget leaves the node out.
+          ...(this.offeredWithin(child) ? { asks: true } : {}),
           ...(child.model ? { model: child.model } : {}),
         };
         out.push(node);
@@ -985,7 +988,7 @@ export class Conversation {
     this.close('park');
     // Its own run reported nothing to count here: the record says how it ended, and what
     // it cost is where its runs said it.
-    this.release({ label: this.label, kind: this.kind as EndedChild['kind'], outcome: 'stopped' });
+    this.release({ node: this.key, label: this.label, kind: this.kind as EndedChild['kind'], outcome: 'stopped' });
   }
   // The conversation that started this one stops counting it; `ended` is what it remembers.
   private release(ended: EndedChild | null): void {
@@ -1475,7 +1478,7 @@ export class Conversation {
       // What waits in its inbox lands as rows first, so its journal and export keep it.
       child.landInbox();
       child.close('park');
-      child.release({ label: spec.label, kind: spec.kind, outcome: r.outcome, ...(r.ms !== undefined ? { ms: r.ms } : {}), ...(r.tokens !== undefined ? { tokens: r.tokens } : {}) });
+      child.release({ node: child.key, label: spec.label, kind: spec.kind, outcome: r.outcome, ...(r.ms !== undefined ? { ms: r.ms } : {}), ...(r.tokens !== undefined ? { tokens: r.tokens } : {}) });
     };
     const run = async (): Promise<ChildResult> => {
       // A child runs once: a second `run` sends nothing on the closed child.
@@ -1512,7 +1515,7 @@ export class Conversation {
         // watches the count reach 0 finds the result already in. Untracked even when the
         // delivery throws, so a child is never counted forever. A subagent that goes on
         // stays counted until it ends.
-        if (!goesOn) child.release(stopped ? null : { label: spec.label, kind: spec.kind, outcome: r.outcome, ...(r.ms !== undefined ? { ms: r.ms } : {}), ...(r.tokens !== undefined ? { tokens: r.tokens } : {}) });
+        if (!goesOn) child.release(stopped ? null : { node: child.key, label: spec.label, kind: spec.kind, outcome: r.outcome, ...(r.ms !== undefined ? { ms: r.ms } : {}), ...(r.tokens !== undefined ? { tokens: r.tokens } : {}) });
       }
       if (goesOn) afterAnswer(r.outcome === 'answer');
       return { ...r, delivered, ...(landedIn ? { landedIn } : {}), ...(stopped ? { stoppedWithParent: true as const } : {}) };

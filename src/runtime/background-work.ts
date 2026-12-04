@@ -25,8 +25,11 @@ export const asForegroundWork = <T>(fn: () => T): T => work.run(false, fn);
 export const inBackgroundWork = (): boolean => work.getStore() === true;
 
 // A conversation, as this layer reads one: whether a view draws it at the moment it is
-// asked, and its kind (`session`, `task`, `oneshot`).
-export interface WorkOwner { readonly attached: boolean; readonly kind: string }
+// asked, its kind (`session`, `task`, `oneshot`), and the two marks a screen names it
+// and its life by — `key` (the name the brain's verbs find it under) and `closed`. The
+// screen reads them off THIS record — the owner's own declared fields, never a cast
+// onto the live object behind it.
+export interface WorkOwner { readonly attached: boolean; readonly kind: string; readonly key: string; readonly closed: boolean }
 
 const owner = new AsyncLocalStorage<WorkOwner>();
 

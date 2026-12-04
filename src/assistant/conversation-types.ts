@@ -400,8 +400,11 @@ export function frameAnswer(who: { kind: string; label: string }, text: string, 
 // What a conversation remembers of a child whose result is in: plain data, never the
 // conversation itself.
 // A child that ended, as the listing and the panel draw it: what its own end reported —
-// `ms` and `tokens` — absent where it reported neither, never invented as 0.
-export interface EndedChild { label: string; kind: ChildSpec['kind']; outcome: ChildResult['outcome']; ms?: number; tokens?: number }
+// `ms` and `tokens` — absent where it reported neither, never invented as 0. `outcome`
+// is the wire's own wide word: one source for the row the listing and the panel draw,
+// whichever side streams it (`ChildResult['outcome']` is its vocabulary). `node` is the
+// child's conversation key, the name the watch and `/subagent stop` use — labels repeat.
+export interface EndedChild { node?: string; label: string; kind: ChildSpec['kind']; outcome: string; ms?: number; tokens?: number }
 // A child still counted, as a listing reads it. `startedAt`: when its turn began (null
 // before); `until`: when its delay ends (null unless it is delayed).
 // `waiting`: a y/n parked; `asks`: a question to its parent waits for the answer.
@@ -412,7 +415,7 @@ export interface RunningChild { label: string; kind: ChildSpec['kind']; status: 
 // `key` is the descendant's conversation key; `depth` is 1 for a child of the conversation
 // asked; `latest` is the tool it runs, else the verb of its round while it works, else '';
 // `below` counts its live descendants; `model` is the model it runs, when it has one.
-export interface TreeNode { key: string; label: string; kind: ChildSpec['kind'] | 'shell'; depth: number; status: RunningChild['status']; latest: string; startedAt: number | null; until: number | null; below: number; answered?: boolean; model?: string; shell?: ShellNode }
+export interface TreeNode { key: string; label: string; kind: ChildSpec['kind'] | 'shell'; depth: number; status: RunningChild['status']; latest: string; startedAt: number | null; until: number | null; below: number; answered?: boolean; asks?: boolean; model?: string; shell?: ShellNode }
 // What a background shell adds to its tree node: the row says `<id> · <command> · <state> ·
 // <lines>`. The node is `working` while the job runs and `idle` + `answered` after it ended
 // until the person has opened it. `state` is the job's words (`running`, `exited 0`,

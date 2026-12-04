@@ -903,6 +903,9 @@
               "ms": {
                 "type": "number"
               },
+              "node": {
+                "type": "string"
+              },
               "outcome": {
                 "type": "string"
               },
@@ -3381,6 +3384,9 @@
           },
           "type": "array"
         },
+        "journalHome": {
+          "type": "string"
+        },
         "lastEnd": {
           "anyOf": [
             {
@@ -3927,6 +3933,9 @@
       "description": "One live descendant of a conversation: a task, a subagent, or a background shell.",
       "properties": {
         "answered": {
+          "type": "boolean"
+        },
+        "asks": {
           "type": "boolean"
         },
         "below": {

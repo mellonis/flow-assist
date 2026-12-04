@@ -95,6 +95,7 @@ const isChildrenData = (v: unknown): v is ChildrenData => {
   // An ended row's `ms`/`tokens` are what its end reported: present, they are numbers —
   // never read as 0 for a row that reported none.
   const ended = (r: unknown): boolean => !!r && typeof r === 'object'
+    && ((r as { node?: unknown }).node === undefined || typeof (r as { node?: unknown }).node === 'string')
     && typeof (r as { label?: unknown }).label === 'string'
     && ((r as { kind?: unknown }).kind === 'task' || (r as { kind?: unknown }).kind === 'subagent')
     && typeof (r as { outcome?: unknown }).outcome === 'string'

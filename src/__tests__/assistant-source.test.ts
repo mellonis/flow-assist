@@ -11,10 +11,18 @@ const code = source
   .replace(/\/\*[\s\S]*?\*\//g, '')
   .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
 
-test('the screen names no conversation or registry and holds no live object', () => {
+test('the screen names no conversation or registry, reads no live state, and holds no live object', () => {
   expect(code).not.toMatch(/\bConversation\b/);
   expect(code).not.toMatch(/ConversationRegistry|registryRef|stateFilesRef|convRef\.current!/);
   expect(code).not.toMatch(/from '\.\.\/assistant\/conversation\.js'/);
+  // The module graph as well: the in-process door pulls the live-conversation tree in
+  // behind it, so the screen's imports keep it out — a door swap has nothing to evict.
+  expect(code).not.toMatch(/from '\.\.\/server\/local\.js'/);
+  // A READING of live state is forbidden however it is reached: not through the host's
+  // `services.brain`/`stateFiles`, and not a cast that reads past an owner record's own
+  // declared fields onto the live object behind it.
+  expect(code).not.toMatch(/services\.brain\b|stateFiles/);
+  expect(code).not.toMatch(/workOwner\(\)\s+as\b/);
   // What it holds is the handle, made for the brain's id.
   expect(code).toContain('new ChatTarget(client');
 });

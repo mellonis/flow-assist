@@ -19,7 +19,7 @@ const mk = () => {
 
 test('a turn of a conversation nobody draws opens no screen; attached again, the same turn may', async () => {
   const { s, st } = mk();
-  const conv = { attached: false, kind: 'session' };
+  const conv = { attached: false, kind: 'session', key: 'conv', closed: false };
   await asConversationWork(conv, async () => {
     await Bun.sleep(1);
     expect(workOwner()).toBe(conv);
@@ -38,8 +38,8 @@ test('a turn of a conversation nobody draws opens no screen; attached again, the
 test('a screen a conversation deferred is dropped when it is left; one deferred with no owner stays', async () => {
   const { s, st } = mk();
   st.blocker = 'a question waits';
-  const conv = { attached: true, kind: 'session' };
-  const other = { attached: true, kind: 'session' };
+  const conv = { attached: true, kind: 'session', key: 'conv', closed: false };
+  const other = { attached: true, kind: 'session', key: 'other', closed: false };
   expect((await asConversationWork(conv, () => s.uiOpen('a'))).deferred).toBe(true);
   // A plugin's own key: nobody's turn.
   expect((await s.open('b', 'main')).deferred).toBe(true);
@@ -57,7 +57,7 @@ test('a screen a conversation deferred is dropped when it is left; one deferred 
 
 test('a task\'s owner opens nothing as background work, with the background text', async () => {
   const { s, st } = mk();
-  const task = { attached: false, kind: 'task' };
+  const task = { attached: false, kind: 'task', key: 'task', closed: false };
   const r = await asBackgroundWork(() => asConversationWork(task, async () => { await Bun.sleep(1); return s.open('a', 'main'); }));
   expect(r).toEqual({ ok: false, text: 'Not opened: screens are not opened from background work.' });
   expect(st.opened).toEqual([]);

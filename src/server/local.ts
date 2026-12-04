@@ -137,6 +137,11 @@ export class LocalBrainClient implements BrainClient {
   // screen of the conversation that moved — an id is a name, and a conversation answers
   // to several): a view holding one re-renders exactly when its conversation changes.
   private readonly draws = new Map<string, { conv: Conversation | null; draw: ConvDraw }>();
+  // A closing conversation's held plugin news, waiting for the fresh one its carry names:
+  // `find` sees only live conversations, so the notes are kept here between the close
+  // and the `newSession` that follows it on the same door. One slot — the carry is the
+  // session just left, and a newer clear replaces it.
+  private carriedNotes: { from: string; notes: string[] } | null = null;
 
   constructor(private readonly brain: Brain) {
     localBrains.add(brain);
@@ -438,14 +443,19 @@ export class LocalBrainClient implements BrainClient {
     const c = this.brain.registry.create(carry);
     c.startFresh();
     // News the conversation left was holding for its turn's end follows the person to
-    // the fresh one.
+    // the fresh one. A `/clear` closes the old conversation before this call, so its
+    // notes come from the carry's own slot when `find` no longer names it.
     if (carry?.carryFrom) {
       const prev = this.find(carry.carryFrom);
+      let held: string[] = [];
       if (prev) {
-        const held = prev.laterNotes;
+        held = prev.laterNotes;
         prev.laterNotes = [];
-        for (const line of held) c.pluginNote(line);
+      } else if (this.carriedNotes?.from === carry.carryFrom) {
+        held = this.carriedNotes.notes;
       }
+      this.carriedNotes = null;
+      for (const line of held) c.pluginNote(line);
     }
     const id = c.key;
     this.ids.set(c, id);
@@ -491,6 +501,9 @@ export class LocalBrainClient implements BrainClient {
         }
       }
       c.releaseLock();
+      // The notes it held for a turn's end follow the person to the fresh session the
+      // clear's carry names — the conversation is closed and `find` cannot see it.
+      if (c.laterNotes.length) this.carriedNotes = { from: id, notes: [...c.laterNotes] };
       c.close('clear');
       this.tell(c);
       return { ok: true };
@@ -698,7 +711,7 @@ export class LocalBrainClient implements BrainClient {
       // The end each one carried: `ms`/`tokens` are what it reported, and absent is "not
       // reported" — the row never invents a duration or a count of 0.
       ended: c.endedChildren.map((e) => ({
-        label: e.label, kind: e.kind, outcome: e.outcome,
+        ...(e.node !== undefined ? { node: e.node } : {}), label: e.label, kind: e.kind, outcome: e.outcome,
         ...(e.ms !== undefined ? { ms: e.ms } : {}),
         ...(e.tokens !== undefined ? { tokens: e.tokens } : {}),
       })),
@@ -1502,6 +1515,7 @@ export class LocalBrainClient implements BrainClient {
       // The directory the shell captured at creation — the app's own start — beside the
       // one it ended up in: the start-up note is about the captured one.
       shellStart: c.shell.start(),
+      ...(() => { const home = c.sessionId ? c.homes.get(c.sessionId) : undefined; return home ? { journalHome: home } : {}; })(),
       project: c.currentProject(),
       // `canStop` is the stop semantic the keys and the hint row agree on: a run whose
       // abort has already fired holds no keys, however long it goes on.

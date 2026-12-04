@@ -30,7 +30,12 @@ import { makeFactory, type Make, type Plugin } from '../../loader/plugin.ts';
 import { assembleToolRegistry } from '../../loader/tools.ts';
 import { renderApp } from '../../runtime/app.tsx';
 import { setStartDirForTests, shellRoots } from '../../assistant/shell.ts';
-import { closeRegistriesForTests } from '../../plugins/assistant.ts';
+// A test's teardown: the in-process door closes the brains it served the way a program
+// exit does (`closeAll('exit')`). A component unmount is not the chat's end — `/clear`
+// and `/resume` leave work alive on purpose — so the door, not the screen or the App,
+// owns this, and the harness imports the door DIRECTLY: the screen's module graph never
+// pulls in the live-conversation tree.
+import { closeLocalBrainsForTests } from '../../server/local.js';
 import { trackDisposable } from './disposal.ts';
 import { nativeFetch } from './test-setup.ts';
 import type { ClipboardImage } from '../../assistant/images.ts';
@@ -500,7 +505,7 @@ export async function bootApp(model: ScriptedModel, cols = 100, rows = 28, guest
     async close() {
       if (closed) return;
       closed = true;
-      closeRegistriesForTests();
+      closeLocalBrainsForTests();
       app.unmount();
       restoreFetch();
     },

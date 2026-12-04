@@ -136,6 +136,10 @@ export interface TreeNodeData {
   until: number | null;
   below: number;
   answered?: boolean;
+  // Whether a request reaching the PERSON is parked in this node or below it: the tree
+  // carries the flag even where the watch's `WATCH_CHILDREN_MAX` leaves the node's own
+  // draw behind, so the work strip can still say `? waiting for you`.
+  asks?: boolean;
   model?: string;
   shell?: ShellData;
 }
@@ -224,6 +228,10 @@ export interface SnapData {
   // The directory the shell captured at creation — the app's own start — beside the one
   // it ended up in (`shellCwd`): the start-up note is about the captured one.
   shellStart?: string;
+  // The directory of the session's own journal, as the brain knows it: `/export` reads
+  // the file where it lies. Absent is a session that has kept no journal yet — the
+  // command says what it exports from instead.
+  journalHome?: string;
   // Whether Esc / Ctrl+C have something to stop right now (`Conversation.canStop`): a
   // run whose abort has already fired holds NO keys, however long it goes on — the
   // person can always leave. This is the one stop semantic the key handler and the hint
@@ -465,7 +473,7 @@ export interface ChildRow {
 // never invents a duration or a count.
 export interface ChildrenData {
   running: ChildRow[];
-  ended: Array<{ label: string; kind: 'task' | 'subagent'; outcome: string; ms?: number; tokens?: number }>;
+  ended: Array<{ node?: string; label: string; kind: 'task' | 'subagent'; outcome: string; ms?: number; tokens?: number }>;
   // The background shells that ended and whose rows are no longer in the tree (opened,
   // or ended by the person): the agents panel lists them beside the ended children.
   // Absent is a peer that lists none — never a missing list to dereference.

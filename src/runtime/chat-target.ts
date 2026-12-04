@@ -5,10 +5,12 @@
 // slot, the schedule and the journal line live behind `startChild`: a target passes the
 // whole spec and keeps none of the bookkeeping.
 //
-// The rule of what rides the handle: the handle is DISPLAY + EVERY WRITE — the drop rule
-// below is the one identity-at-send mechanism. What rides the CLIENT instead is the
-// transport and the client's own view state: `connection`, the event stream, the
-// read-side list, the uploaded screen (`setScreen`), and the `!!` terminal's own pair
+// The rule of what rides the handle: the handle is DISPLAY + the writes whose identity at
+// send must be the screen's — send, enqueue, the asks and the turn verbs carry `target.id`,
+// because an answer must land wherever the ask is. The drop rule below is that one
+// identity-at-send mechanism. What rides the CLIENT instead is the transport and the
+// client's own view state: `connection`, the event stream, the read-side list, the
+// uploaded screen (`setScreen`), and the `!!` terminal's own pair
 // (`shellEnv` / `interactive*`), which the terminal drives at its own pace. A call naming
 // ANOTHER conversation is a one-off id and stays a direct `client` call — none of their
 // answers reaches onto the screen beyond the brain's own words and a cache keyed to the

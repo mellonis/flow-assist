@@ -36,6 +36,7 @@ const TreeNodeData = z.looseObject({
   until: z.number().nullable(),
   below: z.number(),
   answered: z.boolean().optional(),
+  asks: z.boolean().optional(),
   model: z.string().optional(),
   shell: ShellData.optional(),
 }).meta({ id: 'TreeNodeData', description: 'One live descendant of a conversation: a task, a subagent, or a background shell.' });
@@ -233,6 +234,9 @@ const SnapData = z.looseObject({
   // The directory the shell captured at creation (the app's own start), beside the one it
   // ended up in (`shellCwd`).
   shellStart: z.string().optional(),
+  // The directory holding the session's journal, when the brain knows one: `/export`
+  // reads the file there; a session with none exports from its drawn rows.
+  journalHome: z.string().optional(),
   // What the frame and the commands read of the session itself: its project, the model
   // and the effort its requests carry — the EFFECTIVE values a turn will run — the
   // handoff summary, what the last turn cost, when the running thing began, the image
@@ -585,7 +589,7 @@ const ChildrenData = z.looseObject({
   running: z.array(ChildRow),
   // `ms`/`tokens` are what the child's own end reported; absent is "not reported" — a row
   // never invents a duration or a count of 0.
-  ended: z.array(z.looseObject({ label: z.string(), kind: z.enum(['task', 'subagent']), outcome: z.string(), ms: z.number().optional(), tokens: z.number().optional() })),
+  ended: z.array(z.looseObject({ node: z.string().optional(), label: z.string(), kind: z.enum(['task', 'subagent']), outcome: z.string(), ms: z.number().optional(), tokens: z.number().optional() })),
   // Optional: a peer that lists no ended shells answers none (or omits the key).
   endedShells: z.array(ShellData).optional(),
 }).meta({ id: 'ChildrenData', description: 'The children a conversation runs and the ones that ended, with the ended shells the panel lists.' });

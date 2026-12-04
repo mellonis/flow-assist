@@ -251,6 +251,9 @@ export class ConversationRegistry {
     c.journalImport = null;
     journalTo(c, id, { t: 'start', id, parent: snap.id });
     pushNote(c, branchNoteText(snap.title));
+    // News the parent held for its turn's end is the conversation's state: the branch
+    // shows the same note as a row, as a fresh one with the carry would.
+    for (const line of prev.laterNotes) c.pluginNote(line);
     const svc = this.init.services() as { showMessage?: (t: string) => void };
     try { svc.showMessage?.(FORK_TOAST); } catch { /* a toast is never fatal */ }
     return c;

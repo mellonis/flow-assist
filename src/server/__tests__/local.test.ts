@@ -327,7 +327,7 @@ test('a child’s tree move and parked question invalidate the cached snapshot a
   const info = now.conversations.find((c) => c.id === id)!;
   expect(info.status).toBe('waiting');
   expect(info.ask).toMatchObject({ kind: 'user', body: 'which one?', path: ['maker'] });
-  expect(info.tree).toMatchObject([{ label: 'maker', status: 'asks' }]);
+  expect(info.tree).toMatchObject([{ label: 'maker', status: 'asks', asks: true }]);
 
   // A conversation joining the brain is read-side news too, even though `create`/`fresh`
   // never call the registry's own notify.
@@ -1506,4 +1506,16 @@ test('the in-process door settles no screen request, and says so', async () => {
   const { client, id } = clientOn(model);
   expect(await client.screenOpened(id, 'screen-1', { ok: true, text: 'Opened.' }))
     .toEqual({ refused: expect.stringContaining('no screen request') });
+});
+
+test('a held plugin note follows a /clear carry across the closed conversation', async () => {
+  const model = new ScriptedModel();
+  const { client, conv, id } = clientOn(model);
+  // News said while a turn runs waits for its end; a /clear closes the conversation
+  // before the fresh one exists, so `find` can no longer name it.
+  conv.inTurn = true;
+  conv.pluginNote('[mcp] the server is back');
+  expect(await client.close(id, 'clear')).toEqual({ ok: true });
+  const made = await client.newSession({ carryFrom: id });
+  expect(client.draw(made.id).messages.map((r) => String(r.content ?? ''))).toContain('[mcp] the server is back');
 });

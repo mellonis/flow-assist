@@ -8,8 +8,8 @@ import type { WorkOwner } from '../../runtime/background-work.ts';
 import type { ScreenResult } from '../../runtime/screens.ts';
 import { createScreenBroker } from '../screen-broker.ts';
 
-type Owner = WorkOwner & { key: string };
-const owner: Owner = { attached: true, kind: 'session', key: 'desk' };
+type Owner = WorkOwner;
+const owner: Owner = { attached: true, kind: 'session', key: 'desk', closed: false };
 const idOf = (o: WorkOwner) => (o as Owner).key;
 
 afterEach(() => { setSecretsEnv(null); refreshSecrets(undefined); });
