@@ -617,6 +617,33 @@ it started, leaves that file out of its list and has the `subagent` call for it 
 a reply that says it already is that agent and should do the work itself. A child of one
 agent that runs another may start neither. The file is the same file whatever its name.
 
+### The reviewer
+
+The convention's reviewer is an agent file named `reviewer.md` —
+`/subagent @reviewer <the design doc>` starts it:
+
+```markdown
+---
+description: checks work against the design and ends with a verdict
+writes: deny
+auto: reads
+---
+You are the reviewer. Read the design document the task names, then the working
+tree. The DESIGN is the checklist — not the plan the code was written from. Walk
+its promises one by one and say where each stands: implemented (name the file
+and line), missing, or changed by a recorded decision.
+
+End your report with exactly one line:
+Verdict: approve
+or
+Verdict: needs fixes: <one line per finding>
+```
+
+The verdict line is the last line of the review's report. A completion claim in the
+final answer names the verdict of an `@reviewer` run it stands on: "done", "ready" or
+"fixed" on the task as a whole, with no verdict behind it, says what was done and what
+remains instead. The review reads the design, never the plan the code was written from.
+
 ## Skills
 
 A skill is a directory of instructions the model loads into the current conversation when a
