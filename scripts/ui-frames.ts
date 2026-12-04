@@ -169,11 +169,11 @@ const scenarios: Record<string, () => Promise<void>> = {
   async input() {
     const model = new ScriptedModel();
     const ui = await boot(model);
-    ui.frame('app started, chat closed');
+    ui.frame('app started, chat closed', { has: ['talk to the assistant', 'commands — try :help', 'quit'] });
     await ui.press('F');
-    ui.frame('chat opened, field empty');
+    ui.frame('chat opened, field empty', { has: ['Ask anything.', '⏎ send · ⇧⏎/⌥⏎ new line', '↑↓ history'] });
     await ui.type('a question being typed');
-    ui.frame('text in the field');
+    ui.frame('text in the field', { has: ['a question being typed', '❯'] });
     ui.app.unmount();
   },
 
@@ -182,15 +182,15 @@ const scenarios: Record<string, () => Promise<void>> = {
     const ui = await boot(new ScriptedModel());
     await ui.press('F');
     await ui.type('/');
-    ui.frame('"/" typed: the first command is offered, the others are named');
+    ui.frame('"/" typed: the first command is offered, the others are named', { has: ['compact', 'context', 'btw', 'diff', '1/29', '❯ /compact'] });
     await ui.type('co');
-    ui.frame('"/co" typed: one candidate left');
+    ui.frame('"/co" typed: one candidate left', { has: ['compact', 'context', 'copy'], not: ['btw', '1/29'] });
     await ui.press('tab');
-    ui.frame('Tab pressed: the command is taken');
+    ui.frame('Tab pressed: the command is taken', { has: ['❯ /compact'], not: ['1/29'] });
     await ui.press('escape');
     await ui.type('move the caret back');
     await ui.press('left', 'left', 'left', 'left');
-    ui.frame('caret inside the text: both sides are drawn alike');
+    ui.frame('caret inside the text: both sides are drawn alike', { has: ['❯ move the caret back'] });
     ui.app.unmount();
   },
 
@@ -202,7 +202,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     ui.backend.press({ name: 'return', shift: true });
     ui.backend.press({ name: 'return', shift: true });
     await ui.type('second thought');
-    ui.frame('two thoughts with a blank line between them');
+    ui.frame('two thoughts with a blank line between them', { has: ['❯ first thought', 'second thought'] });
     ui.app.unmount();
   },
 
@@ -214,14 +214,14 @@ const scenarios: Record<string, () => Promise<void>> = {
     await ui.press('F');
     await ui.type('how far is my branch from master');
     await ui.press('return');
-    ui.frame('answer streaming, field idle');
+    ui.frame('answer streaming, field idle', { has: ['how far is my branch from master', 'an answer is coming — ⏎ queues your next message'] });
     await ui.type('and is CI green');
-    ui.frame('typed while the answer streams');
+    ui.frame('typed while the answer streams', { has: ['and is CI green', 'Esc stops'] });
     await ui.press('return');
-    ui.frame('pressed Enter while the answer streams');
+    ui.frame('pressed Enter while the answer streams', { has: ['⏎ queued: and is CI green', 'reaches the model after this step'] });
     model.release();
     await settle(16);
-    ui.frame('first answer finished');
+    ui.frame('first answer finished', { has: ['Looking at the branch now, and it is three commits ahead of master.', 'Second answer.'] });
     console.log(`   requests sent to the model so far: ${model.requests.length}`);
     ui.app.unmount();
   },
@@ -239,7 +239,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     await ui.type('plan the review of this branch');
     await ui.press('return');
     await settle(20);
-    ui.frame('answer with a tool trail and a live plan');
+    ui.frame('answer with a tool trail and a live plan', { has: ['Let me put that in the plan.', '+ 2 tools', 'Plan is set and the first item is in progress.', '▾ plan', '⊟ read the diff', '☐ run the tests'] });
     ui.app.unmount();
   },
 
@@ -264,22 +264,22 @@ const scenarios: Record<string, () => Promise<void>> = {
     await ui.type('set b to 42');
     await ui.press('return');
     await settle(20);
-    ui.frame('step: a round streaming after the write — dim, a live mark, no ƒ');
+    ui.frame('step: a round streaming after the write — dim, a live mark, no ƒ', { has: ['I will change b to 42.', '+ 1 tool', '✎ clone/app.ts', '-const b = 2;', '+const b = 42;'] });
     model.release();
     await settle(20);
-    ui.frame('step: the answer streaming under the folded run');
+    ui.frame('step: the answer streaming under the folded run', { has: ['Let me check the rest of the file.', 'All clear, nothing else uses b.', '+ 3 tools', 'Now the test.'] });
     model.release();
     await settle(20);
-    ui.frame('step: the turn done — one row for the run of two steps');
+    ui.frame('step: the turn done — one row for the run of two steps', { has: ['ƒ Done: b is now 42.', '+ 1 tool', '+ 3 tools'], not: ['an answer is coming'] });
     ui.backend.press({ name: 'o', ctrl: true });
     await settle(6);
-    ui.frame('^o: every step in full, dim, where it happened');
+    ui.frame('^o: every step in full, dim, where it happened', { has: ['▾ + 3 tools', '⌁ datetime · ok', '▾ + 1 tool ✗', '⌁ edit_app · error ✗'] });
     ui.backend.press({ name: 'o', ctrl: true });
     await settle(6);
     await ui.type('/notes open');
     await ui.press('return');
     await settle(6);
-    ui.frame('/notes open: the same turn, every step in the normal colour');
+    ui.frame('/notes open: the same turn, every step in the normal colour', { has: ['▾ 1 tool: datetime', '▾ 2 tools: datetime ×2', '▾ 1 tool: edit_app', '→ error', 'ƒ Done: b is now 42.'] });
     ui.app.unmount();
   },
 
@@ -297,11 +297,11 @@ const scenarios: Record<string, () => Promise<void>> = {
     await ui.type('count the TODOs in the background');
     await ui.press('return');
     await settle(12);
-    ui.frame('task handed to the background');
+    ui.frame('task handed to the background', { has: ['count the TODOs in the background', 'Started it in the background.', '+ 1 tool'] });
     await ui.type('meanwhile, a new question');
-    ui.frame('typing while the background task runs');
+    ui.frame('typing while the background task runs', { has: ['meanwhile, a new question'] });
     await settle(40);
-    ui.frame('background result arrived');
+    ui.frame('background result arrived', { has: ['◆ count the TODO comments in the repo finished:', 'The background task finished: 14 TODO comments.'] });
     ui.app.unmount();
   },
 
@@ -318,10 +318,10 @@ const scenarios: Record<string, () => Promise<void>> = {
     await ui.type('how should I integrate this');
     await ui.press('return');
     await settle(12);
-    ui.frame('ask_user open');
+    ui.frame('ask_user open', { has: ['? Strategy — Rebase or merge?', '1. rebase (Recommended)', '3. Other…', 'type your own words · Esc dismiss'] });
     await ui.press('return');
     await settle(12);
-    ui.frame('after the answer (a write may be asking for confirmation)');
+    ui.frame('after the answer (a write may be asking for confirmation)', { has: ['? Strategy — Rebase or merge?', '→ rebase (Recommended)', 'ƒ Noted.'] });
     ui.app.unmount();
   },
 
@@ -338,11 +338,11 @@ const scenarios: Record<string, () => Promise<void>> = {
     await ui.type('which branch should I use');
     await ui.press('return');
     await settle(12);
-    ui.frame('the list, with the rule on its hint line');
+    ui.frame('the list, with the rule on its hint line', { has: ['? Which branch?', '1. master', '2. develop', '3. Other…', 'type your own words · Esc dismiss'] });
     await ui.type('feature/ABC-1');
-    ui.frame('typed: the field opened on the first character, caret at the end');
+    ui.frame('typed: the field opened on the first character, caret at the end', { has: ['? Which branch?', '❯ feature/ABC-1', '⏎ submit · ⇧⏎/⌥⏎ new line · Esc back to the list'] });
     await ui.press('left', 'left', 'left');
-    ui.frame('the caret moves inside the text');
+    ui.frame('the caret moves inside the text', { has: ['? Which branch?', 'feature/ABC-1', 'Esc back to the list'] });
     ui.app.unmount();
   },
 
@@ -358,18 +358,22 @@ const scenarios: Record<string, () => Promise<void>> = {
     await ui.type('print thirty lines');
     await ui.press('return');
     await settle(12);
-    ui.frame('the y/n, with the command itself on it');
+    ui.frame('the y/n, with the command itself on it', { has: ['⚠ Confirm write: run_command', 'for i in $(seq 1 30)', 'Press y to confirm · n to decline · Esc to cancel'] });
     await ui.press('y');
     await settle(40);
-    ui.frame('confirmed: the block, folded to its last lines');
+    ui.frame('confirmed: the stretch folded to one line', { has: ['+ 1 command', 'Thirty lines, the last of them line 30 of the output.'] });
+    // Two levels now stand over the output — the stretch, then the block's record line —
+    // so `^r` is pressed once per level to open the whole of it.
     ui.backend.press({ name: 'r', ctrl: true });
     await settle(6);
-    ui.frame('^r unfolds the whole of it');
+    ui.backend.press({ name: 'r', ctrl: true });
+    await settle(6);
+    ui.frame('^r: the stretch and the block opened, the whole of it', { has: ['line 20 of the output', 'line 30 of the output', '✓'] });
     ui.app.unmount();
   },
 
-  // A command the model runs, while it runs and after: one line, opened by a click,
-  // still open when it ends.
+  // A command the model runs, while it runs and after: the stretch's one line, its
+  // record and the output under a click each, still open when it ends.
   async 'live-command'() {
     const model = new ScriptedModel();
     model.script([{ tool: 'run_command', args: { command: 'echo one; sleep 1; echo two' } }], [{ text: 'Both printed.' }]);
@@ -380,17 +384,22 @@ const scenarios: Record<string, () => Promise<void>> = {
     await ui.press('return');
     await until(() => ui.backend.lastFrame.includes('Confirm write: run_command'));
     await ui.press('y');
-    await until(() => ui.backend.lastFrame.includes('echo one; sleep 1; echo two ·'));
-    ui.frame('running, folded: one line and its clock');
-    const y = ui.backend.lastFrame.split('\n').findIndex((r) => r.includes('echo one; sleep 1'));
+    await until(() => ui.backend.lastFrame.includes('Running command…'));
+    ui.frame('running, folded: one line saying what it does', { has: ['Running command…'] });
+    await settle(8);
+    const y = ui.backend.lastFrame.split('\n').findIndex((r) => r.includes('Running command…'));
     ui.backend.mouse('down', 12, y);
     ui.backend.mouse('up', 12, y);
+    await settle(8);
+    const rec = ui.backend.lastFrame.split('\n').findIndex((r) => r.includes('echo one; sleep 1'));
+    ui.backend.mouse('down', 12, rec);
+    ui.backend.mouse('up', 12, rec);
     // Not `settle(6)` — the click opens the block at once, but its first printed
     // line only lands once the live view's own 200ms coalesce flush runs.
     await until(() => ui.backend.lastFrame.includes('│ one'));
-    ui.frame('running, opened: what it printed so far');
+    ui.frame('running, opened: what it printed so far', { has: ['! echo one; sleep 1; echo two', '│ one'] });
     await until(() => ui.backend.lastFrame.includes('Both printed.'));
-    ui.frame('finished: still open, and how it ended');
+    ui.frame('finished: still open, and how it ended', { has: ['+ 1 command', '! echo one; sleep 1; echo two', '│ two', 'Both printed.'] });
     ui.app.unmount();
   },
 };
@@ -402,21 +411,21 @@ async function panelScenario(w: number, h: number) {
   model.script([{ text: 'Looking at the board' }, { hold: true }, { text: ' — ABC-2 is in progress.' }]);
   const ui = await boot(model, board, {}, { w, h, chatMode: 'panel' });
   await ui.press('F');
-  ui.frame(`${w}×${h}: F — the chat docked, with the keyboard`);
+  ui.frame(`${w}×${h}: F — the chat docked, with the keyboard`, { has: ['TODO  · ABC-1 Fix the login', 'DOING · ABC-2 Dock the chat', 'Ask anything.'] });
   await ui.type('what is in progress?');
   await ui.press('return');
-  ui.frame('a turn running');
+  ui.frame('a turn running', { has: ['❯ what is in progress?', 'an answer is coming — ⏎ queues your next message'] });
   ui.backend.press({ name: ']', ctrl: true });
   await settle();
-  ui.frame('Ctrl+] — the keyboard goes to the board (its title in the accent), the turn goes on');
+  ui.frame('Ctrl+] — the keyboard goes to the board (its title in the accent), the turn goes on', { has: ['^] chat', 'an answer is coming'] });
   ui.backend.press({ name: '\\', ctrl: true });
   await settle();
-  ui.frame('the collapse key — the panel folds away, the turn says what it does');
+  ui.frame('the collapse key — the panel folds away, the turn says what it does', { has: ['TODO  · ABC-1 Fix the login', '^] chat'], not: ['ƒ Flow Assist (scripted)'] });
   ui.backend.press({ name: '\\', ctrl: true });
   await settle();
   model.release();
   await settle(20);
-  ui.frame('restored — the answer arrived while it was collapsed');
+  ui.frame('restored — the answer arrived while it was collapsed', { has: ['ƒ Looking at the board — ABC-2 is in progress.', 'Esc Esc collapse'] });
   ui.app.unmount();
 }
 Object.assign(scenarios, {
@@ -441,7 +450,7 @@ async function diffViewer() {
   await ui.press(']');
   await ui.press('m');
   await ui.press(']');
-  ui.frame('160×40: /diff beside the chat — one file marked reviewed, the cursor on a hunk');
+  ui.frame('160×40: /diff beside the chat — one file marked reviewed, the cursor on a hunk', { has: ['diff · 7 files +7 −0 · vs main', '▸ ✓ M a1.txt · +1 −0', '▾ M a2.txt · +1 −0', 'm reviewed · s one file · d source'] });
   // The same on the third file, then ⏎ reopens it (mark kept) and `s` shows that file
   // alone under its count over the seven.
   await ui.press(']');
@@ -450,18 +459,18 @@ async function diffViewer() {
   await ui.press('return');
   await ui.press('s');
   await settle(4);
-  ui.frame('s — one file at a time: 3 of 7, its mark kept');
+  ui.frame('s — one file at a time: 3 of 7, its mark kept', { has: ['diff · 3 of 7 · vs main', '▾ ✓ M a3.txt · +1 −0', '+new-3'] });
   // `d`: what the walk reads — the four sources and the base row under them.
   await ui.press('d');
   await settle(4);
-  ui.frame('d — the source dialog over the panel');
+  ui.frame('d — the source dialog over the panel', { has: ['ƒ Flow Assist · Diff source', 'branch + local', 'working tree only', 'Esc close · ↑↓ pick · ⏎ use'] });
   await ui.press('escape');
   await settle(4);
   // The whole list back and `f`: the same body and hint row grown over the terminal.
   await ui.press('s');
   await ui.press('f');
   await settle(4);
-  ui.frame('f — the viewer over the terminal, its frame titled Diff');
+  ui.frame('f — the viewer over the terminal, its frame titled Diff', { has: ['Diff', 'diff · 7 files +7 −0 · vs main', '▾ ✓ M a3.txt · +1 −0', 'f full'] });
   ui.app.unmount();
 }
 Object.assign(scenarios, { diff: diffViewer });
