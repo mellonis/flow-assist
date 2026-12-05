@@ -53,7 +53,7 @@ const questionBody = (s: AskState): string =>
 
 // The chat above an ask, as the menu's card draws it: the owner's drawn rows just before
 // the question, non-empty content only, each passed through `redactSecrets` at the door
-// and flattened to one line, cut to 200 characters with an ellipsis, and the last five
+// and flattened to one line, cut to 200 code points with an ellipsis, and the last five
 // kept in the order the chat shows them. Absent when the tail is empty — never an empty
 // list.
 const ABOVE_ROWS = 5;
