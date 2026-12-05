@@ -235,7 +235,7 @@ export const BTW_UNFINISHED_NOTE = 'only a finished aside can be forked — this
 
 // The app-glue dispatched to by the :ask command.
 interface AssistantCtx {
-  openChat?(text?: string): unknown;
+  openChat?(text?: string): void;
 }
 
 // config.plugins.assistant, as the chat reads it.
@@ -261,6 +261,23 @@ const DIFF_ACTIONS = [
   'diffScrollDown', 'diffScrollUp', 'diffHalfPageDown', 'diffHalfPageUp', 'diffPageDown', 'diffPageUp',
   'diffMarkReviewed', 'diffSinglePatch', 'diffSource', 'diffFullscreen', 'diffHelp', 'diffClose',
 ] as const;
+// What a `/diff` key does, in the plain words its `keycaps` answers say — the rows the
+// help lists over the viewer ("these are from the screen beneath"). The viewer's own hint
+// row speaks the short form of the same. `toEnd` joins behind the vocabulary: while
+// the viewer holds the keyboard its `End` is `diffLast` (one key, the act that wins),
+// and a hint names the act, never the key twice.
+const DIFF_KEY_WORDS: Record<string, string> = {
+  diffNextHunk: 'next change', diffPrevHunk: 'previous change',
+  diffNextFile: 'next file', diffPrevFile: 'previous file',
+  diffFirst: 'to the first change', diffLast: 'to the last change',
+  diffScrollDown: 'scroll down', diffScrollUp: 'scroll up',
+  diffHalfPageDown: 'half page down', diffHalfPageUp: 'half page up',
+  diffPageDown: 'page down', diffPageUp: 'page up',
+  diffMarkReviewed: 'mark reviewed', diffSinglePatch: 'one file / all files',
+  diffSource: 'diff source', diffFullscreen: 'full screen',
+  diffHelp: 'see all', diffClose: 'close the diff panel',
+  toEnd: 'to the end of the conversation',
+};
 // What `d`'s dialog offers: the sources the walk reads — the three git modes and
 // the turn's own write reports — each with the plain phrase its row says.
 const DIFF_SOURCES: ReadonlyArray<{ mode: DiffMode | 'turn'; text: string; detail: string }> = [
@@ -374,8 +391,25 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
     // chat says its own keys inside its frame.
     usesCache: false,
     keycaps: (api) => {
-      const p = (api as PluginApi).host as { keyCap?: (action: string) => string; store?: { chat?: { open?: boolean; unread?: number; layout?: ChatMode; focus?: string; footerStatus?: boolean } } };
+      const p = (api as PluginApi).host as { keyCap?: (action: string) => string; store?: { chat?: { open?: boolean; unread?: number; layout?: ChatMode; focus?: string; footerStatus?: boolean; diffKeys?: boolean } } };
       const chat = p.store?.chat;
+      // While the `/diff` viewer takes the keyboard (its gate, published with the chat's
+      // store), its keys and the one the conversation jumps with are what acts on the
+      // screen beneath — each drawn from its binding NOW (`host.keyCap`), one row per
+      // act, the act that wins the key first (the viewer's `End` is `diffLast`: one cap,
+      // one instruction). The help lists them over the viewer; the footer names them.
+      if (chat?.diffKeys) {
+        const hints: string[] = [];
+        const spoken = new Set<string>();
+        for (const action of [...DIFF_ACTIONS, 'toEnd']) {
+          const cap = p.keyCap?.(action) ?? '';
+          const word = DIFF_KEY_WORDS[action];
+          if (!cap || !word || spoken.has(cap)) continue;
+          spoken.add(cap);
+          hints.push(`${cap} ${word}`);
+        }
+        return hints;
+      }
       // The collapsed chat's status is on the footer row and already says `^] chat`:
       // only what it does not say — the unread count — is left to add.
       if (!chat?.open && chat?.footerStatus) return chat.unread ? [`◆ ${chat.unread} new`] : [];
@@ -4258,7 +4292,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const owner = workOwner();
             return owner && !owner.closed && owner.key ? owner.key : convId();
           };
-          (host.store as Record<string, any>).chat = { open, unread, mode, focus, openChat, closeChat, send, messages, streaming, toolLabel, cursor, escArmed, pendingConfirm: pendingAsk, ctrlKey, panelKey, pointer, noteKey: () => askGuard.current.note(), note: (text: string) => { void client.pluginNote(pluginHome(), text); }, post: (text: string) => { void client.post(pluginHome(), text); }, statusRow: statusRow ? liveChatStatus(() => statusRef.current as never, collapsedBusy) : null, footerStatus, layout, needRows,
+          (host.store as Record<string, any>).chat = { open, unread, mode, focus, openChat, closeChat, send, messages, streaming, toolLabel, cursor, escArmed, pendingConfirm: pendingAsk, ctrlKey, panelKey, pointer, noteKey: () => askGuard.current.note(), note: (text: string) => { void client.pluginNote(pluginHome(), text); }, post: (text: string) => { void client.post(pluginHome(), text); }, statusRow: statusRow ? liveChatStatus(() => statusRef.current as never, collapsedBusy) : null, footerStatus, layout, needRows, diffKeys: diffTakesKeys(),
             // What holds back a screen a plugin or the model opens (src/runtime/screens.ts),
             // read from the refs at the moment it is asked.
             // The draft counts while the chat has the keys: folded away, or with the keys on
@@ -5294,7 +5328,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               : null,
             helpOpen
               ? ui.h(ui.Box, { position: 'absolute', top: 0, left: 0, width, height, zIndex: 16, flexDirection: 'column', justifyContent: 'center', alignItems: 'center' },
-                  (host.viewRegistry.help as (p: Record<string, unknown>) => unknown)({ width, height, theme: host.config.theme, helpOpen: true, commands: host.commandRegistry, keys: host.keys }))
+                  // The key rows: the SAME snapshot the modal took at open (`store.help`,
+                  // set by core's help component) — one open, one list, however many
+                  // copies of the frame draw it.
+                  (host.viewRegistry.help as (p: Record<string, unknown>) => unknown)({ width, height, theme: host.config.theme, helpOpen: true, commands: host.commandRegistry, keys: host.keys, keyHints: (host.store as { help?: { keyHints?: string[] } }).help?.keyHints ?? [] }))
               : null);
         };
       },

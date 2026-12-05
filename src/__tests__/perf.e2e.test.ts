@@ -2,7 +2,7 @@
 // pass of the host's key path handles it, the frames are tagged by the input that led
 // to them, and the report lands in the log.
 import { afterEach, expect, test } from 'bun:test';
-import { ScriptedModel, bootApp, settle } from './helpers/scripted';
+import { ScriptedModel, bootApp, settle, settleUntil } from './helpers/scripted';
 import { createFrameMeter } from '../runtime/frame-stats';
 import { Conversation } from '../assistant/conversation';
 
@@ -143,7 +143,7 @@ test('typing while a turn runs draws no conversation row again either', async ()
   model.script([{ text: 'working on it' }, { hold: true }, { text: ' done' }]);
   await ui.type('q');
   await ui.press('return');
-  await settle(20);
+  await settleUntil(() => ui.backend.lastFrame.includes('working on it'));
   expect(ui.backend.lastFrame).toContain('working on it');
   expect(ui.backend.lastFrame).toContain('line 29 of answer 1');
   await ui.type('y');

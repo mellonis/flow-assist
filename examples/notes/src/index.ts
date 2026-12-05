@@ -78,13 +78,17 @@ export default function buildNotesPlugin({ config, make, z }: any) {
     // many notes there are. The chat's own commands keep their names, `/notes` among
     // them, so this one has a name of its own. On the line the answer is the one-row
     // message; in the chat it is a note in the conversation, shown to the person and
-    // never sent to the model.
+    // never sent to the model. A command that cannot act returns the line that says
+    // what to do next — the `:` line prints what a command returns.
     commands: [{
       name: 'notebook',
       usage: 'notebook',
       description: 'Count the notes in the notebook',
       chat: true,
       run: (ctx: { surface?: 'line' | 'chat'; say?: (text: string) => void; showMessage?: (message: string) => void }) => {
+        // Nothing to count: the notebook is not started yet. The answer is RETURNED —
+        // one line, saying what starts it.
+        if (!fs.existsSync(file())) return `no ${path.basename(file())} yet — add a note to start it`;
         const count = read().split('\n').filter((line) => line.startsWith('- ')).length;
         const text = `${count} note${count === 1 ? '' : 's'} in ${path.basename(file())}`;
         if (ctx?.surface === 'chat') ctx.say?.(text);

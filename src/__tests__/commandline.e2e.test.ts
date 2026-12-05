@@ -49,6 +49,73 @@ test('an unknown command is answered, not swallowed', async () => {
   ui.app.unmount();
 });
 
+// A `:` command answers: a returned line is the person's answer (the register
+// `Unknown command:` speaks in), a throw is answered `command failed: <name> — <why>`,
+// and a command that acted is silent still. Silence after Enter reads as a hang.
+const plainRow = (ui: { backend: { lastFrame: string } }) =>
+  lastRow(ui).replace(/\u001b\[[0-9;]*m/g, '').trim();
+
+// A guest plugin mapping command names to `run` bodies (its names become
+// `test:<name>` in the registry — the name the failure string carries).
+const runs = (bodies: Record<string, (ctx: unknown, arg: string) => unknown>) => (make: any) => [make('test', {
+  name: 'test',
+  commands: Object.entries(bodies).map(([name, run]) => ({ name, run, usage: name, minArgs: 0, maxArgs: 0, description: `Run ${name}` })),
+})];
+
+test('a : command that answers with a line is heard — the line, exactly as returned', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 24, runs({ note: () => 'an answer line' }));
+  await ui.press(':');
+  await ui.type('note');
+  await ui.press('return');
+  expect(plainRow(ui)).toBe('an answer line');
+  ui.app.unmount();
+});
+
+test('a : command that throws is answered: command failed: <name> — <why>', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 24, runs({ nope: () => { throw new Error('no issue open'); } }));
+  await ui.press(':');
+  await ui.type('nope');
+  await ui.press('return');
+  expect(plainRow(ui)).toBe('command failed: test:nope — no issue open');
+  ui.app.unmount();
+});
+
+test('a : command that acted is silent — the silence of success stays', async () => {
+  let acted = 0;
+  const ui = await bootApp(new ScriptedModel(), 100, 24, runs({ boom: () => { acted += 1; } }));
+  await ui.press(':');
+  await ui.type('boom');
+  await ui.press('return');
+  expect(acted).toBe(1);
+  // No answer line: the bottom row is the footer's, not a toast.
+  expect(lastRow(ui)).toContain(': commands');
+  ui.app.unmount();
+});
+
+test('a promised answer is awaited — its line arrives when it settles', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 24, runs({ later: () => Promise.resolve('a later answer') }));
+  await ui.press(':');
+  await ui.type('later');
+  await ui.press('return');
+  await settle();
+  expect(plainRow(ui)).toBe('a later answer');
+  ui.app.unmount();
+});
+
+test('a promised answer that rejects is answered like a throw', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 24, runs({
+    // The test holds its own handler on the promise (an unhandled rejection would
+    // speak over the assertion); the dispatcher must still answer the rejection.
+    later: () => { const p = Promise.reject(new Error('no issue open')); p.catch(() => {}); return p; },
+  }));
+  await ui.press(':');
+  await ui.type('later');
+  await ui.press('return');
+  await settle(10);
+  expect(plainRow(ui)).toBe('command failed: test:later — no issue open');
+  ui.app.unmount();
+});
+
 test('completion is inline and the screen does not jump while typing', async () => {
   const ui = await bootApp(new ScriptedModel(), 100, 24);
   const rowsOf = () => ui.backend.lastFrame.split('\n');

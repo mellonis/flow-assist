@@ -22,6 +22,11 @@ afterEach(() => { globalThis.fetch = realFetch; });
 type Ui = Awaited<ReturnType<typeof bootApp>>;
 
 const settleUntil = async (ok: () => boolean, n = 200) => settleUntilShared(ok, n);
+// The stream is painted once per live-redraw window (LIVE_REDRAW_MS), so a frame is read
+// after the text it asks about has been drawn — or after the turn has ended — never
+// after a fixed number of settles.
+const shown = (ui: Ui, text: string) => settleUntil(() => ui.backend.lastFrame.includes(text));
+const turnOver = (ui: Ui) => settleUntil(() => !ui.backend.lastFrame.includes('Esc stops'));
 const rows = (ui: Ui) => ui.backend.lastFrame.split('\n');
 const rowOf = (ui: Ui, needle: string) => rows(ui).findIndex((r) => r.includes(needle));
 const times = (frame: string, needle: string) => frame.split(needle).length - 1;
@@ -78,17 +83,18 @@ const TURN: Turn[] = [
 test('open: every round stays exactly where it was drawn, the text under the diff it followed', async () => {
   const model = new ScriptedModel();
   const ui = await ask(model, TURN, { plugins: { assistant: { notes: 'open' } } });
+  await shown(ui, 'I will change b to 42.');
   const at: Record<string, number[]> = {};
   const look = () => { for (const k of ['I will change b', '✎ clone/app.ts', 'Let me check the rest', 'All clear', 'Done: b is now']) (at[k] ??= []).push(rowOf(ui, k)); };
   look(); // round 1 streaming
   model.release();
-  await settle(20);
+  await shown(ui, 'Let me check the rest');
   look(); // the write landed; round 2 streaming
   model.release();
-  await settle(20);
+  await shown(ui, 'All clear');
   look(); // round 3 done; the answer streaming
   model.release();
-  await settle(20);
+  await shown(ui, 'Done: b is now 42.');
   look(); // the turn done
 
   // Each part, once drawn, sits on the same row in every later frame.
@@ -112,13 +118,14 @@ test('open: every round stays exactly where it was drawn, the text under the dif
 test("step: a step's text stays in full where it was drawn, and only its calls fold", async () => {
   const model = new ScriptedModel();
   const ui = await ask(model, TURN);
+  await shown(ui, 'I will change b to 42.');
   // Round 1 streams in full, at full ink, with a live mark and no `ƒ`.
   const first = rowOf(ui, 'I will change b to 42.');
   expect(first).toBeGreaterThan(-1);
   expect(cellOn(ui, 'I will change b').dim).toBeFalsy();
   expect(answerMarks(ui)).toBe(0);
   model.release();
-  await settle(20);
+  await shown(ui, 'Let me check the rest');
   // It carried a call: the text stays on its row at full ink, and under it, past one
   // blank row, its call folds to one line.
   expect(rowOf(ui, 'I will change b to 42.')).toBe(first);
@@ -130,7 +137,7 @@ test("step: a step's text stays in full where it was drawn, and only its calls f
   const second = rowOf(ui, 'Let me check the rest');
   expect(second).toBeGreaterThan(diff);
   model.release();
-  await settle(20);
+  await shown(ui, 'Done: b is now');
   // Two steps with nothing between them: both texts in full, each with its own fold.
   const third = rowOf(ui, 'All clear, nothing else uses b.');
   expect(third).toBeGreaterThan(second);
@@ -145,7 +152,7 @@ test("step: a step's text stays in full where it was drawn, and only its calls f
   expect(rows(ui)[second + 2]).toContain('▾ + 1 tool');
   expect(times(ui.backend.lastFrame, '▸ + 1 tool')).toBe(2);
   model.release();
-  await settle(20);
+  await shown(ui, 'Done: b is now 42.');
   // The fold opened a moment ago stays open as the answer arrives under it.
   expect(rows(ui)[second + 2]).toContain('▾ + 1 tool');
   expect(rowOf(ui, 'Done: b is now 42.')).toBeGreaterThan(third);
@@ -156,13 +163,14 @@ test("step: a step's text stays in full where it was drawn, and only its calls f
 test('the answer gets its ƒ only once its round has ended — never a round that turns out to call a tool', async () => {
   const model = new ScriptedModel();
   const ui = await ask(model, TURN);
+  await shown(ui, 'I will change b to 42.');
   // Every frame while a round that will call a tool is streaming: no `ƒ` anywhere.
   expect(answerMarks(ui)).toBe(0);
   model.release();
-  await settle(20);
+  await shown(ui, 'Let me check the rest');
   expect(answerMarks(ui)).toBe(0);
   model.release();
-  await settle(20);
+  await shown(ui, 'Done: b is now');
   // The final round, mid-stream: still not known to be the answer, and already at the
   // normal ink — what it draws now is what stays.
   expect(ui.backend.lastFrame).toContain('Done: b is now');
@@ -170,7 +178,7 @@ test('the answer gets its ƒ only once its round has ended — never a round tha
   expect(cellOn(ui, 'Done: b is now').dim).toBeFalsy();
   const y = rowOf(ui, 'Done: b is now');
   model.release();
-  await settle(20);
+  await shown(ui, 'Done: b is now 42.');
   // It ended with no call: the same row, `ƒ` and the normal colour.
   expect(answerMarks(ui)).toBe(1);
   expect(rowOf(ui, 'Done: b is now 42.')).toBe(y);
@@ -203,25 +211,25 @@ test('a Next: line is its step without the token — streaming, drawn, opened an
     [{ text: 'Nex' }, { hold: true }, { text: 't: count the entries\nThe notebook has a header.' }, { tool: 'datetime', args: {} }],
     [{ text: 'Three entries.' }],
   ]);
+  await shown(ui, 'read app.ts'); // streaming, the token already gone
   const seen: string[] = [ui.backend.lastFrame];
-  expect(ui.backend.lastFrame).toContain('read app.ts'); // streaming, the token already gone
   model.release();
-  await settle(20);
+  await settleUntil(() => model.held);
   seen.push(ui.backend.lastFrame); // `Nex` held back until it says what it is
   model.release();
-  await settle(20);
+  await shown(ui, 'Three entries.');
   seen.push(ui.backend.lastFrame);
   // Both steps in full, token-less, each with its call folded under it.
   for (const s of ['read app.ts', 'count the entries', 'The notebook has a header.']) expect(ui.backend.lastFrame).toContain(s);
   expect(times(ui.backend.lastFrame, '+ 1 tool')).toBe(2);
   ui.backend.press({ name: 'o', ctrl: true });
-  await settle(6);
+  await settleUntil(() => times(ui.backend.lastFrame, '▾ + 1 tool') === 2);
   seen.push(ui.backend.lastFrame);
   expect(ui.backend.lastFrame).toContain('read app.ts');
   expect(ui.backend.lastFrame).toContain('count the entries');
   await ui.type('/notes open');
   await ui.press('return');
-  await settle(6);
+  await shown(ui, 'notes: open');
   seen.push(ui.backend.lastFrame);
   for (const frame of seen) {
     expect(frame).not.toContain('Next');
@@ -281,7 +289,7 @@ test("each step's calls fold on their own: a click opens one, ^o opens all, and 
 
   // ^o: every fold at once, each where it happened; the texts stay where they are.
   ui.backend.press({ name: 'o', ctrl: true });
-  await settle(6);
+  await settleUntil(() => times(ui.backend.lastFrame, '▾ + 1 tool') === 4 && times(ui.backend.lastFrame, '⌁ datetime · ok') === 2);
   expect(times(ui.backend.lastFrame, '▾ + 1 tool')).toBe(4);
   expect(times(ui.backend.lastFrame, '⌁ datetime · ok')).toBe(2);
   expect(rowOf(ui, 'First I read it.')).toBe(ys[0]);
@@ -289,9 +297,9 @@ test("each step's calls fold on their own: a click opens one, ^o opens all, and 
   expect(rowOf(ui, 'Now I read it again.')).toBeGreaterThan(rowOf(ui, '✎ clone/app.ts'));
   // …and on to the records' bodies, then every fold folded again.
   ui.backend.press({ name: 'o', ctrl: true });
-  await settle(6);
+  await settleUntil(() => times(ui.backend.lastFrame, '→ ok') >= 2);
   ui.backend.press({ name: 'o', ctrl: true });
-  await settle(6);
+  await settleUntil(() => times(ui.backend.lastFrame, '▸ + 1 tool') === 4);
   expect(times(ui.backend.lastFrame, '▸ + 1 tool')).toBe(4);
   expect(folds()).toEqual(ys.map((y) => y + 2));
   ui.app.unmount();
@@ -412,7 +420,7 @@ test('a config that still says fold or hidden reads as step; /clear comes back t
   model.script(...TWO_RUNS);
   await ui.type('and again');
   await ui.press('return');
-  await settle(30);
+  await shown(ui, 'Then the tests.');
   // Back to what the config asks for — the mode was this conversation's.
   expect(ui.backend.lastFrame).toContain('Then the tests.');
   expect(ui.backend.lastFrame).not.toContain('+ 1 tool');
@@ -432,6 +440,7 @@ test('a config that still says fold or hidden reads as step; /clear comes back t
 test('Esc mid-round keeps what was written where it was — the answer so far, under stopped (Esc)', async () => {
   const model = new ScriptedModel();
   const ui = await ask(model, [[{ text: 'There are three entries, ' }, { hold: true }, { text: 'all short.' }]]);
+  await shown(ui, 'There are three entries,');
   const y = rowOf(ui, 'There are three entries,');
   expect(y).toBeGreaterThan(-1);
   expect(answerMarks(ui)).toBe(0);
@@ -449,6 +458,7 @@ test('Esc mid-round keeps what was written where it was — the answer so far, u
 test('Esc on a round that began with its Next: plan keeps it as a step — the text does not change', async () => {
   const model = new ScriptedModel();
   const ui = await ask(model, [[{ text: 'Next: read the file.' }, { hold: true }, { tool: 'datetime', args: {} }]]);
+  await shown(ui, 'read the file.');
   const y = rowOf(ui, 'read the file.');
   expect(y).toBeGreaterThan(-1);
   await ui.press('escape');
@@ -487,6 +497,7 @@ test('a call keeps what its trail line draws — never a 200 KB argument in the 
 test('Esc on a round known to carry a call keeps it as a step', async () => {
   const model = new ScriptedModel();
   const ui = await ask(model, [[{ tool: 'datetime', args: {} }, { text: 'Now I count them.' }, { hold: true }]]);
+  await shown(ui, 'Now I count them.');
   const y = rowOf(ui, 'Now I count them.');
   expect(y).toBeGreaterThan(-1);
   await ui.press('escape');

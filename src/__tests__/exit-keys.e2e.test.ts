@@ -27,10 +27,11 @@ test('Ctrl+C while an answer is coming stops it, as Esc does — the app lives, 
   await ui.press('F');
   await ui.type('how far is my branch');
   await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('Looking,'));
   expect(ui.backend.lastFrame).toContain('Looking,');
 
   expect(await ctrl(ui, 'c')).toBe(true);
-  await settle(10);
+  await settleUntil(() => ui.backend.lastFrame.includes('stopped (^c)'));
   // The quiet line names the key that stopped it.
   expect(ui.backend.lastFrame).toContain('stopped (^c)');
   expect(ui.backend.lastFrame).not.toContain('stopped (Esc)');
@@ -136,7 +137,7 @@ test('Ctrl+Z once does not suspend (`^z again to suspend`); twice lets the key t
   expect(await ctrl(ui, 'z')).toBe(false);
   expect(ui.exits()).toBe(0);
   model.release();
-  await settle(20);
+  await settleUntil(() => ui.backend.lastFrame.includes('done.'));
   expect(ui.backend.lastFrame).toContain('done.');
   ui.app.unmount();
 });
@@ -194,7 +195,7 @@ test('a failed turn does not send the queue either — it comes back into the fi
   expect(ui.backend.lastFrame).toMatch(/queued/);
 
   failNow();
-  await settle(20);
+  await settleUntil(() => ui.backend.lastFrame.includes('upstream is down'));
   expect(ui.backend.lastFrame).toContain('upstream is down');
   expect(ui.backend.lastFrame).toContain('❯ queued one');
   expect(ui.backend.lastFrame).not.toMatch(/queued:/);

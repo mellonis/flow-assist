@@ -5,6 +5,31 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **The help lists only the keys that act.** Its key rows are the plugins' `keycaps`
+  answers at the moment `:help` opens — the keys of the screen beneath, each one acting
+  there — while keys that act nowhere here (unbound placeholders like `open` or the
+- **A broken `keycaps` hook says so from its first use.** Whichever surface asks the
+  seam first — the footer, the `x` flush gate, a surface's mount, the help — a hook
+  that throws or answers garbage is named in the log in its own words (and through the
+  same channel a `chatContext` failure takes), once per plugin and never one line per
+  redraw.
+  diff's own vocabulary) leave the list, and the footnote says the list is scoped. A
+  screen's own fixed keys (the field's ←→, ⌫ — drawn as they are, no binding behind
+  them) are listed where they act too.
+- **A `:` command that cannot act says why.** A plugin command's `run` returns the one
+  line that answers the person — printed as the toast `Unknown command:` speaks in — or
+  a promise of one, which is awaited before its line is said; a throw (or a rejection)
+  is answered `command failed: <name> — <why>` instead of closing the line in silence —
+  silence after Enter reads as a hang. A command that did its work returns nothing, and
+  that silent success stays silent.
+
+- **The log window scrolls, and follows new lines until the person reads back.** The
+  wheel and the keys its hint names scroll it; resting at the end, new lines pull the
+  view with them — scrolled up, the person's place holds — and back at the end
+  following resumes. The title counts the window's place (`Log · 1–12 of 40`) and says
+  the bare total when everything fits. One caveat at the buffer's cap: the ring drops
+  the oldest line for each new one, so a held place creeps one row per arrival there.
+
 - **Pipelines run when nobody is typing.** A pipeline is a headless session on the
   machine's one brain, started by the person, a schedule or a plugin event, and driven
   until it declares `set_outcome`. One launch seam carries all three
@@ -55,7 +80,6 @@ What each version of flow-assist brought, newest first. The version is the one i
   works, so `done` never reads as "finished now". A person may take a running pipeline's
   wheel by typing into it; the daemon stands down, and hands it back after
   `pipelines.handbackMs` with no screen attached — **the wheel hand-back is experimental.**
-
 - **The `:plugins` rows say what the daemon loaded.** Each row speaks for the daemon's
   half of a plugin: `the daemon: NOT loaded (skipped: <why>)` beside one its loader
   refused, in the loader's own reason (whole in the details); `brain-only — the daemon

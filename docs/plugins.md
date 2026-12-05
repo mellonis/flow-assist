@@ -37,7 +37,7 @@ notes/
 ```
 
 ```json
-{ "name": "notes", "version": "0.1.0", "hostApi": 4, "flowtty": ">=1.0.0-alpha.45 <1.0.0-alpha.46",
+{ "name": "notes", "version": "0.1.0", "hostApi": 4, "flowtty": ">=1.0.0-alpha.46 <1.0.0-alpha.47",
   "description": "A notebook the assistant reads and writes", "tools": ["notes"] }
 ```
 
@@ -495,6 +495,16 @@ entry: ['notes'],                     // the key that leads in, on the start scr
 ```
 
 - A command is its first word; the rest of the line is its argument (`run(ctx, arg)`).
+- **Return a string to answer the person when the command cannot act** — its service is
+  missing, no issue is open. Silence after Enter reads as a hang: on the `:` line the
+  returned line is printed as the one-line toast `ctx.showMessage` speaks to —
+  `run: (ctx, arg) => issue ? open() : 'no issue open'`. An answer is one non-empty
+  line — `''` is silence, like `void`, and nothing folds a text of several lines for
+  you: fold it to one line before you return it. The promise rule: a returned
+  promise is awaited, and its line printed when it settles; a rejection is answered as a
+  failure — `command failed: <name> — <why>`, `why` the error's message — exactly like a
+  throw, never swallowed. The return is an addition a command can ignore: a `run` that
+  did its work returns nothing, and that silent success stays silent.
 - A command whose argument is one of a few words says which, and the `:` line
   completes it — after `:open ` they are listed over the line, a typed prefix narrows them:
   `{ name: 'open', usage: 'open <what>', values: ['board', 'card'], run: … }`. For a
@@ -614,6 +624,10 @@ entry: ['notes'],                     // the key that leads in, on the start scr
   show no hint).
 - `keycaps` returns `[]` while the plugin's screen is not active — it is also how
   the host knows whether to mount the plugin's surface.
+- A `keycaps` hook feeds the footer and the help, so it must be cheap — the footer
+  redraws on every key. A hook that throws, or answers anything but hint strings
+  naming keys the host binds, gives nothing that draw and takes no screen down with
+  it (said once in the log, `[<plugin>] keycaps failed: …`).
 
 ## Screens
 
@@ -712,7 +726,7 @@ setup: ({ host }) => { /* once, before any component mounts: seed a store */ },
     "name": "board",
     "version": "0.1.0",
     "hostApi": 4,
-    "flowtty": ">=1.0.0-alpha.45 <1.0.0-alpha.46",
+    "flowtty": ">=1.0.0-alpha.46 <1.0.0-alpha.47",
     "colors": {
       "dark":  { "laneBg": "${base.panelBg}", "laneText": "${base.text}", "alert": "#ff8787" },
       "light": { "laneBg": "${base.panelBg}", "laneText": "${base.text}", "alert": "#b00020" }
@@ -860,7 +874,7 @@ plugin (checked the same way — [Compatibility](#compatibility)) plus how its p
 reached:
 
 ```json
-{ "name": "remote-login", "version": "0.1.0", "hostApi": 4, "flowtty": ">=1.0.0-alpha.45 <1.0.0-alpha.46",
+{ "name": "remote-login", "version": "0.1.0", "hostApi": 4, "flowtty": ">=1.0.0-alpha.46 <1.0.0-alpha.47",
   "run": ["bun", "src/index.ts"] }
 ```
 
@@ -1347,7 +1361,7 @@ one:
   single `ft` object, which has no `host` — `const api2 = 'host' in arg`.
 - **`flowtty`** — a semver range of the flowtty versions the plugin's screens need,
   checked against the flowtty the host runs. While flowtty is in alpha, name the one
-  alpha you built against: `>=1.0.0-alpha.45 <1.0.0-alpha.46` — an alpha may change what the next one gives. A
+  alpha you built against: `>=1.0.0-alpha.46 <1.0.0-alpha.47` — an alpha may change what the next one gives. A
   prerelease is matched only by a range that names one: `^1.0.0`, and even `*`, do not
   take `1.0.0-alpha.37`. A plugin with no field is loaded unchecked, and the log says
   so — a plugin with no screens has nothing to check; the bundled ones declare it.

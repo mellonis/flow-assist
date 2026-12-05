@@ -178,6 +178,64 @@ export function firstGlyph(binding: string | string[] | null | undefined): strin
   return first === undefined ? '' : keyGlyph(first);
 }
 
+// Every cap a bound action draws: a whole binding as `bindingGlyph` joins it (`⏎/␣`)
+// and each of its keys as `keyGlyph` (`⏎`, `␣`). A hint names a KEY: one whose cap is
+// not here names nothing the host stands behind — a `host.keyCap` draw always is one.
+export function drawnCaps(keys: Record<string, string[]> | undefined): Set<string> {
+  const caps = new Set<string>();
+  for (const binding of Object.values(keys ?? {})) {
+    const whole = bindingGlyph(binding);
+    if (whole) caps.add(whole);
+    for (const name of canonicalBinding(binding)) {
+      const one = keyGlyph(name);
+      if (one) caps.add(one);
+    }
+  }
+  return caps;
+}
+
+// A hint is its cap and its label (`B board` → `B`, `board`): the cap is the first
+// word, and a hint that names no key (`''`, a sentence) has none. The footer draws the
+// string as it is; the help lists a row per cap (src/views/modals.ts) and the keycaps
+// seam judges the cap (src/loader/registry.ts).
+export function splitHint(hint: string): { cap: string; label: string } {
+  const at = hint.indexOf(' ');
+  const cap = (at < 0 ? hint : hint.slice(0, at)).trim();
+  return { cap, label: at < 0 ? '' : hint.slice(at + 1).trim() };
+}
+
+// ─── The fixed keys: a key that acts by itself, with no binding behind it ──────
+// A field's own editing keys (←→, ⌫) and a screen's navigation keys act as THEMSELVES:
+// no action is bound to them anywhere in the key map, so a hint naming one names no
+// binding — yet the key does act. The vocabulary is the terminal's own key names (the
+// names the drawing table above holds); each is drawn through `keyGlyph`, never a
+// symbol written by hand. The mouse pseudo-keys, the wheel and the paste event are
+// not keys a person presses to act on a screen — no hint names one as acting here.
+const FIXED_KEY_NAMES = ['return', ' ', 'tab', 'backspace', 'delete', 'escape', 'up', 'down', 'left', 'right', 'home', 'end', 'pageup', 'pagedown', 'insert'];
+export const FIXED_KEY_GLYPHS: readonly string[] = [...new Set(FIXED_KEY_NAMES.map((name) => keyGlyph(name)))];
+// Does a cap name fixed keys? A cap may draw one key or a RUN of them — a screen groups
+// two under one cap (`←→`), composed exactly as a plugin composes its own caps
+// (`caps.join('')`). Admission is whole-draw equality all the way through: the cover
+// must use complete draws end to end, so a string that merely RESEMBLES a glyph — a
+// fragment of one, a lookalike code point — is not a fixed key's cap.
+export function isFixedKeyCap(cap: string): boolean {
+  if (!cap) return false;
+  const pieces = [...FIXED_KEY_GLYPHS].sort((a, b) => b.length - a.length);
+  const covered = new Map<number, boolean>();
+  const cover = (from: number): boolean => {
+    if (from === cap.length) return true;
+    const had = covered.get(from);
+    if (had !== undefined) return had;
+    let found = false;
+    for (const piece of pieces) {
+      if (cap.startsWith(piece, from) && cover(from + piece.length)) { found = true; break; }
+    }
+    covered.set(from, found);
+    return found;
+  };
+  return cover(0);
+}
+
 // Host base of key bindings: only the shared/navigation actions the host keeps.
 // Domain actions (log/bookmarks/filters/tags/...) are declared by each plugin in
 // its own `keys` field instead — the plugin registers its own hotkeys, with a

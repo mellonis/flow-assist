@@ -77,6 +77,11 @@ export async function serveConnections(onConnection: (io: PeerIo) => Promise<voi
   let finished = false;
 
   return new Promise<void>((done) => {
+    // The listening socket is the server's face: once the file exists a host may start
+    // stopping it, so the signal listeners go in BEFORE `Bun.listen` creates it. A
+    // signal in that window must unlink the socket and end the process by it, never
+    // fall to the default and leave the file behind.
+    let server: ReturnType<typeof Bun.listen> | null = null;
     const finish = (sig?: 'SIGTERM' | 'SIGINT') => {
       if (finished) return;
       finished = true;
@@ -84,7 +89,7 @@ export async function serveConnections(onConnection: (io: PeerIo) => Promise<voi
       process.removeListener('SIGTERM', onSigterm);
       process.removeListener('SIGINT', onSigint);
       opts.signal?.removeEventListener('abort', onAbort);
-      try { server.stop(true); } catch { /* already gone */ }
+      try { server?.stop(true); } catch { /* already gone */ }
       try { fs.unlinkSync(socketPath); } catch { /* already gone */ }
       done();
       if (sig && process.listenerCount(sig) === 0) process.kill(process.pid, sig);
@@ -92,6 +97,9 @@ export async function serveConnections(onConnection: (io: PeerIo) => Promise<voi
     const onSigterm = () => finish('SIGTERM');
     const onSigint = () => finish('SIGINT');
     const onAbort = () => finish();
+    process.on('SIGTERM', onSigterm);
+    process.on('SIGINT', onSigint);
+    opts.signal?.addEventListener('abort', onAbort);
     const armIdle = () => {
       // `finish` already ran (a signal, or an earlier idle firing) — closing the
       // remaining sockets it owns must not schedule a fresh timer behind it.
@@ -99,73 +107,78 @@ export async function serveConnections(onConnection: (io: PeerIo) => Promise<voi
       if (idle) clearTimeout(idle);
       idle = setTimeout(() => finish(), idleMs ?? opts.defaultIdleMs ?? 60_000);
     };
-    const server = Bun.listen({
-      unix: socketPath,
-      socket: {
-        open(conn) {
-          clients++;
-          if (idle) { clearTimeout(idle); idle = null; }
-          const lines: Array<(l: string) => void> = [];
-          // One streaming decoder per connection: a character split across two chunks
-          // is completed by the next one rather than read as two broken halves.
-          const decoder = new TextDecoder();
-          // Bun's socket `write` takes only what fits in the kernel's buffer and returns
-          // how many bytes that was — the rest is not kept anywhere. So lines go out
-          // through a queue of bytes: whatever does not fit waits for `drain`, a line
-          // sent while anything waits joins the back, and nothing is sent after close.
-          const queue: Uint8Array[] = [];
-          let gone = false;
-          // Set once the handler is done: the connection ends when the queue is empty —
-          // its last answer (`shutdown`'s) may sit behind a large frame — or after
-          // `END_DRAIN_MS`, so a host that stops reading cannot hold it open forever.
-          let ending: ReturnType<typeof setTimeout> | null = null;
-          const end = () => { if (ending) clearTimeout(ending); ending = null; conn.end(); };
-          const flush = () => {
-            while (!gone && queue.length) {
-              const head = queue[0]!;
-              const n = conn.write(head);
-              if (n >= head.length) { queue.shift(); continue; }
-              if (n > 0) queue[0] = head.subarray(n);
-              return;
-            }
-            if (ending && !gone) end();
-          };
-          const splitter = new LineSplitter((raw) => {
-            // The first hello's idleMs is the server's, kept for the process's life.
-            if (idleMs === null) {
-              try {
-                const m = JSON.parse(raw) as { method?: string; params?: { idleMs?: unknown } };
-                if (m.method === 'hello' && typeof m.params?.idleMs === 'number') idleMs = m.params.idleMs;
-              } catch { /* not a hello line */ }
-            }
-            lines.forEach((f) => f(raw));
-          });
-          // `onClose` reports the client gone — with or without its `shutdown` — so the
-          // handler (`servePlugin`) finishes and that client's state is dropped.
-          const closes: Array<() => void> = [];
-          const io: PeerIo = { send: (l) => { if (gone) return; queue.push(Buffer.from(`${l}\n`)); flush(); }, onLine: (f) => { lines.push(f); }, onClose: (f) => { closes.push(f); } };
-          conn.data = {
-            feed: (d) => splitter.feed(decoder.decode(d, { stream: true })),
-            flush,
-            leave: () => { gone = true; queue.length = 0; if (ending) { clearTimeout(ending); ending = null; } clients--; closes.forEach((f) => f()); if (clients === 0) armIdle(); },
-          };
-          const done = () => {
-            if (gone) return;
-            if (!queue.length) { conn.end(); return; }
-            ending = setTimeout(end, END_DRAIN_MS);
-          };
-          onConnection(io).then(done, done);
+    try { server = Bun.listen({
+        unix: socketPath,
+        socket: {
+          open(conn) {
+            clients++;
+            if (idle) { clearTimeout(idle); idle = null; }
+            const lines: Array<(l: string) => void> = [];
+            // One streaming decoder per connection: a character split across two chunks
+            // is completed by the next one rather than read as two broken halves.
+            const decoder = new TextDecoder();
+            // Bun's socket `write` takes only what fits in the kernel's buffer and returns
+            // how many bytes that was — the rest is not kept anywhere. So lines go out
+            // through a queue of bytes: whatever does not fit waits for `drain`, a line
+            // sent while anything waits joins the back, and nothing is sent after close.
+            const queue: Uint8Array[] = [];
+            let gone = false;
+            // Set once the handler is done: the connection ends when the queue is empty —
+            // its last answer (`shutdown`'s) may sit behind a large frame — or after
+            // `END_DRAIN_MS`, so a host that stops reading cannot hold it open forever.
+            let ending: ReturnType<typeof setTimeout> | null = null;
+            const end = () => { if (ending) clearTimeout(ending); ending = null; conn.end(); };
+            const flush = () => {
+              while (!gone && queue.length) {
+                const head = queue[0]!;
+                const n = conn.write(head);
+                if (n >= head.length) { queue.shift(); continue; }
+                if (n > 0) queue[0] = head.subarray(n);
+                return;
+              }
+              if (ending && !gone) end();
+            };
+            const splitter = new LineSplitter((raw) => {
+              // The first hello's idleMs is the server's, kept for the process's life.
+              if (idleMs === null) {
+                try {
+                  const m = JSON.parse(raw) as { method?: string; params?: { idleMs?: unknown } };
+                  if (m.method === 'hello' && typeof m.params?.idleMs === 'number') idleMs = m.params.idleMs;
+                } catch { /* not a hello line */ }
+              }
+              lines.forEach((f) => f(raw));
+            });
+            // `onClose` reports the client gone — with or without its `shutdown` — so the
+            // handler (`servePlugin`) finishes and that client's state is dropped.
+            const closes: Array<() => void> = [];
+            const io: PeerIo = { send: (l) => { if (gone) return; queue.push(Buffer.from(`${l}\n`)); flush(); }, onLine: (f) => { lines.push(f); }, onClose: (f) => { closes.push(f); } };
+            conn.data = {
+              feed: (d) => splitter.feed(decoder.decode(d, { stream: true })),
+              flush,
+              leave: () => { gone = true; queue.length = 0; if (ending) { clearTimeout(ending); ending = null; } clients--; closes.forEach((f) => f()); if (clients === 0) armIdle(); },
+            };
+            const done = () => {
+              if (gone) return;
+              if (!queue.length) { conn.end(); return; }
+              ending = setTimeout(end, END_DRAIN_MS);
+            };
+            onConnection(io).then(done, done);
+          },
+          data(conn, d) { conn.data?.feed(d); },
+          drain(conn) { conn.data?.flush(); },
+          close(conn) { conn.data?.leave(); },
+          error() {},
         },
-        data(conn, d) { conn.data?.feed(d); },
-        drain(conn) { conn.data?.flush(); },
-        close(conn) { conn.data?.leave(); },
-        error() {},
-      },
-    });
+      });
+    } catch (e) {
+      process.removeListener('SIGTERM', onSigterm);
+      process.removeListener('SIGINT', onSigint);
+      opts.signal?.removeEventListener('abort', onAbort);
+      throw e;
+    }
+    // `chmod` and the idle arming are not part of the server's face: the listeners are
+    // already in, and the file now exists only for a server that can be stopped.
     try { fs.chmodSync(socketPath, 0o600); } catch { /* platform without chmod semantics */ }
-    process.on('SIGTERM', onSigterm);
-    process.on('SIGINT', onSigint);
-    opts.signal?.addEventListener('abort', onAbort);
     armIdle(); // a host that never manages to connect leaves no orphan behind.
     opts.onListening?.();
   });

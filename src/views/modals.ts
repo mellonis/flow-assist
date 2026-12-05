@@ -43,7 +43,7 @@ import { nextGrapheme, rowIndexAt, wrapText } from '@flowtty/core';
 // The inline piece of ONE line of text (the `Span` named below is the local type of a
 // laid-out markdown span, not the component).
 import { Span as TextSpan } from '@flowtty/react';
-import { bindingGlyph, keyGlyph } from '../playback/keys.js';
+import { bindingGlyph, drawnCaps, isFixedKeyCap, keyGlyph, splitHint } from '../playback/keys.js';
 import { diffPanelLayout } from '../runtime/panel-layout.js';
 import type { CompletionList } from '../config/commandline.js';
 import { redactSecrets } from '../assistant/secrets.js';
@@ -54,6 +54,7 @@ import {
   Shimmer,
   Text,
   useHover,
+  useInput,
   layoutMarkdown,
   layoutMarkdownDetailed,
   caretPosition,
@@ -4181,9 +4182,12 @@ const frame = (m: Record<string, string | undefined>, title: string, extra: Reco
 // carries the background's colour, the model-round bookkeeping is dim, and the time
 // stamp is always quiet so the message is what the eye lands on.
 function logLine(line: string, m: Record<string, string | undefined>, errorColor?: string, bgColor?: string) {
-  const at = /^(\d\d:\d\d:\d\d) ([\s\S]*)$/.exec(line);
+  // One entry is one row: a break inside an entry would split it across rows and the
+  // counter's row arithmetic (a row is a line) with it. Cut the breaks to a space.
+  const oneRow = line.replace(/[\r\n]+/g, ' ');
+  const at = /^(\d\d:\d\d:\d\d) ([\s\S]*)$/.exec(oneRow);
   const stamp = at ? at[1] : '';
-  const text = at ? at[2]! : line;
+  const text = at ? at[2]! : oneRow;
   const failed = /error|failed|⚠|denied|declined/i.test(text);
   const quiet = /^\[round \d+\]/.test(text);
   const color = failed ? errorColor : /^\[bg\]/.test(text) ? bgColor : text.startsWith('⏰') ? m.warn : m.text;
@@ -4198,32 +4202,107 @@ export function renderLogModal({
   height,
   theme,
   logs,
-  logModalRows,
-  logScroll,
+  revision,
 }: {
   width: number;
   height: number;
   theme: Theme | undefined;
   logs: string[];
-  logModalRows: number;
-  logScroll: number;
+  // The log's append counter (`LogService.revision`): what says the log GREW. The
+  // buffer's length stops rising at the ring's cap (`LOG_MAX_LINES`, the head dropped
+  // from then on), and identical texts make a tail check guess — the counter counts
+  // appends and never lies.
+  revision: number;
 }) {
+  // The window is one ScrollBox: PgUp/PgDn and the wheel are the box's own, and
+  // ↑/↓/Home/End are this view's (`useInput` below) — one scroll engine under every
+  // key the hint names. The plugin calls this view on every render whatever is open,
+  // so these hooks keep one order: the box lives only in the tree the open modal shows.
+  const box = useRef<ScrollBoxHandle | null>(null);
+  const metrics = useRef<ScrollMetrics | null>(null);
+  // The title's counter: which rows of the log the window covers. One log line per
+  // terminal row, so the box's rows ARE the log's lines.
+  const [view, setView] = useState<{ top: number; rows: number } | null>(null);
+  // The window opens on the newest entries and rests there until the person scrolls.
+  // `onMetrics` fires once after mount with the box's final measure, which is what
+  // `scrollToEnd` needs to land on the last row.
+  const landed = useRef(false);
+  // The log revision the last measure saw: a rise since then is new lines arriving —
+  // what following acts on. A scroll move reports through `onScroll`, not a measure,
+  // so it never eats growth.
+  const seen = useRef(0);
+  // Whether the view rides the newest lines. A scroll move sets it from the fresh
+  // metrics: `scrollTop >= maxScrollTop` is resting at the end, and only there do new
+  // lines pull the view with them. Anywhere else the person's place holds — which the
+  // top-anchored box keeps by itself as the rows grow below (growth preservation is
+  // the freeze's job, not a second scroll engine's).
+  const follow = useRef(true);
+  const see = (x: ScrollMetrics) => {
+    metrics.current = x;
+    follow.current = x.scrollTop >= x.maxScrollTop;
+    setView((v) => (v && v.top === x.scrollTop && v.rows === x.viewportHeight ? v : { top: x.scrollTop, rows: x.viewportHeight }));
+  };
+  // A measure is where growth meets following: the rows below changed, or the box
+  // mounted. Every branch leaves through `scrollToEnd`'s own `onScroll` or `see`,
+  // so the view state is never left one move behind.
+  const measured = (x: ScrollMetrics) => {
+    metrics.current = x;
+    const grew = revision > seen.current;
+    seen.current = revision;
+    if (!landed.current) {
+      landed.current = true;
+      box.current?.scrollToEnd();
+      return;
+    }
+    if (grew && follow.current) {
+      // New lines arrived while the view rests at the end: they pull it with them,
+      // against THIS measure's maximum, so the newest line is in the next paint.
+      box.current?.scrollToEnd();
+      return;
+    }
+    see(x);
+  };
+  // A closed window has no box mounted; the next open lands at the end again.
+  useEffect(() => { if (!box.current) landed.current = false; });
+  // The arrows and the ends, one row or one end per press — never while a modifier is
+  // held (a chord is a different key). Unmounted box, no act and no key consumed:
+  // a closed log hears nothing.
+  useInput((key) => {
+    if (!box.current || !metrics.current || key.ctrl || key.meta || key.shift) return;
+    if (key.name === 'up') { box.current.scrollTo(Math.max(0, metrics.current.scrollTop - 1)); return true; }
+    if (key.name === 'down') { box.current.scrollTo(Math.min(metrics.current.maxScrollTop, metrics.current.scrollTop + 1)); return true; }
+    if (key.name === 'home') { box.current.scrollToStart(); return true; }
+    if (key.name === 'end') { box.current.scrollToEnd(); return true; }
+    return;
+  });
   const m = theme?.log ?? {};
+  // The title counts the window's place over the whole log — `1–12 of 40` at the
+  // top-most scroll — and drops to the bare total when everything fits: with no
+  // window past the fold there is nothing left to count by rows.
   const total = logs.length;
-  const maxScroll = Math.max(0, total - logModalRows);
-  const scroll = Math.min(logScroll, maxScroll);
-  const start = Math.max(0, total - logModalRows - scroll);
-  const visible = logs.slice(start, start + logModalRows);
-  const more = total > visible.length;
-  const title = more ? `Log · ${start + 1}–${start + visible.length} of ${total}` : total ? `Log · ${total}` : 'Log';
+  const top = view?.top ?? 0;
+  const rows = view?.rows ?? 0;
+  const title = !total ? 'Log'
+    : rows === 0 || total <= rows ? `Log · ${total}`
+    : `Log · ${Math.min(top + 1, total)}–${Math.min(top + rows, total)} of ${total}`;
+  // Two hint widths, as the family trims its rows: the full line names every step of
+  // every key; on a frame too narrow for it the compact line names the keys still —
+  // minus the ends, which act at every width. The threshold is the full line's width
+  // in the frame's inner cells: a hint cut mid-promise says less than the short line
+  // whole.
+  const frameW = Math.max(40, Math.floor(width * 0.7));
+  const hintFull = `${CAP.upDown} a line · ${CAP.page} a page · the wheel · Home/End · ${CAP.esc} close`;
+  const hint = cellWidth(hintFull) <= frameW - 4 ? hintFull : `${CAP.upDown} line · ${CAP.page} page · the wheel · ${CAP.esc} close`;
   return h(Box, overlay(width, height),
     // As tall as what it holds: a fixed frame would leave two lines sitting in a box made for forty.
-    h(Box, frame(m, title, { width: Math.max(40, Math.floor(width * 0.7)), paddingY: 1, gap: 1 }),
-      h(Box, { flexDirection: 'column' },
-        visible.length
-          ? visible.map((line, index) => h(Box, { key: start + index, flexDirection: 'row' }, logLine(line, m, theme?.base?.danger, theme?.chat?.bgAccent)))
+    h(Box, frame(m, title, { width: frameW, maxHeight: height - 4, paddingY: 1, gap: 1 }),
+      // The lines scroll inside the frame; the scrollbar is how a person learns the
+      // log goes on above and below. Each line keeps its own row and its own colour.
+      h(ScrollBox, { flexGrow: 1, flexShrink: 1, flexDirection: 'column', scrollbar: true, ref: box, onScroll: (_o: number, x: ScrollMetrics) => see(x), onMetrics: measured },
+        logs.length
+          ? logs.map((line, index) => h(Box, { key: index, flexDirection: 'row' }, logLine(line, m, theme?.base?.danger, theme?.chat?.bgAccent)))
           : h(Text, { dim: true }, 'Nothing has happened yet — tool calls, background tasks and errors land here.')),
-      h(Text, { dim: true, selectable: false }, `${more ? `${CAP.upDown} ${CAP.page} scroll · Home/End · ` : ''}${CAP.esc} close`),
+      h(Text, { dim: true, selectable: false }, hint),
     ),
   );
 }
@@ -4255,23 +4334,18 @@ export function helpEntries(commands: HelpCommand[]): { usage: string; descripti
 }
 
 // What an action does, in words. The host's own are named here; a plugin's action is
-// read from its name (`boardPicker` → "board picker").
+// named by the plugin itself — its `keycaps` answer is the row (`B board`), never a
+// label written here.
 const ACTION_LABELS: Record<string, string> = {
-  commandLine: 'command line', quit: 'quit', back: 'back / close', prev: 'previous', next: 'next',
-  open: 'open', openBrowser: 'open in the browser', clearCache: 'flush the cache', chat: 'talk to the assistant', sessions: 'saved sessions', log: 'the log',
-  toEnd: 'to the end of the conversation', work: 'the work picker — /work does the same',
-  // The `/diff` viewer's keys, in the plain words the hint row and the ticket use.
-  diffNextHunk: 'next change', diffPrevHunk: 'previous change', diffNextFile: 'next file', diffPrevFile: 'previous file',
-  diffScrollDown: 'scroll down', diffScrollUp: 'scroll up', diffPageDown: 'page down', diffPageUp: 'page up',
-  diffHalfPageDown: 'half page down', diffHalfPageUp: 'half page up', diffFirst: 'to the first change', diffLast: 'to the last change',
-  diffMarkReviewed: 'mark reviewed', diffSinglePatch: 'one file / all files', diffSource: 'diff source', diffFullscreen: 'full screen',
-  diffHelp: 'the diff panel', diffClose: 'close the diff panel',
+  commandLine: 'command line', quit: 'quit', back: 'back / close',
+  chat: 'talk to the assistant', sessions: 'saved sessions', log: 'the log',
+  work: 'the work picker — /work does the same',
 };
 // Keys the HOST acts on from anywhere — the assistant's `chat`, `sessions` and `work`
-// included, whose keys work on every screen. Everything else in the key map belongs to a
-// plugin's own screen (`prev`/`next`/`open`/`openBrowser` are shared bindings the host
-// merely defines a default for) — listed separately, because on the start screen they
-// do nothing and a key in a help list is an instruction.
+// included, whose keys work on every screen. Everything else a plugin binds belongs to
+// its own screen and is named there — by the plugin's `keycaps` answer, through the
+// footer's seam — because a key in a help list is an instruction, and on any other
+// screen it is an instruction to nothing.
 const HOST_ACTIONS = ['chat', 'work', 'sessions', 'commandLine', 'log', 'back', 'quit'];
 const actionLabel = (action: string) => ACTION_LABELS[action] ?? action.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
 
@@ -4282,6 +4356,7 @@ export function renderHelp({
   helpOpen,
   commands = [],
   keys = {},
+  keyHints = [],
 }: {
   width: number;
   height: number;
@@ -4289,18 +4364,43 @@ export function renderHelp({
   helpOpen: boolean;
   commands?: HelpCommand[];
   keys?: Record<string, string[]>;
+  // The plugins' `keycaps` answers at the moment the help opened — the same strings
+  // the footer composes (`src/loader/registry.ts`, `keycapHints`). The keys of the
+  // screen beneath, one row per answer.
+  keyHints?: string[];
 }) {
   if (!helpOpen) return null;
   const m = theme?.base ?? {};
   const boxW = Math.min(84, width - 8);
   const inner = boxW - 4;
   const bound = Object.entries(keys).map(([action, binding]) => ({ action, cap: bindingGlyph(binding), label: actionLabel(action) })).filter((k) => k.cap);
-  const capW = Math.max(0, ...bound.map((k) => cellWidth(k.cap)));
   const anywhere = HOST_ACTIONS.map((a) => bound.find((k) => k.action === a)).filter((k): k is (typeof bound)[number] => !!k);
-  const inPlugins = bound.filter((k) => !HOST_ACTIONS.includes(k.action));
-  const keyRow = (k: (typeof bound)[number]) => h(Box, { key: `k-${k.action}`, flexDirection: 'row', flexShrink: 0 },
-    h(Text, { bold: true, color: m.accent }, `  ${k.cap}${' '.repeat(Math.max(0, capW - cellWidth(k.cap)))}  `),
-    h(Text, null, k.label));
+  // Every cap a bound action draws (`drawnCaps`), plus the fixed keys' own draws
+  // (`isFixedKeyCap`). A hint row names a KEY, so its leading cap must be one the key
+  // map stands behind — a plugin's `host.keyCap` draw always is — or a fixed key
+  // (`keyGlyph` over the fixed key-name vocabulary): a field's own editing keys
+  // (←→, ⌫) act by themselves and have no binding anywhere. A status (`◆ 2 new`) or
+  // a misspelled string names no key: the contract says a hint whose action is
+  // unbound shows no hint at all, and neither does one here. Admission is exact — the
+  // cap EQUALS a drawn cap or a whole run of fixed keys', never merely resembles one.
+  const caps = drawnCaps(keys);
+  // The screen's own keys: one row per answered hint string, as the footer draws it.
+  // A cap speaks once and for one row — the doors above name theirs, and an answer
+  // naming a door's cap again would teach the same key twice, in two voices. An entry
+  // that is not a string (a plugin answered garbage) is no row and no throw.
+  const spoken = new Set(anywhere.map((k) => k.cap));
+  const hinted: { cap: string; label: string }[] = [];
+  for (const hint of keyHints) {
+    if (typeof hint !== 'string') continue;
+    const { cap, label } = splitHint(hint);
+    if (!cap || !(caps.has(cap) || isFixedKeyCap(cap)) || spoken.has(cap)) continue;
+    spoken.add(cap);
+    hinted.push({ cap, label });
+  }
+  const capW = Math.max(0, ...bound.map((k) => cellWidth(k.cap)), ...hinted.map((k) => cellWidth(k.cap)));
+  const keyRow = (id: string, cap: string, label: string) => h(Box, { key: `k-${id}`, flexDirection: 'row', flexShrink: 0 },
+    h(Text, { bold: true, color: m.accent }, `  ${cap}${' '.repeat(Math.max(0, capW - cellWidth(cap)))}  `),
+    h(Text, null, label));
   const entries = helpEntries(commands);
   // The usage column is as wide as most usages need; one longer than that (`config
   // [get <key>|set …]`) takes a row of its own and its description goes beneath.
@@ -4314,11 +4414,18 @@ export function renderHelp({
       // The scrollbar is how a person learns the list goes on below the frame.
       h(ScrollBox, { flexGrow: 1, flexShrink: 1, flexDirection: 'column', scrollbar: true },
         heading('Keys — anywhere'),
-        anywhere.map(keyRow),
+        anywhere.map((k) => keyRow(k.action, k.cap, k.label)),
+        // The blank row the door rows and the plugin key heading sit apart by.
         h(Box, { key: 'gap0', height: 1, flexShrink: 0 }),
-        inPlugins.length ? heading("Keys — on a plugin's own screen") : null,
-        inPlugins.map(keyRow),
-        inPlugins.length ? h(Box, { key: 'gap1', height: 1, flexShrink: 0 }) : null,
+        hinted.length ? heading("Keys — on a plugin's own screen") : null,
+        hinted.map((k, i) => keyRow(`hint-${i}`, k.cap, k.label)),
+        // …and the one the footnote keeps.
+        hinted.length ? h(Box, { key: 'gapf', height: 1, flexShrink: 0 }) : null,
+        // The lists are scoped: they name the screen beneath the help — not "while the
+        // help is open", where its own handler eats every key — and each plugin's own
+        // screen brings its own keys with it.
+        h(Text, { key: 'footnote', dim: true, selectable: false }, 'more keys appear on their own screens · these are from the screen beneath'),
+        h(Box, { key: 'gap1', height: 1, flexShrink: 0 }),
         heading('Commands — type : first'),
         entries.map((e) => (cellWidth(e.usage) > usageW
           ? h(Box, { key: `c-${e.usage}`, flexDirection: 'column', flexShrink: 0 },
