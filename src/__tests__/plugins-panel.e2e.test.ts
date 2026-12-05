@@ -192,6 +192,26 @@ test("a brain-only plugin the daemon's report carries keeps the calm row", async
   ui.app.unmount();
 });
 
+// R7's verdict precedence on a two-half row: the daemon's verdict stands over the row's
+// own state, never beside it. The client half has loaded this plugin (`active` is what
+// the row would otherwise say) and the verdict — `daemonRow`'s two-half branch, the one
+// the unit tests pin — takes its place.
+test("a two-half plugin's row shows the daemon's verdict over its own state", async () => {
+  const d = pluginDirs();
+  jsPlugin(d, 'slothp');
+  const ui = await bootApp(new ScriptedModel(), 160, 36, undefined, {}, {
+    dirs: d,
+    role: 'client',
+    // No offset: the row shows the start in the person's own time, as `startedHHMM` reads it.
+    brainClient: daemonReports({ startedAt: '2026-12-05T11:43:00', loaded: [], skipped: [] }),
+  });
+  await openPanel(ui);
+  await until(ui, () => rowOf(ui, 'slothp').includes('the daemon:'), 'the row says what the daemon did');
+  expect(rowOf(ui, 'slothp')).toContain('the daemon: predates it (started 11:43)');
+  expect(rowOf(ui, 'slothp')).not.toContain('active');
+  ui.app.unmount();
+});
+
 // A plugin the daemon still holds which the disk no longer offers is noted ONLY in its
 // detail view — a running conversation keeps its tools, and the list speaks of nothing
 // the person can act on.
