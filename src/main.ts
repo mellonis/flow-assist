@@ -329,7 +329,7 @@ function sayStop(io: ConfigIo, outcome: StopOutcome): StopOutcome['kind'] {
 // ended anything; an ask with no words, or a daemon that cannot say (the old-daemon
 // grace), is the pid line alone.
 function sayEnded(io: ConfigIo, ended: readonly string[]): void {
-  if (ended.length) io.out(ended.join('; '));
+  if (ended.length) io.out(redactSecrets(ended.join('; ')));
 }
 
 // `serve --stop`'s lines, in the CLI family's words, after the guard lets it pass.
