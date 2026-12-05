@@ -9,6 +9,11 @@ What each version of flow-assist brought, newest first. The version is the one i
   answers at the moment `:help` opens — the keys of the screen beneath, each one acting
   there — while keys that act nowhere here (unbound placeholders like `open` or the
   diff's own vocabulary) leave the list, and the footnote says the list is scoped.
+- **A broken `keycaps` hook says so from its first use.** Whichever surface asks the
+  seam first — the footer, the `x` flush gate, a surface's mount, the help — a hook
+  that throws or answers garbage is named in the log in its own words (and through the
+  same channel a `chatContext` failure takes), once per plugin and never one line per
+  redraw.
 - **A `:` command that cannot act says why.** A plugin command's `run` returns the one
   line that answers the person — printed as the toast `Unknown command:` speaks in — or
   a promise of one, which is awaited before its line is said; a throw (or a rejection)

@@ -32,6 +32,7 @@ import {
   findIn,
   helpFor as helpForRegistry,
   keycapHints,
+  oncePerPlugin,
   partitionInput,
   runConsumers,
 } from '../loader/registry.js';
@@ -696,16 +697,26 @@ export async function renderApp(
   (services as unknown as HostServices).screens = screens;
   (services as unknown as HostServices).agentPlugins = () => agentPluginsOf(plugins, { builtins: BUILTIN_PLUGINS, disabled: disabledNow, untrusted: site.untrusted });
   // The key hints the footer composes (src/loader/registry.ts): the plugins' `keycaps`
-  // answers plus the host's own (`x flush cache` where it plays). The help reads them
-  // when it opens and lists the keys of the screen beneath it. A plugin whose keycaps
-  // throws gives nothing, and it is said in the log once per plugin, not per open —
-  // the `chatContext` rule; the line is queued, never written mid-render.
-  const keycapFailed = new Set<string>();
-  (services as unknown as HostServices).keycapHints = () => composeFooterHints(plugins, live.apis, keys, (name, e) => {
-    if (keycapFailed.has(name)) return;
-    keycapFailed.add(name);
-    queueMicrotask(() => services.log.append(`[${name}] keycaps failed: ${e instanceof Error ? e.message : String(e)}`));
+  // answers plus the host's own (`x flush cache` where it plays). More than one surface
+  // asks — the footer's draw, the `x` flush gate, a surface's mount, the help's
+  // snapshot — and one guard stands behind all of them: whichever asks FIRST, a hook
+  // that throws or answers garbage is named in the log once per plugin, never per
+  // redraw (the `chatContext` rule), so a broken keycaps says so from its first use.
+  // The line goes through `pushLog` — the same channel a `chatContext` failure takes,
+  // redraw included — and is queued: `pushLog` sets the App's state, and a setState
+  // while the App renders is React's "cannot update a component while rendering a
+  // different component".
+  const keycapsBad = oncePerPlugin((name, why) => {
+    const line = `[${name}] keycaps failed: ${why}`;
+    queueMicrotask(() => (services as unknown as ReactBoundServices).pushLog(line));
   });
+  // Every ask of the seam goes through here — one guarded collector behind all of them.
+  const keycapAsks = {
+    footer: () => composeFooterHints(plugins, live.apis, keys, keycapsBad),
+    of: (p: PluginShape) => keycapHints([p], live.apis, keys, keycapsBad),
+    cacheInPlay: () => cacheInPlay(plugins, live.apis, keys, keycapsBad),
+  };
+  (services as unknown as HostServices).keycapHints = keycapAsks.footer;
 
   // Shared per-app mutable state (created ONCE; read by the App and the
   // fallback handler so a re-render never resets them).
@@ -1324,7 +1335,7 @@ export async function renderApp(
       }
       // `x` flushes the cache only while the footer offers it — while a plugin that
       // keeps something there is on screen. `:clear` works from anywhere.
-      if (isKey(keys.clearCache, name) && cacheInPlay(plugins, apiMap)) {
+      if (isKey(keys.clearCache, name) && keycapAsks.cacheInPlay()) {
         services.clearCache();
         toast.showMessage('Cache cleared');
         return true;
@@ -1491,13 +1502,13 @@ export async function renderApp(
     // ink and its two accents, and `baseInk` leaves out what the palette left to the
     // terminal — so `ui.theme` reaches the start screen and the `:` line too.
     const base = baseInk(config.theme as ResolvedTheme | undefined);
-    const hints = composeFooterHints(plugins, apiMap, keys).join(' · ');
+    const hints = keycapAsks.footer().join(' · ');
     const surfaceActive = (p: PluginShape): boolean => {
       const kc = (p as Plugin).keycaps;
       const api = apiMap[p.name];
-      // Through `keycapHints`, not the raw hook: a keycaps that throws gives nothing —
+      // Through the guarded ask, not the raw hook: a keycaps that throws gives nothing —
       // its surface simply stays unmounted — and never takes the render down.
-      return !kc || !api ? true : keycapHints([p], apiMap).length > 0;
+      return !kc || !api ? true : keycapAsks.of(p).length > 0;
     };
     const atHome = !overlayComps.some((c) => c.surface && surfaceActive(c.plugin));
 

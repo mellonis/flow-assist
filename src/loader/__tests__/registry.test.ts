@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { z } from 'zod';
 import { makeFactory } from '../plugin';
 import type { PluginShape } from '../plugin';
-import { buildCommandRegistry, buildViewRegistry, buildKeys, buildConfigSchema, buildPlugins, chatUser, composeFooterHints, commandContextFor, findIn, keycapHints, partitionInput, runConsumers } from '../registry';
+import { buildCommandRegistry, buildViewRegistry, buildKeys, buildConfigSchema, buildPlugins, cacheInPlay, chatUser, composeFooterHints, commandContextFor, findIn, keycapHints, oncePerPlugin, partitionInput, runConsumers } from '../registry';
 
 test('makeFactory injects name, config slice and keys', () => {
   const make = makeFactory({ plugins: { tracker: { language: 'en' } } });
@@ -241,10 +241,67 @@ test('keycapHints: a keycaps that throws gives nothing — and says who', () => 
     { name: 'plain' },
   ];
   const noted: string[] = [];
-  const hints = keycapHints(plugins, { bad: {}, boards: {}, plain: {} }, (name) => noted.push(name));
+  const hints = keycapHints(plugins, { bad: {}, boards: {}, plain: {} }, { boardPicker: ['B'] }, (name) => noted.push(name));
   // The bad plugin contributes nothing and takes nothing else down with it.
   expect(hints).toEqual(['B board']);
   expect(noted).toEqual(['bad']);
+});
+
+test('keycapHints names a garbage answer the same way — the cause in its own words', () => {
+  const plugins: PluginShape[] = [
+    { name: 'list', keycaps: () => 42 as unknown as string[] },
+    { name: 'entry', keycaps: () => [7, 'B board'] as unknown as string[] },
+    { name: 'nocap', keycaps: () => ['notacapstring', ''] },
+    { name: 'boards', keycaps: () => ['B board'] },
+  ];
+  const keys = { boardPicker: ['B'] };
+  const said: string[] = [];
+  const hints = keycapHints(plugins, { list: {}, entry: {}, nocap: {}, boards: {} }, keys, (name, why) => said.push(`[${name}] ${why}`));
+  // The first way an answer strays, one line per plugin — and one whose cap the key
+  // map stands behind is never named.
+  expect(said).toEqual([
+    '[list] answered 42, not a list',
+    '[entry] hint 1 is not a string (number)',
+    '[nocap] hint 1 names no key (notacapstring)',
+  ]);
+  // Marking changes no contribution: the strings are handed on as given (only the
+  // help's rows demand a drawn cap of them) and nothing throws.
+  expect(hints).toEqual(['B board', 'notacapstring', '', 'B board']);
+});
+
+test('keycapHints with no key map judges a hint by its type alone', () => {
+  const said: string[] = [];
+  keycapHints([{ name: 'nocap', keycaps: () => ['notacapstring'] }], { nocap: {} }, undefined, (name, why) => said.push(`[${name}] ${why}`));
+  // Whether the cap names a key is answered against a key map; with none offered,
+  // only the answer's shape is judged.
+  expect(said).toEqual([]);
+});
+
+test('once per plugin, whichever ask of the seam meets the hook first', () => {
+  const said: string[] = [];
+  const bad = oncePerPlugin((name, why) => said.push(`[${name}] ${why}`));
+  const keys = { boardPicker: ['B'], clearCache: ['x'] };
+  // A hook whose trouble changes from ask to ask: the guard keeps the first word.
+  let ask = 0;
+  const fickle: PluginShape = {
+    name: 'fickle',
+    keycaps: () => { ask += 1; if (ask === 1) throw new Error('kaboom'); return [7] as unknown as string[]; },
+  };
+  // One footer draw asks the hook twice (the flush gate, then the hint list), and a
+  // redraw, a surface's mount and the help's snapshot ask again — one line in all.
+  for (let i = 0; i < 3; i++) composeFooterHints([fickle], { fickle: {} }, keys, bad);
+  keycapHints([fickle], { fickle: {} }, keys, bad);
+  cacheInPlay([fickle], { fickle: {} }, keys, bad);
+  expect(said).toEqual(['[fickle] kaboom']);
+});
+
+test('the flush gate hands the bad news up — it asks the hook too', () => {
+  const said: string[] = [];
+  const boom: PluginShape = { name: 'boom', keycaps: () => { throw new Error('kaboom'); } };
+  // The gate asks every plugin that keeps data in the cache (`usesCache`) — so a
+  // broken hook is met there first, and nothing is taken down by it.
+  expect(cacheInPlay([boom], { boom: {} }, {}, (name, why) => said.push(`[${name}] ${why}`))).toBe(false);
+  expect(said).toEqual(['[boom] kaboom']);
 });
 
 test('the footer names the key the action is bound to NOW, as its cap', () => {
