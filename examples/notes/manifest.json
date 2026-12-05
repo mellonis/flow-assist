@@ -2,7 +2,7 @@
   "name": "notes",
   "version": "0.1.0",
   "hostApi": 4,
-  "flowtty": ">=1.0.0-alpha.42 <1.0.0-alpha.43",
+  "flowtty": ">=1.0.0-alpha.45 <1.0.0-alpha.46",
   "description": "A notebook the assistant reads and writes",
   "tools": ["notes"]
 }
