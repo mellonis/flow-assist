@@ -372,6 +372,35 @@ test('Esc closes the one Help modal and gives the keyboard back to where it was'
   ui.app.unmount();
 });
 
+// The same promise with the CHAT as the key holder: the chat's focus never eats a host
+// modal's keys. The modal's own keys — its closing keys and the ones its hint row
+// advertises — reach it first whatever the chat focus, and what is none of them goes on
+// into the field, so the typing and the reading survive together.
+test('a host modal keeps its own keys while the chat holds the keyboard: Esc closes the help, typing goes on', async () => {
+  const g = guest({ take: ['z'] });
+  const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: 'panel' });
+  await ui.press('F');
+  await press(ui, CTRL_RIGHT_BRACKET);
+  await ui.press(':');
+  await ui.type('help');
+  await ui.press('return');
+  await settle();
+  expect(helpModals(ui)).toBe(1);
+  // The chat takes the keys with the help still up (Ctrl+]) — the state the flake
+  // family lives in. Esc is the help's, wherever the keyboard is.
+  await press(ui, CTRL_RIGHT_BRACKET);
+  await ui.press('escape');
+  await settle();
+  expect(helpModals(ui)).toBe(0);
+  // The keyboard is with its holder after the close: the next character types into the
+  // field, and the plugin hears none of it.
+  await ui.type('z');
+  await settle();
+  expect(ui.backend.lastFrame).toContain('❯ z');
+  expect(g.seen).toEqual([]);
+  ui.app.unmount();
+});
+
 test('a click outside a window closes it and gives the keyboard to the plugin; a press inside keeps the chat', async () => {
   const g = guest({ take: ['z'] });
   const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: 'window' });
