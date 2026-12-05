@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -523,6 +523,45 @@ export class SocketBrainClient implements BrainClient {
         refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'maintain: the daemon refused the request' }),
         fail: (e) => resolve({ refused: `maintain: ${e.message}` }),
         lost: () => resolve({ refused: 'maintain: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+  // A pipeline's launch, and the runs ledger it writes. A launch is an action: its reply
+  // names the session the run lives in, and a frame that dies with the connection is never
+  // repeated — a second launch of the same key would be a twin, the very thing the key
+  // stops. A ledger read is a READ: a drop asks the daemon again on the next connection.
+  pipelineLaunch(spec: PipelineLaunchSpec): Promise<PipelineLaunchOutcome> {
+    return new Promise<PipelineLaunchOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'pipelineLaunch', spec };
+      this.pending.set(n, {
+        body,
+        take: (got) => {
+          if (typeof got.sessionId !== 'string' || !got.sessionId) {
+            resolve({ refused: 'pipelineLaunch: the daemon answered without a session' });
+            return;
+          }
+          resolve({ ok: true, sessionId: got.sessionId });
+        },
+        refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'pipelineLaunch: the daemon refused the request' }),
+        fail: (e) => resolve({ refused: `pipelineLaunch: ${e.message}` }),
+        lost: () => resolve({ refused: 'pipelineLaunch: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+
+  pipelineRuns(sourceKey?: string): Promise<RunRow[]> {
+    return new Promise<RunRow[]>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'pipelineRuns', ...(sourceKey === undefined ? {} : { sourceKey }) };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => resolve((got.runs as RunRow[] | undefined) ?? []),
+        fail: reject,
+        lost: () => { /* a read is asked again on the next connection */ },
       });
       this.push(body);
     });

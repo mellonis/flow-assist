@@ -35,6 +35,8 @@ import type { FactRow } from '../assistant/memory-store.js';
 import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
 import { reloadConfig } from '../config/reload.js';
 import type { ReloadOutcome } from './protocol.js';
+import { PipelineRuns } from '../assistant/pipeline-runs.js';
+import type { PipelineLaunchOutcome, PipelineLaunchSpec, RunRow } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
 // the command the call stands for, else the tool and its arguments.
@@ -146,9 +148,12 @@ export class LocalBrainClient implements BrainClient {
   // and the `newSession` that follows it on the same door. One slot — the carry is the
   // session just left, and a newer clear replaces it.
   private carriedNotes: { from: string; notes: string[] } | null = null;
+  // The pipeline driver: the launches and the ledger, over this brain's own registry.
+  private readonly pipelines: PipelineRuns;
 
   constructor(private readonly brain: Brain) {
     localBrains.add(brain);
+    this.pipelines = new PipelineRuns(brain);
     // The registry's own changes — a session parked, a kept one moved to waiting, a
     // conversation joining — move the list and what ids name; the conversations' own
     // changes are watched below.
@@ -405,6 +410,27 @@ export class LocalBrainClient implements BrainClient {
     try { pruned = pruneSessions(root, Number.isInteger(conf.keep) ? Number(conf.keep) : KEEP_SESSIONS); } catch { /* not fatal */ }
     try { swept = sweepJournals(root, typeof conf.journalDays === 'number' ? conf.journalDays : JOURNAL_DAYS); } catch { /* not fatal */ }
     return Promise.resolve({ ok: true, pruned, swept });
+  }
+
+  // A pipeline's launch, and the runs ledger it writes. The launch claims its dedupe key
+  // before the first turn runs (the driver's own order); the run goes on behind the reply.
+  // The row the run already holds is pushed to a client that draws now, as `newSession`
+  // sends its fresh rows.
+  async pipelineLaunch(spec: PipelineLaunchSpec): Promise<PipelineLaunchOutcome> {
+    const out = this.pipelines.launch(spec);
+    this.sync();
+    if ('ok' in out) {
+      const c = this.target(out.sessionId);
+      if (c) {
+        this.fire({ type: 'rows', id: out.sessionId, rows: [...c.getSnapshot().messages] as RowData[] });
+        this.tell();
+      }
+    }
+    return out;
+  }
+
+  async pipelineRuns(sourceKey?: string): Promise<RunRow[]> {
+    return this.pipelines.runs(sourceKey);
   }
 
   // A picker write names a session no conversation here runs: its file and lock are the

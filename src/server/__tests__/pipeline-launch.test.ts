@@ -1,0 +1,207 @@
+// The launch seam on the brain's own door (`BrainClient.pipelineLaunch`): a pipeline is a
+// headless session the daemon drives to its declared outcome, the runs ledger says how it
+// went, a dedupe key is claimed before the first turn, and the run's voice is its own on
+// the wire.
+import { afterEach, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { closeRigs, conversationRig } from '../../__tests__/helpers/conversation.ts';
+import { ScriptedModel } from '../../__tests__/helpers/scripted.ts';
+import { createBrain, type Brain } from '../../assistant/brain.ts';
+import { WRITE_ORIGINS } from '../../assistant/conversation-types.ts';
+import { readDedupe, readRuns } from '../../assistant/runs-ledger.ts';
+import { hostStateDir } from '../../config/load.ts';
+import { LocalBrainClient } from '../local.ts';
+import type { BrainEvent, PipelineLaunchSpec, RowData } from '../protocol.ts';
+
+const brains: Brain[] = [];
+afterEach(() => {
+  for (const b of brains.splice(0)) b.closeAll('exit');
+  closeRigs();
+});
+
+// A person's agent file under the host's own state directory (a temp directory of this
+// test process): the file the launch is given by name.
+function agentFile(name: string, body = 'Tidy the workspace and report what changed.'): string {
+  const dir = path.join(hostStateDir(), 'agents');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${name}.md`);
+  fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: reads\nwrites: ask\n---\n${body}\n`);
+  return file;
+}
+
+// A brain on the rig's host — its scripted model, its config and services, its own
+// sessions directory — and the door the chat would drive it through.
+function brainOn(model: ScriptedModel, extra: Record<string, unknown> = {}) {
+  const rig = conversationRig(model, { extra });
+  const brain = createBrain({
+    config: () => rig.config,
+    services: () => rig.services as unknown as Record<string, unknown>,
+    notify: () => {},
+    sessionsDir: () => rig.sessionsDir,
+    canAsk: true,
+    exitHook: false,
+  });
+  brains.push(brain);
+  return { rig, brain, client: new LocalBrainClient(brain) };
+}
+
+const spec = (agent: string, project: string, dedupeKey: string): PipelineLaunchSpec => ({
+  agentFile: agent,
+  project,
+  dedupeKey,
+  source: { kind: 'person' },
+});
+
+test('a launched pipeline drives to its outcome and the ledger says how it went', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'tidied 3 files' } }],
+    [{ text: 'Done: tidied 3 files.' }],
+  );
+  const { rig, client } = brainOn(model);
+  agentFile('launch-drive');
+
+  const out = await client.pipelineLaunch({ ...spec('launch-drive', rig.root, 'launch-drive-1'), draft: 'Tidy the cache.', facts: [{ label: 'cache', text: '4 entries' }] });
+  if ('refused' in out) throw new Error(out.refused);
+
+  // The run drives itself to the declaration: the ledger row lands at its end.
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'launch-drive-1'));
+  const row = readRuns('person').find((r) => r.dedupeKey === 'launch-drive-1')!;
+  expect(row).toMatchObject({ sourceKey: 'person', dedupeKey: 'launch-drive-1', verdict: 'outcome', outcomeStatus: 'done', summary: 'tidied 3 files', deferrals: [] });
+  expect(Number.isNaN(Date.parse(row.startedAt))).toBe(false);
+  expect(Number.isNaN(Date.parse(row.endedAt!))).toBe(false);
+
+  // The same ledger through the verb, and the session file carrying the declaration the
+  // model made (the run is put away when it comes to rest).
+  expect((await client.pipelineRuns('person')).find((r) => r.dedupeKey === 'launch-drive-1')).toEqual(row);
+  await rig.until(() => !!rig.sessionFile(out.sessionId)?.outcome);
+  expect(rig.sessionFile(out.sessionId)!.outcome).toMatchObject({ status: 'done', summary: 'tidied 3 files' });
+
+  // What the model read: the agent file's block rides the system prompt as the run's
+  // instructions, and the launch's note and facts ride the first message — all of it the
+  // run's own instruction, none of it a person's message in a chat.
+  const system = model.requests[0]!.messages.find((m) => m.role === 'system');
+  expect(String(system?.content ?? '')).toContain('Tidy the workspace and report what changed.');
+  const first = model.requests[0]!.messages.find((m) => m.role === 'user');
+  const asked = String(first?.content ?? '');
+  expect(asked).toContain('agent file «@launch-drive»');
+  expect(asked).toContain('Tidy the cache.');
+  expect(asked).toContain('4 entries');
+});
+
+test('a second launch with a seen dedupe key is refused by name', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'once' } }], [{ text: 'Done.' }]);
+  const { rig, client } = brainOn(model);
+  agentFile('launch-dedupe');
+  const launch = spec('launch-dedupe', rig.root, 'launch-dedupe-1');
+
+  const first = await client.pipelineLaunch(launch);
+  if ('refused' in first) throw new Error(first.refused);
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'launch-dedupe-1'));
+
+  const second = await client.pipelineLaunch(launch);
+  expect('refused' in second).toBe(true);
+  if (!('refused' in second)) return;
+  expect(second.refused).toContain('dedupeKey');
+  expect(second.refused).toContain('seen');
+  expect(second.refused).toContain('launch-dedupe-1');
+  expect(readRuns('person').filter((r) => r.dedupeKey === 'launch-dedupe-1')).toHaveLength(1);
+});
+
+test('a record is written before the first turn runs', async () => {
+  const model = new ScriptedModel();
+  // The model's first request is served only after the launch's record exists: the record
+  // read inside the request handler is the pin.
+  let seenAtFirstRequest: unknown = null;
+  model.when(() => {
+    seenAtFirstRequest ??= readDedupe().find((r) => r.dedupeKey === 'launch-record-1') ?? 'none';
+    return false;
+  });
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'recorded first' } }], [{ text: 'Done.' }]);
+  const { rig, client } = brainOn(model);
+  agentFile('launch-record');
+
+  const out = await client.pipelineLaunch(spec('launch-record', rig.root, 'launch-record-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'launch-record-1'));
+
+  expect(seenAtFirstRequest).toMatchObject({
+    dedupeKey: 'launch-record-1',
+    sourceKey: 'person',
+    sessionId: out.sessionId,
+  });
+  const record = seenAtFirstRequest as { at: string };
+  expect(Number.isNaN(Date.parse(record.at))).toBe(false);
+});
+
+test('a launch refuses by name: an unknown file, a bad project, an untrusted file and a full lane', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'nothing to do' }]);
+  const { rig, client } = brainOn(model);
+  agentFile('launch-refuse');
+  agentFile('launch-untrusted');
+
+  const unknown = await client.pipelineLaunch(spec('no-such-agent', rig.root, 'launch-refuse-unknown'));
+  if (!('refused' in unknown)) throw new Error('an unknown file was launched');
+  expect(unknown.refused).toContain('unknown agent file');
+
+  const bad = await client.pipelineLaunch(spec('launch-refuse', '/definitely/not/a/project', 'launch-refuse-project'));
+  if (!('refused' in bad)) throw new Error('a bad project was launched');
+  expect(bad.refused).toContain('bad project');
+
+  // A schedule or an event may only run a file the person's record accepts.
+  const untrusted = await client.pipelineLaunch({ agentFile: 'launch-untrusted', project: rig.root, dedupeKey: 'launch-refuse-untrusted', source: { kind: 'schedule', id: 'nightly' } });
+  if (!('refused' in untrusted)) throw new Error('an untrusted file was launched');
+  expect(untrusted.refused).toContain('untrusted agent file');
+
+  // The concurrency lane: one run at work fills a `maxConcurrent: 1` brain.
+  const held = new ScriptedModel();
+  held.script([{ hold: true }, { text: 'nothing to do' }]);
+  const capped = brainOn(held, { pipelines: { maxConcurrent: 1 } });
+  agentFile('launch-cap');
+  const first = await capped.client.pipelineLaunch(spec('launch-cap', capped.rig.root, 'launch-cap-1'));
+  if ('refused' in first) throw new Error(first.refused);
+  await capped.rig.until(() => held.held);
+  const full = await capped.client.pipelineLaunch(spec('launch-cap', capped.rig.root, 'launch-cap-2'));
+  if (!('refused' in full)) throw new Error('a full lane took another run');
+  expect(full.refused).toContain('concurrency full');
+  held.release();
+  await capped.rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'launch-cap-1'));
+});
+
+test("a pipeline's voice is its own on the wire", async () => {
+  const model = new ScriptedModel();
+  // The run is held at its first round so the row it already carries can be read from the
+  // stream before the turn ends.
+  model.script(
+    [{ hold: true }, { tool: 'set_outcome', args: { status: 'done', summary: 'said its own name' } }],
+    [{ text: 'Done.' }],
+  );
+  const { rig, client } = brainOn(model);
+  agentFile('launch-voice');
+
+  const out = await client.pipelineLaunch({ ...spec('launch-voice', rig.root, 'launch-voice-1'), draft: 'say hello' });
+  if ('refused' in out) throw new Error(out.refused);
+  // The turn is at its held round now; the row it already carries is what the stream
+  // would hand a client that attaches.
+  await rig.until(() => model.held);
+
+  // A client that attaches now is handed the rows the run already holds, as the wire's
+  // own `RowData`: the launch's row says whose voice it is, and it is not the person's.
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  const rows = (events.filter((e) => e.type === 'rows' && e.id === out.sessionId).at(-1) as { rows?: RowData[] } | undefined)?.rows ?? [];
+  const sourceRow = rows.find((r) => r.role === 'user' && String(r.content ?? '').includes('[Pipeline run'));
+  expect(sourceRow?.origin).toBe('pipeline');
+  expect(String(sourceRow?.content ?? '')).toContain('say hello');
+
+  // The journal keeps the same voice, and the wire names the vocabulary.
+  const journalRow = rig.journal(out.sessionId).find((e) => e.t === 'row' && e.role === 'user');
+  expect(journalRow?.origin).toBe('pipeline');
+  expect(WRITE_ORIGINS).toContain('pipeline');
+
+  model.release();
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'launch-voice-1'));
+});

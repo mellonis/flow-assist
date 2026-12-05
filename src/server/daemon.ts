@@ -49,7 +49,7 @@ import { createPluginRepo, type PluginRepo } from '../loader/repo.js';
 import { fetchPluginFromRegistry } from '../loader/registry-download.js';
 import { projectRoot, availableDir, enabledDir } from '../install.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../views/modals.js';
-import type { AnswerOutcome, BrainEvent, CdTarget, InteractiveRecord, NewSessionCarry, ScreenItem, ScreenOpenedResult, SkillSend, StartChildSpec, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
+import type { AnswerOutcome, BrainEvent, CdTarget, InteractiveRecord, NewSessionCarry, PipelineFact, PipelineLaunchSpec, PipelineSource, ScreenItem, ScreenOpenedResult, SkillSend, StartChildSpec, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
 
 // The built-in modal renderers, as `main` hands them to the loader: a plugin whose shape
 // draws a view reads them, and a daemon loads plugins the same way the TUI does.
@@ -444,6 +444,43 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       }
       return spec;
     };
+    // A pipeline's launch: the agent file, the project, the work's own key and the source
+    // that asked for it. A field of the wrong kind is refused by name, never handed to the
+    // brain as half a spec. The source is the caller's CLAIM — a person, a schedule slot
+    // or a plugin's event; a same-user process can forge it, and the run's rows carry
+    // `origin: pipeline` so no reader takes them for the person's words.
+    const pipelineSpec = (raw: unknown): PipelineLaunchSpec | string => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'pipelineLaunch: the spec is required';
+      const s = raw as Record<string, unknown>;
+      if (typeof s.agentFile !== 'string' || !s.agentFile.trim()) return 'pipelineLaunch: an agent file is required';
+      if (typeof s.project !== 'string' || !s.project.trim()) return 'pipelineLaunch: bad project — a project directory is required';
+      if (typeof s.dedupeKey !== 'string' || !s.dedupeKey.trim()) return 'pipelineLaunch: a dedupeKey is required';
+      const rawSource = s.source;
+      if (!rawSource || typeof rawSource !== 'object' || Array.isArray(rawSource)) return 'pipelineLaunch: a source is required';
+      const source = rawSource as Record<string, unknown>;
+      let kind: PipelineSource;
+      if (source.kind === 'person') kind = { kind: 'person' };
+      else if (source.kind === 'schedule' && typeof source.id === 'string' && source.id.trim()) kind = { kind: 'schedule', id: source.id };
+      else if (source.kind === 'event' && typeof source.plugin === 'string' && source.plugin.trim() && typeof source.key === 'string' && source.key.trim()) kind = { kind: 'event', plugin: source.plugin, key: source.key };
+      else return 'pipelineLaunch: source must be person, a schedule with an id, or an event with a plugin and a key';
+      const spec: PipelineLaunchSpec = { agentFile: s.agentFile, project: s.project, dedupeKey: s.dedupeKey, source: kind };
+      if (s.draft !== undefined) {
+        if (typeof s.draft !== 'string') return 'pipelineLaunch: draft must be text';
+        spec.draft = s.draft;
+      }
+      if (s.facts !== undefined) {
+        if (!Array.isArray(s.facts)) return 'pipelineLaunch: facts must be a list';
+        const facts: PipelineFact[] = [];
+        for (const [i, f] of s.facts.entries()) {
+          if (!f || typeof f !== 'object' || Array.isArray(f)) return `pipelineLaunch: facts[${i}] must be a label and a text`;
+          const { label, text } = f as { label?: unknown; text?: unknown };
+          if (typeof label !== 'string' || typeof text !== 'string') return `pipelineLaunch: facts[${i}] must be a label and a text`;
+          facts.push({ label, text });
+        }
+        spec.facts = facts;
+      }
+      return spec;
+    };
     // The facts `/memory forget` and `/memory accept` name: their scope and id, and — for
     // an accept — the hash the listing showed.
     const memoryFacts = (raw: unknown, hash: boolean): Array<{ scope: 'global' | 'project'; id: string; hash?: string }> | string => {
@@ -656,6 +693,25 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             const kept = await hub!.maintain();
             if ('refused' in kept) refuse(peer, n, redactSecrets(kept.refused));
             else answer(peer, n, { pruned: kept.pruned, swept: kept.swept });
+            return;
+          }
+          case 'pipelineLaunch': {
+            // A pipeline: a headless session on the brain, driven to its declared outcome.
+            // The source is the caller's claim (a person, a schedule, a plugin's event);
+            // the run's own legs carry `origin: pipeline`, and a schedule's or an event's
+            // launch may only use an agent file the person's record accepts.
+            const spec = pipelineSpec(req.spec);
+            if (typeof spec === 'string') { refuse(peer, n, spec); return; }
+            const launched = await hub!.pipelineLaunch(spec);
+            if ('refused' in launched) refuse(peer, n, redactSecrets(launched.refused));
+            else answer(peer, n, { sessionId: launched.sessionId });
+            return;
+          }
+          case 'pipelineRuns': {
+            // The runs ledger: a read of the brain's own record, redacted like every line
+            // that leaves this process.
+            const sourceKey = typeof req.sourceKey === 'string' ? req.sourceKey : undefined;
+            answer(peer, n, { runs: redactDeep(await hub!.pipelineRuns(sourceKey)) });
             return;
           }
           case 'rename': {

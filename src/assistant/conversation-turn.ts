@@ -21,7 +21,7 @@ import { decideBatch, recallLimits, type RecallSource } from './recall.js';
 import { claimShaped, latestVerdict, nameVerdict } from './reviews.js';
 import { screenBlock } from './screen-context.js';
 import { addCalls, addReasoning, callRun, endRound, startsWithNext, type CallRun, type TurnPart } from './step.js';
-import { STOPPED_TURN, budgetNudge, budgetTurn, failedTurn, joinSystem, languageDirective, loopTurn, planBlock, projectBlock, roundCapTurn, summaryBlock, systemParts } from './system-prompt.js';
+import { STOPPED_TURN, budgetNudge, budgetTurn, failedTurn, joinSystem, languageDirective, loopTurn, planBlock, projectBlock, roundCapTurn, runInstructionsBlock, summaryBlock, systemParts } from './system-prompt.js';
 import type { ViewRecord } from './views.js';
 import { chatToolGroupOf, type ToolDef } from '../loader/tools.js';
 import { fillPrompt } from './agent-file.js';
@@ -155,7 +155,7 @@ export function systemPromptOf(c: Conversation): string | null {
   const sysParts = turnShape(c.kind).system === 'chat' ? systemParts(cfg, c.screensBlock(), c.memoryBlock(), c.plan.snapshot(), c.summary, c.plan.promises()) : undefined;
   if (!sysParts) return null;
   if (c.kind === 'session') sysParts.base = [sysParts.base, FRAME_NOTE].filter(Boolean).join('\n\n');
-  return joinSystem({ ...sysParts, screens: c.screensBlock(), summary: summaryBlock(c.summary) }, [projectBlock(c.project), agentsNowOf(c), skillsNowOf(c)].filter(Boolean).join('\n\n'));
+  return joinSystem({ ...sysParts, screens: c.screensBlock(), summary: summaryBlock(c.summary) }, [projectBlock(c.project), runInstructionsBlock(c.kind === 'session' ? c.task : ''), agentsNowOf(c), skillsNowOf(c)].filter(Boolean).join('\n\n'));
 }
 
 // The bounce a claim with no verdict under it takes: the rule named, and the two-shelf
@@ -302,10 +302,13 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // instructions after it (`TurnShape.system`).
   const sysParts = shape.system === 'chat' ? systemParts(cfg, c.screensBlock(), c.memoryBlock(), c.plan.snapshot(), c.summary, c.plan.promises()) : undefined;
   if (sysParts && c.kind === 'session') sysParts.base = [sysParts.base, FRAME_NOTE].filter(Boolean).join('\n\n');
+  // A pipeline's standing instructions (its agent file) ride every round's system prompt,
+  // as a subagent's task does; a chat has none.
+  const runBlock = runInstructionsBlock(c.kind === 'session' ? c.task : '');
   // The agents the model may start and the skills it may load: read at each build of the prompt.
   const agentsNow = (): string => agentsNowOf(c);
   const chatSystem = (parts: ReturnType<typeof systemParts>, fresh: boolean) =>
-    joinSystem(fresh ? { ...parts, screens: c.screensBlock(), summary: summaryBlock(c.summary) } : parts, [projectBlock(c.project), agentsNow(), skillsNowOf(c)].filter(Boolean).join('\n\n'));
+    joinSystem(fresh ? { ...parts, screens: c.screensBlock(), summary: summaryBlock(c.summary) } : parts, [projectBlock(c.project), runBlock, agentsNow(), skillsNowOf(c)].filter(Boolean).join('\n\n'));
   // A subagent's memory block is read once for the message, as a chat's is. Its task is
   // the one it was given, whatever the message of this turn says.
   const subagentHead = shape.system === 'subagent' ? [subagentPrompt(c.task || q), FRAME_NOTE, c.memoryBlock(), languageDirective(cfg)].filter(Boolean).join('\n\n') : '';
@@ -328,8 +331,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   const added: ChatMsg[] = [];
   if (sys) apiMsgs.unshift({ role: 'system', content: sys });
   // Only a message from the field touches the field's history walk: a follow-up
-  // turn for the inbox leaves whatever is being typed, or recalled, as it is.
-  if (!opts.fromInbox && !opts.hostAsk) pushHistory(c.prompts, q);
+  // turn for the inbox leaves whatever is being typed, or recalled, as it is — and a
+  // pipeline's own leg never becomes a line the person can walk back to.
+  if (!opts.fromInbox && !opts.hostAsk && !opts.origin) pushHistory(c.prompts, q);
   // The images the text names, in the order it names them. A background result
   // is the model's writing and carries none.
   const images = opts.fromInbox || opts.hostAsk || !shape.images ? [] : imagesInText(q, c.images);
@@ -346,7 +350,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   for (const note of notes) added.push({ role: 'note', content: note });
   // On screen the message is its text, with the numbers of the images sent, so
   // their tokens are drawn as attachments.
-  added.push({ role: opts.fromInbox ? 'bg' : 'user', content: q, ...(images.length ? { images: images.map((r) => r.n) } : {}), ...(opts.hostAsk ? { hostAsk: true } : {}), ...(opts.fromInbox && opts.jobLines != null ? { jobLines: opts.jobLines } : {}) });
+  added.push({ role: opts.fromInbox ? 'bg' : 'user', content: q, ...(opts.origin ? { origin: opts.origin } : {}), ...(images.length ? { images: images.map((r) => r.n) } : {}), ...(opts.hostAsk ? { hostAsk: true } : {}), ...(opts.fromInbox && opts.jobLines != null ? { jobLines: opts.jobLines } : {}) });
   // The question joins the model's history now, so a failed or cancelled
   // turn still leaves it on record; the turn's transcript follows on success.
   c.api = [...c.api, opts.fromInbox ? { ...asked, role: 'bg' } : asked];
@@ -357,6 +361,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   for (const m of added.slice(0, -1)) c.journal({ t: 'row', role: 'note', text: String(m.content ?? '') });
   const journalId = c.journal({
     t: 'row', role: opts.fromInbox ? 'bg' : 'user', text: q,
+    ...(opts.origin ? { origin: opts.origin } : {}),
     ...(images.length ? { images: images.map((r) => ({ n: r.n, name: r.name, path: r.path })) } : {}),
     ...(opts.hostAsk ? { hostAsk: true } : {}),
   }, { person: true });

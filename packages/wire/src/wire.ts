@@ -10,6 +10,12 @@ import { z } from 'zod';
 /** The wire dialect this package describes. The package's MAJOR equals it. */
 export const WIRE_V = 1;
 
+// Who wrote a message into a living session: the person's own voice, a plugin's (data,
+// framed as such), a process a model's command started — which never writes the person's
+// words — or a pipeline's own leg. One vocabulary the host's runtime list pins to.
+const WriteOrigin = z.enum(['person', 'plugin', 'model-shell', 'pipeline'])
+  .meta({ id: 'WriteOrigin', description: 'Who wrote a message into a living session.' });
+
 // ─── the read side: what a snapshot and an attach carry ─────────────────────
 
 // A background shell as the tree draws it and as `jobs` lists it — ONE definition, so the
@@ -155,6 +161,10 @@ const ViewRecord = z.looseObject({
 const RowData = z.looseObject({
   role: z.string(),
   content: z.string().nullable().optional(),
+  // Who wrote the row when the wire's vocabulary names it: a pipeline's legs say
+  // `pipeline`, so a screen never draws the run's instructions as the person's words.
+  // Absent is the person's own row (or a client from before the field).
+  origin: WriteOrigin.optional(),
   live: z.string().optional(),
   liveQuiet: z.boolean().optional(),
   reasoning: z.string().optional(),
@@ -424,12 +434,6 @@ const ConfirmPrompt = z.looseObject({
   hint: z.string(),
 }).meta({ id: 'ConfirmPrompt', description: "A y/n the chat's own flows open." });
 
-// Who wrote a message into a living session: the person's own voice, a plugin's (data,
-// framed as such), or a process a model's command started. `send`, `enqueue`, `resume` and
-// `post` carry it; the daemon refuses a voice the verb does not take.
-const WriteOrigin = z.enum(['person', 'plugin', 'model-shell'])
-  .meta({ id: 'WriteOrigin', description: 'Who wrote a message into a living session.' });
-
 // How a session's work ended, as `set_outcome` declared it: the same object the session
 // file carries. Additive: a reader that knows no outcome ignores the key.
 const Outcome = z.looseObject({
@@ -471,6 +475,50 @@ const AnswerOutcome = z.discriminatedUnion('ok', [
   z.looseObject({ ok: z.literal('refused'), error: z.string() }),
 ]).meta({ id: 'AnswerOutcome', description: 'What a y/n or question verb did: applied, stale, or refused in its own words.' });
 
+// ─── a pipeline ─────────────────────────────────────────────────────────────
+
+// Where a run came from: the person, a schedule slot, or a plugin that saw an event. The
+// source's own id names the ledger's lane; a launch's dedupeKey is what stops the same
+// work twice.
+const PipelineSource = z.discriminatedUnion('kind', [
+  z.looseObject({ kind: z.literal('person') }),
+  z.looseObject({ kind: z.literal('schedule'), id: z.string() }),
+  z.looseObject({ kind: z.literal('event'), plugin: z.string(), key: z.string() }),
+]).meta({ id: 'PipelineSource', description: 'Where a pipeline run came from: the person, a schedule slot, or a plugin event.' });
+
+// One fact a source supplies for its launch: a label and its text, capped and cleaned as a
+// screen's item is, and framed for the model as DATA.
+const PipelineFact = z.looseObject({
+  label: z.string(),
+  text: z.string(),
+}).meta({ id: 'PipelineFact', description: 'One fact a source supplies for its pipeline launch.' });
+
+// What every launch door lands.
+const PipelineLaunchSpec = z.looseObject({
+  agentFile: z.string(),
+  project: z.string(),
+  dedupeKey: z.string(),
+  source: PipelineSource,
+  draft: z.string().optional(),
+  facts: z.array(PipelineFact).optional(),
+}).meta({ id: 'PipelineLaunchSpec', description: 'A pipeline launch: the agent file, its project, the work key, and the source with its seed.' });
+
+// One finished run, as the runs ledger keeps it.
+const RunRow = z.looseObject({
+  sourceKey: z.string(),
+  dedupeKey: z.string(),
+  startedAt: z.string(),
+  endedAt: z.string().optional(),
+  // Outcome — the session declared; stopped — the run came to rest without a declaration;
+  // cancelled — the work was given up. The status union never grows these.
+  verdict: z.enum(['outcome', 'stopped', 'cancelled']).optional(),
+  outcomeStatus: z.enum(['done', 'failed']).optional(),
+  summary: z.string().optional(),
+  deferrals: z.array(z.looseObject({ at: z.string(), reason: z.string() })),
+  recovered: z.boolean().optional(),
+  caughtUp: z.boolean().optional(),
+}).meta({ id: 'RunRow', description: 'One finished pipeline run, as the runs ledger keeps it.' });
+
 const envelope = {
   n: z.number().optional(),
   // The dialect a client speaks, on the connection's FIRST frame only; absent means 1 (a
@@ -510,6 +558,12 @@ const SessionsRequest = request({ op: z.literal('sessions') }).meta({ id: 'Sessi
 // The brain's own housekeeping on the sessions it owns: prune past `sessions.keep`,
 // sweep journals past `sessions.journalDays`. The screen asks; the brain deletes.
 const MaintainRequest = request({ op: z.literal('maintain') }).meta({ id: 'MaintainRequest', description: "The brain's session housekeeping: prune old sessions and sweep journals where the brain keeps them." });
+// A pipeline's launch (the agent file, its project, the work key and the source) and the
+// runs ledger read. The launch is the person's, a schedule's or a plugin's one door.
+const PipelineLaunchRequest = request({ op: z.literal('pipelineLaunch'), spec: PipelineLaunchSpec })
+  .meta({ id: 'PipelineLaunchRequest', description: 'A pipeline launch: a headless session the brain drives to its declared outcome.' });
+const PipelineRunsRequest = request({ op: z.literal('pipelineRuns'), sourceKey: z.string().optional() })
+  .meta({ id: 'PipelineRunsRequest', description: "The runs ledger: one source's finished runs, or every source's." });
 const RenameRequest = request({ op: z.literal('rename'), id: z.string(), title: z.string() }).meta({ id: 'RenameRequest' });
 const MoveToProjectRequest = request({ op: z.literal('moveToProject'), id: z.string(), project: z.string().nullable() }).meta({ id: 'MoveToProjectRequest' });
 const RemoveRequest = request({ op: z.literal('remove'), id: z.string() }).meta({ id: 'RemoveRequest' });
@@ -681,6 +735,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   SendRequest, StopRequest, AnswerConfirmRequest, AnswerAskRequest,
   SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest,
   SessionsRequest, MaintainRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
+  PipelineLaunchRequest, PipelineRunsRequest,
   NewSessionRequest, CloseRequest, ForkRequest, PersistRequest,
   AskConfirmRequest, AskUserRequest, EnqueueRequest, SetScreenRequest, ScreenOpenedRequest, ResumeRequest, PostRequest,
   EngineRequest, ContextRequest, SetModelRequest, SetEffortRequest, SetAutoModeRequest, HoldQueueRequest, ReleaseQueueRequest, PushPromptRequest,
@@ -705,6 +760,9 @@ const OkReply = z.looseObject({
   // `maintain`'s answer: how many session files and journals the brain's pass removed.
   pruned: z.number().optional(),
   swept: z.number().optional(),
+  // A pipeline launch's answer — the session the run lives in — and the runs ledger.
+  sessionId: z.string().optional(),
+  runs: z.array(RunRow).optional(),
   state: AskState.optional(),
   engine: EngineState.optional(),
   context: ContextData.optional(),
@@ -758,4 +816,4 @@ export const WireFrame = z.union([WireRequest, WireReply, WirePush]).meta({ id: 
 /** The frame schemas, under the names a consumer asks for them. */
 export const wireSchemas = { frame: WireFrame, request: WireRequest, reply: WireReply, push: WirePush } as const;
 
-export { Attached, BrainEvent, BrainSnapshot, ConversationInfo, EndData, Outcome, RowData, SessionRow, TodoItem };
+export { Attached, BrainEvent, BrainSnapshot, ConversationInfo, EndData, Outcome, PipelineFact, PipelineLaunchSpec, PipelineSource, RowData, RunRow, SessionRow, TodoItem };

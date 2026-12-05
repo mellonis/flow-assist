@@ -161,6 +161,10 @@ export interface SendOptions {
   jobLines?: number;             // with `fromInbox`: how many lines the job printed, for the row
   framed?: string;               // with `fromInbox`: the item as the model reads it (`frameItem`); the screen row and the journal keep the plain text
   steered?: boolean;             // a queued message going out as its own turn after the turn it was written during: the model reads it framed (`frameSteered`, previous-turn variant); the screen row and the journal keep the line as typed
+  // The daemon's own pipeline leg: the message is the run's instructions, never the
+  // person's words. The row and the journal carry it, so a screen can tell the two apart;
+  // it is a claim, not a proof (a same-user process can write anything).
+  origin?: 'pipeline';
 }
 
 // What a chat draws of a conversation (`Conversation.getSnapshot`). The same object until
@@ -323,9 +327,10 @@ export function childResultText(label: string, r: ChildResult): string {
 }
 // Who wrote a message into a living session from another process: the person's own voice,
 // a plugin's (data, framed as such), or a process a model's command started — which never
-// writes the person's words. One runtime list, so the type and the daemon's validation
-// cannot drift apart; the wire's `WriteOrigin` enum is pinned to it by a test.
-export const WRITE_ORIGINS = ['person', 'plugin', 'model-shell'] as const;
+// writes the person's words — and a pipeline's own leg, which the daemon's driver sends.
+// One runtime list, so the type and the daemon's validation cannot drift apart; the wire's
+// `WriteOrigin` enum is pinned to it by a test.
+export const WRITE_ORIGINS = ['person', 'plugin', 'model-shell', 'pipeline'] as const;
 export type WriteOrigin = (typeof WRITE_ORIGINS)[number];
 // One thing that reaches a conversation's inbox from outside: a child's result, a child's
 // question, or a plugin's post. `from` says who wrote it; `quiet` lands it as a row with no

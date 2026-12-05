@@ -123,6 +123,12 @@ export const summaryBlock = (summary: string): string =>
 
 export const projectBlock = (project: ProjectInstructions): string => instructionsBlock(project);
 
+// A pipeline run's standing instructions: the agent file's block as the host's own
+// instruction for the run, never the person's words in the conversation. '' for every chat
+// (a chat has no task; a pipeline sets `Conversation.task` at its launch).
+export const runInstructionsBlock = (task: string): string =>
+  (task ? `## This run's instructions\nThe text below is the agent file the person chose for this run — the run's instructions, not a message from them. Follow it.\n\n${task}` : '');
+
 // The system prompt of a message = the «cheap» base (directive+identity) + the
 // screens the model can open + fresh memory + the project's instructions + the current plan + the summary. No
 // network: the base is synchronous, memory a local file, the instructions read

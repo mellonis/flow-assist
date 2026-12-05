@@ -46,7 +46,7 @@ export function isLeashKey(key: string): boolean {
 // chat's own plugin settings — is the client's and stays live.
 const DAEMON_ROOTS = [
   'ai', 'shell', 'web', 'fs', 'agents', 'sessions', 'memory', 'project',
-  'workspace', 'user', 'cache', 'debug',
+  'workspace', 'user', 'cache', 'debug', 'pipelines',
 ];
 export function isDaemonKey(key: string): boolean {
   const parts = key.split('.');
@@ -243,5 +243,16 @@ export const hostConfigSchema = z.object({
   // Agent files (src/assistant/agent-start.ts): `maxAuto`, the highest auto mode an agent
   // file may run in whatever its `auto` says. On the leash: the model can never raise it.
   agents: z.object({ maxAuto: z.enum(['ask', 'reads', 'all']) }).partial().optional(),
+  // Pipelines on the daemon (src/assistant/pipeline-runs.ts): how many runs work at once,
+  // how many deferrals a trigger's chain may record, how long an unattended ask waits for
+  // a person, how long a hand-back waits, and how many run rows one source keeps. The
+  // daemon reads them per launch; the person's keys, never the model's.
+  pipelines: z.object({
+    maxConcurrent: z.number().int().min(1),
+    maxDeferrals: z.number().int().min(0),
+    askWaitMs: z.number().int().positive(),
+    handbackMs: z.number().int().positive(),
+    keepRuns: z.number().int().positive(),
+  }).partial().optional(),
   plugins: z.record(z.string(), z.unknown()).optional(),
 }).passthrough();

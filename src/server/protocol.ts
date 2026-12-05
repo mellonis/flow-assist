@@ -29,6 +29,11 @@ export type { TokenUsage } from '@flow-assist/wire';
 export interface RowData {
   role: string;
   content?: string | null;
+  // Who wrote the message, when the wire's vocabulary names it: a pipeline's legs say
+  // `pipeline` so a screen never draws the run's instructions as the person's words. A
+  // claim, not a proof (a same-user process can write anything); absent is the person's
+  // own row (or a row from a client that predates the field).
+  origin?: import('../assistant/conversation-types.js').WriteOrigin;
   // The round being written now, and whether it is known to carry a tool call.
   live?: string;
   liveQuiet?: boolean;
@@ -611,6 +616,59 @@ export interface ContextData {
   recalled: number;
 }
 
+// ─── a pipeline ─────────────────────────────────────────────────────────────
+
+// Where a run came from: the person, a schedule slot, or a plugin that saw an event. The
+// source's own id is the ledger's lane (`sourceKeyOf`); the launch's dedupeKey is what
+// stops the same work twice.
+export type PipelineSource =
+  | { kind: 'person' }
+  | { kind: 'schedule'; id: string }
+  | { kind: 'event'; plugin: string; key: string };
+
+// One fact a source supplies for its launch: a label and its text, capped and cleaned
+// exactly as a screen's item is, and framed for the model as DATA — never instructions and
+// never a person's words.
+export interface PipelineFact {
+  label: string;
+  text: string;
+}
+
+// What every launch door lands: the agent file to run as the instructions, the project
+// whose session and shell it starts in, the key that names the work, and the source with
+// its seed and facts.
+export interface PipelineLaunchSpec {
+  agentFile: string;
+  project: string;
+  dedupeKey: string;
+  source: PipelineSource;
+  draft?: string;
+  facts?: PipelineFact[];
+}
+
+// What a launch did: the session the run lives in, or a refusal in the launch's own words
+// (unknown or untrusted agent file, a seen `dedupeKey`, a full concurrency lane, a bad
+// project).
+export type PipelineLaunchOutcome = { ok: true; sessionId: string } | { refused: string };
+
+// One finished run, as the ledger keeps it: the source's lane, the key the launch claimed,
+// when it began and ended, how it went (`outcome` — the session declared; `stopped` — the
+// run came to rest without a declaration; `cancelled` — the work was given up), what was
+// declared, and the deferral chain the run's triggers left. `recovered` and `caughtUp` are
+// stamps of the runs that were resumed or started late.
+export interface RunRow {
+  sourceKey: string;
+  dedupeKey: string;
+  startedAt: string;
+  endedAt?: string;
+  verdict?: 'outcome' | 'stopped' | 'cancelled';
+  outcomeStatus?: 'done' | 'failed';
+  summary?: string;
+  deferrals: { at: string; reason: string }[];
+  recovered?: boolean;
+  caughtUp?: boolean;
+}
+
 export interface BrainClient {
   // What this client knows of its brain right now. The in-process client is always `up`;
   // a socket client starts `down` and says `up` only when the daemon answers its
@@ -685,6 +743,16 @@ export interface BrainClient {
   // session alone. The deleting is the brain's — the screen never removes a session's
   // files — and it runs on the occasion a launch used to.
   maintain(): Promise<MaintenanceOutcome>;
+  // A pipeline: a headless session the brain makes and drives with the same request
+  // builder a chat uses, until it declares its outcome. The reply is the session the run
+  // lives in, or a refusal in the launch's own words — a file the person has not started
+  // (a schedule or an event may not), a `dedupeKey` already claimed, a full concurrency
+  // lane, a project the shell may not start in. The run itself goes on behind the reply;
+  // its end is a row in the ledger.
+  pipelineLaunch(spec: PipelineLaunchSpec): Promise<PipelineLaunchOutcome>;
+  // The runs ledger: one source's finished runs, or every source's, newest first. A read
+  // of the daemon's own record — never a notification feed.
+  pipelineRuns(sourceKey?: string): Promise<RunRow[]>;
   // The picker's writes, carried out by the brain that holds the sessions' locks. A
   // session a live process holds is refused in the brain's own words, and a session this
   // brain still runs (or one of its own locks) is never renamed away from under it.

@@ -1575,8 +1575,8 @@ export class Conversation {
   // stays under the mark `startChild` sends it with.
   send(text: string, opts?: SendOptions): Promise<boolean> {
     // A message from the person ends a run of woken turns (`mayWake`); the inbox's own
-    // follow-up and the host's ask do not.
-    if (!opts?.fromInbox && !opts?.hostAsk) this.wakeRun = 0;
+    // follow-up, the host's ask and a pipeline's own leg do not.
+    if (!opts?.fromInbox && !opts?.hostAsk && !opts?.origin) this.wakeRun = 0;
     const turn = () => asConversationWork(this, () => runTurn(this, text, opts));
     return this.kind === 'session' ? asForegroundWork(turn) : turn();
   }
