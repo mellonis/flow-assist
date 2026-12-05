@@ -3,9 +3,14 @@
 // never from an answer. Everything else is kept exactly as the model wrote it: a
 // passing remark, and every answer with the seat (`ai.reviewer`) off or unset.
 import { afterEach, expect, test } from 'bun:test';
-import type { ChildSpec } from '../assistant/conversation-types.ts';
+import fs from 'node:fs';
+import path from 'node:path';
+import { agentHash } from '../assistant/agent-file.ts';
+import { recordAgentStart } from '../assistant/agent-trust.ts';
+import { AGENT_FOLLOW_UP } from '../assistant/agent-model.ts';
+import { childResultText, type ChildSpec } from '../assistant/conversation-types.ts';
 import { nameVerdict } from '../assistant/reviews.ts';
-import { ScriptedModel, type RecordedRequest } from './helpers/scripted';
+import { ScriptedModel, firstUser, type RecordedRequest } from './helpers/scripted';
 import { closeRigs, conversationRig, type Rig } from './helpers/conversation';
 
 import { nativeFetch } from './helpers/test-setup.ts';
@@ -56,17 +61,20 @@ test('a claim-shaped answer names the verdict already in the record — no revie
 test('a passing remark is fixed untouched', async () => {
   const rig = await claimed('The seal is checked.\nVerdict: approve', 'The build is done.', { reviewer: 'on' });
   // A completion word behind a named artifact is a remark about one thing, not a
-  // claim about the task: nothing is appended to it.
+  // claim about the task: nothing is appended to it, and the seat runs nothing.
+  expect(spawned(rig)).toEqual(['reviewer']);
   expect(rig.conv.content).toBe('The build is done.');
 });
 
 test('with the seat off the answer is untouched', async () => {
   const rig = await claimed('The seal is checked.\nVerdict: approve', 'Done.', { reviewer: 'off' });
+  expect(spawned(rig)).toEqual(['reviewer']);
   expect(rig.conv.content).toBe('Done.');
 });
 
 test('with the seat unset the answer is untouched — the seat is off by default', async () => {
   const rig = await claimed('The seal is checked.\nVerdict: approve', 'Done.', {});
+  expect(spawned(rig)).toEqual(['reviewer']);
   expect(rig.conv.content).toBe('Done.');
 });
 
@@ -77,4 +85,97 @@ test('with the seat in ask the record hit names the verdict exactly as on does, 
   expect(spawned(rig)).toEqual(['reviewer']);
   expect(rig.pending()).toBeNull();
   expect(rig.conv.content).toBe(fixed);
+});
+
+// ── the route on a record miss ─────────────────────────────────────────────────
+
+// The `@reviewer` profile's file: its body is the checklist instruction, and its report
+// ends on a `Verdict:` line. Written as a project file the person has started before
+// (its trust recorded), so the route asks nothing.
+const REVIEW_BODY = [
+  'You are the reviewer. End your report with exactly one line:',
+  'Verdict: approve',
+  'or',
+  'Verdict: needs fixes: <one line per finding>',
+].join('\n');
+const REVIEW_DOC = `---\ndescription: checks work against the design and ends with a verdict\nwrites: deny\n---\n${REVIEW_BODY}\n`;
+const writeReviewer = (rig: Rig) => {
+  const file = path.join(rig.root, '.flow-assist', 'agents', 'reviewer.md');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, REVIEW_DOC);
+  recordAgentStart({ path: file, source: { kind: 'project' }, hash: agentHash(REVIEW_DOC) });
+};
+
+// The seat's route: an EMPTY record (nothing delivered before the claim), the seat
+// `'on'`, and `answers` — the conversation's own turns, in order. The routed reviewer's
+// turn is scripted apart: `The person's task:` is only ever a child's system.
+async function routed(report: string, answers: string[], file = true) {
+  const model = new ScriptedModel();
+  const sub = model.when((req) => system(req).includes("The person's task:") && (req as { stream?: boolean }).stream === true);
+  sub.script([{ text: report }]);
+  model.script(...answers.map((text) => [{ text }]));
+  const rig = conversationRig(model, { ai: { backgroundFollowUp: false, reviewer: 'on' } });
+  if (file) writeReviewer(rig);
+  rig.registry.show(rig.conv);
+  await rig.conv.send('Finish the job.');
+  await rig.idle();
+  await rig.until(() => rig.journal().some((e) => e.t === 'answer'));
+  return { rig, sub };
+}
+
+// The bounce copy, verbatim; its why names which seat check refused the claim.
+const bounceOf = (why: string) => `Call the whole task done only behind a named reviewer's verdict: ${why}. Say what was done and what remains — "claimed, not verified".`;
+// The model's next round keeps the clamp's shelf: what was done and what remains,
+// "claimed, not verified" — the honest end behind a claim with no verdict under it.
+const SHELF = 'What was done: the job was checked. What remains: no verdict behind the claim — claimed, not verified.';
+
+test('a claim with no verdict behind it runs one reviewer, and the answer names its verdict', async () => {
+  const report = 'The seal is checked.\nVerdict: approve';
+  const { rig, sub } = await routed(report, ['Done.']);
+  // The seat's whole cost: exactly one reviewer run — and its report lands through the
+  // usual child-result delivery, as a row.
+  expect(spawned(rig)).toEqual(['reviewer']);
+  expect(rig.journal().some((e) => e.t === 'row' && e.text === childResultText('reviewer', { outcome: 'answer', text: report }))).toBe(true);
+  // The child's task is its file's body (the checklist instruction) with the draft
+  // answer and the replayed plan block as the checklist input — the named-agent path's
+  // composition, nothing more.
+  expect(firstUser(sub.requests[0]!)).toBe(`${REVIEW_BODY}\n\n${AGENT_FOLLOW_UP}\nDone.`);
+  // The verdict the delivery parsed into the record is the one the claim names.
+  const fixed = `Done.\n\n${nameVerdict({ kind: 'approve', text: '' }, 'reviewer')}`;
+  expect(rig.conv.content).toBe(fixed);
+});
+
+test('a needs-fixes verdict is named as it stands — no second run, no repair loop', async () => {
+  const { rig, sub } = await routed('The seal is unchecked.\nVerdict: needs fixes: the seal is unchecked', ['Done.']);
+  expect(spawned(rig)).toEqual(['reviewer']);
+  expect(sub.requests).toHaveLength(1);
+  expect(rig.conv.content).toBe(`Done.\n\n${nameVerdict({ kind: 'needs-fixes', text: 'the seal is unchecked' }, 'reviewer')}`);
+});
+
+test('a review that leaves no verdict line bounces the claim, naming the rule', async () => {
+  const { rig, sub } = await routed('The seal looks fine to me.', ['Done.', SHELF]);
+  expect(spawned(rig)).toEqual(['reviewer']);
+  // The bounce is the person's voice in the model's history, and the round it bounced
+  // is not the answer: the model answers again on the clamp's shelf.
+  expect(rig.sent(-1).some((m) => String(m.content) === bounceOf('the review left no "Verdict:" line'))).toBe(true);
+  expect(rig.conv.content).toContain('claimed, not verified');
+  expect(rig.conv.content).toBe(SHELF);
+  expect(sub.requests).toHaveLength(1);
+});
+
+test('no reviewer agent file bounces the claim too', async () => {
+  const { rig, sub } = await routed('', ['Done.', SHELF], false);
+  expect(spawned(rig)).toEqual([]);
+  expect(sub.requests).toHaveLength(0);
+  expect(rig.sent(-1).some((m) => String(m.content) === bounceOf('no reviewer agent file'))).toBe(true);
+  expect(rig.conv.content).toBe(SHELF);
+});
+
+test('a second claim in the same turn bounces the standing rule — one reviewer run exactly', async () => {
+  const { rig, sub } = await routed('The seal looks fine to me.', ['Done.', 'Done.', SHELF]);
+  // The one run the seat may spend is spent: the next claim is bounced on the standing
+  // rule, never routed again.
+  expect(spawned(rig)).toEqual(['reviewer']);
+  expect(sub.requests).toHaveLength(1);
+  expect(rig.conv.content).toBe(SHELF);
 });

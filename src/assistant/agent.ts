@@ -1142,7 +1142,7 @@ export async function agentChat(
           process += roundContent;
           if (opts.onLiveCommit) opts.onLiveCommit(roundContent, false);
           else if (roundContent) onProcess?.(roundContent);
-          current.push({ role: 'assistant', content: roundContent });
+          if (roundContent) current.push({ role: 'assistant', content: roundContent });
           // The round's reported size covers what it wrote; the line below joins after it.
           if (r.usage) usageAt = current.length;
           current.push({ role: 'user', content: review.bounce });

@@ -13,24 +13,25 @@ import { callEndEvent, callStartEvent, outputJournal } from './journal.js';
 import { journalReceipts } from './receipts.js';
 import { answerCeiling, llmOpts, withModel } from './llm-endpoint.js';
 import { thinkingOf } from './thinking.js';
-import { baseModel, modelWindow } from './model-roles.js';
+import { baseModel, modelWindow, roleStart } from './model-roles.js';
 import { retryClock, retryLabel, type RetryInfo } from './llm-retry.js';
 import { pushHistory } from './prompt-history.js';
 import { decideBatch, recallLimits, type RecallSource } from './recall.js';
 import { claimShaped, latestVerdict, nameVerdict } from './reviews.js';
 import { screenBlock } from './screen-context.js';
 import { addCalls, addReasoning, callRun, endRound, startsWithNext, type CallRun, type TurnPart } from './step.js';
-import { STOPPED_TURN, budgetNudge, budgetTurn, failedTurn, joinSystem, languageDirective, loopTurn, projectBlock, roundCapTurn, summaryBlock, systemParts } from './system-prompt.js';
+import { STOPPED_TURN, budgetNudge, budgetTurn, failedTurn, joinSystem, languageDirective, loopTurn, planBlock, projectBlock, roundCapTurn, summaryBlock, systemParts } from './system-prompt.js';
 import type { ViewRecord } from './views.js';
 import { chatToolGroupOf, type ToolDef } from '../loader/tools.js';
-import { agentsBlock, type AgentStarter } from './agent-model.js';
-import { findAgents, type PluginAgentSource } from './agent-find.js';
+import { fillPrompt } from './agent-file.js';
+import { agentsBlock, AGENT_FOLLOW_UP, type AgentStarter } from './agent-model.js';
+import { findAgents, resolveAgent, type PluginAgentSource } from './agent-find.js';
 import { agentKey } from './agent-trust.js';
 import { preloadSkills } from './agent-skills.js';
 import { findSkills, type FoundSkills } from './skill-find.js';
 import { skillsBlock, withLoadedSkills } from './skill-model.js';
 import { SKILL_TOOL } from './skill-file.js';
-import { maxAutoOf } from './agent-start.js';
+import { agentRef, agentToolGroups, maxAutoOf } from './agent-start.js';
 import { RESTART_NOTE, type ConfigChange } from '../config/load.js';
 import { keyGlyph } from '../playback/keys.js';
 import { answerAt, frameItem, frameSteered, type ChatMsg, type ChildSpec, type ConversationKind, type InboxItem, type OutcomeInput, type Queued, type SendOptions } from './conversation-types.js';
@@ -154,6 +155,48 @@ export function systemPromptOf(c: Conversation): string | null {
   if (!sysParts) return null;
   if (c.kind === 'session') sysParts.base = [sysParts.base, FRAME_NOTE].filter(Boolean).join('\n\n');
   return joinSystem({ ...sysParts, screens: c.screensBlock(), summary: summaryBlock(c.summary) }, [projectBlock(c.project), agentsNowOf(c), skillsNowOf(c)].filter(Boolean).join('\n\n'));
+}
+
+// The bounce a claim with no verdict under it takes: the rule named, and the two-shelf
+// honesty the claims clamps teach ("claimed, not verified"). `why` names which seat
+// check refused the claim.
+const bounceClaim = (why: string): string =>
+  `Call the whole task done only behind a named reviewer's verdict: ${why}. Say what was done and what remains — "claimed, not verified".`;
+// What each refusal names in the bounce: no seat to run, or a seat that answered without
+// the one line its report must end on.
+const NO_REVIEWER_FILE = 'no reviewer agent file';
+const NO_VERDICT_LINE = 'the review left no "Verdict:" line';
+
+// The claim seat's route on a record miss — the one call the `ask` y/n wraps: exactly
+// one `@reviewer` turn, started through the same path the `subagent` tool's named-agent
+// call walks (./agent-model.ts). The file's body is the checklist instruction and the
+// draft answer with the replayed plan block is the checklist input; its tool groups,
+// writes and model are the file's own. The report lands through the usual
+// `childResultText` delivery, where its verdict is parsed into the record — read back
+// here from the record, never parsed from the outcome. A review that left no verdict in
+// the record (no tail, failed, stopped), a start the conversation refused and a task
+// with no reviewer profile answer the bounce naming the rule.
+export async function routeReviewer(c: Conversation, draft: string, journalId: string): Promise<{ answer: string } | { bounce: string }> {
+  const input = [draft, planBlock(c.plan.snapshot(), c.plan.promises())].filter(Boolean).join('\n\n');
+  const starter = agentStarterOf(c);
+  const hit = resolveAgent('reviewer', starter.found());
+  if (!hit.ok) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
+  const agent = hit.agent;
+  const body = fillPrompt(agent, {});
+  const groups = agentToolGroups(agent, starter.loaded());
+  const role = roleStart(starter.ai?.() ?? {}, agent.model);
+  const spec: ChildSpec = {
+    kind: 'subagent', label: 'reviewer', by: 'model',
+    prompt: `${body}\n\n${AGENT_FOLLOW_UP}\n${input}`,
+    agent: agentRef(agent, agent.id),
+    writes: agent.writes ?? 'ask',
+    ...(groups.groups ? { toolGroups: groups.groups } : {}),
+    ...(role.model ? { model: role.model } : {}),
+  };
+  const started = c.startChild(spec, journalId);
+  if (!('refused' in started)) await started.run();
+  const v = latestVerdict(c);
+  return v ? { answer: `${draft}\n\n${nameVerdict(v, v.from)}` } : { bounce: bounceClaim(NO_VERDICT_LINE) };
 }
 
 // The sentence a conversation with an inbox (a session, a subagent) carries about the
@@ -375,6 +418,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     // It is the OpenAI round's own field — what `llmOpts` carries under `thinking`
     // (`ai.thinking`, the budget) is the Anthropic round's and is left as it is.
     const thinkingNow = thinkingOf(ai, c.effectiveModel(), c.thinkingOverride());
+    // The bounce a routed claim stands on for the rest of the turn (`claimReview`):
+    // the seat spends exactly one reviewer run per turn.
+    let seatBounce: string | null = null;
     const turnOpts = {
       ...llm,
       ...(llm.provider === 'openai' ? { thinking: thinkingNow } : {}),
@@ -413,7 +459,14 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       claimReview: async (draft: string) => {
         if ((ai.reviewer ?? 'off') === 'off' || !claimShaped(draft)) return null;
         const v = latestVerdict(c);
-        return v ? { answer: `${draft}\n\n${nameVerdict(v, v.from)}` } : null;
+        if (v) return { answer: `${draft}\n\n${nameVerdict(v, v.from)}` };
+        // A record miss is routed (`routeReviewer`) — the one reviewer run of the
+        // turn. A later claim-shaped draft with still no verdict under it is bounced
+        // on the route's own standing: never a second reviewer, never a repair loop.
+        if (seatBounce) return { bounce: seatBounce };
+        const review = await routeReviewer(c, draft, journalId);
+        if ('bounce' in review) seatBounce = review.bounce;
+        return review;
       },
       // A line about the turn itself (a tool call the model wrote as text), a
       // note in the conversation where it happened.
