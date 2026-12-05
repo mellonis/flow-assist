@@ -453,6 +453,33 @@ test('the log open takes nothing from a chat the pointer chose: the key types', 
   ui.app.unmount();
 });
 
+// A LETTER is the typing's over a host modal: `L` and `q` are the log's close keys at
+// ITS door, and plain text at a focused field — the designed coexistence ("`L` types
+// into the field while the log reads on beside it") written as a pin. Esc is the one
+// key the modal keeps over the typing: it closes the log and leaves the sentence be.
+test('letters type into a focused chat while the log reads on — `L` and `q` never close it over the typing', async () => {
+  const g = guest({ take: ['z'] });
+  const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: 'panel' });
+  await ui.press('F');
+  // The log's own door: the keys to the plugin, where `L` opens (and would close) it.
+  await press(ui, CTRL_RIGHT_BRACKET);
+  await ui.press('L');
+  expect(ui.backend.lastFrame).toMatch(/╭─ Log/);
+  // The chat takes the keys and the log reads on beside it.
+  await press(ui, CTRL_RIGHT_BRACKET);
+  await ui.type('Lq');
+  await settle();
+  expect(ui.backend.lastFrame).toContain('❯ Lq');
+  expect(ui.backend.lastFrame).toMatch(/╭─ Log/);
+  // Esc closes the log over the typing and the keyboard stays with its holder: the
+  // sentence the letters joined is still there, untouched.
+  await ui.press('escape');
+  await settle();
+  expect(ui.backend.lastFrame).not.toMatch(/╭─ Log/);
+  expect(ui.backend.lastFrame).toContain('❯ Lq');
+  ui.app.unmount();
+});
+
 // `/mode <word>` moves the chat now and saves the word as `config set` would — to
 // config.local.json — so the next start opens in it. A typo and the bare command save nothing.
 const savedMode = (): unknown => {

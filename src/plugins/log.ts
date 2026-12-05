@@ -35,11 +35,12 @@ export function buildLogPlugin({ renders, config, make }: BuildLogParams): Plugi
     components: {
       // The log modal — fully self-sufficient: owns its state (open/closed) and input.
       // Opened by the host via host.store.log.openLog() (from the monolithic dispatcher
-      // keys.log), closed by L/q/Esc. Its own keys — its closing keys and the ones its
-      // hint row advertises — reach it first whatever the chat focus (a consumer at 180
-      // over the chat's 150, under the reminder's 200); everything else is swallowed at
-      // its own door and goes on to the chat where the chat holds the keys. Registers a
-      // consumer that is 0 while closed: a closed modal intercepts nothing.
+      // keys.log). Esc closes it wherever the keyboard is (a consumer at 180 over the
+      // chat's 150, under the reminder's 200); its letters — the key bound to `log` and
+      // `q` — close it at its own door and type into a focused chat's field, the log
+      // reading on beside the typing. Everything else is swallowed at its own door and
+      // goes on to the chat where the chat holds the keys. Registers a consumer that is
+      // 0 while closed: a closed modal intercepts nothing.
       log: (api) => {
         const { ui, host } = api as PluginApi;
         return function LogModal() {
@@ -66,25 +67,29 @@ export function buildLogPlugin({ renders, config, make }: BuildLogParams): Plugi
               if (!logModal) return false;
               // A modifier is part of the key: the modal's own keys are the plain ones
               // (`keyId` folds Shift into a character — `L` is Shift+l — and keeps it on
-              // a named key — `shift+up` is not `up`). A chord is a different key: while
-              // the log is open it is swallowed with everything else the window does not
-              // own, and reaches no consumer below.
+              // a named key — `shift+up` is not `up`).
               const plain = keyId({ name: key.name, ctrl: key.ctrl, meta: key.meta, shift: key.shift }) === key.name;
-              // Closed by the key that opened it — whatever `log` is bound to now, not a
-              // letter written here — and by q / Esc. The closing keys close it whatever
-              // has the keyboard beneath: the chat's field never eats a host modal's own
-              // keys.
+              // Esc is the log's over the typing: it closes it wherever the keyboard is,
+              // and the keyboard stays with its holder.
+              if (plain && key.name === 'escape') { setLogModal(false); return true; }
+              // The window's own plain keys pass to the act waiting beneath them (the
+              // box's own, or the view's handle).
+              if (plain && ['up', 'down', 'pageup', 'pagedown', 'home', 'end', 'wheelup', 'wheeldown'].includes(key.name)) return false;
+              // With the chat's keys held, what is not Esc is the typing: a letter goes
+              // into the field and the log reads on beside it — the designed
+              // coexistence, `L` included.
+              if (chatHoldsKeys(host.store)) return false;
+              // At its own door the log closes by the key that opened it — whatever
+              // `log` is bound to now, not a letter written here — and by q; every
+              // other key is swallowed with it. A chord is a different key: while the
+              // log is open it is swallowed with everything else the window does not
+              // own, and reaches no consumer below.
               const mine = ([] as string[]).concat(host.keys.log ?? []);
-              if (plain && (mine.includes(key.name) || key.name === 'q' || key.name === 'escape')) {
+              if (plain && (mine.includes(key.name) || key.name === 'q')) {
                 setLogModal(false);
                 return true;
               }
-              // The window's own plain keys pass to the act waiting beneath them (the
-              // box's own, or the view's handle); every other key belongs to the open
-              // modal and is swallowed with it — where the chat holds the keys it goes
-              // on to the field instead, and the log reads on beside the typing.
-              if (plain && ['up', 'down', 'pageup', 'pagedown', 'home', 'end', 'wheelup', 'wheeldown'].includes(key.name)) return false;
-              return !chatHoldsKeys(host.store);
+              return true;
             },
           });
           // Publish the API to the host so it can open the modal from the monolith.

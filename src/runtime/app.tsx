@@ -394,8 +394,9 @@ export function pluginHasKeyboard(store: Record<string, unknown>, ui: { cmdOpen?
 
 // Whether a host modal is drawn (`ui.modalActive`): the help, the log, or a host panel
 // with the keyboard — the session picker, the work picker, the pager. While one is
-// drawn its own keys reach it first whatever the chat focus (the modals' consumers sit
-// above the chat's), and a trigger key opens nothing over it (src/loader/registry.ts).
+// drawn its Esc reaches it first whatever the chat focus, and at its own door its
+// letters close it (the modals' consumers sit above the chat's); a trigger key opens
+// nothing over it (src/loader/registry.ts).
 export function modalActiveOf(store: Record<string, unknown>, hostPanel: boolean): boolean {
   const s = store as {
     log?: { open?: boolean };

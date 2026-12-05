@@ -131,11 +131,11 @@ there is no `/fullscreen`.
   landed in (`store.chat.pointer`) and the keyboard follows it — over everything on
   screen: with the log or the help up over the plugin's side, a press in the chat is
   the chat's and the typing goes on into the field while the window reads on beside it
-  — save the window's OWN keys, which reach it first wherever the keyboard is: its
-  scroll, and its closing keys (`L`/`q`/Esc for the log). A press on the window's side
-  gives its swallow back — every other key stops there. The window's consumer sits
-  above the chat's for it (priority 180, the chat's 150) and below the reminder banner
-  (200), whose Esc dismisses it first. The button then goes on
+  — `L` included: a letter is the field's over the modal, and Esc is the modal's. The
+  window's scroll keys it hears before any handler; a press on the window's side gives
+  its close keys and its swallow back — `L`/`q`/Esc close it there, every other key
+  stops there. The window's consumer sits above the chat's for it (priority 180, the
+  chat's 150) and below the reminder banner (200), whose Esc dismisses it first. The button then goes on
   its usual path — the chat's `mouse: true` handler folds by the conversation's own rect, so
   a click on a fold in the panel works whichever side has the keys. The pane is the
   frame's own wherever the chat is: a docked panel's — outside it the screen behind has

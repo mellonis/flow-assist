@@ -271,10 +271,10 @@ export function triggerOpenable(ui: UiState, isOpen: boolean, extraGate: (ui: Ui
 }
 
 // Whether the chat is the keyboard's holder (`store.chat` as the chat publishes it):
-// open, and not docked with the keyboard given to the plugin's side. A host modal that
-// is drawn shares the keyboard with it — its own keys reach it first (`ui.modalActive`),
-// and what is not one of its keys goes on to the field here — while the modal's own
-// swallow-all stands where the modal holds the keyboard itself.
+// open, and not docked with the keyboard given to the plugin's side. A drawn host modal
+// shares the keyboard with it: Esc reaches the modal first there, and every letter goes
+// on to the field — while the modal's own letters close it and its swallow-all stands
+// where the modal holds the keyboard itself.
 export function chatHoldsKeys(store: { chat?: { open?: boolean; focus?: string } }): boolean {
   return !!store.chat?.open && store.chat.focus !== 'plugin';
 }

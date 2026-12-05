@@ -4314,11 +4314,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           (host.services as Record<string, any>).postToChat = (text: string) => { void client.post(pluginHome(), text); };
           // The chat is one consumer among the host's: above a plugin's own trigger (10),
           // below a DRAWN host modal (180 — the log, the help) and below the reminder
-          // banner (200), whose Esc dismisses it first whatever is below. A host modal's
-          // own keys — its closing keys, and the ones its hint row advertises (which its
-          // window hears before any handler) — reach it first whatever this handler's
-          // focus; what is none of its own keys comes here, so a typed character goes
-          // into the field while the log reads on beside it.
+          // banner (200), whose Esc dismisses it first whatever is below. Over this
+          // focused field the modal keeps Esc alone — it closes the modal and the
+          // keyboard stays with the typing — and every letter is the field's: `L` types
+          // into the field while the log reads on beside it. The modal's window hears
+          // its own scroll keys before any handler.
           host.useInputHandler({
             mode: 'consume',
             // Docked with the plugin at the keys, the chat asks for none — only for what

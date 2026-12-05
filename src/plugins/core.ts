@@ -53,8 +53,10 @@ export function buildCorePlugin({ renders, config, make }: BuildCoreParams): Plu
     },
     components: {
       // Help — a self-sufficient modal on core: owns its state and input. Opened by
-      // the :help command (via ctx.setHelpModal), closed by Esc/q. It is a consumer:
-      // 180 when open (over the chat's 150, under the reminder's 200), 0 otherwise.
+      // the :help command (via ctx.setHelpModal). Esc closes it wherever the keyboard
+      // is; `q` closes it at its own door, while a letter at the focused chat's field
+      // stays the field's. It is a consumer: 180 when open (over the chat's 150, under
+      // the reminder's 200), 0 otherwise.
       help: (api) => {
         const { ui, host } = api as PluginApi;
         return function HelpModal() {
@@ -72,20 +74,24 @@ export function buildCorePlugin({ renders, config, make }: BuildCoreParams): Plu
           else openedHints.current ??= (host.services as unknown as HostServices).keycapHints?.() ?? [];
           host.useInputHandler({
             mode: 'consume',
-            // 180 while the help draws: above the chat's 150, so the help's own keys
-            // reach it first whatever the chat focus, and below the reminder's 200,
-            // whose Esc dismisses it first. A closed modal intercepts nothing (0).
+            // 180 while the help draws: above the chat's 150, so Esc reaches the help
+            // first whatever the chat focus, and below the reminder's 200, whose Esc
+            // dismisses it first. A closed modal intercepts nothing (0).
             priority: (ui) => ui.cmdOpen ? 0 : (helpModal ? 180 : 0),
             handler: (key) => {
               if (!helpModal) return false;
-              // The closing keys close it whatever has the keyboard beneath — the chat's
-              // field never eats a host modal's own keys.
-              if (key.name === 'escape' || key.name === 'q') { setHelpModal(false); return true; }
+              // Esc is the help's over the typing: it closes it wherever the keyboard
+              // is, and the keyboard stays with its holder.
+              if (key.name === 'escape') { setHelpModal(false); return true; }
+              // With the keyboard its own, `q` closes and every other key is the
+              // modal's swallow. With the chat's keys held, what is not Esc is the
+              // typing — `q` is a letter and goes into the field, while the help reads
+              // on above it.
+              if (chatHoldsKeys(host.store)) return false;
+              if (key.name === 'q') { setHelpModal(false); return true; }
               // PgUp/PgDn and the wheel are the scroll box's — it hears them before this
-              // race — and every other key is the modal's swallow-all at its own door:
-              // where the chat keeps the keys it goes on to the field and the help reads
-              // on above the typing.
-              return !chatHoldsKeys(host.store);
+              // race.
+              return true;
             },
           });
           host.store.help = { setHelpModal, helpModal, keyHints: openedHints.current ?? [] };

@@ -973,10 +973,11 @@ where that would squeeze the plugin's screen out, the chat is a window until you
 **Ctrl+]** moves the keyboard between the chat and the plugin; the side that has it is
 marked (the panel's frame, or the title bar, in the accent colour), and a click in
 either side gives it the keyboard too — even over the log or the help. The keyboard
-follows the click: with the log open beside the chat, a press in the chat types into the
-field while the log reads on — save the log's own keys, which reach it first wherever
-the keyboard is: its scroll, and `L`/`q`/Esc to close it. Pressing the log's side gives
-its swallow of every other key back. With the plugin at the keys the chat goes on
+follows the click: with the log open beside the chat, a press in the chat goes on
+typing into the field while the log reads on — `L` and `q` included, letters are
+yours to type — while Esc closes the log and leaves your sentence be. Pressing the
+log's side brings its own keys back: `L`/`q`/Esc close it there, and every other key
+stops there. With the plugin at the keys the chat goes on
 answering in its panel. **Ctrl+\\** folds the panel away and brings it back: on the
 right it goes, and a running turn's spinner, seconds and word move to the plugin's
 bottom row; at the bottom it keeps one row saying the same. Esc Esc in the chat folds
