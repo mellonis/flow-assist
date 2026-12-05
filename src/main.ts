@@ -251,8 +251,8 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
 // What this state dir's daemon says a kill would end (the `busy` read), or `null` when it
 // cannot say: no daemon answering, or one from before the verb — its readable refusal is
 // where the old-daemon grace rules, every new surface keeping its silence over such a one
-// while the kill travels on by pid and lock exactly as it always did. Never a guess: only
-// the daemon's own words turn a kill away.
+// while the kill travels by pid and lock. Never a guess: only the daemon's own words turn
+// a kill away.
 export async function daemonWorkWords(
   stateDir: string,
   attach: (socket: string) => Promise<AttachOutcome> = attachDaemon,

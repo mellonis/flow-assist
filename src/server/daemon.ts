@@ -153,7 +153,8 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // The boot facts the daemon's load report is built from at every `attach`: when this
     // daemon booted, the names its loader kept, and why it skipped the rest — the loader's
     // own map, kept here beside the report it feeds rather than folded into one built
-    // once, so what the daemon says of its loader answers as of the ask.
+    // once. They stand as boot left them: `loaded` and `skipped` never move, and only the
+    // binary hint is taken again at each ask.
     const startedAt = new Date();
     // The daemon's own binary under its boot stamp: every `attach` compares the file
     // again (`binaryChangedSince`), so a binary replaced under this process is known
@@ -572,10 +573,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // A client's re-answer: the running conversations and their rows, read from the
             // brain now — a client that reattached shows what it missed from this answer,
             // never from a line it had to catch. The daemon says of itself at the same
-            // door: its boot, whether its binary file stands as at boot, and what its
-            // loader kept and skipped — built fresh from the boot facts at every ask (the
-            // binary hint re-stats at report time) and redacted like every line that
-            // leaves this process.
+            // door: its boot facts — when it booted, what its loader kept and skipped
+            // then — and whether its binary file stands as at boot (the one fact taken
+            // again at report time), redacted like every line that leaves this process.
             const attached = redactDeep(await hub!.attach());
             const report = redactDeep(buildLoadReport({
               startedAt,
