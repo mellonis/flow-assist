@@ -1443,7 +1443,8 @@ everything says nothing):
   beside a plugin it did not take up at its start, with the reason it gave;
   `brain-only — the daemon has NOT loaded it (skipped: <why>)` for a tools-only plugin;
   `the daemon: predates it (started 11:43)` beside a plugin that reached the disk after
-  the daemon started;
+  the daemon started, and `brain-only — the daemon predates it (started 11:43)` for its
+  tools-only kind;
 - the start screen carries the same as one quiet line while anything disagrees —
   ``the daemon started 11:43 — it has not loaded 2 plugins: notes, mcp — to pick them up
   ask the person to run `serve --restart` — a restart ends the work the daemon
