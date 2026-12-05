@@ -463,7 +463,7 @@ test("the help lists the keys that act on the screen beneath — the plugins' an
   expect(homeKeys).not.toMatch(/\bB\s+board/);
   expect(homeKeys).not.toMatch(/\bt\s+tags/);
   expect(homeKeys).toMatch(/F\s+talk to the assistant/);
-  expect(rows.join('\n')).toContain('more keys appear on their own screens · these are the screen beneath');
+  expect(rows.join('\n')).toContain('more keys appear on their own screens · these are from the screen beneath');
   await ui.press('escape');
 
   // On its own screen its answers are the rows — exactly them.
@@ -471,7 +471,7 @@ test("the help lists the keys that act on the screen beneath — the plugins' an
   await openHelp(ui);
   rows = helpRows(ui.backend.lastFrame, width);
   expect(pluginRows(rows)).toEqual(['B board', 't tags']);
-  expect(rows.join('\n')).toContain('more keys appear on their own screens · these are the screen beneath');
+  expect(rows.join('\n')).toContain('more keys appear on their own screens · these are from the screen beneath');
   await ui.press('escape');
   // The rows are instructions the screen obeys: `t` (its `t tags`) and ⏎ (its
   // `⏎ open`) act — pressed here, they change the screen the rows named them from.
@@ -614,7 +614,7 @@ test('over the diff, the help names the keys that act there', async () => {
   expect(frame).toMatch(/m\s+mark reviewed/);
   expect(frame).toMatch(/s\s+one file \/ all files/);
   expect(frame).toMatch(/q\s+close the diff panel/);
-  expect(frame).toContain('more keys appear on their own screens · these are the screen beneath');
+  expect(frame).toContain('more keys appear on their own screens · these are from the screen beneath');
   await ui.press('escape');
   ui.app.unmount();
 });

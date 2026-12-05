@@ -4430,7 +4430,7 @@ export function renderHelp({
         // The lists are scoped: they name the screen beneath the help — not "while the
         // help is open", where its own handler eats every key — and each plugin's own
         // screen brings its own keys with it.
-        h(Text, { key: 'footnote', dim: true, selectable: false }, 'more keys appear on their own screens · these are the screen beneath'),
+        h(Text, { key: 'footnote', dim: true, selectable: false }, 'more keys appear on their own screens · these are from the screen beneath'),
         h(Box, { key: 'gap1', height: 1, flexShrink: 0 }),
         heading('Commands — type : first'),
         entries.map((e) => (cellWidth(e.usage) > usageW

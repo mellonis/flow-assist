@@ -923,7 +923,7 @@ test('help fits the screen, names the keys, and wraps what it says', async () =>
   expect(frame).not.toContain('disabled');
   expect(frame).not.toContain('undefined');
   // The lists describe the screen beneath the help — said so in the footnote's words.
-  expect(frame).toContain('more keys appear on their own screens · these are the screen beneath');
+  expect(frame).toContain('more keys appear on their own screens · these are from the screen beneath');
   handle.unmount();
 });
 
