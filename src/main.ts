@@ -142,7 +142,7 @@ export type ServeArgs = { kind: 'serve' | 'stop' | 'restart' | 'reload' | 'detac
 export function parseServeArgs(args: string[]): ServeArgs {
   if (args.length === 0) return { kind: 'serve', force: false };
   if (args.length > 2) return { kind: 'usage' };
-  let kind: 'serve' | 'stop' | 'restart' | 'reload' | 'detach' | null = args.length === 0 ? 'serve' : null;
+  let kind: 'serve' | 'stop' | 'restart' | 'reload' | 'detach' | null = null;
   let force = false;
   for (const word of args) {
     if (word === '--force') {
