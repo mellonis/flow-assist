@@ -734,7 +734,14 @@ export async function renderApp(
 
   // Shared per-app mutable state (created ONCE; read by the App and the
   // fallback handler so a re-render never resets them).
-  const ui: UiState = { cmdOpen: false, modalActive: false };
+  const ui: UiState = {
+    cmdOpen: false,
+    // `modalActive` is LIVE: every read counts what is drawn NOW (modalActiveOf, over
+    // the stores the modals write from their own render bodies). A snapshot taken in an
+    // App render freezes one key pass too early — a modal's close repaints its own
+    // subtree — and a stale true keeps the trigger gates shut over an ordinary screen.
+    get modalActive(): boolean { return modalActiveOf(live.store, !!ui.hostPanel); },
+  };
   (services as unknown as HostServices).hostKeys = () => ({ panel: !!ui.hostPanel, line: !!ui.cmdOpen });
   const cmdline = { current: { open: false, input: '', caret: 0, history: [], historyIdx: -1, walk: null, list: newListState() } as CommandLineState };
   // The host's place in key delivery (see `HostKeyPath`); the App fills in its steps.
@@ -864,9 +871,6 @@ export async function renderApp(
     const apiMap = useRef<Record<string, PluginApi>>({}).current;
     live.apis = apiMap;
     live.store = hostBase.store;
-    // What `ui.modalActive` counts is drawn — a host modal, or a host panel holding the
-    // keyboard — recomputed every render, as the states it reads live in the stores.
-    ui.modalActive = modalActiveOf(hostBase.store, !!ui.hostPanel);
     // The plugins whose `chatContext` threw and was logged — once each, for the run.
     const contextFailed = useRef(new Set<string>()).current;
     // Built per plugin, once: a plugin that joins after the first frame gets its own on
