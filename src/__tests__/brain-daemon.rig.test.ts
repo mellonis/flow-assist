@@ -886,6 +886,36 @@ test('a run_command confirm round-trips: the ask event reaches the client, the a
   expect(events.some((ev) => ev.type === 'rows' && rowsText(ev).includes('the command ran'))).toBe(true);
 });
 
+test('the daemon\'s attach answer carries its load report on the wire', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  const marker = path.join(os.tmpdir(), `fa-attach-report-${process.pid}-${Date.now()}`);
+  cleanups.push(() => fs.rmSync(marker, { force: true }));
+  const dirs = ownPlugin(marker);
+  // One more enabled plugin the loader meets and skips — its manifest is built for a host
+  // API this host does not provide — so both lists are the loader's own work and neither
+  // is an empty shape.
+  const skippedDir = path.join(dirs.availableDir, 'cuckoo');
+  fs.mkdirSync(skippedDir, { recursive: true });
+  fs.writeFileSync(path.join(skippedDir, 'manifest.json'), JSON.stringify({ name: 'cuckoo', version: '0.1.0', hostApi: 1 }));
+  fs.symlinkSync(skippedDir, path.join(dirs.enabledDir, 'cuckoo'));
+  const daemon = startDaemon(model, undefined, {}, dirs);
+  await listening(daemon);
+
+  // One request spoken raw (the shape for what the client's own surface does not carry):
+  // the daemon's own line, with nothing of the client standing between the wire and this
+  // assertion.
+  const reply = await rawLine(daemon.socket, { n: 1, op: 'attach' });
+  expect(reply.ok).toBe(true);
+  const report = reply.daemon as { startedAt: string; loaded: string[]; skipped: Array<{ name: string; why: string }> };
+  // When it booted: an ISO instant of its own.
+  expect(new Date(report.startedAt).toISOString()).toBe(report.startedAt);
+  // What its loader kept — its own names, the built-ins and the plugin these dirs carry.
+  expect(report.loaded).toEqual(expect.arrayContaining(['core', 'assistant', 'keycaps', 'log', 'painter']));
+  // And what it skipped, beside them, in the loader's own words.
+  expect(report.skipped).toEqual([{ name: 'cuckoo', why: expect.stringContaining('incompatible') }]);
+}, 30_000);
+
 test('serve runs the brain half\'s setup, and its log line reaches the daemon\'s stderr', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());
