@@ -933,6 +933,43 @@ const sectionRows = (frame: string, heading: string, stop: string[]): string[] =
   return out;
 };
 
+test('a garbage hint entry adds no row and never throws', async () => {
+  const backend = new TestBackend(110, 30);
+  const handle = await render(
+    h(renderHelp, {
+      width: 110,
+      height: 30,
+      theme: { base: { bg: undefined } },
+      helpOpen: true,
+      keys: { board: ['B'] },
+      // A number, an object, a string that names no key, an empty string: each
+      // contributes no row, and none of them takes the help down with it.
+      keyHints: [42, { cap: 'B' }, 'notacapstring', '', 'B board'] as unknown as string[],
+    }),
+    backend,
+  );
+  expect(sectionRows(backend.lastFrame, "on a plugin's own screen", ['more keys appear', 'Commands —'])).toEqual(['B board']);
+  handle.unmount();
+});
+
+test('a hint row names a key that is bound — a word that is no cap is no row', async () => {
+  const backend = new TestBackend(110, 30);
+  const handle = await render(
+    h(renderHelp, {
+      width: 110,
+      height: 30,
+      theme: { base: { bg: undefined } },
+      helpOpen: true,
+      // `B` is bound (its cap is `B`); `z` is not — a hint naming it names no key here.
+      keys: { board: ['B'] },
+      keyHints: ['B board', 'z zebra'],
+    }),
+    backend,
+  );
+  expect(sectionRows(backend.lastFrame, "on a plugin's own screen", ['more keys appear', 'Commands —'])).toEqual(['B board']);
+  handle.unmount();
+});
+
 test("the help lists the plugins' keys of the screen beneath — one row per answered hint", async () => {
   const backend = new TestBackend(110, 40);
   const handle = await render(
@@ -942,7 +979,7 @@ test("the help lists the plugins' keys of the screen beneath — one row per ans
       theme: { base: { bg: undefined } },
       helpOpen: true,
       commands: COMMANDS,
-      keys: { commandLine: [':'], chat: ['F'], back: ['escape'], prev: ['up'], next: ['down'], open: ['enter'], openBrowser: ['b'] },
+      keys: { commandLine: [':'], chat: ['F'], back: ['escape'], board: ['B'], tags: ['t'], prev: ['up'], next: ['down'], open: ['enter'], openBrowser: ['b'] },
       keyHints: ['B board', 't tags', '⏎ open'],
     }),
     backend,
@@ -950,6 +987,11 @@ test("the help lists the plugins' keys of the screen beneath — one row per ans
   // Exactly what the plugin answered — the rows are the footer's own hint strings.
   expect(sectionRows(backend.lastFrame, "on a plugin's own screen", ['more keys appear', 'Commands —']))
     .toEqual(['B board', 't tags', '⏎ open']);
+  // The blank row goes back between the door rows and the plugin key heading; the
+  // footnote keeps its gap.
+  const norm = innerRows(backend.lastFrame);
+  expect(norm[norm.findIndex((r) => r.includes("on a plugin's own screen")) - 1]).toBe('');
+  expect(norm[norm.findIndex((r) => r.includes('more keys appear')) - 1]).toBe('');
   // The unactioned placeholders leave the global pile: bound here, named by no answer,
   // they are listed by no screen. A plugin screen that names `open` — like a board's
   // `⏎ open` above — brings it in through ITS answer.
@@ -966,7 +1008,7 @@ test('a cap speaks once: the host doors name theirs, and one answer per cap', as
       height: 40,
       theme: { base: { bg: undefined } },
       helpOpen: true,
-      keys: { chat: ['F'], log: ['L'] },
+      keys: { chat: ['F'], log: ['L'], board: ['B'] },
       keyHints: ['F chat', 'L log', 'B board', 'B back'],
     }),
     backend,
@@ -1052,7 +1094,7 @@ test('a key remapped to a wide glyph still lines up the label column in help', a
       theme: { base: { bg: undefined } },
       helpOpen: true,
       // `chat` remapped to a wide grapheme; `log` stays a narrow one.
-      keys: { chat: ['笔'], log: ['L'] },
+      keys: { chat: ['笔'], log: ['L'], board: ['B'] },
       keyHints: ['B board'],
     }),
     backend,

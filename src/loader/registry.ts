@@ -123,24 +123,37 @@ export function helpFor(registry: Command[]): string {
 // it would.
 export function cacheInPlay(plugins: PluginShape[] = [], apiMap: Record<string, unknown> = {}): boolean {
   return plugins.some((p) => {
-    const kc = (p as Plugin).keycaps;
-    const api = apiMap[p.name];
-    return (p as Plugin).usesCache !== false && !!kc && !!api && kc(api).length > 0;
+    // Through `keycapHints`, not the raw hook: a keycaps that throws gives nothing
+    // (and never takes the footer's draw down with it).
+    return (p as Plugin).usesCache !== false && keycapHints([p], apiMap).length > 0;
   });
 }
 
 // Every plugin's `keycaps` answer at this moment, in plugin order — the strings the
 // footer composes its plugin hints from (`composeFooterHints`, below). The help lists
 // these as the keys that act on the screen beneath it: one source, one truth. A
-// plugin whose pair is not built yet (or that declares no keycaps) says nothing.
+// plugin whose pair is not built yet (or that declares no keycaps) says nothing, and
+// one whose keycaps THROWS gives nothing either — a hook fed to a host view never
+// takes the screen down (`chatContext` is the house standard) — and `onThrow` says who,
+// for the caller to log once per plugin.
 export function keycapHints(
   plugins: PluginShape[] = [],
   apiMap: Record<string, unknown> = {},
+  onThrow?: (name: string, e: unknown) => void,
 ): string[] {
   return plugins.flatMap((p) => {
     const kc = (p as Plugin).keycaps;
     const api = apiMap[p.name];
-    return kc && api ? kc(api) : [];
+    if (!kc || !api) return [];
+    try {
+      const out = kc(api);
+      // Garbage is not a hint: only strings reach the footer or the help, and a
+      // non-array answer (a number, an object) contributes nothing at all.
+      return Array.isArray(out) ? out.filter((h) => typeof h === 'string') : [];
+    } catch (e) {
+      onThrow?.(p.name, e);
+      return [];
+    }
   });
 }
 
@@ -148,6 +161,7 @@ export function composeFooterHints(
   plugins: PluginShape[] = [],
   apiMap: Record<string, unknown> = {},
   keys: Record<string, string[]> = {},
+  onThrow?: (name: string, e: unknown) => void,
 ): string[] {
   // Bindings are drawn as CAPS (`bindingGlyph`), and an unbound action (config can
   // set `[]`) gets no hint at all — falling back to the default letter instead would
@@ -160,7 +174,7 @@ export function composeFooterHints(
   // "flush cache" is offered only while a plugin that keeps something in the cache
   // is on screen — the chat's own hint must not advertise a cache it never fills.
   if (cacheInPlay(plugins, apiMap)) hints.push(...hint('clearCache', 'flush cache'));
-  return [...hints, ...keycapHints(plugins, apiMap)];
+  return [...hints, ...keycapHints(plugins, apiMap, onThrow)];
 }
 
 // Merges hotkeys by directive Model B: the host base (HOST_DEFAULT_KEYS) + each

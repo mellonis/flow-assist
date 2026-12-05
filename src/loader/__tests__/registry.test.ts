@@ -234,6 +234,19 @@ test('keycapHints omits a plugin whose keycaps() is absent or whose pair is not 
   expect(keycapHints(plugins, { plain: {}, boards: {} })).toEqual(['B board']);
 });
 
+test('keycapHints: a keycaps that throws gives nothing — and says who', () => {
+  const plugins: PluginShape[] = [
+    { name: 'bad', keycaps: () => { throw new Error('nope'); } },
+    { name: 'boards', keycaps: () => ['B board'] },
+    { name: 'plain' },
+  ];
+  const noted: string[] = [];
+  const hints = keycapHints(plugins, { bad: {}, boards: {}, plain: {} }, (name) => noted.push(name));
+  // The bad plugin contributes nothing and takes nothing else down with it.
+  expect(hints).toEqual(['B board']);
+  expect(noted).toEqual(['bad']);
+});
+
 test('the footer names the key the action is bound to NOW, as its cap', () => {
   // The person remapped quit to Enter-or-space and turned the command line off.
   const keys = buildKeys([], { keys: { quit: ['enter', 'space'], commandLine: [] } });

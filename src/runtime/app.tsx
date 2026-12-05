@@ -695,10 +695,17 @@ export async function renderApp(
   });
   (services as unknown as HostServices).screens = screens;
   (services as unknown as HostServices).agentPlugins = () => agentPluginsOf(plugins, { builtins: BUILTIN_PLUGINS, disabled: disabledNow, untrusted: site.untrusted });
-  // The plugins' `keycaps` answers at the moment they are asked — what the footer
-  // composes its plugin hints from (src/loader/registry.ts). The help reads them when
-  // it opens and lists them as the keys of the screen beneath it.
-  (services as unknown as HostServices).keycapHints = () => keycapHints(plugins, live.apis);
+  // The key hints the footer composes (src/loader/registry.ts): the plugins' `keycaps`
+  // answers plus the host's own (`x flush cache` where it plays). The help reads them
+  // when it opens and lists the keys of the screen beneath it. A plugin whose keycaps
+  // throws gives nothing, and it is said in the log once per plugin, not per open —
+  // the `chatContext` rule; the line is queued, never written mid-render.
+  const keycapFailed = new Set<string>();
+  (services as unknown as HostServices).keycapHints = () => composeFooterHints(plugins, live.apis, keys, (name, e) => {
+    if (keycapFailed.has(name)) return;
+    keycapFailed.add(name);
+    queueMicrotask(() => services.log.append(`[${name}] keycaps failed: ${e instanceof Error ? e.message : String(e)}`));
+  });
 
   // Shared per-app mutable state (created ONCE; read by the App and the
   // fallback handler so a re-render never resets them).
@@ -1488,7 +1495,9 @@ export async function renderApp(
     const surfaceActive = (p: PluginShape): boolean => {
       const kc = (p as Plugin).keycaps;
       const api = apiMap[p.name];
-      return !kc || !api ? true : kc(api).length > 0;
+      // Through `keycapHints`, not the raw hook: a keycaps that throws gives nothing —
+      // its surface simply stays unmounted — and never takes the render down.
+      return !kc || !api ? true : keycapHints([p], apiMap).length > 0;
     };
     const atHome = !overlayComps.some((c) => c.surface && surfaceActive(c.plugin));
 

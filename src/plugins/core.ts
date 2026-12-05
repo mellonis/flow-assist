@@ -6,6 +6,9 @@
 import type { Make } from '../loader/plugin.js';
 import type { Plugin } from '../loader/plugin.js';
 import type { PluginApi } from '../runtime/plugin-api.js';
+// The seam is typed against the host services, so a rename of the answer channel is a
+// type error here, never a silent `?? []`.
+import type { HostServices } from '../runtime/services.js';
 
 // The app-glue dispatched to by core commands. All members are optional because a
 // plugin command may be merged with a base command of the same name, or the host
@@ -56,6 +59,16 @@ export function buildCorePlugin({ renders, config, make }: BuildCoreParams): Plu
         return function HelpModal() {
           const { width, height } = host.useTerminalSize();
           const [helpModal, setHelpModal] = ui.useState(false);
+          // The key rows are the plugins' `keycaps` answers AT THE MOMENT the help
+          // opened — the state it was called from, which its own handler then freezes
+          // (it eats every key). A string per answer, as the footer composes them; the
+          // view lists the ones that act and says the list is scoped. Read once per
+          // open, so a background change beneath cannot move the list mid-read — and
+          // the chat's own copy of the help (drawn over the chat while it is open)
+          // reads the SAME snapshot from `store.help`.
+          const openedHints = ui.useRef<string[] | null>(null);
+          if (!helpModal) openedHints.current = null;
+          else openedHints.current ??= (host.services as unknown as HostServices).keycapHints?.() ?? [];
           host.useInputHandler({
             mode: 'consume',
             priority: (ui) => ui.cmdOpen ? 0 : (helpModal ? 100 : 0),
@@ -66,18 +79,8 @@ export function buildCorePlugin({ renders, config, make }: BuildCoreParams): Plu
               return true;
             },
           });
-          host.store.help = { setHelpModal, helpModal };
-          // The key rows are the plugins' `keycaps` answers AT THE MOMENT the help
-          // opened — the state it was called from, which its own handler then freezes
-          // (it eats every key). A string per answer, as the footer composes them; the
-          // view lists the ones that act and says the list is scoped. Read once per
-          // open, so a background change beneath cannot move the list mid-read.
-          const openedHints = ui.useRef<string[] | null>(null);
-          if (!helpModal) {
-            openedHints.current = null;
-            return null;
-          }
-          openedHints.current ??= (host.services as { keycapHints?: () => string[] }).keycapHints?.() ?? [];
+          host.store.help = { setHelpModal, helpModal, keyHints: openedHints.current ?? [] };
+          if (!helpModal) return null;
           return (host.viewRegistry.help as (p: Record<string, unknown>) => unknown)({ width, height, theme: host.config.theme, helpOpen: helpModal, commands: host.commandRegistry, keys: host.keys, keyHints: openedHints.current });
         };
       },

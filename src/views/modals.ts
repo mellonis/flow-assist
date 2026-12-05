@@ -42,7 +42,7 @@ import { nextGrapheme, rowIndexAt, wrapText } from '@flowtty/core';
 // The inline piece of ONE line of text (the `Span` named below is the local type of a
 // laid-out markdown span, not the component).
 import { Span as TextSpan } from '@flowtty/react';
-import { bindingGlyph, keyGlyph } from '../playback/keys.js';
+import { bindingGlyph, canonicalBinding, keyGlyph } from '../playback/keys.js';
 import { diffPanelLayout } from '../runtime/panel-layout.js';
 import type { CompletionList } from '../config/commandline.js';
 import { redactSecrets } from '../assistant/secrets.js';
@@ -4283,16 +4283,31 @@ export function renderHelp({
   const inner = boxW - 4;
   const bound = Object.entries(keys).map(([action, binding]) => ({ action, cap: bindingGlyph(binding), label: actionLabel(action) })).filter((k) => k.cap);
   const anywhere = HOST_ACTIONS.map((a) => bound.find((k) => k.action === a)).filter((k): k is (typeof bound)[number] => !!k);
+  // Every cap a bound action draws. A hint row names a KEY, so its leading cap must be
+  // one the key map stands behind — a plugin's `host.keyCap` draw always is, while a
+  // status (`◆ 2 new`) or a misspelled string names no key: the contract says a hint
+  // whose action is unbound shows no hint at all, and neither does one here.
+  const caps = new Set<string>();
+  for (const binding of Object.values(keys)) {
+    const whole = bindingGlyph(binding);
+    if (whole) caps.add(whole);
+    for (const name of canonicalBinding(binding)) {
+      const one = keyGlyph(name);
+      if (one) caps.add(one);
+    }
+  }
   // The screen's own keys: one row per answered hint string, as the footer draws it.
   // A cap speaks once and for one row — the doors above name theirs, and an answer
-  // naming a door's cap again would teach the same key twice, in two voices.
+  // naming a door's cap again would teach the same key twice, in two voices. An entry
+  // that is not a string (a plugin answered garbage) is no row and no throw.
   const spoken = new Set(anywhere.map((k) => k.cap));
   const hinted: { cap: string; label: string }[] = [];
   for (const hint of keyHints) {
+    if (typeof hint !== 'string') continue;
     const at = hint.indexOf(' ');
     const cap = (at < 0 ? hint : hint.slice(0, at)).trim();
     const label = at < 0 ? '' : hint.slice(at + 1).trim();
-    if (!cap || spoken.has(cap)) continue;
+    if (!cap || !caps.has(cap) || spoken.has(cap)) continue;
     spoken.add(cap);
     hinted.push({ cap, label });
   }
@@ -4314,9 +4329,12 @@ export function renderHelp({
       h(ScrollBox, { flexGrow: 1, flexShrink: 1, flexDirection: 'column', scrollbar: true },
         heading('Keys — anywhere'),
         anywhere.map((k) => keyRow(k.action, k.cap, k.label)),
+        // The blank row the door rows and the plugin key heading sit apart by.
+        h(Box, { key: 'gap0', height: 1, flexShrink: 0 }),
         hinted.length ? heading("Keys — on a plugin's own screen") : null,
         hinted.map((k, i) => keyRow(`hint-${i}`, k.cap, k.label)),
-        h(Box, { key: 'gap0', height: 1, flexShrink: 0 }),
+        // …and the one the footnote keeps.
+        hinted.length ? h(Box, { key: 'gapf', height: 1, flexShrink: 0 }) : null,
         // The lists are scoped: they name the screen beneath the help — not "while the
         // help is open", where its own handler eats every key — and each plugin's own
         // screen brings its own keys with it.
