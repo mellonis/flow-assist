@@ -163,6 +163,10 @@ export interface AskData {
   // The ask's identity, stamped when it parked: a client that lost its turn presents it
   // back, so an answer can only settle the ask it actually saw.
   identity?: import('../assistant/ask.js').AskIdentity;
+  // The instant the run's no-answer window takes this ask (`pipelines.askWaitMs`), for
+  // an ask a run's driver holds. Absent for an ask with no deadline — an ordinary chat's
+  // question has none, and the absence is the honest answer.
+  replyBy?: string;
 }
 
 // One live child's screen, as the watch draws it and as `/subagents` reads it: the
@@ -394,7 +398,7 @@ export type ScreenOpenedResult = { ok: true; deferred?: boolean; text: string } 
 export type BrainEvent =
   | { type: 'rows'; id: string; rows: RowData[] }
   | { type: 'turn-end'; id: string; end: EndData }
-  | { type: 'ask'; id: string; kind: 'confirm' | 'question' | 'user'; body: string; identity?: import('../assistant/ask.js').AskIdentity }
+  | { type: 'ask'; id: string; kind: 'confirm' | 'question' | 'user'; body: string; identity?: import('../assistant/ask.js').AskIdentity; replyBy?: string }
   // A host ask the client parked (`askConfirm`) is settled — by its answer, or by a stop
   // or reset that closed it. `ok`: the person's key, or null — nobody consented (a
   // dismissal or a close never grants consent).
@@ -732,6 +736,30 @@ export interface RunRow {
   handedBack?: boolean;
 }
 
+// A run the daemon drives now — one whose ledger row has not landed yet, because the
+// ledger writes a row at a run's end. The identity is the claim's: the source's lane, the
+// key the launch claimed, the session it lives in and the instant it began. `title` and
+// `agent` are the run's own words, taken out at the daemon's redaction door; `driver`
+// says who holds the wheel now, and `deferrals` is the chain's count so far.
+export interface PipelineLiveRow {
+  sessionId: string;
+  title?: string;
+  sourceKey: string;
+  dedupeKey: string;
+  agent?: string;
+  driver?: 'auto' | 'person';
+  startedAt: string;
+  deferrals?: number;
+}
+
+// What the runs read answers: the ledger's finished rows and, when the daemon drives
+// any, the runs at work now. `live` is absent when there are none — never an empty guess.
+export interface PipelineRunsReply {
+  ok: true;
+  rows: RunRow[];
+  live?: PipelineLiveRow[];
+}
+
 // What the pickup sweep did: the sessions it resumed, or the runs it held out in its own
 // words (a changed agent file, a claim with no hash). A held-out run is never auto-run.
 // `agents` names the agent file each resumed session works under, by session id: the
@@ -831,9 +859,10 @@ export interface BrainClient {
   // never starts a twin. A key with no live run refuses in the trigger's own words — the
   // launcher is the only starter.
   pipelineTrigger(spec: PipelineTriggerSpec): Promise<PipelineTriggerOutcome>;
-  // The runs ledger: one source's finished runs, or every source's, newest first. A read
-  // of the daemon's own record — never a notification feed.
-  pipelineRuns(sourceKey?: string): Promise<RunRow[]>;
+  // The runs ledger: one source's finished runs, or every source's, newest first, beside
+  // the runs the daemon drives now. A read of the daemon's own record — never a
+  // notification feed.
+  pipelineRuns(sourceKey?: string): Promise<PipelineRunsReply>;
   // The pickup sweep: resume the pipeline runs the daemon's record says are still open —
   // the claim has no verdict, the source is a pipeline lane, and the session is not live,
   // cleared or already declared. The answer names the sessions it resumed, or the runs it

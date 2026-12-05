@@ -80,7 +80,7 @@ test('a launched pipeline drives to its outcome and the ledger says how it went'
 
   // The same ledger through the verb, and the session file carrying the declaration the
   // model made (the run is put away when it comes to rest).
-  expect((await client.pipelineRuns('person')).find((r) => r.dedupeKey === 'launch-drive-1')).toEqual(row);
+  expect((await client.pipelineRuns('person')).rows.find((r) => r.dedupeKey === 'launch-drive-1')).toEqual(row);
   await rig.until(() => !!rig.sessionFile(out.sessionId)?.outcome);
   expect(rig.sessionFile(out.sessionId)!.outcome).toMatchObject({ status: 'done', summary: 'tidied 3 files' });
 

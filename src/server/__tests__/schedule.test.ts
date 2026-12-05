@@ -147,7 +147,7 @@ test('a missed slot packs into one catch-up run that names every planned instant
   }
   const sourceKey = `schedule:${id}`;
   await rig.until(() => readRuns(sourceKey).length > 0);
-  const rows = await client.pipelineRuns(sourceKey);
+  const rows = (await client.pipelineRuns(sourceKey)).rows;
   // ONE run covers all three slots: the newest is the run's dedupe key, the row is caught up.
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ caughtUp: true, verdict: 'outcome', outcomeStatus: 'done' });
@@ -474,7 +474,7 @@ test('a refused schedule fire is said aloud, never swallowed', async () => {
   } finally {
     restore();
   }
-  const rows = await client.pipelineRuns(`schedule:${id}`);
+  const rows = (await client.pipelineRuns(`schedule:${id}`)).rows;
   expect(rows).toHaveLength(1);
   expect(rows[0]!.verdict).toBe('cancelled');
   expect(rows[0]!.summary).toContain('refused');

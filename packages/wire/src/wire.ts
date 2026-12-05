@@ -122,6 +122,9 @@ const AskData = z.looseObject({
   request: PendingConfirm.optional(),
   state: AskState.optional(),
   identity: AskIdentity.optional(),
+  // The instant the run's no-answer window takes the ask, for an ask a run's driver
+  // holds. Absent for an ask with no deadline (an ordinary chat's).
+  replyBy: z.string().optional(),
 }).meta({ id: 'AskData', description: "What waits for the person in a conversation, with the ask's identity." });
 
 const Activity = z.looseObject({
@@ -372,6 +375,9 @@ const AskEvent = z.looseObject({
   kind: z.enum(['confirm', 'question', 'user']),
   body: z.string(),
   identity: AskIdentity.optional(),
+  // The instant the run's no-answer window takes the ask. Absent for an ask with no
+  // deadline (an ordinary chat's), never a guessed one.
+  replyBy: z.string().optional(),
 }).meta({ id: 'AskEvent' });
 // An ask that settled, however it settled: `id` is the conversation that held it, `askId`
 // names the ask itself — the same id the read side carries and the answers present (one
@@ -576,6 +582,21 @@ const RunRow = z.looseObject({
   driver: z.enum(['auto', 'person']).optional(),
   handedBack: z.boolean().optional(),
 }).meta({ id: 'RunRow', description: 'One finished pipeline run, as the runs ledger keeps it.' });
+
+// A run the daemon drives now, before its ledger row lands: the claim's identity and the
+// run's own words, redacted at the daemon's door.
+const PipelineLiveRow = z.looseObject({
+  sessionId: z.string(),
+  title: z.string().optional(),
+  sourceKey: z.string(),
+  dedupeKey: z.string(),
+  agent: z.string().optional(),
+  // Who holds the wheel now: the daemon, or a person who took over. The union is the
+  // finished rows' own and does not grow.
+  driver: z.enum(['auto', 'person']).optional(),
+  startedAt: z.string(),
+  deferrals: z.number().optional(),
+}).meta({ id: 'PipelineLiveRow', description: 'A pipeline run the daemon drives now, before its ledger row lands.' });
 
 const envelope = {
   n: z.number().optional(),
@@ -834,11 +855,12 @@ const OkReply = z.looseObject({
   pruned: z.number().optional(),
   swept: z.number().optional(),
   // A pipeline launch's answer — the session the run lives in — the trigger's landing and
-  // chain count, and the runs ledger.
+  // chain count, and the runs answer: the ledger's finished rows beside the runs at work.
   sessionId: z.string().optional(),
   deliveredTo: z.enum(['run', 'queued']).optional(),
   deferrals: z.number().optional(),
   runs: z.array(RunRow).optional(),
+  live: z.array(PipelineLiveRow).optional(),
   // A pickup sweep's answer: the sessions it resumed. A held-out run is a refusal, never
   // a made-up empty list.
   recovered: z.array(z.string()).optional(),
@@ -897,4 +919,4 @@ export const WireFrame = z.union([WireRequest, WireReply, WirePush]).meta({ id: 
 /** The frame schemas, under the names a consumer asks for them. */
 export const wireSchemas = { frame: WireFrame, request: WireRequest, reply: WireReply, push: WirePush } as const;
 
-export { Attached, BrainEvent, BrainSnapshot, ConversationInfo, EndData, Outcome, PipelineFact, PipelineLaunchSpec, PipelineTriggerSpec, PipelineSource, RowData, RunRow, ScheduleRow, ScheduleSpec, SessionRow, TodoItem };
+export { Attached, BrainEvent, BrainSnapshot, ConversationInfo, EndData, Outcome, PipelineFact, PipelineLaunchSpec, PipelineLiveRow, PipelineSource, PipelineTriggerSpec, RowData, RunRow, ScheduleRow, ScheduleSpec, SessionRow, TodoItem };

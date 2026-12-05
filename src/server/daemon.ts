@@ -51,7 +51,7 @@ import { createPluginRepo, type PluginRepo } from '../loader/repo.js';
 import { fetchPluginFromRegistry } from '../loader/registry-download.js';
 import { projectRoot, availableDir, enabledDir } from '../install.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../views/modals.js';
-import type { AnswerOutcome, BrainEvent, CdTarget, InteractiveRecord, NewSessionCarry, PipelineFact, PipelineLaunchSpec, PipelineSource, PipelineTriggerSpec, ScheduleSpec, ScreenItem, ScreenOpenedResult, SkillSend, StartChildSpec, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
+import type { AnswerOutcome, BrainEvent, CdTarget, InteractiveRecord, NewSessionCarry, PipelineFact, PipelineLaunchSpec, PipelineLiveRow, PipelineSource, PipelineTriggerSpec, RunRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, SkillSend, StartChildSpec, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
 
 // The built-in modal renderers, as `main` hands them to the loader: a plugin whose shape
 // draws a view reads them, and a daemon loads plugins the same way the TUI does.
@@ -133,6 +133,14 @@ export const shownElsewhere = (peers: Iterable<{ shown: string | null }>, id: st
 // One `openScreen` push as it goes on the wire: the same secret rule every event leaves
 // this process under (R17), a screen's `params` included.
 export const screenPush = (event: BrainEvent): WirePush => ({ push: 'event', event: redactDeep(event) });
+
+// The runs reply as the daemon writes it: the ledger's finished rows and, when it drives
+// any, the live runs beside them — both crossed by the redaction door every line leaving
+// this process passes.
+export const runsReply = (rows: RunRow[], live?: PipelineLiveRow[]): { runs: RunRow[]; live?: PipelineLiveRow[] } => ({
+  runs: redactDeep(rows),
+  ...(live && live.length ? { live: redactDeep(live) } : {}),
+});
 
 // The release's own words: the program did not come back because its terminal did.
 export const INTERACTIVE_LEFT_REASON = '!!: the terminal left before the program came back';
@@ -849,10 +857,11 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             return;
           }
           case 'pipelineRuns': {
-            // The runs ledger: a read of the brain's own record, redacted like every line
-            // that leaves this process.
+            // The ledger's finished rows and the runs the brain drives now: a read of the
+            // brain's own state, redacted like every line that leaves this process.
             const sourceKey = typeof req.sourceKey === 'string' ? req.sourceKey : undefined;
-            answer(peer, n, { runs: redactDeep(await hub!.pipelineRuns(sourceKey)) });
+            const reply = await hub!.pipelineRuns(sourceKey);
+            answer(peer, n, runsReply(reply.rows, reply.live));
             return;
           }
           case 'pipelineRecover': {

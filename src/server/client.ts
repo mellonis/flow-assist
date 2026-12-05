@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineRecoverOutcome, PipelineTriggerOutcome, PipelineTriggerSpec, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -643,14 +643,19 @@ export class SocketBrainClient implements BrainClient {
     });
   }
 
-  pipelineRuns(sourceKey?: string): Promise<RunRow[]> {
-    return new Promise<RunRow[]>((resolve, reject) => {
+  pipelineRuns(sourceKey?: string): Promise<PipelineRunsReply> {
+    return new Promise<PipelineRunsReply>((resolve, reject) => {
       const n = ++this.seq;
       const body = { n, op: 'pipelineRuns', ...(sourceKey === undefined ? {} : { sourceKey }) };
       this.pending.set(n, {
         body,
         read: true,
-        take: (got) => resolve((got.runs as RunRow[] | undefined) ?? []),
+        // The wire keeps the ledger under `runs`; a daemon that predates the live list
+        // simply omits it, and the reply reads as the ledger alone.
+        take: (got) => {
+          const live = got.live as PipelineLiveRow[] | undefined;
+          resolve({ ok: true, rows: (got.runs as RunRow[] | undefined) ?? [], ...(live && live.length ? { live } : {}) });
+        },
         fail: reject,
         lost: () => { /* a read is asked again on the next connection */ },
       });
