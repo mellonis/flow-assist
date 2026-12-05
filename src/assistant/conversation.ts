@@ -2146,7 +2146,8 @@ export class Conversation {
   }
   // Takes the inbox when nothing holds it: the items land, and ONE follow-up turn
   // runs for all of them (`ai.backgroundFollowUp`, true unless set false; false
-  // keeps the rows, read with the person's next message). `rows` lands what waits
+  // keeps the rows, read with the person's next message). A pipeline trigger always
+  // starts that turn: it is the work the run exists for. `rows` lands what waits
   // and starts no turn for it.
   // A subagent that stays starts that follow-up through its schedule (`resume`), like any
   // later turn of it, and only from rest: between its turns, a turn is pending there.
@@ -2157,6 +2158,11 @@ export class Conversation {
     if (this.inboxHeld()) return false;
     if (this.staying && !this.idleNow && !atEnd) return false;
     const followUp = (this.deps.config().ai as { backgroundFollowUp?: unknown } | undefined)?.backgroundFollowUp !== false;
+    // A pipeline trigger always wakes a pipeline run — the trigger is the work, and a run
+    // that took it as a row would wait forever for a turn that never comes. It starts its
+    // turn whatever `ai.backgroundFollowUp` says and though nobody draws the run; every
+    // other item keeps that policy and the headless rule below.
+    const trigger = this.inbox.some((i) => !i.quiet && i.from.what === 'pipeline');
     // A conversation nobody draws starts no turn: what landed is read with the person's
     // next message there.
     // Quiet items go first, so the item the follow-up turn answers is never one of them;
@@ -2168,7 +2174,7 @@ export class Conversation {
     const idle = this.inbox.filter((i) => !starts(i));
     if (idle.length && idle.length < this.inbox.length) this.inbox = [...idle, ...this.inbox.filter(starts)];
     const shellEnds = this.inbox.filter((i) => i.from.what === 'shell' && i.wake === true && !i.quiet);
-    const turn = mode === 'turn' && followUp && !this.headless && idle.length < this.inbox.length;
+    const turn = mode === 'turn' && (followUp || trigger) && (!this.headless || trigger) && idle.length < this.inbox.length;
     // A turn driven by the ends of the model's own shells alone is a woken turn: it counts
     // until the person writes, and the person is told. At the cap the end only lands, and
     // the person is told that instead.
@@ -2272,7 +2278,14 @@ export class Conversation {
         void this.send(next.text, { steered: true });
       }, 0);
     } else if (ok && !stopped && !failed && !atLimit) setTimeout(() => this.takeInbox(), 0);
-    else this.takeInbox('rows');
+    else {
+      // A pipeline trigger is the work the run exists for: it wakes the run even after a
+      // turn that ended at a limit or failed. Every other item lands as rows (a limit's
+      // ⏎ continue and a failure's silence stay the person's own). The wake is deferred
+      // like every other, so the run's driver reads the trigger before it writes a verdict.
+      if (this.inbox.some((i) => !i.quiet && i.from.what === 'pipeline')) setTimeout(() => this.takeInbox(), 0);
+      else this.takeInbox('rows');
+    }
   }
 
   // ── what waits: the person's queue

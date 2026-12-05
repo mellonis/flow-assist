@@ -676,10 +676,12 @@ export interface PipelineTriggerSpec {
   facts?: PipelineFact[];
 }
 
-// What a trigger did: where the message landed (`run` — a turn was running and takes it at
-// its next request; `queued` — the run was at rest or starting, and it is that turn's next
+// What a trigger did: where the message landed (`run` — a turn was running, and the
+// trigger reaches the model at that turn's next request, which may never come if that was
+// its last; `queued` — the run was at rest or starting, and the trigger is its next turn's
 // message), the chain's deferral count at the reply, or a refusal in the trigger's words
-// (no live run for the key, a registry that cannot be read).
+// (no live run for the key, a run that has declared its outcome, a registry that cannot be
+// read).
 export type PipelineTriggerOutcome = { ok: true; deliveredTo: 'run' | 'queued'; deferrals: number } | { refused: string };
 
 // One run, as the ledger keeps it: the source's lane, the key the launch claimed, when it

@@ -37,6 +37,7 @@ export interface PipelineBounds {
   askWaitMs: number;
   handbackMs: number;
   keepRuns: number;
+  restWaitMs: number;
 }
 export const PIPELINES_DEFAULTS: PipelineBounds = {
   maxConcurrent: 2,
@@ -44,6 +45,7 @@ export const PIPELINES_DEFAULTS: PipelineBounds = {
   askWaitMs: 900_000,
   handbackMs: 300_000,
   keepRuns: 200,
+  restWaitMs: 86_400_000,
 };
 
 const whole = (v: unknown, fallback: number, min: number): number =>
@@ -57,6 +59,7 @@ export function pipelineBounds(config: unknown): PipelineBounds {
     askWaitMs: whole(p.askWaitMs, PIPELINES_DEFAULTS.askWaitMs, 1),
     handbackMs: whole(p.handbackMs, PIPELINES_DEFAULTS.handbackMs, 1),
     keepRuns: whole(p.keepRuns, PIPELINES_DEFAULTS.keepRuns, 1),
+    restWaitMs: whole(p.restWaitMs, PIPELINES_DEFAULTS.restWaitMs, 1),
   };
 }
 
@@ -149,14 +152,20 @@ function triggerMessage(spec: PipelineTriggerSpec, facts: readonly ContextItem[]
   return [head, nudge, block, words].filter(Boolean).join('\n\n');
 }
 
-// The model's answer as a deferral: the first non-whitespace word is `defer` (any case,
-// with an optional `:` or `—` after it) and a reason follows. Anything else is a normal
-// answer.
+// The model's answer as a deferral: `defer` (any case) alone, or with its reason after
+// the pinned separator (`:`, `—` or `-`). A deferral with no reason says so; any other
+// answer is a normal answer.
+export const DEFERRAL_DEFAULT_REASON = 'no reason given';
 export function deferralReason(text: string): string | null {
-  const match = /^\s*defer\b\s*(?::|—)?\s*([\s\S]*)$/i.exec(text);
-  const reason = match?.[1]?.trim() ?? '';
-  return reason ? reason : null;
+  const match = /^\s*defer(?:\s*(?::|—|-)\s*([\s\S]*))?\s*$/i.exec(text);
+  if (!match) return null;
+  return match[1]?.trim() || DEFERRAL_DEFAULT_REASON;
 }
+
+// The one message a deferred chain gets when `pipelines.restWaitMs` passes with no
+// trigger: wrap up what it has and declare, or come to rest undeclared. The run never
+// waits again after this turn.
+const REST_WRAP_UP = 'No further trigger came — declare your outcome now: handle what you have, or declare `done` with a `skipped: <why>` summary.';
 
 // One chain's live state: the session its run lives in and the deferrals the model has
 // asked for so far. The ledger is the record that survives a restart; this is what a
@@ -212,7 +221,17 @@ export class PipelineRuns {
     if (!chain) chain = this.chainFromLedger(sourceKey, spec.dedupeKey, key);
     const c = chain ? this.host.registry.bySession(chain.sessionId) : undefined;
     if (!chain || !c || c.closed) {
+      // The cache is not a claim on a live run: a chain with no conversation left is
+      // dropped, so the next trigger reads the ledger afresh.
+      this.chains.delete(key);
       return { refused: redactSecrets(`pipelineTrigger: no live run for dedupeKey ${spec.dedupeKey} (${sourceLabel(spec.source)}) — a trigger delivers to a live run; the launcher is the only starter`) };
+    }
+    // A run that declared its outcome has ended its work: delivering would spend the
+    // trigger on an inbox the verdict is about to park. The caller may launch new work
+    // through the launch seam; a trigger never starts or revives a run.
+    if (c.outcome) {
+      this.chains.delete(key);
+      return { refused: redactSecrets(`pipelineTrigger: the run for dedupeKey ${spec.dedupeKey} (${sourceLabel(spec.source)}) has declared its outcome — a trigger delivers to a live run; the launcher starts new work`) };
     }
     const bounds = pipelineBounds(this.host.config());
     const body = redactSecrets(triggerMessage(spec, factsOf(spec.facts), chain.deferrals.length, bounds.maxDeferrals));
@@ -399,6 +418,26 @@ export class PipelineRuns {
     const triggerWaiting = (): boolean => c.inbox.some((i) => i.from.what === 'pipeline');
 
     let accepted = false;
+    // The rest wait's timer: one per rest, never two. `clearRest` is silent with none.
+    let restTimer: unknown = null;
+    const clearRest = (): void => {
+      if (restTimer === null) return;
+      pipelineClock.clear(restTimer);
+      restTimer = null;
+    };
+    // The rest a deferred chain holds: it resolves when the bound passes with no trigger
+    // (`rest`) or when a trigger's turn ends first (`turn`). A closed conversation ends
+    // the wait too — the run is put away and has nothing more to read.
+    const restBound = (): Promise<'turn' | 'rest'> => new Promise((resolve) => {
+      const offs: Array<() => void> = [];
+      const done = (by: 'turn' | 'rest'): void => {
+        for (const off of offs) off();
+        clearRest();
+        resolve(by);
+      };
+      offs.push(c.on('turn-end', () => done('turn')), c.on('closed', () => done('turn')));
+      restTimer = pipelineClock.after(bounds.restWaitMs, () => { restTimer = null; done('rest'); });
+    });
     try {
       stops.push(c.on('confirm', (ev) => { if (ev.request) arm(pipelineClock.now()); else clearWait(); }));
       stops.push(c.on('question', (ev) => { if (ev.state) arm(pipelineClock.now()); else clearWait(); }));
@@ -406,13 +445,48 @@ export class PipelineRuns {
       accepted = await c.send(message, { origin: 'pipeline' });
       if (!accepted) this.log(`pipeline ${spec.dedupeKey}: the run could not start a turn`);
       // A deferred answer keeps the run live at rest: the chain waits for the next trigger,
-      // which starts the run's next turn. A normal answer ends it as it always did, and a
-      // trigger still waiting in the inbox (it reached the run too late for that turn) is
-      // taken as its follow-up turn and read the same way.
+      // which starts the run's next turn, for at most `pipelines.restWaitMs`. A normal
+      // answer ends it, and a trigger still waiting in the inbox (it reached the run too
+      // late for that turn) is taken as its follow-up turn and read the same way.
       let deferred = accepted && recordTurn();
       while (accepted && !c.closed && !c.stopKey && c.closeReason !== 'exit') {
-        if (c.outcome) break;
+        // A declared outcome closes the run — but a trigger that landed after the last
+        // request is read first, ONE turn per landed trigger, so a trigger racing the
+        // finish is never written down unread. The loop ends when no trigger waits; the
+        // verdict is written then.
+        if (c.outcome) {
+          if (!triggerWaiting()) break;
+          if (!c.busy && !c.takeInbox('turn')) break;
+          await nextTurnEnd();
+          if (c.closed) break;
+          deferred = recordTurn();
+          continue;
+        }
+        // A trigger waiting at rest is the work: start its turn now, whatever ended the
+        // last one (a stop, a failure or a limit lands an inbox as rows only).
+        if (!c.busy && triggerWaiting()) c.takeInbox('turn');
+        // A deferred chain waits for its next trigger, but only `pipelines.restWaitMs`: a
+        // chain that never fires again must not hold a concurrency lane forever.
+        if (deferred && !c.busy && !triggerWaiting()) {
+          const by = await restBound();
+          if (c.closed) break;
+          if (by === 'turn') { deferred = recordTurn(); continue; }
+          // The bound passed. A trigger that raced it is the work and is read; otherwise
+          // ONE wrap-up turn asks for the outcome, and the run comes to rest when it ends
+          // — never waiting again.
+          if (c.busy || triggerWaiting()) continue;
+          const wrap = await c.send(REST_WRAP_UP, { origin: 'pipeline' });
+          if (!wrap) this.log(`pipeline ${spec.dedupeKey}: the wrap-up turn could not start`);
+          break;
+        }
         if (!deferred && !triggerWaiting() && !c.busy) break;
+        // Nothing runs, and the turn a waiting trigger needs could not be started (a held
+        // inbox): the verdict is written and the session keeps what waits.
+        if (!c.busy) {
+          if (!triggerWaiting()) break;
+          this.log(`pipeline ${spec.dedupeKey}: a trigger waits but the run cannot start its turn`);
+          break;
+        }
         await nextTurnEnd();
         if (c.closed) break;
         deferred = recordTurn();
@@ -421,6 +495,7 @@ export class PipelineRuns {
       this.log(`pipeline ${spec.dedupeKey}: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       clearWait();
+      clearRest();
       for (const off of stops) off();
       // A verdict is a fact, not a door closing: only a run that came to rest on its own
       // writes one. A turn the process aborted (an exit or a server shutdown) or a send

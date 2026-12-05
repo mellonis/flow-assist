@@ -241,6 +241,10 @@ export function readRuns(sourceKey?: string): RunRow[] {
   return names.flatMap((n) => parseRows(path.join(runsDir(), n))).sort(newestFirst);
 }
 
+// A deferral's reason is model text: the ledger holds it to the same cap as a fact's,
+// after redaction so a cut can never split a secret mark open.
+const DEFERRAL_REASON_MAX = 2000;
+
 // One finished run appended, and the source's ledger held to its bound: past `keep` rows
 // the oldest go, so the file is a window on the runs, never an unbounded log. The text the
 // model and a trigger wrote is redacted before it is written; the ids stay as they are —
@@ -250,7 +254,7 @@ export function appendRun(row: RunRow, keep: number): void {
   const safe: RunRow = {
     ...row,
     ...(row.summary ? { summary: redactSecrets(row.summary) } : {}),
-    deferrals: row.deferrals.map((d) => ({ ...d, reason: redactSecrets(d.reason) })),
+    deferrals: row.deferrals.map((d) => ({ ...d, reason: redactSecrets(d.reason).slice(0, DEFERRAL_REASON_MAX) })),
   };
   const existing = parseRows(file);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });

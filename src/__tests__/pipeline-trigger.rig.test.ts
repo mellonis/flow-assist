@@ -8,12 +8,18 @@ import { conversationRig, closeRigs, type Rig } from '../__tests__/helpers/conve
 import { ScriptedModel } from '../__tests__/helpers/scripted.ts';
 import { findAgents, resolveAgent } from '../assistant/agent-find.ts';
 import { recordAgentStart } from '../assistant/agent-trust.ts';
-import { PipelineRuns } from '../assistant/pipeline-runs.ts';
+import { PipelineRuns, deferralReason, pipelineClock } from '../assistant/pipeline-runs.ts';
 import { readDedupe, readRuns } from '../assistant/runs-ledger.ts';
 import { hostStateDir } from '../config/load.ts';
 import type { PipelineLaunchSpec, PipelineSource } from '../server/protocol.ts';
 
-afterEach(closeRigs);
+const realAfter = pipelineClock.after;
+const realClear = pipelineClock.clear;
+afterEach(() => {
+  pipelineClock.after = realAfter;
+  pipelineClock.clear = realClear;
+  closeRigs();
+});
 
 function agentFile(name: string, body = 'Watch the feed and report what changed.'): void {
   const dir = path.join(hostStateDir(), 'agents');
@@ -180,4 +186,150 @@ test('a trigger for a live chain never starts a second run', async () => {
     expect(none.refused).toContain('rig-trigger-twin-missing');
   }
   expect(readDedupe().some((r) => r.dedupeKey === 'rig-trigger-twin-missing')).toBe(false);
+
+  // Its drive tail is awaited before the test ends: the turn the model held finishes, the
+  // run comes to rest and writes its one row, so nothing lands after the test.
+  model.release();
+  await rig.until(() => readRuns('event:feed:item-7').some((r) => r.dedupeKey === 'rig-trigger-twin-1'));
+  expect(rig.registry.bySession(out.sessionId)?.busy ?? false).toBe(false);
+});
+
+test('a trigger refuses once the run has declared its outcome', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'the first pass is done' } }],
+    [{ hold: true }, { text: 'Done.' }],
+  );
+  const rig = conversationRig(model);
+  agentFile('rig-trigger-outcome');
+  trustAgent(rig, 'rig-trigger-outcome');
+  const runs = driverOn(rig);
+
+  const out = runs.launch(launchSpec('rig-trigger-outcome', rig.root, 'rig-trigger-outcome-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  const live = () => rig.registry.bySession(out.sessionId)!;
+  // The declaration lands mid-turn while the run still works.
+  await rig.until(() => !!live().outcome && model.held);
+
+  const refused = runs.trigger(triggerSpec('rig-trigger-outcome-1', [{ label: 'the item', text: 'changed too late' }]));
+  expect('refused' in refused).toBe(true);
+  if ('refused' in refused) {
+    expect(refused.refused).toContain('has declared its outcome');
+    expect(refused.refused).toContain('rig-trigger-outcome-1');
+  }
+
+  // The run ends where it was going, with its one verdict row.
+  model.release();
+  await rig.until(() => readRuns('event:feed:item-7').some((r) => r.dedupeKey === 'rig-trigger-outcome-1'));
+  const rows = readRuns('event:feed:item-7').filter((r) => r.dedupeKey === 'rig-trigger-outcome-1');
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.verdict).toBe('outcome');
+  expect(rows[0]!.summary).toBe('the first pass is done');
+});
+
+test('a trigger that races the outcome is seen before the verdict', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ hold: true }, { tool: 'set_outcome', args: { status: 'done', summary: 'the pass is done' } }],
+    [{ text: 'The raced trigger was read.' }],
+  );
+  // The turn ends at its one-round cap as soon as the declaration lands, so the trigger
+  // arrives after the turn's last request and before the declaration.
+  const rig = conversationRig(model, { ai: { maxRounds: 1 } });
+  agentFile('rig-trigger-race');
+  trustAgent(rig, 'rig-trigger-race');
+  const runs = driverOn(rig);
+
+  const out = runs.launch(launchSpec('rig-trigger-race', rig.root, 'rig-trigger-race-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  const run = rig.registry.bySession(out.sessionId)!;
+  await rig.until(() => model.held);
+  const delivered = runs.trigger(triggerSpec('rig-trigger-race-1', [{ label: 'the item', text: 'changed after the last request' }]));
+  expect(delivered).toMatchObject({ ok: true, deliveredTo: 'run' });
+
+  // The declaration ends the turn with the trigger still waiting. The driver drains the
+  // queue before the verdict: one more turn reads the trigger, then the run comes to rest
+  // on its declaration.
+  model.release();
+  await rig.until(() => model.requests.some((r) => JSON.stringify(r).includes('changed after the last request')));
+  await rig.until(() => readRuns('event:feed:item-7').some((r) => r.dedupeKey === 'rig-trigger-race-1'));
+  const rows = readRuns('event:feed:item-7').filter((r) => r.dedupeKey === 'rig-trigger-race-1');
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.verdict).toBe('outcome');
+  expect(rows[0]!.summary).toBe('the pass is done');
+  expect(run.inbox).toHaveLength(0);
+});
+
+test('a trigger always wakes a pipeline run', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ text: 'defer: the feed waits for the next pass' }],
+    [{ text: 'Handled on the trigger.' }, { tool: 'set_outcome', args: { status: 'done', summary: 'read on the trigger' } }],
+    [{ text: 'Done.' }],
+  );
+  // Neither policy flag may drop the trigger: it is the work the run exists for.
+  const rig = conversationRig(model, { ai: { backgroundFollowUp: false } });
+  agentFile('rig-trigger-wake');
+  trustAgent(rig, 'rig-trigger-wake');
+  const runs = driverOn(rig);
+
+  const out = runs.launch(launchSpec('rig-trigger-wake', rig.root, 'rig-trigger-wake-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  const live = () => rig.registry.bySession(out.sessionId)!;
+  await rig.until(() => model.requests.length >= 1 && !live().busy);
+  // A run nobody draws is headless, as a session left between its turns is.
+  live().headless = true;
+
+  const delivered = runs.trigger(triggerSpec('rig-trigger-wake-1', [{ label: 'the item', text: 'the feed item woke it' }]));
+  expect(delivered).toEqual({ ok: true, deliveredTo: 'queued', deferrals: 1 });
+
+  // The trigger starts the run's follow-up turn itself, and the run comes to rest.
+  await rig.until(() => model.requests.some((r) => JSON.stringify(r).includes('the feed item woke it')), 3000);
+  await rig.until(() => readRuns('event:feed:item-7').some((r) => r.dedupeKey === 'rig-trigger-wake-1'));
+  expect(readRuns('event:feed:item-7').find((r) => r.dedupeKey === 'rig-trigger-wake-1')!.verdict).toBe('outcome');
+});
+
+test('a deferred chain rests at most restWaitMs and then wraps up', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ text: 'defer: the feed waits for the next pass' }],
+    [{ text: 'Nothing more came; declaring done.' }],
+  );
+  const rig = conversationRig(model, { extra: { pipelines: { restWaitMs: 60_000 } } });
+  agentFile('rig-trigger-rest');
+  trustAgent(rig, 'rig-trigger-rest');
+  const runs = driverOn(rig);
+
+  // The timer is a seam the test fires: nothing sleeps.
+  const waits: { ms: number; fire: () => void }[] = [];
+  pipelineClock.after = (ms, fn) => { waits.push({ ms, fire: fn }); return waits.length; };
+  pipelineClock.clear = () => {};
+
+  const out = runs.launch(launchSpec('rig-trigger-rest', rig.root, 'rig-trigger-rest-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  // The chain rests after its deferred answer, bound by `pipelines.restWaitMs`.
+  await rig.until(() => waits.some((w) => w.ms === 60_000));
+  expect(waits.filter((w) => w.ms === 60_000)).toHaveLength(1);
+  waits.find((w) => w.ms === 60_000)!.fire();
+
+  // ONE wrap-up turn asks for the outcome, and the run comes to rest unread — no new
+  // status, and no second wait.
+  await rig.until(() => model.requests.some((r) => JSON.stringify(r).includes('No further trigger came')));
+  await rig.until(() => readRuns('event:feed:item-7').some((r) => r.dedupeKey === 'rig-trigger-rest-1'));
+  const row = readRuns('event:feed:item-7').find((r) => r.dedupeKey === 'rig-trigger-rest-1')!;
+  expect(row.verdict).toBe('stopped');
+  expect(waits.filter((w) => w.ms === 60_000)).toHaveLength(1);
+});
+
+test('a deferral is the pinned words, and a bare defer says no reason', () => {
+  expect(deferralReason('defer: the feed waits')).toBe('the feed waits');
+  expect(deferralReason('DEFER: the feed waits')).toBe('the feed waits');
+  expect(deferralReason('Defer — for the next pass')).toBe('for the next pass');
+  expect(deferralReason('defer - later')).toBe('later');
+  expect(deferralReason('defer')).toBe('no reason given');
+  expect(deferralReason('defer:')).toBe('no reason given');
+  // Not the pinned words: the answer stands as written.
+  expect(deferralReason('defer.')).toBeNull();
+  expect(deferralReason('defer! later')).toBeNull();
+  expect(deferralReason('not a deferral')).toBeNull();
 });

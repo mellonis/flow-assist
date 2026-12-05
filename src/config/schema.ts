@@ -245,14 +245,16 @@ export const hostConfigSchema = z.object({
   agents: z.object({ maxAuto: z.enum(['ask', 'reads', 'all']) }).partial().optional(),
   // Pipelines on the daemon (src/assistant/pipeline-runs.ts): how many runs work at once,
   // how many deferrals a trigger's chain may record, how long an unattended ask waits for
-  // a person, how long a hand-back waits, and how many run rows one source keeps. The
-  // daemon reads them per launch; the person's keys, never the model's.
+  // a person, how long a hand-back waits, how many run rows one source keeps, and how long
+  // a deferred chain rests without a trigger before it wraps up. The daemon reads them per
+  // launch; the person's keys, never the model's.
   pipelines: z.object({
     maxConcurrent: z.number().int().min(1),
     maxDeferrals: z.number().int().min(0),
     askWaitMs: z.number().int().positive(),
     handbackMs: z.number().int().positive(),
     keepRuns: z.number().int().positive(),
+    restWaitMs: z.number().int().positive(),
   }).partial().optional(),
   plugins: z.record(z.string(), z.unknown()).optional(),
 }).passthrough();
