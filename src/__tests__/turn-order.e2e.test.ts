@@ -214,7 +214,7 @@ test('a Next: line is its step without the token — streaming, drawn, opened an
   await shown(ui, 'read app.ts'); // streaming, the token already gone
   const seen: string[] = [ui.backend.lastFrame];
   model.release();
-  await settleUntil(() => model.requests.length === 2);
+  await settleUntil(() => model.held);
   seen.push(ui.backend.lastFrame); // `Nex` held back until it says what it is
   model.release();
   await shown(ui, 'Three entries.');

@@ -290,7 +290,7 @@ test('an anchored round that turns into a step leaves the reader where the turn 
   await drawn(ui, 'round one 01');
   expect(topRow(ui.backend.lastFrame, 'go')).toContain('round one 01');
   model.release();
-  await settleUntil(() => model.requests.length === 2, 400, 'the second round');
+  await settleUntil(() => model.held, 400, 'the second round');
   model.release();
   await turnOver(ui);
   // The round is a step now, its rows where they were: the reader's row is its first.
