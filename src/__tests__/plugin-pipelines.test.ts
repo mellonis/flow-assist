@@ -1,0 +1,218 @@
+// A plugin asks the host for a pipeline run. The daemon's plugin surface carries the
+// launch (`host.services.pipelines.launch`) over the same seam the person and a schedule
+// use, with the source the plugin's own event: a plugin never speaks as the person, and a
+// plugin's launch may only use an agent file the person's record already trusts. A host
+// without the capability (an older one, or the client half of a two-half plugin) has no
+// member at all, so a plugin checks for it instead of assuming it.
+import { afterEach, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { closeRigs, conversationRig } from './helpers/conversation.ts';
+import { ScriptedModel } from './helpers/scripted.ts';
+import { createBrain, type Brain } from '../assistant/brain.ts';
+import { findAgents, resolveAgent } from '../assistant/agent-find.ts';
+import { recordAgentStart } from '../assistant/agent-trust.ts';
+import { readDedupe, readRuns } from '../assistant/runs-ledger.ts';
+import { buildSecretSet, setActiveSecrets } from '../assistant/secrets.ts';
+import { hostStateDir } from '../config/load.ts';
+import { makeFactory, type Plugin } from '../loader/plugin.ts';
+import { pipelineLaunchSpec, setupBrainPlugins } from '../server/brain-plugins.ts';
+import { LocalBrainClient } from '../server/local.ts';
+import type { PipelineLaunchOutcome } from '../server/protocol.ts';
+import type { PipelinesService, PluginPipelineSpec } from '../runtime/services.ts';
+
+const brains: Brain[] = [];
+afterEach(() => {
+  for (const b of brains.splice(0)) b.closeAll('exit');
+  closeRigs();
+});
+
+// A person's agent file under the host's own state directory (a temp directory of this
+// test process), as the launch is given it by name.
+function agentFile(name: string, body = 'Tidy the workspace and report what changed.'): string {
+  const dir = path.join(hostStateDir(), 'agents');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${name}.md`);
+  fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: reads\nwrites: ask\n---\n${body}\n`);
+  return file;
+}
+
+// The person started the file once, for these bytes: the record a schedule or an event
+// (or a plugin) may launch under. A plugin's own launch never writes this.
+function trust(rig: ReturnType<typeof conversationRig>, name: string): void {
+  const found = findAgents({ config: rig.config as never, cwd: rig.root, plugins: [] });
+  const hit = resolveAgent(name, found);
+  if (!hit.ok) throw new Error(hit.message);
+  if (!recordAgentStart(hit.agent)) throw new Error(`could not record trust for @${name}`);
+}
+
+// A brain on the rig's host, the door the plugin's launch rides, and the daemon's own
+// plugin setup over that door.
+function brainOn(model: ScriptedModel) {
+  const rig = conversationRig(model);
+  const brain = createBrain({
+    config: () => rig.config,
+    services: () => rig.services as unknown as Record<string, unknown>,
+    notify: () => {},
+    sessionsDir: () => rig.sessionsDir,
+    canAsk: true,
+    exitHook: false,
+  });
+  brains.push(brain);
+  const client = new LocalBrainClient(brain);
+  return { rig, brain, client };
+}
+
+// The stub plugin the loader would make: its `setup` sees the plugin surface exactly as a
+// brain half does.
+function watcher(capture: (pipelines: PipelinesService | undefined) => void, name = 'watcher'): Plugin {
+  return makeFactory({})(name, {
+    name,
+    setup: (api: any) => capture(api.host.services.pipelines as PipelinesService | undefined),
+  });
+}
+
+const spec = (agent: string, project: string, dedupeKey: string, key = 'release-2.1.0'): PluginPipelineSpec => ({
+  agentFile: agent,
+  project,
+  dedupeKey,
+  key,
+});
+
+test('a plugin launches a run through the host\'s seam and hears its refusal by name', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'updated the library' } }], [{ text: 'Done.' }]);
+  const { rig, client } = brainOn(model);
+  agentFile('plugin-launch');
+  trust(rig, 'plugin-launch');
+
+  let pipelines: PipelinesService | undefined;
+  setupBrainPlugins({
+    config: rig.config,
+    services: rig.services as unknown as Record<string, unknown>,
+    plugins: [watcher((p) => { pipelines = p; })],
+    launchPipeline: (s) => client.pipelineLaunch(s),
+  });
+  if (!pipelines) throw new Error('the plugin surface has no pipelines capability');
+  const launch: (s: PluginPipelineSpec) => Promise<PipelineLaunchOutcome> = pipelines.launch;
+
+  const out = await launch(spec('plugin-launch', rig.root, 'plugin-launch-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => readRuns('event:watcher:release-2.1.0').some((r) => r.dedupeKey === 'plugin-launch-1'));
+
+  // The run's source is the plugin's own event, never the person's: its ledger lane and
+  // its first message both say so.
+  const row = readRuns('event:watcher:release-2.1.0').find((r) => r.dedupeKey === 'plugin-launch-1')!;
+  expect(row).toMatchObject({ sourceKey: 'event:watcher:release-2.1.0', verdict: 'outcome', outcomeStatus: 'done' });
+  const first = String(model.requests[0]!.messages.find((m) => m.role === 'user')?.content ?? '');
+  expect(first).toContain('an event from watcher (release-2.1.0)');
+  expect(first).not.toContain('the person —');
+
+  // A second launch of the same work is refused in the seam's own words, naming the key.
+  const twice = await launch(spec('plugin-launch', rig.root, 'plugin-launch-1'));
+  if (!('refused' in twice)) throw new Error('a second launch of one key was taken');
+  expect(twice.refused).toContain('dedupeKey');
+  expect(twice.refused).toContain('plugin-launch-1');
+  expect(twice.refused).toContain('seen');
+  expect(readRuns('event:watcher:release-2.1.0').filter((r) => r.dedupeKey === 'plugin-launch-1')).toHaveLength(1);
+});
+
+test('a plugin may not launch an untrusted agent file', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'never runs' }]);
+  const { rig, client } = brainOn(model);
+  agentFile('plugin-untrusted');
+
+  let pipelines: PipelinesService | undefined;
+  setupBrainPlugins({
+    config: rig.config,
+    services: rig.services as unknown as Record<string, unknown>,
+    plugins: [watcher((p) => { pipelines = p; })],
+    launchPipeline: (s) => client.pipelineLaunch(s),
+  });
+  if (!pipelines) throw new Error('the plugin surface has no pipelines capability');
+
+  // The plugin is not the person: the file was never started, so its launch records no
+  // trust and the seam refuses by name — the record, not a person's voice, is the gate.
+  const out = await pipelines.launch(spec('plugin-untrusted', rig.root, 'plugin-untrusted-1'));
+  if (!('refused' in out)) throw new Error('a plugin launched an untrusted agent file');
+  expect(out.refused).toContain('untrusted agent file');
+  expect(out.refused).toContain('agents.accepted.json');
+  expect(out.refused).toContain('only the person');
+  // A refusal claimed nothing: no dedupe key, no agent record, no turn.
+  expect(readDedupe().some((r) => r.dedupeKey === 'plugin-untrusted-1')).toBe(false);
+  expect(model.requests).toHaveLength(0);
+  const recorded = fs.existsSync(path.join(hostStateDir(), 'agents.accepted.json'))
+    ? fs.readFileSync(path.join(hostStateDir(), 'agents.accepted.json'), 'utf8')
+    : '';
+  expect(recorded).not.toContain('plugin-untrusted');
+
+  // A file the person started once and that changed since is untrusted again: the record
+  // is by content hash, not by name.
+  trust(rig, 'plugin-untrusted');
+  fs.appendFileSync(agentFile('plugin-untrusted'), '\nOne more instruction.\n');
+  const changed = await pipelines.launch(spec('plugin-untrusted', rig.root, 'plugin-untrusted-2'));
+  if (!('refused' in changed)) throw new Error('a plugin launched a changed agent file');
+  expect(changed.refused).toContain('untrusted agent file');
+  expect(changed.refused).toContain('agents.accepted.json');
+  expect(readDedupe().some((r) => r.dedupeKey === 'plugin-untrusted-2')).toBe(false);
+  expect(model.requests).toHaveLength(0);
+});
+
+test('a refusal the capability answers is redacted at the door', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'once' } }], [{ text: 'Done.' }]);
+  const { rig, client } = brainOn(model);
+  agentFile('plugin-secret');
+  trust(rig, 'plugin-secret');
+
+  const secret = 'sk-plugin-secret-value-123456';
+  setActiveSecrets(buildSecretSet(rig.config, { ...process.env, PLUGIN_TEST_TOKEN: secret }));
+  try {
+    let pipelines: PipelinesService | undefined;
+    setupBrainPlugins({
+      config: rig.config,
+      services: rig.services as unknown as Record<string, unknown>,
+      plugins: [watcher((p) => { pipelines = p; })],
+      launchPipeline: (s) => client.pipelineLaunch(s),
+    });
+    if (!pipelines) throw new Error('the plugin surface has no pipelines capability');
+    const key = `plugin-secret-${secret}`;
+    const first = await pipelines.launch(spec('plugin-secret', rig.root, key));
+    if ('refused' in first) throw new Error(first.refused);
+
+    // The refusal repeats the caller's own key: the capability answers it with the secret
+    // taken out, as every line leaving the daemon is.
+    const twice = await pipelines.launch(spec('plugin-secret', rig.root, key));
+    if (!('refused' in twice)) throw new Error('a second launch of one key was taken');
+    expect(twice.refused).not.toContain(secret);
+    expect(twice.refused).toContain('‹secret PLUGIN_TEST_TOKEN›');
+  } finally {
+    setActiveSecrets(null);
+  }
+});
+
+test('the capability is absent-checked, not assumed', () => {
+  // The source is the plugin's own event whatever a spec carries: a plugin cannot speak
+  // as the person through the capability's shape.
+  const forced = pipelineLaunchSpec('watcher', { ...spec('x', '/p', 'k'), source: { kind: 'person' } } as never);
+  expect(forced.source).toEqual({ kind: 'event', plugin: 'watcher', key: 'release-2.1.0' });
+
+  const seen: string[] = [];
+  const probe = (label: string) => watcher((pipelines) => {
+    // The check a plugin writes: the member is either there or it is not, and an older
+    // host (or the client half) must not be assumed to have it.
+    seen.push(pipelines && typeof pipelines.launch === 'function' ? `${label}:present` : `${label}:absent`);
+  });
+
+  setupBrainPlugins({ config: {}, services: {}, plugins: [probe('old-host')] });
+  expect(seen).toEqual(['old-host:absent']);
+
+  setupBrainPlugins({
+    config: {},
+    services: {},
+    plugins: [probe('this-host')],
+    launchPipeline: async () => ({ ok: true, sessionId: 's1' }),
+  });
+  expect(seen).toEqual(['old-host:absent', 'this-host:present']);
+});

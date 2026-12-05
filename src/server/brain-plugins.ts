@@ -14,8 +14,11 @@ import { configSchemaAt, setConfigValue, unsetConfigValue } from '../config/load
 import { hostConfigSchema } from '../config/schema.js';
 import { identityToken } from '../runtime/plugin-identity.js';
 import { ownSettingsRefusal } from '../runtime/services.js';
+import { redactSecrets } from '../assistant/secrets.js';
 import type { Plugin } from '../loader/plugin.js';
 import type { PluginApi, PluginHost, PluginUi } from '../runtime/plugin-api.js';
+import type { PipelinesService, PluginPipelineSpec } from '../runtime/services.js';
+import type { PipelineLaunchOutcome, PipelineLaunchSpec } from './protocol.js';
 
 export interface BrainPluginInput {
   config: Record<string, unknown>;
@@ -23,6 +26,25 @@ export interface BrainPluginInput {
   // wire), and the conversation's news. No App is behind them.
   services: Record<string, unknown>;
   plugins: Plugin[];
+  // The daemon's launch seam, when the brain has one: a brain half's
+  // `host.services.pipelines.launch` calls it under the plugin's own event source.
+  // Absent leaves the member off the surface entirely, as an older host has it.
+  launchPipeline?: (spec: PipelineLaunchSpec) => Promise<PipelineLaunchOutcome>;
+}
+
+// The spec the daemon's seam takes from a plugin: the source is the plugin's own event,
+// whatever a plugin's code wrote, and the event key is the plugin's own identity for it.
+// A launch never becomes the person's, so it never records trust.
+export function pipelineLaunchSpec(plugin: string, spec: PluginPipelineSpec): PipelineLaunchSpec {
+  const s = (spec && typeof spec === 'object' ? spec : {}) as PluginPipelineSpec;
+  return {
+    agentFile: s.agentFile,
+    project: s.project,
+    dedupeKey: s.dedupeKey,
+    source: { kind: 'event', plugin, key: s.key },
+    ...(s.draft !== undefined ? { draft: s.draft } : {}),
+    ...(s.facts !== undefined ? { facts: s.facts } : {}),
+  };
 }
 
 // The one `{ ui, host }` a plugin's brain half is given. `ui` is empty by contract: a
@@ -47,6 +69,19 @@ export function brainPluginApi(plugin: Plugin, opts: BrainPluginInput): PluginAp
     const no = scope(key, true);
     return no ? { ok: false as const, error: no } : unsetConfigValue(opts.config, key, { scope: o?.session ? 'session' : 'saved', pluginConfigs: pluginConfigs(opts.plugins) });
   };
+  // A plugin's own door to the launch seam: the source is an event of its own, so it can
+  // never speak as the person, and the answer passes the same redaction every line
+  // leaving the daemon does. A host without a seam leaves the member absent.
+  if (opts.launchPipeline) {
+    const launch = opts.launchPipeline;
+    const pipelines: PipelinesService = {
+      launch: async (spec) => {
+        const out = await launch(pipelineLaunchSpec(plugin.name, spec));
+        return 'refused' in out ? { refused: redactSecrets(out.refused) } : out;
+      },
+    };
+    pServices.pipelines = pipelines;
+  }
   const host = {
     hostApi: HOST_API,
     config: opts.config,

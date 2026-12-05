@@ -197,7 +197,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // setup, and a two-half plugin's second one (`docs/plugins.md`). The pair is the
     // daemon's own — services, config, keys, identity, no UI — and is kept for the hooks
     // the daemon calls later (`afterWrite`).
-    const brainApis = setupBrainPlugins({ config, services: daemonServices, plugins });
+    const brainApis = setupBrainPlugins({ config, services: daemonServices, plugins, launchPipeline: (spec) => hub!.pipelineLaunch(spec) });
 
     const peers = new Set<Peer>();
     // Set by the first termination signal: from that moment nothing new is let into the

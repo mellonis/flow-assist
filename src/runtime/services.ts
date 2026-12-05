@@ -23,6 +23,7 @@ import type { LogService } from './services/log.js';
 import type { Memory } from './services/memory.js';
 import type { ViewRenderers } from '../assistant/views.js';
 import type { ContextItem } from '../assistant/screen-context.js';
+import type { PipelineLaunchOutcome, PipelineLaunchSpec } from '../server/protocol.js';
 
 // The assistant memory as a plugin reads and updates it: the global workspace's facts
 // as one list (./services/memory.ts, `globalMemoryService`); `filePath` is the global
@@ -31,6 +32,21 @@ export interface MemoryService {
   load(): Memory[];
   save(list: Memory[]): void;
   filePath(): string;
+}
+
+// The launch a plugin asks for: the same work every door lands, with the source its own
+// event — a plugin never speaks as the person. The host fills the source (the plugin's
+// name and the event `key`); the person's trust record decides whether the agent file may
+// start.
+export type PluginPipelineSpec = Omit<PipelineLaunchSpec, 'source' | 'caughtUp'> & { key: string };
+
+// The launch capability a brain half reads as `host.services.pipelines`:
+// `launch(spec)` answers the session the run lives in, or a refusal in the seam's own
+// words. It is an addition beside the other services — `HOST_API` stays — and a host
+// without it (an older one, or the client half of a two-half plugin) has no member, so a
+// plugin checks that it is there.
+export interface PipelinesService {
+  launch: (spec: PluginPipelineSpec) => Promise<PipelineLaunchOutcome>;
 }
 
 // The service bundle handed to plugins as `host.services`. The React-bound members
@@ -170,6 +186,11 @@ export interface HostServices {
   // its own brain. The App has no brain of its own; a headless run (the one-shot prompt)
   // builds its own outside this bundle.
   brainClient?: import('../server/protocol.js').BrainClient;
+  // The runs a brain-half plugin may start when it sees an event of its own
+  // (`src/server/brain-plugins.ts`): the daemon's launch seam under the plugin's own
+  // event source. Bound by the daemon's plugin setup; absent in the client half and on
+  // an older host, so a plugin checks that it is there.
+  pipelines?: PipelinesService;
 }
 
 export interface CreateServicesOptions {

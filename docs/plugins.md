@@ -553,6 +553,42 @@ entry: ['notes'],                     // the key that leads in, on the start scr
   follows the terminal's light/dark scheme, `light` and `dark` hold one — and repaints
   the whole screen at once, the host's own side and every window included; it saves
   nothing (a choice the person keeps is `config set ui.theme`, which only they may set).
+- `host.services.pipelines.launch(spec)` starts a pipeline — a headless session the
+  daemon drives until it declares its outcome — when your plugin sees something worth
+  acting on: a library release, a feed entry, a tracker change. The host learns no
+  subscription: your plugin owns its watching, its protocol and its polling, and asks for
+  one run when it has a reason. The capability is the **brain half's** (the daemon runs
+  it); the client half and a host older than this member have no
+  `host.services.pipelines` at all, so check that it is there before you use it.
+
+  ```ts
+  const launch = host.services.pipelines?.launch;
+  if (!launch) return;                                  // an older host: no pipeline door
+  const out = await launch({
+    agentFile: 'band-release',                          // a file the person has trusted
+    project: '/path/to/the/project',
+    key: 'library-release',                             // the event of yours this run is about
+    dedupeKey: 'release-2.1.0',                         // this occurrence of it
+    draft: 'The release notes are attached below.',     // the run's note, never the person's words
+    facts: [{ label: 'release', text: '2.1.0 — …' }],   // DATA the run reads, framed as such
+  });
+  if ('refused' in out) host.services.chatNote?.(out.refused);  // the seam's own words
+  else host.services.pushLog(`pipeline started: ${out.sessionId}`);
+  ```
+
+  The source of a launch from here is your plugin's own event; `key` is your identity
+  for it and `dedupeKey` names this occurrence. A plugin's launch never speaks as the
+  person and never records trust. **Only an agent file the person has already trusted may
+  start:** `agents.accepted.json` is written by the person's own start (a file your
+  plugin ships is trusted with the plugin), so a file that is new or changed is refused
+  by name — `untrusted agent file … no current record in agents.accepted.json; only the
+  person's own start records trust`. The rest are the launch seam's refusals: an unknown
+  file, a `dedupeKey` already seen (the same work twice is refused, never queued), a full
+  concurrency lane (`pipelines.maxConcurrent`), a project the shell may not start in. A
+  refusal is answered to YOU, not silently dropped — say it where the person will see it
+  (your screen, `chatNote`, the log). The run itself goes on behind the reply; its
+  declaration is a notification of its own, and its verdict is a row in the daemon's runs
+  ledger (`flow-assist schedule history` prints a schedule's lane of it).
 - The `:` line remembers what was run, for ↑/↓. A command whose argument may be a
   secret — a token, a password, a header — says `history: false` and is never kept:
   `{ name: 'login', usage: 'login <token>', history: false, run: … }`. It is part of

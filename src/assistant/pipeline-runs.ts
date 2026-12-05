@@ -461,7 +461,7 @@ export class PipelineRuns {
     if (!hit.ok) return { refused: `pipelineLaunch: unknown agent file ${spec.agentFile} — ${hit.message}` };
     const agent = hit.agent;
     if (spec.source.kind !== 'person' && !agentTrusted(agent)) {
-      return { refused: `pipelineLaunch: untrusted agent file @${agent.id} — the person starts it once before a schedule or an event may` };
+      return { refused: `pipelineLaunch: untrusted agent file @${agent.id} — no current record in agents.accepted.json; only the person's own start records trust, so a schedule, an event or a plugin may not start it` };
     }
     const required = agent.params.filter((p) => !p.optional).map((p) => p.name);
     if (required.length) {
