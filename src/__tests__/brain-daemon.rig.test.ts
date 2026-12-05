@@ -834,6 +834,73 @@ test('a pipeline left working with no outcome is resumed over the socket and fin
   expect(journal.some((line) => line.t === 'row' && line.role === 'note' && String(line.text).includes('asked to resume from outside'))).toBe(true);
 }, 30_000);
 
+test('a dead terminal hands the wheel back over the wire', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script(
+    [{ text: 'defer: waiting for a sign' }],
+    [{ text: 'I steer it from here.' }],
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'the dead room handed the wheel back' } }],
+    [{ text: 'Done.' }],
+  );
+  const daemon = startDaemon(model, undefined, {
+    agents: { maxAuto: 'reads' },
+    pipelines: { handbackMs: 200, restWaitMs: 60_000, askWaitMs: 120_000 },
+  });
+  // The run's verdict is durable: the mirror of a parked session may already be gone.
+  const runRows = (): Array<Record<string, unknown>> => {
+    const dir = path.join(daemon.stateDir, 'pipelines', 'runs');
+    let names: string[] = [];
+    try { names = fs.readdirSync(dir).filter((n) => n.endsWith('.jsonl')); } catch { return []; }
+    const rows: Array<Record<string, unknown>> = [];
+    for (const name of names) {
+      let raw = '';
+      try { raw = fs.readFileSync(path.join(dir, name), 'utf8'); } catch { continue; }
+      for (const line of raw.split('\n')) {
+        if (!line.trim()) continue;
+        try { rows.push(JSON.parse(line) as Record<string, unknown>); } catch { /* mid-write */ }
+      }
+    }
+    return rows;
+  };
+  // The agent file lives where the daemon's finder reads the person's own.
+  const agents = path.join(daemon.stateDir, 'agents');
+  fs.mkdirSync(agents, { recursive: true });
+  fs.writeFileSync(path.join(agents, 'wire-dead.md'), '---\ndescription: wire dead pipeline\nauto: reads\nwrites: ask\n---\nTidy the workspace and report what changed.\n');
+
+  const first = connect(daemon);
+  const second = connect(daemon);
+  await listening(daemon);
+  const out = await first.pipelineLaunch({ agentFile: 'wire-dead', project: path.join(daemon.dir, 'root'), dedupeKey: 'wire-dead-1', source: { kind: 'person' } });
+  if ('refused' in out) throw new Error(out.refused);
+  const id = out.sessionId;
+  // Two screens draw one run: the presence is the room's, not one socket's.
+  expect(await first.show(id)).toEqual({ ok: true });
+  expect(await second.show(id)).toEqual({ ok: true });
+
+  const ends: string[] = [];
+  second.events((ev) => { if (ev.type === 'turn-end') ends.push(ev.id); });
+  await second.send(id, 'I steer it from here.');
+  await settleUntil(() => ends.includes(id), 20_000);
+  await settleUntil(() => {
+    const c = second.snapshot().conversations.find((x) => x.id === id);
+    return !!c && c.status !== 'working';
+  }, 10_000);
+
+  // One screen dies: the other still draws the run, so the room keeps its presence and
+  // the wheel stays a person's past several hand-back clocks.
+  const droppedAt = Date.now();
+  first.closeConnection();
+  await settleUntil(() => Date.now() - droppedAt > 900, 5_000);
+  expect(runRows().some((r) => r.dedupeKey === 'wire-dead-1')).toBe(false);
+
+  // The last screen dies: the room is empty, so the hand-back fires and the run finishes.
+  second.closeConnection();
+  await settleUntil(() => runRows().some((r) => r.dedupeKey === 'wire-dead-1'), 20_000);
+  const row = runRows().find((r) => r.dedupeKey === 'wire-dead-1')!;
+  expect(row).toMatchObject({ verdict: 'outcome', outcomeStatus: 'done', summary: 'the dead room handed the wheel back', driver: 'auto', handedBack: true });
+}, 40_000);
+
 test('a send to an unknown id starts a conversation, and a send to the same id continues it', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());

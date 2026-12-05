@@ -9,7 +9,7 @@ import { closeRigs, conversationRig } from '../__tests__/helpers/conversation.ts
 import { ScriptedModel, settle } from '../__tests__/helpers/scripted.ts';
 import { createBrain, type Brain } from '../assistant/brain.ts';
 import { askClock } from '../assistant/child-ask-guard.ts';
-import { pipelineClock } from '../assistant/pipeline-runs.ts';
+import { pipelineClock, type PipelineRuns } from '../assistant/pipeline-runs.ts';
 import { readRuns } from '../assistant/runs-ledger.ts';
 import { hostStateDir } from '../config/load.ts';
 import { LocalBrainClient } from '../server/local.ts';
@@ -437,4 +437,26 @@ test('a dead terminal hands the wheel back', async () => {
   const row = rowOf('takeover-dead-1')!;
   expect(row).toMatchObject({ verdict: 'outcome', driver: 'auto', handedBack: true, summary: 'the dead screen left, the run finished' });
   expect(model.requests.some((r) => JSON.stringify(r).includes('Take the tidy the other way.'))).toBe(true);
+});
+
+test("a dead screen clears a run's presence through the door", async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'defer: waiting for a sign' }]);
+  const { rig, brain, client } = brainOn(model, { pipelines: { restWaitMs: 60_000, handbackMs: 300_000 } });
+  agentFile('takeover-presence');
+
+  const out = await client.pipelineLaunch(spec('takeover-presence', rig.root, 'takeover-presence-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => !!brain.registry.bySession(out.sessionId));
+
+  // The dead-peer door must hand the run's presence loss to the driver. The takeover
+  // pins read `claimedEnd`, which a `retire` also clears; this pin watches the call the
+  // door itself makes, so the `personLeft` leg is not carried by another path.
+  const pipelines = (client as unknown as { pipelines: PipelineRuns }).pipelines;
+  const left: string[] = [];
+  const real = pipelines.personLeft.bind(pipelines);
+  pipelines.personLeft = (id: string) => { left.push(id); return real(id); };
+
+  expect(client.screenLeft(out.sessionId)).toEqual({ ok: true });
+  expect(left).toEqual([out.sessionId]);
 });
