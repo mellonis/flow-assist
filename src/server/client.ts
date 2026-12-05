@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -303,6 +303,9 @@ export class SocketBrainClient implements BrainClient {
   private generation = 0;
   private ending = false;
   private snap: BrainSnapshot = emptySnapshot();
+  // The daemon's load report, kept from the last `attach` answer that carried one: what
+  // its loader kept and skipped, and when it booted.
+  private daemon: DaemonReport | undefined;
   // The transcript each conversation carries, as the `rows` pushes and `attach` say it:
   // the cache `draw` reads by identity (a list replaced when the conversation replaces
   // it — or when the brain's answer refills it after a gap). `draws` remembers each screen
@@ -407,14 +410,21 @@ export class SocketBrainClient implements BrainClient {
 
   // The brain's answer to a read: its conversations and the rows each holds, taken into
   // the caches `draw` serves. The transcript entries are the answer's own lists — a
-  // screen's array moves with them exactly when the brain replaces the list it names.
+  // screen's array moves with them exactly when the brain replaces the list it names. An
+  // answer carrying the daemon's load report replaces the kept one; an answer carrying
+  // none leaves it standing, so a daemon that never sends a report keeps this silent.
   private applyAttached(got: Record<string, unknown>): Attached {
-    const attached: Attached = { conversations: (got.conversations as ConversationInfo[]) ?? [], rows: (got.rows as Array<{ id: string; rows: RowData[] }>) ?? [] };
+    const attached: Attached = { conversations: (got.conversations as ConversationInfo[]) ?? [], rows: (got.rows as Array<{ id: string; rows: RowData[] }>) ?? [], ...(got.daemon !== undefined ? { daemon: got.daemon as DaemonReport } : {}) };
+    this.daemon = attached.daemon ?? this.daemon;
     this.snap = { conversations: attached.conversations };
     for (const entry of attached.rows) this.rowsById.set(entry.id, entry.rows);
     this.tell();
     return attached;
   }
+
+  // The daemon's own load report, as the last `attach` answer that carried one said it.
+  // `undefined` until one does: there is no daemon face to speak of before then.
+  daemonReport(): DaemonReport | undefined { return this.daemon; }
 
   // ── the write side
   // Fire and turn: the promise answers as the turn is ACCEPTED (never at its end) — true

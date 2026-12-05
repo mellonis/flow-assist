@@ -350,6 +350,24 @@ export interface BrainSnapshot {
   conversations: ConversationInfo[];
 }
 
+// What the daemon says of itself when a client attaches: when it booted, the plugin names
+// its loader kept, and the ones it skipped with the loader's own reasons — each reason
+// redacted before it crosses the wire. Built fresh at every `attach`. Absent is a daemon
+// that carries none: every surface this report feeds stays silent rather than filling in
+// what it does not know.
+export interface DaemonReport {
+  // ISO, the daemon's boot.
+  startedAt: string;
+  // Whether the executable the daemon runs was replaced after it booted; absent while it
+  // is still the one that started the process.
+  binaryChanged?: boolean;
+  // Plugin names, the loader's own.
+  loaded: string[];
+  // The skipped names and why — the loader's words, ordered by name so two reports of one
+  // boot read alike.
+  skipped: Array<{ name: string; why: string }>;
+}
+
 // What a client reclaims when it (re)connects: the running conversations as the brain
 // stands now, and the rows each already holds — the transcript a client that was away
 // missed. Both are asked of the brain on every call, never read from a snapshot a pushed
@@ -357,6 +375,9 @@ export interface BrainSnapshot {
 // it caught nor one it did not.
 export interface Attached extends BrainSnapshot {
   rows: Array<{ id: string; rows: RowData[] }>;
+  // The daemon's own words of its boot and its loader's work (see `DaemonReport`); absent
+  // is a brain that has no daemon to report from.
+  daemon?: DaemonReport;
 }
 
 // ─── the connection ─────────────────────────────────────────────────────────
@@ -630,6 +651,11 @@ export interface BrainClient {
   // each holds, re-asked of the brain. A client reclaims a session by its id and shows
   // what it missed as of now; what follows arrives on the event stream.
   attach(): Promise<Attached>;
+  // The daemon's own load report — when it booted and what its loader kept and skipped —
+  // as the last `attach` answer that carried one said it; an answer without one leaves it
+  // as it was. `undefined` is no daemon to report from: the in-process client (the tools
+  // in use are the host's own), and a daemon whose answers carry none.
+  daemonReport(): DaemonReport | undefined;
   // The live stream: rows as they are drawn, a turn's end, what waits for the person, a
   // toast the host raised. A subscription hears the rows a conversation holds when it
   // arrives, then each change.

@@ -41,6 +41,7 @@ import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
 import { createServices } from '../runtime/services.js';
 import { BUILTIN_PLUGINS, createRemoteScreens, type ScreenResult } from '../runtime/screens.js';
 import { createScreenBroker } from './screen-broker.js';
+import { buildLoadReport } from './load-report.js';
 import { buildKeys } from '../loader/registry.js';
 import { workOwner } from '../runtime/background-work.js';
 import { loadPlugins } from '../loader/build.js';
@@ -148,7 +149,14 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
   try {
     // We own the name: a socket file a dead daemon left behind is removed before binding.
     try { fs.unlinkSync(socket); } catch { /* nothing stale to remove */ }
-    const plugins = await loadPlugins({ config, repo, renders, enabledDir: deps.enabledDir ?? enabledDir });
+    // The boot facts the daemon's load report is built from at every `attach`: when this
+    // daemon booted, the names its loader kept, and why it skipped the rest — the loader's
+    // own map, kept here beside the report it feeds rather than folded into one built
+    // once, so what the daemon says of its loader answers as of the ask.
+    const startedAt = new Date();
+    const skipped = new Map<string, string>();
+    const plugins = await loadPlugins({ config, repo, renders, enabledDir: deps.enabledDir ?? enabledDir, skipped });
+    const loadedNames = plugins.map((p) => p.name);
     const tools = assembleToolRegistry({ plugins, config, repo: repo as never, screens: true });
     const services = createServices({ config, tools, repo, onExit: () => {} });
     // A plugin's log line reaches the daemon's own log and its stderr: the brain draws no
@@ -543,9 +551,12 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           case 'attach': {
             // A client's re-answer: the running conversations and their rows, read from the
             // brain now — a client that reattached shows what it missed from this answer,
-            // never from a line it had to catch.
+            // never from a line it had to catch. The daemon says of itself at the same
+            // door: its boot and what its loader kept and skipped, built fresh from the
+            // boot facts at every ask and redacted like every line that leaves this process.
             const attached = redactDeep(await hub!.attach());
-            answer(peer, n, { conversations: attached.conversations, rows: attached.rows });
+            const report = redactDeep(buildLoadReport({ startedAt, loaded: loadedNames, skipped }));
+            answer(peer, n, { conversations: attached.conversations, rows: attached.rows, daemon: report });
             return;
           }
           case 'subscribe':
