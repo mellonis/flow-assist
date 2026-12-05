@@ -52,9 +52,10 @@ const questionBody = (s: AskState): string =>
   s.questions[Math.min(Math.max(s.index, 0), s.questions.length - 1)]?.question ?? '';
 
 // The chat above an ask, as the menu's card draws it: the owner's drawn rows just before
-// the question, non-empty content only, each passed through `redactSecrets` at the door,
-// cut to 200 characters with an ellipsis, and the last five kept in the order the chat
-// shows them. Absent when the tail is empty — never an empty list.
+// the question, non-empty content only, each passed through `redactSecrets` at the door
+// and flattened to one line, cut to 200 characters with an ellipsis, and the last five
+// kept in the order the chat shows them. Absent when the tail is empty — never an empty
+// list.
 const ABOVE_ROWS = 5;
 const ABOVE_CHARS = 200;
 function aboveTail(rows: readonly RowData[]): string[] | undefined {
@@ -62,8 +63,14 @@ function aboveTail(rows: readonly RowData[]): string[] | undefined {
   for (let i = rows.length - 1; i >= 0 && tail.length < ABOVE_ROWS; i--) {
     const content = rows[i]?.content;
     if (typeof content !== 'string' || !content.trim()) continue;
-    const line = redactSecrets(content);
-    tail.push(line.length > ABOVE_CHARS ? `${line.slice(0, ABOVE_CHARS - 1)}…` : line);
+    // A drawn row is a whole message: one entry is one LINE, so runs of whitespace
+    // (newlines included) collapse to a single space before the cut.
+    const line = redactSecrets(content).replace(/\s+/g, ' ').trim();
+    if (!line) continue;
+    // Cut by CODE POINT, never by UTF-16 unit: a half surrogate would make the whole
+    // payload unreadable to a client's JSON decoder. 199 code points + `…` = 200.
+    const points = [...line];
+    tail.push(points.length > ABOVE_CHARS ? `${points.slice(0, ABOVE_CHARS - 1).join('')}…` : line);
   }
   return tail.length ? tail.reverse() : undefined;
 }

@@ -183,3 +183,50 @@ test('a long row is cut to 200 with an ellipsis, and an empty row contributes no
   expect(cut[1]).toBe('last line');
   await settle(client, id);
 });
+
+test('a multiline row is flattened to one line, and no entry carries a newline', async () => {
+  const model = new ScriptedModel();
+  const { rig, client, conv, id } = clientOn(model);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  conv.setRows([
+    { role: 'user', content: 'line one\nline two  ' },
+    { role: 'assistant', content: '  spaced\t\ttext  ' },
+  ]);
+
+  void client.askUser(id, [{ question: 'shape?', options: [] }]);
+  await rig.until(() => !!askEvent(events, 'shape?'), 2_000);
+
+  const above = askEvent(events, 'shape?')!.above!;
+  expect(above).toEqual(['line one line two', 'spaced text']);
+  expect(above.every((line) => !line.includes('\n') && !line.includes('\t'))).toBe(true);
+  // One entry is one drawn row: the card draws five single rows, never a wrapped block.
+  expect(client.snapshot().conversations[0]!.ask!.above).toEqual(above);
+  await settle(client, id);
+});
+
+test('the cut never splits a surrogate pair', async () => {
+  const model = new ScriptedModel();
+  const { rig, client, conv, id } = clientOn(model);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+  const emoji = '😀';
+  // 198 x's put the emoji's high surrogate at UTF-16 index 198 and its low at 199 — the
+  // unit slice that used to cut at 199 left a lone high surrogate, which a strict JSON
+  // decoder rejects for the whole payload.
+  const content = `${'x'.repeat(198)}${emoji}tail`;
+  conv.setRows([{ role: 'assistant', content }]);
+
+  void client.askUser(id, [{ question: 'glyph?', options: [] }]);
+  await rig.until(() => !!askEvent(events, 'glyph?'), 2_000);
+
+  const line = askEvent(events, 'glyph?')!.above![0]!;
+  // 199 code points + `…`: the emoji is whole, never half.
+  expect([...line]).toHaveLength(200);
+  expect(line).toBe(`${'x'.repeat(198)}${emoji}…`);
+  expect(line).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  expect(line).not.toMatch(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+  // The frame survives a JSON round trip exactly as the Swift decoder reads it.
+  expect(JSON.parse(JSON.stringify({ above: [line] }))).toEqual({ above: [line] });
+  await settle(client, id);
+});
