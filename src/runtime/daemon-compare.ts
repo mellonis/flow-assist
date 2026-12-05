@@ -32,6 +32,13 @@ export const startedHHMM = (iso: string): string => {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 
+// The cost every offer to run `serve --restart` names beside the offer — the design's
+// own clause, in its voice. Held here beside the shared words helper and exported to
+// every offer (`daemonNote`/`binaryNote` here, `skippedCoach` in
+// `src/server/screen-broker.ts`): ONE clause, so no two offers can drift apart. The
+// leading em dash is part of it; a sentence keeps its own final punctuation after it.
+export const restartCost = ' — a restart ends the work the daemon holds';
+
 // The row's two sayings, in the two voices: a brain-only row checks its claim aloud, a
 // two-half row speaks for the daemon alone (its own half may well be active).
 const sayings = (brainOnly: boolean, skipped: string | undefined, startedAt: string): { text: string; tone: 'warn' | 'error' } =>
@@ -73,19 +80,19 @@ export function staleNames(expected: ExpectedPlugin[], report: DaemonReport): st
 }
 
 // The whole-list note of an attach: silent while the daemon holds everything expected of
-// it (a healthy daemon says nothing anywhere), else the names it has not loaded and the
-// one word that picks them up.
+// it (a healthy daemon says nothing anywhere), else the names it has not loaded, the one
+// word that picks them up and what that word costs.
 export function daemonNote(expected: ExpectedPlugin[], report: DaemonReport | undefined): string | null {
   if (!report) return null;
   const held = new Set(report.loaded);
   const names = expected.map((e) => e.name).filter((n) => !held.has(n)).sort();
   if (!names.length) return null;
-  return `the daemon started ${startedHHMM(report.startedAt)} — it has not loaded ${names.length} plugin${names.length === 1 ? '' : 's'}: ${names.join(', ')} — to pick them up ask the person to run \`serve --restart\``;
+  return `the daemon started ${startedHHMM(report.startedAt)} — it has not loaded ${names.length} plugin${names.length === 1 ? '' : 's'}: ${names.join(', ')} — to pick them up ask the person to run \`serve --restart\`${restartCost}`;
 }
 
 // The binary hint: silent until the daemon's own file has changed under it. Worded at
 // the mechanism's level — the file changed, whatever run style started the process.
 export function binaryNote(report: DaemonReport | undefined): string | null {
   if (!report?.binaryChanged) return null;
-  return "the daemon's own file has changed since it started — to pick up what is on disk now, ask the person to run `serve --restart`";
+  return `the daemon's own file has changed since it started — to pick up what is on disk now, ask the person to run \`serve --restart\`${restartCost}`;
 }

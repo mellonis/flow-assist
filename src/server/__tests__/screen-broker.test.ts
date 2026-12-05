@@ -79,7 +79,7 @@ const at = (iso: string) => {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 const skips = { startedAt: skipAt, skipped: new Map([['slothp', 'incompatible: built for host API 3']]) };
-const slothpCoach = `slothp is not loaded — skipped at ${at(skipAt)}: incompatible: built for host API 3. Ask the person to run \`serve --restart\`.`;
+const slothpCoach = `slothp is not loaded — skipped at ${at(skipAt)}: incompatible: built for host API 3. Ask the person to run \`serve --restart\` — a restart ends the work the daemon holds.`;
 
 test('a refusal for a plugin the daemon skipped names the daemon\'s own reason and the fix', async () => {
   const noClient = createScreenBroker({ clients: () => 0, idOf, push: () => {}, skips });

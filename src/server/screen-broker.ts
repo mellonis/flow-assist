@@ -9,7 +9,7 @@
 import { redactSecrets } from '../assistant/secrets.js';
 import type { WorkOwner } from '../runtime/background-work.js';
 import type { ScreenResult } from '../runtime/screens.js';
-import { startedHHMM } from '../runtime/daemon-compare.js';
+import { restartCost, startedHHMM } from '../runtime/daemon-compare.js';
 
 // One open request, as it crosses the event stream. `plugin` is the screen's key
 // (`<plugin>:<screen>`), and `request` is what the client echoes back.
@@ -37,16 +37,16 @@ export interface DaemonSkips {
 
 // The one shared words helper (and the words it makes are a contract): the coaching line
 // a refusal gains when the name it refused is a plugin the daemon's own loader skipped at
-// boot — the cause in the loader's own words, the time the daemon skipped it, and the
-// one-word fix. A name no skip explains gains no line at all: a refusal unrelated to
-// staleness is never decorated. The name may be a screen key or a qualified tool
-// (`<plugin>:<name>`); the plugin it names is what is matched.
+// boot — the cause in the loader's own words, the time the daemon skipped it, the fix
+// and what that fix costs. A name no skip explains gains no line at all: a refusal
+// unrelated to staleness is never decorated. The name may be a screen key or a qualified
+// tool (`<plugin>:<name>`); the plugin it names is what is matched.
 export function skippedCoach(skips: DaemonSkips | undefined, requested: string): string {
   if (!skips) return '';
   const at = requested.indexOf(':');
   const name = at > 0 ? requested.slice(0, at) : requested;
   const why = skips.skipped.get(name);
-  return why === undefined ? '' : `${name} is not loaded — skipped at ${startedHHMM(skips.startedAt)}: ${why}. Ask the person to run \`serve --restart\`.`;
+  return why === undefined ? '' : `${name} is not loaded — skipped at ${startedHHMM(skips.startedAt)}: ${why}. Ask the person to run \`serve --restart\`${restartCost}.`;
 }
 
 export interface ScreenBrokerDeps {

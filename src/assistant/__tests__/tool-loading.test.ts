@@ -312,7 +312,7 @@ const at = (iso: string) => {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 const skips = { startedAt: skipAt, skipped: new Map([['slothp', 'incompatible: built for host API 3']]) };
-const slothpCoach = `slothp is not loaded — skipped at ${at(skipAt)}: incompatible: built for host API 3. Ask the person to run \`serve --restart\`.`;
+const slothpCoach = `slothp is not loaded — skipped at ${at(skipAt)}: incompatible: built for host API 3. Ask the person to run \`serve --restart\` — a restart ends the work the daemon holds.`;
 
 test('tools_load with an unknown group whose name matches a skipped plugin answers as today plus one line', () => {
   expect(errorText(() => runToolsLoad({ group: 'slothp' }, catalog, createToolSet(), skips)))

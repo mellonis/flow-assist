@@ -89,18 +89,18 @@ test('daemonNote is silent when all matches, and names what the daemon has not l
   expect(daemonNote(expected, report({ loaded: ['slothp', 'good'] }))).toBeNull();
   const r = report({ loaded: ['good'], skipped: [{ name: 'slothp', why: 'incompatible: built for host API 3' }] });
   expect(daemonNote(expected, r)).toBe(
-    `the daemon started ${started(r.startedAt)} — it has not loaded 1 plugin: slothp — to pick them up ask the person to run \`serve --restart\``,
+    `the daemon started ${started(r.startedAt)} — it has not loaded 1 plugin: slothp — to pick them up ask the person to run \`serve --restart\` — a restart ends the work the daemon holds`,
   );
   // Skipped or simply absent — both are "not loaded"; the names are said by name.
   const two = report({ loaded: [] as string[] });
   expect(daemonNote(expected, two)).toBe(
-    `the daemon started ${started(two.startedAt)} — it has not loaded 2 plugins: good, slothp — to pick them up ask the person to run \`serve --restart\``,
+    `the daemon started ${started(two.startedAt)} — it has not loaded 2 plugins: good, slothp — to pick them up ask the person to run \`serve --restart\` — a restart ends the work the daemon holds`,
   );
 });
 
 test('binaryNote stays silent until the daemon\'s own file has changed', () => {
   expect(binaryNote(report())).toBeNull();
   expect(binaryNote(report({ binaryChanged: true }))).toBe(
-    "the daemon's own file has changed since it started — to pick up what is on disk now, ask the person to run `serve --restart`",
+    "the daemon's own file has changed since it started — to pick up what is on disk now, ask the person to run `serve --restart` — a restart ends the work the daemon holds",
   );
 });

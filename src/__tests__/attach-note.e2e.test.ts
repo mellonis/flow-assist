@@ -69,9 +69,9 @@ function movingReport(slot: { report: DaemonReport | undefined }): { brainClient
 // words hold wherever the suite runs.
 const BOOT = '2026-12-05T11:43:00';
 const report = (extra: Partial<DaemonReport> = {}): DaemonReport => ({ startedAt: BOOT, loaded: [], skipped: [], ...extra });
-const NOTE1 = 'the daemon started 11:43 — it has not loaded 1 plugin: slothp — to pick them up ask the person to run `serve --restart`';
-const NOTE2 = 'the daemon started 11:43 — it has not loaded 2 plugins: owlp, slothp — to pick them up ask the person to run `serve --restart`';
-const BINARY = "the daemon's own file has changed since it started — to pick up what is on disk now, ask the person to run `serve --restart`";
+const NOTE1 = 'the daemon started 11:43 — it has not loaded 1 plugin: slothp — to pick them up ask the person to run `serve --restart` — a restart ends the work the daemon holds';
+const NOTE2 = 'the daemon started 11:43 — it has not loaded 2 plugins: owlp, slothp — to pick them up ask the person to run `serve --restart` — a restart ends the work the daemon holds';
+const BINARY = "the daemon's own file has changed since it started — to pick up what is on disk now, ask the person to run `serve --restart` — a restart ends the work the daemon holds";
 
 test('a mismatching report says its piece at attach — the start screen and the log', async () => {
   const d = pluginDirs();
@@ -137,7 +137,8 @@ test('a mismatch and a changed binary file compose into one line', async () => {
   const d = pluginDirs();
   brainOnly(d, 'slothp');
   const rig = movingReport({ report: report({ loaded: ['owlp'], binaryChanged: true }) });
-  const ui = await bootApp(new ScriptedModel(), 400, 40, undefined, {}, { dirs: d, role: 'client', brainClient: rig.brainClient });
+  // Wide enough for the log's one entry — both sayings end to end, never cut.
+  const ui = await bootApp(new ScriptedModel(), 640, 40, undefined, {}, { dirs: d, role: 'client', brainClient: rig.brainClient });
   await until(ui, () => ui.backend.lastFrame.includes(BINARY), 'the composed note');
   expect(ui.backend.lastFrame).toContain(`${NOTE1} ${BINARY}`);
   await ui.press('L');

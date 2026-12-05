@@ -15,8 +15,9 @@ What each version of flow-assist brought, newest first. The version is the one i
 - **The start screen names a daemon behind the disk.** While what the daemon loaded and
   what the disk offers disagree, one quiet line says it —
   ``the daemon started 11:43 — it has not loaded 2 plugins: notes, mcp — to pick them up
-  ask the person to run `serve --restart` `` — and one says the daemon's own file changed
-  under it; the log keeps what both said. A healthy daemon says nothing.
+  ask the person to run `serve --restart` — a restart ends the work the daemon holds`` —
+  and one says the daemon's own file changed under it; the log keeps what both said. A
+  healthy daemon says nothing.
 - **`serve` is one honest grammar: `serve [--stop|--restart|--reload|-d] [--force]`.**
   `flow-assist serve --restart` ends the one daemon and raises a fresh one detached — the
   same two steps as `serve --stop`, then `flow-assist` (or `serve -d`), in one command.
@@ -29,8 +30,8 @@ What each version of flow-assist brought, newest first. The version is the one i
 - **A refusal a daemon fact explains, explains itself.** A call whose target the daemon
   cannot find — a tool group, a tool, a screen — is answered with the daemon's own words
   — ``notes is not loaded — skipped at 11:43: incompatible: built for host API 3. Ask the
-  person to run `serve --restart`.`` — one line per plugin the daemon skipped at its
-  start, never a bare refusal.
+  person to run `serve --restart` — a restart ends the work the daemon holds.`` — one
+  line per plugin the daemon skipped at its start, never a bare refusal.
 - **Host API 4.** A plugin built for host API 3 must declare `hostApi: 4` (a list may
   include it) and stop reading the App's `host.services.brain` and
   `host.services.daemonClient`, which are gone: the chat reads the brain through

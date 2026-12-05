@@ -126,7 +126,7 @@ const skipLine = (name: string) => skippedCoach(
   { startedAt: skipAt, skipped: new Map([['slothp', 'incompatible: built for host API 3']]) },
   name,
 );
-const slothpCoach = `slothp is not loaded — skipped at ${at(skipAt)}: incompatible: built for host API 3. Ask the person to run \`serve --restart\`.`;
+const slothpCoach = `slothp is not loaded — skipped at ${at(skipAt)}: incompatible: built for host API 3. Ask the person to run \`serve --restart\` — a restart ends the work the daemon holds.`;
 const remoteSkips = (line?: (name: string) => string) =>
   createRemoteScreens({
     plugins: [notes], builtins: [], disabled: new Set(), untrusted: () => [], starting: () => [], keys: {},

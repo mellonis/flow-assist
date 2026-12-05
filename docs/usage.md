@@ -1446,8 +1446,9 @@ everything says nothing):
   the daemon started;
 - the start screen carries the same as one quiet line while anything disagrees —
   ``the daemon started 11:43 — it has not loaded 2 plugins: notes, mcp — to pick them up
-  ask the person to run `serve --restart` `` — or a line saying the daemon's own file has
-  changed since it started. The log (`L`) keeps what the line said.
+  ask the person to run `serve --restart` — a restart ends the work the daemon
+  holds`` — or a line saying the daemon's own file has changed since it started. The
+  log (`L`) keeps what the line said.
 
 The fix is yours, in one of two verbs:
 
