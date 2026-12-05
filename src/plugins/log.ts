@@ -4,6 +4,7 @@
 // host's registry.
 
 import { addTrigger } from '../loader/registry.js';
+import { keyId } from '../playback/keys.js';
 import type { Make } from '../loader/plugin.js';
 import type { Plugin } from '../loader/plugin.js';
 import type { PluginApi } from '../runtime/plugin-api.js';
@@ -64,17 +65,23 @@ export function buildLogPlugin({ renders, config, make }: BuildLogParams): Plugi
             priority: (ui) => ui.cmdOpen ? 0 : (logModal ? 100 : 0),
             handler: (key) => {
               if (!logModal) return false;
+              // A modifier is part of the key: the modal's own keys are the plain ones
+              // (`keyId` folds Shift into a character — `L` is Shift+l — and keeps it on
+              // a named key — `shift+up` is not `up`). A chord is a different key: while
+              // the log is open it is swallowed with everything else the window does not
+              // own, and reaches no consumer below.
+              const plain = keyId({ name: key.name, ctrl: key.ctrl, meta: key.meta, shift: key.shift }) === key.name;
               // Closed by the key that opened it — whatever `log` is bound to now, not a
               // letter written here — and by q / Esc.
               const mine = ([] as string[]).concat(host.keys.log ?? []);
-              if (mine.includes(key.name) || key.name === 'q' || key.name === 'escape') {
+              if (plain && (mine.includes(key.name) || key.name === 'q' || key.name === 'escape')) {
                 setLogModal(false);
                 return true;
               }
-              // The window's own keys pass to the act waiting beneath them (the box's
-              // own, or the view's handle); every other key belongs to the open modal
-              // and is swallowed with it.
-              if (['up', 'down', 'pageup', 'pagedown', 'home', 'end', 'wheelup', 'wheeldown'].includes(key.name)) return false;
+              // The window's own plain keys pass to the act waiting beneath them (the
+              // box's own, or the view's handle); every other key belongs to the open
+              // modal and is swallowed with it.
+              if (plain && ['up', 'down', 'pageup', 'pagedown', 'home', 'end', 'wheelup', 'wheeldown'].includes(key.name)) return false;
               return true;
             },
           });

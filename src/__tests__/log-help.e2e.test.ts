@@ -214,3 +214,39 @@ test("the log's hint fits its frame — the full line where it fits, the compact
   expect(narrow.backend.lastFrame).not.toContain(full);
   narrow.app.unmount();
 });
+
+test('a chord over the open log is swallowed whole — it neither scrolls nor reaches the chat', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'ok' }]);
+  const ui = await bootApp(model, 160, 40, undefined, undefined, { chatMode: 'panel' });
+  // The chat is docked beside the plugin's side, which keeps the keys; seed its
+  // prompt history so a leak would be visible in the field.
+  ui.backend.press({ name: ']', ctrl: true });
+  await settle(4);
+  await ui.type('hello');
+  await ui.press('return');
+  await settle(16);
+  ui.backend.press({ name: ']', ctrl: true });
+  await settle(4);
+  await ui.press('L');
+  expect(ui.backend.lastFrame).toContain('╭─ Log');
+  const before = topLine(ui.backend.lastFrame)!;
+  const field = () => (ui.backend.lastFrame.split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '');
+  // A chorded name is a different key: `ctrl+up` scrolls nothing and recalls no
+  // prompt line into the field beneath the modal; `shift+down` the same.
+  for (const key of [{ name: 'up', ctrl: true }, { name: 'down', shift: true }]) {
+    ui.backend.press(key);
+    await settle(4);
+    expect(ui.backend.lastFrame).toContain('╭─ Log');
+    expect(topLine(ui.backend.lastFrame)).toBe(before);
+    expect(field()).not.toContain('hello');
+  }
+  // The closing boundary is plain keys too: a chorded `q` swallows without closing,
+  // and the plain one still closes.
+  ui.backend.press({ name: 'q', ctrl: true });
+  await settle(4);
+  expect(ui.backend.lastFrame).toContain('╭─ Log');
+  await ui.press('q');
+  expect(ui.backend.lastFrame).not.toContain('╭─ Log');
+  ui.app.unmount();
+}, 15_000);
