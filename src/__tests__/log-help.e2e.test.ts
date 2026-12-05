@@ -360,6 +360,26 @@ test('the title counter says which lines the window shows', async () => {
   fits.app.unmount();
 });
 
+// The counter's two forms are claims a measure earns (6b). The waits above find the
+// settled frame; a renderer that claimed the fits form before measuring would satisfy
+// one at once. The very FIRST frame after the key — the backend keeps every painted
+// frame, so it is read from the frames the open added — is where the claim would land
+// unearned: it says `Log` alone. Only then does the measure arrive with the counter.
+test('the first frame after `L` claims no count — the box\'s measure earns the title\'s number', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  fillLog(ui, 3);
+  const before = ui.backend.frames.length;
+  await ui.press('L');
+  const first = ui.backend.frames[before] ?? '';
+  const titleRow = first.split('\n').find((r) => r.includes('╭─ Log')) ?? '';
+  expect(titleRow).toContain('╭─ Log');
+  expect(titleRow).not.toContain('·');
+  // Measured, the counter follows — the everything-fits claim in its settled form.
+  await settleUntil(() => /Log · /.test(ui.backend.lastFrame));
+  expect(ui.backend.lastFrame).toContain('Log · 3');
+  ui.app.unmount();
+});
+
 test('the log keeps following past the ring cap', async () => {
   const ui = await bootApp(new ScriptedModel(), 100, 22);
   // Push PAST the ring's cap: it keeps LOG_MAX_LINES lines and drops the head, so the

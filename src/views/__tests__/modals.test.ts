@@ -833,6 +833,14 @@ test('the log is as tall as what it holds, says when, and makes a failure stand 
     }),
     backend,
   );
+  // The frame-level half of the title's contract: the FIRST painted frame (the
+  // backend keeps every one) is drawn before the box's measure, and a counter
+  // claimed there would read "everything fits" about a window that has measured
+  // nothing — a wait that only looks for the counter would pass at once on it.
+  // The open's first frame claims no count at all: `Log` alone.
+  const title0 = (backend.frames[0] ?? '').split('\n').find((r) => r.includes('╭─ Log')) ?? '';
+  expect(title0).toContain('╭─ Log');
+  expect(title0).not.toContain('·');
   const frame = backend.lastFrame;
   const rows = frame.split('\n').filter((r) => r.trim());
   // The counter appears with the box's measure (logTitle): `3` is the everything-fits
@@ -883,6 +891,11 @@ test('a long log says where you are and how to move', async () => {
   const backend = new TestBackend(100, 24);
   const logs = Array.from({ length: 40 }, (_, i) => `10:00:${String(i).padStart(2, '0')} line ${i + 1}`);
   const handle = await render(h(renderLogModal, { width: 100, height: 24, theme: {}, logs, revision: logs.length }), backend);
+  // The same first-frame claim as above: the rows-of-window form (`1–R of 40`) is
+  // earned by a measure too, and the frame before it shows `Log` alone.
+  const title0 = (backend.frames[0] ?? '').split('\n').find((r) => r.includes('╭─ Log')) ?? '';
+  expect(title0).toContain('╭─ Log');
+  expect(title0).not.toContain('·');
   // The window lands at the end through the box's first measure, and the counter
   // follows in the render that measure sets off — let that render run first.
   for (let i = 0; i < 20 && !/Log · \d+–\d+ of 40/.test(backend.lastFrame); i++) await new Promise((r) => setTimeout(r, 0));
