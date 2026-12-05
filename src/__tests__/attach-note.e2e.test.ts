@@ -144,3 +144,23 @@ test('a mismatch and a changed binary file compose into one line', async () => {
   expect(ui.backend.lastFrame).toContain(`[plugins] ${NOTE1} ${BINARY}`);
   ui.app.unmount();
 });
+
+// With a guest list on screen the plugins' empty place has yielded to it — the note's
+// home is gone there — but the disagreement must reach the person regardless: its own
+// quiet line stands beside the list (R10). A matching report in the same state says
+// nothing at all.
+test('the note stands beside a drawn guest list, and a matching report says nothing there', async () => {
+  const d = pluginDirs();
+  brainOnly(d, 'slothp');
+  const slot = { report: undefined as DaemonReport | undefined };
+  const rig = movingReport(slot);
+  slot.report = report({ loaded: [] });
+  const ui = await bootApp(new ScriptedModel(), 320, 40, (make: any) => [make('boards', { name: 'boards', description: 'Boards and cards' })], {}, { dirs: d, role: 'client', brainClient: rig.brainClient });
+  await until(ui, () => ui.backend.lastFrame.includes(NOTE1), 'the note beside the guest list');
+  expect(ui.backend.lastFrame).toContain('Boards and cards');
+  slot.report = report({ loaded: ['slothp'] });
+  rig.stir();
+  await until(ui, () => !ui.backend.lastFrame.includes('the daemon started'), 'the silence beside the guest list');
+  expect(ui.backend.lastFrame).not.toContain('serve --restart');
+  ui.app.unmount();
+});
