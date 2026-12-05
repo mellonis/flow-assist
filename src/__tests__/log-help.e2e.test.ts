@@ -425,24 +425,32 @@ const boardsGuest = (state: { open: boolean; tags?: boolean; opened?: boolean },
   },
 })];
 
-// A plugin whose keycaps THROWS, and one that answers garbage: neither may take the
-// help down with it, and the garbage adds no row.
-const badHintGuests = (make: any) => [
-  make('throws', {
-    name: 'throws',
-    keys: { boom: 'z' },
-    entry: ['boom'],
-    usesCache: false,
-    keycaps: () => { throw new Error('kaboom'); },
-  }),
-  make('garbage', {
-    name: 'garbage',
-    keys: { junk: 'Z' },
-    entry: ['junk'],
-    usesCache: false,
-    keycaps: () => [42, { cap: 'B' }, 'notacapstring', ''] as unknown as string[],
-  }),
-];
+// Plugins whose keycaps break the contract: one THROWS, one answers garbage (entries
+// that are not strings), one answers strings that name no key the host binds. None
+// takes the help down with it, none adds a row — and each is named in the log, once,
+// from its first ask however often the hook is asked again.
+const throwingGuest = (make: any) => make('throws', {
+  name: 'throws',
+  keys: { boom: 'z' },
+  entry: ['boom'],
+  usesCache: false,
+  keycaps: () => { throw new Error('kaboom'); },
+});
+const garbageGuest = (make: any) => make('garbage', {
+  name: 'garbage',
+  keys: { junk: 'Z' },
+  entry: ['junk'],
+  usesCache: false,
+  keycaps: () => [42, { cap: 'B' }, 'notacapstring', ''] as unknown as string[],
+});
+const noKeyGuest = (make: any) => make('nokey', {
+  name: 'nokey',
+  keys: { junk: 'Z' },
+  entry: ['junk'],
+  usesCache: false,
+  keycaps: () => ['notacapstring'] as unknown as string[],
+});
+const badHintGuests = (make: any) => [throwingGuest(make), garbageGuest(make), noKeyGuest(make)];
 
 const openHelp = async (ui: { press: (k: string) => Promise<void>; type: (t: string) => Promise<void> }) => {
   await ui.press(':');
@@ -545,6 +553,64 @@ test('a keycaps that answers garbage draws the help and adds no row', async () =
   const listText = rows.slice(0, rows.findIndex((r) => r.startsWith('╰'))).join('\n');
   for (const junk of ['42', 'notacapstring', '[object']) expect(listText).not.toContain(junk);
   await ui.press('escape');
+  ui.app.unmount();
+});
+
+// ─── A broken keycaps says so from its first use ──────────────────────────────
+// The footer's draw, the `x` flush gate, a surface's mount and the help's snapshot all
+// ask the seam, and one guard stands behind all of them: whatever asks FIRST, a hook
+// that throws or answers garbage is named in the log once per plugin — never one line
+// per redraw.
+
+// The log's word on a plugin's keycaps: the line the house register stamps
+// (`[plugin] keycaps failed: …`), one per plugin however many asks.
+const keycapLines = (ui: { services: unknown }) =>
+  ((ui.services as { log: { read: () => string[] } }).log.read()).filter((l) => l.includes('] keycaps failed'));
+
+test('a keycaps that throws is named in the log from its first use — with no help opened', async () => {
+  const ui = await bootApp(new ScriptedModel(), 120, 30, (make: any) => [throwingGuest(make)]);
+  await settle();
+  // The footer has drawn, the help is nowhere open — and the hook's trouble is already
+  // in the log, in the register a `chatContext` failure takes.
+  expect(ui.backend.lastFrame).not.toContain('╭─ Help');
+  expect(keycapLines(ui)).toEqual([expect.stringMatching(/\[throws\] keycaps failed: kaboom$/)]);
+  ui.app.unmount();
+});
+
+test('one line per plugin — however many redraws ask again, and the help adds none', async () => {
+  const ui = await bootApp(new ScriptedModel(), 120, 30, badHintGuests);
+  await settle();
+  // Renders come by the dozen: an open modal, a closed one, keys that act on nothing.
+  for (let i = 0; i < 5; i++) { await ui.press('L'); await ui.press('L'); }
+  await ui.press('escape');
+  await settle();
+  expect(keycapLines(ui).length).toBe(3);
+  // The help's snapshot asks the same seam through the same guard: it gathers nothing
+  // new. (Its own pins — the rows behind — are above.)
+  await openHelp(ui);
+  await ui.press('escape');
+  await settle();
+  expect(keycapLines(ui).length).toBe(3);
+  ui.app.unmount();
+});
+
+test('a garbage answer is a contract violation the same — named once, in the same register', async () => {
+  const ui = await bootApp(new ScriptedModel(), 120, 30,
+    (make: any) => [garbageGuest(make), noKeyGuest(make), make('clean', {
+      name: 'clean',
+      keys: { hi: 'h' },
+      entry: ['hi'],
+      usesCache: false,
+      keycaps: () => ['h hello'],
+    })]);
+  await settle();
+  // A string that names no key the host binds is garbage whatever its shape; an entry
+  // that is not a string is garbage outright. Each cause is named as it is found, and
+  // an answer the key map stands behind is never named.
+  expect(keycapLines(ui)).toEqual([
+    expect.stringMatching(/\[garbage\] keycaps failed: hint 1 is not a string \(number\)$/),
+    expect.stringMatching(/\[nokey\] keycaps failed: hint 1 names no key \(notacapstring\)$/),
+  ]);
   ui.app.unmount();
 });
 

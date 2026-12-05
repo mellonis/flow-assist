@@ -624,6 +624,10 @@ entry: ['notes'],                     // the key that leads in, on the start scr
   show no hint).
 - `keycaps` returns `[]` while the plugin's screen is not active — it is also how
   the host knows whether to mount the plugin's surface.
+- A `keycaps` hook feeds the footer and the help, so it must be cheap — the footer
+  redraws on every key. A hook that throws, or answers anything but hint strings
+  naming keys the host binds, gives nothing that draw and takes no screen down with
+  it (said once in the log, `[<plugin>] keycaps failed: …`).
 
 ## Screens
 

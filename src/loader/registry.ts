@@ -5,7 +5,7 @@
 // set. Key bindings are merged BY ACTION NAME (not namespaced).
 
 import { z } from 'zod';
-import { HOST_DEFAULT_KEYS, bindingGlyph, canonicalBinding, isKey } from '../playback/keys.js';
+import { HOST_DEFAULT_KEYS, bindingGlyph, canonicalBinding, drawnCaps, isKey, splitHint } from '../playback/keys.js';
 import { hostConfigSchema } from '../config/schema.js';
 import { BASE_COMMANDS, helpText } from '../config/commands.js';
 import type { Command as BaseCommand } from '../config/commands.js';
@@ -120,26 +120,62 @@ export function helpFor(registry: Command[]): string {
 // Is a plugin that keeps data in the cache on screen right now? One answer for the
 // footer's `x flush cache` hint AND for the key itself: a key acts where it is shown
 // and nowhere else, so `x` never flushes the cache from a screen that gives no hint
-// it would.
-export function cacheInPlay(plugins: PluginShape[] = [], apiMap: Record<string, unknown> = {}): boolean {
+// it would. The hook is asked through the guarded seam (`bad`, below), so its trouble
+// is named here the same as anywhere else it is met.
+export function cacheInPlay(
+  plugins: PluginShape[] = [],
+  apiMap: Record<string, unknown> = {},
+  keys?: Record<string, string[]>,
+  bad?: (name: string, why: string) => void,
+): boolean {
   return plugins.some((p) => {
     // Through `keycapHints`, not the raw hook: a keycaps that throws gives nothing
     // (and never takes the footer's draw down with it).
-    return (p as Plugin).usesCache !== false && keycapHints([p], apiMap).length > 0;
+    return (p as Plugin).usesCache !== false && keycapHints([p], apiMap, keys, bad).length > 0;
   });
 }
 
+// The log-once on a hook's trouble: the FIRST bad answer of a plugin is reported and
+// the rest are not — the footer redraws and the seam is asked again and again, and one
+// broken hook is one line in the log, not one per frame (the `chatContext` rule: once
+// per plugin). The guard hangs on the function it answers: a caller that hands the
+// same one at every ask gets one line for all of them.
+export function oncePerPlugin(report: (name: string, why: string) => void): (name: string, why: string) => void {
+  const said = new Set<string>();
+  return (name, why) => {
+    if (said.has(name)) return;
+    said.add(name);
+    report(name, why);
+  };
+}
+
+// What a value says of itself on a log line, clipped: a hook answers its own junk, and
+// a line names it without taking the log with it.
+const brief = (v: unknown): string => {
+  const s = String(v);
+  return s.length > 32 ? `${s.slice(0, 32)}…` : s;
+};
+
 // Every plugin's `keycaps` answer at this moment, in plugin order — the strings the
 // footer composes its plugin hints from (`composeFooterHints`, below). The help lists
-// these as the keys that act on the screen beneath it: one source, one truth. A
-// plugin whose pair is not built yet (or that declares no keycaps) says nothing, and
-// one whose keycaps THROWS gives nothing either — a hook fed to a host view never
-// takes the screen down (`chatContext` is the house standard) — and `onThrow` says who,
-// for the caller to log once per plugin.
+// these as the keys that act on the screen beneath it: one source, one truth. A plugin
+// whose pair is not built yet (or that declares no keycaps) says nothing.
+//
+// A hook is a guest's, and a guest gets it wrong either way: it throws, or it answers
+// garbage. A hook fed to a host view never takes the ask down (`chatContext` is the
+// house standard) — and `bad` names the plugin and the cause either way, for the
+// caller to say in the log once per plugin (`oncePerPlugin`). Garbage is the contract's
+// own terms: the answer is `string[]` of `${cap} ${label}` hints whose cap is a drawn
+// key (`host.keyCap` always draws one), so a non-array answer, an entry that is not a
+// string, or — where a key map is offered — a cap no bound action draws all name a
+// cause as a throw does. Marking changes no contribution: the entries that are strings
+// are handed on as given (only the help's rows demand a drawn cap of them), and
+// nothing throws.
 export function keycapHints(
   plugins: PluginShape[] = [],
   apiMap: Record<string, unknown> = {},
-  onThrow?: (name: string, e: unknown) => void,
+  keys?: Record<string, string[]>,
+  bad?: (name: string, why: string) => void,
 ): string[] {
   return plugins.flatMap((p) => {
     const kc = (p as Plugin).keycaps;
@@ -147,11 +183,27 @@ export function keycapHints(
     if (!kc || !api) return [];
     try {
       const out = kc(api);
-      // Garbage is not a hint: only strings reach the footer or the help, and a
-      // non-array answer (a number, an object) contributes nothing at all.
-      return Array.isArray(out) ? out.filter((h) => typeof h === 'string') : [];
+      if (!Array.isArray(out)) {
+        bad?.(p.name, `answered ${brief(out)}, not a list`);
+        return [];
+      }
+      // The first way the answer strays is the cause named.
+      const caps = keys ? drawnCaps(keys) : undefined;
+      for (let i = 0; i < out.length; i++) {
+        const hint = out[i];
+        if (typeof hint !== 'string') {
+          bad?.(p.name, `hint ${i + 1} is not a string (${typeof hint})`);
+          break;
+        }
+        const cap = splitHint(hint).cap;
+        if (caps && !caps.has(cap)) {
+          bad?.(p.name, `hint ${i + 1} names no key${cap ? ` (${cap})` : ''}`);
+          break;
+        }
+      }
+      return out.filter((h) => typeof h === 'string');
     } catch (e) {
-      onThrow?.(p.name, e);
+      bad?.(p.name, (e as Error)?.message ?? String(e));
       return [];
     }
   });
@@ -161,7 +213,7 @@ export function composeFooterHints(
   plugins: PluginShape[] = [],
   apiMap: Record<string, unknown> = {},
   keys: Record<string, string[]> = {},
-  onThrow?: (name: string, e: unknown) => void,
+  bad?: (name: string, why: string) => void,
 ): string[] {
   // Bindings are drawn as CAPS (`bindingGlyph`), and an unbound action (config can
   // set `[]`) gets no hint at all — falling back to the default letter instead would
@@ -173,8 +225,8 @@ export function composeFooterHints(
   const hints: string[] = [...hint('commandLine', 'commands'), ...hint('quit', 'quit')];
   // "flush cache" is offered only while a plugin that keeps something in the cache
   // is on screen — the chat's own hint must not advertise a cache it never fills.
-  if (cacheInPlay(plugins, apiMap)) hints.push(...hint('clearCache', 'flush cache'));
-  return [...hints, ...keycapHints(plugins, apiMap, onThrow)];
+  if (cacheInPlay(plugins, apiMap, keys, bad)) hints.push(...hint('clearCache', 'flush cache'));
+  return [...hints, ...keycapHints(plugins, apiMap, keys, bad)];
 }
 
 // Merges hotkeys by directive Model B: the host base (HOST_DEFAULT_KEYS) + each

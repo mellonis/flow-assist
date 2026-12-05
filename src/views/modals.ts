@@ -43,7 +43,7 @@ import { nextGrapheme, rowIndexAt, wrapText } from '@flowtty/core';
 // The inline piece of ONE line of text (the `Span` named below is the local type of a
 // laid-out markdown span, not the component).
 import { Span as TextSpan } from '@flowtty/react';
-import { bindingGlyph, canonicalBinding, keyGlyph } from '../playback/keys.js';
+import { bindingGlyph, drawnCaps, keyGlyph, splitHint } from '../playback/keys.js';
 import { diffPanelLayout } from '../runtime/panel-layout.js';
 import type { CompletionList } from '../config/commandline.js';
 import { redactSecrets } from '../assistant/secrets.js';
@@ -4375,19 +4375,12 @@ export function renderHelp({
   const inner = boxW - 4;
   const bound = Object.entries(keys).map(([action, binding]) => ({ action, cap: bindingGlyph(binding), label: actionLabel(action) })).filter((k) => k.cap);
   const anywhere = HOST_ACTIONS.map((a) => bound.find((k) => k.action === a)).filter((k): k is (typeof bound)[number] => !!k);
-  // Every cap a bound action draws. A hint row names a KEY, so its leading cap must be
-  // one the key map stands behind — a plugin's `host.keyCap` draw always is, while a
-  // status (`◆ 2 new`) or a misspelled string names no key: the contract says a hint
-  // whose action is unbound shows no hint at all, and neither does one here.
-  const caps = new Set<string>();
-  for (const binding of Object.values(keys)) {
-    const whole = bindingGlyph(binding);
-    if (whole) caps.add(whole);
-    for (const name of canonicalBinding(binding)) {
-      const one = keyGlyph(name);
-      if (one) caps.add(one);
-    }
-  }
+  // Every cap a bound action draws (`drawnCaps`). A hint row names a KEY, so its
+  // leading cap must be one the key map stands behind — a plugin's `host.keyCap` draw
+  // always is, while a status (`◆ 2 new`) or a misspelled string names no key: the
+  // contract says a hint whose action is unbound shows no hint at all, and neither
+  // does one here.
+  const caps = drawnCaps(keys);
   // The screen's own keys: one row per answered hint string, as the footer draws it.
   // A cap speaks once and for one row — the doors above name theirs, and an answer
   // naming a door's cap again would teach the same key twice, in two voices. An entry
@@ -4396,9 +4389,7 @@ export function renderHelp({
   const hinted: { cap: string; label: string }[] = [];
   for (const hint of keyHints) {
     if (typeof hint !== 'string') continue;
-    const at = hint.indexOf(' ');
-    const cap = (at < 0 ? hint : hint.slice(0, at)).trim();
-    const label = at < 0 ? '' : hint.slice(at + 1).trim();
+    const { cap, label } = splitHint(hint);
     if (!cap || !caps.has(cap) || spoken.has(cap)) continue;
     spoken.add(cap);
     hinted.push({ cap, label });

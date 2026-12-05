@@ -178,6 +178,32 @@ export function firstGlyph(binding: string | string[] | null | undefined): strin
   return first === undefined ? '' : keyGlyph(first);
 }
 
+// Every cap a bound action draws: a whole binding as `bindingGlyph` joins it (`⏎/␣`)
+// and each of its keys as `keyGlyph` (`⏎`, `␣`). A hint names a KEY: one whose cap is
+// not here names nothing the host stands behind — a `host.keyCap` draw always is one.
+export function drawnCaps(keys: Record<string, string[]> | undefined): Set<string> {
+  const caps = new Set<string>();
+  for (const binding of Object.values(keys ?? {})) {
+    const whole = bindingGlyph(binding);
+    if (whole) caps.add(whole);
+    for (const name of canonicalBinding(binding)) {
+      const one = keyGlyph(name);
+      if (one) caps.add(one);
+    }
+  }
+  return caps;
+}
+
+// A hint is its cap and its label (`B board` → `B`, `board`): the cap is the first
+// word, and a hint that names no key (`''`, a sentence) has none. The footer draws the
+// string as it is; the help lists a row per cap (src/views/modals.ts) and the keycaps
+// seam judges the cap (src/loader/registry.ts).
+export function splitHint(hint: string): { cap: string; label: string } {
+  const at = hint.indexOf(' ');
+  const cap = (at < 0 ? hint : hint.slice(0, at)).trim();
+  return { cap, label: at < 0 ? '' : hint.slice(at + 1).trim() };
+}
+
 // Host base of key bindings: only the shared/navigation actions the host keeps.
 // Domain actions (log/bookmarks/filters/tags/...) are declared by each plugin in
 // its own `keys` field instead — the plugin registers its own hotkeys, with a
