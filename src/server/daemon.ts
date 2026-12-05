@@ -490,8 +490,14 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
         spec.toolGroups = c.toolGroups as string[];
       }
       if (c.skills !== undefined) {
-        if (!Array.isArray(c.skills) || c.skills.some((k) => !k || typeof k !== 'object' || (['id', 'source', 'path', 'hash', 'framed'] as const).some((f) => typeof (k as Record<string, unknown>)[f] !== 'string'))) return 'startChild: skills must carry id, source, path, hash and framed';
-        spec.skills = c.skills as StartChildSpec['skills'];
+        if (!Array.isArray(c.skills)) return 'startChild: skills must carry id, source, path, hash and framed';
+        const skills: SkillSend[] = [];
+        for (const k of c.skills) {
+          const skill = skillOf(k, 'startChild: skills must carry id, source, path, hash and framed');
+          if (typeof skill === 'string') return skill;
+          skills.push(skill);
+        }
+        spec.skills = skills;
       }
       if (c.agent !== undefined) {
         const a = c.agent as Record<string, unknown> | null;
@@ -1413,10 +1419,20 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       }
     };
 
-    const server = Bun.listen({
+    // `Bun.listen` creates the socket, so the umask is what makes it 0600 from birth — the
+    // chmod below states it for a file that already existed. The umask is process-wide and
+    // is put back at once; a file creation elsewhere in this window is the listener's own.
+    const umask = process.umask(0o177);
+    let server: ReturnType<typeof Bun.listen>;
+    try {
+      server = Bun.listen({
       unix: socket,
       socket: {
         open(conn) {
+          // One peer's outbound lines. The queue is unbounded: a peer is this user's own
+          // socket, and a client that stops reading is that user's own process. A bound is
+          // a later decision (what to drop, and what to tell the peer) — the exposure is
+          // named here rather than left silent.
           const queue: Uint8Array[] = [];
           let gone = false;
           // A refused handshake's line is the last thing this connection hears or says:
@@ -1468,7 +1484,10 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
         close(conn) { conn.data?.leave(); },
         error(conn) { conn.data?.leave(); },
       },
-    });
+      });
+    } finally {
+      process.umask(umask);
+    }
     // The person's own account only, as every file the host keeps: the socket is 0600.
     fs.chmodSync(socket, 0o600);
     console.error(`flow-assist serve: listening on ${socket}`);
@@ -1809,18 +1828,36 @@ function sendOpts(raw: unknown): { steered?: boolean; fromInbox?: boolean; skill
   const opts: { steered?: boolean; fromInbox?: boolean; skill?: SkillSend } = {};
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     if (key === 'steered' || key === 'fromInbox') {
-      if (value === true) opts[key] = true;
+      // The wire refuses a wrong kind rather than reading it as false: a flag sent as a
+      // string is a caller bug, and silencing it would send the message the other way.
+      if (typeof value !== 'boolean') return `send: opts.${key} must be true or false`;
+      if (value) opts[key] = true;
       continue;
     }
     if (key === 'skill') {
-      const skill = value as Record<string, unknown> | null;
-      if (!skill || ['id', 'source', 'path', 'hash', 'framed'].some((f) => typeof skill[f] !== 'string')) {
-        return 'send: skill must carry its id, source, path, hash and framed body';
-      }
-      opts.skill = { id: skill.id as string, source: skill.source as string, path: skill.path as string, hash: skill.hash as string, framed: skill.framed as string };
+      const skill = skillOf(value, 'send: skill must carry its id, source, path, hash and framed body');
+      if (typeof skill === 'string') return skill;
+      opts.skill = skill;
       continue;
     }
     return `send opts.${key} is unavailable over the daemon`;
   }
   return opts;
+}
+
+// The fields a `/skill` body carries, as `SkillSend` declares them.
+const SKILL_FIELDS = ['id', 'source', 'path', 'hash', 'framed'] as const satisfies readonly (keyof SkillSend)[];
+
+// One skill body off the wire: every field is a string, and the shape is `protocol.ts`'s
+// own `SkillSend` — the daemon's validation and the type cannot name different fields.
+function skillOf(value: unknown, why: string): SkillSend | string {
+  const skill = value as Record<string, unknown> | null;
+  if (!skill || typeof skill !== 'object' || SKILL_FIELDS.some((f) => typeof skill[f] !== 'string')) return why;
+  return {
+    id: skill.id as string,
+    source: skill.source as string,
+    path: skill.path as string,
+    hash: skill.hash as string,
+    framed: skill.framed as string,
+  };
 }
