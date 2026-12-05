@@ -9,6 +9,7 @@
 import { redactSecrets } from '../assistant/secrets.js';
 import type { WorkOwner } from '../runtime/background-work.js';
 import type { ScreenResult } from '../runtime/screens.js';
+import { parseScreenId } from '../runtime/screen-id.js';
 import { restartCost, startedHHMM } from '../runtime/daemon-compare.js';
 
 // One open request, as it crosses the event stream. `plugin` is the screen's key
@@ -43,8 +44,7 @@ export interface DaemonSkips {
 // tool (`<plugin>:<name>`); the plugin it names is what is matched.
 export function skippedCoach(skips: DaemonSkips | undefined, requested: string): string {
   if (!skips) return '';
-  const at = requested.indexOf(':');
-  const name = at > 0 ? requested.slice(0, at) : requested;
+  const name = parseScreenId(requested)?.plugin ?? requested;
   const why = skips.skipped.get(name);
   return why === undefined ? '' : `${name} is not loaded — skipped at ${startedHHMM(skips.startedAt)}: ${why}. Ask the person to run \`serve --restart\`${restartCost}.`;
 }
