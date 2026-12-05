@@ -652,9 +652,10 @@ export interface BrainClient {
   // what it missed as of now; what follows arrives on the event stream.
   attach(): Promise<Attached>;
   // The daemon's own load report — when it booted and what its loader kept and skipped —
-  // as the last `attach` answer that carried one said it; an answer without one leaves it
-  // as it was. `undefined` is no daemon to report from: the in-process client (the tools
-  // in use are the host's own), and a daemon whose answers carry none.
+  // as the last `attach` answer said it: every answer decides for the daemon that sent
+  // it, so an answer carrying none clears this to `undefined`. `undefined` therefore
+  // reads as "the daemon I am talking to reports nothing", and every surface it feeds
+  // stays silent: words of a gone daemon are never spoken over the one on the wire.
   daemonReport(): DaemonReport | undefined;
   // The live stream: rows as they are drawn, a turn's end, what waits for the person, a
   // toast the host raised. A subscription hears the rows a conversation holds when it

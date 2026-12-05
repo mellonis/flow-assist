@@ -303,8 +303,9 @@ export class SocketBrainClient implements BrainClient {
   private generation = 0;
   private ending = false;
   private snap: BrainSnapshot = emptySnapshot();
-  // The daemon's load report, kept from the last `attach` answer that carried one: what
-  // its loader kept and skipped, and when it booted.
+  // The daemon's load report, as the last `attach` answer said it: every answer decides
+  // for the daemon that sent it — one carrying the report takes it up, one carrying none
+  // leaves this client silent.
   private daemon: DaemonReport | undefined;
   // The transcript each conversation carries, as the `rows` pushes and `attach` say it:
   // the cache `draw` reads by identity (a list replaced when the conversation replaces
@@ -410,20 +411,22 @@ export class SocketBrainClient implements BrainClient {
 
   // The brain's answer to a read: its conversations and the rows each holds, taken into
   // the caches `draw` serves. The transcript entries are the answer's own lists — a
-  // screen's array moves with them exactly when the brain replaces the list it names. An
-  // answer carrying the daemon's load report replaces the kept one; an answer carrying
-  // none leaves it standing, so a daemon that never sends a report keeps this silent.
+  // screen's array moves with them exactly when the brain replaces the list it names. The
+  // daemon's load report is taken per answer, exactly as the frame carries it: a frame
+  // carrying none (or a malformed `null`) leaves the attachment without one and CLEARS
+  // the kept report — the daemon on the wire now reports nothing, and words of a daemon
+  // that is gone are never spoken over it.
   private applyAttached(got: Record<string, unknown>): Attached {
-    const attached: Attached = { conversations: (got.conversations as ConversationInfo[]) ?? [], rows: (got.rows as Array<{ id: string; rows: RowData[] }>) ?? [], ...(got.daemon !== undefined ? { daemon: got.daemon as DaemonReport } : {}) };
-    this.daemon = attached.daemon ?? this.daemon;
+    const attached: Attached = { conversations: (got.conversations as ConversationInfo[]) ?? [], rows: (got.rows as Array<{ id: string; rows: RowData[] }>) ?? [], ...(got.daemon ? { daemon: got.daemon as DaemonReport } : {}) };
+    this.daemon = attached.daemon;
     this.snap = { conversations: attached.conversations };
     for (const entry of attached.rows) this.rowsById.set(entry.id, entry.rows);
     this.tell();
     return attached;
   }
 
-  // The daemon's own load report, as the last `attach` answer that carried one said it.
-  // `undefined` until one does: there is no daemon face to speak of before then.
+  // The daemon's own load report, as the last `attach` answer said it. `undefined` is the
+  // daemon this client speaks to reporting nothing — never a report kept from another.
   daemonReport(): DaemonReport | undefined { return this.daemon; }
 
   // ── the write side
