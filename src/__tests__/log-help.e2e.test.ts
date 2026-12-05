@@ -1,12 +1,25 @@
 // The log and the help, as a person meets them.
 import { afterEach, expect, test } from 'bun:test';
 import { ScriptedModel, bootApp, settle } from './helpers/scripted';
+import { keyGlyph } from '../playback/keys.js';
+import { cellWidth } from '../cells.js';
+import { LOG_MAX_LINES } from '../runtime/services/log.js';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
 afterEach(() => { globalThis.fetch = realFetch; });
 
 const footer = (ui: { backend: { lastFrame: string } }) => ui.backend.lastFrame.split('\n').filter((r) => r.trim()).at(-1) ?? '';
+
+// One log line per terminal row (`wrap: 'truncate'`), each line naming its own index,
+// so a frame says which rows of the log it shows and how the window moved.
+const logEntry = (i: number) => `log-${String(i).padStart(3, '0')} entry`;
+const fillLog = (ui: { services: { pushLog: (line: string) => void } }, n = 40) => {
+  for (let i = 0; i < n; i++) ui.services.pushLog(logEntry(i));
+};
+const shown = (frame: string): number[] => [...frame.matchAll(/log-(\d{3})\b/g)].map((m) => Number(m[1]));
+const topLine = (frame: string): number | null => { const s = shown(frame); return s.length ? Math.min(...s) : null; };
+const bottomLine = (frame: string): number | null => { const s = shown(frame); return s.length ? Math.max(...s) : null; };
 
 test('the footer says `L` opens the log — and stops saying it while the log is open', async () => {
   const ui = await bootApp(new ScriptedModel(), 100, 26);
@@ -78,5 +91,270 @@ test(':help shows keys and commands, inside the screen, each command once', asyn
   expect(ui.backend.lastFrame).toContain('keycaps [on|off]');
   await ui.press('escape');
   expect(ui.backend.lastFrame).not.toContain('╭─ Help');
+  ui.app.unmount();
+});
+
+test('the wheel scrolls the log window, a flick runs its count', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  fillLog(ui);
+  await ui.press('L');
+  expect(ui.backend.lastFrame).toContain('╭─ Log');
+  const before = topLine(ui.backend.lastFrame);
+  expect(before).not.toBeNull();
+  // The key carries the run length as `count`: one notch is one wheel step (3 rows),
+  // a flick runs the step once per notch — 9 rows here, not 3.
+  ui.backend.press({ name: 'wheelup', count: 3 });
+  await settle();
+  expect(before! - topLine(ui.backend.lastFrame)!).toBe(9);
+  ui.backend.press({ name: 'wheeldown', count: 3 });
+  await settle();
+  expect(topLine(ui.backend.lastFrame)).toBe(before);
+  ui.app.unmount();
+});
+
+test("every key the log's hint row advertises acts", async () => {
+  // The hint is an exact string; every key it names does what its label says — and
+  // at the STEP the label names: the arrows a line, the page keys a page.
+  const CAP = { upDown: `${keyGlyph('up')}${keyGlyph('down')}`, page: `${keyGlyph('pageup')}/${keyGlyph('pagedown')}`, esc: keyGlyph('escape') };
+  const hint = `${CAP.upDown} a line · ${CAP.page} a page · the wheel · Home/End · ${CAP.esc} close`;
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  fillLog(ui);
+  await ui.press('L');
+  expect(ui.backend.lastFrame).toContain(hint);
+  const start = topLine(ui.backend.lastFrame)!;
+  expect(start).toBeGreaterThan(0); // the window rests at the newest lines
+  // One terminal row per log line, so the window's height in rows is on screen.
+  const windowRows = bottomLine(ui.backend.lastFrame)! - start + 1;
+  await ui.press('up');
+  expect(topLine(ui.backend.lastFrame)).toBe(start - 1); // ↑ — one line toward the older
+  await ui.press('down');
+  expect(topLine(ui.backend.lastFrame)).toBe(start); // ↓ — one line back
+  await ui.press('pageup');
+  // PgUp — a page toward the older: the box's page, one row of context kept.
+  expect(topLine(ui.backend.lastFrame)).toBe(start - (windowRows - 1));
+  await ui.press('pagedown');
+  expect(topLine(ui.backend.lastFrame)).toBe(start); // PgDn — a page back
+  await ui.press('home');
+  expect(topLine(ui.backend.lastFrame)).toBe(0); // Home — the first line
+  await ui.press('end');
+  expect(topLine(ui.backend.lastFrame)).toBe(start); // End — the newest line, at the bottom
+  expect(bottomLine(ui.backend.lastFrame)).toBe(39);
+  await ui.press('escape');
+  expect(ui.backend.lastFrame).not.toContain('╭─ Log'); // Esc closes
+  ui.app.unmount();
+});
+
+test('the empty log keeps its message, and a 3-row frame shows a scrollbar without crashing', async () => {
+  // Wide enough for the whole empty message on its one row.
+  const ui = await bootApp(new ScriptedModel(), 130, 22);
+  await ui.press('L');
+  expect(ui.backend.lastFrame).toContain('Nothing has happened yet — tool calls, background tasks and errors land here.');
+  await ui.press('escape');
+  ui.app.unmount();
+
+  // A terminal this short leaves the frame a window of three rows, scrollbar included.
+  const tiny = await bootApp(new ScriptedModel(), 60, 13);
+  fillLog(tiny);
+  await tiny.press('L');
+  const rows = tiny.backend.lastFrame.split('\n');
+  const at = rows.findIndex((r) => r.includes('╭─ Log'));
+  expect(at).toBeGreaterThanOrEqual(0);
+  const end = rows.slice(at).findIndex((r) => r.includes('╰'));
+  const box = rows.slice(at, at + end + 1);
+  expect(box.filter((r) => /log-\d{3}/.test(r)).length).toBe(3);
+  expect(box.join('\n')).toMatch(/[█│]/);
+  tiny.app.unmount();
+
+  // A huge terminal: the frame is as tall as what it holds, and nothing divides by zero.
+  const huge = await bootApp(new ScriptedModel(), 100, 120);
+  fillLog(huge);
+  await huge.press('L');
+  expect(huge.backend.lastFrame).toContain('╭─ Log · 40');
+  expect(shown(huge.backend.lastFrame).length).toBe(40);
+  huge.app.unmount();
+});
+
+test('an open log holds the keyboard', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  fillLog(ui);
+  await ui.press('L');
+  const start = topLine(ui.backend.lastFrame)!;
+  // `:` over the open log opens nothing: the modal swallows the keyboard the way
+  // `:help` does, so no command line can take the window's keys.
+  await ui.press(':');
+  await ui.type('m');
+  expect(ui.backend.lastFrame).not.toMatch(/: m/);
+  expect(ui.backend.lastFrame).toContain('╭─ Log');
+  // A key the window owns still scrolls it, and the closing keys still close it.
+  await ui.press('up');
+  expect(topLine(ui.backend.lastFrame)).toBe(start - 1);
+  await ui.press('q');
+  expect(ui.backend.lastFrame).not.toContain('╭─ Log');
+  ui.app.unmount();
+});
+
+test("the log's hint fits its frame — the full line where it fits, the compact below", async () => {
+  const CAP = { upDown: `${keyGlyph('up')}${keyGlyph('down')}`, page: `${keyGlyph('pageup')}/${keyGlyph('pagedown')}`, esc: keyGlyph('escape') };
+  const full = `${CAP.upDown} a line · ${CAP.page} a page · the wheel · Home/End · ${CAP.esc} close`;
+  const compact = `${CAP.upDown} line · ${CAP.page} page · the wheel · ${CAP.esc} close`;
+  // The threshold is the full line's own width, in the frame's inner cells (the
+  // frame is 7/10 of the terminal, less the border and the padding around the rows).
+  const fullCells = cellWidth(full);
+  expect(fullCells).toBe(63);
+  expect(Math.floor(96 * 0.7) - 4).toBe(fullCells); // the last width that shows it whole
+  const wide = await bootApp(new ScriptedModel(), 96, 22);
+  fillLog(wide, 3);
+  await wide.press('L');
+  expect(wide.backend.lastFrame).toContain(full);
+  expect(wide.backend.lastFrame).not.toContain(compact);
+  wide.app.unmount();
+  const narrow = await bootApp(new ScriptedModel(), 95, 22);
+  fillLog(narrow, 3);
+  await narrow.press('L');
+  expect(narrow.backend.lastFrame).toContain(compact);
+  expect(narrow.backend.lastFrame).not.toContain(full);
+  narrow.app.unmount();
+});
+
+test('a chord over the open log is swallowed whole — it neither scrolls nor reaches the chat', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'ok' }]);
+  const ui = await bootApp(model, 160, 40, undefined, undefined, { chatMode: 'panel' });
+  // The chat is docked beside the plugin's side, which keeps the keys; seed its
+  // prompt history so a leak would be visible in the field.
+  ui.backend.press({ name: ']', ctrl: true });
+  await settle(4);
+  await ui.type('hello');
+  await ui.press('return');
+  await settle(16);
+  ui.backend.press({ name: ']', ctrl: true });
+  await settle(4);
+  await ui.press('L');
+  expect(ui.backend.lastFrame).toContain('╭─ Log');
+  const before = topLine(ui.backend.lastFrame)!;
+  const field = () => (ui.backend.lastFrame.split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '');
+  // A chorded name is a different key: `ctrl+up` scrolls nothing and recalls no
+  // prompt line into the field beneath the modal; `shift+down` the same.
+  for (const key of [{ name: 'up', ctrl: true }, { name: 'down', shift: true }]) {
+    ui.backend.press(key);
+    await settle(4);
+    expect(ui.backend.lastFrame).toContain('╭─ Log');
+    expect(topLine(ui.backend.lastFrame)).toBe(before);
+    expect(field()).not.toContain('hello');
+  }
+  // The closing boundary is plain keys too: a chorded `q` swallows without closing,
+  // and the plain one still closes.
+  ui.backend.press({ name: 'q', ctrl: true });
+  await settle(4);
+  expect(ui.backend.lastFrame).toContain('╭─ Log');
+  await ui.press('q');
+  expect(ui.backend.lastFrame).not.toContain('╭─ Log');
+  ui.app.unmount();
+}, 15_000);
+
+test('new lines follow while the person rests at the end', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  fillLog(ui);
+  await ui.press('L');
+  // The window opens on the newest entries and rests there.
+  expect(bottomLine(ui.backend.lastFrame)).toBe(39);
+  // Three lines land while the person rests at the end — the view is pulled with
+  // them, with no key and no wheel: the newest line is on screen.
+  for (let i = 40; i < 43; i++) ui.services.pushLog(logEntry(i));
+  await settle();
+  expect(bottomLine(ui.backend.lastFrame)).toBe(42);
+  ui.app.unmount();
+});
+
+test('scrolled up, the person keeps their place while lines arrive', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  fillLog(ui);
+  await ui.press('L');
+  const resting = topLine(ui.backend.lastFrame)!;
+  for (let i = 0; i < 5; i++) await ui.press('up');
+  const held = topLine(ui.backend.lastFrame)!;
+  expect(held).toBe(resting - 5); // five rows up from the end
+  for (let i = 40; i < 43; i++) ui.services.pushLog(logEntry(i));
+  await settle();
+  // The window shows the same top line as before the push: the person's place holds,
+  // and the newest line is not dragged into view over what they are reading.
+  expect(topLine(ui.backend.lastFrame)).toBe(held);
+  expect(shown(ui.backend.lastFrame)).not.toContain(42);
+  ui.app.unmount();
+});
+
+test('back at the end, the list follows again', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  fillLog(ui);
+  await ui.press('L');
+  for (let i = 0; i < 5; i++) await ui.press('up');
+  for (let i = 40; i < 43; i++) ui.services.pushLog(logEntry(i));
+  await settle();
+  // End brings the view back to the newest lines — and brings following with it.
+  await ui.press('end');
+  expect(bottomLine(ui.backend.lastFrame)).toBe(42);
+  ui.services.pushLog(logEntry(43));
+  await settle();
+  expect(bottomLine(ui.backend.lastFrame)).toBe(43);
+  ui.app.unmount();
+});
+
+test('the title counter says which lines the window shows', async () => {
+  // N lines in a window of R rows: at the top-most scroll the title counts the
+  // window's place over the whole log.
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  fillLog(ui);
+  await ui.press('L');
+  await ui.press('home');
+  const rows = shown(ui.backend.lastFrame).length;
+  expect(rows).toBeLessThan(40); // the window holds only part of the log
+  expect(ui.backend.lastFrame).toContain(`Log · 1–${rows} of 40`);
+  ui.app.unmount();
+  // When everything fits there is no window to count by: the total is the title.
+  const fits = await bootApp(new ScriptedModel(), 100, 22);
+  fillLog(fits, 3);
+  await fits.press('L');
+  expect(fits.backend.lastFrame).toContain('Log · 3');
+  expect(fits.backend.lastFrame).not.toContain(' of 3');
+  fits.app.unmount();
+});
+
+test('the log keeps following past the ring cap', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  // Push PAST the ring's cap: it keeps LOG_MAX_LINES lines and drops the head, so the
+  // buffer's length stops rising while the log plainly grows — the follow cannot be
+  // told by length any more. This pin holds the OUTCOME (the window follows at the
+  // cap); the growth signal itself is pinned at the service seam
+  // (`runtime/services/__tests__/log.test.ts`) — the ring's head-shift can carry the
+  // view to the end on its own, so this test alone would pass with the signal dead.
+  const ringLine = (i: number) => `ring-${String(i).padStart(4, '0')} entry`;
+  for (let i = 0; i <= LOG_MAX_LINES; i++) ui.services.pushLog(ringLine(i));
+  await settle();
+  await ui.press('L');
+  // The window opens on the newest kept line, at the end.
+  expect(ui.backend.lastFrame).toContain(ringLine(LOG_MAX_LINES));
+  // One more line arrives while the person rests at the end — capped or not, the
+  // newest line is on screen without a key.
+  ui.services.pushLog(ringLine(LOG_MAX_LINES + 1));
+  await settle();
+  expect(ui.backend.lastFrame).toContain(ringLine(LOG_MAX_LINES + 1));
+  ui.app.unmount();
+}, 60_000);
+
+test('an entry with a newline is one row, and the count counts it as one', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  // The first entry breaks across two source lines; every entry still draws one row.
+  ui.services.pushLog('log-000 first\nsecond');
+  for (let i = 1; i < 40; i++) ui.services.pushLog(logEntry(i));
+  await settle();
+  await ui.press('L');
+  await ui.press('home');
+  const frame = ui.backend.lastFrame;
+  // The break is cut to a space: both halves on the entry's own row…
+  expect(frame).toMatch(/log-000 first second/);
+  // …and the rows on screen are still one per entry: the counter's `1–R` counts
+  // exactly the stamped rows the window draws.
+  const rows = frame.split('\n').filter((r) => /\d\d:\d\d:\d\d log-/.test(r)).length;
+  expect(frame).toContain(`Log · 1–${rows} of 40`);
   ui.app.unmount();
 });

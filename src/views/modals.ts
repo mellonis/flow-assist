@@ -54,6 +54,7 @@ import {
   Shimmer,
   Text,
   useHover,
+  useInput,
   layoutMarkdown,
   layoutMarkdownDetailed,
   caretPosition,
@@ -4181,9 +4182,12 @@ const frame = (m: Record<string, string | undefined>, title: string, extra: Reco
 // carries the background's colour, the model-round bookkeeping is dim, and the time
 // stamp is always quiet so the message is what the eye lands on.
 function logLine(line: string, m: Record<string, string | undefined>, errorColor?: string, bgColor?: string) {
-  const at = /^(\d\d:\d\d:\d\d) ([\s\S]*)$/.exec(line);
+  // One entry is one row: a break inside an entry would split it across rows and the
+  // counter's row arithmetic (a row is a line) with it. Cut the breaks to a space.
+  const oneRow = line.replace(/[\r\n]+/g, ' ');
+  const at = /^(\d\d:\d\d:\d\d) ([\s\S]*)$/.exec(oneRow);
   const stamp = at ? at[1] : '';
-  const text = at ? at[2]! : line;
+  const text = at ? at[2]! : oneRow;
   const failed = /error|failed|⚠|denied|declined/i.test(text);
   const quiet = /^\[round \d+\]/.test(text);
   const color = failed ? errorColor : /^\[bg\]/.test(text) ? bgColor : text.startsWith('⏰') ? m.warn : m.text;
@@ -4198,32 +4202,107 @@ export function renderLogModal({
   height,
   theme,
   logs,
-  logModalRows,
-  logScroll,
+  revision,
 }: {
   width: number;
   height: number;
   theme: Theme | undefined;
   logs: string[];
-  logModalRows: number;
-  logScroll: number;
+  // The log's append counter (`LogService.revision`): what says the log GREW. The
+  // buffer's length stops rising at the ring's cap (`LOG_MAX_LINES`, the head dropped
+  // from then on), and identical texts make a tail check guess — the counter counts
+  // appends and never lies.
+  revision: number;
 }) {
+  // The window is one ScrollBox: PgUp/PgDn and the wheel are the box's own, and
+  // ↑/↓/Home/End are this view's (`useInput` below) — one scroll engine under every
+  // key the hint names. The plugin calls this view on every render whatever is open,
+  // so these hooks keep one order: the box lives only in the tree the open modal shows.
+  const box = useRef<ScrollBoxHandle | null>(null);
+  const metrics = useRef<ScrollMetrics | null>(null);
+  // The title's counter: which rows of the log the window covers. One log line per
+  // terminal row, so the box's rows ARE the log's lines.
+  const [view, setView] = useState<{ top: number; rows: number } | null>(null);
+  // The window opens on the newest entries and rests there until the person scrolls.
+  // `onMetrics` fires once after mount with the box's final measure, which is what
+  // `scrollToEnd` needs to land on the last row.
+  const landed = useRef(false);
+  // The log revision the last measure saw: a rise since then is new lines arriving —
+  // what following acts on. A scroll move reports through `onScroll`, not a measure,
+  // so it never eats growth.
+  const seen = useRef(0);
+  // Whether the view rides the newest lines. A scroll move sets it from the fresh
+  // metrics: `scrollTop >= maxScrollTop` is resting at the end, and only there do new
+  // lines pull the view with them. Anywhere else the person's place holds — which the
+  // top-anchored box keeps by itself as the rows grow below (growth preservation is
+  // the freeze's job, not a second scroll engine's).
+  const follow = useRef(true);
+  const see = (x: ScrollMetrics) => {
+    metrics.current = x;
+    follow.current = x.scrollTop >= x.maxScrollTop;
+    setView((v) => (v && v.top === x.scrollTop && v.rows === x.viewportHeight ? v : { top: x.scrollTop, rows: x.viewportHeight }));
+  };
+  // A measure is where growth meets following: the rows below changed, or the box
+  // mounted. Every branch leaves through `scrollToEnd`'s own `onScroll` or `see`,
+  // so the view state is never left one move behind.
+  const measured = (x: ScrollMetrics) => {
+    metrics.current = x;
+    const grew = revision > seen.current;
+    seen.current = revision;
+    if (!landed.current) {
+      landed.current = true;
+      box.current?.scrollToEnd();
+      return;
+    }
+    if (grew && follow.current) {
+      // New lines arrived while the view rests at the end: they pull it with them,
+      // against THIS measure's maximum, so the newest line is in the next paint.
+      box.current?.scrollToEnd();
+      return;
+    }
+    see(x);
+  };
+  // A closed window has no box mounted; the next open lands at the end again.
+  useEffect(() => { if (!box.current) landed.current = false; });
+  // The arrows and the ends, one row or one end per press — never while a modifier is
+  // held (a chord is a different key). Unmounted box, no act and no key consumed:
+  // a closed log hears nothing.
+  useInput((key) => {
+    if (!box.current || !metrics.current || key.ctrl || key.meta || key.shift) return;
+    if (key.name === 'up') { box.current.scrollTo(Math.max(0, metrics.current.scrollTop - 1)); return true; }
+    if (key.name === 'down') { box.current.scrollTo(Math.min(metrics.current.maxScrollTop, metrics.current.scrollTop + 1)); return true; }
+    if (key.name === 'home') { box.current.scrollToStart(); return true; }
+    if (key.name === 'end') { box.current.scrollToEnd(); return true; }
+    return;
+  });
   const m = theme?.log ?? {};
+  // The title counts the window's place over the whole log — `1–12 of 40` at the
+  // top-most scroll — and drops to the bare total when everything fits: with no
+  // window past the fold there is nothing left to count by rows.
   const total = logs.length;
-  const maxScroll = Math.max(0, total - logModalRows);
-  const scroll = Math.min(logScroll, maxScroll);
-  const start = Math.max(0, total - logModalRows - scroll);
-  const visible = logs.slice(start, start + logModalRows);
-  const more = total > visible.length;
-  const title = more ? `Log · ${start + 1}–${start + visible.length} of ${total}` : total ? `Log · ${total}` : 'Log';
+  const top = view?.top ?? 0;
+  const rows = view?.rows ?? 0;
+  const title = !total ? 'Log'
+    : rows === 0 || total <= rows ? `Log · ${total}`
+    : `Log · ${Math.min(top + 1, total)}–${Math.min(top + rows, total)} of ${total}`;
+  // Two hint widths, as the family trims its rows: the full line names every step of
+  // every key; on a frame too narrow for it the compact line names the keys still —
+  // minus the ends, which act at every width. The threshold is the full line's width
+  // in the frame's inner cells: a hint cut mid-promise says less than the short line
+  // whole.
+  const frameW = Math.max(40, Math.floor(width * 0.7));
+  const hintFull = `${CAP.upDown} a line · ${CAP.page} a page · the wheel · Home/End · ${CAP.esc} close`;
+  const hint = cellWidth(hintFull) <= frameW - 4 ? hintFull : `${CAP.upDown} line · ${CAP.page} page · the wheel · ${CAP.esc} close`;
   return h(Box, overlay(width, height),
     // As tall as what it holds: a fixed frame would leave two lines sitting in a box made for forty.
-    h(Box, frame(m, title, { width: Math.max(40, Math.floor(width * 0.7)), paddingY: 1, gap: 1 }),
-      h(Box, { flexDirection: 'column' },
-        visible.length
-          ? visible.map((line, index) => h(Box, { key: start + index, flexDirection: 'row' }, logLine(line, m, theme?.base?.danger, theme?.chat?.bgAccent)))
+    h(Box, frame(m, title, { width: frameW, maxHeight: height - 4, paddingY: 1, gap: 1 }),
+      // The lines scroll inside the frame; the scrollbar is how a person learns the
+      // log goes on above and below. Each line keeps its own row and its own colour.
+      h(ScrollBox, { flexGrow: 1, flexShrink: 1, flexDirection: 'column', scrollbar: true, ref: box, onScroll: (_o: number, x: ScrollMetrics) => see(x), onMetrics: measured },
+        logs.length
+          ? logs.map((line, index) => h(Box, { key: index, flexDirection: 'row' }, logLine(line, m, theme?.base?.danger, theme?.chat?.bgAccent)))
           : h(Text, { dim: true }, 'Nothing has happened yet — tool calls, background tasks and errors land here.')),
-      h(Text, { dim: true, selectable: false }, `${more ? `${CAP.upDown} ${CAP.page} scroll · Home/End · ` : ''}${CAP.esc} close`),
+      h(Text, { dim: true, selectable: false }, hint),
     ),
   );
 }

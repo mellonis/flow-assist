@@ -43,6 +43,10 @@ export interface LogService {
   append(entry: string): void;
   // Return the current in-memory buffer (as an array of lines).
   read(): string[];
+  // A counter that rises by one for every appended line. The buffer's length stops
+  // rising at the ring's cap (`LOG_MAX_LINES`, the head dropped from then on), so
+  // this is what says the log GREW: a reader of `read()` compares it across reads.
+  revision(): number;
   // Empty the in-memory buffer.
   clear(): void;
   // Append a formatted tool-run line to the home log file (with rotation),
@@ -61,6 +65,9 @@ export function createLogService(config: Record<string, unknown> | undefined): L
   const debug = config?.debug as { logTools?: boolean } | undefined;
   const logTools = debug?.logTools === true;
   const buffer: string[] = [];
+  // Total lines ever appended: what `revision()` hands out. It rises even where the
+  // ring has started dropping the head and `read().length` stays flat.
+  let revision = 0;
 
   return {
     append(entry: string): void {
@@ -69,11 +76,16 @@ export function createLogService(config: Record<string, unknown> | undefined): L
       const stamp = [t.getHours(), t.getMinutes(), t.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
       // Every line the log keeps, whoever appends it, has no known secret in it.
       buffer.push(`${stamp} ${redactSecrets(String(entry))}`);
+      revision += 1;
       if (buffer.length > LOG_MAX_LINES) buffer.splice(0, buffer.length - LOG_MAX_LINES);
     },
 
     read(): string[] {
       return buffer;
+    },
+
+    revision(): number {
+      return revision;
     },
 
     clear(): void {
