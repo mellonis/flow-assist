@@ -29,7 +29,7 @@ import type { Conversation } from './conversation.js';
 import { readJournal, type JournalEvent } from './journal.js';
 import { roleStart } from './model-roles.js';
 import type { ConversationRegistry } from './registry.js';
-import { appendRun, markDedupeRecovered, readDedupeSnapshot, readRuns, type DedupeRecord } from './runs-ledger.js';
+import { appendRun, markDedupeRecovered, readDedupeSnapshot, readRuns, readRunsInWriteOrder, type DedupeRecord } from './runs-ledger.js';
 import { redactSecrets } from './secrets.js';
 import { acquireLock, journalPath, listSessions, loadSession, releaseLock, sessionFingerprint, type SessionInfo } from './sessions.js';
 import type { PipelineLaunchSpec, PipelineRecoverOutcome, PipelineSource, RunRow } from '../server/protocol.js';
@@ -230,15 +230,29 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
   const running = new Set<string>();
   const sessions = new Map(listSessions(root).map((info) => [info.id, info]));
   const rowsBySource = new Map<string, RunRow[]>();
+  const writeOrderBySource = new Map<string, RunRow[]>();
   const rowsOf = (sourceKey: string): RunRow[] => {
     let rows = rowsBySource.get(sourceKey);
     if (!rows) { rows = readRuns(sourceKey); rowsBySource.set(sourceKey, rows); }
     return rows;
   };
+  const writeOrderOf = (sourceKey: string): RunRow[] => {
+    let rows = writeOrderBySource.get(sourceKey);
+    if (!rows) { rows = readRunsInWriteOrder(sourceKey); writeOrderBySource.set(sourceKey, rows); }
+    return rows;
+  };
+  // A sweep's own appends (and the trim they run) move the window and the keys' rows: a
+  // later claim in the same sweep reads the ledger as it is now, never the snapshot the
+  // sweep started from.
+  const forgetRows = (sourceKey: string): void => {
+    rowsBySource.delete(sourceKey);
+    writeOrderBySource.delete(sourceKey);
+  };
   const keep = deps.keepRuns();
   const record = (row: RunRow): void => {
     try {
       appendRun(row, keep);
+      forgetRows(row.sourceKey);
       deps.log(`pipeline ${row.dedupeKey}: ${row.summary ?? row.verdict ?? 'open'}`);
     } catch (e) {
       deps.log(`pipeline ${row.dedupeKey}: the runs ledger could not be written: ${redactSecrets(messageOf(e))}`);
@@ -262,17 +276,21 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
     });
   };
   // The ledger can swear a claim's run is still open only while its window reaches the
-  // claim: an open row of the key is the attestation itself, and with none the source's
-  // oldest kept row must not be newer than the claim. A claim past that reach is SILENT —
-  // the window may have rolled its verdict row out — so it is held out by name, never
-  // auto-run and never auto-released.
+  // claim: an open row of the key is the attestation itself. With none, the window reaches
+  // back only to its earliest KEPT row in APPEND order — `appendRun` keeps a suffix of the
+  // writes, so if that row's real append moment is not newer than the claim, every row
+  // written after the claim is still kept, and the key's silence means it never had one.
+  // The append moment is the row's `endedAt`; `startedAt` is when the run LAUNCHED, and a
+  // long run appends its row near the end under that old stamp, so it cannot say where the
+  // window begins. A row whose append moment cannot be read is doubt: doubt holds out by
+  // name — never auto-run, never auto-released.
   const ledgerAttests = (claim: DedupeRecord, openRows: readonly RunRow[]): boolean => {
     if (openRows.length) return true;
-    const rows = rowsOf(claim.sourceKey);
+    const rows = writeOrderOf(claim.sourceKey);
     if (!rows.length) return false;
-    const oldestAt = Date.parse(rows[rows.length - 1]!.startedAt);
+    const appendedAt = rows[0]!.endedAt === undefined ? NaN : Date.parse(rows[0]!.endedAt);
     const claimedAt = Date.parse(claim.at);
-    return Number.isFinite(oldestAt) && Number.isFinite(claimedAt) && oldestAt <= claimedAt;
+    return Number.isFinite(appendedAt) && Number.isFinite(claimedAt) && appendedAt <= claimedAt;
   };
 
   for (const claim of claims) {

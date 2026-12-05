@@ -40,6 +40,7 @@ afterEach(() => {
       'recover-claim-1', 'recover-two-a-1', 'recover-two-b-1', 'recover-handback-1', 'recover-ghost-1',
       'recover-rolled-1', 'recover-cover-1', 'recover-lock-1', 'recover-chain-1', 'recover-mixed-a-1',
       'recover-mixed-b-1', 'recover-role-1', 'recover-rolled-later', 'recover-cover-older',
+      'recover-covered-1', 'recover-covered-long', 'recover-bad-a-1', 'recover-bad-b-1',
     ]);
   } catch { /* no registry */ }
   // The agents directory is the process's host state and outlives this file: leave no
@@ -294,10 +295,12 @@ test("a claim newer than the ledger's oldest row is recovered from the claim", a
   // row: the ledger's window reaches back past the claim, so its silence about the key
   // is attested open — a crash before the first row.
   fs.rmSync(path.join(pipelinesDir(), 'runs'), { recursive: true, force: true });
+  const retiredAt = new Date(Date.parse(claim.at) - 60_000).toISOString();
   appendRun({
     sourceKey: 'person',
     dedupeKey: 'recover-cover-older',
-    startedAt: new Date(Date.parse(claim.at) - 60_000).toISOString(),
+    startedAt: retiredAt,
+    endedAt: retiredAt,
     verdict: 'stopped',
     deferrals: [],
   }, 100);
@@ -339,6 +342,47 @@ test('a finished run whose verdict row is gone is not resurrected', async () => 
   expect('refused' in swept).toBe(true);
   if ('refused' in swept) {
     expect(swept.refused).toContain('recover-rolled-1');
+    expect(swept.refused).toContain('ledger');
+  }
+  await settle();
+  expect(model.requests).toHaveLength(requests);
+});
+
+test('a window-padded ledger is not attestation', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'The tidy is done for now.' }]);
+  const rig = conversationRig(model, { extra: { pipelines: { keepRuns: 1 } } });
+  agentFile('recover-covered');
+  const first = brainOn(rig);
+
+  const out = await first.client.pipelineLaunch(spec('recover-covered', rig.root, 'recover-covered-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => rowOf('recover-covered-1')?.verdict === 'stopped');
+  first.brain.closeAll('exit');
+  const claim = claimOf('recover-covered-1')!;
+
+  // A long run started before the claim but appended its row near the end: its LAUNCH stamp
+  // pads the kept window even though the finished claim's own rows have rolled out. The
+  // window trims by append order, so the kept row's real finish — not its start — is what
+  // can say how far back the window reaches. Reading the old stamp as the append moment is
+  // how a finished run is resurrected.
+  fs.rmSync(path.join(pipelinesDir(), 'runs'), { recursive: true, force: true });
+  appendRun({
+    sourceKey: 'person',
+    dedupeKey: 'recover-covered-long',
+    startedAt: new Date(Date.parse(claim.at) - 600_000).toISOString(),
+    endedAt: new Date(Date.parse(claim.at) + 600_000).toISOString(),
+    verdict: 'stopped',
+    deferrals: [],
+  }, 1);
+  expect(readRuns('person').some((r) => r.dedupeKey === 'recover-covered-1')).toBe(false);
+  const requests = model.requests.length;
+
+  const restarted = brainOn(rig);
+  const swept = await restarted.client.pipelineRecover();
+  expect('refused' in swept).toBe(true);
+  if ('refused' in swept) {
+    expect(swept.refused).toContain('recover-covered-1');
     expect(swept.refused).toContain('ledger');
   }
   await settle();
@@ -506,6 +550,58 @@ test('two dead runs are resumed in one sweep, each once', async () => {
     const done = rows.find((r) => r.recovered === true)!;
     expect(done.verdict).toBe('outcome');
   }
+});
+
+test('one bad candidate does not stop the sweep', async () => {
+  const model = new ScriptedModel();
+  const runA = model.when((req) => firstUser(req).includes('@recover-bad-a'));
+  runA.script([{ hold: true }]);
+  const runB = model.when((req) => firstUser(req).includes('@recover-bad-b'));
+  runB.script([{ hold: true }], [{ tool: 'set_outcome', args: { status: 'done', summary: 'the second run finished' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('recover-bad-a');
+  agentFile('recover-bad-b');
+  const first = brainOn(rig);
+
+  const a = await first.client.pipelineLaunch(spec('recover-bad-a', rig.root, 'recover-bad-a-1'));
+  if ('refused' in a) throw new Error(a.refused);
+  await rig.until(() => runA.held);
+  const b = await first.client.pipelineLaunch(spec('recover-bad-b', rig.root, 'recover-bad-b-1'));
+  if ('refused' in b) throw new Error(b.refused);
+  await rig.until(() => runB.held);
+  await crash(rig, first.brain, 'recover-bad-a-1');
+  await rig.until(() => !!openRow('recover-bad-b-1'));
+
+  // The first restored candidate cannot be prepared: its prep seam throws after the sweep
+  // has taken its lock. The sweep names it and sets it down, then resumes the second.
+  const restarted = brainOn(rig);
+  const original = restarted.brain.registry.restore.bind(restarted.brain.registry);
+  let stubbed = false;
+  (restarted.brain.registry as unknown as { restore: typeof original }).restore = ((...args: Parameters<typeof original>) => {
+    const c = original(...args);
+    if (!stubbed) {
+      stubbed = true;
+      c.setAutoMode = () => { throw new Error('a bad prep seam'); };
+    }
+    return c;
+  }) as typeof original;
+
+  const swept = await restarted.client.pipelineRecover();
+  expect('refused' in swept).toBe(true);
+  if ('refused' in swept) {
+    expect(swept.refused).toContain('recover-bad-a-1');
+    expect(swept.refused).toContain('could not be prepared');
+    expect(swept.refused).toContain(`recovered 1: ${b.sessionId}`);
+  }
+  await rig.until(() => !!rowOf('recover-bad-b-1')?.verdict);
+  expect(rowOf('recover-bad-b-1')!.verdict).toBe('outcome');
+  expect(rowOf('recover-bad-b-1')!.recovered).toBe(true);
+  // The held-out candidate left its claim open for a person and its lock free for another
+  // process: one bad run never strands the session.
+  expect(claimOf('recover-bad-a-1')?.recovered).toBeUndefined();
+  const info = listSessions(rig.sessionsDir!).find((s) => s.id === a.sessionId)!;
+  expect(acquireLock(info.dir, a.sessionId, 'another-process').status).toBe('acquired');
+  releaseLock(info.dir, a.sessionId, 'another-process');
 });
 
 test('a run whose person left keeps handedBack when recovery finishes it', async () => {

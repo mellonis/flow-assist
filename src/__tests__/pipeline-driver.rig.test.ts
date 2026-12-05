@@ -128,6 +128,43 @@ test("a watching person never freezes the ask's no-answer path", async () => {
   await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-watch-1'));
 });
 
+test("a person's park before the first turn says the person's words", async () => {
+  // The first send never starts: the person parked the run at the door. The row names the
+  // park, not a failure of the driver's own.
+  const model = new ScriptedModel();
+  const rig = conversationRig(model);
+  agentFile('rig-park-first');
+  const original = rig.registry.create.bind(rig.registry);
+  (rig.registry as unknown as { create: typeof original }).create = ((carry) => {
+    const c = original(carry);
+    c.send = async () => { c.close('park'); return false; };
+    return c;
+  }) as typeof original;
+  const out = driverOn(rig).launch(spec('rig-park-first', rig.root, 'rig-park-first-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-park-first-1'));
+  const parked = readRuns('person').find((r) => r.dedupeKey === 'rig-park-first-1')!;
+  expect(parked.verdict).toBe('cancelled');
+  expect(parked.summary).toBe('cancelled: parked before the first turn');
+
+  // A send that genuinely could not start keeps the error's own words.
+  const failing = new ScriptedModel();
+  const second = conversationRig(failing);
+  agentFile('rig-fail-first');
+  const plain = second.registry.create.bind(second.registry);
+  (second.registry as unknown as { create: typeof plain }).create = ((carry) => {
+    const c = plain(carry);
+    c.send = async () => false;
+    return c;
+  }) as typeof plain;
+  const failed = driverOn(second).launch(spec('rig-fail-first', second.root, 'rig-fail-first-1'));
+  if ('refused' in failed) throw new Error(failed.refused);
+  await second.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-fail-first-1'));
+  const broke = readRuns('person').find((r) => r.dedupeKey === 'rig-fail-first-1')!;
+  expect(broke.verdict).toBe('cancelled');
+  expect(broke.summary).toBe('error: the run could not start a turn');
+});
+
 test('an interrupted run keeps no verdict for recovery to find', async () => {
   const model = new ScriptedModel();
   model.script([{ hold: true }, { tool: 'set_outcome', args: { status: 'done', summary: 'too late' } }]);

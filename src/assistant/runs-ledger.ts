@@ -276,6 +276,14 @@ export function readRuns(sourceKey?: string): RunRow[] {
   return names.flatMap((n) => parseRows(path.join(runsDir(), n))).sort(newestFirst);
 }
 
+// The rows of one source's ledger in APPEND order — the order `appendRun` writes and trims
+// by. A reader asking how far back the kept window reaches must use this order, never the
+// start stamps: a long run writes its row near its end with the stamp it launched under,
+// so its `startedAt` says nothing about when the row joined the window.
+export function readRunsInWriteOrder(sourceKey: string): RunRow[] {
+  return parseRows(runsFile(sourceKey));
+}
+
 // The newest row a key's ledger holds, BY WRITE ORDER: the ledger is append-only, so the
 // last row written for a key is its latest state. A verdict row is written after the
 // crash row it closes, so write order — not a timestamp that two rows can share — decides
