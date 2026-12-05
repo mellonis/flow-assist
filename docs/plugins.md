@@ -37,7 +37,7 @@ notes/
 ```
 
 ```json
-{ "name": "notes", "version": "0.1.0", "hostApi": 4, "flowtty": ">=1.0.0-alpha.42 <1.0.0-alpha.43",
+{ "name": "notes", "version": "0.1.0", "hostApi": 4, "flowtty": ">=1.0.0-alpha.45 <1.0.0-alpha.46",
   "description": "A notebook the assistant reads and writes", "tools": ["notes"] }
 ```
 
@@ -113,7 +113,9 @@ runs as a client of the machine's one brain (`docs/usage.md`, "The one brain"):
   The TUI then never imports its module: its dependencies, its MCP connections and its
   `setup()` stay in the daemon. A plugin with both halves that cannot tolerate two
   `setup()` calls says `"brainOnly": true` the same way and is loaded brain-side only.
-  The `:plugins` panel honours the declaration wherever it loads a plugin. Its settings
+  The `:plugins` panel honours the declaration wherever it loads a plugin, and such a
+  plugin's row in the list says `brain-only — the daemon loads it` — its not being loaded
+  in the TUI is the design, not a failure. Its settings
   are set from a shell (`flow-assist config set plugins.<name>.<key> <value>`, which
   reads every plugin's schema): the screen's `:` line cannot check a key of a plugin it
   never loads, and its refusal names that command.
@@ -122,6 +124,8 @@ runs as a client of the machine's one brain (`docs/usage.md`, "The one brain"):
   and the TUI calls the client half's (the one whose screen shows the document), once per
   turn that applied a write. A two-half plugin's `afterWrite` therefore runs twice, once
   per process, and each call reloads what that process shows.
+- The daemon says what it loaded: the loader's `skipped` reasons are its report, and the
+  `:plugins` list shows each one beside the plugin the daemon did not take up.
 
 The manifest's field is additive beside `tools`, `skills` and `agents`: a host that does
 not know it loads the plugin as a whole, which is what a two-half plugin wants.
@@ -708,7 +712,7 @@ setup: ({ host }) => { /* once, before any component mounts: seed a store */ },
     "name": "board",
     "version": "0.1.0",
     "hostApi": 4,
-    "flowtty": ">=1.0.0-alpha.42 <1.0.0-alpha.43",
+    "flowtty": ">=1.0.0-alpha.45 <1.0.0-alpha.46",
     "colors": {
       "dark":  { "laneBg": "${base.panelBg}", "laneText": "${base.text}", "alert": "#ff8787" },
       "light": { "laneBg": "${base.panelBg}", "laneText": "${base.text}", "alert": "#b00020" }
@@ -856,7 +860,7 @@ plugin (checked the same way — [Compatibility](#compatibility)) plus how its p
 reached:
 
 ```json
-{ "name": "remote-login", "version": "0.1.0", "hostApi": 4, "flowtty": ">=1.0.0-alpha.42 <1.0.0-alpha.43",
+{ "name": "remote-login", "version": "0.1.0", "hostApi": 4, "flowtty": ">=1.0.0-alpha.45 <1.0.0-alpha.46",
   "run": ["bun", "src/index.ts"] }
 ```
 
@@ -1343,7 +1347,7 @@ one:
   single `ft` object, which has no `host` — `const api2 = 'host' in arg`.
 - **`flowtty`** — a semver range of the flowtty versions the plugin's screens need,
   checked against the flowtty the host runs. While flowtty is in alpha, name the one
-  alpha you built against: `>=1.0.0-alpha.42 <1.0.0-alpha.43` — an alpha may change what the next one gives. A
+  alpha you built against: `>=1.0.0-alpha.45 <1.0.0-alpha.46` — an alpha may change what the next one gives. A
   prerelease is matched only by a range that names one: `^1.0.0`, and even `*`, do not
   take `1.0.0-alpha.37`. A plugin with no field is loaded unchecked, and the log says
   so — a plugin with no screens has nothing to check; the bundled ones declare it.

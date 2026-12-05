@@ -158,6 +158,17 @@ export interface ScreenRuleDeps {
 // The one set of rules both doors open screens by (docs/plugins.md): who may be opened,
 // and which of its declared screens a name resolves to. A refusal is a sentence a tool
 // can hand back as it is.
+// The missing-plugin refusal's words, built once: `pluginRefusal` says them, and the
+// remote door recognises exactly this refusal when it adds the daemon's own skip line
+// under it (`createRemoteScreens`) — the two can never drift apart.
+const noPluginLoaded = (name: string) => `no plugin ${said(name, 40)} is loaded`;
+// Which plugin a name asks for: `<plugin>:<screen>` names it outright (as `resolve` reads
+// it), a bare name is its caller's — or its own, when there is no caller (`ui_open`).
+const pluginNameOf = (from: string | null, screen: string): string => {
+  const raw = String(screen ?? '').trim();
+  const at = raw.indexOf(':');
+  return at > 0 ? raw.slice(0, at) : from ?? raw;
+};
 function screenRules(d: ScreenRuleDeps): {
   usable: (p: Plugin) => boolean;
   pluginRefusal: (name: string) => string | null;
@@ -173,7 +184,7 @@ function screenRules(d: ScreenRuleDeps): {
     if (d.untrusted().some((u) => u.name === name)) return `${said(name, 40)} is not trusted — only the person decides that`;
     if (!d.plugins.some((p) => p.name === name)) {
       if (d.starting().includes(name)) return `${said(name, 40)} is still starting — try again in a moment`;
-      return `no plugin ${said(name, 40)} is loaded`;
+      return noPluginLoaded(name);
     }
     if (d.apiOf && !d.apiOf(name)) return `${said(name, 40)} is still starting — try again in a moment`;
     return null;
@@ -371,16 +382,33 @@ export interface RemoteScreensDeps extends ScreenRuleDeps {
   // Asks the client that draws the screens; resolves with what it says happened.
   request: (screen: string, params: Record<string, unknown>) => Promise<ScreenResult>;
   log: (line: string) => void;
+  // The daemon's own skip line for a plugin its loader skipped at boot ('' when no skip
+  // explains the name) — `skippedCoach` over the daemon's loader facts (the same words
+  // the screen broker's answers carry), bound in src/server/daemon.ts. Absent — the
+  // client's own door — a missing plugin is said with no daemon's words: that host's
+  // world is the one it booted.
+  skipLine?: (name: string) => string;
 }
 
 export function createRemoteScreens(d: RemoteScreensDeps): Screens {
   const { pluginRefusal, resolve } = screenRules(d);
+  // The missing-plugin refusal, with the daemon's own skip line under it when the
+  // daemon's loader skipped that plugin at boot: that refusal is this door's word for
+  // the daemon's absence, so it is where the daemon's reason is said. Only that refusal
+  // is coated, and only for a name a skip explains — every other text is exactly as it
+  // was.
+  const withSkip = (text: string, from: string | null, screen: string): string => {
+    const name = pluginNameOf(from, screen);
+    const line = name ? d.skipLine?.(name) ?? '' : '';
+    const miss = noPluginLoaded(name);
+    return line && (text === `Not opened: ${miss}.` || text === `Not closed: ${miss}.`) ? `${text}\n${line}` : text;
+  };
 
   const open = async (from: string | null, screen: string, paramsIn?: unknown): Promise<ScreenResult> => {
     // A background task runs apart from the screen: whatever it calls opens nothing.
     if (inBackgroundWork()) return { ok: false, text: 'Not opened: screens are not opened from background work.' };
     const r = resolve(from, screen);
-    if (typeof r === 'string') return { ok: false, text: `Not opened: ${r}.` };
+    if (typeof r === 'string') return { ok: false, text: withSkip(`Not opened: ${r}.`, from, screen) };
     if (paramsIn != null && (typeof paramsIn !== 'object' || Array.isArray(paramsIn))) return { ok: false, screen: r.key, text: `Not opened: ${r.key}'s params are an object.` };
     const params = (paramsIn ?? {}) as Record<string, unknown>;
     if (r.decl.params) {
@@ -399,14 +427,14 @@ export function createRemoteScreens(d: RemoteScreensDeps): Screens {
     // has no state to take down (the client's instance does).
     close: async (from, screen) => {
       const r = resolve(from, screen);
-      if (typeof r === 'string') return { ok: false, text: `Not closed: ${r}.` };
+      if (typeof r === 'string') return { ok: false, text: withSkip(`Not closed: ${r}.`, from, screen) };
       return { ok: false, screen: r.key, text: `Not closed: ${r.key} is on the client — Esc closes it there.` };
     },
     uiOpen: async (nameIn) => {
       // A background task runs apart from the screen: whatever it calls opens nothing.
       if (inBackgroundWork()) return { ok: false, text: 'Not opened: screens are not opened from background work.' };
       const target = uiOpenTarget(pluginRefusal, d.plugins, nameIn);
-      if ('text' in target) return { ok: false, text: target.text };
+      if ('text' in target) return { ok: false, text: withSkip(target.text, null, nameIn) };
       d.log(`[screens] ${target.key} → the client`);
       return d.request(target.key, {});
     },

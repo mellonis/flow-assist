@@ -19,6 +19,7 @@ import type { Plugin } from '../loader/plugin.js';
 import type { PluginApi, PluginHost, PluginUi } from '../runtime/plugin-api.js';
 import type { PipelinesService, PluginPipelineSpec, PluginTriggerSpec } from '../runtime/services.js';
 import type { PipelineLaunchOutcome, PipelineLaunchSpec, PipelineTriggerOutcome, PipelineTriggerSpec } from './protocol.js';
+import type { ScreenResult } from '../runtime/screens.js';
 
 export interface BrainPluginInput {
   config: Record<string, unknown>;
@@ -66,6 +67,15 @@ export function pipelineTriggerSpec(plugin: string, spec: PluginTriggerSpec): Pi
 // never runs here.
 export function brainPluginApi(plugin: Plugin, opts: BrainPluginInput): PluginApi {
   const pServices = Object.create(opts.services) as Record<string, unknown>;
+  // The person's screens are the CLIENT'S: the daemon's `screens` service (its screen
+  // broker asks the client, `src/server/screen-broker.ts`) is this half's only door to
+  // them — the same binding the App makes on its side (`src/runtime/app.tsx`). The
+  // service is read at call time: the daemon wires it after the plugins load.
+  type ScreensDoor = {
+    open: (from: string | null, screen: string, params?: unknown) => Promise<ScreenResult>;
+    close: (from: string, screen: string) => Promise<ScreenResult>;
+  };
+  const screens = (): ScreensDoor | undefined => opts.services.screens as ScreensDoor | undefined;
   // The conversation's news, as the App's own view says it: prefixed with the plugin's
   // name, held to the end of a running turn by the chat. The daemon has no drawn
   // conversation of its own, so the line is a toast on the wire — the same channel a
@@ -119,6 +129,10 @@ export function brainPluginApi(plugin: Plugin, opts: BrainPluginInput): PluginAp
     commandRegistry: [],
     helpFor: () => '',
     hasKeyboard: () => false,
+    open: (screen: string, params?: Record<string, unknown>) => screens()?.open(plugin.name, screen, params)
+      ?? Promise.resolve({ ok: false, text: 'Not opened: this host cannot open a screen.' }),
+    close: (screen: string) => screens()?.close(plugin.name, screen)
+      ?? Promise.resolve({ ok: false, text: 'Not closed: this host cannot open a screen.' }),
   } as unknown as PluginHost;
   return { ui: {} as PluginUi, host };
 }

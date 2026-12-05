@@ -56,12 +56,42 @@ What each version of flow-assist brought, newest first. The version is the one i
   wheel by typing into it; the daemon stands down, and hands it back after
   `pipelines.handbackMs` with no screen attached — **the wheel hand-back is experimental.**
 
+- **The `:plugins` rows say what the daemon loaded.** Each row speaks for the daemon's
+  half of a plugin: `the daemon: NOT loaded (skipped: <why>)` beside one its loader
+  refused, in the loader's own reason (whole in the details); `brain-only — the daemon
+  has NOT loaded it (skipped: <why>)` for a tools-only plugin; `the daemon: predates it
+  (started 11:43)` beside one that reached the disk after the daemon started. A plugin the
+  daemon still holds that the disk has dropped is noted in its details — a running
+  conversation keeps its tools.
+- **The start screen names a daemon behind the disk.** While what the daemon loaded and
+  what the disk offers disagree, one quiet line says it —
+  ``the daemon started 11:43 — it has not loaded 2 plugins: mcp, notes — to pick them up
+  ask the person to run `serve --restart` — a restart ends the work the daemon holds`` —
+  and one says the daemon's own file changed under it; the log keeps what both said. A
+  healthy daemon says nothing.
+- **`serve` is one honest grammar: `serve [--stop|--restart|--reload|-d] [--force]`.**
+  `flow-assist serve --restart` ends the one daemon and raises a fresh one detached — the
+  same two steps as `serve --stop`, then `flow-assist` (or `serve -d`), in one command.
+  Both killers ask the daemon what a kill would end first: while an answer is coming, a
+  question waits, a child runs or a background job runs, they refuse with the words
+  naming it and exit 1 (a script hears «not stopped», never silence) — `--force` is the
+  person's override and says what ended. `--force` belongs to those two verbs alone
+  (beside `--reload`, `-d`/`--detach` or alone it is a usage refusal, exit 2), and both
+  killers refuse from the model's own shell: the offer is the person's to complete.
+- **A refusal a daemon fact explains, explains itself.** A call whose target the daemon
+  cannot find — a tool group, a tool, a screen — is answered with the daemon's own words
+  — ``notes is not loaded — skipped at 11:43: incompatible: built for host API 3. Ask the
+  person to run `serve --restart` — a restart ends the work the daemon holds.`` — one
+  line per plugin the daemon skipped at its start, never a bare refusal.
 - **Host API 4.** A plugin built for host API 3 must declare `hostApi: 4` (a list may
   include it) and stop reading the App's `host.services.brain` and
   `host.services.daemonClient`, which are gone: the chat reads the brain through
   `host.services.brainClient`, and a tools-only plugin declares `"brainOnly": true` so
   the screen never imports it (docs/plugins.md, "Where the halves run"). The loader
   refuses a manifest that does not name 4.
+- **A `brainOnly` plugin's `:plugins` row** says `brain-only — the daemon loads it`. It
+  used to fall through to the bare `not loaded`, which read like a broken plugin when the
+  daemon was running its tools all along (docs/plugins.md, "Where the halves run").
 
 - **The TUI is a client: one brain per machine.** `flow-assist` alone raises the session
   daemon when it is not answering and attaches the screen to it; every conversation,
@@ -275,8 +305,9 @@ What each version of flow-assist brought, newest first. The version is the one i
   the host's palette under `theme.dark`, with the tokens rewritten as `${base.<role>}`,
   and unsets the old keys (one written in `config.json` is named, not touched).
 
-- **flowtty 1.0.0-alpha.42.** The host and the bundled plugins declare
-  `>=1.0.0-alpha.42 <1.0.0-alpha.43`.
+- **flowtty 1.0.0-alpha.45.** The host and the bundled plugins declare
+  `>=1.0.0-alpha.45 <1.0.0-alpha.46`; a plugin that names the alpha it was built
+  against moves its `flowtty` range the same way.
 
 - **`/diff` is a diff viewer now.** Its rows are one walk with keys of their own:
   `]`/`[` step the changes, `↑`/`↓` the files, `j`/`k` scroll the rows without moving

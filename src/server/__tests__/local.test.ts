@@ -109,6 +109,18 @@ test('a conversation named by its client still names its session id for the list
   expect((await client.sessions()).map((r) => r.id)).toContain(info.sessionId!);
 });
 
+// An in-process brain loads its plugins in this very process: there is no daemon whose
+// load is worth reporting, and `daemonReport()` answers `undefined` — silence is honest
+// where the surfaces in use are the tools' own.
+test('the in-process door reports no daemon of its own', async () => {
+  const model = new ScriptedModel();
+  const { client } = clientOn(model);
+  expect(client.daemonReport()).toBeUndefined();
+  const got = await client.attach();
+  expect(got.daemon).toBeUndefined();
+  expect(client.daemonReport()).toBeUndefined();
+});
+
 test('LocalBrainClient round-trips: send runs a turn on the brain and rows arrive as data events', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'the brain answers' }]);

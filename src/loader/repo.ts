@@ -28,7 +28,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { THIS_HOST, pluginCompat, readPluginManifest } from './compat.js';
+import { THIS_HOST, brainOnlyManifest, pluginCompat, readPluginManifest } from './compat.js';
 import { isRemoteManifest } from '../remote/transport.js';
 import { DISABLED_DIR, isPluginName, untrustPlugin, type TrustOptions } from './trust.js';
 
@@ -55,6 +55,9 @@ export interface RepoEntry {
   // Why this host cannot load it (src/loader/compat.ts) — `incompatible: built for host
   // API 1, host provides 2`; absent when it can.
   incompatible?: string;
+  // The manifest's `brainOnly` (src/loader/compat.ts): no client half, so the TUI never
+  // loads it and the daemon does (docs/plugins.md, "Where the halves run").
+  brainOnly?: boolean;
   // A link in plugins-enabled/ to something that is gone.
   broken?: boolean;
   // A name that is not a plugin name (./trust.ts, `PLUGIN_NAME`): never loaded.
@@ -435,6 +438,7 @@ export function createPluginRepo({ availableDir, enabledDir, projectRoot, fetchP
         };
         const compat = pluginCompat(readPluginManifest(pluginDir), THIS_HOST);
         if (!compat.ok) entry.incompatible = compat.reason;
+        if (brainOnlyManifest(readPluginManifest(pluginDir))) entry.brainOnly = true;
         if (manifest.surfaces && manifest.surfaces.length) entry.surfaces = manifest.surfaces;
         if (manifest.tools && manifest.tools.length) entry.tools = manifest.tools;
         entries.push(entry);
@@ -476,6 +480,7 @@ export function createPluginRepo({ availableDir, enabledDir, projectRoot, fetchP
           };
           const compat = pluginCompat(parsed, THIS_HOST);
           if (!compat.ok) entry.incompatible = compat.reason;
+          if (brainOnlyManifest(parsed)) entry.brainOnly = true;
           entries.push(entry);
         }
       }

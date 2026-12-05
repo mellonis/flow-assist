@@ -24,7 +24,7 @@ export const LOGO = [
 
 interface HomePlugin { name: string; description?: string; entry?: string[]; tools?: unknown[]; aiTools?: unknown[] }
 
-export function renderHome({ title, plugins, keys, builtins, width = 80, accent, pluginsNote, starting = [], untrusted = [], trustNotes = [], configNotes = [] }: {
+export function renderHome({ title, plugins, keys, builtins, width = 80, accent, pluginsNote, attachNote, starting = [], untrusted = [], trustNotes = [], configNotes = [] }: {
   title: string;
   plugins: HomePlugin[];
   // The resolved key map — so what is shown is what is bound NOW.
@@ -37,6 +37,11 @@ export function renderHome({ title, plugins, keys, builtins, width = 80, accent,
   // Where the host looked for plugins and found none. Shown in the plugins' place, so
   // an empty list says where it came from instead of just being missing.
   pluginsNote?: string;
+  // The one line at the daemon's attach (`src/runtime/daemon-compare.ts`, composed at
+  // the `pluginsNote` seam in `src/runtime/app.tsx`): what its loader has not taken up.
+  // Shown on its own quiet line beside the guest list — there the plugins' empty place
+  // has yielded, and the disagreement must reach the person whatever is listed.
+  attachNote?: string;
   // The plugins still starting — a remote plugin's handshake, a plugin waiting on its
   // servers. Named on one quiet line under the list until each has joined or failed.
   starting?: string[];
@@ -117,6 +122,7 @@ export function renderHome({ title, plugins, keys, builtins, width = 80, accent,
             h(Box, { width: Math.min(cellWidth(pluginsNote), Math.max(16, width - 6)), marginLeft: 2, flexShrink: 0 },
               h(Text, { dim: true, wrap: 'wrap' }, pluginsNote)))
         : null,
+    (guests.length || untrusted.length) && attachNote ? quiet('attach', attachNote) : null,
     trustNotes.length ? h(Box, { flexDirection: 'column' }, trustNotes.map((line, i) => quiet(`trust:${i}`, line))) : null,
     configNotes.length ? h(Box, { flexDirection: 'column' }, configNotes.map((line, i) => quiet(`config:${i}`, line))) : null,
     starting.length ? quiet('starting', startingLine(starting)) : null));

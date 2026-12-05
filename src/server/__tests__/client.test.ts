@@ -12,7 +12,7 @@ import { BRAIN_GONE, BRAIN_REFUSED, brainLostLine } from '../../assistant/brain-
 import { WRITE_ORIGINS } from '../../assistant/conversation-types.ts';
 import { SocketBrainClient, attachDaemon, type ClientSocket, type ConnectFn } from '../client.ts';
 import { LocalBrainClient } from '../local.ts';
-import type { BrainEvent } from '../protocol.ts';
+import type { Attached, BrainEvent } from '../protocol.ts';
 
 const waitUntil = async (ok: () => boolean, ms = 2_000, what = 'the condition'): Promise<void> => {
   const until = Date.now() + ms;
@@ -156,6 +156,54 @@ test('an attach is a read: a drop before its answer carries it to the next conne
   // The snapshot the client holds is the one the answer carried, not a line pushed to a
   // process that may have missed it.
   expect(client.snapshot().conversations).toMatchObject([{ id: 'desk', status: 'working' }]);
+});
+
+// The daemon's own words of itself ride the `attach` answer, and each answer decides for
+// the daemon that sent it: one carrying the report fills `daemonReport()`, and one
+// carrying none — a daemon that reports nothing — clears it, so words are never spoken
+// about a daemon that is gone. A malformed `null` reads as absent: the returned
+// attachment and `daemonReport()` cannot disagree.
+test('an attach answer carrying daemon fills daemonReport; one without it clears it', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+  expect(client.daemonReport()).toBeUndefined();
+
+  const ops = (): Array<{ n?: number; op?: string }> => conns[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string });
+  // One attach round trip: the caller's own read, answered by the daemon's frame.
+  const round = async (body: Record<string, unknown>): Promise<Attached> => {
+    const before = ops().filter((f) => f.op === 'attach').length;
+    const read = client.attach();
+    await waitUntil(() => ops().filter((f) => f.op === 'attach').length > before, 2_000, 'the attach');
+    const n = ops().filter((f) => f.op === 'attach').at(-1)!.n!;
+    conns[0]!.say({ n, ok: true, conversations: [], rows: [], ...body });
+    return read;
+  };
+
+  // A daemon that sends no report keeps the client silent.
+  await round({});
+  expect(client.daemonReport()).toBeUndefined();
+
+  const report = {
+    startedAt: '2026-12-05T09:00:00.000Z',
+    loaded: ['core', 'notes'],
+    skipped: [{ name: 'bad', why: 'incompatible: built for host API 3' }],
+  };
+  await round({ daemon: report });
+  expect(client.daemonReport()).toEqual(report);
+
+  // The next answer decides again: one without the field clears the report, and what the
+  // attachment carries is what the frame said — absent, not filled in.
+  const cleared = await round({});
+  expect(cleared.daemon).toBeUndefined();
+  expect(client.daemonReport()).toBeUndefined();
+
+  await round({ daemon: report });
+  expect(client.daemonReport()).toEqual(report);
+  const malformed = await round({ daemon: null });
+  expect(malformed.daemon).toBeUndefined();
+  expect(client.daemonReport()).toBeUndefined();
 });
 
 // A verb whose whole frame was written and whose reply dies with the connection: the caller

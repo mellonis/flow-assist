@@ -31,7 +31,7 @@ import { cdChatTarget } from '../assistant/shell.js';
 import { jobConsoleData } from '../assistant/console-view.js';
 import { modelChoice, modelRows } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortLevel } from '../assistant/thinking.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import type { FactRow } from '../assistant/memory-store.js';
 import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
 import { reloadConfig } from '../config/reload.js';
@@ -206,6 +206,10 @@ export class LocalBrainClient implements BrainClient {
       rows: live.map((c) => ({ id: this.idOf(c), rows: [...c.getSnapshot().messages] as RowData[] })),
     });
   }
+
+  // An in-process brain's surfaces are the tools' own: there is no daemon whose loader
+  // could have skipped anything, and silence is honest here.
+  daemonReport(): DaemonReport | undefined { return undefined; }
 
   // What one conversation draws: built from the live conversation and KEPT until
   // something drawn in it moves (each conversation tells its own changes), so a view
@@ -711,6 +715,10 @@ export class LocalBrainClient implements BrainClient {
       }
       const c = this.brain.registry.restore(s, fp, info.dir);
       this.sync();
+      // The restored transcript goes to a client that draws NOW, not only on its next
+      // attach — the same announcement `newSession` makes: a screen's rows are never its
+      // memory of a push it happened to catch (R21).
+      this.fire({ type: 'rows', id: this.idOf(c), rows: [...c.getSnapshot().messages] as RowData[] });
       this.tell(c);
       // A parked session's own draft, as its file kept it: the screen restores it without
       // reading the session store itself.
