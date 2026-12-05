@@ -306,6 +306,28 @@ test('a plugin\'s trigger with no live run refuses by name and redacts the key',
   }
 });
 
+test('the trigger door redacts a seam refusal the seam left raw', async () => {
+  const secret = 'sk-trigger-door-value-123456';
+  setActiveSecrets(buildSecretSet({}, { ...process.env, DOOR_TRIGGER_TOKEN: secret }));
+  try {
+    let pipelines: PipelinesService | undefined;
+    setupBrainPlugins({
+      config: {},
+      services: {},
+      plugins: [watcher((p) => { pipelines = p; })],
+      // The seam hands the door its words raw: only the door's own pass takes the value out.
+      triggerPipeline: async () => ({ refused: `pipelineTrigger: no live run for ${secret} — the launcher is the only starter` }),
+    });
+    if (!pipelines?.trigger) throw new Error('the plugin surface has no trigger capability');
+    const out = await pipelines.trigger({ key: 'release-2.1.0', dedupeKey: 'door' });
+    if (!('refused' in out)) throw new Error('the door took a refusal as a delivery');
+    expect(out.refused).not.toContain(secret);
+    expect(out.refused).toContain('‹secret DOOR_TRIGGER_TOKEN›');
+  } finally {
+    setActiveSecrets(null);
+  }
+});
+
 test('the capability is absent-checked, not assumed', () => {
   // The source is the plugin's own event whatever a spec carries: a plugin cannot speak
   // as the person through either capability's shape.
