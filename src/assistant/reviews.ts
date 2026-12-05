@@ -1,10 +1,12 @@
-// A final answer's shape and a review report's title. A turn that says the task is done
-// has nothing behind it unless the session holds a review, and a reviewer's report names
-// its verdict on its LAST non-empty line. Both reads are of that one line: a completion
-// word earlier in the answer decides nothing, and prose after a verdict stores nothing.
+// A final answer's shape, a review report's verdict, and the newest verdict a session
+// keeps. A turn that says the task is done has nothing behind it unless the session holds
+// a review, and a reviewer's report names its verdict on its LAST non-empty line. Both
+// reads are of that one line: a completion word earlier in the answer decides nothing, and
+// prose after a verdict stores nothing.
 //
-// Pure strings — no session, no conversation. The caller decides what an absence means;
-// nothing here reads or writes a record.
+// The parsers read strings and the caller decides what an absence means. The record is
+// read here, never written: the session (./sessions.ts) owns its shape and its load;
+// `latestVerdict` only names the entry that stands.
 export type ReviewVerdictKind = 'approve' | 'needs-fixes';
 
 // `text` is '' for an approval; a needs-fixes verdict carries the findings tail as the

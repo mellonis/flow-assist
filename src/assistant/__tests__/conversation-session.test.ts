@@ -110,6 +110,39 @@ test('a delivered report with a verdict tail records the verdict; without one it
   expect(c.verdicts).toHaveLength(1);
 });
 
+test('a stopped report ending on a verdict records nothing — only an answered one does', async () => {
+  const dir = tmp();
+  const home = projectHome(dir, null);
+  const s = session();
+  saveSession(home, s);
+  const verdict = 'The seal is checked.\nVerdict: approve';
+  const c = new Conversation(fakeDeps({
+    sessionsDir: () => dir,
+    // The report is committed, then the turn is stopped: its text keeps the verdict tail,
+    // its outcome is `stopped`, and no verdict may enter the record.
+    chatLLM: (async (_m: unknown, o: Record<string, any> & { signal: AbortSignal }) => {
+      o.onLive?.(verdict);
+      o.onLiveCommit?.(verdict, true);
+      return new Promise((_r, reject) => {
+        if (o.signal.aborted) return reject(new DOMException('stopped', 'AbortError'));
+        o.signal.addEventListener('abort', () => reject(new DOMException('stopped', 'AbortError')));
+      });
+    }) as never,
+  }));
+  c.attach(port());
+  c.applySession(s, sessionFingerprint(home, s.id), home);
+  const started = c.startChild({ kind: 'subagent', label: 'reviewer', prompt: 'check it', by: 'model' }, 'j1');
+  if ('refused' in started) throw new Error(started.refused);
+  const done = started.run();
+  // Let the child commit its report and take the stop, as the person's Esc would.
+  await new Promise((r) => setTimeout(r, 10));
+  expect(started.child.stop('esc')).toBe(true);
+  const r = await done;
+  expect(r.outcome).toBe('stopped');
+  expect(r.text).toContain('Verdict: approve');
+  expect(c.verdicts).toEqual([]);
+});
+
 test('the verdicts key survives a save and load, and an older session without it reads whole', () => {
   const dir = tmp();
   const recorded = [{ kind: 'needs-fixes' as const, text: 'the seal is unchecked', from: 'reviewer', at: '2026-12-05T10:00:00.000Z' }];
