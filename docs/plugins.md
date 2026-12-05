@@ -498,7 +498,9 @@ entry: ['notes'],                     // the key that leads in, on the start scr
 - **Return a string to answer the person when the command cannot act** — its service is
   missing, no issue is open. Silence after Enter reads as a hang: on the `:` line the
   returned line is printed as the one-line toast `ctx.showMessage` speaks to —
-  `run: (ctx, arg) => issue ? open() : 'no issue open'`. The promise rule: a returned
+  `run: (ctx, arg) => issue ? open() : 'no issue open'`. An answer is one non-empty
+  line — `''` is silence, like `void`, and nothing folds a text of several lines for
+  you: fold it to one line before you return it. The promise rule: a returned
   promise is awaited, and its line printed when it settles; a rejection is answered as a
   failure — `command failed: <name> — <why>`, `why` the error's message — exactly like a
   throw, never swallowed. The return is an addition a command can ignore: a `run` that

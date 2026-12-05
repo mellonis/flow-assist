@@ -100,6 +100,25 @@ test(':notebook counts the notes on the command line', async () => {
   ui.app.unmount();
 });
 
+test('a notebook that cannot count answers: the line is RETURNED, and the `:` line prints it', async () => {
+  // Nothing to count yet — the notebook was never started. A command that cannot act
+  // RETURNS the one line that says what to do next: the return is the contract's
+  // answer channel, and the `:` line prints it as its one-row message. The ctx is
+  // empty on purpose — a `ctx.showMessage` answer would show nothing here.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-notes-'));
+  const config = { plugins: { notes: { file: path.join(dir, 'notes.md') } } };
+  const built = buildNotesPlugin({ config, make: (_n: string, shape: unknown) => shape, z }) as { commands: { name: string; run?: (ctx: unknown, arg?: string) => unknown }[] };
+  const run = built.commands.find((c) => c.name === 'notebook')!.run!;
+  expect(run({}, '')).toBe('no notes.md yet — add a note to start it');
+  const ui = await bootApp(new ScriptedModel(), 110, 34, (make) => [buildNotesPlugin({ config, make, z })], config);
+  await ui.press(':');
+  await ui.type('notebook');
+  await ui.press('return');
+  await settle(10);
+  expect(ui.backend.lastFrame).toContain('no notes.md yet — add a note to start it');
+  ui.app.unmount();
+});
+
 test('/notebook counts them in the chat, as a note the model is never sent', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'Hi.' }]);
