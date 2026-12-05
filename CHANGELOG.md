@@ -5,6 +5,17 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **The menu's night desk reads the runs at work.** `pipelineRuns` answers the daemon's
+  live runs beside its ledger rows (`live`, one `PipelineLiveRow` each: the session, its
+  title and agent, the source and dedupe key, the driver, the start and the deferrals),
+  and those live rows carry the run's late stamps — `caughtUp` for a run a slept machine
+  packed its missed slots into, `recovered` for one the sweep picked up after a crash —
+  that lead the one word a working run earns. Every ask frame gains `replyBy`, the ISO
+  instant the run's `askWaitMs` no-answer path takes the ask at, absent for an ask with no
+  deadline. All three are additive optional fields: `contract v1` grows only these,
+  `WIRE_V` stays 1, and an older reader takes the plain list, the plain hour and the row
+  without stamps.
+
 - **The help lists only the keys that act.** Its key rows are the plugins' `keycaps`
   answers at the moment `:help` opens — the keys of the screen beneath, each one acting
   there — while keys that act nowhere here (unbound placeholders like `open` or the
