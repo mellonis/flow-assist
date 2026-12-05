@@ -80,3 +80,114 @@ test(':help shows keys and commands, inside the screen, each command once', asyn
   expect(ui.backend.lastFrame).not.toContain('╭─ Help');
   ui.app.unmount();
 });
+
+// ─── The help's key lists are the live layer ──────────────────────────────────
+// The rows under the key headings come from the plugins' `keycaps` answers at the
+// moment the help opens — the strings the footer composes. Only keys that act on the
+// screen beneath appear; the footnote says the list is scoped.
+
+// The help's own rows: the frame sits centered over the dimmed screen beneath, so
+// every line is cut to the frame's columns first — outside them is the screen behind.
+const helpRows = (frame: string, width: number): string[] => {
+  const lines = frame.split('\n');
+  const title = lines.find((l) => l.includes('╭─ Help')) ?? '';
+  const left = title.indexOf('╭─ Help');
+  const boxW = Math.min(84, width - 8);
+  return lines
+    .map((l) => l.slice(left, left + boxW).replace(/[│║┃]/g, ' ').replace(/\s+/g, ' ').trim())
+    .filter((r) => r);
+};
+const between = (rows: string[], from: string, stops: string[]): string[] => {
+  const at = rows.findIndex((r) => r.includes(from));
+  const out: string[] = [];
+  if (at < 0) return out;
+  for (let i = at + 1; i < rows.length && !stops.some((s) => rows[i]!.includes(s)); i++) out.push(rows[i]!);
+  return out;
+};
+const pluginRows = (rows: string[]): string[] => between(rows, "on a plugin's own screen", ['more keys appear', 'Commands —']);
+
+// A guest with its own screen and the shared vocabulary: `B` opens its screen, and
+// its `keycaps` answers whatever the screen says acts there.
+const boardsGuest = (state: { open: boolean }, hints: string[]) => (make: any) => [make('boards', {
+  name: 'boards',
+  keys: { boardPicker: 'B', tags: 't', open: 'enter', prev: 'up', next: 'down', openBrowser: 'b' },
+  entry: ['boardPicker'],
+  keycaps: () => (state.open ? hints : []),
+  components: {
+    furniture: (api: any) => function Furniture() {
+      api.host.useInputHandler({
+        mode: 'consume',
+        priority: () => 10,
+        handler: (key: { name: string }) => { if (key.name === 'B') { state.open = !state.open; api.host.notify(); return true; } return false; },
+      });
+      return null;
+    },
+    view: (api: any) => function View() { return api.ui.h(api.ui.Text, null, 'BOARD'); },
+  },
+})];
+
+const openHelp = async (ui: { press: (k: string) => Promise<void>; type: (t: string) => Promise<void> }) => {
+  await ui.press(':');
+  await ui.type('help');
+  await ui.press('return');
+  await settle();
+};
+
+test("the help lists the keys that act on the screen beneath — the plugins' answers", async () => {
+  const width = 120;
+  const ui = await bootApp(new ScriptedModel(), width, 50, boardsGuest({ open: false }, ['B board', 't tags']));
+  // On the start screen the plugin answers nothing: neither of its keys is listed
+  // (the host doors stay), and the footnote says the list is scoped.
+  await openHelp(ui);
+  let rows = helpRows(ui.backend.lastFrame, width);
+  // Not just the plugin's list — nothing in the key rows mentions them.
+  const homeKeys = between(rows, 'Keys — anywhere', ['Commands —']).join('\n');
+  expect(homeKeys).not.toMatch(/\bB\s+board/);
+  expect(homeKeys).not.toMatch(/\bt\s+tags/);
+  expect(homeKeys).toMatch(/F\s+talk to the assistant/);
+  expect(rows.join('\n')).toContain('more keys appear on their own screens · these are the screen beneath');
+  await ui.press('escape');
+
+  // On its own screen its answers are the rows — exactly them.
+  await ui.press('B');
+  await openHelp(ui);
+  rows = helpRows(ui.backend.lastFrame, width);
+  expect(pluginRows(rows)).toEqual(['B board', 't tags']);
+  expect(rows.join('\n')).toContain('more keys appear on their own screens · these are the screen beneath');
+  await ui.press('escape');
+  ui.app.unmount();
+});
+
+test('stub keys leave the pile — a screen names its own, or they are not advertised', async () => {
+  const width = 120;
+  const ui = await bootApp(new ScriptedModel(), width, 50, boardsGuest({ open: false }, ['⏎ open']));
+  // The guest binds prev/next/open/openBrowser, yet on the start screen none of them
+  // acts: bound is not advertised.
+  await openHelp(ui);
+  let rows = helpRows(ui.backend.lastFrame, width);
+  const listed = between(rows, 'Keys — anywhere', ['Commands —']).join('\n');
+  expect(listed).not.toContain('previous');
+  expect(listed).not.toContain('open in the browser');
+  expect(listed).not.toMatch(/⏎\s+open/);
+  await ui.press('escape');
+
+  // A screen that names `open` — like a board's `⏎ open` — brings it in through its
+  // own answer.
+  await ui.press('B');
+  await openHelp(ui);
+  rows = helpRows(ui.backend.lastFrame, width);
+  expect(pluginRows(rows)).toEqual(['⏎ open']);
+  await ui.press('escape');
+  ui.app.unmount();
+});
+
+test('a plugin that answers nothing contributes no rows and no empty header', async () => {
+  const width = 120;
+  const ui = await bootApp(new ScriptedModel(), width, 50, boardsGuest({ open: false }, []));
+  await openHelp(ui);
+  const rows = helpRows(ui.backend.lastFrame, width);
+  expect(rows.join('\n')).not.toContain("Keys — on a plugin's own screen");
+  expect(pluginRows(rows)).toEqual([]);
+  await ui.press('escape');
+  ui.app.unmount();
+});

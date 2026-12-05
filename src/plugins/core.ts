@@ -67,8 +67,18 @@ export function buildCorePlugin({ renders, config, make }: BuildCoreParams): Plu
             },
           });
           host.store.help = { setHelpModal, helpModal };
-          if (!helpModal) return null;
-          return (host.viewRegistry.help as (p: Record<string, unknown>) => unknown)({ width, height, theme: host.config.theme, helpOpen: helpModal, commands: host.commandRegistry, keys: host.keys });
+          // The key rows are the plugins' `keycaps` answers AT THE MOMENT the help
+          // opened — the state it was called from, which its own handler then freezes
+          // (it eats every key). A string per answer, as the footer composes them; the
+          // view lists the ones that act and says the list is scoped. Read once per
+          // open, so a background change beneath cannot move the list mid-read.
+          const openedHints = ui.useRef<string[] | null>(null);
+          if (!helpModal) {
+            openedHints.current = null;
+            return null;
+          }
+          openedHints.current ??= (host.services as { keycapHints?: () => string[] }).keycapHints?.() ?? [];
+          return (host.viewRegistry.help as (p: Record<string, unknown>) => unknown)({ width, height, theme: host.config.theme, helpOpen: helpModal, commands: host.commandRegistry, keys: host.keys, keyHints: openedHints.current });
         };
       },
       // Reminder — a centered, top-most NON-blocking banner (like keycaps), driven

@@ -70,6 +70,10 @@ export interface HostServices {
   // The plugins that may offer agent files now: loaded, enabled, trusted. Bound by
   // `renderApp`.
   agentPlugins?: () => import('../assistant/agent-find.js').PluginAgentSource[];
+  // The plugins' `keycaps` answers at the moment they are asked (src/loader/registry.ts,
+  // `keycapHints`) — what the footer composes its plugin hints from. The help reads
+  // them as it opens, to list the keys of the screen beneath it. Bound by `renderApp`.
+  keycapHints?: () => string[];
   onExit: () => void;
   clearCache: () => void;
   // Counts cache flushes. A flush empties the cache but changes nothing on screen — the

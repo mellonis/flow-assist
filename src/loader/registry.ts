@@ -129,6 +129,21 @@ export function cacheInPlay(plugins: PluginShape[] = [], apiMap: Record<string, 
   });
 }
 
+// Every plugin's `keycaps` answer at this moment, in plugin order — the strings the
+// footer composes its plugin hints from (`composeFooterHints`, below). The help lists
+// these as the keys that act on the screen beneath it: one source, one truth. A
+// plugin whose pair is not built yet (or that declares no keycaps) says nothing.
+export function keycapHints(
+  plugins: PluginShape[] = [],
+  apiMap: Record<string, unknown> = {},
+): string[] {
+  return plugins.flatMap((p) => {
+    const kc = (p as Plugin).keycaps;
+    const api = apiMap[p.name];
+    return kc && api ? kc(api) : [];
+  });
+}
+
 export function composeFooterHints(
   plugins: PluginShape[] = [],
   apiMap: Record<string, unknown> = {},
@@ -142,17 +157,10 @@ export function composeFooterHints(
     return cap ? [`${cap} ${label}`] : [];
   };
   const hints: string[] = [...hint('commandLine', 'commands'), ...hint('quit', 'quit')];
-  const shown = plugins
-    .map((p) => {
-      const kc = (p as Plugin).keycaps;
-      const api = apiMap[p.name];
-      return { caches: (p as Plugin).usesCache !== false, hints: kc && api ? kc(api) : [] };
-    })
-    .filter((s) => s.hints.length);
   // "flush cache" is offered only while a plugin that keeps something in the cache
   // is on screen — the chat's own hint must not advertise a cache it never fills.
   if (cacheInPlay(plugins, apiMap)) hints.push(...hint('clearCache', 'flush cache'));
-  return [...hints, ...shown.flatMap((s) => s.hints)];
+  return [...hints, ...keycapHints(plugins, apiMap)];
 }
 
 // Merges hotkeys by directive Model B: the host base (HOST_DEFAULT_KEYS) + each

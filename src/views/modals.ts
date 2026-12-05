@@ -4242,23 +4242,18 @@ export function helpEntries(commands: HelpCommand[]): { usage: string; descripti
 }
 
 // What an action does, in words. The host's own are named here; a plugin's action is
-// read from its name (`boardPicker` → "board picker").
+// named by the plugin itself — its `keycaps` answer is the row (`B board`), never a
+// label written here.
 const ACTION_LABELS: Record<string, string> = {
-  commandLine: 'command line', quit: 'quit', back: 'back / close', prev: 'previous', next: 'next',
-  open: 'open', openBrowser: 'open in the browser', clearCache: 'flush the cache', chat: 'talk to the assistant', sessions: 'saved sessions', log: 'the log',
-  toEnd: 'to the end of the conversation', work: 'the work picker — /work does the same',
-  // The `/diff` viewer's keys, in the plain words the hint row and the ticket use.
-  diffNextHunk: 'next change', diffPrevHunk: 'previous change', diffNextFile: 'next file', diffPrevFile: 'previous file',
-  diffScrollDown: 'scroll down', diffScrollUp: 'scroll up', diffPageDown: 'page down', diffPageUp: 'page up',
-  diffHalfPageDown: 'half page down', diffHalfPageUp: 'half page up', diffFirst: 'to the first change', diffLast: 'to the last change',
-  diffMarkReviewed: 'mark reviewed', diffSinglePatch: 'one file / all files', diffSource: 'diff source', diffFullscreen: 'full screen',
-  diffHelp: 'the diff panel', diffClose: 'close the diff panel',
+  commandLine: 'command line', quit: 'quit', back: 'back / close',
+  chat: 'talk to the assistant', sessions: 'saved sessions', log: 'the log',
+  work: 'the work picker — /work does the same',
 };
 // Keys the HOST acts on from anywhere — the assistant's `chat`, `sessions` and `work`
-// included, whose keys work on every screen. Everything else in the key map belongs to a
-// plugin's own screen (`prev`/`next`/`open`/`openBrowser` are shared bindings the host
-// merely defines a default for) — listed separately, because on the start screen they
-// do nothing and a key in a help list is an instruction.
+// included, whose keys work on every screen. Everything else a plugin binds belongs to
+// its own screen and is named there — by the plugin's `keycaps` answer, through the
+// footer's seam — because a key in a help list is an instruction, and on any other
+// screen it is an instruction to nothing.
 const HOST_ACTIONS = ['chat', 'work', 'sessions', 'commandLine', 'log', 'back', 'quit'];
 const actionLabel = (action: string) => ACTION_LABELS[action] ?? action.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
 
@@ -4269,6 +4264,7 @@ export function renderHelp({
   helpOpen,
   commands = [],
   keys = {},
+  keyHints = [],
 }: {
   width: number;
   height: number;
@@ -4276,18 +4272,34 @@ export function renderHelp({
   helpOpen: boolean;
   commands?: HelpCommand[];
   keys?: Record<string, string[]>;
+  // The plugins' `keycaps` answers at the moment the help opened — the same strings
+  // the footer composes (`src/loader/registry.ts`, `keycapHints`). The keys of the
+  // screen beneath, one row per answer.
+  keyHints?: string[];
 }) {
   if (!helpOpen) return null;
   const m = theme?.base ?? {};
   const boxW = Math.min(84, width - 8);
   const inner = boxW - 4;
   const bound = Object.entries(keys).map(([action, binding]) => ({ action, cap: bindingGlyph(binding), label: actionLabel(action) })).filter((k) => k.cap);
-  const capW = Math.max(0, ...bound.map((k) => cellWidth(k.cap)));
   const anywhere = HOST_ACTIONS.map((a) => bound.find((k) => k.action === a)).filter((k): k is (typeof bound)[number] => !!k);
-  const inPlugins = bound.filter((k) => !HOST_ACTIONS.includes(k.action));
-  const keyRow = (k: (typeof bound)[number]) => h(Box, { key: `k-${k.action}`, flexDirection: 'row', flexShrink: 0 },
-    h(Text, { bold: true, color: m.accent }, `  ${k.cap}${' '.repeat(Math.max(0, capW - cellWidth(k.cap)))}  `),
-    h(Text, null, k.label));
+  // The screen's own keys: one row per answered hint string, as the footer draws it.
+  // A cap speaks once and for one row — the doors above name theirs, and an answer
+  // naming a door's cap again would teach the same key twice, in two voices.
+  const spoken = new Set(anywhere.map((k) => k.cap));
+  const hinted: { cap: string; label: string }[] = [];
+  for (const hint of keyHints) {
+    const at = hint.indexOf(' ');
+    const cap = (at < 0 ? hint : hint.slice(0, at)).trim();
+    const label = at < 0 ? '' : hint.slice(at + 1).trim();
+    if (!cap || spoken.has(cap)) continue;
+    spoken.add(cap);
+    hinted.push({ cap, label });
+  }
+  const capW = Math.max(0, ...bound.map((k) => cellWidth(k.cap)), ...hinted.map((k) => cellWidth(k.cap)));
+  const keyRow = (id: string, cap: string, label: string) => h(Box, { key: `k-${id}`, flexDirection: 'row', flexShrink: 0 },
+    h(Text, { bold: true, color: m.accent }, `  ${cap}${' '.repeat(Math.max(0, capW - cellWidth(cap)))}  `),
+    h(Text, null, label));
   const entries = helpEntries(commands);
   // The usage column is as wide as most usages need; one longer than that (`config
   // [get <key>|set …]`) takes a row of its own and its description goes beneath.
@@ -4301,11 +4313,15 @@ export function renderHelp({
       // The scrollbar is how a person learns the list goes on below the frame.
       h(ScrollBox, { flexGrow: 1, flexShrink: 1, flexDirection: 'column', scrollbar: true },
         heading('Keys — anywhere'),
-        anywhere.map(keyRow),
+        anywhere.map((k) => keyRow(k.action, k.cap, k.label)),
+        hinted.length ? heading("Keys — on a plugin's own screen") : null,
+        hinted.map((k, i) => keyRow(`hint-${i}`, k.cap, k.label)),
         h(Box, { key: 'gap0', height: 1, flexShrink: 0 }),
-        inPlugins.length ? heading("Keys — on a plugin's own screen") : null,
-        inPlugins.map(keyRow),
-        inPlugins.length ? h(Box, { key: 'gap1', height: 1, flexShrink: 0 }) : null,
+        // The lists are scoped: they name the screen beneath the help — not "while the
+        // help is open", where its own handler eats every key — and each plugin's own
+        // screen brings its own keys with it.
+        h(Text, { key: 'footnote', dim: true, selectable: false }, 'more keys appear on their own screens · these are the screen beneath'),
+        h(Box, { key: 'gap1', height: 1, flexShrink: 0 }),
         heading('Commands — type : first'),
         entries.map((e) => (cellWidth(e.usage) > usageW
           ? h(Box, { key: `c-${e.usage}`, flexDirection: 'column', flexShrink: 0 },

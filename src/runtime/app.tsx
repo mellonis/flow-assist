@@ -31,6 +31,7 @@ import {
   composeFooterHints,
   findIn,
   helpFor as helpForRegistry,
+  keycapHints,
   partitionInput,
   runConsumers,
 } from '../loader/registry.js';
@@ -694,6 +695,10 @@ export async function renderApp(
   });
   (services as unknown as HostServices).screens = screens;
   (services as unknown as HostServices).agentPlugins = () => agentPluginsOf(plugins, { builtins: BUILTIN_PLUGINS, disabled: disabledNow, untrusted: site.untrusted });
+  // The plugins' `keycaps` answers at the moment they are asked — what the footer
+  // composes its plugin hints from (src/loader/registry.ts). The help reads them when
+  // it opens and lists them as the keys of the screen beneath it.
+  (services as unknown as HostServices).keycapHints = () => keycapHints(plugins, live.apis);
 
   // Shared per-app mutable state (created ONCE; read by the App and the
   // fallback handler so a re-render never resets them).
