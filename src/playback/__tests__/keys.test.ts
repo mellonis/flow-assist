@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { NAMED_KEYS } from '@flowtty/core';
 import { parseKeypress } from '@flowtty/tty-backend';
-import { bindingGlyph, canonicalBinding, canonicalKey, firstGlyph, isKey, keyGlyph, keyId, resolveKeys, writtenKey } from '../keys';
+import { bindingGlyph, canonicalBinding, canonicalKey, firstGlyph, FIXED_KEY_GLYPHS, isFixedKeyCap, isKey, keyGlyph, keyId, resolveKeys, writtenKey } from '../keys';
 import { buildKeys } from '../../loader/registry';
 
 test('Ctrl with ] \\ ^ _ is a chord as the decoder names it, and a binding meets it', () => {
@@ -155,4 +155,21 @@ test('a modified binding is drawn as its cap, and a hint names ONE key', () => {
   expect(bindingGlyph(binding)).toBe('^o/^r');
   expect(firstGlyph(binding)).toBe('^o');
   expect(firstGlyph([])).toBe('');
+});
+
+test("a fixed key's cap is drawn, never spelled — a run names the keys together", () => {
+  // The vocabulary is the key names; each cap comes through `keyGlyph`, so a glyph is
+  // never written by hand here.
+  expect(isFixedKeyCap(keyGlyph('backspace'))).toBe(true);
+  expect(isFixedKeyCap(keyGlyph('return'))).toBe(true);
+  expect(isFixedKeyCap(keyGlyph('left') + keyGlyph('right'))).toBe(true);
+  expect(FIXED_KEY_GLYPHS).toContain(keyGlyph('left'));
+  // A cap that merely resembles a glyph is no key: a fragment past a drawn one, a
+  // lookalike code point, a word starting like one, a status, nothing at all.
+  // Admission is whole-draw equality — nothing fuzzier.
+  expect(isFixedKeyCap(`${keyGlyph('backspace')}x`)).toBe(false);
+  expect(isFixedKeyCap('⬅')).toBe(false);
+  expect(isFixedKeyCap('Ends')).toBe(false);
+  expect(isFixedKeyCap('◆')).toBe(false);
+  expect(isFixedKeyCap('')).toBe(false);
 });
