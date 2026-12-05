@@ -27,10 +27,11 @@ import type { ChatMessage } from './agent.js';
 import type { ConfirmPolicy } from './confirm-policy.js';
 import type { Conversation } from './conversation.js';
 import { readJournal, type JournalEvent } from './journal.js';
+import { roleStart } from './model-roles.js';
 import type { ConversationRegistry } from './registry.js';
 import { appendRun, markDedupeRecovered, readDedupeSnapshot, readRuns, type DedupeRecord } from './runs-ledger.js';
 import { redactSecrets } from './secrets.js';
-import { acquireLock, journalPath, listSessions, loadSession, sessionFingerprint, type SessionInfo } from './sessions.js';
+import { acquireLock, journalPath, listSessions, loadSession, releaseLock, sessionFingerprint, type SessionInfo } from './sessions.js';
 import type { PipelineLaunchSpec, PipelineRecoverOutcome, PipelineSource, RunRow } from '../server/protocol.js';
 
 // The message a resumed run reads after its history. It speaks in the daemon's own voice
@@ -42,6 +43,10 @@ export const RECOVERY_MESSAGE = 'This run was interrupted before it declared its
 // must not fill in the answer it wanted.
 const NO_ANSWER_WRITE = 'DECLINED: no answer came before the run was interrupted — the call did not run, and it is not consented.';
 const NO_ANSWER_QUESTION = askResult({ questions: [], index: 0, drafts: [], answers: [], done: true, cancelled: true });
+// A call whose kind is not a y/n-guarded write and not a question: a read, or one whose
+// consent flag the record no longer carries. It says only what is known — the result is
+// missing, so nothing may be assumed about whether the call ran.
+const INTERRUPTED_UNKNOWN = 'ERROR: the run was interrupted before this call returned — do not assume it ran.';
 
 // What one recovered run hands the driver: the pieces a launch would have made, read
 // from the claim and the session file.
@@ -133,7 +138,7 @@ export function closeInterruptedAsk(c: Conversation, journalFile: string | null)
         ? NO_ANSWER_QUESTION
         : pending.confirm === true
           ? NO_ANSWER_WRITE
-          : 'ERROR: the run was interrupted before this call returned — do not assume it ran.';
+          : INTERRUPTED_UNKNOWN;
       api.push(
         { role: 'assistant', content: '', tool_calls: [{ id: pending.id, type: 'function', function: { name, arguments: argsOf(pending.args) } }] },
         { role: 'tool', tool_call_id: pending.id, content },
@@ -190,7 +195,10 @@ function closeDanglingTail(c: Conversation): void {
     for (const call of m.tool_calls as Array<{ id?: unknown; function?: { name?: unknown } }>) {
       const id = String(call.id);
       if (answered.has(id)) continue;
-      const content = String(call.function?.name ?? '') === 'ask_user' ? NO_ANSWER_QUESTION : NO_ANSWER_WRITE;
+      // The api keeps a call's name and arguments, never the journal's `confirm` flag, so
+      // this tail cannot say whether the call was a write. A question keeps its dismissal;
+      // anything else gets the honest "we do not know it ran", never a false "declined".
+      const content = String(call.function?.name ?? '') === 'ask_user' ? NO_ANSWER_QUESTION : INTERRUPTED_UNKNOWN;
       api.push({ role: 'tool', tool_call_id: id, content });
       answered.add(id);
     }
@@ -236,12 +244,16 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
       deps.log(`pipeline ${row.dedupeKey}: the runs ledger could not be written: ${redactSecrets(messageOf(e))}`);
     }
   };
+  // A row the sweep writes takes the sweep's own stamp as `startedAt`, so the ledger's
+  // newest-first order puts the closing verdict above the crash row it closes; the crash
+  // row keeps the run's original start.
   const named = (claim: DedupeRecord, prior: RunRow | undefined, summary: string, verdict: RunRow['verdict']): void => {
+    const at = new Date().toISOString();
     record({
       sourceKey: claim.sourceKey,
       dedupeKey: claim.dedupeKey,
-      startedAt: prior?.startedAt ?? claim.at,
-      endedAt: new Date().toISOString(),
+      startedAt: at,
+      endedAt: at,
       verdict,
       summary,
       deferrals: prior?.deferrals ?? [],
@@ -249,10 +261,28 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
       ...(prior?.handedBack ? { handedBack: true } : {}),
     });
   };
+  // The ledger can swear a claim's run is still open only while its window reaches the
+  // claim: an open row of the key is the attestation itself, and with none the source's
+  // oldest kept row must not be newer than the claim. A claim past that reach is SILENT —
+  // the window may have rolled its verdict row out — so it is held out by name, never
+  // auto-run and never auto-released.
+  const ledgerAttests = (claim: DedupeRecord, openRows: readonly RunRow[]): boolean => {
+    if (openRows.length) return true;
+    const rows = rowsOf(claim.sourceKey);
+    if (!rows.length) return false;
+    const oldestAt = Date.parse(rows[rows.length - 1]!.startedAt);
+    const claimedAt = Date.parse(claim.at);
+    return Number.isFinite(oldestAt) && Number.isFinite(claimedAt) && oldestAt <= claimedAt;
+  };
 
   for (const claim of claims) {
     const sessionId = claim.sessionId;
-    if (running.has(sessionId) || deps.isLive(sessionId)) continue;
+    // A session this daemon already holds is at work or in a person's hands: nothing is
+    // owed, but a sweep never drops a candidate in silence.
+    if (running.has(sessionId) || deps.isLive(sessionId)) {
+      deps.log(redactSecrets(`pipeline ${claim.dedupeKey}: not a candidate — session ${sessionId} is live in this daemon`));
+      continue;
+    }
     // One key's rows: a verdict anywhere means the work finished, and the next claim in
     // the registry is not a second run of it. The newest open row is the one whose
     // deferrals and stamps the resumed run keeps.
@@ -278,11 +308,12 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
     }
     // The work declared before its row landed: the declaration is the verdict, not a turn.
     if (session.outcome) {
+      const at = new Date().toISOString();
       record({
         sourceKey: claim.sourceKey,
         dedupeKey: claim.dedupeKey,
-        startedAt: prior?.startedAt ?? claim.at,
-        endedAt: new Date().toISOString(),
+        startedAt: at,
+        endedAt: at,
         verdict: 'outcome',
         outcomeStatus: session.outcome.status,
         ...(session.outcome.summary ? { summary: session.outcome.summary } : {}),
@@ -294,6 +325,16 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
       continue;
     }
 
+    // The ledger's window is the proof. An open row of the key, or a window reaching back
+    // past the claim, attests the run is still open; a claim past that reach is held out
+    // by NAME, because the missing row may be a verdict the window rolled out.
+    if (!ledgerAttests(claim, keyRows)) {
+      const line = `pipelineRecover: the runs ledger cannot attest that dedupeKey ${claim.dedupeKey} (session ${sessionId}) is still open — no row of its own and no window reaching back to the claim; a person decides, never auto-run`;
+      heldOut.push(line);
+      deps.log(redactSecrets(line));
+      continue;
+    }
+
     const resolved = recoveredAgent(claim, session.project ?? info.project ?? null, deps);
     if ('refused' in resolved) {
       heldOut.push(resolved.refused);
@@ -301,21 +342,39 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
       continue;
     }
 
-    // Another live process owns the session: it is not ours to take, and not a twin.
-    if (acquireLock(info.dir, sessionId, deps.registry.lockToken).status === 'held') continue;
+    // Another live process owns the session: it is not ours to take and not a twin, but
+    // the sweep says why it left the claim alone.
+    if (acquireLock(info.dir, sessionId, deps.registry.lockToken).status === 'held') {
+      deps.log(redactSecrets(`pipeline ${claim.dedupeKey}: not a candidate — session ${sessionId} is held by another process`));
+      continue;
+    }
 
     let conversation: Conversation;
     try {
       conversation = deps.registry.restore(session, fingerprint, info.dir, { policy: resolved.policy });
     } catch (e) {
+      // The sweep took the lock above; a session it cannot open must not read `held` to
+      // every other process for the daemon's life.
+      releaseLock(info.dir, sessionId, deps.registry.lockToken);
       heldOut.push(`pipelineRecover: the run's session ${sessionId} could not be opened: ${redactSecrets(messageOf(e))}`);
       continue;
     }
-    // What the session file does not keep: the file's block, its rules and the leash.
-    conversation.task = fillPrompt(resolved.agent, {});
-    conversation.reaction = new ReactionPolicy(resolved.agent.onAsk);
-    conversation.setAutoMode(agentAutoMode(resolved.agent.auto, maxAutoOf(deps.config())), false);
-    closeInterruptedAsk(conversation, journalPath(info.dir, sessionId));
+    // What the session file does not keep: the model role, the file's block, its rules and
+    // the leash. One bad candidate is named and set down; it never stops the sweep.
+    try {
+      const role = roleStart(deps.config().ai, resolved.agent.model);
+      if (role.model) conversation.model = role.model;
+      else if (role.note) deps.log(redactSecrets(role.note));
+      conversation.task = fillPrompt(resolved.agent, {});
+      conversation.reaction = new ReactionPolicy(resolved.agent.onAsk);
+      conversation.setAutoMode(agentAutoMode(resolved.agent.auto, maxAutoOf(deps.config())), false);
+      closeInterruptedAsk(conversation, journalPath(info.dir, sessionId));
+    } catch (e) {
+      try { conversation.close('park'); } catch { /* a session that cannot close is still not driven */ }
+      try { conversation.releaseLock(); } catch { /* the lock's own failure is nothing to recover */ }
+      heldOut.push(`pipelineRecover: the run for dedupeKey ${claim.dedupeKey} (session ${sessionId}) could not be prepared: ${redactSecrets(messageOf(e))}`);
+      continue;
+    }
 
     // Record-first: the claim says this run was picked up before the drive can start a
     // turn. A claim that cannot be stamped is not resumed — the durable record and the
@@ -340,7 +399,10 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
         source: sourceOf(claim.sourceKey),
         ...(prior?.caughtUp ? { caughtUp: true } : {}),
       },
-      startedAt: prior?.startedAt ?? claim.at,
+      // The run resumes now: the row's `startedAt` is the resume's stamp, so the ledger's
+      // newest-first order never ties it with the crash row it closes; that row keeps the
+      // run's original start.
+      startedAt: new Date().toISOString(),
       deferrals: prior?.deferrals ?? [],
       handedBack: prior?.handedBack ?? false,
       caughtUp: prior?.caughtUp ?? false,
@@ -359,7 +421,11 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
   }
 
   if (heldOut.length) {
-    const prefix = recovered.length ? `pipelineRecover: recovered ${recovered.length} run(s); ` : 'pipelineRecover: ';
+    // A refusal names both sides: the runs already resumed (with their sessions) and the
+    // ones held out. A hold-out never hides work the sweep did do.
+    const prefix = recovered.length
+      ? `pipelineRecover: recovered ${recovered.length}: ${redactSecrets(recovered.join(', '))}; `
+      : 'pipelineRecover: ';
     return { refused: `${prefix}held out: ${heldOut.join('; ')}` };
   }
   return { ok: true, recovered };

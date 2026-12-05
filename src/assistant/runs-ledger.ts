@@ -276,6 +276,16 @@ export function readRuns(sourceKey?: string): RunRow[] {
   return names.flatMap((n) => parseRows(path.join(runsDir(), n))).sort(newestFirst);
 }
 
+// The newest row a key's ledger holds, BY WRITE ORDER: the ledger is append-only, so the
+// last row written for a key is its latest state. A verdict row is written after the
+// crash row it closes, so write order — not a timestamp that two rows can share — decides
+// which row speaks for the key now.
+export function latestRun(sourceKey: string, dedupeKey: string): RunRow | undefined {
+  let latest: RunRow | undefined;
+  for (const row of parseRows(runsFile(sourceKey))) if (row.dedupeKey === dedupeKey) latest = row;
+  return latest;
+}
+
 // A deferral's reason is model text: the ledger holds it to the same cap as a fact's,
 // after redaction so a cut can never split a secret mark open.
 const DEFERRAL_REASON_MAX = CONTEXT_TEXT_MAX;

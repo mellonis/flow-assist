@@ -691,10 +691,14 @@ const messageOf = (e: unknown): string => (e instanceof Error ? e.message : Stri
 const isoOrNull = (at: number | null): string | null => (at === null ? null : new Date(at).toISOString());
 
 // One schedule's runs as `flow-assist schedule history` prints them: newest first, the
-// verdict (or `open`), what it declared, and the stamps a late run carries. The summary is
+// verdict (or `open`), what it declared, and the stamps a late run carries. A key whose
+// latest row is a verdict is CLOSED: its earlier crash row is the ledger's record of the
+// interruption, not a run still open, and history never draws it as one. The summary is
 // redacted here as every line leaving the host is.
 export function scheduleHistoryLines(id: string): string[] {
-  return readRuns(`schedule:${id}`).map((row) => {
+  const rows = readRuns(`schedule:${id}`);
+  const closed = new Set(rows.filter((row) => row.verdict !== undefined).map((row) => row.dedupeKey));
+  return rows.filter((row) => row.verdict !== undefined || !closed.has(row.dedupeKey)).map((row) => {
     const head = `${row.startedAt}  ${row.verdict ?? 'open'}${row.outcomeStatus ? ` ${row.outcomeStatus}` : ''}`;
     const summary = row.summary ? `  ${redactSecrets(row.summary)}` : '';
     const stamps = [row.caughtUp ? 'caught up' : '', row.recovered ? 'recovered' : ''].filter(Boolean);

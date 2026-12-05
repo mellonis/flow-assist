@@ -10,8 +10,10 @@ import { closeRigs, conversationRig, type Rig } from '../__tests__/helpers/conve
 import { ScriptedModel, settle, firstUser } from '../__tests__/helpers/scripted.ts';
 import { createBrain, type Brain } from '../assistant/brain.ts';
 import { askClock } from '../assistant/child-ask-guard.ts';
+import { closeInterruptedAsk } from '../assistant/pipeline-recovery.ts';
 import { pipelineClock } from '../assistant/pipeline-runs.ts';
-import { forgetDedupe, pipelinesDir, readRuns, recordDedupe } from '../assistant/runs-ledger.ts';
+import { appendRun, forgetDedupe, pipelinesDir, readDedupe, readRuns, recordDedupe } from '../assistant/runs-ledger.ts';
+import { acquireLock, listSessions, releaseLock } from '../assistant/sessions.ts';
 import { hostStateDir } from '../config/load.ts';
 import { LocalBrainClient } from '../server/local.ts';
 import type { PipelineLaunchSpec } from '../server/protocol.ts';
@@ -29,20 +31,27 @@ afterEach(() => {
     try { b.closeAll('exit'); } catch { /* a closed brain is nothing to close */ }
   }
   closeRigs();
-  // The claims a test leaves open on purpose (the stale hash, the ghost) are dropped, so
-  // a later test in this file never sees them as candidates. A finished run's claim is
-  // harmless: its ledger row carries a verdict and the sweep skips it.
-  try { forgetDedupe('person', ['recover-stale-1', 'recover-ghost-1']); } catch { /* no registry */ }
+  // Every claim a test leaves is dropped, so a later test in this file never sees it as a
+  // candidate — a hold-out leaves its claim in place on purpose, and the runs ledger is
+  // shared across the file.
+  try {
+    forgetDedupe('person', [
+      'recover-basic-1', 'recover-ask-1', 'recover-park-1', 'recover-twin-1', 'recover-stale-1',
+      'recover-claim-1', 'recover-two-a-1', 'recover-two-b-1', 'recover-handback-1', 'recover-ghost-1',
+      'recover-rolled-1', 'recover-cover-1', 'recover-lock-1', 'recover-chain-1', 'recover-mixed-a-1',
+      'recover-mixed-b-1', 'recover-role-1', 'recover-rolled-later', 'recover-cover-older',
+    ]);
+  } catch { /* no registry */ }
   // The agents directory is the process's host state and outlives this file: leave no
   // file a later test's agent finder would list.
   for (const file of agentFiles.splice(0)) fs.rmSync(file, { force: true });
 });
 
-function agentFile(name: string, body = 'Tidy the workspace and report what changed.'): string {
+function agentFile(name: string, body = 'Tidy the workspace and report what changed.', header = ''): string {
   const dir = path.join(hostStateDir(), 'agents');
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${name}.md`);
-  fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: reads\nwrites: ask\n---\n${body}\n`);
+  fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: reads\nwrites: ask\n${header}---\n${body}\n`);
   agentFiles.push(file);
   return file;
 }
@@ -69,7 +78,10 @@ const spec = (agent: string, project: string, dedupeKey: string): PipelineLaunch
 });
 
 const openRow = (key: string) => readRuns('person').find((r) => r.dedupeKey === key && r.verdict === undefined);
-const rowOf = (key: string) => readRuns('person').filter((r) => r.dedupeKey === key).at(-1);
+// The newest verdict row for a key: a run can leave both a crash row and the verdict
+// row that closes it, and the verdict is what the test reads.
+const rowOf = (key: string) => readRuns('person').find((r) => r.dedupeKey === key && r.verdict !== undefined);
+const claimOf = (key: string) => readDedupe().find((r) => r.sourceKey === 'person' && r.dedupeKey === key);
 
 // The daemon dies the way a process exit takes it: the registry's ordered exit close.
 async function crash(rig: Rig, brain: Brain, key: string): Promise<void> {
@@ -226,11 +238,11 @@ test('a record whose agent file hash no longer matches refuses recovery by name'
   expect(openRow('recover-stale-1')).toBeTruthy();
 });
 
-test('a hard exit with no ledger row is recovered from the claim alone', async () => {
+test('a claim the ledger cannot cover is held out, never resurrected from the claim alone', async () => {
   const model = new ScriptedModel();
   model.script(
     [{ hold: true }],
-    [{ tool: 'set_outcome', args: { status: 'done', summary: 'recovered from the claim' } }],
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'never auto-runs' } }],
     [{ text: 'Done.' }],
   );
   const rig = conversationRig(model);
@@ -242,17 +254,221 @@ test('a hard exit with no ledger row is recovered from the claim alone', async (
   await rig.until(() => model.held);
   await crash(rig, first.brain, 'recover-claim-1');
 
-  // A hard process exit before the driver could write its row: the runs ledger holds
-  // nothing for the key, but the dedupe claim still names the session.
+  // With the ledger gone the claim cannot be attested either: no row of its own and no
+  // window that reaches back past it, so the sweep holds it out by name instead of
+  // resurrecting work it cannot prove is still open.
   fs.rmSync(path.join(pipelinesDir(), 'runs'), { recursive: true, force: true });
   expect(readRuns('person').filter((r) => r.dedupeKey === 'recover-claim-1')).toHaveLength(0);
+  const requests = model.requests.length;
+
+  const restarted = brainOn(rig);
+  const swept = await restarted.client.pipelineRecover();
+  expect('refused' in swept).toBe(true);
+  if ('refused' in swept) {
+    expect(swept.refused).toContain('recover-claim-1');
+    expect(swept.refused).toContain('ledger');
+  }
+  await settle();
+  expect(model.requests).toHaveLength(requests);
+  expect(claimOf('recover-claim-1')).toBeTruthy();
+});
+
+test("a claim newer than the ledger's oldest row is recovered from the claim", async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ hold: true }],
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'recovered over an older ledger' } }],
+    [{ text: 'Done.' }],
+  );
+  const rig = conversationRig(model);
+  agentFile('recover-cover');
+  const first = brainOn(rig);
+
+  const out = await first.client.pipelineLaunch(spec('recover-cover', rig.root, 'recover-cover-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => model.held);
+  await crash(rig, first.brain, 'recover-cover-1');
+  const claim = claimOf('recover-cover-1')!;
+
+  // A hard exit before the run's own row landed, while the source already has an older
+  // row: the ledger's window reaches back past the claim, so its silence about the key
+  // is attested open — a crash before the first row.
+  fs.rmSync(path.join(pipelinesDir(), 'runs'), { recursive: true, force: true });
+  appendRun({
+    sourceKey: 'person',
+    dedupeKey: 'recover-cover-older',
+    startedAt: new Date(Date.parse(claim.at) - 60_000).toISOString(),
+    verdict: 'stopped',
+    deferrals: [],
+  }, 100);
 
   const restarted = brainOn(rig);
   const swept = await restarted.client.pipelineRecover();
   expect(swept).toEqual({ ok: true, recovered: [out.sessionId] });
-  await rig.until(() => !!rowOf('recover-claim-1')?.verdict);
-  expect(rowOf('recover-claim-1')!.verdict).toBe('outcome');
-  expect(rowOf('recover-claim-1')!.recovered).toBe(true);
+  await rig.until(() => !!rowOf('recover-cover-1')?.verdict);
+  expect(rowOf('recover-cover-1')!.verdict).toBe('outcome');
+  expect(rowOf('recover-cover-1')!.recovered).toBe(true);
+});
+
+test('a finished run whose verdict row is gone is not resurrected', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'The tidy is done for now.' }]);
+  const rig = conversationRig(model, { extra: { pipelines: { keepRuns: 1 } } });
+  agentFile('recover-rolled');
+  const first = brainOn(rig);
+
+  const out = await first.client.pipelineLaunch(spec('recover-rolled', rig.root, 'recover-rolled-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => rowOf('recover-rolled-1')?.verdict === 'stopped');
+  first.brain.closeAll('exit');
+  // A busy source rolls the finished run's row out of the ledger's window; its claim lives
+  // on, so the sweep must not read the missing row as an open run.
+  appendRun({
+    sourceKey: 'person',
+    dedupeKey: 'recover-rolled-later',
+    startedAt: new Date(Date.now() + 60_000).toISOString(),
+    endedAt: new Date().toISOString(),
+    verdict: 'stopped',
+    deferrals: [],
+  }, 1);
+  expect(readRuns('person').some((r) => r.dedupeKey === 'recover-rolled-1')).toBe(false);
+  const requests = model.requests.length;
+
+  const restarted = brainOn(rig);
+  const swept = await restarted.client.pipelineRecover();
+  expect('refused' in swept).toBe(true);
+  if ('refused' in swept) {
+    expect(swept.refused).toContain('recover-rolled-1');
+    expect(swept.refused).toContain('ledger');
+  }
+  await settle();
+  expect(model.requests).toHaveLength(requests);
+});
+
+test("a restore failure releases the session's lock", async () => {
+  const model = new ScriptedModel();
+  model.script([{ hold: true }]);
+  const rig = conversationRig(model);
+  agentFile('recover-lock');
+  const first = brainOn(rig);
+
+  const out = await first.client.pipelineLaunch(spec('recover-lock', rig.root, 'recover-lock-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => model.held);
+  await crash(rig, first.brain, 'recover-lock-1');
+
+  const restarted = brainOn(rig);
+  // The session cannot be opened after the sweep has taken its lock.
+  (restarted.brain.registry as unknown as { restore: () => never }).restore = () => { throw new Error('cannot restore'); };
+  const swept = await restarted.client.pipelineRecover();
+  expect('refused' in swept).toBe(true);
+  if ('refused' in swept) expect(swept.refused).toContain('could not be opened');
+  const info = listSessions(rig.sessionsDir!).find((s) => s.id === out.sessionId)!;
+  expect(acquireLock(info.dir, out.sessionId, 'another-process').status).toBe('acquired');
+  releaseLock(info.dir, out.sessionId, 'another-process');
+});
+
+test("a recovered key's stale crash row is not a live chain", async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ hold: true }],
+    [{ text: 'The run rests without a declaration.' }],
+  );
+  const rig = conversationRig(model);
+  agentFile('recover-chain');
+  const first = brainOn(rig);
+
+  const out = await first.client.pipelineLaunch(spec('recover-chain', rig.root, 'recover-chain-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => model.held);
+  await crash(rig, first.brain, 'recover-chain-1');
+
+  const restarted = brainOn(rig);
+  const swept = await restarted.client.pipelineRecover();
+  expect(swept).toEqual({ ok: true, recovered: [out.sessionId] });
+  await rig.until(() => rowOf('recover-chain-1')?.verdict === 'stopped');
+  // The crash row is still open beside the verdict row the recovery wrote.
+  expect(readRuns('person').filter((r) => r.dedupeKey === 'recover-chain-1' && r.verdict === undefined)).toHaveLength(1);
+  expect(rowOf('recover-chain-1')!.recovered).toBe(true);
+
+  // A person reopens the finished session: a live conversation, not a live run.
+  const opened = await restarted.client.openSession(out.sessionId);
+  if ('refused' in opened) throw new Error(opened.refused);
+  const triggered = await restarted.client.pipelineTrigger({ source: { kind: 'person' }, dedupeKey: 'recover-chain-1', facts: [] });
+  expect('refused' in triggered).toBe(true);
+  if ('refused' in triggered) expect(triggered.refused).toContain('no live run');
+});
+
+test('a mixed sweep names the runs it recovered and the one it held out', async () => {
+  const model = new ScriptedModel();
+  const runA = model.when((req) => firstUser(req).includes('@recover-mixed-a'));
+  runA.script([{ hold: true }], [{ tool: 'set_outcome', args: { status: 'done', summary: 'the recoverable run finished' } }], [{ text: 'Done.' }]);
+  const runB = model.when((req) => firstUser(req).includes('@recover-mixed-b'));
+  runB.script([{ hold: true }]);
+  const rig = conversationRig(model);
+  agentFile('recover-mixed-a');
+  const fileB = agentFile('recover-mixed-b', 'The instructions run B started with.');
+  const first = brainOn(rig);
+
+  const a = await first.client.pipelineLaunch(spec('recover-mixed-a', rig.root, 'recover-mixed-a-1'));
+  if ('refused' in a) throw new Error(a.refused);
+  await rig.until(() => runA.held);
+  const b = await first.client.pipelineLaunch(spec('recover-mixed-b', rig.root, 'recover-mixed-b-1'));
+  if ('refused' in b) throw new Error(b.refused);
+  await rig.until(() => runB.held);
+  await crash(rig, first.brain, 'recover-mixed-a-1');
+  await rig.until(() => !!openRow('recover-mixed-b-1'));
+  // Run B's file changed: it is held out by name while A is resumed.
+  fs.writeFileSync(fileB, '---\ndescription: recover-mixed-b pipeline\nauto: reads\nwrites: ask\n---\nA different body.\n');
+
+  const restarted = brainOn(rig);
+  const swept = await restarted.client.pipelineRecover();
+  expect('refused' in swept).toBe(true);
+  if ('refused' in swept) {
+    expect(swept.refused).toContain(`recovered 1: ${a.sessionId}`);
+    expect(swept.refused).toContain('@recover-mixed-b');
+  }
+});
+
+test('a recovered run re-derives the model role', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ hold: true }],
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'ran on the new role' } }],
+    [{ text: 'Done.' }],
+  );
+  const rig = conversationRig(model, { ai: { roles: { fast: 'role-model-one' } } });
+  agentFile('recover-role', 'Tidy on the fast role.', 'model: fast\n');
+  const first = brainOn(rig);
+
+  const out = await first.client.pipelineLaunch(spec('recover-role', rig.root, 'recover-role-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => model.held);
+  await crash(rig, first.brain, 'recover-role-1');
+  // The person moved the role while the daemon was down: the recovered run reads it now.
+  (rig.config.ai as { roles?: Record<string, unknown> }).roles = { fast: 'role-model-two' };
+
+  const restarted = brainOn(rig);
+  const swept = await restarted.client.pipelineRecover();
+  expect(swept).toEqual({ ok: true, recovered: [out.sessionId] });
+  await rig.until(() => !!rowOf('recover-role-1')?.verdict);
+  expect(model.requests.some((r) => (r as { model?: unknown }).model === 'role-model-two')).toBe(true);
+});
+
+test('an interrupted call that was not a question is closed with the honest error', () => {
+  const rig = conversationRig(new ScriptedModel());
+  const api = rig.conv.api as Record<string, unknown>[];
+  api.push({
+    role: 'assistant',
+    content: '',
+    tool_calls: [{ id: 'call-read-1', type: 'function', function: { name: 'workspace_read', arguments: '{"path":"notes.md"}' } }],
+  });
+  closeInterruptedAsk(rig.conv, null);
+  const last = api.at(-1)!;
+  expect(last.role).toBe('tool');
+  expect(last.tool_call_id).toBe('call-read-1');
+  expect(String(last.content)).toStartWith('ERROR:');
+  expect(String(last.content)).not.toContain('consented');
 });
 
 test('two dead runs are resumed in one sweep, each once', async () => {

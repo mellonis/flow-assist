@@ -26,7 +26,7 @@ import type { ConversationRegistry } from './registry.js';
 import { capItems, cleanItem, screenNonce, type ContextItem } from './screen-context.js';
 import { redactSecrets } from './secrets.js';
 import { dirAllowed, realOf } from './shell.js';
-import { appendRun, dedupePath, readRuns, recordDedupe, seenDedupe, sourceKeyOf } from './runs-ledger.js';
+import { appendRun, dedupePath, latestRun, readRuns, recordDedupe, seenDedupe, sourceKeyOf } from './runs-ledger.js';
 import { RECOVERY_MESSAGE, recoverPipelines } from './pipeline-recovery.js';
 import { inModelShell } from '../config/load.js';
 import type { PipelineFact, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineRecoverOutcome, PipelineSource, PipelineTriggerOutcome, PipelineTriggerSpec, RunRow } from '../server/protocol.js';
@@ -408,14 +408,17 @@ export class PipelineRuns {
   }
 
   // The live chain a restart or another process left: the dedupe registry names the
-  // session and the ledger's open row (no verdict) holds the deferrals the run earned. A
-  // finished row is not a live chain — a trigger for it refuses like any other.
+  // session and the ledger's open row (no verdict) holds the deferrals the run earned. The
+  // verdict row SUPERSEDES: the newest row a key has (by write order — a verdict is always
+  // appended after the crash row it closes) decides, so an older open crash row beside a
+  // `recovered` verdict is not a live chain. A trigger for a finished key refuses like any
+  // other.
   private chainFromLedger(sourceKey: string, dedupeKey: string, key: string): TriggerChain | undefined {
     const lookup = seenDedupe(sourceKey, dedupeKey);
     const sessionId = lookup.unreadable ? undefined : lookup.seen?.sessionId;
     if (!sessionId) return undefined;
-    const row = readRuns(sourceKey).find((r) => r.dedupeKey === dedupeKey && r.verdict === undefined);
-    if (!row) return undefined;
+    const row = latestRun(sourceKey, dedupeKey);
+    if (!row || row.verdict !== undefined) return undefined;
     const chain: TriggerChain = { sessionId, deferrals: row.deferrals.map((d) => ({ ...d })) };
     this.chains.set(key, chain);
     return chain;
@@ -733,6 +736,9 @@ export class PipelineRuns {
       // declaration stamps `outcome`; either says who drove.
       const exited = c.stopKey === 'exit' || c.closeReason === 'exit';
       const neverStarted = !accepted && !exited;
+      // A run that never started a turn is named by what ended it: the person's park
+      // speaks in the person's words, and only a send that could not start is an error.
+      const parked = c.closeReason === 'park';
       const outcome = c.outcome;
       const personEnded = st.personEnded;
       const row: RunRow = {
@@ -745,7 +751,9 @@ export class PipelineRuns {
           : exited
             ? {}
             : neverStarted
-              ? { verdict: 'cancelled' as const, summary: 'error: the run could not start a turn' }
+              ? parked
+                ? { verdict: 'cancelled' as const, summary: 'cancelled: parked before the first turn' }
+                : { verdict: 'cancelled' as const, summary: 'error: the run could not start a turn' }
               : { verdict: personEnded ? 'cancelled' as const : 'stopped' as const }),
         deferrals: chain.deferrals.map((d) => ({ ...d })),
         ...(resumed ? { recovered: true } : {}),

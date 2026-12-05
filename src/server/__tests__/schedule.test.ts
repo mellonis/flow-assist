@@ -515,3 +515,18 @@ test('a two-line schedule history lists launches and their verdicts', () => {
   expect(lines[0]).toContain('caught up');
   expect(lines[1]).toContain('stopped');
 });
+
+test('history treats a key with a recovered verdict as closed, never open', () => {
+  const id = 'history-recovered';
+  const key = `schedule:${id}@2026-12-05T01:00:00.000Z`;
+  appendRun({ sourceKey: `schedule:${id}`, dedupeKey: key, startedAt: '2026-12-05T01:00:01.000Z', deferrals: [] }, 200);
+  appendRun({ sourceKey: `schedule:${id}`, dedupeKey: key, startedAt: '2026-12-05T02:00:00.000Z', endedAt: '2026-12-05T02:01:00.000Z', verdict: 'stopped', recovered: true, deferrals: [] }, 200);
+
+  const lines = scheduleHistoryLines(id);
+  // The crash row is still in the ledger, but the verdict row is the key's latest word:
+  // history draws one closed run, never a phantom `open`.
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain('stopped');
+  expect(lines[0]).toContain('recovered');
+  expect(lines[0]).not.toContain('open');
+});
