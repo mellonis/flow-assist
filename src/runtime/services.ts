@@ -23,7 +23,7 @@ import type { LogService } from './services/log.js';
 import type { Memory } from './services/memory.js';
 import type { ViewRenderers } from '../assistant/views.js';
 import type { ContextItem } from '../assistant/screen-context.js';
-import type { PipelineLaunchOutcome, PipelineLaunchSpec } from '../server/protocol.js';
+import type { PipelineLaunchOutcome, PipelineLaunchSpec, PipelineTriggerOutcome, PipelineTriggerSpec } from '../server/protocol.js';
 
 // The assistant memory as a plugin reads and updates it: the global workspace's facts
 // as one list (./services/memory.ts, `globalMemoryService`); `filePath` is the global
@@ -40,13 +40,20 @@ export interface MemoryService {
 // start.
 export type PluginPipelineSpec = Omit<PipelineLaunchSpec, 'source' | 'caughtUp'> & { key: string };
 
-// The launch capability a brain half reads as `host.services.pipelines`:
-// `launch(spec)` answers the session the run lives in, or a refusal in the seam's own
-// words. It is an addition beside the other services — `HOST_API` stays — and a host
-// without it (an older one, or the client half of a two-half plugin) has no member, so a
-// plugin checks that it is there.
+// The trigger a plugin asks for: the same plugin event that launched a chain, re-observed.
+// The host fills the source (the plugin's name and the event `key`); the `dedupeKey` names
+// the occurrence whose live run reads the message. A trigger never starts a run.
+export type PluginTriggerSpec = Omit<PipelineTriggerSpec, 'source'> & { key: string };
+
+// The pipeline capability a brain half reads as `host.services.pipelines`:
+// `launch(spec)` answers the session the run lives in or a refusal; `trigger(spec)` answers
+// the delivery to a live run or a refusal — each in its seam's own words. Each member is
+// present only where the daemon wires that seam: it is an addition beside the other
+// services — `HOST_API` stays — and a host without it (an older one, or the client half of
+// a two-half plugin) has no member, so a plugin checks that it is there.
 export interface PipelinesService {
-  launch: (spec: PluginPipelineSpec) => Promise<PipelineLaunchOutcome>;
+  launch?: (spec: PluginPipelineSpec) => Promise<PipelineLaunchOutcome>;
+  trigger?: (spec: PluginTriggerSpec) => Promise<PipelineTriggerOutcome>;
 }
 
 // The service bundle handed to plugins as `host.services`. The React-bound members
@@ -186,10 +193,10 @@ export interface HostServices {
   // its own brain. The App has no brain of its own; a headless run (the one-shot prompt)
   // builds its own outside this bundle.
   brainClient?: import('../server/protocol.js').BrainClient;
-  // The runs a brain-half plugin may start when it sees an event of its own
-  // (`src/server/brain-plugins.ts`): the daemon's launch seam under the plugin's own
-  // event source. Bound by the daemon's plugin setup; absent in the client half and on
-  // an older host, so a plugin checks that it is there.
+  // The runs a brain-half plugin may start and nudge when it sees an event of its own
+  // (`src/server/brain-plugins.ts`): the daemon's launch and trigger seams under the
+  // plugin's own event source. Bound by the daemon's plugin setup; absent in the client
+  // half and on an older host, so a plugin checks each member is there.
   pipelines?: PipelinesService;
 }
 

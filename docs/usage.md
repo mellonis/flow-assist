@@ -582,10 +582,10 @@ on-ask: [{"match":{"tool":"run_command"},"do":"decline"},{"match":{"kind":"quest
   one.
 - `do` is `decline`, `accept`, or `{"answer": "…"}`. A rule may always decline. `accept`
   is only the permission the run's `auto` mode (after `agents.maxAuto`) already gives:
-  beyond it the rule is ignored and the log says so once. An accept never lifts a command
-  without `shell.autoRun`, `web_fetch`, `config_set` or a tool's own write flag. A decline
-  rule is an ask's: it does not revoke a write the file pre-authorizes with
-  `writes: allow`.
+  beyond it the rule is ignored and the log says so once per run. An accept never lifts
+  a command without `shell.autoRun`, `web_fetch`, `config_set` or a tool's own write
+  flag. A decline rule is an ask's: it does not revoke a write the file pre-authorizes
+  with `writes: allow`.
 - `{"answer": "…"}` answers a question in the run's own voice — redacted as any model
   text is, and never as you. Use it for a question the file can answer from what it
   already states. It answers only the questions the run itself puts; a question you open
@@ -1535,7 +1535,13 @@ named agent file, as starting it in the chat would. A **plugin** starts a run wh
 an event of its own (`host.services.pipelines.launch`, docs/plugins.md, "Commands, keys and
 the footer"): the host runs no subscription of its own — the plugin owns the watching, the
 protocol and the polling — and a plugin may launch only a file that is already trusted: a
-plugin is not you, so its launch never records trust.
+plugin is not you, so its launch never records trust. A plugin that sees its event again
+while that run is live nudges it with `host.services.pipelines.trigger`
+(`{ key, dedupeKey, facts? }`): the message lands in the run as data and never starts a
+twin, and a remote client reaches the same seam as the wire verb `pipelineTrigger`. A run
+may answer `defer: <why>` to wait for the next trigger, up to `pipelines.maxDeferrals` in
+one chain, and a chain that sees none for `pipelines.restWaitMs` gets a single wrap-up
+turn and comes to rest.
 
 A machine that slept catches up in one run: the missed slots are packed, newest first, into
 the run's facts (`caught up` on its ledger row), capped at a page with the rest counted,

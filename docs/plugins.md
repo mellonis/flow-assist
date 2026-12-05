@@ -589,6 +589,18 @@ entry: ['notes'],                     // the key that leads in, on the start scr
   (your screen, `chatNote`, the log). The run itself goes on behind the reply; its
   declaration is a notification of its own, and its verdict is a row in the daemon's runs
   ledger (`flow-assist schedule history` prints a schedule's lane of it).
+- `host.services.pipelines.trigger(spec)` is the same door for what a live run should
+  hear: `{ key, dedupeKey, facts? }` — the `key` that launched and the occurrence's
+  `dedupeKey` — lands in that run as data (`deliveredTo: 'run'` while its turn runs,
+  `'queued'` at rest) and never starts a twin. The `dedupeKey` names a **chain**: the one
+  run and every trigger it reads; a `key` with no live run, a run that has declared its
+  outcome and one already wrapping up are refused by name — the launcher is the only
+  starter. A run may answer `defer: <why>` to keep its chain alive at rest; each deferral
+  is counted and `pipelines.maxDeferrals` (three) caps them, and a chain that sees no
+  trigger for `pipelines.restWaitMs` (one day) gets one wrap-up turn and comes to rest.
+  Check that the member is there, as with `launch`: the client half and an older host have
+  no `trigger`. A `key`/`dedupeKey` is durable and should carry no secret — the dedupe
+  registry keeps it in clear by design, so name an occurrence, never a credential.
 - The `:` line remembers what was run, for ↑/↓. A command whose argument may be a
   secret — a token, a password, a header — says `history: false` and is never kept:
   `{ name: 'login', usage: 'login <token>', history: false, run: … }`. It is part of

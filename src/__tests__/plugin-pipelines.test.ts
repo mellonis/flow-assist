@@ -16,10 +16,10 @@ import { readDedupe, readRuns } from '../assistant/runs-ledger.ts';
 import { buildSecretSet, setActiveSecrets } from '../assistant/secrets.ts';
 import { hostStateDir } from '../config/load.ts';
 import { makeFactory, type Plugin } from '../loader/plugin.ts';
-import { pipelineLaunchSpec, setupBrainPlugins } from '../server/brain-plugins.ts';
+import { pipelineLaunchSpec, pipelineTriggerSpec, setupBrainPlugins } from '../server/brain-plugins.ts';
 import { LocalBrainClient } from '../server/local.ts';
 import type { PipelineLaunchOutcome } from '../server/protocol.ts';
-import type { PipelinesService, PluginPipelineSpec } from '../runtime/services.ts';
+import type { PipelinesService, PluginPipelineSpec, PluginTriggerSpec } from '../runtime/services.ts';
 
 const brains: Brain[] = [];
 // The agent files a test writes live under the process's host state: the NEXT test in
@@ -227,27 +227,121 @@ test('a launch after the brain began closing is refused by name and claims nothi
   expect(model.requests).toHaveLength(0);
 });
 
+test('a plugin\'s trigger walks into its running chain', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ hold: true }, { tool: 'datetime', args: {} }],
+    [{ text: 'The trigger was read.' }],
+  );
+  const { rig, client } = brainOn(model);
+  agentFile('plugin-trigger');
+  trust(rig, 'plugin-trigger');
+
+  let pipelines: PipelinesService | undefined;
+  setupBrainPlugins({
+    config: rig.config,
+    services: rig.services as unknown as Record<string, unknown>,
+    plugins: [watcher((p) => { pipelines = p; })],
+    launchPipeline: (s) => client.pipelineLaunch(s),
+    triggerPipeline: (s) => client.pipelineTrigger(s),
+  });
+  if (!pipelines?.launch || !pipelines.trigger) throw new Error('the plugin surface has no trigger capability');
+  const trigger: (s: PluginTriggerSpec) => Promise<unknown> = pipelines.trigger;
+
+  const launched = await pipelines.launch(spec('plugin-trigger', rig.root, 'plugin-trigger-1'));
+  if ('refused' in launched) throw new Error(launched.refused);
+  await rig.until(() => model.held);
+
+  // The plugin re-observes the event it launched: the trigger lands in that run's chain,
+  // not as a second launch and not as a refusal of a seen key.
+  const delivered = await trigger({
+    key: 'release-2.1.0',
+    dedupeKey: 'plugin-trigger-1',
+    facts: [{ label: 'release', text: '2.1.1 changed the feed' }],
+  }) as { ok: true; deliveredTo: 'run' | 'queued'; deferrals: number } | { refused: string };
+  if ('refused' in delivered) throw new Error(delivered.refused);
+  expect(delivered.deliveredTo).toBe('run');
+
+  model.release();
+  // The next request of the SAME run carries the trigger, framed as data with its facts.
+  await rig.until(() => model.requests.some((r) => JSON.stringify(r).includes('2.1.1 changed the feed')));
+  const request = JSON.stringify(model.requests.at(-1));
+  expect(request).toContain('needed again — the trigger');
+  expect(request).toContain('the feed');
+  // One claim, one run: the trigger started nothing.
+  expect(readDedupe().filter((r) => r.dedupeKey === 'plugin-trigger-1')).toHaveLength(1);
+  await rig.until(() => readRuns('event:watcher:release-2.1.0').some((r) => r.dedupeKey === 'plugin-trigger-1'));
+});
+
+test('a plugin\'s trigger with no live run refuses by name and redacts the key', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'never runs' }]);
+  const { rig, client } = brainOn(model);
+
+  const secret = 'sk-plugin-trigger-value-123456';
+  setActiveSecrets(buildSecretSet(rig.config, { ...process.env, PLUGIN_TRIGGER_TOKEN: secret }));
+  try {
+    let pipelines: PipelinesService | undefined;
+    setupBrainPlugins({
+      config: rig.config,
+      services: rig.services as unknown as Record<string, unknown>,
+      plugins: [watcher((p) => { pipelines = p; })],
+      launchPipeline: (s) => client.pipelineLaunch(s),
+      triggerPipeline: (s) => client.pipelineTrigger(s),
+    });
+    if (!pipelines?.trigger) throw new Error('the plugin surface has no trigger capability');
+
+    // A trigger never starts a run: the launcher is the only starter, in the seam's words.
+    const out = await pipelines.trigger({ key: 'release-2.1.0', dedupeKey: `plugin-trigger-${secret}` });
+    if (!('refused' in out)) throw new Error('a trigger with no live run started one');
+    expect(out.refused).toContain('no live run');
+    expect(out.refused).toContain('the launcher is the only starter');
+    expect(out.refused).not.toContain(secret);
+    expect(out.refused).toContain('‹secret PLUGIN_TRIGGER_TOKEN›');
+    expect(readDedupe().some((r) => r.dedupeKey.includes(secret))).toBe(false);
+    expect(readRuns('event:watcher:release-2.1.0').some((r) => r.dedupeKey.includes(secret))).toBe(false);
+    expect(model.requests).toHaveLength(0);
+  } finally {
+    setActiveSecrets(null);
+  }
+});
+
 test('the capability is absent-checked, not assumed', () => {
   // The source is the plugin's own event whatever a spec carries: a plugin cannot speak
-  // as the person through the capability's shape.
+  // as the person through either capability's shape.
   const forced = pipelineLaunchSpec('watcher', { ...spec('x', '/p', 'k'), source: { kind: 'person' } } as never);
   expect(forced.source).toEqual({ kind: 'event', plugin: 'watcher', key: 'release-2.1.0' });
+  const forcedTrigger = pipelineTriggerSpec('watcher', { key: 'release-2.1.0', dedupeKey: 'k', source: { kind: 'person' } } as never);
+  expect(forcedTrigger).toEqual({ dedupeKey: 'k', source: { kind: 'event', plugin: 'watcher', key: 'release-2.1.0' } });
 
   const seen: string[] = [];
   const probe = (label: string) => watcher((pipelines) => {
-    // The check a plugin writes: the member is either there or it is not, and an older
+    // The check a plugin writes: each member is either there or it is not, and an older
     // host (or the client half) must not be assumed to have it.
-    seen.push(pipelines && typeof pipelines.launch === 'function' ? `${label}:present` : `${label}:absent`);
+    seen.push([
+      label,
+      pipelines && typeof pipelines.launch === 'function' ? 'launch' : 'no-launch',
+      pipelines && typeof pipelines.trigger === 'function' ? 'trigger' : 'no-trigger',
+    ].join(':'));
   });
 
   setupBrainPlugins({ config: {}, services: {}, plugins: [probe('old-host')] });
-  expect(seen).toEqual(['old-host:absent']);
+  expect(seen).toEqual(['old-host:no-launch:no-trigger']);
+
+  setupBrainPlugins({
+    config: {},
+    services: {},
+    plugins: [probe('launch-only')],
+    launchPipeline: async () => ({ ok: true, sessionId: 's1' }),
+  });
+  expect(seen).toEqual(['old-host:no-launch:no-trigger', 'launch-only:launch:no-trigger']);
 
   setupBrainPlugins({
     config: {},
     services: {},
     plugins: [probe('this-host')],
     launchPipeline: async () => ({ ok: true, sessionId: 's1' }),
+    triggerPipeline: async () => ({ ok: true, deliveredTo: 'run', deferrals: 0 }),
   });
-  expect(seen).toEqual(['old-host:absent', 'this-host:present']);
+  expect(seen).toEqual(['old-host:no-launch:no-trigger', 'launch-only:launch:no-trigger', 'this-host:launch:trigger']);
 });

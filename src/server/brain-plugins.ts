@@ -17,8 +17,8 @@ import { ownSettingsRefusal } from '../runtime/services.js';
 import { redactSecrets } from '../assistant/secrets.js';
 import type { Plugin } from '../loader/plugin.js';
 import type { PluginApi, PluginHost, PluginUi } from '../runtime/plugin-api.js';
-import type { PipelinesService, PluginPipelineSpec } from '../runtime/services.js';
-import type { PipelineLaunchOutcome, PipelineLaunchSpec } from './protocol.js';
+import type { PipelinesService, PluginPipelineSpec, PluginTriggerSpec } from '../runtime/services.js';
+import type { PipelineLaunchOutcome, PipelineLaunchSpec, PipelineTriggerOutcome, PipelineTriggerSpec } from './protocol.js';
 
 export interface BrainPluginInput {
   config: Record<string, unknown>;
@@ -26,10 +26,11 @@ export interface BrainPluginInput {
   // wire), and the conversation's news. No App is behind them.
   services: Record<string, unknown>;
   plugins: Plugin[];
-  // The daemon's launch seam, when the brain has one: a brain half's
-  // `host.services.pipelines.launch` calls it under the plugin's own event source.
-  // Absent leaves the member off the surface entirely, as an older host has it.
+  // The daemon's launch and trigger seams, when the brain has them: a brain half's
+  // `host.services.pipelines.launch`/`.trigger` calls them under the plugin's own event
+  // source. Absent leaves that member off the surface entirely, as an older host has it.
   launchPipeline?: (spec: PipelineLaunchSpec) => Promise<PipelineLaunchOutcome>;
+  triggerPipeline?: (spec: PipelineTriggerSpec) => Promise<PipelineTriggerOutcome>;
 }
 
 // The spec the daemon's seam takes from a plugin: the source is the plugin's own event,
@@ -43,6 +44,19 @@ export function pipelineLaunchSpec(plugin: string, spec: PluginPipelineSpec): Pi
     dedupeKey: s.dedupeKey,
     source: { kind: 'event', plugin, key: s.key },
     ...(s.draft !== undefined ? { draft: s.draft } : {}),
+    ...(s.facts !== undefined ? { facts: s.facts } : {}),
+  };
+}
+
+// The spec the daemon's trigger seam takes from a plugin: the same plugin event that
+// launched a chain, re-observed, with the occurrence the chain holds. The seam's
+// `trigger()` is the vocabulary — it cleans and caps the facts and delivers; this only
+// wraps the source, whatever a plugin's code wrote.
+export function pipelineTriggerSpec(plugin: string, spec: PluginTriggerSpec): PipelineTriggerSpec {
+  const s = (spec && typeof spec === 'object' ? spec : {}) as PluginTriggerSpec;
+  return {
+    dedupeKey: s.dedupeKey,
+    source: { kind: 'event', plugin, key: s.key },
     ...(s.facts !== undefined ? { facts: s.facts } : {}),
   };
 }
@@ -69,19 +83,25 @@ export function brainPluginApi(plugin: Plugin, opts: BrainPluginInput): PluginAp
     const no = scope(key, true);
     return no ? { ok: false as const, error: no } : unsetConfigValue(opts.config, key, { scope: o?.session ? 'session' : 'saved', pluginConfigs: pluginConfigs(opts.plugins) });
   };
-  // A plugin's own door to the launch seam: the source is an event of its own, so it can
-  // never speak as the person, and the answer passes the same redaction every line
-  // leaving the daemon does. A host without a seam leaves the member absent.
+  // A plugin's own doors to the launch and trigger seams: the source is an event of its
+  // own, so it can never speak as the person, and every refusal passes the same redaction
+  // every line leaving the daemon does. A host without a seam leaves that member absent.
+  const pipelines: PipelinesService = {};
   if (opts.launchPipeline) {
     const launch = opts.launchPipeline;
-    const pipelines: PipelinesService = {
-      launch: async (spec) => {
-        const out = await launch(pipelineLaunchSpec(plugin.name, spec));
-        return 'refused' in out ? { refused: redactSecrets(out.refused) } : out;
-      },
+    pipelines.launch = async (spec) => {
+      const out = await launch(pipelineLaunchSpec(plugin.name, spec));
+      return 'refused' in out ? { refused: redactSecrets(out.refused) } : out;
     };
-    pServices.pipelines = pipelines;
   }
+  if (opts.triggerPipeline) {
+    const trigger = opts.triggerPipeline;
+    pipelines.trigger = async (spec) => {
+      const out = await trigger(pipelineTriggerSpec(plugin.name, spec));
+      return 'refused' in out ? { refused: redactSecrets(out.refused) } : out;
+    };
+  }
+  if (pipelines.launch || pipelines.trigger) pServices.pipelines = pipelines;
   const host = {
     hostApi: HOST_API,
     config: opts.config,

@@ -195,20 +195,21 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     hub = new LocalBrainClient(brain);
     // Set by the first termination signal: from that moment nothing new is let into the
     // brain — a frame is not pushed to a client, a request is answered, never started, and
-    // a plugin's launch is refused by name.
+    // a plugin's launch or trigger is refused by name.
     let stopping = false;
     const stopped = (): { refused: string } => ({ refused: 'the daemon is stopping' });
     // The brain half's `setup()` runs HERE, before a turn: a brain-only plugin's only
     // setup, and a two-half plugin's second one (`docs/plugins.md`). The pair is the
     // daemon's own — services, config, keys, identity, no UI — and is kept for the hooks
-    // the daemon calls later (`afterWrite`). The gate beside the seam is the belt: a
-    // plugin's async code may fire inside the settle window, where the seam's own probe
-    // refuses anyway, and the door lets no new work in.
+    // the daemon calls later (`afterWrite`). The gates beside the seams are the belt: a
+    // plugin's async code may fire inside the settle window, where the seams' own probe
+    // refuses anyway, and neither door lets new work in.
     const brainApis = setupBrainPlugins({
       config,
       services: daemonServices,
       plugins,
       launchPipeline: (spec) => (stopping ? Promise.resolve(stopped()) : hub!.pipelineLaunch(spec)),
+      triggerPipeline: (spec) => (stopping ? Promise.resolve(stopped()) : hub!.pipelineTrigger(spec)),
     });
 
     const peers = new Set<Peer>();
