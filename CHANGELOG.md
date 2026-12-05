@@ -5,6 +5,15 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **`serve` grows its honest grammar: `serve --restart`, and both killers refuse to kill
+  work.** `flow-assist serve --restart` ends the one daemon and raises a fresh one
+  detached — the same two steps as `serve --stop`, then `serve`, in one command. Both
+  killers ask the daemon what a kill would end first: while an answer is coming, a
+  question waits, a child runs or a background job runs, they refuse with the words
+  naming it and exit 1 (a script hears «not stopped», never silence) — `--force` is the
+  person's override. `--force` belongs to those two verbs alone (beside `--reload`,
+  `-d`/`--detach` or alone it is a usage refusal, exit 2), and both killers refuse from
+  the model's own shell: the offer is the person's to complete.
 - **Host API 4.** A plugin built for host API 3 must declare `hostApi: 4` (a list may
   include it) and stop reading the App's `host.services.brain` and
   `host.services.daemonClient`, which are gone: the chat reads the brain through

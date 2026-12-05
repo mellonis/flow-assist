@@ -490,6 +490,14 @@ export type OpenOutcome = {
 // process. A daemon that cannot reload says so in its own words.
 export type ReloadOutcome = { ok: true; applied: string[]; needsRestart: string[] } | { refused: string };
 
+// What a kill of the daemon would end, as the `busy` read answers: the words the daemon's
+// `workInFlight` made over its own live work — one line per thing a kill ends. `[]` is an
+// idle daemon. A daemon from before the verb cannot answer the read (it is refused by
+// name, as any op it does not carry), and the asker keeps its silence over such a one.
+export interface BusyWorkAnswer {
+  running: string[];
+}
+
 // What a session-housekeeping pass removed, in the brain's own process: old session
 // files pruned (`sessions.keep`) and journals past `sessions.journalDays`. The client
 // asks for it on the occasion a launch used to prune; the deleting is the brain's.

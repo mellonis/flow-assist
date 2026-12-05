@@ -9,6 +9,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { INTERACTIVE_LEAVE_GRACE_MS, SocketBrainClient, type ConnectFn } from '../server/client';
+import { startDetachedDaemon, stopDaemon } from '../server/daemon';
+import { runServeRestart, runServeStop } from '../main';
 import { ChatTarget } from '../runtime/chat-target';
 import type { BrainEvent, JobRow } from '../server/protocol';
 import { askKey } from '../assistant/ask';
@@ -2797,6 +2799,82 @@ test('serve --reload applies ai.model live and names a structural key for a rest
   // The sessions' directory is structural: the running brain still files where it did.
   expect(client.snapshot()).toBeDefined();
   expect(fs.existsSync(daemon.sessions)).toBe(true);
+}, 30_000);
+
+// `serve --stop`/`--restart` are the hand on the switch, and they refuse to end a daemon
+// that works: the busy guard asks THE daemon what a kill would end (the `busy` read) and
+// refuses while anything runs — the words name it and the exit is 1. `--force` is the
+// person's override. A refuse leaves the daemon untouched; a forced stop ends it through
+// its one ordered shutdown.
+test('serve --stop refuses while a turn is in flight — the words name what it holds — and --force stops', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'the held answer.' }]).holdNext();
+  const daemon = startDaemon(model);
+  await listening(daemon);
+  const client = connect(daemon);
+  await settleUntil(() => client.connection === 'up', 20_000);
+  await client.send('desk', 'begin the work');
+  // The turn is the daemon's: its request reached the model and is held there.
+  await settleUntil(() => model.requests.length === 1);
+
+  const lockFile = path.join(daemon.stateDir, `${SOCKET_NAME}.lock`);
+  const before = process.exitCode;
+  try {
+    const refused: string[] = [];
+    const refusedErr: string[] = [];
+    await runServeStop(daemon.stateDir, { out: (l) => refused.push(l), err: (l) => refusedErr.push(l) });
+    expect(refused).toEqual([]);
+    expect(refusedErr).toHaveLength(1);
+    // The same refusal line the CLI words, with the work named inside it.
+    expect(refusedErr[0]).toMatch(/^an answer is on its way — a turn is running in «.+»; Esc it first, or run `serve --stop --force`$/);
+    expect(process.exitCode).toBe(1);
+    // Nothing was signalled: the lock still holds the daemon's own pid.
+    expect((JSON.parse(fs.readFileSync(lockFile, 'utf8')) as { pid: number }).pid).toBe(daemon.proc.pid);
+
+    // `--force` is the person's override: the stop goes straight through.
+    const forced: string[] = [];
+    const forcedErr: string[] = [];
+    await runServeStop(daemon.stateDir, { out: (l) => forced.push(l), err: (l) => forcedErr.push(l) }, (d) => stopDaemon(d, { waitMs: 10_000 }), { force: true });
+    expect(forcedErr).toEqual([]);
+    expect(forced.join('\n')).toContain('stopped (pid');
+    expect(await exitWithin(daemon.proc)).not.toBe('timeout');
+    expect(fs.existsSync(lockFile)).toBe(false);
+  } finally {
+    process.exitCode = before ?? 0;
+  }
+}, 30_000);
+
+// Idle: `serve --restart` is the two steps the person types today as one command — the
+// daemon stops and one is raised in its place. The lock's pid is the proof: it changes.
+test('serve --restart stops an idle daemon and re-raises it — the lock\'s pid changes', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'fresh.' }]);
+  const daemon = startDaemon(model);
+  await listening(daemon);
+  const lockFile = path.join(daemon.stateDir, `${SOCKET_NAME}.lock`);
+  const holder = JSON.parse(fs.readFileSync(lockFile, 'utf8')) as { pid: number };
+  expect(holder.pid).toBe(daemon.proc.pid);
+  // The raised one reads the same state dir's world: the same config and the stub model.
+  const env = { ...process.env, NODE_ENV: 'production', XDG_CONFIG_HOME: path.join(daemon.dir, 'state'), LLM_TOKEN: 'sk-daemon-stub-secret-1234' };
+  cleanups.push(async () => { await stopDaemon(daemon.stateDir); });
+
+  const out: string[] = [];
+  const err: string[] = [];
+  await runServeRestart(
+    daemon.stateDir,
+    { out: (l) => out.push(l), err: (l) => err.push(l) },
+    (d) => stopDaemon(d, { waitMs: 10_000 }),
+    { raise: (d) => startDetachedDaemon(d, { env, deadlineMs: 20_000 }) },
+  );
+  expect(err).toEqual([]);
+  expect(out[0]).toMatch(/^stopped \(pid \d+\)$/);
+  expect(out[1]).toMatch(/^flow-assist serve: listening on .+ \(pid \d+\)$/);
+
+  const after = JSON.parse(fs.readFileSync(lockFile, 'utf8')) as { pid: number };
+  expect(after.pid).not.toBe(holder.pid);
+  expect(after.pid).not.toBe(daemon.proc.pid);
 }, 30_000);
 
 // Exception 2's promise: the request builder's project instructions come from the

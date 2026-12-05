@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DAEMON_SOCKET, processName, stopDaemon } from '../daemon';
-import { main, parseServeArgs, runServeStop } from '../../main';
+import { main, parseServeArgs, runServeRestart, runServeStop } from '../../main';
 import { refreshSecrets, setSecretsEnv } from '../../assistant/secrets';
 
 const dirs: string[] = [];
@@ -215,15 +215,34 @@ test('a lock that names this very process reads as none', async () => {
 });
 
 test('serve --stop parses; -d/--detach parse; any bare word or unknown flag after serve is a usage refusal', () => {
-  expect(parseServeArgs([])).toBe('serve');
-  expect(parseServeArgs(['--stop'])).toBe('stop');
-  expect(parseServeArgs(['-d'])).toBe('detach');
-  expect(parseServeArgs(['--detach'])).toBe('detach');
-  expect(parseServeArgs(['--reload'])).toBe('reload');
-  expect(parseServeArgs(['stop'])).toBe('usage');
-  expect(parseServeArgs(['--detatch'])).toBe('usage');
-  expect(parseServeArgs(['foo'])).toBe('usage');
-  expect(parseServeArgs(['--stop', '--detach'])).toBe('usage');
+  expect(parseServeArgs([])).toEqual({ kind: 'serve', force: false });
+  expect(parseServeArgs(['--stop'])).toEqual({ kind: 'stop', force: false });
+  expect(parseServeArgs(['-d'])).toEqual({ kind: 'detach', force: false });
+  expect(parseServeArgs(['--detach'])).toEqual({ kind: 'detach', force: false });
+  expect(parseServeArgs(['--reload'])).toEqual({ kind: 'reload', force: false });
+  expect(parseServeArgs(['stop'])).toEqual({ kind: 'usage' });
+  expect(parseServeArgs(['--detatch'])).toEqual({ kind: 'usage' });
+  expect(parseServeArgs(['foo'])).toEqual({ kind: 'usage' });
+  expect(parseServeArgs(['--stop', '--detach'])).toEqual({ kind: 'usage' });
+});
+
+// The grammar grows `--restart` and `--force`: a verb and AT MOST the flag that belongs
+// to it. `--force` names the price of a kill, so it is refused beside anything that never
+// kills (`--reload`, `-d`, a bare `stop`), and a third word is a usage refusal — as today.
+test('serve --restart and --force parse together; --force without a killer or a third word is a usage refusal', () => {
+  expect(parseServeArgs(['--restart'])).toEqual({ kind: 'restart', force: false });
+  expect(parseServeArgs(['--restart', '--force'])).toEqual({ kind: 'restart', force: true });
+  expect(parseServeArgs(['--stop', '--force'])).toEqual({ kind: 'stop', force: true });
+  expect(parseServeArgs(['--force', '--stop'])).toEqual({ kind: 'stop', force: true });
+  expect(parseServeArgs(['--force'])).toEqual({ kind: 'usage' });
+  expect(parseServeArgs(['--reload', '--force'])).toEqual({ kind: 'usage' });
+  expect(parseServeArgs(['--force', '--reload'])).toEqual({ kind: 'usage' });
+  expect(parseServeArgs(['-d', '--force'])).toEqual({ kind: 'usage' });
+  expect(parseServeArgs(['--force', '-d'])).toEqual({ kind: 'usage' });
+  expect(parseServeArgs(['--restart', '--force', 'x'])).toEqual({ kind: 'usage' });
+  expect(parseServeArgs(['--stop', '--restart'])).toEqual({ kind: 'usage' });
+  expect(parseServeArgs(['--restart', '--stop'])).toEqual({ kind: 'usage' });
+  expect(parseServeArgs(['restart'])).toEqual({ kind: 'usage' });
 });
 
 // The dispatch's own lines and exit codes, through the io seam the config subcommands
@@ -291,6 +310,124 @@ test('a bare word after serve prints the usage text on stderr and exits 2', asyn
     expect(usage.err.join('\n')).toContain('--stop');
     expect(usage.err.join('\n')).not.toContain('flow-assist serve --stop');
     expect(process.exitCode).toBe(2);
+  } finally {
+    process.exitCode = before ?? 0;
+  }
+});
+
+// The busy guard: while anything a kill would end runs, the daemon is NOT ended. The
+// refusal is the words of what a kill would end, the exit is 1 (a script hears «not
+// stopped: it is working», never silence), and nothing is signalled behind it. The offer
+// names the verb the person typed, so a stop's override is a stop.
+test('serve --stop refuses while work runs: the words name what a kill would end, exit 1, no signal', async () => {
+  const before = process.exitCode;
+  try {
+    const refused = sink();
+    await runServeStop('/none', refused.io, async () => { throw new Error('nothing is stopped behind a refusal'); }, {
+      ask: async () => ['a turn is running in «desk»', 'a job is running — «sleep 30»'],
+    });
+    expect(refused.out).toEqual([]);
+    expect(refused.err).toEqual(['an answer is on its way — a turn is running in «desk»; a job is running — «sleep 30»; Esc it first, or run `serve --stop --force`']);
+    expect(process.exitCode).toBe(1);
+
+    // The restart's refusal offers the restart's own override.
+    const refusedAgain = sink();
+    await runServeRestart('/none', refusedAgain.io, async () => { throw new Error('nothing is stopped behind a refusal'); }, {
+      ask: async () => ['a turn is running in «desk»'],
+    });
+    expect(refusedAgain.err).toEqual(['an answer is on its way — a turn is running in «desk»; Esc it first, or run `serve --restart --force`']);
+    expect(process.exitCode).toBe(1);
+  } finally {
+    process.exitCode = before ?? 0;
+  }
+});
+
+// `--force` is the person's override: the price is named by the flag itself, so the busy
+// ask is skipped and the kill goes straight through. A daemon that cannot say what a kill
+// would end (none answering, or one from before the `busy` verb) keeps its silence — the
+// old-daemon grace: the stop travels on by pid and lock exactly as it always did.
+test('force needs no ask, and a daemon that cannot say keeps its silence', async () => {
+  const before = process.exitCode;
+  try {
+    let asked = 0;
+    const forced = sink();
+    await runServeStop('/none', forced.io, async () => ({ kind: 'stopped', pid: 42 }), { force: true, ask: async () => { asked++; return ['a turn is running in «desk»']; } });
+    expect(asked).toBe(0);
+    expect(forced.out).toEqual(['stopped (pid 42)']);
+    expect(process.exitCode).toBe(before);
+
+    for (const say of [async () => null, async () => []]) {
+      const quiet = sink();
+      await runServeStop('/none', quiet.io, async () => ({ kind: 'none' }), { ask: say });
+      expect(quiet.out).toEqual(['no daemon is running']);
+      expect(quiet.err).toEqual([]);
+      expect(process.exitCode).toBe(before);
+    }
+  } finally {
+    process.exitCode = before ?? 0;
+  }
+});
+
+// Review Focus 4: the model's shell hears the VOICE refusal first — before the busy ask,
+// before `--force` — even when its own turn is what made the daemon busy. The offer is
+// the person's to complete; the model is told to tell them.
+test('both killers refuse in the model\'s shell before the busy ask — the offer is the person\'s', async () => {
+  const before = process.exitCode;
+  const saved = process.env.FLOW_ASSIST_MODEL_SHELL;
+  process.env.FLOW_ASSIST_MODEL_SHELL = '1';
+  let asked = 0;
+  const ask = async () => { asked++; return ['a turn is running in «desk»']; };
+  try {
+    const stop = sink();
+    await runServeStop('/none', stop.io, async () => { throw new Error('nothing is stopped in the model\'s shell'); }, { ask, force: true });
+    expect(stop.out).toEqual([]);
+    expect(stop.err).toEqual(["serve --stop: a model-run process cannot stop the person's daemon"]);
+    expect(process.exitCode).toBe(1);
+
+    const restart = sink();
+    await runServeRestart('/none', restart.io, async () => { throw new Error('nothing is stopped in the model\'s shell'); }, {
+      ask,
+      force: true,
+      raise: async () => { throw new Error('nothing is raised in the model\'s shell'); },
+    });
+    expect(restart.err).toEqual(["serve --restart: a model-run process cannot restart the person's daemon"]);
+    expect(process.exitCode).toBe(1);
+
+    expect(asked).toBe(0);
+  } finally {
+    if (saved === undefined) delete process.env.FLOW_ASSIST_MODEL_SHELL; else process.env.FLOW_ASSIST_MODEL_SHELL = saved;
+    process.exitCode = before ?? 0;
+  }
+});
+
+// `serve --restart` is the same two steps the person types today, as one command: the
+// kill, then the raise — each step's own line. A stop that did not come to an end raises
+// nothing (the old daemon still holds the name).
+test('serve --restart stops and re-raises: each step its own line, and a failed stop raises nothing', async () => {
+  const before = process.exitCode;
+  try {
+    const done = sink();
+    let raised = 0;
+    await runServeRestart('/none', done.io, async () => ({ kind: 'stopped', pid: 42 }), {
+      ask: async () => [],
+      raise: async () => { raised++; return { kind: 'started', pid: 43, socket: '/none/flow-assist.sock' }; },
+    });
+    expect(raised).toBe(1);
+    expect(done.out).toEqual([
+      'stopped (pid 42)',
+      'flow-assist serve: listening on /none/flow-assist.sock (pid 43)',
+    ]);
+    expect(done.err).toEqual([]);
+
+    const failed = sink();
+    await runServeRestart('/none', failed.io, async () => ({ kind: 'timeout', pid: 42 }), {
+      ask: async () => [],
+      raise: async () => { raised++; return { kind: 'started', pid: 43, socket: '/none/flow-assist.sock' }; },
+    });
+    expect(raised).toBe(1);
+    expect(failed.out).toEqual([]);
+    expect(failed.err).toEqual(['the daemon did not stop']);
+    expect(process.exitCode).toBe(1);
   } finally {
     process.exitCode = before ?? 0;
   }

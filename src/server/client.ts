@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -494,6 +494,29 @@ export class SocketBrainClient implements BrainClient {
         refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'reload: the daemon refused the request' }),
         fail: (e) => resolve({ refused: `reload: ${e.message}` }),
         lost: () => resolve({ refused: 'reload: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+  // What a kill of this daemon would end: the `busy` read, the daemon's own words over its
+  // live work (`workInFlight`). `null` is a daemon that cannot say — one from before the
+  // verb answers the read with its readable refusal — and the caller's own rule (the
+  // old-daemon grace) turns that into silence, never a guess.
+  busyWork(): Promise<string[] | null> {
+    return new Promise<string[] | null>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'busy' };
+      this.pending.set(n, {
+        body,
+        take: (got) => {
+          const running = (got as Partial<BusyWorkAnswer>).running;
+          resolve(Array.isArray(running) && running.every((w) => typeof w === 'string') ? running as string[] : null);
+        },
+        // A daemon from before the verb refuses by name; so does one stopping. Either way
+        // this daemon cannot say what a kill would end, and the asker speaks none.
+        refused: () => resolve(null),
+        fail: () => resolve(null),
+        lost: () => resolve(null),
       });
       this.push(body);
     });

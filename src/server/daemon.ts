@@ -42,6 +42,7 @@ import { createServices } from '../runtime/services.js';
 import { BUILTIN_PLUGINS, createRemoteScreens, type ScreenResult } from '../runtime/screens.js';
 import { createScreenBroker, skippedCoach, type DaemonSkips } from './screen-broker.js';
 import { binaryChangedSince, buildLoadReport } from './load-report.js';
+import { workInFlight } from './busy-work.js';
 import { buildKeys } from '../loader/registry.js';
 import { workOwner } from '../runtime/background-work.js';
 import { loadPlugins } from '../loader/build.js';
@@ -1006,6 +1007,32 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // leaves this process like every other line — redacted first.
             if (!id) { refuse(peer, n, 'engine: an id is required'); return; }
             answer(peer, n, { engine: redactDeep(await hub!.engine(id)) });
+            return;
+          }
+          case 'busy': {
+            // What a KILL of this daemon would end — the `serve` killers' guard: this
+            // daemon's own running turns (a turn waiting on the person's answer included:
+            // it is not ended), the children that run below them and the background jobs
+            // that run. Built here from the hub's live list and tree — the same reads
+            // `backgroundInFlight` aggregates — and said in words across the wire
+            // (`workInFlight`). The words leave redacted: a title or a command can carry
+            // a secret.
+            const facts = { conversations: [] as Array<{ id: string; title?: string; busy?: boolean }>, children: [] as Array<{ id: string; label: string; running: boolean }>, jobs: [] as Array<{ id: string; label: string; running: boolean }> };
+            for (const c of hub!.snapshot().conversations) {
+              facts.conversations.push({
+                id: c.id,
+                title: c.title,
+                busy: c.snap.busy !== null || c.snap.pendingConfirm !== null || c.snap.pendingQuestion !== null,
+              });
+              for (const node of c.tree) {
+                if (node.kind === 'shell') {
+                  facts.jobs.push({ id: node.shell?.id ?? node.key, label: node.shell?.command ?? node.label, running: node.shell?.running ?? node.status === 'working' });
+                } else {
+                  facts.children.push({ id: node.key, label: node.label, running: node.status !== 'idle' });
+                }
+              }
+            }
+            answer(peer, n, { running: redactDeep(workInFlight(facts)) });
             return;
           }
           case 'context': {
