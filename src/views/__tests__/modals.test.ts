@@ -829,6 +829,7 @@ test('the log is as tall as what it holds, says when, and makes a failure stand 
       height: 30,
       theme: { base: { danger: 'red' }, log: { bg: undefined } },
       logs: ['10:00:01 [chat] hi → 2 chars', '10:00:02 ⚠ glab failed: not installed', '10:00:03 [round 0] finish=stop'],
+      revision: 3,
     }),
     backend,
   );
@@ -856,7 +857,7 @@ test('the log is as tall as what it holds, says when, and makes a failure stand 
 
 test('an empty log says what will land in it', async () => {
   const backend = new TestBackend(90, 24);
-  const handle = await render(h(renderLogModal, { width: 90, height: 24, theme: {}, logs: [] }), backend);
+  const handle = await render(h(renderLogModal, { width: 90, height: 24, theme: {}, logs: [], revision: 0 }), backend);
   expect(backend.lastFrame).toContain('Nothing has happened yet');
   handle.unmount();
 });
@@ -865,7 +866,7 @@ test('a long log says where you are and how to move', async () => {
   // Wide enough for the whole hint row — the frame is 7/10 of the terminal.
   const backend = new TestBackend(100, 24);
   const logs = Array.from({ length: 40 }, (_, i) => `10:00:${String(i).padStart(2, '0')} line ${i + 1}`);
-  const handle = await render(h(renderLogModal, { width: 100, height: 24, theme: {}, logs }), backend);
+  const handle = await render(h(renderLogModal, { width: 100, height: 24, theme: {}, logs, revision: logs.length }), backend);
   // The window lands at the end through the box's first measure, and the counter
   // follows in the render that measure sets off — let that render run first.
   for (let i = 0; i < 20 && !/Log · \d+–\d+ of 40/.test(backend.lastFrame); i++) await new Promise((r) => setTimeout(r, 0));

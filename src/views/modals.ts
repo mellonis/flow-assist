@@ -4169,9 +4169,12 @@ const frame = (m: Record<string, string | undefined>, title: string, extra: Reco
 // carries the background's colour, the model-round bookkeeping is dim, and the time
 // stamp is always quiet so the message is what the eye lands on.
 function logLine(line: string, m: Record<string, string | undefined>, errorColor?: string, bgColor?: string) {
-  const at = /^(\d\d:\d\d:\d\d) ([\s\S]*)$/.exec(line);
+  // One entry is one row: a break inside an entry would split it across rows and the
+  // counter's row arithmetic (a row is a line) with it. Cut the breaks to a space.
+  const oneRow = line.replace(/[\r\n]+/g, ' ');
+  const at = /^(\d\d:\d\d:\d\d) ([\s\S]*)$/.exec(oneRow);
   const stamp = at ? at[1] : '';
-  const text = at ? at[2]! : line;
+  const text = at ? at[2]! : oneRow;
   const failed = /error|failed|⚠|denied|declined/i.test(text);
   const quiet = /^\[round \d+\]/.test(text);
   const color = failed ? errorColor : /^\[bg\]/.test(text) ? bgColor : text.startsWith('⏰') ? m.warn : m.text;
@@ -4186,11 +4189,17 @@ export function renderLogModal({
   height,
   theme,
   logs,
+  revision,
 }: {
   width: number;
   height: number;
   theme: Theme | undefined;
   logs: string[];
+  // The log's append counter (`LogService.revision`): what says the log GREW. The
+  // buffer's length stops rising at the ring's cap (`LOG_MAX_LINES`, the head dropped
+  // from then on), and identical texts make a tail check guess — the counter counts
+  // appends and never lies.
+  revision: number;
 }) {
   // The window is one ScrollBox: PgUp/PgDn and the wheel are the box's own, and
   // ↑/↓/Home/End are this view's (`useInput` below) — one scroll engine under every
@@ -4205,7 +4214,7 @@ export function renderLogModal({
   // `onMetrics` fires once after mount with the box's final measure, which is what
   // `scrollToEnd` needs to land on the last row.
   const landed = useRef(false);
-  // The log lines the last measure saw: a rise since then is new lines arriving —
+  // The log revision the last measure saw: a rise since then is new lines arriving —
   // what following acts on. A scroll move reports through `onScroll`, not a measure,
   // so it never eats growth.
   const seen = useRef(0);
@@ -4225,8 +4234,8 @@ export function renderLogModal({
   // so the view state is never left one move behind.
   const measured = (x: ScrollMetrics) => {
     metrics.current = x;
-    const grew = logs.length > seen.current;
-    seen.current = logs.length;
+    const grew = revision > seen.current;
+    seen.current = revision;
     if (!landed.current) {
       landed.current = true;
       box.current?.scrollToEnd();

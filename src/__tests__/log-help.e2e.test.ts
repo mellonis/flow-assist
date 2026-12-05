@@ -3,6 +3,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { ScriptedModel, bootApp, settle } from './helpers/scripted';
 import { keyGlyph } from '../playback/keys.js';
 import { cellWidth } from '../cells.js';
+import { LOG_MAX_LINES } from '../runtime/services/log.js';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -316,4 +317,41 @@ test('the title counter says which lines the window shows', async () => {
   expect(fits.backend.lastFrame).toContain('Log · 3');
   expect(fits.backend.lastFrame).not.toContain(' of 3');
   fits.app.unmount();
+});
+
+test('the log keeps following past the ring cap', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  // Push PAST the ring's cap: it keeps LOG_MAX_LINES lines and drops the head, so the
+  // buffer's length stops rising while the log plainly grows — the follow cannot be
+  // told by length any more.
+  const ringLine = (i: number) => `ring-${String(i).padStart(4, '0')} entry`;
+  for (let i = 0; i <= LOG_MAX_LINES; i++) ui.services.pushLog(ringLine(i));
+  await settle();
+  await ui.press('L');
+  // The window opens on the newest kept line, at the end.
+  expect(ui.backend.lastFrame).toContain(ringLine(LOG_MAX_LINES));
+  // One more line arrives while the person rests at the end — capped or not, the
+  // newest line is on screen without a key.
+  ui.services.pushLog(ringLine(LOG_MAX_LINES + 1));
+  await settle();
+  expect(ui.backend.lastFrame).toContain(ringLine(LOG_MAX_LINES + 1));
+  ui.app.unmount();
+}, 60_000);
+
+test('an entry with a newline is one row, and the count counts it as one', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  // The first entry breaks across two source lines; every entry still draws one row.
+  ui.services.pushLog('log-000 first\nsecond');
+  for (let i = 1; i < 40; i++) ui.services.pushLog(logEntry(i));
+  await settle();
+  await ui.press('L');
+  await ui.press('home');
+  const frame = ui.backend.lastFrame;
+  // The break is cut to a space: both halves on the entry's own row…
+  expect(frame).toMatch(/log-000 first second/);
+  // …and the rows on screen are still one per entry: the counter's `1–R` counts
+  // exactly the stamped rows the window draws.
+  const rows = frame.split('\n').filter((r) => /\d\d:\d\d:\d\d log-/.test(r)).length;
+  expect(frame).toContain(`Log · 1–${rows} of 40`);
+  ui.app.unmount();
 });

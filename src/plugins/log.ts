@@ -94,8 +94,16 @@ export function buildLogPlugin({ renders, config, make }: BuildLogParams): Plugi
           addTrigger({ host, action: 'log', isOpen: () => logModal, open: () => { setLogModal(true); host.notify(); } });
           // The view runs on every render whatever is open — its hooks (the window's
           // ScrollBox handle and metrics) keep one order — and what it returns is the
-          // tree the open modal shows.
-          const tree = (host.viewRegistry.log as (p: Record<string, unknown>) => unknown)({ width, height, theme: host.config.theme, logs: (host.services as Record<string, unknown>).logs });
+          // tree the open modal shows. The log's revision is read LIVE: its buffer's
+          // length stops rising at the ring's cap, and the counter is what tells the
+          // window the log grew.
+          const tree = (host.viewRegistry.log as (p: Record<string, unknown>) => unknown)({
+            width,
+            height,
+            theme: host.config.theme,
+            logs: (host.services as Record<string, unknown>).logs,
+            revision: (host.services as { log: { revision(): number } }).log.revision(),
+          });
           return logModal ? tree : null;
         };
       },
