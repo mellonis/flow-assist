@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineTriggerOutcome, PipelineTriggerSpec, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineRecoverOutcome, PipelineTriggerOutcome, PipelineTriggerSpec, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -598,6 +598,24 @@ export class SocketBrainClient implements BrainClient {
         take: (got) => resolve((got.runs as RunRow[] | undefined) ?? []),
         fail: reject,
         lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
+  }
+
+  // The pickup sweep: an action — the daemon resumes the open runs and names the sessions.
+  // A frame that dies with the connection is never repeated: a second sweep after a
+  // reconnect finds the resumed runs live and leaves them alone.
+  pipelineRecover(): Promise<PipelineRecoverOutcome> {
+    return new Promise<PipelineRecoverOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'pipelineRecover' };
+      this.pending.set(n, {
+        body,
+        take: (got) => resolve({ ok: true, recovered: Array.isArray(got.recovered) ? got.recovered as string[] : [] }),
+        refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'pipelineRecover: the daemon refused the request' }),
+        fail: (e) => resolve({ refused: `pipelineRecover: ${e.message}` }),
+        lost: () => resolve({ refused: 'pipelineRecover: the request was lost with the connection' }),
       });
       this.push(body);
     });

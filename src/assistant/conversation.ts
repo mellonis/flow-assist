@@ -1948,11 +1948,12 @@ export class Conversation {
   }
   // `ask_user`: the same kind of pause as the y/n, but the person picks among options.
   // The chat steps the state key by key (src/assistant/ask.ts) and hands it back.
-  // `by` says whose question it is: the model's own tool call (`ask_user` on the run's
-  // turn, default), or the person's — the TUI's `/subagent` missing-parameter prompt asks
-  // through the server door. A rule speaks only where the model speaks: the person's
-  // question is never filled in by the file's words, it waits for them.
-  askUser(questions: AskQuestion[], by: 'model' | 'person' = 'model'): Promise<AskState> {
+  // `by` says whose question it is: the person's — the TUI's `/subagent` missing-parameter
+  // prompt asks through the server door, and an unstated caller is the person's too, so a
+  // rule can never fill in what the person was asked for — or the model's own tool call
+  // (`ask_user` on the run's turn, stated explicitly). A rule speaks only where the model
+  // speaks: the person's question waits for them.
+  askUser(questions: AskQuestion[], by: 'model' | 'person' = 'person'): Promise<AskState> {
     // The ask slot holds ONE question: a second `ask_user` while one waits is refused with
     // `askParent`'s own words, in the verb's own name — never parked over the first, whose
     // asker's promise would be dropped on the floor.

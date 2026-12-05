@@ -788,6 +788,16 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             answer(peer, n, { runs: redactDeep(await hub!.pipelineRuns(sourceKey)) });
             return;
           }
+          case 'pipelineRecover': {
+            // The pickup sweep: the brain resumes the open pipeline runs from its own
+            // record, under its own voice. The reply names the sessions it resumed, or the
+            // runs it held out in its own words (a changed agent file, a record with no
+            // hash). The daemon also runs the same sweep at boot; this is a client's poke.
+            const swept = await hub!.pipelineRecover();
+            if ('refused' in swept) refuse(peer, n, redactSecrets(swept.refused));
+            else answer(peer, n, { recovered: redactDeep(swept.recovered) });
+            return;
+          }
           case 'scheduleAdd': {
             // A schedule is the person's act: the brain records trust in its agent file
             // before the entry lands. A bad line, zone, project or record is its own words.
@@ -1389,6 +1399,16 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
         console.error(redactSecrets(`schedules: ${e instanceof Error ? e.message : String(e)}`));
       });
     };
+    // The pickup sweep at boot: a daemon that was re-opened after a crash resumes the runs
+    // its own record says were still open. The same sweep is the client's poke after a
+    // crash re-open (`pipelineRecover`), and it runs before the first schedule tick so a
+    // resumed run holds its lane before a catch-up asks for one.
+    void hub!.pipelineRecover().then((swept) => {
+      if ('refused' in swept) console.error(redactSecrets(`pipelineRecover: ${swept.refused}`));
+      else if (swept.recovered.length) console.error(`pipelineRecover: resumed ${swept.recovered.length} run(s)`);
+    }).catch((e) => {
+      console.error(redactSecrets(`pipelineRecover: ${e instanceof Error ? e.message : String(e)}`));
+    });
     runScheduleTick();
     scheduleTimer = setInterval(runScheduleTick, SCHEDULE_TICK_MS);
     (scheduleTimer as unknown as { unref?(): void }).unref?.();

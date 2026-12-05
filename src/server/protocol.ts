@@ -707,6 +707,10 @@ export interface RunRow {
   handedBack?: boolean;
 }
 
+// What the pickup sweep did: the sessions it resumed, or the runs it held out in its own
+// words (a changed agent file, a claim with no hash). A held-out run is never auto-run.
+export type PipelineRecoverOutcome = { ok: true; recovered: string[] } | { refused: string };
+
 export interface BrainClient {
   // What this client knows of its brain right now. The in-process client is always `up`;
   // a socket client starts `down` and says `up` only when the daemon answers its
@@ -796,6 +800,12 @@ export interface BrainClient {
   // The runs ledger: one source's finished runs, or every source's, newest first. A read
   // of the daemon's own record — never a notification feed.
   pipelineRuns(sourceKey?: string): Promise<RunRow[]>;
+  // The pickup sweep: resume the pipeline runs the daemon's record says are still open —
+  // the claim has no verdict, the source is a pipeline lane, and the session is not live,
+  // cleared or already declared. The answer names the sessions it resumed, or the runs it
+  // held out (a changed agent file, a record with no hash) in its own words. This is the
+  // poke after a crash re-open; the daemon also runs it at boot.
+  pipelineRecover(): Promise<PipelineRecoverOutcome>;
   // A schedule: the person's act, so its `add` records trust in the named agent file and
   // refuses by name when the line, the zone, the project or that record cannot stand. The
   // registry is the daemon's `schedules.json`; its tick fires the slots.

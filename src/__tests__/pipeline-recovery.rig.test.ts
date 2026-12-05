@@ -1,0 +1,357 @@
+// Recovery and the pickup sweep: a daemon that dies mid-pipeline is re-opened, and the
+// runs whose ledger row has no verdict are resumed under the daemon's own voice. The
+// crash is the registry's own exit close (the same one a process exit runs); the restart
+// is a second brain over the same sessions directory and the same temp state. Nothing
+// sleeps: the beacon clocks are seams a test moves.
+import { afterEach, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { closeRigs, conversationRig, type Rig } from '../__tests__/helpers/conversation.ts';
+import { ScriptedModel, settle, firstUser } from '../__tests__/helpers/scripted.ts';
+import { createBrain, type Brain } from '../assistant/brain.ts';
+import { askClock } from '../assistant/child-ask-guard.ts';
+import { pipelineClock } from '../assistant/pipeline-runs.ts';
+import { forgetDedupe, pipelinesDir, readRuns, recordDedupe } from '../assistant/runs-ledger.ts';
+import { hostStateDir } from '../config/load.ts';
+import { LocalBrainClient } from '../server/local.ts';
+import type { PipelineLaunchSpec } from '../server/protocol.ts';
+
+const brains: Brain[] = [];
+const agentFiles: string[] = [];
+const realAfter = pipelineClock.after;
+const realClear = pipelineClock.clear;
+const realNow = askClock.now;
+afterEach(() => {
+  pipelineClock.after = realAfter;
+  pipelineClock.clear = realClear;
+  askClock.now = realNow;
+  for (const b of brains.splice(0)) {
+    try { b.closeAll('exit'); } catch { /* a closed brain is nothing to close */ }
+  }
+  closeRigs();
+  // The claims a test leaves open on purpose (the stale hash, the ghost) are dropped, so
+  // a later test in this file never sees them as candidates. A finished run's claim is
+  // harmless: its ledger row carries a verdict and the sweep skips it.
+  try { forgetDedupe('person', ['recover-stale-1', 'recover-ghost-1']); } catch { /* no registry */ }
+  // The agents directory is the process's host state and outlives this file: leave no
+  // file a later test's agent finder would list.
+  for (const file of agentFiles.splice(0)) fs.rmSync(file, { force: true });
+});
+
+function agentFile(name: string, body = 'Tidy the workspace and report what changed.'): string {
+  const dir = path.join(hostStateDir(), 'agents');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${name}.md`);
+  fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: reads\nwrites: ask\n---\n${body}\n`);
+  agentFiles.push(file);
+  return file;
+}
+
+// A brain and the door the chat drives it through: the daemon's half of the host.
+function brainOn(rig: Rig): { brain: Brain; client: LocalBrainClient } {
+  const brain = createBrain({
+    config: () => rig.config,
+    services: () => rig.services as unknown as Record<string, unknown>,
+    notify: () => {},
+    sessionsDir: () => rig.sessionsDir,
+    canAsk: true,
+    exitHook: false,
+  });
+  brains.push(brain);
+  return { brain, client: new LocalBrainClient(brain) };
+}
+
+const spec = (agent: string, project: string, dedupeKey: string): PipelineLaunchSpec => ({
+  agentFile: agent,
+  project,
+  dedupeKey,
+  source: { kind: 'person' },
+});
+
+const openRow = (key: string) => readRuns('person').find((r) => r.dedupeKey === key && r.verdict === undefined);
+const rowOf = (key: string) => readRuns('person').filter((r) => r.dedupeKey === key).at(-1);
+
+// The daemon dies the way a process exit takes it: the registry's ordered exit close.
+async function crash(rig: Rig, brain: Brain, key: string): Promise<void> {
+  brain.closeAll('exit');
+  await rig.until(() => !!openRow(key));
+}
+
+test('a daemon restart resumes a run that died without a verdict', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ hold: true }],
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'the recovered run finished' } }],
+    [{ text: 'Done.' }],
+  );
+  const rig = conversationRig(model);
+  agentFile('recover-basic');
+  const first = brainOn(rig);
+
+  const out = await first.client.pipelineLaunch(spec('recover-basic', rig.root, 'recover-basic-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => model.held);
+  await crash(rig, first.brain, 'recover-basic-1');
+
+  // The re-opened daemon: a fresh registry and driver over the same sessions directory.
+  const restarted = brainOn(rig);
+  const swept = await restarted.client.pipelineRecover();
+  expect(swept).toEqual({ ok: true, recovered: [out.sessionId] });
+
+  // The run was resumed under the daemon's own voice, re-read its agent file and declared.
+  await rig.until(() => !!rowOf('recover-basic-1')?.verdict);
+  const row = rowOf('recover-basic-1')!;
+  expect(row.verdict).toBe('outcome');
+  expect(row.summary).toBe('the recovered run finished');
+  expect(row.recovered).toBe(true);
+  expect(model.requests.some((r) => JSON.stringify(r).includes('resuming it'))).toBe(true);
+  expect(model.requests.some((r) => JSON.stringify(r).includes('[Pipeline run:'))).toBe(true);
+});
+
+test('a run that died mid-ask takes the no-answer path and keeps going', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'ask_user', args: { questions: [{ question: 'Which branch should the tidy use?', options: [{ label: 'main' }, { label: 'the tip' }] }] } }],
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'proceeded on the no-answer' } }],
+    [{ text: 'Done.' }],
+  );
+  const rig = conversationRig(model);
+  agentFile('recover-ask');
+  const first = brainOn(rig);
+
+  const out = await first.client.pipelineLaunch(spec('recover-ask', rig.root, 'recover-ask-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => !!first.brain.registry.bySession(out.sessionId)?.question);
+  await crash(rig, first.brain, 'recover-ask-1');
+
+  const restarted = brainOn(rig);
+  const swept = await restarted.client.pipelineRecover();
+  expect(swept).toEqual({ ok: true, recovered: [out.sessionId] });
+
+  // The recovered turn read the no-answer result BEFORE the resuming message: the ask
+  // was settled by the no-answer path, never left waiting to be asked again.
+  await rig.until(() => !!rowOf('recover-ask-1')?.verdict);
+  expect(rowOf('recover-ask-1')!.verdict).toBe('outcome');
+  const resumed = model.requests.find((r) => JSON.stringify(r).includes('resuming it'));
+  expect(resumed).toBeTruthy();
+  const text = JSON.stringify(resumed);
+  expect(text).toContain('dismissed the question without answering');
+  expect(text.indexOf('dismissed the question without answering')).toBeLessThan(text.indexOf('resuming it'));
+});
+
+test('a parked session is never resumed', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'defer: waiting for a sign' }]);
+  const rig = conversationRig(model, { extra: { pipelines: { restWaitMs: 60_000 } } });
+  agentFile('recover-park');
+  const first = brainOn(rig);
+
+  // The run defers and comes to rest, then the person parks it: their word wins for good.
+  const waits: { ms: number; fire: () => void }[] = [];
+  pipelineClock.after = (ms, fn) => { waits.push({ ms, fire: fn }); return waits.length; };
+  pipelineClock.clear = () => {};
+  const out = await first.client.pipelineLaunch(spec('recover-park', rig.root, 'recover-park-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => waits.some((w) => w.ms === 60_000));
+  const parked = await first.client.close(out.sessionId, 'park');
+  if ('refused' in parked) throw new Error(parked.refused);
+  await rig.until(() => rowOf('recover-park-1')?.verdict === 'cancelled');
+  const requests = model.requests.length;
+  first.brain.closeAll('exit');
+
+  const restarted = brainOn(rig);
+  const swept = await restarted.client.pipelineRecover();
+  expect(swept).toEqual({ ok: true, recovered: [] });
+  await settle();
+  // No turn was started behind the person's park.
+  expect(model.requests).toHaveLength(requests);
+  expect(rowOf('recover-park-1')!.verdict).toBe('cancelled');
+  expect(readRuns('person').filter((r) => r.dedupeKey === 'recover-park-1')).toHaveLength(1);
+});
+
+test('recovery never twins a run that is alive', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ hold: true }, { tool: 'set_outcome', args: { status: 'done', summary: 'the live run finished' } }],
+    [{ text: 'Done.' }],
+  );
+  const rig = conversationRig(model);
+  agentFile('recover-twin');
+  const first = brainOn(rig);
+
+  const out = await first.client.pipelineLaunch(spec('recover-twin', rig.root, 'recover-twin-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => model.held);
+
+  // The claim has no verdict row yet, but its session is a live run in this daemon: the
+  // sweep must leave it alone.
+  const swept = await first.client.pipelineRecover();
+  expect(swept).toEqual({ ok: true, recovered: [] });
+  expect(first.brain.registry.bySession(out.sessionId)?.busy).toBe(true);
+  expect(model.requests).toHaveLength(1);
+
+  // The live run finishes on its own, exactly once.
+  model.release();
+  await rig.until(() => !!rowOf('recover-twin-1')?.verdict);
+  expect(readRuns('person').filter((r) => r.dedupeKey === 'recover-twin-1')).toHaveLength(1);
+  expect(rowOf('recover-twin-1')!.recovered).toBeUndefined();
+});
+
+test('a record whose agent file hash no longer matches refuses recovery by name', async () => {
+  const model = new ScriptedModel();
+  model.script([{ hold: true }], [{ tool: 'set_outcome', args: { status: 'done', summary: 'never runs' } }]);
+  const rig = conversationRig(model);
+  const file = agentFile('recover-stale', 'The instructions the run started with.');
+  const first = brainOn(rig);
+
+  const out = await first.client.pipelineLaunch(spec('recover-stale', rig.root, 'recover-stale-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => model.held);
+  await crash(rig, first.brain, 'recover-stale-1');
+
+  // The file changed after the run started; the person has not started it again, so the
+  // accepted record still names the old bytes. Recovery never auto-runs a changed file.
+  fs.writeFileSync(file, '---\ndescription: recover-stale pipeline\nauto: reads\nwrites: ask\n---\nA different body.\n');
+  const requests = model.requests.length;
+  const restarted = brainOn(rig);
+  const swept = await restarted.client.pipelineRecover();
+  expect('refused' in swept).toBe(true);
+  if ('refused' in swept) {
+    expect(swept.refused).toContain('@recover-stale');
+    expect(swept.refused).toContain('hash');
+  }
+  await settle();
+  // Nothing ran, and the open row is left for the person's attention, never auto-declared.
+  expect(model.requests).toHaveLength(requests);
+  expect(openRow('recover-stale-1')).toBeTruthy();
+});
+
+test('a hard exit with no ledger row is recovered from the claim alone', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ hold: true }],
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'recovered from the claim' } }],
+    [{ text: 'Done.' }],
+  );
+  const rig = conversationRig(model);
+  agentFile('recover-claim');
+  const first = brainOn(rig);
+
+  const out = await first.client.pipelineLaunch(spec('recover-claim', rig.root, 'recover-claim-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => model.held);
+  await crash(rig, first.brain, 'recover-claim-1');
+
+  // A hard process exit before the driver could write its row: the runs ledger holds
+  // nothing for the key, but the dedupe claim still names the session.
+  fs.rmSync(path.join(pipelinesDir(), 'runs'), { recursive: true, force: true });
+  expect(readRuns('person').filter((r) => r.dedupeKey === 'recover-claim-1')).toHaveLength(0);
+
+  const restarted = brainOn(rig);
+  const swept = await restarted.client.pipelineRecover();
+  expect(swept).toEqual({ ok: true, recovered: [out.sessionId] });
+  await rig.until(() => !!rowOf('recover-claim-1')?.verdict);
+  expect(rowOf('recover-claim-1')!.verdict).toBe('outcome');
+  expect(rowOf('recover-claim-1')!.recovered).toBe(true);
+});
+
+test('two dead runs are resumed in one sweep, each once', async () => {
+  const model = new ScriptedModel();
+  // Each run gets its own script, told apart by the agent file its launch message names:
+  // two runs at work at the crash, and each resumes into its own turns.
+  const runA = model.when((req) => firstUser(req).includes('@recover-two-a'));
+  runA.script([{ hold: true }], [{ tool: 'set_outcome', args: { status: 'done', summary: 'the first run finished' } }], [{ text: 'Done.' }]);
+  const runB = model.when((req) => firstUser(req).includes('@recover-two-b'));
+  runB.script([{ hold: true }], [{ tool: 'set_outcome', args: { status: 'done', summary: 'the second run finished' } }], [{ text: 'Done.' }]);
+  const rig = conversationRig(model);
+  agentFile('recover-two-a');
+  agentFile('recover-two-b');
+  const first = brainOn(rig);
+
+  const a = await first.client.pipelineLaunch(spec('recover-two-a', rig.root, 'recover-two-a-1'));
+  if ('refused' in a) throw new Error(a.refused);
+  await rig.until(() => runA.held);
+  const b = await first.client.pipelineLaunch(spec('recover-two-b', rig.root, 'recover-two-b-1'));
+  if ('refused' in b) throw new Error(b.refused);
+  await rig.until(() => runB.held);
+  await crash(rig, first.brain, 'recover-two-a-1');
+  await rig.until(() => !!openRow('recover-two-b-1'));
+
+  const restarted = brainOn(rig);
+  const swept = await restarted.client.pipelineRecover();
+  expect(swept).toEqual({ ok: true, recovered: [a.sessionId, b.sessionId] });
+  await rig.until(() => !!rowOf('recover-two-a-1')?.verdict && !!rowOf('recover-two-b-1')?.verdict);
+  for (const key of ['recover-two-a-1', 'recover-two-b-1']) {
+    const rows = readRuns('person').filter((r) => r.dedupeKey === key);
+    // The crash left its open row; the pick-up appended the run's own verdict exactly
+    // once. No third row, and no twin recovered behind it.
+    expect(rows.filter((r) => r.recovered === true)).toHaveLength(1);
+    expect(rows.filter((r) => r.verdict === undefined)).toHaveLength(1);
+    const done = rows.find((r) => r.recovered === true)!;
+    expect(done.verdict).toBe('outcome');
+  }
+});
+
+test('a run whose person left keeps handedBack when recovery finishes it', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ text: 'defer: waiting for a sign' }],
+    [{ hold: true }, { text: 'I steer it from here.' }],
+    // The hand-back turn, held when the daemon dies: the person had left before it began.
+    [{ hold: true }, { text: 'The person left.' }],
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'finished after the person left' } }],
+    [{ text: 'Done.' }],
+  );
+  const rig = conversationRig(model, { extra: { pipelines: { restWaitMs: 60_000, handbackMs: 300_000 } } });
+  agentFile('recover-handback');
+  const first = brainOn(rig);
+  let now = 1_700_000_000_000;
+  askClock.now = () => now;
+  const waits: { ms: number; fire: () => void }[] = [];
+  pipelineClock.after = (ms, fn) => { const hold = { ms, fire: fn }; waits.push(hold); return hold; };
+  pipelineClock.clear = () => {};
+  const last = (ms: number) => waits.filter((w) => w.ms === ms).at(-1);
+
+  const out = await first.client.pipelineLaunch(spec('recover-handback', rig.root, 'recover-handback-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => !!last(60_000));
+
+  // The person takes the wheel and leaves; the hand-back clock puts it back in the
+  // daemon's hand, and its turn is the one that was running when the process died.
+  await first.client.send(out.sessionId, 'Take it the other way.');
+  await rig.until(() => model.held);
+  model.release();
+  await rig.until(() => !first.brain.registry.bySession(out.sessionId)?.busy);
+  await first.client.retire(out.sessionId);
+  now += 300_000;
+  last(300_000)!.fire();
+  await rig.until(() => model.requests.some((r) => JSON.stringify(r).includes('The person has stepped away')));
+  await rig.until(() => model.held);
+  await crash(rig, first.brain, 'recover-handback-1');
+
+  const restarted = brainOn(rig);
+  const swept = await restarted.client.pipelineRecover();
+  expect(swept).toEqual({ ok: true, recovered: [out.sessionId] });
+  await rig.until(() => !!rowOf('recover-handback-1')?.verdict);
+  const row = rowOf('recover-handback-1')!;
+  expect(row.verdict).toBe('outcome');
+  expect(row.recovered).toBe(true);
+  expect(row.handedBack).toBe(true);
+  expect(row.driver).toBe('auto');
+});
+
+test('a claim whose session never saved is named, never left open', async () => {
+  const rig = conversationRig(new ScriptedModel());
+  const restarted = brainOn(rig);
+  // A crash between the claim and the session's first save: the claim names a session
+  // that has no file, so nothing can be resumed.
+  recordDedupe({ dedupeKey: 'recover-ghost-1', sourceKey: 'person', sessionId: 'ses_20260101_000000_0000', at: new Date().toISOString(), agentFile: 'recover-ghost', agentHash: 'unknown' });
+
+  const swept = await restarted.client.pipelineRecover();
+  expect(swept).toEqual({ ok: true, recovered: [] });
+  // The open claim is closed with a named failure, not left in silent limbo.
+  const row = rowOf('recover-ghost-1')!;
+  expect(row.verdict).toBe('cancelled');
+  expect(row.summary?.startsWith('error:')).toBe(true);
+  expect(row.summary).toContain('ses_20260101_000000_0000');
+});

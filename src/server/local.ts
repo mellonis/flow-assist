@@ -37,7 +37,7 @@ import { reloadConfig } from '../config/reload.js';
 import type { ReloadOutcome } from './protocol.js';
 import { PipelineRuns } from '../assistant/pipeline-runs.js';
 import { ScheduleEngine, addSchedule, listSchedules, removeSchedule } from '../assistant/schedules.js';
-import type { PipelineLaunchOutcome, PipelineLaunchSpec, PipelineTriggerOutcome, PipelineTriggerSpec, RunRow, ScheduleRow, ScheduleSpec } from './protocol.js';
+import type { PipelineLaunchOutcome, PipelineLaunchSpec, PipelineRecoverOutcome, PipelineTriggerOutcome, PipelineTriggerSpec, RunRow, ScheduleRow, ScheduleSpec } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
 // the command the call stands for, else the tool and its arguments.
@@ -457,6 +457,16 @@ export class LocalBrainClient implements BrainClient {
 
   async pipelineRuns(sourceKey?: string): Promise<RunRow[]> {
     return this.pipelines.runs(sourceKey);
+  }
+
+  // The pickup sweep: the driver resumes the runs its own record says are open. The daemon
+  // calls this at boot and a client pokes it after a crash re-open; the read side is told
+  // what changed so a screen drawing now sees the resumed conversations.
+  async pipelineRecover(): Promise<PipelineRecoverOutcome> {
+    const out = this.pipelines.recover();
+    this.sync();
+    this.tell();
+    return out;
   }
 
   // A schedule's add is the person's act: it records trust in the named agent file before

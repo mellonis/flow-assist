@@ -2136,6 +2136,12 @@
         "pruned": {
           "type": "number"
         },
+        "recovered": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "rows": {
           "items": {
             "$ref": "#/$defs/AttachedRows"
@@ -2421,6 +2427,27 @@
         "project",
         "dedupeKey",
         "source"
+      ],
+      "type": "object"
+    },
+    "PipelineRecoverRequest": {
+      "additionalProperties": {},
+      "description": "Resume the pipeline runs a crash left open; the answer names the sessions or the hold-outs.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "pipelineRecover",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
       ],
       "type": "object"
     },
@@ -4787,6 +4814,9 @@
         },
         {
           "$ref": "#/$defs/PipelineRunsRequest"
+        },
+        {
+          "$ref": "#/$defs/PipelineRecoverRequest"
         },
         {
           "$ref": "#/$defs/ScheduleAddRequest"

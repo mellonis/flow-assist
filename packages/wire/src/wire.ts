@@ -602,6 +602,10 @@ const PipelineTriggerRequest = request({ op: z.literal('pipelineTrigger'), spec:
   .meta({ id: 'PipelineTriggerRequest', description: 'A trigger for a live pipeline chain: a message into its run, never a second run.' });
 const PipelineRunsRequest = request({ op: z.literal('pipelineRuns'), sourceKey: z.string().optional() })
   .meta({ id: 'PipelineRunsRequest', description: "The runs ledger: one source's finished runs, or every source's." });
+// The pickup sweep: the daemon resumes the pipeline runs its record says are still open
+// and names the sessions, or the runs it held out in its own words.
+const PipelineRecoverRequest = request({ op: z.literal('pipelineRecover') })
+  .meta({ id: 'PipelineRecoverRequest', description: 'Resume the pipeline runs a crash left open; the answer names the sessions or the hold-outs.' });
 // A schedule's management: the person's add (which records trust in the agent file), a
 // remove by id, and the registry read. The daemon's tick fires the due slots.
 const ScheduleAddRequest = request({ op: z.literal('scheduleAdd'), spec: ScheduleSpec })
@@ -781,7 +785,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   SendRequest, StopRequest, AnswerConfirmRequest, AnswerAskRequest,
   SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest,
   SessionsRequest, MaintainRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
-  PipelineLaunchRequest, PipelineTriggerRequest, PipelineRunsRequest,
+  PipelineLaunchRequest, PipelineTriggerRequest, PipelineRunsRequest, PipelineRecoverRequest,
   ScheduleAddRequest, ScheduleRemoveRequest, ScheduleListRequest,
   NewSessionRequest, CloseRequest, ForkRequest, PersistRequest,
   AskConfirmRequest, AskUserRequest, EnqueueRequest, SetScreenRequest, ScreenOpenedRequest, ResumeRequest, PostRequest,
@@ -813,6 +817,9 @@ const OkReply = z.looseObject({
   deliveredTo: z.enum(['run', 'queued']).optional(),
   deferrals: z.number().optional(),
   runs: z.array(RunRow).optional(),
+  // A pickup sweep's answer: the sessions it resumed. A held-out run is a refusal, never
+  // a made-up empty list.
+  recovered: z.array(z.string()).optional(),
   // The schedules registry, oldest first.
   schedules: z.array(ScheduleRow).optional(),
   state: AskState.optional(),

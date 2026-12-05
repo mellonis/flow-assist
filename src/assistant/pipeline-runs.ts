@@ -27,8 +27,9 @@ import { capItems, cleanItem, screenNonce, type ContextItem } from './screen-con
 import { redactSecrets } from './secrets.js';
 import { dirAllowed, realOf } from './shell.js';
 import { appendRun, dedupePath, readRuns, recordDedupe, seenDedupe, sourceKeyOf } from './runs-ledger.js';
+import { RECOVERY_MESSAGE, recoverPipelines } from './pipeline-recovery.js';
 import { inModelShell } from '../config/load.js';
-import type { PipelineFact, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineSource, PipelineTriggerOutcome, PipelineTriggerSpec, RunRow } from '../server/protocol.js';
+import type { PipelineFact, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineRecoverOutcome, PipelineSource, PipelineTriggerOutcome, PipelineTriggerSpec, RunRow } from '../server/protocol.js';
 
 // The bounds a launch reads. Each is a config key under `pipelines`; these are the values
 // the schema's bounds fall back to, so the driver and the config cannot disagree.
@@ -216,6 +217,40 @@ export class PipelineRuns {
   // The runs ledger, newest first: one source's, or every source's.
   runs(sourceKey?: string): RunRow[] {
     return readRuns(sourceKey);
+  }
+
+  // The pickup sweep: resume every run the daemon's own record says is still open. The
+  // predicate and the session work live in `pipeline-recovery.ts`; this class supplies
+  // the driver's own state — the live check (a run this daemon already holds is never a
+  // twin) and the start, which mirrors `launch`'s state setup exactly because `drive`
+  // reads `runStates` on its first line. The resumed run's row carries `recovered` and
+  // keeps the `handedBack` a person's leave left on the open row.
+  recover(): PipelineRecoverOutcome {
+    return recoverPipelines({
+      registry: this.host.registry,
+      config: this.host.config,
+      services: this.host.services,
+      keepRuns: () => pipelineBounds(this.host.config()).keepRuns,
+      log: (line) => this.log(line),
+      isLive: (sessionId) => this.active.has(sessionId) || this.runStates.has(sessionId) || !!this.host.registry.bySession(sessionId),
+      start: (run) => {
+        const bounds = pipelineBounds(this.host.config());
+        this.active.add(run.sessionId);
+        const chain: TriggerChain = { sessionId: run.sessionId, deferrals: run.deferrals.map((d) => ({ ...d })) };
+        this.chains.set(chainId(run.claim.sourceKey, run.claim.dedupeKey), chain);
+        this.runStates.set(run.sessionId, {
+          driver: 'auto',
+          stoodDown: false,
+          handedBack: run.handedBack,
+          personEnded: false,
+          lastPersonAt: 0,
+          epoch: 0,
+          handback: null,
+          wake: new Set(),
+        });
+        void this.drive(run.conversation, run.spec, run.agent, run.claim.sourceKey, run.sessionId, run.startedAt, bounds, chain, { recovered: true });
+      },
+    });
   }
 
   // A person's words into a live run: the takeover. The wheel is theirs until a hand-back,
@@ -464,7 +499,7 @@ export class PipelineRuns {
 
     const startedAt = new Date().toISOString();
     try {
-      recordDedupe({ dedupeKey: spec.dedupeKey, sourceKey, sessionId, at: startedAt });
+      recordDedupe({ dedupeKey: spec.dedupeKey, sourceKey, sessionId, at: startedAt, agentFile: agent.id, agentHash: agent.hash });
     } catch (e) {
       // A claim that cannot be written is a launch that cannot be made: without it a
       // crash could twin the work. The session it would have run in is let go.
@@ -514,7 +549,7 @@ export class PipelineRuns {
   // The run itself: one turn with the launch's message, then the verdict its end earns.
   // The run is put away when it comes to rest, so its session file holds the declaration
   // and the picker can read it.
-  private async drive(c: Conversation, spec: PipelineLaunchSpec, agent: FoundAgent, sourceKey: string, sessionId: string, startedAt: string, bounds: PipelineBounds, chain: TriggerChain): Promise<void> {
+  private async drive(c: Conversation, spec: PipelineLaunchSpec, agent: FoundAgent, sourceKey: string, sessionId: string, startedAt: string, bounds: PipelineBounds, chain: TriggerChain, resumed?: { recovered: true }): Promise<void> {
     const st = this.runStates.get(sessionId)!;
     const stops: Array<() => void> = [];
     let wait: unknown = null;
@@ -612,7 +647,7 @@ export class PipelineRuns {
     try {
       stops.push(c.on('confirm', (ev) => { if (ev.request) arm(pipelineClock.now()); else clearWait(); }));
       stops.push(c.on('question', (ev) => { if (ev.state) arm(pipelineClock.now()); else clearWait(); }));
-      const message = launchMessage(spec, agent, factsOf(spec.facts));
+      const message = resumed ? RECOVERY_MESSAGE : launchMessage(spec, agent, factsOf(spec.facts));
       accepted = await c.send(message, { origin: 'pipeline' });
       if (!accepted) this.log(`pipeline ${spec.dedupeKey}: the run could not start a turn`);
       // A deferred answer keeps the run live at rest: the chain waits for the next trigger,
@@ -689,12 +724,15 @@ export class PipelineRuns {
       clearRest();
       this.clearHandback(st);
       for (const off of stops) off();
-      // A verdict is a fact, not a door closing: only a run that came to rest on its own
-      // writes one. A turn the process aborted (an exit or a server shutdown) or a send
-      // that never started one leaves the row without a verdict — the work is still open,
-      // and recovery reads the open rows at start. A person's park ends the run as
-      // `cancelled`; a person's declaration stamps `outcome`; either says who drove.
-      const interrupted = !accepted || c.stopKey === 'exit' || c.closeReason === 'exit';
+      // A verdict is a fact, not a door closing: a run that came to rest on its own writes
+      // one, and so does a run that never started a turn — the latter with a named `error:`
+      // summary, because there is nothing for recovery to resume and an open row would let
+      // the claim block in silence. A turn the process aborted (an exit or a server
+      // shutdown) leaves the row without a verdict: the work is still open, and recovery
+      // reads it at start. A person's park ends the run as `cancelled`; a person's
+      // declaration stamps `outcome`; either says who drove.
+      const exited = c.stopKey === 'exit' || c.closeReason === 'exit';
+      const neverStarted = !accepted && !exited;
       const outcome = c.outcome;
       const personEnded = st.personEnded;
       const row: RunRow = {
@@ -704,8 +742,13 @@ export class PipelineRuns {
         endedAt: new Date().toISOString(),
         ...(outcome
           ? { verdict: 'outcome' as const, outcomeStatus: outcome.status, ...(outcome.summary ? { summary: outcome.summary } : {}) }
-          : interrupted ? {} : { verdict: personEnded ? 'cancelled' as const : 'stopped' as const }),
+          : exited
+            ? {}
+            : neverStarted
+              ? { verdict: 'cancelled' as const, summary: 'error: the run could not start a turn' }
+              : { verdict: personEnded ? 'cancelled' as const : 'stopped' as const }),
         deferrals: chain.deferrals.map((d) => ({ ...d })),
+        ...(resumed ? { recovered: true } : {}),
         ...(spec.caughtUp ? { caughtUp: true } : {}),
         driver: st.driver === 'person' || personEnded ? 'person' : 'auto',
         ...(st.handedBack ? { handedBack: true } : {}),

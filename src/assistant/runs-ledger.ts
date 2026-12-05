@@ -31,6 +31,15 @@ export interface DedupeRecord {
   sessionId: string;
   at: string;
   runKey?: string;
+  // The agent file the run works under and the hash the person's record accepted when it
+  // claimed the key: recovery re-reads the file and re-installs its block, and a record
+  // whose file no longer hashes to this is held out, never auto-run. A claim from before
+  // these fields existed names neither — recovery refuses it by name rather than guess.
+  agentFile?: string;
+  agentHash?: string;
+  // The pickup sweep stamped the claim before it resumed the run: the record says the
+  // work was recovered, and the run's own row carries the same stamp.
+  recovered?: boolean;
 }
 
 export const pipelinesDir = (): string => path.join(hostStateDir(), 'pipelines');
@@ -72,7 +81,10 @@ const isRecord = (v: unknown): v is DedupeRecord => {
   const r = v as Record<string, unknown>;
   return typeof r.dedupeKey === 'string' && typeof r.sourceKey === 'string'
     && typeof r.sessionId === 'string' && typeof r.at === 'string'
-    && (r.runKey === undefined || typeof r.runKey === 'string');
+    && (r.runKey === undefined || typeof r.runKey === 'string')
+    && (r.agentFile === undefined || typeof r.agentFile === 'string')
+    && (r.agentHash === undefined || typeof r.agentHash === 'string')
+    && (r.recovered === undefined || typeof r.recovered === 'boolean');
 };
 
 // The registry as one read found it: its claims, or the fact that it cannot be trusted.
@@ -199,6 +211,25 @@ export function stampDedupeSession(sourceKey: string, dedupeKeys: readonly strin
   if (moved) writePrivate(dedupePath(), `${JSON.stringify(records, null, 2)}\n`);
 }
 
+// A recovered claim: the pickup sweep stamps it before the drive begins, so the durable
+// record says the run was picked up even if the process dies again before its row lands.
+// Only the flag moves — the key, the session and the source stay as the launch wrote them.
+export function markDedupeRecovered(sourceKey: string, dedupeKey: string): void {
+  const { unreadable, records } = readDedupeFile();
+  if (unreadable) throw new Error(`the dedupe registry ${dedupePath()} cannot be read`);
+  let found = false;
+  let moved = false;
+  for (const record of records) {
+    if (record.sourceKey !== sourceKey || record.dedupeKey !== dedupeKey) continue;
+    found = true;
+    if (record.recovered === true) continue;
+    record.recovered = true;
+    moved = true;
+  }
+  if (!found) throw new Error(`the claim for dedupeKey ${dedupeKey} is gone from the dedupe registry`);
+  if (moved) writePrivate(dedupePath(), `${JSON.stringify(records, null, 2)}\n`);
+}
+
 // Claims a launch never earned: they go as one write, so the next tick may retry the
 // window. The caller passes only claims it has just read as reservations — a key a real
 // run holds is not in its list.
@@ -217,6 +248,7 @@ const isRow = (v: unknown): v is RunRow => {
   return typeof r.sourceKey === 'string' && typeof r.dedupeKey === 'string'
     && typeof r.startedAt === 'string' && Array.isArray(r.deferrals)
     && (r.driver === undefined || r.driver === 'auto' || r.driver === 'person')
+    && (r.recovered === undefined || typeof r.recovered === 'boolean')
     && (r.handedBack === undefined || typeof r.handedBack === 'boolean');
 };
 

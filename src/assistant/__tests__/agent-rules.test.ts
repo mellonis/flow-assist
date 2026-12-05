@@ -89,7 +89,7 @@ test('the settings question is never answered by a rule', async () => {
   // The same rule DOES answer a question — the guard is the exemption, not a dead policy.
   const asked = new Conversation(fakeDeps());
   asked.reaction = policy({ match: {}, do: { answer: 'yes, apply it' } });
-  const answer = asked.askUser([{ question: 'apply it?', options: [] }]);
+  const answer = asked.askUser([{ question: 'apply it?', options: [] }], 'model');
   expect(asked.question).toBeNull();
   expect((await answer).answers[0]).toMatchObject({ other: 'yes, apply it' });
 });
