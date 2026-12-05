@@ -120,6 +120,21 @@ test(':plugins opens with the chat closed: an active plugin with what it brings,
   ui.app.unmount();
 });
 
+// A plugin whose manifest says `brainOnly` is the daemon's alone: the client never
+// imports it (docs/plugins.md, "Where the halves run"), so its row must name who DOES
+// load it — a bare "not loaded" reads like a broken plugin, and the person then fights
+// a state that needs no fixing.
+test("a brain-only plugin's row says the daemon loads it, not 'not loaded'", async () => {
+  const d = pluginDirs();
+  jsPlugin(d, 'slothp', { manifest: { brainOnly: true } });
+  // Booted as the TUI boots: the client half, which a brain-only plugin is not part of.
+  const ui = await bootApp(new ScriptedModel(), 160, 36, undefined, {}, { dirs: d, role: 'client' });
+  await openPanel(ui);
+  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the row says who loads it');
+  expect(rowOf(ui, 'slothp')).toContain('brain-only — the daemon loads it');
+  ui.app.unmount();
+});
+
 test('the details mark a required setting that is unset and mask a secret-looking one', async () => {
   const d = pluginDirs();
   jsPlugin(d, 'needy', { manifest: { requiredSettings: ['NEEDY_UNSET_VAR_FOR_TEST'] } });
