@@ -1278,6 +1278,13 @@ test('openSession and show: a saved session is opened on the brain, and the on-s
   // Opening it by its session id restores it on the brain; the screen draws it by that id.
   expect(await client.openSession(saved)).toEqual({ ok: true, draft: '' });
   await settleUntil(() => client.snapshot().conversations.some((c) => c.id === saved), 10_000);
+  // And the screen draws the TRANSCRIPT the session holds, not a shell waiting for the
+  // next turn to push its rows: the restored conversation's rows reach this client, the
+  // brain's answer to the open carrying what a client that was away missed (R21).
+  await settleUntil(() => {
+    const text = (client.draw(saved).messages ?? []).map((r) => String(r.content ?? '')).join('\n');
+    return text.includes('remember this') && text.includes('kept for later');
+  }, 10_000);
   expect(await client.show(saved)).toEqual({ ok: true });
   // A second open of a live session is not a second conversation: it is taken back as
   // it stands, and the answer carries the take-back and the brain's kept draft.

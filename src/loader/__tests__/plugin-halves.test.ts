@@ -109,3 +109,53 @@ export default function build({ make }: any) {
   expect(toasts).toContain('[painter] connected');
   ui.app.unmount();
 });
+
+// The screens the model opens are the CLIENT'S: a tool of a brain half (`canvas_open`)
+// has one door — the plugin host's `open` (src/runtime/plugin-api.ts). The App binds it
+// on its side (`src/runtime/app.tsx`); the brain's half must bind the same door to the
+// daemon's screens service (the screen broker asks the client, `src/server/screen-broker.ts`),
+// or the tool answers "this host cannot open a screen" while the machinery idles.
+test('the brain half opens the person screens through the daemon: its host.open/close are wired like the App\'s', async () => {
+  const m = machine();
+  writePlugin(m.root, 'opener', {}, `
+export default function build({ make }: any) {
+  return make('opener', {
+    name: 'opener',
+    tools: [],
+    setup: (api: any) => { (globalThis as any).__openerHost = api.host; },
+  });
+}
+`);
+  const repo = createPluginRepo({ availableDir: m.availableDir, enabledDir: m.enabledDir, projectRoot: m.root });
+  const brain = await loadPlugins({ config: {}, repo, renders: {}, enabledDir: m.enabledDir, trust: m.trust, role: 'brain' });
+  const opened: Array<[string, string, unknown]> = [];
+  const closed: Array<[string, string]> = [];
+  setupBrainPlugins({
+    config: {},
+    services: {
+      pushLog: () => {},
+      screens: {
+        open: async (from: string, screen: string, params?: unknown) => {
+          opened.push([from, screen, params]);
+          return { ok: true, text: `opened ${screen}` };
+        },
+        close: async (from: string, screen: string) => {
+          closed.push([from, screen]);
+          return { ok: true, text: `closed ${screen}` };
+        },
+      },
+    },
+    plugins: brain,
+  });
+  const host = (globalThis as Record<string, unknown>).__openerHost as {
+    open?: (screen: string, params?: Record<string, unknown>) => Promise<unknown>;
+    close?: (screen: string) => Promise<unknown>;
+  };
+  // The door is there (an older host has neither — the plugin checks), and it carries
+  // the plugin's name and the params to the daemon's service, the answer its words.
+  expect(await host.open!('board', { q: 1 })).toEqual({ ok: true, text: 'opened board' });
+  expect(opened).toEqual([['opener', 'board', { q: 1 }]]);
+  expect(await host.close!('board')).toEqual({ ok: true, text: 'closed board' });
+  expect(closed).toEqual([['opener', 'board']]);
+  delete (globalThis as Record<string, unknown>).__openerHost;
+});

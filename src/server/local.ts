@@ -608,6 +608,10 @@ export class LocalBrainClient implements BrainClient {
       }
       const c = this.brain.registry.restore(s, fp, info.dir);
       this.sync();
+      // The restored transcript goes to a client that draws NOW, not only on its next
+      // attach — the same announcement `newSession` makes: a screen's rows are never its
+      // memory of a push it happened to catch (R21).
+      this.fire({ type: 'rows', id: this.idOf(c), rows: [...c.getSnapshot().messages] as RowData[] });
       this.tell(c);
       // A parked session's own draft, as its file kept it: the screen restores it without
       // reading the session store itself.
