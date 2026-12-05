@@ -301,7 +301,10 @@ const DEFERRAL_REASON_MAX = CONTEXT_TEXT_MAX;
 // One finished run appended, and the source's ledger held to its bound: past `keep` rows
 // the oldest go, so the file is a window on the runs, never an unbounded log. The text the
 // model and a trigger wrote is redacted before it is written; the ids stay as they are —
-// they are the lanes a reader asks by.
+// they are the lanes a reader asks by. `endedAt` is the row's APPEND MOMENT, not the run's
+// real end: recovery reads it to say how far back the kept window reaches, so a stamp near
+// the end would make the window look younger than it is and reopen the attestation window
+// non-conservatively.
 export function appendRun(row: RunRow, keep: number): void {
   const file = runsFile(row.sourceKey);
   const safe: RunRow = {

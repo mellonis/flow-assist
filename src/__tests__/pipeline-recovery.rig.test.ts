@@ -41,6 +41,7 @@ afterEach(() => {
       'recover-rolled-1', 'recover-cover-1', 'recover-lock-1', 'recover-chain-1', 'recover-mixed-a-1',
       'recover-mixed-b-1', 'recover-role-1', 'recover-rolled-later', 'recover-cover-older',
       'recover-covered-1', 'recover-covered-long', 'recover-bad-a-1', 'recover-bad-b-1',
+      'recover-undated-1', 'recover-undated-older',
     ]);
   } catch { /* no registry */ }
   // The agents directory is the process's host state and outlives this file: leave no
@@ -387,6 +388,40 @@ test('a window-padded ledger is not attestation', async () => {
   }
   await settle();
   expect(model.requests).toHaveLength(requests);
+});
+
+test('a kept row whose append moment cannot be read is doubt, never attestation', async () => {
+  const model = new ScriptedModel();
+  model.script([{ hold: true }]);
+  const rig = conversationRig(model, { extra: { pipelines: { keepRuns: 1 } } });
+  agentFile('recover-undated');
+  const first = brainOn(rig);
+
+  const out = await first.client.pipelineLaunch(spec('recover-undated', rig.root, 'recover-undated-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => model.held);
+  await crash(rig, first.brain, 'recover-undated-1');
+  const claim = claimOf('recover-undated-1')!;
+
+  // A row with no `endedAt` has no append moment. Its old `startedAt` would pass the claim
+  // if read as one, but the start says nothing about where the window begins: the sweep
+  // treats the unreadable stamp as doubt and holds the claim out.
+  fs.rmSync(path.join(pipelinesDir(), 'runs'), { recursive: true, force: true });
+  appendRun({
+    sourceKey: 'person',
+    dedupeKey: 'recover-undated-older',
+    startedAt: new Date(Date.parse(claim.at) - 60_000).toISOString(),
+    verdict: 'stopped',
+    deferrals: [],
+  }, 100);
+
+  const restarted = brainOn(rig);
+  const swept = await restarted.client.pipelineRecover();
+  expect('refused' in swept).toBe(true);
+  if ('refused' in swept) {
+    expect(swept.refused).toContain('recover-undated-1');
+    expect(swept.refused).toContain('ledger');
+  }
 });
 
 test("a restore failure releases the session's lock", async () => {

@@ -704,6 +704,9 @@ export type PipelineTriggerOutcome = { ok: true; deliveredTo: 'run' | 'queued'; 
 // `recovered` and `caughtUp` are stamps of the runs that were resumed or started late.
 // `driver` says who held the wheel at the end: the daemon (`auto`) or a person who took
 // over (`person`); `handedBack` marks a run a person left and the daemon resumed.
+// `endedAt` is the ledger's APPEND MOMENT — when the row joined the kept window — never
+// the run's real end: recovery attests the window by it, so a writer stamps the append,
+// not the work.
 export interface RunRow {
   sourceKey: string;
   dedupeKey: string;
