@@ -34,12 +34,15 @@ const gone = (pid: number, ms = 1500) => heldWithin(() => !groupAlive(pid), ms);
 const lockOf = (rig: Rig, id: string) => path.join(homeIn(rig.sessionsDir!, id), `${id}.lock`);
 const rigWith = (shell: Record<string, unknown> = {}) => conversationRig(new ScriptedModel(), { shell });
 
-// Starts a job in `c` and waits until its group exists, so a kill that follows reaches it.
+// Starts a job in `c` and returns it. A job that stays alive has a process group when
+// this returns, so a kill that follows reaches it; a job that has already ended is a
+// legal answer too — a command like `true` may be gone before the first look, and that
+// is not a broken start.
 async function start(c: Conversation, command: string, by: 'model' | 'person' = 'person'): Promise<ShellJob> {
   const r = c.startJob({ command, cwd: c.shell.cwd(), by });
   if (!('job' in r)) throw new Error(r.refused);
   strays.push(r.job.pid!);
-  expect(await heldWithin(() => groupAlive(r.job.pid!))).toBe(true);
+  expect(await heldWithin(() => !r.job.running || groupAlive(r.job.pid!))).toBe(true);
   return r.job;
 }
 const jobEvents = (rig: Rig, c: Conversation, t: string) => rig.journal(c.sessionId).filter((e) => e.t === t);
@@ -147,7 +150,7 @@ test('a running job is held beside the children; an ended one keeps its record a
   expect(c.jobs.get('sh-1')).toBe(first);
   expect(c.jobById('sh-1')).toBe(first);
   expect(c.children.size).toBe(0);
-  await rig.until(() => first.total > 0);
+  await rig.until(() => first.read().text.includes('kept\n'));
   first.kill('person');
   await first.wait(3000);
   expect(c.jobs.size).toBe(0);
