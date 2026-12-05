@@ -217,13 +217,15 @@ test('the help leads with the two ways in, and the rest is one line each', async
     const serve = out.indexOf('flow-assist serve');
     expect(tui).toBeGreaterThanOrEqual(0);
     expect(serve).toBeGreaterThan(tui);
-    // `serve`'s flags are named under its one entry, never as lines of their own.
-    expect(out).toContain('--stop');
+    // `serve`'s grammar is its one entry — every verb in one bracket picture, the flags
+    // named under it — never a flag as an entry of its own.
+    expect(out).toContain('flow-assist serve [--stop|--restart|--reload|-d] [--force]');
     expect(out).toContain('--detach (-d)');
     expect(out).toContain('--reload');
     expect(out).not.toContain('flow-assist serve --stop');
     expect(out).not.toContain('flow-assist serve --detach');
     expect(out).not.toContain('flow-assist serve --reload');
+    expect(out).not.toContain('flow-assist serve --restart');
     // The rest: one line each.
     expect(out).toContain('get|set|unset|help');
     expect(out).toContain('ls|install|trust|remove|update');

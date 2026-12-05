@@ -70,6 +70,8 @@ import type { Plugin, PluginShape } from '../loader/plugin.js';
 import { renderHome } from '../views/home.js';
 import { createLatePlugins, joinIndex, type LatePlugins } from '../loader/late.js';
 import { createPluginsPanel, type PluginSite } from './plugins-panel.js';
+import { binaryNote, daemonNote, expectedPlugins, type ExpectedPlugin } from './daemon-compare.js';
+import type { DaemonReport } from '../server/protocol.js';
 import { panelKey as commandPanelKey, panelAnswer, panelKeys, panelRows, panelStart, panelTop, type PanelSpec, type PanelState } from '../assistant/command-panel.js';
 import { renderCommandPanel, renderCompletionList } from '../views/modals.js';
 import { redactDeep } from '../assistant/secrets.js';
@@ -469,6 +471,10 @@ export async function renderApp(
   // mirror's failed park) and this is where a client says it — as a toast, already
   // redacted at the socket. One event stream, the client's own.
   clientOf().events((ev) => { if (ev.type === 'toast') services.showMessage(ev.text); });
+  // What the daemon said of its own loader at the last attach (`BrainClient.daemonReport`)
+  // reaches the `:plugins` panel through the site's seam; a client that reports nothing —
+  // a daemon from before the report — leaves every compare surface silent.
+  site.daemonReport ??= () => clientOf().daemonReport();
   (services as unknown as HostServices).clipboardImage = clipboardImage ?? (() => readClipboardImage());
   if (interactive) (services as unknown as HostServices).interactive = interactive;
   // A settings file changed outside the host is asked about in the chat before it is
@@ -520,6 +526,66 @@ export async function renderApp(
     (services as unknown as ReactBoundServices).logs = services.log.read();
   };
   const redraw = () => (services as unknown as ReactBoundServices).notify();
+  // ── the note at the daemon's attach ─────────────────────────────────────────
+  // One line while the daemon's world and the disk disagree: `daemonNote` names what
+  // its loader has not taken up, `binaryNote` the file that changed under it. The
+  // surface is one note of one line — the log's entries are lines and the start
+  // screen's note slot is one wrapped string — so the two sayings stand one after the
+  // other, they and their words untouched (`src/runtime/daemon-compare.ts`), a single
+  // space between. It feeds where `pluginsNote` feeds: the log and the start screen.
+  // Silence is the feature: a daemon that reports nothing (one from before this
+  // report) and a report that matches say nothing anywhere.
+  const expectedOf = async (): Promise<ExpectedPlugin[]> => {
+    // The enabled, non-refused entries less the untrusted names — the same reader
+    // shape as `:plugins`' own (`src/runtime/plugins-panel.ts`, R9): a plugin the
+    // person turned off is never counted among the daemon has not loaded.
+    const entries = (await site.repo?.list()) ?? [];
+    return expectedPlugins(entries.filter((e) => e.active && !e.refused), site.untrusted.map((u) => u.name));
+  };
+  const attachNoteOf = async (report: DaemonReport): Promise<string | null> =>
+    [daemonNote(await expectedOf(), report), binaryNote(report)].filter(Boolean).join(' ') || null;
+  let attachNote: string | null = null;
+  // What the start screen's note slot draws: the plugins' empty-place line
+  // (`pluginsNote`, `noPluginsNote`) and the attach note as one string — one place,
+  // one line.
+  const shownNote = (): string | undefined => [pluginsNote, attachNote].filter(Boolean).join(' ') || undefined;
+  // The note follows the report: the client re-asks `attach` on every connection, and
+  // each answer carries a fresh report object (or none — words of a daemon that is gone
+  // are never kept over the one answered now). So the `subscribe` ticks recompute only
+  // when the report moved — a streaming transcript's pushes never re-read the disk —
+  // and a fresh one replaces or clears the line. Two computations never race: one that
+  // lands after a newer one is dropped.
+  let noteReportSeen = false;
+  let noteReport: DaemonReport | undefined;
+  let noteSeq = 0;
+  const recomputeAttachNote = () => {
+    const report = site.daemonReport?.();
+    if (noteReportSeen && report === noteReport) return;
+    noteReportSeen = true;
+    noteReport = report;
+    const seq = ++noteSeq;
+    if (!report) {
+      if (attachNote) { attachNote = null; redraw(); }
+      return;
+    }
+    void attachNoteOf(report).then((next) => {
+      if (seq !== noteSeq || next === attachNote) return;
+      attachNote = next;
+      // The log is the record: each wording gets its one line as it stands, and the
+      // match that clears the note adds nothing of its own.
+      if (next) logLine(`[plugins] ${next}`);
+      redraw();
+    }, () => {
+      // A recomputation that cannot be read leaves NO note: silence beats a stale
+      // claim — what cannot be confirmed right now is never left standing, and a note
+      // standing from an earlier answer is cleared with it.
+      if (seq !== noteSeq || !attachNote) return;
+      attachNote = null;
+      redraw();
+    });
+  };
+  recomputeAttachNote();
+  clientOf().subscribe(recomputeAttachNote);
   // What a plugin pins (`host.services.setThemeMode`, src/playback/theme-mode.ts): the
   // mode is stored and the palette re-resolved in place at once — the same resolve the
   // terminal's own scheme change does — then the screen is drawn again with it. A mode
@@ -1500,7 +1566,7 @@ export async function renderApp(
       // the footer under a modal's dimmed backdrop, like everything else behind it.
       h(Box, { flexGrow: 1, zIndex: 1 },
         overlayComps.filter((c) => !isChat(c) && !isTop(c) && (!c.surface || surfaceActive(c.plugin))).map(({ Comp, key }) => h(Comp as any, { key })),
-        atHome ? renderHome({ title, plugins, keys, builtins: BUILTIN_PLUGINS, width: region.width, accent: base.selected, pluginsNote, starting: late?.starting(), untrusted, trustNotes, configNotes: themeNotes }) : null),
+        atHome ? renderHome({ title, plugins, keys, builtins: BUILTIN_PLUGINS, width: region.width, accent: base.selected, pluginsNote: shownNote(), attachNote: attachNote ?? undefined, starting: late?.starting(), untrusted, trustNotes, configNotes: themeNotes }) : null),
       // The bottom row, and the one place on this screen a drag has something to
       // copy: the command the person typed. Marking the box `selectable: false`
       // whole would be right for what surrounds the command, but would swallow the

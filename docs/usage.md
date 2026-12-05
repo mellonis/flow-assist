@@ -1432,6 +1432,41 @@ The TUI is a client of it:
   `flow-assist serve --reload`. The reload applies `ai.*` live and names
   the structural keys that need `serve --stop` and a fresh `serve` (`docs/config.md`).
 
+**The daemon can be behind the disk.** It takes up its plugins and its own code when it
+starts and keeps serving that world: a plugin installed, updated or fixed afterwards — or
+a new binary under it — is not in the daemon even as every screen you open shows the new
+world. Nothing crashes; the two worlds just disagree — and the tools the assistant works
+with are the daemon's. Where you look, the words say so (a healthy daemon that holds
+everything says nothing):
+
+- a `:plugins` row speaks for the daemon — `the daemon: NOT loaded (skipped: <why>)`
+  beside a plugin it did not take up at its start, with the reason it gave;
+  `brain-only — the daemon has NOT loaded it (skipped: <why>)` for a tools-only plugin;
+  `the daemon: predates it (started 11:43)` beside a plugin that reached the disk after
+  the daemon started, and `brain-only — the daemon predates it (started 11:43)` for its
+  tools-only kind;
+- the start screen carries the same as one quiet line while anything disagrees —
+  ``the daemon started 11:43 — it has not loaded 2 plugins: mcp, notes — to pick them up
+  ask the person to run `serve --restart` — a restart ends the work the daemon
+  holds`` — or a line saying the daemon's own file has changed since it started. The
+  log (`L`) keeps what the line said.
+
+The fix is yours, in one of two verbs:
+
+- `flow-assist serve --restart` stops the one daemon and raises a fresh one detached —
+  `serve --stop` and then `flow-assist` (or `serve -d`), in one command.
+- `flow-assist serve --stop` stops it.
+
+Both verbs ask the daemon what a kill would end before they act, and **refuse while work
+runs** — a turn on its way, a question waiting for your answer, a child or a background
+job — saying what it is (`an answer is on its way — a turn is running in «desk»`) and
+naming the override for the very verb you typed
+(``Esc it first, or run `serve --stop --force` ``), exit 1; a script hears the refusal,
+never silence. `--force` rides those two verbs and nothing else (beside `--reload`, `-d`,
+or alone it is a usage refusal): it is your word that the work the daemon holds ends
+anyway, and the stop then says what ended. Both verbs are refused in the model's own
+shell — the daemon is yours to end.
+
 A daemon that does not come up is a failure: `the daemon did not come up — see
 <state dir>/flow-assist.serve.log`, exit 1 — never a silent local brain behind your
 back. Meeting a daemon of another wire — or one from before this build, which does not

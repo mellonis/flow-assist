@@ -9,6 +9,7 @@
 import { redactSecrets } from '../assistant/secrets.js';
 import type { WorkOwner } from '../runtime/background-work.js';
 import type { ScreenResult } from '../runtime/screens.js';
+import { restartCost, startedHHMM } from '../runtime/daemon-compare.js';
 
 // One open request, as it crosses the event stream. `plugin` is the screen's key
 // (`<plugin>:<screen>`), and `request` is what the client echoes back.
@@ -25,6 +26,29 @@ export interface OpenScreenEvent {
 // seconds of a person's answer.
 export const SCREEN_REPLY_MS = 10_000;
 
+// The daemon's loader facts (`serve` keeps the live handles, src/server/daemon.ts): when
+// the daemon booted — the time every skip is stamped with — and why its loader skipped
+// each plugin, in the loader's own words (never rewritten). The wire form of the load
+// report is built from the same handles; a refusal consults them as it words itself.
+export interface DaemonSkips {
+  startedAt: string;
+  skipped: ReadonlyMap<string, string>;
+}
+
+// The one shared words helper (and the words it makes are a contract): the coaching line
+// a refusal gains when the name it refused is a plugin the daemon's own loader skipped at
+// boot — the cause in the loader's own words, the time the daemon skipped it, the fix
+// and what that fix costs. A name no skip explains gains no line at all: a refusal
+// unrelated to staleness is never decorated. The name may be a screen key or a qualified
+// tool (`<plugin>:<name>`); the plugin it names is what is matched.
+export function skippedCoach(skips: DaemonSkips | undefined, requested: string): string {
+  if (!skips) return '';
+  const at = requested.indexOf(':');
+  const name = at > 0 ? requested.slice(0, at) : requested;
+  const why = skips.skipped.get(name);
+  return why === undefined ? '' : `${name} is not loaded — skipped at ${startedHHMM(skips.startedAt)}: ${why}. Ask the person to run \`serve --restart\`${restartCost}.`;
+}
+
 export interface ScreenBrokerDeps {
   // How many clients are listening for events right now. Zero is a client that is not
   // reachable — the turn gets a refusal at once.
@@ -35,6 +59,10 @@ export interface ScreenBrokerDeps {
   push: (ev: OpenScreenEvent) => void;
   // A test's shorter bound, or the production one.
   waitMs?: number;
+  // The daemon's loader facts: the NO_CLIENT/NO_ANSWER texts name the daemon's own skip
+  // for a plugin it skipped at boot. Absent — where there is no daemon, or no facts — the
+  // texts are as they always were.
+  skips?: DaemonSkips;
 }
 
 export interface ScreenBroker {
@@ -65,13 +93,17 @@ export function createScreenBroker(d: ScreenBrokerDeps): ScreenBroker {
       let id: string;
       try { id = d.idOf(owner); } catch { return { ok: false, text: NO_OWNER }; }
       if (!id) return { ok: false, text: NO_OWNER };
-      if (d.clients() <= 0) return { ok: false, text: NO_CLIENT };
+      // The daemon's own skip, said under the refusal when it explains the plugin this
+      // request names; '' leaves the texts exactly as they are.
+      const coach = skippedCoach(d.skips, plugin);
+      const refusal = (text: string) => (coach ? `${text}\n${coach}` : text);
+      if (d.clients() <= 0) return { ok: false, text: refusal(NO_CLIENT) };
 
       const request = `screen-${++seq}`;
       const result = new Promise<ScreenResult>((resolve) => {
         const timer = setTimeout(() => {
           waits.delete(request);
-          resolve({ ok: false, text: NO_ANSWER });
+          resolve({ ok: false, text: refusal(NO_ANSWER) });
         }, d.waitMs ?? SCREEN_REPLY_MS);
         (timer as unknown as { unref?(): void }).unref?.();
         waits.set(request, { id, resolve, timer });

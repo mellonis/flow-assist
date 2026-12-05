@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -303,6 +303,10 @@ export class SocketBrainClient implements BrainClient {
   private generation = 0;
   private ending = false;
   private snap: BrainSnapshot = emptySnapshot();
+  // The daemon's load report, as the last `attach` answer said it: every answer decides
+  // for the daemon that sent it — one carrying the report takes it up, one carrying none
+  // leaves this client silent.
+  private daemon: DaemonReport | undefined;
   // The transcript each conversation carries, as the `rows` pushes and `attach` say it:
   // the cache `draw` reads by identity (a list replaced when the conversation replaces
   // it — or when the brain's answer refills it after a gap). `draws` remembers each screen
@@ -407,14 +411,23 @@ export class SocketBrainClient implements BrainClient {
 
   // The brain's answer to a read: its conversations and the rows each holds, taken into
   // the caches `draw` serves. The transcript entries are the answer's own lists — a
-  // screen's array moves with them exactly when the brain replaces the list it names.
+  // screen's array moves with them exactly when the brain replaces the list it names. The
+  // daemon's load report is taken per answer, exactly as the frame carries it: a frame
+  // carrying none (or a malformed `null`) leaves the attachment without one and CLEARS
+  // the kept report — the daemon on the wire now reports nothing, and words of a daemon
+  // that is gone are never spoken over it.
   private applyAttached(got: Record<string, unknown>): Attached {
-    const attached: Attached = { conversations: (got.conversations as ConversationInfo[]) ?? [], rows: (got.rows as Array<{ id: string; rows: RowData[] }>) ?? [] };
+    const attached: Attached = { conversations: (got.conversations as ConversationInfo[]) ?? [], rows: (got.rows as Array<{ id: string; rows: RowData[] }>) ?? [], ...(got.daemon ? { daemon: got.daemon as DaemonReport } : {}) };
+    this.daemon = attached.daemon;
     this.snap = { conversations: attached.conversations };
     for (const entry of attached.rows) this.rowsById.set(entry.id, entry.rows);
     this.tell();
     return attached;
   }
+
+  // The daemon's own load report, as the last `attach` answer said it. `undefined` is the
+  // daemon this client speaks to reporting nothing — never a report kept from another.
+  daemonReport(): DaemonReport | undefined { return this.daemon; }
 
   // ── the write side
   // Fire and turn: the promise answers as the turn is ACCEPTED (never at its end) — true
@@ -481,6 +494,29 @@ export class SocketBrainClient implements BrainClient {
         refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'reload: the daemon refused the request' }),
         fail: (e) => resolve({ refused: `reload: ${e.message}` }),
         lost: () => resolve({ refused: 'reload: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+  // What a kill of this daemon would end: the `busy` read, the daemon's own words over its
+  // live work (`workInFlight`). `null` is a daemon that cannot say — one from before the
+  // verb answers the read with its readable refusal — and the caller's own rule (the
+  // old-daemon grace) turns that into silence, never a guess.
+  busyWork(): Promise<string[] | null> {
+    return new Promise<string[] | null>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'busy' };
+      this.pending.set(n, {
+        body,
+        take: (got) => {
+          const running = (got as Partial<BusyWorkAnswer>).running;
+          resolve(Array.isArray(running) && running.every((w) => typeof w === 'string') ? running as string[] : null);
+        },
+        // A daemon from before the verb refuses by name; so does one stopping. Either way
+        // this daemon cannot say what a kill would end, and the asker speaks none.
+        refused: () => resolve(null),
+        fail: () => resolve(null),
+        lost: () => resolve(null),
       });
       this.push(body);
     });

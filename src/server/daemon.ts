@@ -40,7 +40,9 @@ import { setupBrainPlugins } from './brain-plugins.js';
 import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
 import { createServices } from '../runtime/services.js';
 import { BUILTIN_PLUGINS, createRemoteScreens, type ScreenResult } from '../runtime/screens.js';
-import { createScreenBroker } from './screen-broker.js';
+import { createScreenBroker, skippedCoach, type DaemonSkips } from './screen-broker.js';
+import { binaryChangedSince, buildLoadReport } from './load-report.js';
+import { busyFacts, workInFlight } from './busy-work.js';
 import { buildKeys } from '../loader/registry.js';
 import { workOwner } from '../runtime/background-work.js';
 import { loadPlugins } from '../loader/build.js';
@@ -148,7 +150,26 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
   try {
     // We own the name: a socket file a dead daemon left behind is removed before binding.
     try { fs.unlinkSync(socket); } catch { /* nothing stale to remove */ }
-    const plugins = await loadPlugins({ config, repo, renders, enabledDir: deps.enabledDir ?? enabledDir });
+    // The boot facts the daemon's load report is built from at every `attach`: when this
+    // daemon booted, the names its loader kept, and why it skipped the rest — the loader's
+    // own map, kept here beside the report it feeds rather than folded into one built
+    // once. They stand as boot left them: `loaded` and `skipped` never move, and only the
+    // binary hint is taken again at each ask.
+    const startedAt = new Date();
+    // The daemon's own binary under its boot stamp: every `attach` compares the file
+    // again (`binaryChangedSince`), so a binary replaced under this process is known
+    // without waiting for a restart. A file that cannot be stat'ed at boot leaves no
+    // stamp, and the hint then answers neither way.
+    let binaryMtimeMsAtStart: number | null = null;
+    try { binaryMtimeMsAtStart = fs.statSync(process.execPath).mtimeMs; } catch { /* no stamp to compare against */ }
+    const skipped = new Map<string, string>();
+    const plugins = await loadPlugins({ config, repo, renders, enabledDir: deps.enabledDir ?? enabledDir, skipped });
+    // The same facts in the form the refusal words consult (src/server/screen-broker.ts):
+    // given to both text sites — the screen broker's refusals and, through the services'
+    // flatten onto every tool's ctx, the `tools_load` answer. The map is held live, so a
+    // refusal worded later reads it as it stands then.
+    const skips: DaemonSkips = { startedAt: startedAt.toISOString(), skipped };
+    const loadedNames = plugins.map((p) => p.name);
     const tools = assembleToolRegistry({ plugins, config, repo: repo as never, screens: true });
     const services = createServices({ config, tools, repo, onExit: () => {} });
     // A plugin's log line reaches the daemon's own log and its stderr: the brain draws no
@@ -245,6 +266,10 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
 
     // The client draws the plugins' screens; the brain validates and asks it, and the
     // model reads the client's answer (src/runtime/screens.ts, src/server/screen-broker.ts).
+    // The loader facts with it: the broker's refusals name the daemon's own skip for a
+    // plugin its loader skipped. The `tools_load` answer words its skip from the same
+    // facts — the services flatten onto every tool's ctx, so the loop reads them there.
+    (daemonServices as Record<string, unknown>).daemonSkips = skips;
     const screenBroker = createScreenBroker({
       clients: () => {
         let listening = 0;
@@ -257,6 +282,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
         return hub!.idFor(c);
       },
       push: (event) => broadcast(screenPush(event)),
+      skips,
     });
     (daemonServices as Record<string, unknown>).screens = createRemoteScreens({
       plugins,
@@ -270,6 +296,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       starting: () => [],
       keys: buildKeys(plugins, config),
       request: (screen, params) => screenBroker.request(workOwner(), screen, params),
+      // The loader facts reach this door's refusals the same way they reach the broker's
+      // and `tools_load`'s: the one words helper over the same live handles.
+      skipLine: (name) => skippedCoach(skips, name),
       log: (line) => console.error(line),
     });
     // The chat turn's end is the marker (`Conversation.runTurn`): at least one write was
@@ -543,9 +572,18 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           case 'attach': {
             // A client's re-answer: the running conversations and their rows, read from the
             // brain now — a client that reattached shows what it missed from this answer,
-            // never from a line it had to catch.
+            // never from a line it had to catch. The daemon says of itself at the same
+            // door: its boot facts — when it booted, what its loader kept and skipped
+            // then — and whether its binary file stands as at boot (the one fact taken
+            // again at report time), redacted like every line that leaves this process.
             const attached = redactDeep(await hub!.attach());
-            answer(peer, n, { conversations: attached.conversations, rows: attached.rows });
+            const report = redactDeep(buildLoadReport({
+              startedAt,
+              loaded: loadedNames,
+              skipped,
+              binaryChanged: binaryChangedSince(binaryMtimeMsAtStart, process.execPath),
+            }));
+            answer(peer, n, { conversations: attached.conversations, rows: attached.rows, daemon: report });
             return;
           }
           case 'subscribe':
@@ -969,6 +1007,17 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // leaves this process like every other line — redacted first.
             if (!id) { refuse(peer, n, 'engine: an id is required'); return; }
             answer(peer, n, { engine: redactDeep(await hub!.engine(id)) });
+            return;
+          }
+          case 'busy': {
+            // What a KILL of this daemon would end — the `serve` killers' guard: this
+            // daemon's own running turns (a turn waiting on the person's answer included:
+            // it is not ended), the children that run below them and the background jobs
+            // that run. The rows come from the hub's live list and tree — the same reads
+            // `backgroundInFlight` aggregates — `busyFacts` names what a kill ends and
+            // `workInFlight` says it. The words leave redacted: a title or a command can
+            // carry a secret.
+            answer(peer, n, { running: redactDeep(workInFlight(busyFacts(hub!.snapshot().conversations))) });
             return;
           }
           case 'context': {

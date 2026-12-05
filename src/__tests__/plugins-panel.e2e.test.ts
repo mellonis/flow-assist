@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { TestBackend } from '@flowtty/core/testing';
 import { askClock } from '../assistant/child-ask-guard';
+import type { BrainClient, DaemonReport } from '../server/protocol';
 import { ScriptedModel, bootApp, firstUser, settle, settleUntil as settleUntilShared } from './helpers/scripted';
 import { fakeRemote } from './helpers/remote-fake';
 import { localBrainRig } from './helpers/local-rig.ts';
@@ -132,6 +133,108 @@ test("a brain-only plugin's row says the daemon loads it, not 'not loaded'", asy
   await openPanel(ui);
   await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the row says who loads it');
   expect(rowOf(ui, 'slothp')).toContain('brain-only — the daemon loads it');
+  ui.app.unmount();
+});
+
+// A test-only client whose `attach` answers with a daemon report of its own — the report
+// the rows compare the disk against (src/runtime/daemon-compare.ts). The kept report
+// follows the attach answer exactly: one connection generation's words, as the socket
+// client keeps them (src/server/client.ts).
+const daemonReports = (report: DaemonReport) => (local: BrainClient): BrainClient => {
+  // The seed stands for the connection's first attach — the socket client re-asks it on
+  // every connect before any draw reads the report.
+  let held: DaemonReport | undefined = report;
+  return new Proxy(local, {
+    get(target, key, receiver) {
+      if (key === 'daemonReport') return () => held;
+      if (key === 'attach') return async () => {
+        const got = await target.attach();
+        held = report;
+        return { ...got, daemon: report };
+      };
+      const value = Reflect.get(target, key, receiver);
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  }) as BrainClient;
+};
+
+// The claim becomes CHECKABLE: the daemon's own report says whether it took the plugin,
+// and the row speaks for the daemon — the loader's own words when it skipped it.
+test("a brain-only plugin's row says the daemon has NOT loaded it, with the loader's reason", async () => {
+  const d = pluginDirs();
+  jsPlugin(d, 'slothp', { manifest: { brainOnly: true } });
+  // Booted as the TUI boots (the client half a brain-only plugin has none of), with the
+  // daemon answering an attach that skipped this plugin at ITS start.
+  const ui = await bootApp(new ScriptedModel(), 160, 36, undefined, {}, {
+    dirs: d,
+    role: 'client',
+    brainClient: daemonReports({ startedAt: new Date().toISOString(), loaded: [], skipped: [{ name: 'slothp', why: 'incompatible: built for host API 3' }] }),
+  });
+  await openPanel(ui);
+  await until(ui, () => rowOf(ui, 'slothp').includes('NOT loaded'), 'the row says what the daemon did');
+  expect(rowOf(ui, 'slothp')).toContain('brain-only — the daemon has NOT loaded it (skipped: incompatible: built for host API 3)');
+  ui.app.unmount();
+});
+
+// And a daemon that DID load it keeps today's row byte for byte — a healthy daemon costs
+// the panel not one new word (Review Focus 2).
+test("a brain-only plugin the daemon's report carries keeps the calm row", async () => {
+  const d = pluginDirs();
+  jsPlugin(d, 'slothp', { manifest: { brainOnly: true } });
+  const ui = await bootApp(new ScriptedModel(), 160, 36, undefined, {}, {
+    dirs: d,
+    role: 'client',
+    brainClient: daemonReports({ startedAt: new Date().toISOString(), loaded: ['slothp'], skipped: [] }),
+  });
+  await openPanel(ui);
+  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the row says who loads it');
+  expect(rowOf(ui, 'slothp')).toContain('v1.2.3 · brain-only — the daemon loads it');
+  ui.app.unmount();
+});
+
+// R7's verdict precedence on a two-half row: the daemon's verdict stands over the row's
+// own state, never beside it. The client half has loaded this plugin (`active` is what
+// the row would otherwise say) and the verdict — `daemonRow`'s two-half branch, the one
+// the unit tests pin — takes its place.
+test("a two-half plugin's row shows the daemon's verdict over its own state", async () => {
+  const d = pluginDirs();
+  jsPlugin(d, 'slothp');
+  const ui = await bootApp(new ScriptedModel(), 160, 36, undefined, {}, {
+    dirs: d,
+    role: 'client',
+    // No offset: the row shows the start in the person's own time, as `startedHHMM` reads it.
+    brainClient: daemonReports({ startedAt: '2026-12-05T11:43:00', loaded: [], skipped: [] }),
+  });
+  await openPanel(ui);
+  await until(ui, () => rowOf(ui, 'slothp').includes('the daemon:'), 'the row says what the daemon did');
+  expect(rowOf(ui, 'slothp')).toContain('the daemon: predates it (started 11:43)');
+  expect(rowOf(ui, 'slothp')).not.toContain('active');
+  ui.app.unmount();
+});
+
+// A plugin the daemon still holds which the disk no longer offers is noted ONLY in its
+// detail view — a running conversation keeps its tools, and the list speaks of nothing
+// the person can act on.
+test("a plugin the daemon holds and the disk no longer offers is noted in its details", async () => {
+  const d = pluginDirs();
+  jsPlugin(d, 'gone');
+  const ui = await bootApp(new ScriptedModel(), 160, 36, undefined, {}, {
+    dirs: d,
+    role: 'client',
+    brainClient: daemonReports({ startedAt: new Date().toISOString(), loaded: ['gone'], skipped: [] }),
+  });
+  // The disk lets it go while both processes run; the repository view is read when the
+  // panel opens, and the row of the plugin this app still holds stays.
+  fs.rmSync(path.join(d.available, 'gone'), { recursive: true, force: true });
+  fs.unlinkSync(path.join(d.enabled, 'gone'));
+  await openPanel(ui);
+  await until(ui, () => rowOf(ui, 'gone').includes('active'), 'the row the app still holds');
+  // Only in the detail view — the list speaks of nothing but what the person can act on.
+  expect(rowOf(ui, 'gone')).not.toContain('still has');
+  await cursorTo(ui, 'gone');
+  await ui.press('return');
+  await until(ui, () => ui.backend.lastFrame.includes('Plugins · gone'), 'the details');
+  expect(flat(ui.backend.lastFrame)).toContain('the daemon still has gone (a running conversation keeps its tools)');
   ui.app.unmount();
 });
 

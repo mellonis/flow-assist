@@ -350,6 +350,24 @@ export interface BrainSnapshot {
   conversations: ConversationInfo[];
 }
 
+// What the daemon says of itself when a client attaches: when it booted, the plugin names
+// its loader kept, and the ones it skipped with the loader's own reasons — each reason
+// redacted before it crosses the wire. Built fresh at every `attach`. Absent is a daemon
+// that carries none: every surface this report feeds stays silent rather than filling in
+// what it does not know.
+export interface DaemonReport {
+  // ISO, the daemon's boot.
+  startedAt: string;
+  // Whether the executable the daemon runs was replaced after it booted; absent while it
+  // is still the one that started the process.
+  binaryChanged?: boolean;
+  // Plugin names, the loader's own.
+  loaded: string[];
+  // The skipped names and why — the loader's words, ordered by name so two reports of one
+  // boot read alike.
+  skipped: Array<{ name: string; why: string }>;
+}
+
 // What a client reclaims when it (re)connects: the running conversations as the brain
 // stands now, and the rows each already holds — the transcript a client that was away
 // missed. Both are asked of the brain on every call, never read from a snapshot a pushed
@@ -357,6 +375,9 @@ export interface BrainSnapshot {
 // it caught nor one it did not.
 export interface Attached extends BrainSnapshot {
   rows: Array<{ id: string; rows: RowData[] }>;
+  // The daemon's own words of its boot and its loader's work (see `DaemonReport`); absent
+  // is a brain that has no daemon to report from.
+  daemon?: DaemonReport;
 }
 
 // ─── the connection ─────────────────────────────────────────────────────────
@@ -468,6 +489,14 @@ export type OpenOutcome = {
 // which the brain reads per request) and the changed structural keys that wait for a new
 // process. A daemon that cannot reload says so in its own words.
 export type ReloadOutcome = { ok: true; applied: string[]; needsRestart: string[] } | { refused: string };
+
+// What a kill of the daemon would end, as the `busy` read answers: the words the daemon's
+// `workInFlight` made over its own live work — one line per thing a kill ends. `[]` is an
+// idle daemon. A daemon from before the verb cannot answer the read (it is refused by
+// name, as any op it does not carry), and the asker keeps its silence over such a one.
+export interface BusyWorkAnswer {
+  running: string[];
+}
 
 // What a session-housekeeping pass removed, in the brain's own process: old session
 // files pruned (`sessions.keep`) and journals past `sessions.journalDays`. The client
@@ -630,6 +659,12 @@ export interface BrainClient {
   // each holds, re-asked of the brain. A client reclaims a session by its id and shows
   // what it missed as of now; what follows arrives on the event stream.
   attach(): Promise<Attached>;
+  // The daemon's own load report — when it booted and what its loader kept and skipped —
+  // as the last `attach` answer said it: every answer decides for the daemon that sent
+  // it, so an answer carrying none clears this to `undefined`. `undefined` therefore
+  // reads as "the daemon I am talking to reports nothing", and every surface it feeds
+  // stays silent: words of a gone daemon are never spoken over the one on the wire.
+  daemonReport(): DaemonReport | undefined;
   // The live stream: rows as they are drawn, a turn's end, what waits for the person, a
   // toast the host raised. A subscription hears the rows a conversation holds when it
   // arrives, then each change.

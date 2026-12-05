@@ -51,7 +51,7 @@ import { consoleBridge } from './runtime/console-log.js';
 import { Conversation } from './assistant/conversation.js';
 import { oneShotOutcome } from './assistant/oneshot.js';
 import { createBrain } from './assistant/brain.js';
-import { daemonAnswers, attachDaemon, type AttachOutcome, type SocketBrainClient } from './server/client.js';
+import { attachDaemon, daemonAnswers, type AttachOutcome, type SocketBrainClient } from './server/client.js';
 import { daemonSocketPath, serve, startDetachedDaemon, stopDaemon, type DetachOutcome, type StopOutcome } from './server/daemon.js';
 import { exitOnSignals, runExitHooks } from './assistant/sessions.js';
 import { ONESHOT_WITHHELD } from './assistant/conversation-turn.js';
@@ -128,20 +128,44 @@ export function parseCli(argv: string[]): ParseResult {
   return { cmd: 'prompt', args };
 }
 
-// What `serve` does with the words after it: `--stop` stops the one daemon, `-d`/`--detach`
-// raises it detached, `--reload` re-reads the settings, nothing runs it in the foreground,
-// and every other word — a bare `stop`, a misspelled flag, an extra flag — is a usage
-// refusal, never a silent start.
-export function parseServeArgs(args: string[]): 'serve' | 'stop' | 'detach' | 'reload' | 'usage' {
-  if (args.length === 0) return 'serve';
-  if (args.length > 1) return 'usage';
-  switch (args[0]) {
-    case '--stop': return 'stop';
-    case '-d':
-    case '--detach': return 'detach';
-    case '--reload': return 'reload';
-    default: return 'usage';
+// What `serve` does with the words after it: `--stop` stops the one daemon, `--restart`
+// stops it and raises it detached, `-d`/`--detach` raises it detached, `--reload`
+// re-reads the settings, nothing runs it in the foreground, and `--force` rides beside
+// the two verbs that kill work — `--stop`/`--restart` — naming the price. That is a
+// grammar, not a hole: at most one verb and at most the flag that belongs to it (either
+// order), and every other shape — a bare `stop`, a misspelled flag, `--force` beside
+// `--reload`/`-d` or alone, a third word — is a usage refusal, never a silent start.
+// The usage refusal is where `--force`'s place is named (`printUsage` shows the verb
+// list with the flag under the killers).
+export type ServeArgs = { kind: 'serve' | 'stop' | 'restart' | 'reload' | 'detach'; force: boolean } | { kind: 'usage' };
+
+export function parseServeArgs(args: string[]): ServeArgs {
+  if (args.length === 0) return { kind: 'serve', force: false };
+  if (args.length > 2) return { kind: 'usage' };
+  let kind: 'serve' | 'stop' | 'restart' | 'reload' | 'detach' | null = null;
+  let force = false;
+  for (const word of args) {
+    if (word === '--force') {
+      if (force) return { kind: 'usage' };
+      force = true;
+      continue;
+    }
+    if (kind !== null) return { kind: 'usage' };
+    switch (word) {
+      case '--stop': kind = 'stop'; break;
+      case '--restart': kind = 'restart'; break;
+      case '-d':
+      case '--detach': kind = 'detach'; break;
+      case '--reload': kind = 'reload'; break;
+      default: return { kind: 'usage' };
+    }
   }
+  // The verb the bare command is: `serve` (and nothing else) runs it in the foreground.
+  kind ??= 'serve';
+  // `--force` names what a kill ends, so it belongs only to the verbs that kill — beside
+  // `serve`, `-d` or `--reload` it is refused, its place named in the usage text.
+  if (force && kind !== 'stop' && kind !== 'restart') return { kind: 'usage' };
+  return { kind, force };
 }
 
 // ─── main ─────────────────────────────────────────────────────────────────────
@@ -195,12 +219,14 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
       return;
     case 'serve': {
       // The brain apart: one daemon per state dir, its socket beside the settings.
-      // `--stop`, `--detach` and `--reload` are thin commands of their own and need no
-      // LLM config; nothing after `serve` but the flags this build knows is a refusal.
+      // `--stop`, `--restart`, `--detach` and `--reload` are thin commands of their own
+      // and need no LLM config; nothing after `serve` but the flags this build knows is a
+      // refusal.
       const action = parseServeArgs(parsed.args);
-      if (action === 'stop') { await runServeStop(hostStateDir(), io); return; }
-      if (action === 'detach') { await runServeDetach(hostStateDir(), io); return; }
-      if (action === 'reload') {
+      if (action.kind === 'stop') { await runServeStop(hostStateDir(), io, stopDaemon, { force: action.force }); return; }
+      if (action.kind === 'restart') { await runServeRestart(hostStateDir(), io, stopDaemon, { force: action.force }); return; }
+      if (action.kind === 'detach') { await runServeDetach(hostStateDir(), io); return; }
+      if (action.kind === 'reload') {
         // The model's own shell cannot reload the person's settings: a reload approves
         // `ai.*`, and the model never approves it for the person.
         if (inModelShell()) {
@@ -213,7 +239,7 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
       }
       // A refusal is a failure: the usage text goes to stderr with exit 2, while a daemon
       // that could not start exits 1 with its log.
-      if (action !== 'serve') { printUsage(io.err); process.exitCode = 2; return; }
+      if (action.kind !== 'serve') { printUsage(io.err); process.exitCode = 2; return; }
       // Its config and the plugin repository are the ones this process just read.
       gateLlmConfig(config);
       await serve(hostStateDir(), { config, repo });
@@ -222,33 +248,122 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
   }
 }
 
-// `serve --stop`'s lines, in the CLI family's words: a stop and nothing-to-stop are both
-// goal states (exit 0) and go to stdout; a daemon still holding its lock, or a stop that
-// failed, is a failure (exit 1) and goes to stderr, redacted as every stderr line is.
-// `stopDaemon` catches its own throws and redacts them into `failed`; `stop` is the seam a
-// test drives the outcomes through.
+// What this state dir's daemon says a kill would end (the `busy` read), or `null` when it
+// cannot say: no daemon answering, or one from before the verb — its readable refusal is
+// where the old-daemon grace rules, every new surface keeping its silence over such a one
+// while the kill travels by pid and lock. Never a guess: only the daemon's own words turn
+// a kill away.
+export async function daemonWorkWords(
+  stateDir: string,
+  attach: (socket: string) => Promise<AttachOutcome> = attachDaemon,
+): Promise<string[] | null> {
+  const socket = daemonSocketPath(stateDir);
+  if (!(await daemonAnswers(socket))) return null;
+  const attached = await attach(socket);
+  if (attached.kind !== 'up') return null;
+  try {
+    return await attached.client.busyWork();
+  } finally {
+    attached.client.closeConnection();
+  }
+}
+
+// The seam shape both killers take beside their stop: the busy ask (`ask`) and `--force`.
+export type KillOpts = { ask?: (dir: string) => Promise<string[] | null>; force?: boolean };
+
+// The guard both killers lead with, and the report a forced kill answers with. The
+// model's own shell refuses FIRST — before `--force`, before the busy ask: the killers are
+// the person's (the offer is theirs to complete — the model is told to tell them), so a
+// model-run stop hears the voice refusal whatever the daemon is doing, even when its own
+// turn is what made the daemon busy.
+//
+// Then the busy ask runs — best effort, whatever the flags say: it is the gate's evidence
+// and the report's words at once. Without `--force`, words of what a kill would end turn
+// the kill away (exit 1 — a script hears «not stopped», never silence); `--force` turns
+// that gate off and carries the same words to the caller as what the kill ended, to be
+// said beside the stop line. `[]`/`null` (nothing running, or a daemon that cannot say —
+// the old-daemon grace) is silence either way. `ok: false` means the guard refused and
+// nothing may be signalled.
+type KillGate = { ok: true; ended: string[] } | { ok: false };
+
+async function killGate(stateDir: string, io: ConfigIo, verb: 'stop' | 'restart', opts: KillOpts): Promise<KillGate> {
+  if (inModelShell()) {
+    io.err(`serve --${verb}: a model-run process cannot ${verb} the person's daemon`);
+    process.exitCode = 1;
+    return { ok: false };
+  }
+  const words = (await (opts.ask ?? daemonWorkWords)(stateDir)) ?? [];
+  if (opts.force) return { ok: true, ended: words };
+  if (!words.length) return { ok: true, ended: [] };
+  io.err(redactSecrets(`an answer is on its way — ${words.join('; ')}; Esc it first, or run \`serve --${verb} --force\``));
+  process.exitCode = 1;
+  return { ok: false };
+}
+
+// The words one stop outcome earns, said where it stands: a stop and nothing-to-stop are
+// goal states (exit 0) and the kill came to an end, a daemon still holding its lock, or a
+// stop that failed, is a failure (exit 1) and nothing may follow it. Shared by
+// `serve --stop` and `serve --restart`, so one outcome has one line here; it answers with
+// the kind it said, so only a stop that really happened reports what it ended.
+function sayStop(io: ConfigIo, outcome: StopOutcome): StopOutcome['kind'] {
+  switch (outcome.kind) {
+    case 'stopped':
+      io.out(`stopped (pid ${outcome.pid})`);
+      return outcome.kind;
+    case 'none':
+      io.out('no daemon is running');
+      return outcome.kind;
+    case 'timeout':
+      io.err('the daemon did not stop');
+      process.exitCode = 1;
+      return outcome.kind;
+    case 'failed':
+      io.err(redactSecrets(outcome.error));
+      process.exitCode = 1;
+      return outcome.kind;
+  }
+}
+
+// What a kill ended, said beside the stop line: the daemon's own words of what it held —
+// `workInFlight`'s, from the busy ask — one line. Only a stop that really happened has
+// ended anything; an ask with no words, or a daemon that cannot say (the old-daemon
+// grace), is the pid line alone.
+function sayEnded(io: ConfigIo, ended: readonly string[]): void {
+  if (ended.length) io.out(redactSecrets(ended.join('; ')));
+}
+
+// `serve --stop`'s lines, in the CLI family's words, after the guard lets it pass.
+// `stopDaemon` catches its own throws and redacts them into `failed`; `stop` and `ask`
+// are the seams a test drives the outcomes and the guard through.
 export async function runServeStop(
   stateDir: string,
   io: ConfigIo = consoleIo,
   stop: (dir: string) => Promise<StopOutcome> = stopDaemon,
+  opts: KillOpts = {},
 ): Promise<void> {
-  const outcome = await stop(stateDir);
-  switch (outcome.kind) {
-    case 'stopped':
-      io.out(`stopped (pid ${outcome.pid})`);
-      return;
-    case 'none':
-      io.out('no daemon is running');
-      return;
-    case 'timeout':
-      io.err('the daemon did not stop');
-      process.exitCode = 1;
-      return;
-    case 'failed':
-      io.err(redactSecrets(outcome.error));
-      process.exitCode = 1;
-      return;
-  }
+  const gate = await killGate(stateDir, io, 'stop', opts);
+  if (!gate.ok) return;
+  if (sayStop(io, await stop(stateDir)) === 'stopped') sayEnded(io, gate.ended);
+}
+
+// `serve --restart`'s deliverable: the one daemon ended and one raised in its place — the
+// same two steps the person types today, run as one command. The guard comes first; a
+// stop that did not come to an end raises nothing (the old daemon still holds the name),
+// and its failure is the run's. Each step's own line is said as it lands, with what the
+// kill ended between them. `stop`, `raise` and `ask` are the seams a test drives the
+// steps through.
+export async function runServeRestart(
+  stateDir: string,
+  io: ConfigIo = consoleIo,
+  stop: (dir: string) => Promise<StopOutcome> = stopDaemon,
+  opts: KillOpts & { raise?: (dir: string) => Promise<DetachOutcome> } = {},
+): Promise<void> {
+  const gate = await killGate(stateDir, io, 'restart', opts);
+  if (!gate.ok) return;
+  const kind = sayStop(io, await stop(stateDir));
+  if (kind === 'stopped') sayEnded(io, gate.ended);
+  if (kind !== 'stopped' && kind !== 'none') return;
+  sayRaised(io, await (opts.raise ?? startDetachedDaemon)(stateDir));
 }
 
 // The one line a daemon that did not come up is said with, by `serve --detach` and the
@@ -259,17 +374,10 @@ function daemonNotUp(io: ConfigIo, log: string): void {
   process.exitCode = 1;
 }
 
-// `serve --detach`'s lines, in the CLI family's words: a raised daemon and one already
-// running are both goal states (exit 0) and go to stdout; a raise that did not come up is
-// a failure (exit 1) and goes to stderr, naming the log the child's own words are in —
-// never quoting it, as it can carry a secret. `raise` is the seam a test drives the
-// outcomes through.
-export async function runServeDetach(
-  stateDir: string,
-  io: ConfigIo = consoleIo,
-  raise: (dir: string) => Promise<DetachOutcome> = startDetachedDaemon,
-): Promise<void> {
-  const outcome = await raise(stateDir);
+// The words one raise outcome earns, shared by `serve --detach`, `serve --restart` and
+// the entry: a raised daemon and one already running are both goal states (exit 0) on
+// stdout; a raise that did not come up is a failure (exit 1).
+function sayRaised(io: ConfigIo, outcome: DetachOutcome): void {
   switch (outcome.kind) {
     case 'started':
       io.out(redactSecrets(`flow-assist serve: listening on ${outcome.socket} (pid ${outcome.pid})`));
@@ -281,6 +389,16 @@ export async function runServeDetach(
       daemonNotUp(io, outcome.log);
       return;
   }
+}
+
+// `serve --detach`'s lines, in the CLI family's words. `raise` is the seam a test drives
+// the outcomes through.
+export async function runServeDetach(
+  stateDir: string,
+  io: ConfigIo = consoleIo,
+  raise: (dir: string) => Promise<DetachOutcome> = startDetachedDaemon,
+): Promise<void> {
+  sayRaised(io, await raise(stateDir));
 }
 
 // `serve --reload`'s deliverable: the daemon's own answer to the reload verb, or why it
@@ -826,9 +944,13 @@ function printUsage(out: (line: string) => void = consoleIo.out, opts: { daemonR
       'Usage:',
       '  flow-assist                       Start the TUI on the machine\'s one brain,',
       '                                    raising the daemon when it is not up',
-      '  flow-assist serve                 Run the session brain as a daemon; --stop,',
+      '  flow-assist serve [--stop|--restart|--reload|-d] [--force]',
+      '                                    Run the session brain as a daemon; --stop',
+      '                                    (stop it), --restart (stop, then raise),',
       '                                    --detach (-d), --reload (ai.* applies live,',
-      '                                    the rest waits for a restart)',
+      '                                    the rest waits for a restart). --force rides',
+      '                                    --stop/--restart and ends what the daemon',
+      '                                    holds — nothing else takes it',
       '  flow-assist config <cmd> ...      get|set|unset|help — one key at a time',
       '  flow-assist plugins <cmd> ...     ls|install|trust|remove|update',
       '  flow-assist <prompt>              One shot, no session; declines every write',
