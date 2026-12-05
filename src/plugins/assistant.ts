@@ -5250,7 +5250,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // of over itself, at the chat area's own origin: what the person sees is here,
           // and the host's own copy is painted beneath it, the same frame, pixel for
           // pixel (the dim backdrop flags cells; two draws of it darken nothing twice).
-          const helpOpen = !!(host.store as { help?: { helpModal?: boolean } }).help?.helpModal;
+          // Docked (`panel`) the chat's slot holds only its panel and the host's own help
+          // is fully visible beside it — drawing this copy there would put a SECOND help
+          // window over the chat. So it is drawn only where the slot covers the screen:
+          // the window and the whole terminal (`layout`, src/runtime/panel-layout.ts).
+          const helpOpen = layout !== 'panel' && !!(host.store as { help?: { helpModal?: boolean } }).help?.helpModal;
           if (!diffFullDrawn && !helpOpen && !btwDialog) return chatNode;
           return ui.h(ui.Fragment, undefined,
             chatNode,
