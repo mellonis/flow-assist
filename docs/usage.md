@@ -599,6 +599,10 @@ on-ask: [{"match":{"tool":"run_command"},"do":"decline"},{"match":{"kind":"quest
   `pipelines.askWaitMs` wait's, exactly as without a file.
 - A bad rule refuses the file by name and line, as any header error does.
 
+A card that asks shows the chat above it: up to five lines the conversation drew just
+before the question, secrets removed and each cut to 200 code points — so a question
+read far from its chat still carries what led to it.
+
 ### Which model it runs
 
 `model:` names a **role** — `fast`, `deep`, a name you choose — never a model id: the file

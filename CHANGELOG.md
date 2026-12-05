@@ -15,6 +15,11 @@ What each version of flow-assist brought, newest first. The version is the one i
   it). In the log, a held reading place now holds at the ring's cap as old lines drop
   away, and the title claims no count before the window has measured — `Log` alone
   until then.
+- **The menu answers with the chat in view.** Every ask frame carries `above`: up to five
+  rows the conversation drew just before the question, secrets removed and each cut to
+  200 code points, oldest first — so the card over a question shows what led to it.
+  Additive and optional: an ask with an empty tail carries none, `WIRE_V` stays 1, and
+  an older reader draws the question alone.
 - **The menu's night desk reads the runs at work.** `pipelineRuns` answers the daemon's
   live runs beside its ledger rows (`live`, one `PipelineLiveRow` each: the session, its
   title and agent, the source and dedupe key, the driver, the start and the deferrals),

@@ -270,6 +270,15 @@ test('the live runs and the ask deadline ride optional fields only', () => {
   expect(document.$defs.AskData!.required ?? []).not.toContain('replyBy');
   expect(document.$defs.AskEvent!.properties).toHaveProperty('replyBy');
   expect(document.$defs.AskData!.properties).toHaveProperty('replyBy');
+  // The chat above an ask is additive too: an optional string array on both ask frames,
+  // and the read's required set stays the plain kind/body/path/owner it was.
+  for (const frame of ['AskEvent', 'AskData'] as const) {
+    const def = document.$defs[frame]!;
+    expect(def.required ?? []).not.toContain('above');
+    expect(def.properties).toHaveProperty('above');
+    expect(def.properties!.above).toMatchObject({ type: 'array', items: { type: 'string' } });
+  }
+  expect(document.$defs.AskData!.required).toEqual(['kind', 'body', 'path', 'owner']);
 });
 
 test("a terminal !! upload requires the run's result; a client that cannot say how it ended is refused", () => {

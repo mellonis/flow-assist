@@ -167,6 +167,9 @@ export interface AskData {
   // an ask a run's driver holds. Absent for an ask with no deadline — an ordinary chat's
   // question has none, and the absence is the honest answer.
   replyBy?: string;
+  // The chat above the ask: the owner conversation's drawn rows just before it, at most
+  // five, redacted, each cut to 200 code points. Absent when the tail is empty.
+  above?: string[];
 }
 
 // One live child's screen, as the watch draws it and as `/subagents` reads it: the
@@ -398,7 +401,7 @@ export type ScreenOpenedResult = { ok: true; deferred?: boolean; text: string } 
 export type BrainEvent =
   | { type: 'rows'; id: string; rows: RowData[] }
   | { type: 'turn-end'; id: string; end: EndData }
-  | { type: 'ask'; id: string; kind: 'confirm' | 'question' | 'user'; body: string; identity?: import('../assistant/ask.js').AskIdentity; replyBy?: string }
+  | { type: 'ask'; id: string; kind: 'confirm' | 'question' | 'user'; body: string; identity?: import('../assistant/ask.js').AskIdentity; replyBy?: string; above?: string[] }
   // A host ask the client parked (`askConfirm`) is settled — by its answer, or by a stop
   // or reset that closed it. `ok`: the person's key, or null — nobody consented (a
   // dismissal or a close never grants consent).
