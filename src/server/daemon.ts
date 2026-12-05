@@ -41,7 +41,7 @@ import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
 import { createServices } from '../runtime/services.js';
 import { BUILTIN_PLUGINS, createRemoteScreens, type ScreenResult } from '../runtime/screens.js';
 import { createScreenBroker } from './screen-broker.js';
-import { buildLoadReport } from './load-report.js';
+import { binaryChangedSince, buildLoadReport } from './load-report.js';
 import { buildKeys } from '../loader/registry.js';
 import { workOwner } from '../runtime/background-work.js';
 import { loadPlugins } from '../loader/build.js';
@@ -154,6 +154,12 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // own map, kept here beside the report it feeds rather than folded into one built
     // once, so what the daemon says of its loader answers as of the ask.
     const startedAt = new Date();
+    // The daemon's own binary under its boot stamp: every `attach` compares the file
+    // again (`binaryChangedSince`), so a binary replaced under this process is known
+    // without waiting for a restart. A file that cannot be stat'ed at boot leaves no
+    // stamp, and the hint then answers neither way.
+    let binaryMtimeMsAtStart: number | null = null;
+    try { binaryMtimeMsAtStart = fs.statSync(process.execPath).mtimeMs; } catch { /* no stamp to compare against */ }
     const skipped = new Map<string, string>();
     const plugins = await loadPlugins({ config, repo, renders, enabledDir: deps.enabledDir ?? enabledDir, skipped });
     const loadedNames = plugins.map((p) => p.name);
@@ -552,10 +558,17 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // A client's re-answer: the running conversations and their rows, read from the
             // brain now — a client that reattached shows what it missed from this answer,
             // never from a line it had to catch. The daemon says of itself at the same
-            // door: its boot and what its loader kept and skipped, built fresh from the
-            // boot facts at every ask and redacted like every line that leaves this process.
+            // door: its boot, whether its binary file stands as at boot, and what its
+            // loader kept and skipped — built fresh from the boot facts at every ask (the
+            // binary hint re-stats at report time) and redacted like every line that
+            // leaves this process.
             const attached = redactDeep(await hub!.attach());
-            const report = redactDeep(buildLoadReport({ startedAt, loaded: loadedNames, skipped }));
+            const report = redactDeep(buildLoadReport({
+              startedAt,
+              loaded: loadedNames,
+              skipped,
+              binaryChanged: binaryChangedSince(binaryMtimeMsAtStart, process.execPath),
+            }));
             answer(peer, n, { conversations: attached.conversations, rows: attached.rows, daemon: report });
             return;
           }
