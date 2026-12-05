@@ -384,6 +384,59 @@ test('schedule add|list|remove|history are the person\'s rows', async () => {
   }
 });
 
+// A `schedule add` that succeeded but whose read-back cannot see the registry says so by
+// name: `next at never` would claim a line that never fires, and the line fired.
+test('a schedule add whose next-at read fails says so, never "never"', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-cli-readback-'));
+  const saved = process.exitCode;
+  const out: string[] = [];
+  const err: string[] = [];
+  const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
+  const agents = path.join(hostStateDir(), 'agents');
+  fs.mkdirSync(agents, { recursive: true });
+  fs.writeFileSync(path.join(agents, 'cli-readback.md'), '---\ndescription: readback\nauto: reads\nwrites: ask\n---\nTidy.\n');
+  try {
+    await runSchedule(['add', '0 4 * * *', 'cli-readback', '-p', root, '--tz', 'UTC'], { shell: { roots: [root] } }, io, {
+      list: () => { throw new Error('the schedules registry /state/schedules.json cannot be read'); },
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toContain('added');
+    expect(out[0]).not.toContain('never');
+    expect(out[0]).toContain('cannot be read');
+  } finally {
+    process.exitCode = saved ?? 0;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A flag-shaped value is not a project: `-p --tz UTC` would otherwise take the next flag
+// as a path, contradicting the rule that any other flag is a usage refusal.
+test('a flag-shaped value after -p is a usage refusal, never a project', async () => {
+  const saved = process.exitCode;
+  let raises = 0;
+  const deps = {
+    raise: async () => { raises++; return { kind: 'failed' as const, error: 'never', log: '/state/log' }; },
+    attach: async () => ({ kind: 'failed' as const, error: 'never' }),
+    cwd: () => '/fallback',
+    uuid: () => 'uuid-1',
+  };
+  const out: string[] = [];
+  const err: string[] = [];
+  try {
+    await runPipeline(['run', 'nightly', '-p', '--tz', 'UTC'], { out: (l) => out.push(l), err: (l) => err.push(l) }, deps);
+    expect(process.exitCode).toBe(2);
+    expect(out).toEqual([]);
+    expect(raises).toBe(0);
+    expect(err.join('\n')).toContain('-p');
+    expect(err.join('\n')).toContain('--tz');
+  } finally {
+    process.exitCode = saved ?? 0;
+  }
+});
+
 // `pipeline run` is the person's manual door: a fresh `person:<uuid>` key and `source:
 // person` on the wire. The CLI runs in the person's own process, so the model-shell mark is
 // read here; over the socket the daemon's env is what the brain's guard would see.

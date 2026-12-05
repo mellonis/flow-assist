@@ -20,11 +20,16 @@ import type { PipelineSource, RunRow } from '../server/protocol.js';
 // What a launch claims before the run starts: the key it was given, the source's own id,
 // the session it made, and when. The record is the whole defense against a twin — a
 // second launch reads it and refuses — so it lands before any turn can run.
+//
+// A reservation for an older slot a catch-up run covers names that run through `runKey`
+// (its own dedupe key); the run's own record leaves it out. Retention reads it to find the
+// run whose verdict closes the guard.
 export interface DedupeRecord {
   dedupeKey: string;
   sourceKey: string;
   sessionId: string;
   at: string;
+  runKey?: string;
 }
 
 export const pipelinesDir = (): string => path.join(hostStateDir(), 'pipelines');
@@ -65,7 +70,8 @@ const isRecord = (v: unknown): v is DedupeRecord => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
   const r = v as Record<string, unknown>;
   return typeof r.dedupeKey === 'string' && typeof r.sourceKey === 'string'
-    && typeof r.sessionId === 'string' && typeof r.at === 'string';
+    && typeof r.sessionId === 'string' && typeof r.at === 'string'
+    && (r.runKey === undefined || typeof r.runKey === 'string');
 };
 
 // The registry as one read found it: its claims, or the fact that it cannot be trusted.
@@ -92,6 +98,50 @@ function readDedupeFile(): DedupeFile {
 // could parse; the launch's guard is `seenDedupe`, which also says when the read failed.
 export function readDedupe(): DedupeRecord[] {
   return readDedupeFile().records;
+}
+
+// The registry as one read found it, for a caller that must tell "no claim" from "cannot
+// read" and then ask many keys of the same list: a tick reads it once, never per slot.
+export function readDedupeSnapshot(): { unreadable: boolean; records: DedupeRecord[] } {
+  return readDedupeFile();
+}
+
+// One key in a snapshot, without another read of the file.
+export function seenIn(records: readonly DedupeRecord[], sourceKey: string, dedupeKey: string): DedupeRecord | undefined {
+  return records.find((r) => r.sourceKey === sourceKey && r.dedupeKey === dedupeKey);
+}
+
+// How long a claim lives: a month. The number is a named constant (not a config key)
+// because it bounds the registry's growth, not a preference. A claim guarding a run still
+// at work is never pruned — its ledger row has no verdict yet, and deleting it would open
+// the twin window it closes.
+export const DEDUPE_RETENTION_MS = 30 * 24 * 60 * 60_000;
+
+// The claims left after the retention pass, written once when any go. A claim whose run's
+// row has rolled out of the ledger's window is past its retention too: the ledger answers
+// for a bounded number of runs, and a month-old slot re-run today is not a twin.
+export function pruneDedupe(records: readonly DedupeRecord[], nowMs: number): DedupeRecord[] {
+  const cutoff = nowMs - DEDUPE_RETENTION_MS;
+  const rowsBySource = new Map<string, RunRow[]>();
+  const rowsOf = (sourceKey: string): RunRow[] => {
+    let rows = rowsBySource.get(sourceKey);
+    if (!rows) {
+      rows = parseRows(runsFile(sourceKey));
+      rowsBySource.set(sourceKey, rows);
+    }
+    return rows;
+  };
+  const guardsOpenRun = (record: DedupeRecord): boolean => {
+    const runKey = record.runKey ?? record.dedupeKey;
+    return rowsOf(record.sourceKey).some((r) => r.dedupeKey === runKey && r.verdict === undefined);
+  };
+  const kept = records.filter((record) => {
+    const at = Date.parse(record.at);
+    return !Number.isFinite(at) || at >= cutoff || guardsOpenRun(record);
+  });
+  if (kept.length === records.length) return [...records];
+  writePrivate(dedupePath(), `${JSON.stringify(kept, null, 2)}\n`);
+  return kept;
 }
 
 // What the registry says about one key: its claim when the file was read, or that the

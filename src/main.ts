@@ -57,7 +57,7 @@ import { daemonSocketPath, serve, startDetachedDaemon, stopDaemon, type DetachOu
 import { exitOnSignals, runExitHooks } from './assistant/sessions.js';
 import { ONESHOT_WITHHELD } from './assistant/conversation-turn.js';
 import { createServices } from './runtime/services.js';
-import type { PipelineLaunchSpec, ReloadOutcome, ScheduleSpec } from './server/protocol.js';
+import type { PipelineLaunchSpec, ReloadOutcome, ScheduleRow, ScheduleSpec } from './server/protocol.js';
 import { randomUUID } from 'node:crypto';
 import { hostVersion } from './version.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from './views/modals.js';
@@ -640,11 +640,23 @@ export async function runPlugins(args: string[], config: Record<string, unknown>
 // tick; the person's CLI writes it directly. `add` is the person's act and records trust in
 // the agent file — a model-run process cannot (the trust write refuses, and the add names
 // it). `history` prints the same runs ledger the daemon appends to, newest first.
-export type ScheduleCliDeps = { host?: ScheduleEnv };
+export type ScheduleCliDeps = {
+  host?: ScheduleEnv;
+  // The registry read `add` echoes back; a test hands one that fails to pin the refusal.
+  list?: () => ScheduleRow[];
+};
+
+// The value a flag took, or the refusal naming the flag and the word it met: a value that
+// starts with `-` is another flag, never a path, a zone or a seed.
+function flagValue(flag: string, value: string | undefined): string | { refused: string } {
+  if (value === undefined) return { refused: `${flag}: a value is required` };
+  if (value.startsWith('-')) return { refused: `${flag}: a value is required, not another flag (met "${value}")` };
+  return value;
+}
 
 // `-p/--project <dir>`, `--tz <zone>` and `--seed <text>` after the positional words; any
 // other flag is a usage refusal, never a quietly ignored word.
-function scheduleFlags(args: readonly string[]): { positional: string[]; project?: string; tz?: string; seed?: string } | null {
+function scheduleFlags(args: readonly string[]): { positional: string[]; project?: string; tz?: string; seed?: string } | { refused: string } {
   const positional: string[] = [];
   let project: string | undefined;
   let tz: string | undefined;
@@ -652,19 +664,22 @@ function scheduleFlags(args: readonly string[]): { positional: string[]; project
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '-p' || arg === '--project') {
-      const value = args[++i];
-      if (!value) return null;
+      const value = flagValue('-p/--project', args[i + 1]);
+      if (typeof value !== 'string') return value;
+      i += 1;
       project = value;
     } else if (arg === '--tz') {
-      const value = args[++i];
-      if (!value) return null;
+      const value = flagValue('--tz', args[i + 1]);
+      if (typeof value !== 'string') return value;
+      i += 1;
       tz = value;
     } else if (arg === '--seed') {
-      const value = args[++i];
-      if (!value) return null;
+      const value = flagValue('--seed', args[i + 1]);
+      if (typeof value !== 'string') return value;
+      i += 1;
       seed = value;
     } else if (arg.startsWith('-')) {
-      return null;
+      return { refused: `unknown flag "${arg}"` };
     } else {
       positional.push(arg);
     }
@@ -679,7 +694,13 @@ export async function runSchedule(args: string[], config: Record<string, unknown
 
   if (sub === 'add') {
     const parsed = scheduleFlags(rest);
-    if (!parsed || parsed.positional.length !== 2) { printUsage(io.err); process.exitCode = 2; return; }
+    if (!parsed || 'refused' in parsed) {
+      if (parsed && 'refused' in parsed) io.err(redactSecrets(parsed.refused));
+      printUsage(io.err);
+      process.exitCode = 2;
+      return;
+    }
+    if (parsed.positional.length !== 2) { printUsage(io.err); process.exitCode = 2; return; }
     const spec: ScheduleSpec = {
       line: parsed.positional[0]!,
       // The machine's own zone unless the person names one: a schedule means the wall the
@@ -696,10 +717,16 @@ export async function runSchedule(args: string[], config: Record<string, unknown
       process.exitCode = 1;
       return;
     }
-    let row;
-    try { row = listSchedules().find((s) => s.id === added.id); }
-    catch { row = undefined; }
-    io.out(redactSecrets(`schedule ${added.id} added — next at ${row?.nextAt ?? 'never'}`));
+    // The add wrote the row; a read-back that fails is said by name, never as
+    // `next at never` — the line is in the registry.
+    let row: ScheduleRow | undefined;
+    try { row = (deps.list ?? listSchedules)().find((s) => s.id === added.id); }
+    catch (e) {
+      io.out(redactSecrets(`schedule ${added.id} added — next at unknown: the schedules registry could not be read back (${e instanceof Error ? e.message : String(e)})`));
+      return;
+    }
+    const next = row ? row.nextAt ?? 'never' : 'unknown — the registry does not list it';
+    io.out(redactSecrets(`schedule ${added.id} added — next at ${next}`));
     return;
   }
 
@@ -761,7 +788,13 @@ export async function runPipeline(args: string[], io: ConfigIo = consoleIo, deps
   const sub = (args[0] ?? '').toLowerCase();
   if (sub !== 'run') { printUsage(io.err); process.exitCode = 2; return; }
   const parsed = scheduleFlags(args.slice(1));
-  if (!parsed || parsed.positional.length !== 1 || parsed.tz !== undefined || parsed.seed !== undefined) {
+  if (!parsed || 'refused' in parsed) {
+    if (parsed && 'refused' in parsed) io.err(redactSecrets(parsed.refused));
+    printUsage(io.err);
+    process.exitCode = 2;
+    return;
+  }
+  if (parsed.positional.length !== 1 || parsed.tz !== undefined || parsed.seed !== undefined) {
     printUsage(io.err);
     process.exitCode = 2;
     return;

@@ -44,16 +44,32 @@ export function catchupPack(instants: readonly string[]): { lines: CatchupSlot[]
   return { lines, more: Math.max(0, sorted.length - lines.length) };
 }
 
-// The pack as the launch's facts: one `planned` fact per line, then one `more` count when
-// the page was cut. Each fact names its ISO instant, so the run and the ledger agree on
-// which slot they are talking about.
-export function catchupFacts(instants: readonly string[], tz: string): PipelineFact[] {
+// The tail a window may have left out beyond the instants it enumerated: how many older
+// missed slots the walk counted but did not keep, and whether the window reached five
+// years back at all.
+export interface CatchupTail {
+  dropped?: number;
+  beyondHorizon?: boolean;
+}
+
+// The pack as the launch's facts: one `planned` fact per line, then one count when slots
+// were left out — the page's own tail and the walk's dropped slots together, so no missed
+// slot disappears without a count. Only a window that reached the occurrence horizon says
+// a span instead of a number.
+export function catchupFacts(instants: readonly string[], tz: string, tail: CatchupTail = {}): PipelineFact[] {
   const { lines, more } = catchupPack(instants);
   const facts: PipelineFact[] = lines.map((slot) => ({
     label: 'planned',
     text: `${wallText(slot.plannedAt, tz)} (${slot.plannedAt}) — ${slot.reason}`,
   }));
-  if (more > 0) facts.push({ label: 'more', text: `${more} more missed slots` });
+  const dropped = tail.dropped ?? 0;
+  const moreTotal = more + dropped;
+  if (moreTotal > 0) {
+    const older = tail.beyondHorizon ? ', and slots older than five years were not counted' : '';
+    facts.push({ label: 'more', text: `${moreTotal} more missed slots${dropped > 0 ? ' (the oldest dropped)' : ''}${older}` });
+  } else if (tail.beyondHorizon) {
+    facts.push({ label: 'more', text: 'missed slots older than five years were dropped' });
+  }
   return facts;
 }
 

@@ -3,12 +3,16 @@
 // schedule slot is named by `schedule:<id>@<plannedAt ISO>`, the same key the runs ledger
 // and the dedupe registry use; a missed window packs into ONE catch-up run whose facts
 // name every planned instant, and the occurrence marks its instants consumed before the
-// run's first turn (the dedupe registry's record-first law).
+// run's first turn (the dedupe registry's record-first law). A sleep costs one registry
+// read and at most `MISSED_WINDOW_MAX` kept instants whatever its length: the walk starts
+// at now and counts the older slots it drops.
 //
 // The registry lives in the daemon's own state (`<host state>/pipelines/schedules.json`,
 // 0600, resolved on every call): the person's CLI writes it, the daemon reads it each
 // tick. A registry that cannot be read is NOT an empty one — a tick fires nothing and an
-// add or a remove refuses rather than overwrite what it could not see.
+// add or a remove refuses rather than overwrite what it could not see. The tick's own
+// write re-reads first and lays only its `nextAt` advances on the fresh rows, so a
+// person's add or remove that lands mid-tick survives.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,7 +21,10 @@ import { findAgents, resolveAgent, type PluginAgentSource } from './agent-find.j
 import { recordAgentStart } from './agent-trust.js';
 import { catchupFacts, plannedFacts } from './catchup.js';
 import { pipelineBounds, pipelineClock } from './pipeline-runs.js';
-import { appendRun, forgetDedupe, readRuns, recordDedupeMany, seenDedupe, stampDedupeSession } from './runs-ledger.js';
+import {
+  appendRun, forgetDedupe, pruneDedupe, readDedupeSnapshot, readRuns, recordDedupeMany, seenIn, stampDedupeSession,
+  type DedupeRecord,
+} from './runs-ledger.js';
 import { redactSecrets } from './secrets.js';
 import { dirAllowed, realOf } from './shell.js';
 import type { PipelineLaunchOutcome, PipelineLaunchSpec, RunRow, ScheduleRow, ScheduleSpec } from '../server/protocol.js';
@@ -210,29 +217,86 @@ export function nextInstant(cron: CronSchedule, tz: string, afterMs: number): nu
   return null;
 }
 
-// Every planned instant in `[fromMs, toMs]`, on the zone's wall — the window a tick
-// catches up on. Sorted ascending, and a wall time the zone repeated is one occurrence
-// (`instantOfWall` keeps the earlier one).
-export function instantsBetween(cron: CronSchedule, tz: string, fromMs: number, toMs: number): number[] {
-  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs > toMs) return [];
+// The most missed instants one tick walks. A sleep longer than this costs the same work:
+// the newest slots are kept and the older ones are counted beside them, so a catch-up
+// window is never silently short. It is a named constant (not a config key) because it is
+// the walk's shape, not a preference.
+export const MISSED_WINDOW_MAX = 2000;
+
+// One tick's due window: the newest instants the walk kept, how many older ones it
+// counted (within the occurrence horizon), and whether the window reaches back further
+// than the horizon — where the count could not be made.
+export interface OccurrenceWindow {
+  instants: number[];
+  dropped: number;
+  beyondHorizon: boolean;
+}
+
+// A day's candidate instants in the zone, ascending; a wall time the zone skipped is no
+// instant.
+function dayInstants(tz: string, y: number, m: number, d: number, minutes: ReadonlyArray<{ hour: number; minute: number }>): number[] {
+  const out: number[] = [];
+  for (const { hour, minute } of minutes) {
+    const at = instantOfWall(tz, { y, m, d, hour, minute });
+    if (at !== null) out.push(at);
+  }
+  return out;
+}
+
+// How many of a day's candidate instants fall inside the window. A whole day without a
+// DST transition costs its count of candidate minutes; a transition day and the window's
+// own edge days are checked one by one.
+function countDay(
+  tz: string, y: number, m: number, d: number,
+  minutes: ReadonlyArray<{ hour: number; minute: number }>, fromMs: number, toMs: number,
+): number {
+  const start = Date.UTC(y, m - 1, d);
+  const end = start + 86_400_000;
+  if (fromMs <= start && toMs >= end && offsetAt(tz, start) === offsetAt(tz, end)) return minutes.length;
+  return dayInstants(tz, y, m, d, minutes).filter((at) => at >= fromMs && at <= toMs).length;
+}
+
+// The newest planned instants in `[fromMs, toMs]`, on the zone's wall — the window a tick
+// catches up on. The walk runs from the window's END backwards, so a long sleep loses its
+// OLDEST part, never the part nearest now; it keeps at most `max` instants and counts the
+// older ones it did not keep. The result is sorted ascending, and a wall time the zone
+// repeated is one occurrence (`instantOfWall` keeps the earlier one).
+export function instantsBetween(
+  cron: CronSchedule, tz: string, fromMs: number, toMs: number, max = MISSED_WINDOW_MAX,
+): OccurrenceWindow {
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs > toMs || max <= 0) {
+    return { instants: [], dropped: 0, beyondHorizon: false };
+  }
   const start = wallOf(tz, fromMs);
   const end = wallOf(tz, toMs);
   const minutes = candidateMinutes(cron);
-  const out: number[] = [];
-  for (let offset = 0; offset < HORIZON_DAYS; offset++) {
-    const day = new Date(Date.UTC(start.y, start.m - 1, start.d + offset));
+  const newest: number[] = [];
+  let dropped = 0;
+  let reachedStart = false;
+  for (let back = 0; back < HORIZON_DAYS; back++) {
+    const day = new Date(Date.UTC(end.y, end.m - 1, end.d - back));
     const y = day.getUTCFullYear();
     const m = day.getUTCMonth() + 1;
     const d = day.getUTCDate();
-    // Past the local day the window ends on, no instant can still be inside it.
-    if (y > end.y || (y === end.y && m > end.m) || (y === end.y && m === end.m && d > end.d)) break;
+    // Before the local day the window starts on, no instant can still be inside it.
+    if (y < start.y || (y === start.y && (m < start.m || (m === start.m && d < start.d)))) {
+      reachedStart = true;
+      break;
+    }
     if (!dayMatches(cron, y, m, d)) continue;
-    for (const { hour, minute } of minutes) {
-      const at = instantOfWall(tz, { y, m, d, hour, minute });
-      if (at !== null && at >= fromMs && at <= toMs) out.push(at);
+    if (newest.length >= max) {
+      dropped += countDay(tz, y, m, d, minutes, fromMs, toMs);
+      continue;
+    }
+    const instants = dayInstants(tz, y, m, d, minutes);
+    for (let i = instants.length - 1; i >= 0; i--) {
+      const at = instants[i]!;
+      if (at < fromMs || at > toMs) continue;
+      if (newest.length < max) newest.push(at);
+      else dropped++;
     }
   }
-  return out.sort((a, b) => a - b);
+  return { instants: newest.sort((a, b) => a - b), dropped, beyondHorizon: !reachedStart };
 }
 
 // ─── the registry ───────────────────────────────────────────────────────────
@@ -313,9 +377,11 @@ function projectOf(config: Record<string, unknown>, raw: string): { path: string
   return { path: abs };
 }
 
-// Adding a schedule is the person's act: it records trust in the named agent file (the
-// `plugins trust` precedent), then writes the entry with its next planned instant. Every
-// refusal is named, and nothing is written behind one.
+// Adding a schedule is the person's act. It checks the line, the zone, the project, the
+// agent file and the registry first — every refusal is named and writes nothing, trust
+// included — then records trust in the file (the `plugins trust` precedent) and writes the
+// entry with its next planned instant. A registry write that then fails leaves the trust
+// record: the file was read and accepted, so a second attempt asks nothing more.
 export function addSchedule(env: ScheduleEnv, spec: ScheduleSpec): { ok: true; id: string } | { refused: string } {
   if (!spec || typeof spec !== 'object') return { refused: 'scheduleAdd: a schedule spec is required' };
   if (!isText(spec.line)) return { refused: 'scheduleAdd: a schedule line is required' };
@@ -350,16 +416,18 @@ export function addSchedule(env: ScheduleEnv, spec: ScheduleSpec): { ok: true; i
   if (required.length) {
     return { refused: `scheduleAdd: agent file @${agent.id} needs parameters (${required.join(', ')}) — a scheduled run fills none` };
   }
-  // A plugin's file follows the plugin (it is found only while the plugin is trusted), so
+  const { unreadable, rows } = readRegistry();
+  if (unreadable) return { refused: registryUnreadable('scheduleAdd') };
+  const next = nextInstant(parsed.cron, spec.tz, pipelineClock.now());
+  if (next === null) return { refused: `scheduleAdd: the line "${spec.line}" never matches a real date in ${spec.tz}` };
+
+  // Trust is the last thing recorded: a refusal above leaves no record behind it. A
+  // plugin's file follows the plugin (it is found only while the plugin is trusted), so
   // it has no record; a project's or a person's records the content the person schedules.
   if (agent.source.kind !== 'plugin' && !recordAgentStart(agent)) {
     return { refused: `scheduleAdd: the trust record for @${agent.id} could not be written — the schedule is not added` };
   }
 
-  const { unreadable, rows } = readRegistry();
-  if (unreadable) return { refused: registryUnreadable('scheduleAdd') };
-  const next = nextInstant(parsed.cron, spec.tz, pipelineClock.now());
-  if (next === null) return { refused: `scheduleAdd: the line "${spec.line}" never matches a real date in ${spec.tz}` };
   const id = crypto.randomUUID();
   rows.push({
     id,
@@ -399,20 +467,26 @@ export function removeSchedule(id: string): { ok: true } | { refused: string } {
 export const CATCHUP_GRACE_MS = 5 * 60_000;
 
 // The claim a catch-up writes for the slots its run covers before the run exists: each
-// reservation carries the run's own dedupe key, and the run's session id is stamped over it
-// when the launch answers. The dedupe registry's record-first law is what stops a crash
-// between the fire and the registry's own write from re-firing a slot the run already
-// covered; a reservation whose run never started is released by the next tick.
+// reservation carries the run's own dedupe key in `runKey` and as its session until the
+// launch answers, then the run's session id is stamped over the session. The dedupe
+// registry's record-first law is what stops a crash between the fire and the registry's
+// own write from re-firing a slot the run already covered; a reservation whose run never
+// started is released by the next tick.
 
-// A refused fire is a ledger row with no run behind it: the verdict union stays closed, and
-// the word `refused:` in the summary is what the history and a reader see.
-function refusalRow(sourceKey: string, dedupeKey: string, reason: string): RunRow {
+// A fire that produced no run is a ledger row with no run behind it: the verdict union
+// stays closed, and the leading word — `refused:` for the launch's own policy answer,
+// `error:` for a launch that threw — is what the history and a reader see.
+type FireFailure = 'refused' | 'error';
+
+function refusalRow(sourceKey: string, dedupeKey: string, reason: string, kind: FireFailure): RunRow {
   const at = new Date().toISOString();
-  return { sourceKey, dedupeKey, startedAt: at, endedAt: at, verdict: 'cancelled', summary: `refused: ${reason}`, deferrals: [] };
+  return { sourceKey, dedupeKey, startedAt: at, endedAt: at, verdict: 'cancelled', summary: `${kind}: ${reason}`, deferrals: [] };
 }
 
-const alreadySaid = (sourceKey: string, dedupeKey: string): boolean =>
-  readRuns(sourceKey).some((r) => r.dedupeKey === dedupeKey && (r.summary ?? '').startsWith('refused:'));
+// A slot that did not start is said once per key, whether the launch refused it or threw:
+// the row already names why this slot has no run.
+const saidWhy = (sourceKey: string, dedupeKey: string): boolean =>
+  readRuns(sourceKey).some((r) => r.dedupeKey === dedupeKey && /^(?:refused|error):/.test(r.summary ?? ''));
 
 // What the tick needs of its brain: the live config, the launch seam, and a line's way out.
 export interface ScheduleHost {
@@ -442,8 +516,26 @@ export class ScheduleEngine {
         this.say(`schedules: the registry ${schedulesPath()} cannot be read — no schedule fires`);
         return;
       }
+      // ONE read of the dedupe registry for the whole tick: every due instant and every
+      // reservation is answered from this list, never a read per slot. The same read
+      // prunes the claims past their retention.
+      const snapshot = readDedupeSnapshot();
+      if (snapshot.unreadable) {
+        this.say(`schedules: the dedupe registry cannot be read — no schedule fires`);
+        return;
+      }
+      let claims: DedupeRecord[];
+      try {
+        claims = pruneDedupe(snapshot.records, now);
+      } catch (e) {
+        this.say(`schedules: the dedupe registry could not be written: ${messageOf(e)}`);
+        claims = snapshot.records;
+      }
       const bounds = pipelineBounds(this.host.config());
-      let changed = false;
+      // This tick's own registry changes, by id. The rows are held across the launch's
+      // await, so the write at the end lays these on a FRESH read — a person's `schedule
+      // add` or `remove` landing meanwhile survives.
+      const advances = new Map<string, string | null>();
       for (const row of rows) {
         if (!row.enabled) continue;
         const from = row.nextAt ? Date.parse(row.nextAt) : NaN;
@@ -454,29 +546,21 @@ export class ScheduleEngine {
         if (zone) { this.say(`schedule ${row.id}: ${zone} — not fired`); continue; }
 
         const due = instantsBetween(parsed.cron, row.tz, from, now);
-        if (!due.length) {
+        if (!due.instants.length) {
           // The stored instant fell in a zone's spring-forward gap: advance to the next
           // real one without firing anything.
-          row.nextAt = isoOrNull(nextInstant(parsed.cron, row.tz, now));
-          changed = true;
+          advances.set(row.id, isoOrNull(nextInstant(parsed.cron, row.tz, now)));
           continue;
         }
         const sourceKey = `schedule:${row.id}`;
         const keyPrefix = `schedule:${row.id}@`;
         const keyOf = (iso: string): string => `${keyPrefix}${iso}`;
-        const dueIsos = due.map((at) => new Date(at).toISOString());
-        // Every due instant's claim, read once: the same window decides which slots a run
-        // already covered and which reservations never found their run (a crash between a
-        // catch-up's claim and its launch).
+        const dueIsos = due.instants.map((at) => new Date(at).toISOString());
+        // Every due instant's claim, answered from the tick's one snapshot: the same window
+        // decides which slots a run already covered and which reservations never found
+        // their run (a crash between a catch-up's claim and its launch).
         const seenBy = new Map<string, string | null>();
-        let failed = false;
-        for (const iso of dueIsos) {
-          const seen = seenDedupe(sourceKey, keyOf(iso));
-          // A registry that cannot be read cannot tell a twin from a first run: nothing fires.
-          if (seen.unreadable) { this.say(`schedules: the dedupe registry cannot be read — no schedule fires`); failed = true; break; }
-          seenBy.set(iso, seen.seen?.sessionId ?? null);
-        }
-        if (failed) return;
+        for (const iso of dueIsos) seenBy.set(iso, seenIn(claims, sourceKey, keyOf(iso))?.sessionId ?? null);
 
         const fresh: string[] = [];
         const release: string[] = [];
@@ -490,9 +574,8 @@ export class ScheduleEngine {
           // A reservation names the run that will cover this instant. That run's own claim
           // holding a real session means this instant IS its coverage; without one the run
           // never started, and the reservation is released so this tick may retry it.
-          const anchor = seenDedupe(sourceKey, sessionId);
-          if (anchor.unreadable) { this.say(`schedules: the dedupe registry cannot be read — no schedule fires`); return; }
-          const real = anchor.seen && !anchor.seen.sessionId.startsWith(keyPrefix) ? anchor.seen.sessionId : null;
+          const cover = seenIn(claims, sourceKey, sessionId);
+          const real = cover && !cover.sessionId.startsWith(keyPrefix) ? cover.sessionId : null;
           if (real) { stamp.push(keyOf(iso)); stampedSession = real; }
           else { release.push(keyOf(iso)); fresh.push(iso); }
         }
@@ -506,8 +589,7 @@ export class ScheduleEngine {
         }
         if (!fresh.length) {
           // Every instant was already covered by a run: advance without firing.
-          row.nextAt = isoOrNull(nextInstant(parsed.cron, row.tz, now));
-          changed = true;
+          advances.set(row.id, isoOrNull(nextInstant(parsed.cron, row.tz, now)));
           continue;
         }
 
@@ -521,7 +603,9 @@ export class ScheduleEngine {
           dedupeKey: keyOf(anchor),
           source: { kind: 'schedule', id: row.id },
           ...(row.draftSeed !== undefined ? { draft: row.draftSeed } : {}),
-          facts: caughtUp ? catchupFacts(fresh, row.tz) : plannedFacts(fresh, row.tz),
+          facts: caughtUp
+            ? catchupFacts(fresh, row.tz, { dropped: due.dropped, beyondHorizon: due.beyondHorizon })
+            : plannedFacts(fresh, row.tz),
           ...(caughtUp ? { caughtUp: true } : {}),
         };
 
@@ -531,7 +615,8 @@ export class ScheduleEngine {
         if (older.length) {
           try {
             recordDedupeMany(older.map((iso) => ({
-              dedupeKey: keyOf(iso), sourceKey, sessionId: keyOf(anchor), at: new Date(now).toISOString(),
+              dedupeKey: keyOf(iso), sourceKey, sessionId: keyOf(anchor), runKey: keyOf(anchor),
+              at: new Date(now).toISOString(),
             })));
           } catch (e) {
             this.say(`schedule ${row.id}: the dedupe registry could not be written — not fired: ${messageOf(e)}`);
@@ -540,25 +625,30 @@ export class ScheduleEngine {
         }
 
         let outcome: PipelineLaunchOutcome;
+        let threw = false;
         try {
           outcome = await this.host.launch(spec);
         } catch (e) {
           outcome = { refused: messageOf(e) };
+          threw = true;
         }
         if ('refused' in outcome) {
           // The claim on the older instants belongs to no run now: let the next tick retry
-          // them. The refusal itself is said once, and it is a row in this schedule's ledger.
+          // them. The failure itself is said once, and it is a row in this schedule's
+          // ledger — `error:` when the launch threw, `refused:` when it answered so.
           if (older.length) {
             try { forgetDedupe(sourceKey, older.map(keyOf)); } catch { /* the claims are re-read next tick */ }
           }
           const key = keyOf(anchor);
-          if (!alreadySaid(sourceKey, key)) {
-            try { appendRun(refusalRow(sourceKey, key, outcome.refused), bounds.keepRuns); }
-            catch (e) { this.say(`schedule ${row.id}: the refusal could not be recorded: ${messageOf(e)}`); }
-            this.say(`schedule ${row.id}: the fire was refused — ${outcome.refused}`);
+          if (!saidWhy(sourceKey, key)) {
+            try { appendRun(refusalRow(sourceKey, key, outcome.refused, threw ? 'error' : 'refused'), bounds.keepRuns); }
+            catch (e) { this.say(`schedule ${row.id}: the failure could not be recorded: ${messageOf(e)}`); }
+            this.say(threw
+              ? `schedule ${row.id}: the fire failed — ${outcome.refused}`
+              : `schedule ${row.id}: the fire was refused — ${outcome.refused}`);
           }
           // `nextAt` stays: a later tick retries the window, and the catch-up grows if the
-          // refusal lasts. A refused slot is late, never silently lost.
+          // failure lasts. A failed slot is late, never silently lost.
           continue;
         }
 
@@ -568,16 +658,28 @@ export class ScheduleEngine {
           try { stampDedupeSession(sourceKey, older.map(keyOf), outcome.sessionId); }
           catch (e) { this.say(`schedule ${row.id}: the run's claims could not be stamped: ${messageOf(e)}`); }
         }
-        row.nextAt = isoOrNull(nextInstant(parsed.cron, row.tz, now));
-        changed = true;
+        advances.set(row.id, isoOrNull(nextInstant(parsed.cron, row.tz, now)));
       }
-      if (changed) {
-        try { writeRegistry(rows); }
-        catch (e) { this.say(`schedules: the registry could not be written: ${messageOf(e)}`); }
-      }
+      if (advances.size) this.mergeAdvances(advances);
     } finally {
       this.ticking = false;
     }
+  }
+
+  // The registry write after the walk: re-read the file and lay ONLY this tick's `nextAt`
+  // advances on the fresh rows. The rows read before the launch's await would otherwise
+  // undo a person's `schedule add` or resurrect a `schedule remove` that landed meanwhile.
+  private mergeAdvances(advances: ReadonlyMap<string, string | null>): void {
+    const fresh = readRegistry();
+    if (fresh.unreadable) {
+      this.say(`schedules: the registry ${schedulesPath()} cannot be read — this tick's next instants are not written`);
+      return;
+    }
+    for (const row of fresh.rows) {
+      if (advances.has(row.id)) row.nextAt = advances.get(row.id) ?? null;
+    }
+    try { writeRegistry(fresh.rows); }
+    catch (e) { this.say(`schedules: the registry could not be written: ${messageOf(e)}`); }
   }
 
   private say(line: string): void {
