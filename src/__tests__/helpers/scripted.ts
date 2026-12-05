@@ -391,7 +391,7 @@ const testEnv = (): Record<string, string | undefined> =>
   Object.fromEntries(Object.entries(process.env).filter(([k, v]) => MACHINE_ENV[k] !== v));
 setSecretsEnv(testEnv);
 
-export async function bootApp(model: ScriptedModel, cols = 100, rows = 28, guests?: (make: Make) => Plugin[], extra: Record<string, unknown> = {}, opts: { toastMs?: number; scheme?: 'light' | 'dark' | 'unknown'; clipboardImage?: () => ClipboardImage; pluginsNote?: string; interactive?: InteractiveDeps; chatMode?: 'panel' | 'window' | 'full' | null; backend?: TestBackend; remote?: { manifest: Record<string, unknown>; transport: RestartingTransport }; startDir?: string; frameMeter?: FrameMeter; late?: boolean; untrusted?: import('../../loader/trust.ts').Untrusted[]; trustNotes?: string[]; dirs?: { available: string; enabled: string }; trustFile?: string; brainClient?: (local: import('../../server/protocol.ts').BrainClient) => import('../../server/protocol.ts').BrainClient; settingsOwner?: 'client' | 'brain' } = {}) {
+export async function bootApp(model: ScriptedModel, cols = 100, rows = 28, guests?: (make: Make) => Plugin[], extra: Record<string, unknown> = {}, opts: { toastMs?: number; scheme?: 'light' | 'dark' | 'unknown'; clipboardImage?: () => ClipboardImage; pluginsNote?: string; interactive?: InteractiveDeps; chatMode?: 'panel' | 'window' | 'full' | null; backend?: TestBackend; remote?: { manifest: Record<string, unknown>; transport: RestartingTransport }; startDir?: string; frameMeter?: FrameMeter; late?: boolean; untrusted?: import('../../loader/trust.ts').Untrusted[]; trustNotes?: string[]; dirs?: { available: string; enabled: string }; trustFile?: string; role?: 'brain' | 'client'; brainClient?: (local: import('../../server/protocol.ts').BrainClient) => import('../../server/protocol.ts').BrainClient; settingsOwner?: 'client' | 'brain' } = {}) {
   process.env.LLM_TOKEN = '^scripted-llm-token';
   model.install();
   // Sessions go to a fresh temp dir unless a test names one: a test must never write
@@ -443,7 +443,7 @@ export async function bootApp(model: ScriptedModel, cols = 100, rows = 28, guest
   const trust = trustDirs ?? (enabledDir ? { file: opts.trustFile ?? path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-trust-')), 'plugins.trusted.json'), modelShell: false } : undefined);
   const untrusted: Untrusted[] = opts.untrusted ?? [];
   const skipped = new Map<string, string>();
-  const plugins = await loadPlugins({ config, repo, renders: renders as never, enabledDir, remoteTransport, late, trust, untrusted, skipped });
+  const plugins = await loadPlugins({ config, repo, renders: renders as never, enabledDir, remoteTransport, late, trust, untrusted, skipped, role: opts.role });
   // What the `:plugins` panel needs, as `runInteractive` hands it over.
   const site = { repo, enabledDir, trust, skipped, untrusted, ...(enabledDir ? { load: (name: string) => loadTrustedPlugin(name, { config, enabledDir: enabledDir!, renders: renders as never, remoteTransport, log: (line: string) => late?.note(line), trust }) } : {}) };
   if (guests) {
