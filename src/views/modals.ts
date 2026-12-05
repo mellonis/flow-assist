@@ -4231,6 +4231,9 @@ export function renderLogModal({
   // what following acts on. A scroll move reports through `onScroll`, not a measure,
   // so it never eats growth.
   const seen = useRef(0);
+  // The rows the ring had dropped from its head at the last hold: at the cap
+  // (`LOG_MAX_LINES`) every new line takes the oldest one with it.
+  const heldDrop = useRef<number | null>(null);
   // Whether the view rides the newest lines. A scroll move sets it from the fresh
   // metrics: `scrollTop >= maxScrollTop` is resting at the end, and only there do new
   // lines pull the view with them. Anywhere else the person's place holds — which the
@@ -4262,6 +4265,19 @@ export function renderLogModal({
     }
     see(x);
   };
+  // Content-anchored hold: a frozen reading place keeps the identity of its first
+  // visible row. The offset counts rows from the top of content that a drop just took
+  // away from above, so without compensation the place creeps one row per arrival at
+  // the ring's cap; the offset drops with the rows. It runs on every draw because at
+  // the cap the row count never moves — no measure says anything happened.
+  useEffect(() => {
+    const dropped = Math.max(0, revision - logs.length);
+    const k = heldDrop.current === null ? 0 : dropped - heldDrop.current;
+    heldDrop.current = dropped;
+    const x = metrics.current;
+    if (!landed.current || !box.current || !x || k <= 0 || follow.current) return;
+    box.current.scrollTo(Math.max(0, x.scrollTop - k));
+  });
   // A closed window has no box mounted; the next open lands at the end again.
   useEffect(() => { if (!box.current) landed.current = false; });
   // The arrows and the ends, one row or one end per press — never while a modifier is
