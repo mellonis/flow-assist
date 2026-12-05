@@ -11,6 +11,10 @@ export type ReviewVerdictKind = 'approve' | 'needs-fixes';
 // reviewer wrote it.
 export type ReviewVerdict = { kind: ReviewVerdictKind; text: string };
 
+// A verdict as the session record keeps it: the verdict itself, the label of the child
+// whose report carried it, and the ISO instant it was delivered.
+export type RecordedVerdict = ReviewVerdict & { from: string; at: string };
+
 // The only position a claim or a verdict is read from.
 function lastLine(text: string): string {
   const lines = text.split('\n');
@@ -48,6 +52,8 @@ export function claimShaped(answer: string): boolean {
 const VERDICT_PREFIX = 'Verdict: ';
 
 // The verdict a report ends on, or null when its last non-empty line names none.
+// The prefix is read exactly — case-sensitive — unlike `claimShaped`'s pattern: a
+// reviewer writes `Verdict:`, and a prose `verdict:` is not the record's.
 export function verdictOf(report: string): ReviewVerdict | null {
   const line = lastLine(report);
   if (!line.startsWith(VERDICT_PREFIX)) return null;
@@ -56,6 +62,13 @@ export function verdictOf(report: string): ReviewVerdict | null {
   const findings = /^needs fixes(?::\s*(.*))?$/.exec(rest);
   if (findings) return { kind: 'needs-fixes', text: (findings[1] ?? '').trim() };
   return null;
+}
+
+// The newest verdict in a session's record, or null when it holds none. A claim stands on
+// the last report delivered, so an earlier verdict is history, not the seat it names.
+export function latestVerdict(s: { verdicts?: RecordedVerdict[] }): { kind: ReviewVerdictKind; text: string; from: string } | null {
+  const last = s.verdicts?.at(-1);
+  return last ? { kind: last.kind, text: last.text, from: last.from } : null;
 }
 
 // The one line a fixed answer gains: which verdict it stands on, and whose. `from` names

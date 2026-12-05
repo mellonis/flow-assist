@@ -3,7 +3,7 @@
 // reviewer's report names its verdict on its LAST non-empty line. Both reads are of that
 // one line, so a completion word earlier in a turn decides nothing.
 import { expect, test } from 'bun:test';
-import { claimShaped, nameVerdict, verdictOf } from '../reviews.ts';
+import { claimShaped, latestVerdict, nameVerdict, verdictOf } from '../reviews.ts';
 
 // The matrix: the whole-task claims the session must not take for a review.
 const claims = [
@@ -64,4 +64,13 @@ test('a needs-fixes verdict without findings names the kind alone', () => {
   expect(nameVerdict({ kind: 'needs-fixes', text: '' }, 'reviewer')).toBe(
     "Stands on the reviewer's verdict: needs fixes — reviewer",
   );
+});
+
+test('the newest recorded verdict is the one that stands; an empty record is none', () => {
+  const older = { kind: 'needs-fixes' as const, text: 'the seal is unchecked', from: 'reviewer', at: '2026-12-05T09:00:00.000Z' };
+  const newer = { kind: 'approve' as const, text: '', from: 'reviewer', at: '2026-12-05T10:00:00.000Z' };
+  expect(latestVerdict({ verdicts: [older, newer] })).toEqual({ kind: 'approve', text: '', from: 'reviewer' });
+  expect(latestVerdict({ verdicts: [older] })).toEqual({ kind: 'needs-fixes', text: 'the seal is unchecked', from: 'reviewer' });
+  expect(latestVerdict({})).toBeNull();
+  expect(latestVerdict({ verdicts: [] })).toBeNull();
 });
