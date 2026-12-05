@@ -14,16 +14,22 @@ import type { PipelineLaunchSpec } from '../server/protocol.ts';
 
 const realAfter = pipelineClock.after;
 const realNow = askClock.now;
+// The agent files a test writes live under the process's host state: the next test in
+// this process would list them in every prompt, so each is removed when its test ends.
+const agentFiles: string[] = [];
 afterEach(() => {
   pipelineClock.after = realAfter;
   askClock.now = realNow;
   closeRigs();
+  for (const file of agentFiles.splice(0)) fs.rmSync(file, { force: true });
 });
 
 function agentFile(name: string, body = 'Tidy the workspace and report what changed.'): void {
   const dir = path.join(hostStateDir(), 'agents');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `${name}.md`), `---\ndescription: ${name} pipeline\nauto: reads\nwrites: ask\n---\n${body}\n`);
+  const file = path.join(dir, `${name}.md`);
+  fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: reads\nwrites: ask\n---\n${body}\n`);
+  agentFiles.push(file);
 }
 
 function driverOn(rig: Rig): PipelineRuns {

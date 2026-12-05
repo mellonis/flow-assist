@@ -15,16 +15,22 @@ import type { PipelineLaunchSpec, PipelineSource } from '../server/protocol.ts';
 
 const realAfter = pipelineClock.after;
 const realClear = pipelineClock.clear;
+// The agent files a test writes live under the process's host state: the next test in
+// this process would list them in every prompt, so each is removed when its test ends.
+const agentFiles: string[] = [];
 afterEach(() => {
   pipelineClock.after = realAfter;
   pipelineClock.clear = realClear;
   closeRigs();
+  for (const file of agentFiles.splice(0)) fs.rmSync(file, { force: true });
 });
 
 function agentFile(name: string, body = 'Watch the feed and report what changed.'): void {
   const dir = path.join(hostStateDir(), 'agents');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `${name}.md`), `---\ndescription: ${name} pipeline\nauto: reads\nwrites: ask\n---\n${body}\n`);
+  const file = path.join(dir, `${name}.md`);
+  fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: reads\nwrites: ask\n---\n${body}\n`);
+  agentFiles.push(file);
 }
 
 // An event source may only launch a file the person's record accepts; a test records it

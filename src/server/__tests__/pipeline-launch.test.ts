@@ -16,9 +16,13 @@ import { LocalBrainClient } from '../local.ts';
 import type { BrainEvent, PipelineLaunchSpec, RowData } from '../protocol.ts';
 
 const brains: Brain[] = [];
+// The agent files a test writes live under the process's host state: the next test in
+// this process would list them in every prompt, so each is removed when its test ends.
+const agentFiles: string[] = [];
 afterEach(() => {
   for (const b of brains.splice(0)) b.closeAll('exit');
   closeRigs();
+  for (const file of agentFiles.splice(0)) fs.rmSync(file, { force: true });
 });
 
 // A person's agent file under the host's own state directory (a temp directory of this
@@ -28,6 +32,7 @@ function agentFile(name: string, body = 'Tidy the workspace and report what chan
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${name}.md`);
   fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: reads\nwrites: ask\n---\n${body}\n`);
+  agentFiles.push(file);
   return file;
 }
 

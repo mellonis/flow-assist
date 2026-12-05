@@ -22,9 +22,13 @@ import type { PipelineLaunchOutcome } from '../server/protocol.ts';
 import type { PipelinesService, PluginPipelineSpec } from '../runtime/services.ts';
 
 const brains: Brain[] = [];
+// The agent files a test writes live under the process's host state: the NEXT test in
+// this process lists them, so each is removed when its test ends.
+const agentFiles: string[] = [];
 afterEach(() => {
   for (const b of brains.splice(0)) b.closeAll('exit');
   closeRigs();
+  for (const file of agentFiles.splice(0)) fs.rmSync(file, { force: true });
 });
 
 // A person's agent file under the host's own state directory (a temp directory of this
@@ -34,6 +38,7 @@ function agentFile(name: string, body = 'Tidy the workspace and report what chan
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${name}.md`);
   fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: reads\nwrites: ask\n---\n${body}\n`);
+  agentFiles.push(file);
   return file;
 }
 
@@ -163,10 +168,10 @@ test('a refusal the capability answers is redacted at the door', async () => {
   const model = new ScriptedModel();
   model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'once' } }], [{ text: 'Done.' }]);
   const { rig, client } = brainOn(model);
-  agentFile('plugin-secret');
-  trust(rig, 'plugin-secret');
+  agentFile('plugin-redact');
+  trust(rig, 'plugin-redact');
 
-  const secret = 'sk-plugin-secret-value-123456';
+  const secret = 'sk-plugin-redact-value-123456';
   setActiveSecrets(buildSecretSet(rig.config, { ...process.env, PLUGIN_TEST_TOKEN: secret }));
   try {
     let pipelines: PipelinesService | undefined;
@@ -177,13 +182,13 @@ test('a refusal the capability answers is redacted at the door', async () => {
       launchPipeline: (s) => client.pipelineLaunch(s),
     });
     if (!pipelines) throw new Error('the plugin surface has no pipelines capability');
-    const key = `plugin-secret-${secret}`;
-    const first = await pipelines.launch(spec('plugin-secret', rig.root, key));
+    const key = `plugin-redact-${secret}`;
+    const first = await pipelines.launch(spec('plugin-redact', rig.root, key));
     if ('refused' in first) throw new Error(first.refused);
 
     // The refusal repeats the caller's own key: the capability answers it with the secret
     // taken out, as every line leaving the daemon is.
-    const twice = await pipelines.launch(spec('plugin-secret', rig.root, key));
+    const twice = await pipelines.launch(spec('plugin-redact', rig.root, key));
     if (!('refused' in twice)) throw new Error('a second launch of one key was taken');
     expect(twice.refused).not.toContain(secret);
     expect(twice.refused).toContain('‹secret PLUGIN_TEST_TOKEN›');
