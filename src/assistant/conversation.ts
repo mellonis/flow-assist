@@ -2092,6 +2092,19 @@ export class Conversation {
     if (read) this.treeChanged(this);
     return ready;
   }
+  // Another part of the inbox a running turn takes: a pipeline trigger, for the run's
+  // next request. A trigger is outside data like a shell's end, so it never becomes the
+  // person's queue and never a turn of its own while one runs; `takePipelineTriggers`
+  // takes exactly the list the request carried.
+  readyPipelineTriggers(): Array<InboxItem & { nonce: string }> {
+    return this.inbox.filter((i) => i.kind === 'message' && i.from.what === 'pipeline' && !i.quiet);
+  }
+  takePipelineTriggers(ready = this.readyPipelineTriggers()): Array<InboxItem & { nonce: string }> {
+    if (!ready.length) return [];
+    this.inbox = this.inbox.filter((i) => !ready.includes(i));
+    if (!this.inbox.length) this.clearInbox();
+    return ready;
+  }
   // A y/n or a question waiting for the person holds the inbox (it lands once
   // answered); so does a running turn, a `!command` or a slash command, and a
   // queued message about to go out, which carries the inbox itself. A draft

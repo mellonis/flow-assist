@@ -37,7 +37,7 @@ import { reloadConfig } from '../config/reload.js';
 import type { ReloadOutcome } from './protocol.js';
 import { PipelineRuns } from '../assistant/pipeline-runs.js';
 import { ScheduleEngine, addSchedule, listSchedules, removeSchedule } from '../assistant/schedules.js';
-import type { PipelineLaunchOutcome, PipelineLaunchSpec, RunRow, ScheduleRow, ScheduleSpec } from './protocol.js';
+import type { PipelineLaunchOutcome, PipelineLaunchSpec, PipelineTriggerOutcome, PipelineTriggerSpec, RunRow, ScheduleRow, ScheduleSpec } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
 // the command the call stands for, else the tool and its arguments.
@@ -438,6 +438,12 @@ export class LocalBrainClient implements BrainClient {
       }
     }
     return out;
+  }
+
+  // A trigger for a live chain: the message lands in the run (mid-turn or at its next
+  // boundary) and never starts a twin. A key with no live run refuses in its own words.
+  async pipelineTrigger(spec: PipelineTriggerSpec): Promise<PipelineTriggerOutcome> {
+    return this.pipelines.trigger(spec);
   }
 
   async pipelineRuns(sourceKey?: string): Promise<RunRow[]> {

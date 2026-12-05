@@ -505,6 +505,14 @@ const PipelineLaunchSpec = z.looseObject({
   caughtUp: z.boolean().optional(),
 }).meta({ id: 'PipelineLaunchSpec', description: 'A pipeline launch: the agent file, its project, the work key, and the source with its seed.' });
 
+// A trigger for a chain that is already live: the key and source the launch claimed, with
+// the facts the source supplies now. It delivers to the run; it never starts one.
+const PipelineTriggerSpec = z.looseObject({
+  dedupeKey: z.string(),
+  source: PipelineSource,
+  facts: z.array(PipelineFact).optional(),
+}).meta({ id: 'PipelineTriggerSpec', description: 'A trigger for a live pipeline chain: the same key and source, with the facts it brings now.' });
+
 // A schedule: the cron-subset line and its zone, the agent file and project its run works
 // in, an optional seed, and whether it fires. The row adds the id and the next instant.
 const ScheduleSpec = z.looseObject({
@@ -586,6 +594,8 @@ const MaintainRequest = request({ op: z.literal('maintain') }).meta({ id: 'Maint
 // runs ledger read. The launch is the person's, a schedule's or a plugin's one door.
 const PipelineLaunchRequest = request({ op: z.literal('pipelineLaunch'), spec: PipelineLaunchSpec })
   .meta({ id: 'PipelineLaunchRequest', description: 'A pipeline launch: a headless session the brain drives to its declared outcome.' });
+const PipelineTriggerRequest = request({ op: z.literal('pipelineTrigger'), spec: PipelineTriggerSpec })
+  .meta({ id: 'PipelineTriggerRequest', description: 'A trigger for a live pipeline chain: a message into its run, never a second run.' });
 const PipelineRunsRequest = request({ op: z.literal('pipelineRuns'), sourceKey: z.string().optional() })
   .meta({ id: 'PipelineRunsRequest', description: "The runs ledger: one source's finished runs, or every source's." });
 // A schedule's management: the person's add (which records trust in the agent file), a
@@ -767,7 +777,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   SendRequest, StopRequest, AnswerConfirmRequest, AnswerAskRequest,
   SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest,
   SessionsRequest, MaintainRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
-  PipelineLaunchRequest, PipelineRunsRequest,
+  PipelineLaunchRequest, PipelineTriggerRequest, PipelineRunsRequest,
   ScheduleAddRequest, ScheduleRemoveRequest, ScheduleListRequest,
   NewSessionRequest, CloseRequest, ForkRequest, PersistRequest,
   AskConfirmRequest, AskUserRequest, EnqueueRequest, SetScreenRequest, ScreenOpenedRequest, ResumeRequest, PostRequest,
@@ -793,8 +803,11 @@ const OkReply = z.looseObject({
   // `maintain`'s answer: how many session files and journals the brain's pass removed.
   pruned: z.number().optional(),
   swept: z.number().optional(),
-  // A pipeline launch's answer — the session the run lives in — and the runs ledger.
+  // A pipeline launch's answer — the session the run lives in — the trigger's landing and
+  // chain count, and the runs ledger.
   sessionId: z.string().optional(),
+  deliveredTo: z.enum(['run', 'queued']).optional(),
+  deferrals: z.number().optional(),
   runs: z.array(RunRow).optional(),
   // The schedules registry, oldest first.
   schedules: z.array(ScheduleRow).optional(),
@@ -851,4 +864,4 @@ export const WireFrame = z.union([WireRequest, WireReply, WirePush]).meta({ id: 
 /** The frame schemas, under the names a consumer asks for them. */
 export const wireSchemas = { frame: WireFrame, request: WireRequest, reply: WireReply, push: WirePush } as const;
 
-export { Attached, BrainEvent, BrainSnapshot, ConversationInfo, EndData, Outcome, PipelineFact, PipelineLaunchSpec, PipelineSource, RowData, RunRow, ScheduleRow, ScheduleSpec, SessionRow, TodoItem };
+export { Attached, BrainEvent, BrainSnapshot, ConversationInfo, EndData, Outcome, PipelineFact, PipelineLaunchSpec, PipelineTriggerSpec, PipelineSource, RowData, RunRow, ScheduleRow, ScheduleSpec, SessionRow, TodoItem };

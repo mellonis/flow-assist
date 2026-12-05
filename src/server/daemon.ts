@@ -49,7 +49,7 @@ import { createPluginRepo, type PluginRepo } from '../loader/repo.js';
 import { fetchPluginFromRegistry } from '../loader/registry-download.js';
 import { projectRoot, availableDir, enabledDir } from '../install.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../views/modals.js';
-import type { AnswerOutcome, BrainEvent, CdTarget, InteractiveRecord, NewSessionCarry, PipelineFact, PipelineLaunchSpec, PipelineSource, ScheduleSpec, ScreenItem, ScreenOpenedResult, SkillSend, StartChildSpec, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
+import type { AnswerOutcome, BrainEvent, CdTarget, InteractiveRecord, NewSessionCarry, PipelineFact, PipelineLaunchSpec, PipelineSource, PipelineTriggerSpec, ScheduleSpec, ScreenItem, ScreenOpenedResult, SkillSend, StartChildSpec, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
 
 // The built-in modal renderers, as `main` hands them to the loader: a plugin whose shape
 // draws a view reads them, and a daemon loads plugins the same way the TUI does.
@@ -493,6 +493,35 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       }
       return spec;
     };
+    // A trigger's shape: the chain's key, the source that fired, and the facts it brings.
+    // The source is the caller's CLAIM, as a launch's is; the message a run reads is data
+    // either way.
+    const pipelineTriggerSpec = (raw: unknown): PipelineTriggerSpec | string => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'pipelineTrigger: the spec is required';
+      const s = raw as Record<string, unknown>;
+      if (typeof s.dedupeKey !== 'string' || !s.dedupeKey.trim()) return 'pipelineTrigger: a dedupeKey is required';
+      const rawSource = s.source;
+      if (!rawSource || typeof rawSource !== 'object' || Array.isArray(rawSource)) return 'pipelineTrigger: a source is required';
+      const source = rawSource as Record<string, unknown>;
+      let kind: PipelineSource;
+      if (source.kind === 'person') kind = { kind: 'person' };
+      else if (source.kind === 'schedule' && typeof source.id === 'string' && source.id.trim()) kind = { kind: 'schedule', id: source.id };
+      else if (source.kind === 'event' && typeof source.plugin === 'string' && source.plugin.trim() && typeof source.key === 'string' && source.key.trim()) kind = { kind: 'event', plugin: source.plugin, key: source.key };
+      else return 'pipelineTrigger: source must be person, a schedule with an id, or an event with a plugin and a key';
+      const spec: PipelineTriggerSpec = { dedupeKey: s.dedupeKey, source: kind };
+      if (s.facts !== undefined) {
+        if (!Array.isArray(s.facts)) return 'pipelineTrigger: facts must be a list';
+        const facts: PipelineFact[] = [];
+        for (const [i, f] of s.facts.entries()) {
+          if (!f || typeof f !== 'object' || Array.isArray(f)) return `pipelineTrigger: facts[${i}] must be a label and a text`;
+          const { label, text } = f as { label?: unknown; text?: unknown };
+          if (typeof label !== 'string' || typeof text !== 'string') return `pipelineTrigger: facts[${i}] must be a label and a text`;
+          facts.push({ label, text });
+        }
+        spec.facts = facts;
+      }
+      return spec;
+    };
     // A schedule's shape: the line, its zone, the agent file and project, and whether it
     // fires. A field of the wrong kind or an empty word is refused by name — a schedule
     // that half-exists would fire a run nobody described.
@@ -737,6 +766,17 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             const launched = await hub!.pipelineLaunch(spec);
             if ('refused' in launched) refuse(peer, n, redactSecrets(launched.refused));
             else answer(peer, n, { sessionId: launched.sessionId });
+            return;
+          }
+          case 'pipelineTrigger': {
+            // A trigger walks into a chain that is already live. A field of the wrong
+            // kind is refused before the brain sees it; the brain refuses a key with no
+            // live run in the trigger's own words and never starts one.
+            const spec = pipelineTriggerSpec(req.spec);
+            if (typeof spec === 'string') { refuse(peer, n, spec); return; }
+            const delivered = await hub!.pipelineTrigger(spec);
+            if ('refused' in delivered) refuse(peer, n, redactSecrets(delivered.refused));
+            else answer(peer, n, { deliveredTo: delivered.deliveredTo, deferrals: delivered.deferrals });
             return;
           }
           case 'pipelineRuns': {

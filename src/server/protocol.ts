@@ -668,6 +668,20 @@ export interface PipelineLaunchSpec {
 // project).
 export type PipelineLaunchOutcome = { ok: true; sessionId: string } | { refused: string };
 
+// A trigger for a chain that is already live: the same key and source the launch claimed,
+// with the facts the source supplies now. It delivers to the run; it never starts one.
+export interface PipelineTriggerSpec {
+  dedupeKey: string;
+  source: PipelineSource;
+  facts?: PipelineFact[];
+}
+
+// What a trigger did: where the message landed (`run` — a turn was running and takes it at
+// its next request; `queued` — the run was at rest or starting, and it is that turn's next
+// message), the chain's deferral count at the reply, or a refusal in the trigger's words
+// (no live run for the key, a registry that cannot be read).
+export type PipelineTriggerOutcome = { ok: true; deliveredTo: 'run' | 'queued'; deferrals: number } | { refused: string };
+
 // One run, as the ledger keeps it: the source's lane, the key the launch claimed, when it
 // began and ended, how it went (`outcome` — the session declared; `stopped` — the run came
 // to rest without a declaration; `cancelled` — the work was given up), what was declared,
@@ -768,6 +782,11 @@ export interface BrainClient {
   // lane, a project the shell may not start in. The run itself goes on behind the reply;
   // its end is a row in the ledger.
   pipelineLaunch(spec: PipelineLaunchSpec): Promise<PipelineLaunchOutcome>;
+  // A trigger for a live chain: the source fired again while its run works. The message
+  // lands in that run (mid-turn or at its next boundary, as a message framed as data) and
+  // never starts a twin. A key with no live run refuses in the trigger's own words — the
+  // launcher is the only starter.
+  pipelineTrigger(spec: PipelineTriggerSpec): Promise<PipelineTriggerOutcome>;
   // The runs ledger: one source's finished runs, or every source's, newest first. A read
   // of the daemon's own record — never a notification feed.
   pipelineRuns(sourceKey?: string): Promise<RunRow[]>;

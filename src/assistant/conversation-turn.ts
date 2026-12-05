@@ -576,6 +576,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         const before: Queued[] = [];
         const now: Queued[] = [];
         let ends: Array<InboxItem & { nonce: string }> = [];
+        let triggers: Array<InboxItem & { nonce: string }> = [];
         if (round > 0 && !abort.signal.aborted) {
           // Every message whose wait is the next step (`queueWait`): not one
           // held with ⇥, nothing from a message naming an image on.
@@ -593,6 +594,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
           // not landed again at the turn's end. Its `◆` row stands where the model read it.
           ends = c.readyShellEnds();
           if (ends.length) delivered.push(...ends.map((it): ChatMessage => ({ role: 'user', content: frameItem(it, it.nonce) })));
+          // A pipeline trigger for this run reaches it the same way: the same `◆` row,
+          // framed as data, never the person's words.
+          triggers = c.readyPipelineTriggers();
+          if (triggers.length) delivered.push(...triggers.map((it): ChatMessage => ({ role: 'user', content: frameItem(it, it.nonce) })));
         }
         const append = delivered.length ? { append: delivered } : undefined;
         // The request goes out and the messages land: the rows where the model read
@@ -614,6 +619,14 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
             for (const it of ends) c.journalTo(journalId, { t: 'row', role: 'bg', text: it.text });
             if (!c.closed) {
               c.setRows((cur) => [...cur, ...ends.map((it): ChatMsg => ({ role: 'bg', content: it.text, ...(it.job?.lines != null ? { jobLines: it.job.lines } : {}) }))]);
+              c.deps.notify();
+            }
+          }
+          if (triggers.length) {
+            c.takePipelineTriggers(triggers);
+            for (const it of triggers) c.journalTo(journalId, { t: 'row', role: 'bg', text: it.text });
+            if (!c.closed) {
+              c.setRows((cur) => [...cur, ...triggers.map((it): ChatMsg => ({ role: 'bg', content: it.text }))]);
               c.deps.notify();
             }
           }

@@ -2080,6 +2080,16 @@
         "cwd": {
           "type": "string"
         },
+        "deferrals": {
+          "type": "number"
+        },
+        "deliveredTo": {
+          "enum": [
+            "run",
+            "queued"
+          ],
+          "type": "string"
+        },
         "engine": {
           "$ref": "#/$defs/EngineState"
         },
@@ -2493,6 +2503,54 @@
           "type": "object"
         }
       ]
+    },
+    "PipelineTriggerRequest": {
+      "additionalProperties": {},
+      "description": "A trigger for a live pipeline chain: a message into its run, never a second run.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "pipelineTrigger",
+          "type": "string"
+        },
+        "spec": {
+          "$ref": "#/$defs/PipelineTriggerSpec"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "spec"
+      ],
+      "type": "object"
+    },
+    "PipelineTriggerSpec": {
+      "additionalProperties": {},
+      "description": "A trigger for a live pipeline chain: the same key and source, with the facts it brings now.",
+      "properties": {
+        "dedupeKey": {
+          "type": "string"
+        },
+        "facts": {
+          "items": {
+            "$ref": "#/$defs/PipelineFact"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/$defs/PipelineSource"
+        }
+      },
+      "required": [
+        "dedupeKey",
+        "source"
+      ],
+      "type": "object"
     },
     "PluginNoteRequest": {
       "additionalProperties": {},
@@ -4713,6 +4771,9 @@
         },
         {
           "$ref": "#/$defs/PipelineLaunchRequest"
+        },
+        {
+          "$ref": "#/$defs/PipelineTriggerRequest"
         },
         {
           "$ref": "#/$defs/PipelineRunsRequest"

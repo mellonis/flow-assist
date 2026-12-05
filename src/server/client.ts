@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineTriggerOutcome, PipelineTriggerSpec, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -558,6 +558,31 @@ export class SocketBrainClient implements BrainClient {
         refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'pipelineLaunch: the daemon refused the request' }),
         fail: (e) => resolve({ refused: `pipelineLaunch: ${e.message}` }),
         lost: () => resolve({ refused: 'pipelineLaunch: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+
+  // A trigger for a live chain: an action whose reply says where the message landed and
+  // the chain's deferral count, or the refusal in the trigger's own words. A frame that
+  // dies with the connection is never repeated — a re-sent trigger would double a fact.
+  pipelineTrigger(spec: PipelineTriggerSpec): Promise<PipelineTriggerOutcome> {
+    return new Promise<PipelineTriggerOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'pipelineTrigger', spec };
+      this.pending.set(n, {
+        body,
+        take: (got) => {
+          const to = got.deliveredTo;
+          if (to !== 'run' && to !== 'queued') {
+            resolve({ refused: 'pipelineTrigger: the daemon answered without a delivery' });
+            return;
+          }
+          resolve({ ok: true, deliveredTo: to, deferrals: typeof got.deferrals === 'number' ? got.deferrals : 0 });
+        },
+        refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'pipelineTrigger: the daemon refused the request' }),
+        fail: (e) => resolve({ refused: `pipelineTrigger: ${e.message}` }),
+        lost: () => resolve({ refused: 'pipelineTrigger: the request was lost with the connection' }),
       });
       this.push(body);
     });
