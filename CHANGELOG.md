@@ -227,8 +227,9 @@ What each version of flow-assist brought, newest first. The version is the one i
   the host's palette under `theme.dark`, with the tokens rewritten as `${base.<role>}`,
   and unsets the old keys (one written in `config.json` is named, not touched).
 
-- **flowtty 1.0.0-alpha.42.** The host and the bundled plugins declare
-  `>=1.0.0-alpha.42 <1.0.0-alpha.43`.
+- **flowtty 1.0.0-alpha.45.** The host and the bundled plugins declare
+  `>=1.0.0-alpha.45 <1.0.0-alpha.46`; a plugin that names the alpha it was built
+  against moves its `flowtty` range the same way.
 
 - **`/diff` is a diff viewer now.** Its rows are one walk with keys of their own:
   `]`/`[` step the changes, `↑`/`↓` the files, `j`/`k` scroll the rows without moving
