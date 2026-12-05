@@ -317,6 +317,59 @@ test('/mode window gives the window, /mode full the whole terminal — and a tur
   ui.app.unmount();
 });
 
+// How many `Help` modals a frame carries: the title a modal draws is one `╭─ Help`,
+// wherever on screen it is centered.
+const helpModals = (ui: UI) => (ui.backend.lastFrame.match(/╭─ Help/g) ?? []).length;
+
+// `:help` is ONE modal in every chat mode (the help is a single window, whatever the
+// chat does with it). Docked (`panel`) the chat holds only its panel and the host's own
+// modal is fully visible beside it — the chat's copy of the render over its panel must
+// not be drawn there. In `window` and `full` the chat covers the screen and the one
+// modal a person sees is that copy over the chat, the host's underneath it still.
+test('`:help` with a docked chat is one Help modal, in panel and — moved over the screen — in window and full', async () => {
+  const g = guest({ take: ['z'] });
+  const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: 'panel' });
+  await ui.press('F');
+  // The plugin's side takes the keys: `:` opens the host's command line from there.
+  await press(ui, CTRL_RIGHT_BRACKET);
+  await ui.press(':');
+  await ui.type('help');
+  await ui.press('return');
+  await settle();
+  // Panel: ONE. Two today — the host's modal beside the chat, and a second, narrower
+  // copy of it over the chat's panel.
+  expect(helpModals(ui)).toBe(1);
+  // The modal carries into the other modes over the chat: Ctrl+] gives the chat the
+  // keys (its handler outranks the modal's catch-all) and `/mode` moves it, the help
+  // staying up. In both the ONE modal is the chat's copy over the chat — were it not
+  // drawn, the host's would sit hidden under the chat and the count would be 0.
+  await press(ui, CTRL_RIGHT_BRACKET);
+  await command(ui, '/mode window');
+  expect(helpModals(ui)).toBe(1);
+  await command(ui, '/mode full');
+  expect(helpModals(ui)).toBe(1);
+  ui.app.unmount();
+});
+
+test('Esc closes the one Help modal and gives the keyboard back to where it was', async () => {
+  const g = guest({ take: ['z'] });
+  const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: 'panel' });
+  await ui.press('F');
+  await press(ui, CTRL_RIGHT_BRACKET);
+  await ui.press(':');
+  await ui.type('help');
+  await ui.press('return');
+  await settle();
+  expect(helpModals(ui)).toBe(1);
+  await ui.press('escape');
+  await settle();
+  expect(helpModals(ui)).toBe(0);
+  // Where the keys were before the modal: the plugin's side still hears them.
+  await ui.press('z');
+  expect(g.seen).toEqual(['z']);
+  ui.app.unmount();
+});
+
 test('a click outside a window closes it and gives the keyboard to the plugin; a press inside keeps the chat', async () => {
   const g = guest({ take: ['z'] });
   const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: 'window' });
