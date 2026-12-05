@@ -4,7 +4,15 @@
 // left" under The chat.
 
 import { expect, test } from 'bun:test';
-import { ScriptedModel, bootApp, settle } from './helpers/scripted.ts';
+import { ScriptedModel, bootApp, settle, settleUntil } from './helpers/scripted.ts';
+
+// The stream is painted once per live-redraw window (LIVE_REDRAW_MS), so a frame is
+// read only after the text it asks about has been drawn or the turn has ended — never
+// after a fixed number of settles.
+const drawn = (ui: { backend: { lastFrame: string } }, text: string) =>
+  settleUntil(() => ui.backend.lastFrame.includes(text), 400, `the frame carries "${text}"`);
+const turnOver = (ui: { backend: { lastFrame: string } }) =>
+  settleUntil(() => !ui.backend.lastFrame.includes('Esc stops'), 400, 'the turn ended');
 
 // One list item per row, so a line of the answer is exactly one row of the list.
 const items = (prefix: string, from: number, to: number) =>
@@ -41,7 +49,7 @@ test('a long answer stops at its first line, under the pinned question, and stay
   await ui.press('F');
   await ui.type('print forty lines');
   await ui.press('return');
-  await settle(20);
+  await drawn(ui, 'answer line 01');
   // The first rows came in and passed the bottom: the question is pinned, the answer's
   // first line is the row right under it.
   expect(conversation(ui.backend.lastFrame)[0]).toContain('❯ print forty lines');
@@ -49,7 +57,7 @@ test('a long answer stops at its first line, under the pinned question, and stay
   expect(ui.backend.lastFrame).not.toContain('answer line 25');
 
   model.release();
-  await settle(20);
+  await turnOver(ui);
   expect(topRow(ui.backend.lastFrame, 'print forty lines')).toContain('answer line 01');
   expect(ui.backend.lastFrame).not.toContain('answer line 40');
 
@@ -96,13 +104,13 @@ test('a person who scrolled up during the answer keeps their place', async () =>
   await settle(20);
   await ui.type('print forty lines');
   await ui.press('return');
-  await settle(20);
+  await drawn(ui, 'answer line 01');
   await ui.press('pageup');
   const before = conversation(ui.backend.lastFrame);
   expect(before.join('\n')).toContain('filler');
 
   model.release();
-  await settle(20);
+  await turnOver(ui);
   expect(conversation(ui.backend.lastFrame)).toEqual(before);
   ui.app.unmount();
 });
@@ -114,7 +122,7 @@ test('back at the end mid-answer, the list follows again — the answer does not
   await ui.press('F');
   await ui.type('print forty lines');
   await ui.press('return');
-  await settle(20);
+  await drawn(ui, 'answer line 01');
   expect(topRow(ui.backend.lastFrame, 'print forty lines')).toContain('answer line 01');
   // To the end of what has come so far: from here the list follows.
   await ui.press('pagedown');
@@ -122,7 +130,7 @@ test('back at the end mid-answer, the list follows again — the answer does not
   expect(ui.backend.lastFrame).toContain('answer line 25');
 
   model.release();
-  await settle(20);
+  await drawn(ui, 'answer line 40');
   expect(ui.backend.lastFrame).toContain('answer line 40');
   expect(ui.backend.lastFrame).not.toContain('answer line 01');
   ui.app.unmount();
@@ -135,7 +143,7 @@ test('the chat opened again mid-answer follows the end it opens at', async () =>
   await ui.press('F');
   await ui.type('print forty lines');
   await ui.press('return');
-  await settle(20);
+  await drawn(ui, 'answer line 01');
   await ui.press('pagedown');
   await ui.press('pagedown');
   expect(ui.backend.lastFrame).toContain('answer line 25');
@@ -149,7 +157,7 @@ test('the chat opened again mid-answer follows the end it opens at', async () =>
   expect(ui.backend.lastFrame).toContain('answer line 25');
 
   model.release();
-  await settle(20);
+  await drawn(ui, 'answer line 40');
   expect(ui.backend.lastFrame).toContain('answer line 40');
   ui.app.unmount();
 });
@@ -167,12 +175,13 @@ test('a background result landing under an anchored answer does not move the rea
   await ui.press('F');
   await ui.type('count the TODOs in the background');
   await ui.press('return');
-  await settle(40);
+  await settleUntil(() => model.requests.length === 3, 400, 'the background follow-up');
+  await drawn(ui, 'answer line 01');
   expect(model.requests).toHaveLength(3);
   expect(topRow(ui.backend.lastFrame, 'count the TODOs in the background')).toContain('answer line 01');
   const before = conversation(ui.backend.lastFrame);
   model.release();
-  await settle(40);
+  await turnOver(ui);
   // The turn ended and the result landed; the reader was not moved.
   expect(ui.backend.lastFrame).not.toContain('Esc stops');
   // (The gutter is left out: the live mark became the answer's `ƒ`.)
@@ -217,7 +226,7 @@ test('a background result landing under a short answer is followed, as it always
   await ui.press('F');
   await ui.type('count the TODOs in the background');
   await ui.press('return');
-  await settle(40);
+  await settleUntil(() => ui.backend.lastFrame.includes('There are 14 TODO comments.'), 400, 'the background result');
   expect(model.requests).toHaveLength(3);
   // The result is on screen, and the answer's first line has gone above it: it is not
   // the answer that grew.
@@ -233,14 +242,14 @@ test('back at the end by the wheel mid-answer, the list follows again', async ()
   await ui.press('F');
   await ui.type('print forty lines');
   await ui.press('return');
-  await settle(20);
+  await drawn(ui, 'answer line 01');
   expect(topRow(ui.backend.lastFrame, 'print forty lines')).toContain('answer line 01');
   for (let i = 0; i < 10; i++) ui.backend.wheel('down', 20, 8);
   await settle();
   expect(ui.backend.lastFrame).toContain('answer line 25');
 
   model.release();
-  await settle(20);
+  await drawn(ui, 'answer line 40');
   expect(ui.backend.lastFrame).toContain('answer line 40');
   ui.app.unmount();
 });
@@ -252,14 +261,14 @@ test('a session resumed with a long last answer opens at its end — no answer i
   await ui.press('F');
   await ui.type('print forty lines');
   await ui.press('return');
-  await settle(20);
+  await drawn(ui, 'answer line 01');
   expect(topRow(ui.backend.lastFrame, 'print forty lines')).toContain('answer line 01');
   await ui.type('/clear');
   await ui.press('return');
   await settle(20);
   await ui.type('/resume 1');
   await ui.press('return');
-  await settle(20);
+  await drawn(ui, 'answer line 40');
   expect(ui.backend.lastFrame).toContain('answer line 40');
   expect(topRow(ui.backend.lastFrame, 'print forty lines')).not.toContain('answer line 01');
   ui.app.unmount();
@@ -278,12 +287,12 @@ test('an anchored round that turns into a step leaves the reader where the turn 
   await ui.press('F');
   await ui.type('go');
   await ui.press('return');
-  await settle(20);
+  await drawn(ui, 'round one 01');
   expect(topRow(ui.backend.lastFrame, 'go')).toContain('round one 01');
   model.release();
-  await settle(20);
+  await settleUntil(() => model.requests.length === 2, 400, 'the second round');
   model.release();
-  await settle(20);
+  await turnOver(ui);
   // The round is a step now, its rows where they were: the reader's row is its first.
   const top = topRow(ui.backend.lastFrame, 'go');
   expect(top).toContain('round one 01');

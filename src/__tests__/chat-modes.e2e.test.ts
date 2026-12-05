@@ -161,13 +161,14 @@ test('the chat goes on streaming while the plugin has the keyboard', async () =>
   await ui.type('go');
   await ui.press('return');
   await press(ui, CTRL_RIGHT_BRACKET);
+  await settleUntil(() => ui.backend.lastFrame.includes('Half'));
   const before = ui.backend.lastFrame;
   expect(before).toContain('Half');
   expect(before).not.toContain('and the rest.');
   await ui.press('z');
   expect(g.seen).toEqual(['z']);
   model.release();
-  await settle(20);
+  await settleUntil(() => ui.backend.lastFrame.includes('Half and the rest.'));
   const after = rows(ui);
   const at = after.findIndex((l) => l.includes('Half and the rest.'));
   expect(at).toBeGreaterThan(0);
@@ -302,12 +303,13 @@ test('/mode window gives the window, /mode full the whole terminal — and a tur
   const windowed = chatFrame(ui);
   expect(windowed.top).toBeGreaterThan(0);
   expect(windowed.left).toBeGreaterThan(0);
+  await settleUntil(() => ui.backend.lastFrame.includes('Started'));
   expect(ui.backend.lastFrame).toContain('Started');
   await command(ui, '/mode full');
   expect(chatFrame(ui)).toEqual({ top: 0, bottom: H - 1, left: 0, width: W });
   expect(ui.backend.lastFrame).not.toContain(': commands');
   model.release();
-  await settle(20);
+  await settleUntil(() => ui.backend.lastFrame.includes('Started and finished.'));
   // The turn was never cut: the chat was not mounted anew with the move.
   expect(ui.backend.lastFrame).toContain('Started and finished.');
   await command(ui, '/mode panel');
