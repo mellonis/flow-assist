@@ -5,6 +5,7 @@ import { expect, test } from 'bun:test';
 import { createRemoteScreens, createScreens, drawnConversationId, isDrawnConversation, replyForOpen } from '../screens';
 import { asBackgroundWork } from '../background-work';
 import { coreTools } from '../../loader/tools-core';
+import { skippedCoach } from '../../server/screen-broker';
 
 type St = { opened: number; asking: boolean; busy: boolean; blocker: string | null };
 const one = (st: St) => [{ name: 'a', screens: { main: { entry: true, open: () => { st.opened++; } } } }];
@@ -110,4 +111,41 @@ test("the brain's id, not a re-derived one, decides whose event it is", () => {
   expect(isDrawnConversation('K', null, byKey)).toBe(false);
   expect(isDrawnConversation('K', { key: 'K' }, [])).toBe(false);
   expect(drawnConversationId(undefined, byKey)).toBe('');
+});
+
+// The daemon's own skip, said under the remote door's missing-plugin refusal (the same
+// coaching line the screen broker's answers carry, from the same words helper): appended
+// after the finished refusal. A name no skip explains — and a door that was given no
+// facts — keeps the text byte for byte.
+const skipAt = '2026-12-05T11:43:00.000Z';
+const at = (iso: string) => {
+  const d = new Date(iso);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+const skipLine = (name: string) => skippedCoach(
+  { startedAt: skipAt, skipped: new Map([['slothp', 'incompatible: built for host API 3']]) },
+  name,
+);
+const slothpCoach = `slothp is not loaded — skipped at ${at(skipAt)}: incompatible: built for host API 3. Ask the person to run \`serve --restart\`.`;
+const remoteSkips = (line?: (name: string) => string) =>
+  createRemoteScreens({
+    plugins: [notes], builtins: [], disabled: new Set(), untrusted: () => [], starting: () => [], keys: {},
+    request: async () => ({ ok: true, text: 'should never be asked' }), log: () => {},
+    ...(line ? { skipLine: line } : {}),
+  });
+
+test("the missing-plugin refusal of a plugin the daemon skipped carries the daemon's own reason and the fix", async () => {
+  const screens = remoteSkips(skipLine);
+  // Both doors of the remote screens service name the missing plugin the same way, and
+  // both gain the line.
+  expect(await screens.open(null, 'slothp:board', {})).toEqual({ ok: false, text: `Not opened: no plugin slothp is loaded.\n${slothpCoach}` });
+  expect(await screens.uiOpen('slothp')).toEqual({ ok: false, text: `Not opened: no plugin slothp is loaded.\n${slothpCoach}` });
+});
+
+test('the same refusal with no matching skip — and a door with no facts — change nothing', async () => {
+  const screens = remoteSkips(skipLine);
+  expect(await screens.open(null, 'other:board', {})).toEqual({ ok: false, text: 'Not opened: no plugin other is loaded.' });
+  const bare = remoteSkips();
+  expect(await bare.open(null, 'slothp:board', {})).toEqual({ ok: false, text: 'Not opened: no plugin slothp is loaded.' });
+  expect(await bare.uiOpen('slothp')).toEqual({ ok: false, text: 'Not opened: no plugin slothp is loaded.' });
 });

@@ -40,7 +40,7 @@ import { setupBrainPlugins } from './brain-plugins.js';
 import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
 import { createServices } from '../runtime/services.js';
 import { BUILTIN_PLUGINS, createRemoteScreens, type ScreenResult } from '../runtime/screens.js';
-import { createScreenBroker, type DaemonSkips } from './screen-broker.js';
+import { createScreenBroker, skippedCoach, type DaemonSkips } from './screen-broker.js';
 import { binaryChangedSince, buildLoadReport } from './load-report.js';
 import { buildKeys } from '../loader/registry.js';
 import { workOwner } from '../runtime/background-work.js';
@@ -294,6 +294,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       starting: () => [],
       keys: buildKeys(plugins, config),
       request: (screen, params) => screenBroker.request(workOwner(), screen, params),
+      // The loader facts reach this door's refusals the same way they reach the broker's
+      // and `tools_load`'s: the one words helper over the same live handles.
+      skipLine: (name) => skippedCoach(skips, name),
       log: (line) => console.error(line),
     });
     // The chat turn's end is the marker (`Conversation.runTurn`): at least one write was
