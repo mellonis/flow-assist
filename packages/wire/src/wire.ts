@@ -126,7 +126,7 @@ const AskData = z.looseObject({
   // holds. Absent for an ask with no deadline (an ordinary chat's).
   replyBy: z.string().optional(),
   // The chat above the ask: up to five drawn rows of the owner conversation just before
-  // it, redacted and each cut to 200 characters. Absent when the tail is empty.
+  // it, redacted and each cut to 200 code points. Absent when the tail is empty.
   above: z.array(z.string()).optional(),
 }).meta({ id: 'AskData', description: "What waits for the person in a conversation, with the ask's identity." });
 
@@ -382,7 +382,7 @@ const AskEvent = z.looseObject({
   // deadline (an ordinary chat's), never a guessed one.
   replyBy: z.string().optional(),
   // The chat above the ask: up to five drawn rows of the owner conversation just before
-  // it, redacted and each cut to 200 characters. Absent when the tail is empty.
+  // it, redacted and each cut to 200 code points. Absent when the tail is empty.
   above: z.array(z.string()).optional(),
 }).meta({ id: 'AskEvent' });
 // An ask that settled, however it settled: `id` is the conversation that held it, `askId`

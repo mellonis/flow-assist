@@ -168,7 +168,7 @@ export interface AskData {
   // question has none, and the absence is the honest answer.
   replyBy?: string;
   // The chat above the ask: the owner conversation's drawn rows just before it, at most
-  // five, redacted, each cut to 200 characters. Absent when the tail is empty.
+  // five, redacted, each cut to 200 code points. Absent when the tail is empty.
   above?: string[];
 }
 
