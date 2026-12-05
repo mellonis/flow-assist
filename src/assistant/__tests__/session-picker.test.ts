@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { formatBytes, pickerGroups, pickerKey, rowStatus, pickerMatches, pickerReload, pickerSelected, pickerStart, type PickerAction, type PickerKey, type PickerState } from '../session-picker.ts';
+import { formatBytes, liveRows, pickerGroups, pickerKey, rowStatus, pickerMatches, pickerReload, pickerSelected, pickerStart, type PickerAction, type PickerKey, type PickerState } from '../session-picker.ts';
 import type { SessionRow } from '../sessions.ts';
 
 const row = (over: Partial<SessionRow>): SessionRow => ({ id: 'x', title: 't', updatedAt: '2026-09-25T10:00:00.000Z', turns: 1, bytes: 10, lock: 'free', status: 'idle', text: '', dir: '/s', project: null, ...over });
@@ -175,8 +175,23 @@ test("a row's status is the brain's: its live work, a foreign lock, or the seen-
   expect(rowStatus(row({}))).toBe('idle');
 });
 
-// ─── a session held here for its background tasks ─────────────────────────────
+// A conversation first snapshotted under the client's key id gains its session id later;
+// the row stands for the session, so the live side must find it by that name — the spec's
+// identity with `registry.statusOf`, never the file's older word.
+test('a row named by its session id takes the status of the conversation the client pinned by key', () => {
+  const rows = [row({ id: 's-1', lock: 'ours', status: 'idle' })];
+  const held = liveRows(rows, [{ id: 'desk', sessionId: 's-1', status: 'working' }]);
+  expect(held).not.toBe(rows);
+  expect(held[0]!.status).toBe('working');
+  // A row the live side does not name keeps the list's own status, and a read that moves
+  // nothing hands back the same array (a view's memo is not told a list moved).
+  const idle = [row({ id: 'parked', status: 'done' })];
+  expect(liveRows(idle, [{ id: 'desk', status: 'working' }])).toBe(idle);
+  expect(liveRows(rows, [{ id: 'desk', sessionId: 's-1', status: 'idle' }])).toBe(rows);
+});
 
+
+// ─── a session held here for its background tasks ─────────────────────────────
 test("a row held here for its background tasks opens on ⏎, keeps its own status, and refuses delete and move until they end", () => {
   const rows = [row({ id: 'a', title: 'Current chat', lock: 'ours' }), row({ id: 'h', title: 'Left one', lock: 'here', status: 'working' })];
   const start = pickerStart(rows);

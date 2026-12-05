@@ -23,41 +23,20 @@ export type { TokenUsage } from '@flow-assist/wire';
 // ─── what the chat draws ────────────────────────────────────────────────────
 
 // One row of the conversation, as the wire carries it: the display list's message with
-// its parts (a turn's steps and changes) and its views (a tool's block). Every field the
-// chat reads is here; the index signature keeps tool- and row-specific extras riding
-// along, as `ChatMsg` does.
-export interface RowData {
-  role: string;
-  content?: string | null;
+// its parts (a turn's steps and changes) and its views (a tool's block). It IS `ChatMsg`
+// with the two fields the wire's vocabulary adds — `origin` (who wrote the row) and
+// `interrupted` (a lost brain's quiet mark) — so a row taken here is the object the chat
+// draws, and the index signature that carries row-specific extras rides along unchanged.
+export type RowData = import('../assistant/conversation-types.js').ChatMsg & {
   // Who wrote the message, when the wire's vocabulary names it: a pipeline's legs say
   // `pipeline` so a screen never draws the run's instructions as the person's words. A
   // claim, not a proof (a same-user process can write anything); absent is the person's
   // own row (or a row from a client that predates the field).
   origin?: import('../assistant/conversation-types.js').WriteOrigin;
-  // The round being written now, and whether it is known to carry a tool call.
-  live?: string;
-  liveQuiet?: boolean;
-  reasoning?: string;
-  // The turn so far in the order it happened: steps and the changes its writes reported.
-  parts?: import('../assistant/step.js').TurnPart[];
-  // A background job's end: all the lines it printed (the text holds the last twenty).
-  jobLines?: number;
-  duration?: number;
-  stopped?: boolean;
-  // A block a tool asked the host to draw (role 'view') — a command's output so far.
-  views?: import('../assistant/views.js').ViewRecord[];
-  discardedCallId?: string;
-  // A queued message delivered mid-turn: the person's row stands where it reached the
-  // model, and the answer to it is marked from there.
-  midTurn?: boolean;
-  // A question the person answered, as the chat keeps it (role 'ask').
-  answer?: string;
-  dismissed?: boolean;
   // The answer a lost brain cut off: the row carries the client's quiet mark, never a
   // claim about how the turn ended (the brain's own record replaces it on reconnect).
   interrupted?: boolean;
-  [k: string]: unknown;
-}
+};
 
 // How a piece of work ended: the quiet line under an answer, and what the queue boundary
 // reads (`Conversation.afterTurn`). `stoppedBy` is the key glyph — 'Esc', '^c'.
@@ -297,7 +276,7 @@ export interface ConvDraw extends SnapData {
   // reads info's, one source per name.
   sessionId?: string;
   title?: string;
-  messages: RowData[];
+  messages: readonly RowData[];
   ask: AskData | null;
   tree: TreeNodeData[];
   status: ConversationStatus;
@@ -305,10 +284,11 @@ export interface ConvDraw extends SnapData {
 
 // The transcript of a conversation no rows ever came for: one shared frozen list, so an
 // empty screen's rows are the same object however often the screen is rebuilt — a view's
-// memo sees no array move that replaced nothing. Frozen only against a stray push.
-const noRows: RowData[] = [];
+// memo sees no array move that replaced nothing. Frozen against a stray push, and typed
+// `readonly` so no caller is offered a mutation the freeze would refuse.
+const noRows: readonly RowData[] = [];
 Object.freeze(noRows);
-export const NO_ROWS: RowData[] = noRows;
+export const NO_ROWS: readonly RowData[] = noRows;
 
 // The screen of a conversation nothing draws yet — a fresh one before its first row. Two
 // clients build the same empty, so a view never probes which kind it holds.
