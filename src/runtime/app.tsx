@@ -469,6 +469,10 @@ export async function renderApp(
   // mirror's failed park) and this is where a client says it — as a toast, already
   // redacted at the socket. One event stream, the client's own.
   clientOf().events((ev) => { if (ev.type === 'toast') services.showMessage(ev.text); });
+  // What the daemon said of its own loader at the last attach (`BrainClient.daemonReport`)
+  // reaches the `:plugins` panel through the site's seam; a client that reports nothing —
+  // a daemon from before the report — leaves every compare surface silent.
+  site.daemonReport ??= () => clientOf().daemonReport();
   (services as unknown as HostServices).clipboardImage = clipboardImage ?? (() => readClipboardImage());
   if (interactive) (services as unknown as HostServices).interactive = interactive;
   // A settings file changed outside the host is asked about in the chat before it is

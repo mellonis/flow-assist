@@ -30,6 +30,8 @@
 // changes on its own (starting, joined, skipped) is read live from the App.
 import type { Plugin } from '../loader/plugin.js';
 import type { PluginRepo, RepoEntry } from '../loader/repo.js';
+import type { DaemonReport } from '../server/protocol.js';
+import { daemonRow, expectedPlugins, staleNames, type ExpectedPlugin } from './daemon-compare.js';
 import { DISABLED_DIR, isTrustedNow, pluginTrustOf, shownName, trustPlugin, untrustedOf as untrustedFrom, untrustedText, type PluginTrustState, type TrustOptions, type Untrusted } from '../loader/trust.js';
 import { readPluginManifest } from '../loader/compat.js';
 import { isRemotePlugin } from '../remote/index.js';
@@ -54,6 +56,11 @@ export interface PluginSite {
   // trusted (`loadTrustedPlugin`), its module built or its process started; rejects with
   // why it cannot (`UntrustedPluginError` when it is not trusted now).
   load?: (name: string) => Promise<Plugin>;
+  // What the DAEMON's own loader reported at its last attach (`BrainClient.daemonReport`,
+  // the "what the daemon knew" side of this seam): the rows compare it with the disk and
+  // speak its words where the two disagree. Absent — or answering `undefined`, a daemon
+  // from before the report — and every compare surface here stays silent.
+  daemonReport?: () => DaemonReport | undefined;
 }
 
 // What the App gives the panel: its live list and the ways to change it.
@@ -111,6 +118,12 @@ export function createPluginsPanel(host: PluginsHost) {
   const untrustedOf = (name: string) => site.untrusted.find((u) => u.name === name);
   const isBuiltin = (name: string) => host.builtins.includes(name);
 
+  // What the daemon is asked to have loaded: the entries the person enabled (a plugin
+  // turned off is not the daemon's to run), as `expectedPlugins` narrows them to the
+  // ones whose rows no longer carry their own state.
+  const expectedOf = (): ExpectedPlugin[] =>
+    expectedPlugins([...snap.entries.values()].filter((e) => e.active && !e.refused), site.untrusted.map((u) => u.name));
+
   // Every plugin the panel knows of: the list's own first, in its order, then the rest.
   const names = (): string[] => {
     const out: string[] = [];
@@ -145,6 +158,13 @@ export function createPluginsPanel(host: PluginsHost) {
       const now = snap.trust.get(name)?.target;
       return { text: now ? `not trusted — its link leads to ${now} (y)` : 'not trusted (y)', tone: 'warn' };
     }
+    // What the daemon actually did of this plugin (src/runtime/daemon-compare.ts), ahead
+    // of every claim of this process's own loading: the row speaks for the daemon where
+    // the two disagree, and keeps its own state exactly when the verdict is null. The
+    // two person-facing states above run before it — a disabled or untrusted plugin is
+    // not the daemon's to answer for.
+    const verdict = daemonRow(name, expectedOf().find((e) => e.name === name), site.daemonReport?.());
+    if (verdict) return { text: verdict.text, tone: verdict.tone };
     if (host.starting().includes(name)) return { text: 'starting…' };
     if (!p && site.skipped.has(name)) return { text: `skipped: ${site.skipped.get(name)}`, tone: 'error' };
     const missing = snap.entries.get(name)?.missingSettings ?? [];
@@ -305,6 +325,10 @@ export function createPluginsPanel(host: PluginsHost) {
     if (entry?.incompatible) add('cannot load', entry.incompatible, 'error');
     const why = site.skipped.get(name);
     if (why && !p) add('skipped', why, 'error');
+    // A plugin the daemon still holds which the disk no longer offers: noted only here,
+    // never on the list — a running conversation keeps its tools until a restart.
+    const daemonHeld = site.daemonReport?.();
+    if (daemonHeld && staleNames(expectedOf(), daemonHeld).includes(name)) add(`the daemon still has ${shownName(name)} (a running conversation keeps its tools)`);
     const u = untrustedOf(name);
     if (u?.was && u.now) { add('trusted at', u.was); add('now leads to', u.now, 'warn'); }
     else { const target = snap.trust.get(name)?.target; if (target) add('its link leads to', target, u ? 'warn' : undefined); }
