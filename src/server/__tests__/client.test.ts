@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import { WIRE_V } from '@flow-assist/wire';
 import { BRAIN_GONE, BRAIN_REFUSED, brainLostLine } from '../../assistant/brain-lost.ts';
 import { WRITE_ORIGINS } from '../../assistant/conversation-types.ts';
-import { SocketBrainClient, attachDaemon, type ClientSocket, type ConnectFn } from '../client.ts';
+import { BUSY_ASK_MS, SocketBrainClient, attachDaemon, type ClientSocket, type ConnectFn } from '../client.ts';
 import { LocalBrainClient } from '../local.ts';
 import type { Attached, BrainEvent } from '../protocol.ts';
 
@@ -230,6 +230,25 @@ test('a dropped connection settles an unanswered send and askUser: send says fal
   expect(await settled(sent)).toBe(false);
   expect(await settled(asked.catch((e: Error) => `rejected: ${e.message}`)))
     .toBe('rejected: askUser: the request was lost with the connection');
+});
+
+// The `busy` ask is bounded: a daemon that takes the connection and answers nothing must
+// not hold `serve --stop`'s guard open forever. At `BUSY_ASK_MS` the ask gives up and
+// speaks none — the same silence as a refusal, never a guess at what a kill would end.
+test('the busy ask gives up at the bound and speaks none', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+  const started = Date.now();
+  const asked = client.busyWork();
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'busy'), 2_000, 'the busy read on the wire');
+  // The daemon answers nothing at all. The wait is the bound's own — it holds for it,
+  // and gives up within it plus the timer's slack.
+  expect(await asked).toBeNull();
+  const held = Date.now() - started;
+  expect(held).toBeGreaterThanOrEqual(BUSY_ASK_MS - 50);
+  expect(held).toBeLessThan(BUSY_ASK_MS + 2_000);
 });
 
 // A connection the client has replaced says nothing about the one that replaced it: a late

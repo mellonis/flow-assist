@@ -278,6 +278,10 @@ interface Pending {
   lost?: () => void;
 }
 
+// The bound on the `busy` ask (`serve --stop`/`serve --restart`'s guard): how long a
+// daemon that answers nothing may hold it before the ask gives up and speaks none.
+export const BUSY_ASK_MS = 2_000;
+
 export class SocketBrainClient implements BrainClient {
   private conn: ClientSocket | null = null;
   // Outbound frames not yet taken by the kernel. `sent` says how much of a frame the
@@ -530,24 +534,37 @@ export class SocketBrainClient implements BrainClient {
   }
   // What a kill of this daemon would end: the `busy` read, the daemon's own words over its
   // live work (`workInFlight`). `null` is a daemon that cannot say — one from before the
-  // verb answers the read with its readable refusal — and the caller's own rule (the
-  // old-daemon grace) turns that into silence, never a guess.
+  // verb answers the read with its readable refusal, or one that answers nothing at all —
+  // and the caller's own rule (the old-daemon grace) turns that into silence, never a guess.
   busyWork(): Promise<string[] | null> {
     return new Promise<string[] | null>((resolve) => {
       const n = ++this.seq;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      // One settlement for every door: the reply's, the connection's, or the bound below.
+      const settle = (running: string[] | null): void => {
+        if (timer) { clearTimeout(timer); timer = undefined; }
+        this.pending.delete(n);
+        resolve(running);
+      };
       const body = { n, op: 'busy' };
       this.pending.set(n, {
         body,
         take: (got) => {
           const running = (got as Partial<BusyWorkAnswer>).running;
-          resolve(Array.isArray(running) && running.every((w) => typeof w === 'string') ? running as string[] : null);
+          settle(Array.isArray(running) && running.every((w) => typeof w === 'string') ? running as string[] : null);
         },
         // A daemon from before the verb refuses by name; so does one stopping. Either way
         // this daemon cannot say what a kill would end, and the asker speaks none.
-        refused: () => resolve(null),
-        fail: () => resolve(null),
-        lost: () => resolve(null),
+        refused: () => settle(null),
+        fail: () => settle(null),
+        lost: () => settle(null),
       });
+      // The bound gives up at (BUSY_ASK_MS): a daemon that took the connection and answers
+      // nothing must not hold `serve --stop`'s guard open forever. Giving up speaks none —
+      // the same silence as every door above — never a guess at what a kill would end. Not
+      // unref'd: the command waits for this answer, and a timer that does not hold the
+      // loop could let it end without one.
+      timer = setTimeout(() => settle(null), BUSY_ASK_MS);
       this.push(body);
     });
   }
