@@ -997,6 +997,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return client.events((ev) => {
               if (ev.type === 'up') {
                 setConnection('up');
+                // A reconnected client re-asserts the screen it draws: the daemon cleared
+                // this peer's presence when the socket went, so an idle person who never
+                // left would otherwise lose the wheel after the hand-back clock.
+                endClaimedRef.current = null;
                 host.notify();
               } else if (ev.type === 'down') {
                 setConnection('down');

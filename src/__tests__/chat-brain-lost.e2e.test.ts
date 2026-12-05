@@ -21,6 +21,9 @@ afterEach(() => {
 function connectionStub(inner: BrainClient) {
   let state: ConnectionState = 'up';
   const listeners = new Set<(ev: BrainEvent) => void>();
+  // Every screen the chat re-asserts after a connection comes back: a flapped socket must
+  // claim its presence again, not keep drawing a conversation the daemon no longer sees.
+  const shows: Array<{ id: string; end?: boolean }> = [];
   const client = new Proxy(inner, {
     get(target, prop: string | symbol, receiver) {
       if (prop === 'connection') return state;
@@ -30,12 +33,19 @@ function connectionStub(inner: BrainClient) {
           return () => { listeners.delete(fn); };
         };
       }
+      if (prop === 'show') {
+        return (id: string, opts?: { end?: boolean }) => {
+          shows.push({ id, ...(opts?.end !== undefined ? { end: opts.end } : {}) });
+          return inner.show(id, opts);
+        };
+      }
       const value = Reflect.get(target, prop, receiver) as unknown;
       return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
     },
   }) as BrainClient;
   return {
     client,
+    shows,
     set(next: ConnectionState) {
       state = next;
       const ev: BrainEvent = next === 'up'
@@ -175,6 +185,29 @@ test('/skill keeps the dictated lost-brain line instead of its own send refusal'
   expect(ui.backend.lastFrame).toContain(BRAIN_GONE);
   expect(ui.backend.lastFrame).not.toContain('the send did not take');
   expect(model.requests).toHaveLength(0);
+  await ui.close();
+});
+
+test('a client whose socket flaps re-asserts the screen it draws', async () => {
+  const model = new ScriptedModel();
+  let control: ReturnType<typeof connectionStub> | null = null;
+  const ui = await bootApp(model, 100, 30, undefined, {}, {
+    brainClient: (local) => (control = connectionStub(local)).client,
+  });
+  await ui.press('F');
+  await settle();
+  // The chat claimed its screen on the way up.
+  const claimed = control!.shows.length;
+  expect(claimed).toBeGreaterThan(0);
+
+  control!.set('down');
+  await settle();
+  control!.set('up');
+  await settle();
+
+  // A reconnected client re-claims its presence: the daemon cleared it when the socket
+  // flapped, so a present-but-idle person would otherwise lose the wheel.
+  expect(control!.shows.length).toBeGreaterThan(claimed);
   await ui.close();
 });
 
