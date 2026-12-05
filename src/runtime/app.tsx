@@ -1256,6 +1256,13 @@ export async function renderApp(
           openChat: (t?: string) => (hostBase.store as { chat?: { openChat?: (t?: string) => void } } | undefined)?.chat?.openChat?.(t),
         };
         if (cmd?.run) {
+          // What the command answers the person is read from what `run` returns (a
+          // promise of it is awaited) or throws — never swallowed: silence after Enter
+          // reads as a hang. It is said through the same one-line toast `Unknown
+          // command:` speaks in. A `run` that acted returns nothing, and that silence
+          // is its success.
+          const say = (line: string) => { toast.showMessage(redactSecrets(line)); notify(); };
+          const failed = (e: unknown) => say(`command failed: ${cmd.name} — ${e instanceof Error ? e.message : String(e)}`);
           try {
             // A plugin command (`tracker:open`) forwards its `run(ctx, arg)` into a
             // plugin-specific ctx (TrackerCommandCtx). The base ctx carries only
@@ -1265,9 +1272,16 @@ export async function renderApp(
             // nav/modals; the host base closures stay on top (name collisions win
             // for the host — `showMessage` stays the toast, not a plugin no-op).
             const ctxForCmd = commandContextFor(cmd, ctx, apiMap as never);
-            cmd.run(ctxForCmd as never, arg);
-          } catch {
-            // A failing host command must not crash the shell.
+            const out = cmd.run(ctxForCmd as never, arg);
+            if (out && typeof (out as Promise<string | void>).then === 'function') {
+              void (out as Promise<string | void>).then((line) => { if (typeof line === 'string') say(line); }, failed);
+            } else if (typeof out === 'string') {
+              say(out);
+            }
+          } catch (e) {
+            // A throw is an answer too — `command failed:` says why — and never takes
+            // the shell down.
+            failed(e);
           }
         } else {
           // Base commands (BASE_COMMANDS) have no `run` — dispatch by name.

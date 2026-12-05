@@ -235,7 +235,7 @@ export const BTW_UNFINISHED_NOTE = 'only a finished aside can be forked — this
 
 // The app-glue dispatched to by the :ask command.
 interface AssistantCtx {
-  openChat?(text?: string): unknown;
+  openChat?(text?: string): void;
 }
 
 // config.plugins.assistant, as the chat reads it.

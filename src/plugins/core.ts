@@ -16,8 +16,8 @@ interface CoreCtx {
   onExit?(): void;
   back?(): void;
   clearCache?(): void;
-  runConfigCommand?(arg: string): unknown;
-  runCacheCommand?(arg: string): unknown;
+  runConfigCommand?(arg: string): void;
+  runCacheCommand?(arg: string): void;
   setHelpModal?(open: boolean): void;
 }
 

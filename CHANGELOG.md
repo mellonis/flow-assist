@@ -5,6 +5,12 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **A `:` command that cannot act says why.** A plugin command's `run` returns the one
+  line that answers the person — printed as the toast `Unknown command:` speaks in — or
+  a promise of one, which is awaited before its line is said; a throw (or a rejection)
+  is answered `command failed: <name> — <why>` instead of closing the line in silence —
+  silence after Enter reads as a hang. A command that did its work returns nothing, and
+  that silent success stays silent.
 - **The `:plugins` rows say what the daemon loaded.** Each row speaks for the daemon's
   half of a plugin: `the daemon: NOT loaded (skipped: <why>)` beside one its loader
   refused, in the loader's own reason (whole in the details); `brain-only — the daemon
