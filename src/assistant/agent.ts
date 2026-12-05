@@ -183,6 +183,12 @@ export interface AgentOpts {
   token?: string;
   onLive?: (delta: string) => void;
   onLiveCommit?: (content: string, isFinal: boolean) => void;
+  // The claim seat's say on a round that ends the turn without a tool call (the answer
+  // round): `null` — the draft stands exactly as written; `{ answer }` — THIS text is
+  // the answer; `{ bounce }` — the round is not the answer at all and the bounce goes
+  // to the model as the person's voice for another round. Absent: every draft stands as
+  // written.
+  claimReview?: (draft: string) => Promise<{ answer: string } | { bounce: string } | null>;
   onReasoning?: (chunk: string) => void;
   // `info.input` names the tool whose earlier result the call takes as its input (a
   // def's `resultInput`, run_command's `stdinFrom`), `info.inputId` that call's id — the
@@ -1123,15 +1129,35 @@ export async function agentChat(
         lastStep = step.length > 80 ? `${step.slice(0, 79)}…` : step;
       }
       if (!r.toolCalls.length) {
+        // The claim seat's say on this round (`opts.claimReview`): the draft stands
+        // exactly as written (`null`), THIS text is the answer (`{ answer }`), or the
+        // round is not the answer at all — the bounce goes to the model as the
+        // person's voice and the turn continues (`{ bounce }`).
+        const review = opts.claimReview ? await opts.claimReview(roundContent) : null;
+        if (review && 'bounce' in review) {
+          // The round is not the answer: what it wrote is a step of the turn (the
+          // rows and the journal keep it), and the model is asked again with the
+          // bounce in the person's voice after it — the pattern the tool call written
+          // as text above walks.
+          process += roundContent;
+          if (opts.onLiveCommit) opts.onLiveCommit(roundContent, false);
+          else if (roundContent) onProcess?.(roundContent);
+          current.push({ role: 'assistant', content: roundContent });
+          // The round's reported size covers what it wrote; the line below joins after it.
+          if (r.usage) usageAt = current.length;
+          current.push({ role: 'user', content: review.bounce });
+          continue;
+        }
         // Final round — the answer: already shown live via onLive, fix it as the
         // content. If the caller does not use onLiveCommit, fall back to chunked
-        // onDelta (old behavior) so the agentic API stays compatible.
-        content = roundContent;
+        // onDelta (old behavior) so the agentic API stays compatible. The fixed text
+        // is what commits and what the rows settle on — once.
+        content = review ? review.answer : roundContent;
         answered = true;
-        current.push({ role: 'assistant', content: roundContent });
-        if (opts.onLiveCommit) opts.onLiveCommit(roundContent, true);
+        current.push({ role: 'assistant', content });
+        if (opts.onLiveCommit) opts.onLiveCommit(content, true);
         else if (typeof opts.onDelta === 'function') {
-          for (const p of roundContent.match(/.{1,8}/gs) ?? []) {
+          for (const p of content.match(/.{1,8}/gs) ?? []) {
             (opts.onDelta as (d: string) => void)(p);
             await new Promise((resolve) => setTimeout(resolve, 0));
           }

@@ -17,6 +17,7 @@ import { baseModel, modelWindow } from './model-roles.js';
 import { retryClock, retryLabel, type RetryInfo } from './llm-retry.js';
 import { pushHistory } from './prompt-history.js';
 import { decideBatch, recallLimits, type RecallSource } from './recall.js';
+import { claimShaped, latestVerdict, nameVerdict } from './reviews.js';
 import { screenBlock } from './screen-context.js';
 import { addCalls, addReasoning, callRun, endRound, startsWithNext, type CallRun, type TurnPart } from './step.js';
 import { STOPPED_TURN, budgetNudge, budgetTurn, failedTurn, joinSystem, languageDirective, loopTurn, projectBlock, roundCapTurn, summaryBlock, systemParts } from './system-prompt.js';
@@ -402,6 +403,18 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       systemPrompt: sysParts ? () => chatSystem(sysParts, true) : workerSystem,
       // 0 reaches the loop as no cap, not as a fall back to `ai.maxRounds`.
       ...(shape.taskCap ? { maxRounds: taskRoundsOf(cfg.ai) } : {}),
+      // The claim seat's say on the round that would be the answer (./agent.ts): a
+      // claim-shaped draft is fixed to name the verdict the session record holds —
+      // read only from the record (`latestVerdict`), never parsed from an answer. The
+      // seat is `ai.reviewer`, read here where the turn's other `ai.*` settings go:
+      // 'off', or a key not set, leaves every draft exactly as the model wrote it.
+      // 'ask' is read exactly as 'on' on the record hit — naming a verdict the record
+      // already holds costs no run and needs no question.
+      claimReview: async (draft: string) => {
+        if ((ai.reviewer ?? 'off') === 'off' || !claimShaped(draft)) return null;
+        const v = latestVerdict(c);
+        return v ? { answer: `${draft}\n\n${nameVerdict(v, v.from)}` } : null;
+      },
       // A line about the turn itself (a tool call the model wrote as text), a
       // note in the conversation where it happened.
       onNote: (text: string, detail?: { markup?: string }) => {
