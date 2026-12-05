@@ -2,6 +2,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { ScriptedModel, bootApp, settle } from './helpers/scripted';
 import { keyGlyph } from '../playback/keys.js';
+import { cellWidth } from '../cells.js';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -170,4 +171,46 @@ test('the empty log keeps its message, and a 3-row frame shows a scrollbar witho
   expect(huge.backend.lastFrame).toContain('╭─ Log · 40');
   expect(shown(huge.backend.lastFrame).length).toBe(40);
   huge.app.unmount();
+});
+
+test('an open log holds the keyboard', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  fillLog(ui);
+  await ui.press('L');
+  const start = topLine(ui.backend.lastFrame)!;
+  // `:` over the open log opens nothing: the modal swallows the keyboard the way
+  // `:help` does, so no command line can take the window's keys.
+  await ui.press(':');
+  await ui.type('m');
+  expect(ui.backend.lastFrame).not.toMatch(/: m/);
+  expect(ui.backend.lastFrame).toContain('╭─ Log');
+  // A key the window owns still scrolls it, and the closing keys still close it.
+  await ui.press('up');
+  expect(topLine(ui.backend.lastFrame)).toBe(start - 1);
+  await ui.press('q');
+  expect(ui.backend.lastFrame).not.toContain('╭─ Log');
+  ui.app.unmount();
+});
+
+test("the log's hint fits its frame — the full line where it fits, the compact below", async () => {
+  const CAP = { upDown: `${keyGlyph('up')}${keyGlyph('down')}`, page: `${keyGlyph('pageup')}/${keyGlyph('pagedown')}`, esc: keyGlyph('escape') };
+  const full = `${CAP.upDown} a line · ${CAP.page} a page · the wheel · Home/End · ${CAP.esc} close`;
+  const compact = `${CAP.upDown} line · ${CAP.page} page · the wheel · ${CAP.esc} close`;
+  // The threshold is the full line's own width, in the frame's inner cells (the
+  // frame is 7/10 of the terminal, less the border and the padding around the rows).
+  const fullCells = cellWidth(full);
+  expect(fullCells).toBe(63);
+  expect(Math.floor(96 * 0.7) - 4).toBe(fullCells); // the last width that shows it whole
+  const wide = await bootApp(new ScriptedModel(), 96, 22);
+  fillLog(wide, 3);
+  await wide.press('L');
+  expect(wide.backend.lastFrame).toContain(full);
+  expect(wide.backend.lastFrame).not.toContain(compact);
+  wide.app.unmount();
+  const narrow = await bootApp(new ScriptedModel(), 95, 22);
+  fillLog(narrow, 3);
+  await narrow.press('L');
+  expect(narrow.backend.lastFrame).toContain(compact);
+  expect(narrow.backend.lastFrame).not.toContain(full);
+  narrow.app.unmount();
 });

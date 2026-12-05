@@ -34,12 +34,12 @@ export function buildLogPlugin({ renders, config, make }: BuildLogParams): Plugi
     components: {
       // The log modal — fully self-sufficient: owns its state (open/closed) and input.
       // Opened by the host via host.store.log.openLog() (from the monolithic dispatcher
-      // keys.log), closed by l/q/Esc. The window scrolls on flowtty's ScrollBox — the
-      // wheel and PgUp/PgDn are the box's own, ↑/↓/Home/End the window view's — and
-      // every one of them is heard before this handler is ever asked, so the handler
-      // consumes only the closing keys and leaves every scrolling key alone. Registers
-      // a consumer: priority 100 when open, 0 otherwise — so a closed modal intercepts
-      // nothing, while an open one eats input like the monolithic branch.
+      // keys.log), closed by l/q/Esc. While it is open the modal holds the keyboard the
+      // way `:help` does: closing keys close it, the keys the window scrolls with pass
+      // to the ScrollBox (the wheel, PgUp/PgDn) and the window view's own arrows and
+      // ends beneath, and every other key is swallowed. Registers a consumer: priority
+      // 100 when open, 0 otherwise — so a closed modal intercepts nothing, while an open
+      // one eats input like the monolithic branch.
       log: (api) => {
         const { ui, host } = api as PluginApi;
         return function LogModal() {
@@ -71,9 +71,11 @@ export function buildLogPlugin({ renders, config, make }: BuildLogParams): Plugi
                 setLogModal(false);
                 return true;
               }
-              // Every scrolling key passes: the act reaches the window's ScrollBox
-              // (the wheel, PgUp/PgDn) or its handle (↑/↓/Home/End) beneath.
-              return false;
+              // The window's own keys pass to the act waiting beneath them (the box's
+              // own, or the view's handle); every other key belongs to the open modal
+              // and is swallowed with it.
+              if (['up', 'down', 'pageup', 'pagedown', 'home', 'end', 'wheelup', 'wheeldown'].includes(key.name)) return false;
+              return true;
             },
           });
           // Publish the API to the host so it can open the modal from the monolith.

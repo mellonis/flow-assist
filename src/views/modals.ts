@@ -4224,16 +4224,24 @@ export function renderLogModal({
   });
   const m = theme?.log ?? {};
   const title = logs.length ? `Log · ${logs.length}` : 'Log';
+  // Two hint widths, as the family trims its rows: the full line names every step of
+  // every key; on a frame too narrow for it the compact line names the keys still —
+  // minus the ends, which act at every width. The threshold is the full line's width
+  // in the frame's inner cells: a hint cut mid-promise says less than the short line
+  // whole.
+  const frameW = Math.max(40, Math.floor(width * 0.7));
+  const hintFull = `${CAP.upDown} a line · ${CAP.page} a page · the wheel · Home/End · ${CAP.esc} close`;
+  const hint = cellWidth(hintFull) <= frameW - 4 ? hintFull : `${CAP.upDown} line · ${CAP.page} page · the wheel · ${CAP.esc} close`;
   return h(Box, overlay(width, height),
     // As tall as what it holds: a fixed frame would leave two lines sitting in a box made for forty.
-    h(Box, frame(m, title, { width: Math.max(40, Math.floor(width * 0.7)), maxHeight: height - 4, paddingY: 1, gap: 1 }),
+    h(Box, frame(m, title, { width: frameW, maxHeight: height - 4, paddingY: 1, gap: 1 }),
       // The lines scroll inside the frame; the scrollbar is how a person learns the
       // log goes on above and below. Each line keeps its own row and its own colour.
       h(ScrollBox, { flexGrow: 1, flexShrink: 1, flexDirection: 'column', scrollbar: true, ref: box, onScroll: (_o: number, x: ScrollMetrics) => see(x), onMetrics: see },
         logs.length
           ? logs.map((line, index) => h(Box, { key: index, flexDirection: 'row' }, logLine(line, m, theme?.base?.danger, theme?.chat?.bgAccent)))
           : h(Text, { dim: true }, 'Nothing has happened yet — tool calls, background tasks and errors land here.')),
-      h(Text, { dim: true, selectable: false }, `${CAP.upDown} a line · ${CAP.page} a page · the wheel · Home/End · ${CAP.esc} close`),
+      h(Text, { dim: true, selectable: false }, hint),
     ),
   );
 }
