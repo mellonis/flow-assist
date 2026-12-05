@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -116,6 +116,17 @@ const isMemoryData = (v: unknown): v is MemoryData => {
     && typeof (r as { text?: unknown }).text === 'string';
   return Array.isArray(d.global) && d.global.every(row) && Array.isArray(d.project) && d.project.every(row) && typeof d.projectLabel === 'string';
 };
+
+// A schedule row a reply must carry whole: a malformed list is refused, never drawn with
+// holes (the same rule as the engine state and the job rows).
+const isScheduleRows = (v: unknown): v is ScheduleRow[] => Array.isArray(v) && v.every((row) => {
+  if (!row || typeof row !== 'object') return false;
+  const r = row as { id?: unknown; line?: unknown; tz?: unknown; agentFile?: unknown; project?: unknown; enabled?: unknown; draftSeed?: unknown; nextAt?: unknown };
+  return typeof r.id === 'string' && typeof r.line === 'string' && typeof r.tz === 'string'
+    && typeof r.agentFile === 'string' && typeof r.project === 'string' && typeof r.enabled === 'boolean'
+    && (r.draftSeed === undefined || typeof r.draftSeed === 'string')
+    && (r.nextAt === undefined || r.nextAt === null || typeof r.nextAt === 'string');
+});
 
 const isEngineState = (v: unknown): v is EngineState => {
   if (!v || typeof v !== 'object') return false;
@@ -560,6 +571,57 @@ export class SocketBrainClient implements BrainClient {
         body,
         read: true,
         take: (got) => resolve((got.runs as RunRow[] | undefined) ?? []),
+        fail: reject,
+        lost: () => { /* a read is asked again on the next connection */ },
+      });
+      this.push(body);
+    });
+  }
+
+  // A schedule's add is an action: its reply names the id, and a frame that dies with the
+  // connection is never repeated (a second add is another schedule, not the one asked for).
+  // The refusal is the brain's own words — a bad line, zone, project or trust record.
+  scheduleAdd(spec: ScheduleSpec): Promise<{ ok: true; id: string } | { refused: string }> {
+    return new Promise<{ ok: true; id: string } | { refused: string }>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'scheduleAdd', spec };
+      this.pending.set(n, {
+        body,
+        take: (got) => {
+          if (typeof got.id !== 'string' || !got.id) {
+            resolve({ refused: 'scheduleAdd: the daemon answered without an id' });
+            return;
+          }
+          resolve({ ok: true, id: got.id });
+        },
+        refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'scheduleAdd: the daemon refused the request' }),
+        fail: (e) => resolve({ refused: `scheduleAdd: ${e.message}` }),
+        lost: () => resolve({ refused: 'scheduleAdd: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+
+  scheduleRemove(id: string): Promise<WriteOutcome> {
+    return this.writeOp('scheduleRemove', { op: 'scheduleRemove', id });
+  }
+
+  // The registry is a READ: a drop asks the daemon again, and the answer is what the file
+  // holds then. A reply without whole rows is refused, never shown as "no schedules".
+  scheduleList(): Promise<ScheduleRow[]> {
+    return new Promise<ScheduleRow[]>((resolve, reject) => {
+      const n = ++this.seq;
+      const body = { n, op: 'scheduleList' };
+      this.pending.set(n, {
+        body,
+        read: true,
+        take: (got) => {
+          if (!isScheduleRows(got.schedules)) {
+            reject(new Error('scheduleList: the daemon answered without the schedules'));
+            return;
+          }
+          resolve(got.schedules);
+        },
         fail: reject,
         lost: () => { /* a read is asked again on the next connection */ },
       });

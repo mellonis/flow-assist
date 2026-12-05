@@ -1,0 +1,601 @@
+// Schedules: one cron-subset line and a zone id per entry, the registry the daemon reads
+// before every tick, and the occurrence model that turns a line into planned instants. A
+// schedule slot is named by `schedule:<id>@<plannedAt ISO>`, the same key the runs ledger
+// and the dedupe registry use; a missed window packs into ONE catch-up run whose facts
+// name every planned instant, and the occurrence marks its instants consumed before the
+// run's first turn (the dedupe registry's record-first law).
+//
+// The registry lives in the daemon's own state (`<host state>/pipelines/schedules.json`,
+// 0600, resolved on every call): the person's CLI writes it, the daemon reads it each
+// tick. A registry that cannot be read is NOT an empty one — a tick fires nothing and an
+// add or a remove refuses rather than overwrite what it could not see.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { hostStateDir, inModelShell } from '../config/load.js';
+import { findAgents, resolveAgent, type PluginAgentSource } from './agent-find.js';
+import { recordAgentStart } from './agent-trust.js';
+import { catchupFacts, plannedFacts } from './catchup.js';
+import { pipelineBounds, pipelineClock } from './pipeline-runs.js';
+import { appendRun, forgetDedupe, readRuns, recordDedupeMany, seenDedupe, stampDedupeSession } from './runs-ledger.js';
+import { redactSecrets } from './secrets.js';
+import { dirAllowed, realOf } from './shell.js';
+import type { PipelineLaunchOutcome, PipelineLaunchSpec, RunRow, ScheduleRow, ScheduleSpec } from '../server/protocol.js';
+
+// The registry's own file, under the daemon's state directory. Resolved on every call: an
+// import-time path would pin the person's own state in a test.
+export const schedulesPath = (): string => path.join(hostStateDir(), 'pipelines', 'schedules.json');
+
+// The line's five fields, parsed and expanded: one sorted list per field, and whether the
+// day-of-month or day-of-week field was a bare `*` (the POSIX OR rule needs both).
+export interface CronSchedule {
+  minutes: number[];
+  hours: number[];
+  days: number[];
+  months: number[];
+  weekdays: number[];
+  domAny: boolean;
+  dowAny: boolean;
+}
+export type ParsedScheduleLine = { ok: true; cron: CronSchedule } | { refused: string };
+
+const FIELD_NAMES: ReadonlyArray<{ name: string; min: number; max: number }> = [
+  { name: 'minute', min: 0, max: 59 },
+  { name: 'hour', min: 0, max: 23 },
+  { name: 'day of month', min: 1, max: 31 },
+  { name: 'month', min: 1, max: 12 },
+  { name: 'day of week', min: 0, max: 6 },
+];
+
+const range = (min: number, max: number): number[] => Array.from({ length: max - min + 1 }, (_, i) => min + i);
+
+// One field of the pinned grammar: `*`, `*/n`, a bare value, a range `a-b`, and lists of
+// those. Anything else — a sixth field, a step on a range, an empty list entry — refuses by
+// name, so a typo never becomes a schedule that silently never fires.
+function parseField(text: string, name: string, min: number, max: number): { values: number[]; any: boolean } | { refused: string } {
+  const fail = (why: string) => ({ refused: `${name}: ${why} (the line is \`minute hour day-of-month month day-of-week\`)` });
+  if (!text) return fail('the field is empty');
+  const values = new Set<number>();
+  let any = text === '*';
+  for (const part of text.split(',')) {
+    if (!part) return fail('an empty list entry');
+    if (part === '*') {
+      for (const v of range(min, max)) values.add(v);
+      continue;
+    }
+    if (part.startsWith('*/')) {
+      const step = Number(part.slice(2));
+      if (!Number.isInteger(step) || step < 1) return fail(`"${part}" is not a step`);
+      for (let v = min; v <= max; v += step) values.add(v);
+      continue;
+    }
+    const dash = part.indexOf('-');
+    if (dash > 0) {
+      if (part.indexOf('-', dash + 1) !== -1) return fail(`"${part}" is not a range`);
+      const a = Number(part.slice(0, dash));
+      const b = Number(part.slice(dash + 1));
+      if (!Number.isInteger(a) || !Number.isInteger(b)) return fail(`"${part}" is not a range`);
+      if (a < min || a > max) return fail(`${a} is out of range ${min}-${max}`);
+      if (b < min || b > max) return fail(`${b} is out of range ${min}-${max}`);
+      if (a > b) return fail(`"${part}" ends before it starts`);
+      for (let v = a; v <= b; v++) values.add(v);
+      continue;
+    }
+    if (!/^\d+$/.test(part)) return fail(`"${part}" is not a value, a range or \`*\``);
+    const v = Number(part);
+    if (v < min || v > max) return fail(`${v} is out of range ${min}-${max}`);
+    values.add(v);
+  }
+  if (!values.size) return fail('no value in it');
+  return { values: [...values].sort((a, b) => a - b), any };
+}
+
+// The line as the pinned grammar reads it: `m h dom mon dow`, no seconds.
+export function parseScheduleLine(line: string): ParsedScheduleLine {
+  const fields = (line ?? '').trim().split(/\s+/).filter(Boolean);
+  if (fields.length !== 5) {
+    return { refused: `a schedule line is five fields \`m h dom mon dow\` (no seconds) — got ${fields.length}` };
+  }
+  const parsed: Array<{ values: number[]; any: boolean }> = [];
+  for (let i = 0; i < 5; i++) {
+    const got = parseField(fields[i]!, FIELD_NAMES[i]!.name, FIELD_NAMES[i]!.min, FIELD_NAMES[i]!.max);
+    if ('refused' in got) return { refused: `bad schedule line "${line}" — ${got.refused}` };
+    parsed.push(got);
+  }
+  return {
+    ok: true,
+    cron: {
+      minutes: parsed[0]!.values,
+      hours: parsed[1]!.values,
+      days: parsed[2]!.values,
+      months: parsed[3]!.values,
+      weekdays: parsed[4]!.values,
+      domAny: parsed[2]!.any,
+      dowAny: parsed[4]!.any,
+    },
+  };
+}
+
+// A time zone the host can do arithmetic in: an Intl zone id such as `Europe/Moscow`.
+export function validateZone(tz: string): string | null {
+  if (typeof tz !== 'string' || !tz.trim()) return 'a time zone is required';
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz.trim() });
+    return null;
+  } catch {
+    return `unknown time zone "${tz}" — use a zone id like Europe/Moscow`;
+  }
+}
+
+// The zone's wall clock at one instant, to the minute.
+interface Wall { y: number; m: number; d: number; hour: number; minute: number }
+const formatters = new Map<string, Intl.DateTimeFormat>();
+function wallOf(tz: string, at: number): Wall {
+  let format = formatters.get(tz);
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-GB', {
+      timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    });
+    formatters.set(tz, format);
+  }
+  const parts = format.formatToParts(new Date(at));
+  const get = (type: string): number => Number(parts.find((p) => p.type === type)?.value);
+  return { y: get('year'), m: get('month'), d: get('day'), hour: get('hour'), minute: get('minute') };
+}
+
+const sameWall = (a: Wall, b: Wall): boolean =>
+  a.y === b.y && a.m === b.m && a.d === b.d && a.hour === b.hour && a.minute === b.minute;
+
+// The zone's offset at an instant, to the minute: the wall clock read as if it were UTC,
+// less the instant itself.
+function offsetAt(tz: string, at: number): number {
+  const wall = wallOf(tz, at);
+  return Date.UTC(wall.y, wall.m - 1, wall.d, wall.hour, wall.minute) - Math.floor(at / 60_000) * 60_000;
+}
+
+// The instant a wall clock names in the zone: the offset is guessed from the naive stamp
+// and refined once. A wall time a spring-forward skipped has no instant — null, so the
+// occurrence is simply absent that day; an autumn overlap keeps the earlier instant.
+function instantOfWall(tz: string, wall: Wall): number | null {
+  const naive = Date.UTC(wall.y, wall.m - 1, wall.d, wall.hour, wall.minute);
+  const first = naive - offsetAt(tz, naive);
+  const second = naive - offsetAt(tz, first);
+  const found: number[] = [];
+  for (const guess of [first, second]) {
+    if (sameWall(wallOf(tz, guess), wall)) found.push(guess);
+  }
+  return found.length ? Math.min(...found) : null;
+}
+
+const minuteOfDay = (hour: number, minute: number): number => hour * 60 + minute;
+
+function dayMatches(cron: CronSchedule, y: number, m: number, d: number): boolean {
+  if (!cron.months.includes(m)) return false;
+  const dom = cron.days.includes(d);
+  const dow = cron.weekdays.includes(new Date(Date.UTC(y, m - 1, d)).getUTCDay());
+  if (cron.domAny && cron.dowAny) return true;
+  if (cron.domAny) return dow;
+  if (cron.dowAny) return dom;
+  // POSIX: with both restricted, a day matching either field is a match.
+  return dom || dow;
+}
+
+// The candidate wall-clock minutes of one day, the line's own order.
+function candidateMinutes(cron: CronSchedule): Array<{ hour: number; minute: number }> {
+  const out: Array<{ hour: number; minute: number }> = [];
+  for (const hour of cron.hours) for (const minute of cron.minutes) out.push({ hour, minute });
+  return out.sort((a, b) => minuteOfDay(a.hour, a.minute) - minuteOfDay(b.hour, b.minute));
+}
+
+// How far ahead an occurrence is looked for. A line with no real date (31 February) never
+// matches; five years is a bound no honest line reaches, and the add refuses a null next.
+const HORIZON_DAYS = 366 * 5;
+
+// The first planned instant strictly after `afterMs`, on the zone's wall.
+export function nextInstant(cron: CronSchedule, tz: string, afterMs: number): number | null {
+  const start = wallOf(tz, afterMs);
+  const minutes = candidateMinutes(cron);
+  for (let offset = 0; offset < HORIZON_DAYS; offset++) {
+    const day = new Date(Date.UTC(start.y, start.m - 1, start.d + offset));
+    const y = day.getUTCFullYear();
+    const m = day.getUTCMonth() + 1;
+    const d = day.getUTCDate();
+    if (!dayMatches(cron, y, m, d)) continue;
+    for (const { hour, minute } of minutes) {
+      const at = instantOfWall(tz, { y, m, d, hour, minute });
+      if (at !== null && at > afterMs) return at;
+    }
+  }
+  return null;
+}
+
+// Every planned instant in `[fromMs, toMs]`, on the zone's wall — the window a tick
+// catches up on. Sorted ascending, and a wall time the zone repeated is one occurrence
+// (`instantOfWall` keeps the earlier one).
+export function instantsBetween(cron: CronSchedule, tz: string, fromMs: number, toMs: number): number[] {
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs > toMs) return [];
+  const start = wallOf(tz, fromMs);
+  const end = wallOf(tz, toMs);
+  const minutes = candidateMinutes(cron);
+  const out: number[] = [];
+  for (let offset = 0; offset < HORIZON_DAYS; offset++) {
+    const day = new Date(Date.UTC(start.y, start.m - 1, start.d + offset));
+    const y = day.getUTCFullYear();
+    const m = day.getUTCMonth() + 1;
+    const d = day.getUTCDate();
+    // Past the local day the window ends on, no instant can still be inside it.
+    if (y > end.y || (y === end.y && m > end.m) || (y === end.y && m === end.m && d > end.d)) break;
+    if (!dayMatches(cron, y, m, d)) continue;
+    for (const { hour, minute } of minutes) {
+      const at = instantOfWall(tz, { y, m, d, hour, minute });
+      if (at !== null && at >= fromMs && at <= toMs) out.push(at);
+    }
+  }
+  return out.sort((a, b) => a - b);
+}
+
+// ─── the registry ───────────────────────────────────────────────────────────
+
+const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+
+function isStored(v: unknown): v is ScheduleRow {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const r = v as Record<string, unknown>;
+  if (!isText(r.id) || !isText(r.line) || !isText(r.tz) || !isText(r.agentFile) || !isText(r.project)) return false;
+  if (typeof r.enabled !== 'boolean') return false;
+  if (r.draftSeed !== undefined && typeof r.draftSeed !== 'string') return false;
+  if (r.nextAt !== undefined && r.nextAt !== null && (typeof r.nextAt !== 'string' || Number.isNaN(Date.parse(r.nextAt)))) return false;
+  return true;
+}
+
+interface Registry { unreadable: boolean; rows: ScheduleRow[] }
+
+// The registry as one read found it. A missing file is an empty registry; a file that does
+// not parse or holds a row the shape cannot read is UNREADABLE — never quietly empty.
+function readRegistry(): Registry {
+  let raw: string;
+  try { raw = fs.readFileSync(schedulesPath(), 'utf8'); }
+  catch (e) { return { unreadable: (e as NodeJS.ErrnoException).code !== 'ENOENT', rows: [] }; }
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed) || !parsed.every(isStored)) return { unreadable: true, rows: [] };
+    return {
+      unreadable: false,
+      rows: parsed.map((r) => ({
+        id: r.id, line: r.line, tz: r.tz, agentFile: r.agentFile, project: r.project,
+        ...(r.draftSeed !== undefined ? { draftSeed: r.draftSeed } : {}),
+        enabled: r.enabled,
+        nextAt: r.nextAt ?? null,
+      })),
+    };
+  } catch {
+    return { unreadable: true, rows: [] };
+  }
+}
+
+// A private file written whole: a temp beside it, renamed over it (the trust records' rule).
+function writeRegistry(rows: readonly ScheduleRow[]): void {
+  const file = schedulesPath();
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(rows, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+  fs.renameSync(tmp, file);
+}
+
+const registryUnreadable = (verb: string): string =>
+  `${verb}: the schedules registry ${schedulesPath()} cannot be read — nothing is written`;
+
+// Every schedule as the registry holds it, oldest first. An unreadable registry is a
+// failure, never an empty list: a screen that showed none would hide the schedules it
+// could not read.
+export function listSchedules(): ScheduleRow[] {
+  const { unreadable, rows } = readRegistry();
+  if (unreadable) throw new Error(`the schedules registry ${schedulesPath()} cannot be read`);
+  return rows;
+}
+
+// What an add reads of its host: the live config (for `shell.roots`) and the plugin agent
+// files it may offer (a brain has them; the person's CLI loads no plugin code).
+export interface ScheduleEnv {
+  config: () => Record<string, unknown>;
+  agentPlugins?: () => readonly PluginAgentSource[];
+}
+
+// The project a schedule starts in, held to the shell's roots by real path — the same rule
+// a launch takes, asked before the person's act is recorded so a typo is refused at once.
+function projectOf(config: Record<string, unknown>, raw: string): { path: string } | { refused: string } {
+  if (!raw.trim()) return { refused: 'scheduleAdd: bad project — a project directory is required' };
+  const abs = realOf(path.resolve(raw));
+  if (!dirAllowed(config as Parameters<typeof dirAllowed>[0], abs)) {
+    return { refused: `scheduleAdd: bad project ${raw} — not a directory the shell may start in (shell.roots)` };
+  }
+  return { path: abs };
+}
+
+// Adding a schedule is the person's act: it records trust in the named agent file (the
+// `plugins trust` precedent), then writes the entry with its next planned instant. Every
+// refusal is named, and nothing is written behind one.
+export function addSchedule(env: ScheduleEnv, spec: ScheduleSpec): { ok: true; id: string } | { refused: string } {
+  if (!spec || typeof spec !== 'object') return { refused: 'scheduleAdd: a schedule spec is required' };
+  if (!isText(spec.line)) return { refused: 'scheduleAdd: a schedule line is required' };
+  if (!isText(spec.tz)) return { refused: 'scheduleAdd: a time zone is required' };
+  if (!isText(spec.agentFile)) return { refused: 'scheduleAdd: an agent file is required' };
+  if (!isText(spec.project)) return { refused: 'scheduleAdd: bad project — a project directory is required' };
+  if (typeof spec.enabled !== 'boolean') return { refused: 'scheduleAdd: enabled must be true or false' };
+  if (spec.draftSeed !== undefined && typeof spec.draftSeed !== 'string') return { refused: 'scheduleAdd: the draft seed must be text' };
+
+  // A command the model runs is not the person, and adding a schedule records trust in an
+  // agent file — the model may not write that record (`agent-trust.ts`).
+  if (inModelShell()) {
+    return { refused: 'scheduleAdd: a command the assistant runs cannot add a schedule — the person adds it at their own terminal' };
+  }
+  const zone = validateZone(spec.tz);
+  if (zone) return { refused: `scheduleAdd: ${zone}` };
+  const parsed = parseScheduleLine(spec.line);
+  if ('refused' in parsed) return { refused: `scheduleAdd: ${parsed.refused}` };
+  const config = env.config();
+  const project = projectOf(config, spec.project);
+  if ('refused' in project) return project;
+
+  const found = findAgents({
+    config: config as Parameters<typeof findAgents>[0]['config'],
+    cwd: project.path,
+    plugins: env.agentPlugins?.() ?? [],
+  });
+  const hit = resolveAgent(spec.agentFile, found);
+  if (!hit.ok) return { refused: `scheduleAdd: unknown agent file ${spec.agentFile} — ${hit.message}` };
+  const agent = hit.agent;
+  const required = agent.params.filter((p) => !p.optional).map((p) => p.name);
+  if (required.length) {
+    return { refused: `scheduleAdd: agent file @${agent.id} needs parameters (${required.join(', ')}) — a scheduled run fills none` };
+  }
+  // A plugin's file follows the plugin (it is found only while the plugin is trusted), so
+  // it has no record; a project's or a person's records the content the person schedules.
+  if (agent.source.kind !== 'plugin' && !recordAgentStart(agent)) {
+    return { refused: `scheduleAdd: the trust record for @${agent.id} could not be written — the schedule is not added` };
+  }
+
+  const { unreadable, rows } = readRegistry();
+  if (unreadable) return { refused: registryUnreadable('scheduleAdd') };
+  const next = nextInstant(parsed.cron, spec.tz, pipelineClock.now());
+  if (next === null) return { refused: `scheduleAdd: the line "${spec.line}" never matches a real date in ${spec.tz}` };
+  const id = crypto.randomUUID();
+  rows.push({
+    id,
+    line: spec.line.trim(),
+    tz: spec.tz.trim(),
+    agentFile: spec.agentFile,
+    project: project.path,
+    ...(spec.draftSeed !== undefined ? { draftSeed: redactSecrets(spec.draftSeed) } : {}),
+    enabled: spec.enabled,
+    nextAt: new Date(next).toISOString(),
+  });
+  try { writeRegistry(rows); } catch (e) {
+    return { refused: `scheduleAdd: the schedules registry could not be written: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  return { ok: true, id };
+}
+
+// Removing one schedule is a write of the whole registry; an id the file does not hold is
+// refused by name, never a quiet success.
+export function removeSchedule(id: string): { ok: true } | { refused: string } {
+  if (!isText(id)) return { refused: 'scheduleRemove: an id is required' };
+  const { unreadable, rows } = readRegistry();
+  if (unreadable) return { refused: registryUnreadable('scheduleRemove') };
+  const kept = rows.filter((r) => r.id !== id);
+  if (kept.length === rows.length) return { refused: `scheduleRemove: no schedule ${id}` };
+  try { writeRegistry(kept); } catch (e) {
+    return { refused: `scheduleRemove: the schedules registry could not be written: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  return { ok: true };
+}
+
+// ─── the tick ───────────────────────────────────────────────────────────────
+
+// A run that comes due within this grace of its planned instant was not missed by a
+// sleeping machine; one older than it was, and its row says `caughtUp`. The daemon's tick
+// is far inside it, so an ordinary fire is never stamped as a catch-up.
+export const CATCHUP_GRACE_MS = 5 * 60_000;
+
+// The claim a catch-up writes for the slots its run covers before the run exists: each
+// reservation carries the run's own dedupe key, and the run's session id is stamped over it
+// when the launch answers. The dedupe registry's record-first law is what stops a crash
+// between the fire and the registry's own write from re-firing a slot the run already
+// covered; a reservation whose run never started is released by the next tick.
+
+// A refused fire is a ledger row with no run behind it: the verdict union stays closed, and
+// the word `refused:` in the summary is what the history and a reader see.
+function refusalRow(sourceKey: string, dedupeKey: string, reason: string): RunRow {
+  const at = new Date().toISOString();
+  return { sourceKey, dedupeKey, startedAt: at, endedAt: at, verdict: 'cancelled', summary: `refused: ${reason}`, deferrals: [] };
+}
+
+const alreadySaid = (sourceKey: string, dedupeKey: string): boolean =>
+  readRuns(sourceKey).some((r) => r.dedupeKey === dedupeKey && (r.summary ?? '').startsWith('refused:'));
+
+// What the tick needs of its brain: the live config, the launch seam, and a line's way out.
+export interface ScheduleHost {
+  config: () => Record<string, unknown>;
+  launch: (spec: PipelineLaunchSpec) => PipelineLaunchOutcome | Promise<PipelineLaunchOutcome>;
+  log: (line: string) => void;
+  now?: () => number;
+}
+
+// One schedule's tick for the daemon: read the registry, find every planned instant from
+// each entry's `nextAt` through now, and fire ONE run per entry. The engine holds no
+// schedule state of its own — the registry and the dedupe claims are the state, so a
+// daemon restart continues the same window.
+export class ScheduleEngine {
+  private ticking = false;
+
+  constructor(private readonly host: ScheduleHost) {}
+
+  async tick(): Promise<void> {
+    // A tick that is still launching must not overlap the next interval's.
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      const now = (this.host.now ?? pipelineClock.now)();
+      const { unreadable, rows } = readRegistry();
+      if (unreadable) {
+        this.say(`schedules: the registry ${schedulesPath()} cannot be read — no schedule fires`);
+        return;
+      }
+      const bounds = pipelineBounds(this.host.config());
+      let changed = false;
+      for (const row of rows) {
+        if (!row.enabled) continue;
+        const from = row.nextAt ? Date.parse(row.nextAt) : NaN;
+        if (!Number.isFinite(from) || from > now) continue;
+        const parsed = parseScheduleLine(row.line);
+        if ('refused' in parsed) { this.say(`schedule ${row.id}: ${parsed.refused} — not fired`); continue; }
+        const zone = validateZone(row.tz);
+        if (zone) { this.say(`schedule ${row.id}: ${zone} — not fired`); continue; }
+
+        const due = instantsBetween(parsed.cron, row.tz, from, now);
+        if (!due.length) {
+          // The stored instant fell in a zone's spring-forward gap: advance to the next
+          // real one without firing anything.
+          row.nextAt = isoOrNull(nextInstant(parsed.cron, row.tz, now));
+          changed = true;
+          continue;
+        }
+        const sourceKey = `schedule:${row.id}`;
+        const keyPrefix = `schedule:${row.id}@`;
+        const keyOf = (iso: string): string => `${keyPrefix}${iso}`;
+        const dueIsos = due.map((at) => new Date(at).toISOString());
+        // Every due instant's claim, read once: the same window decides which slots a run
+        // already covered and which reservations never found their run (a crash between a
+        // catch-up's claim and its launch).
+        const seenBy = new Map<string, string | null>();
+        let failed = false;
+        for (const iso of dueIsos) {
+          const seen = seenDedupe(sourceKey, keyOf(iso));
+          // A registry that cannot be read cannot tell a twin from a first run: nothing fires.
+          if (seen.unreadable) { this.say(`schedules: the dedupe registry cannot be read — no schedule fires`); failed = true; break; }
+          seenBy.set(iso, seen.seen?.sessionId ?? null);
+        }
+        if (failed) return;
+
+        const fresh: string[] = [];
+        const release: string[] = [];
+        const stamp: string[] = [];
+        let stampedSession: string | null = null;
+        for (const iso of dueIsos) {
+          const sessionId = seenBy.get(iso) ?? null;
+          // No claim is fresh work; a real session id is a run that already covers it.
+          if (sessionId === null) { fresh.push(iso); continue; }
+          if (!sessionId.startsWith(keyPrefix)) continue;
+          // A reservation names the run that will cover this instant. That run's own claim
+          // holding a real session means this instant IS its coverage; without one the run
+          // never started, and the reservation is released so this tick may retry it.
+          const anchor = seenDedupe(sourceKey, sessionId);
+          if (anchor.unreadable) { this.say(`schedules: the dedupe registry cannot be read — no schedule fires`); return; }
+          const real = anchor.seen && !anchor.seen.sessionId.startsWith(keyPrefix) ? anchor.seen.sessionId : null;
+          if (real) { stamp.push(keyOf(iso)); stampedSession = real; }
+          else { release.push(keyOf(iso)); fresh.push(iso); }
+        }
+        if (release.length) {
+          try { forgetDedupe(sourceKey, release); }
+          catch (e) { this.say(`schedule ${row.id}: the dedupe registry could not be written — not fired: ${messageOf(e)}`); return; }
+        }
+        if (stamp.length && stampedSession) {
+          try { stampDedupeSession(sourceKey, stamp, stampedSession); }
+          catch (e) { this.say(`schedule ${row.id}: the run's claims could not be stamped: ${messageOf(e)}`); }
+        }
+        if (!fresh.length) {
+          // Every instant was already covered by a run: advance without firing.
+          row.nextAt = isoOrNull(nextInstant(parsed.cron, row.tz, now));
+          changed = true;
+          continue;
+        }
+
+        const anchor = fresh[fresh.length - 1]!;
+        const older = fresh.slice(0, -1);
+        const oldest = Date.parse(fresh[0]!);
+        const caughtUp = fresh.length > 1 || now - oldest > CATCHUP_GRACE_MS;
+        const spec: PipelineLaunchSpec = {
+          agentFile: row.agentFile,
+          project: row.project,
+          dedupeKey: keyOf(anchor),
+          source: { kind: 'schedule', id: row.id },
+          ...(row.draftSeed !== undefined ? { draft: row.draftSeed } : {}),
+          facts: caughtUp ? catchupFacts(fresh, row.tz) : plannedFacts(fresh, row.tz),
+          ...(caughtUp ? { caughtUp: true } : {}),
+        };
+
+        // The instants this ONE run covers are consumed before its first turn, so a crash
+        // between the fire and the registry's write cannot fire them a second time. Each
+        // reservation names the run's own dedupe key; the launch claims that key itself.
+        if (older.length) {
+          try {
+            recordDedupeMany(older.map((iso) => ({
+              dedupeKey: keyOf(iso), sourceKey, sessionId: keyOf(anchor), at: new Date(now).toISOString(),
+            })));
+          } catch (e) {
+            this.say(`schedule ${row.id}: the dedupe registry could not be written — not fired: ${messageOf(e)}`);
+            return;
+          }
+        }
+
+        let outcome: PipelineLaunchOutcome;
+        try {
+          outcome = await this.host.launch(spec);
+        } catch (e) {
+          outcome = { refused: messageOf(e) };
+        }
+        if ('refused' in outcome) {
+          // The claim on the older instants belongs to no run now: let the next tick retry
+          // them. The refusal itself is said once, and it is a row in this schedule's ledger.
+          if (older.length) {
+            try { forgetDedupe(sourceKey, older.map(keyOf)); } catch { /* the claims are re-read next tick */ }
+          }
+          const key = keyOf(anchor);
+          if (!alreadySaid(sourceKey, key)) {
+            try { appendRun(refusalRow(sourceKey, key, outcome.refused), bounds.keepRuns); }
+            catch (e) { this.say(`schedule ${row.id}: the refusal could not be recorded: ${messageOf(e)}`); }
+            this.say(`schedule ${row.id}: the fire was refused — ${outcome.refused}`);
+          }
+          // `nextAt` stays: a later tick retries the window, and the catch-up grows if the
+          // refusal lasts. A refused slot is late, never silently lost.
+          continue;
+        }
+
+        // The launch answered its session: the reserved claims now name the run that covers
+        // them. A stamp that fails is not fatal — the claims still stop a twin.
+        if (older.length) {
+          try { stampDedupeSession(sourceKey, older.map(keyOf), outcome.sessionId); }
+          catch (e) { this.say(`schedule ${row.id}: the run's claims could not be stamped: ${messageOf(e)}`); }
+        }
+        row.nextAt = isoOrNull(nextInstant(parsed.cron, row.tz, now));
+        changed = true;
+      }
+      if (changed) {
+        try { writeRegistry(rows); }
+        catch (e) { this.say(`schedules: the registry could not be written: ${messageOf(e)}`); }
+      }
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private say(line: string): void {
+    try { this.host.log(redactSecrets(line)); } catch { /* a log line is never fatal */ }
+  }
+}
+
+const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const isoOrNull = (at: number | null): string | null => (at === null ? null : new Date(at).toISOString());
+
+// One schedule's runs as `flow-assist schedule history` prints them: newest first, the
+// verdict (or `open`), what it declared, and the stamps a late run carries. The summary is
+// redacted here as every line leaving the host is.
+export function scheduleHistoryLines(id: string): string[] {
+  return readRuns(`schedule:${id}`).map((row) => {
+    const head = `${row.startedAt}  ${row.verdict ?? 'open'}${row.outcomeStatus ? ` ${row.outcomeStatus}` : ''}`;
+    const summary = row.summary ? `  ${redactSecrets(row.summary)}` : '';
+    const stamps = [row.caughtUp ? 'caught up' : '', row.recovered ? 'recovered' : ''].filter(Boolean);
+    return `${head}${summary}${stamps.length ? `  (${stamps.join(', ')})` : ''}`;
+  });
+}

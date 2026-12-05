@@ -238,6 +238,7 @@ export class PipelineRuns {
     if (typeof spec.dedupeKey !== 'string' || !spec.dedupeKey.trim()) return 'pipelineLaunch: a dedupeKey is required';
     if (spec.draft !== undefined && typeof spec.draft !== 'string') return 'pipelineLaunch: draft must be a string';
     if (spec.facts !== undefined && !Array.isArray(spec.facts)) return 'pipelineLaunch: facts must be a list';
+    if (spec.caughtUp !== undefined && typeof spec.caughtUp !== 'boolean') return 'pipelineLaunch: caughtUp must be true or false';
     const source = spec.source as PipelineSource | undefined;
     if (!source || typeof source !== 'object') return 'pipelineLaunch: a source is required';
     if (source.kind === 'person') return null;
@@ -307,6 +308,7 @@ export class PipelineRuns {
           ? { verdict: 'outcome' as const, outcomeStatus: outcome.status, ...(outcome.summary ? { summary: outcome.summary } : {}) }
           : interrupted ? {} : { verdict: 'stopped' as const }),
         deferrals: [],
+        ...(spec.caughtUp ? { caughtUp: true } : {}),
       };
       try { appendRun(row, bounds.keepRuns); } catch (e) {
         this.log(`pipeline ${spec.dedupeKey}: the runs ledger could not be written: ${e instanceof Error ? e.message : String(e)}`);

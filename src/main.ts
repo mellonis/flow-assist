@@ -51,12 +51,14 @@ import { consoleBridge } from './runtime/console-log.js';
 import { Conversation } from './assistant/conversation.js';
 import { oneShotOutcome } from './assistant/oneshot.js';
 import { createBrain } from './assistant/brain.js';
+import { addSchedule, listSchedules, removeSchedule, scheduleHistoryLines, type ScheduleEnv } from './assistant/schedules.js';
 import { daemonAnswers, attachDaemon, type AttachOutcome, type SocketBrainClient } from './server/client.js';
 import { daemonSocketPath, serve, startDetachedDaemon, stopDaemon, type DetachOutcome, type StopOutcome } from './server/daemon.js';
 import { exitOnSignals, runExitHooks } from './assistant/sessions.js';
 import { ONESHOT_WITHHELD } from './assistant/conversation-turn.js';
 import { createServices } from './runtime/services.js';
-import type { ReloadOutcome } from './server/protocol.js';
+import type { PipelineLaunchSpec, ReloadOutcome, ScheduleSpec } from './server/protocol.js';
+import { randomUUID } from 'node:crypto';
 import { hostVersion } from './version.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from './views/modals.js';
 import { purgePluginMemories } from './runtime/services/memory.js';
@@ -101,6 +103,8 @@ export type ParseResult =
   | { cmd: 'config'; args: string[] }
   | { cmd: 'plugins'; args: string[] }
   | { cmd: 'serve'; args: string[] }
+  | { cmd: 'schedule'; args: string[] }
+  | { cmd: 'pipeline'; args: string[] }
   | { cmd: 'prompt'; args: string[]; allowWrites?: true }
   | { cmd: 'usage'; args: string[] }
   | { cmd: 'help'; args: string[] }
@@ -123,6 +127,8 @@ export function parseCli(argv: string[]): ParseResult {
   if (first === 'config') return { cmd: 'config', args: args.slice(1) };
   if (first === 'plugins') return { cmd: 'plugins', args: args.slice(1) };
   if (first === 'serve') return { cmd: 'serve', args: args.slice(1) };
+  if (first === 'schedule') return { cmd: 'schedule', args: args.slice(1) };
+  if (first === 'pipeline') return { cmd: 'pipeline', args: args.slice(1) };
   if (args.length === 0) return { cmd: 'interactive', args: [] };
   if (args[0] === '--allow-writes') return { cmd: 'prompt', args: args.slice(1), allowWrites: true };
   return { cmd: 'prompt', args };
@@ -176,6 +182,12 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
       return;
     case 'plugins':
       await runPlugins(parsed.args, config, repo);
+      return;
+    case 'schedule':
+      await runSchedule(parsed.args, config, io);
+      return;
+    case 'pipeline':
+      await runPipeline(parsed.args, io);
       return;
     case 'prompt':
       if (!parsed.args.length) {
@@ -623,6 +635,171 @@ export async function runPlugins(args: string[], config: Record<string, unknown>
   printPluginsHelp(io);
 }
 
+// ─── schedule subcommand ─────────────────────────────────────────────────────
+// The registry is a file in the host's own state, and the daemon reads it before every
+// tick; the person's CLI writes it directly. `add` is the person's act and records trust in
+// the agent file — a model-run process cannot (the trust write refuses, and the add names
+// it). `history` prints the same runs ledger the daemon appends to, newest first.
+export type ScheduleCliDeps = { host?: ScheduleEnv };
+
+// `-p/--project <dir>`, `--tz <zone>` and `--seed <text>` after the positional words; any
+// other flag is a usage refusal, never a quietly ignored word.
+function scheduleFlags(args: readonly string[]): { positional: string[]; project?: string; tz?: string; seed?: string } | null {
+  const positional: string[] = [];
+  let project: string | undefined;
+  let tz: string | undefined;
+  let seed: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '-p' || arg === '--project') {
+      const value = args[++i];
+      if (!value) return null;
+      project = value;
+    } else if (arg === '--tz') {
+      const value = args[++i];
+      if (!value) return null;
+      tz = value;
+    } else if (arg === '--seed') {
+      const value = args[++i];
+      if (!value) return null;
+      seed = value;
+    } else if (arg.startsWith('-')) {
+      return null;
+    } else {
+      positional.push(arg);
+    }
+  }
+  return { positional, ...(project !== undefined ? { project } : {}), ...(tz !== undefined ? { tz } : {}), ...(seed !== undefined ? { seed } : {}) };
+}
+
+export async function runSchedule(args: string[], config: Record<string, unknown>, io: ConfigIo = consoleIo, deps: ScheduleCliDeps = {}): Promise<void> {
+  const sub = (args[0] ?? '').toLowerCase();
+  const rest = args.slice(1);
+  const host = deps.host ?? { config: () => config };
+
+  if (sub === 'add') {
+    const parsed = scheduleFlags(rest);
+    if (!parsed || parsed.positional.length !== 2) { printUsage(io.err); process.exitCode = 2; return; }
+    const spec: ScheduleSpec = {
+      line: parsed.positional[0]!,
+      // The machine's own zone unless the person names one: a schedule means the wall the
+      // person lives on, not UTC.
+      tz: parsed.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+      agentFile: parsed.positional[1]!,
+      project: parsed.project ?? process.cwd(),
+      ...(parsed.seed !== undefined ? { draftSeed: parsed.seed } : {}),
+      enabled: true,
+    };
+    const added = addSchedule(host, spec);
+    if ('refused' in added) {
+      io.err(redactSecrets(added.refused));
+      process.exitCode = 1;
+      return;
+    }
+    let row;
+    try { row = listSchedules().find((s) => s.id === added.id); }
+    catch { row = undefined; }
+    io.out(redactSecrets(`schedule ${added.id} added — next at ${row?.nextAt ?? 'never'}`));
+    return;
+  }
+
+  if (sub === 'remove') {
+    if (rest.length !== 1) { printUsage(io.err); process.exitCode = 2; return; }
+    const removed = removeSchedule(rest[0]!);
+    if ('refused' in removed) {
+      io.err(redactSecrets(removed.refused));
+      process.exitCode = 1;
+      return;
+    }
+    io.out(`schedule ${rest[0]} removed`);
+    return;
+  }
+
+  if (sub === 'list' || sub === 'ls') {
+    if (rest.length) { printUsage(io.err); process.exitCode = 2; return; }
+    let rows;
+    try { rows = listSchedules(); } catch (e) {
+      io.err(redactSecrets(e instanceof Error ? e.message : String(e)));
+      process.exitCode = 1;
+      return;
+    }
+    if (!rows.length) { io.out('no schedules'); return; }
+    for (const row of rows) {
+      io.out(redactSecrets(`${row.id}  ${row.line}  ${row.tz}  ${row.agentFile}  ${row.project}  next ${row.nextAt ?? 'never'}${row.enabled ? '' : '  (disabled)'}`));
+    }
+    return;
+  }
+
+  if (sub === 'history') {
+    if (rest.length !== 1) { printUsage(io.err); process.exitCode = 2; return; }
+    const lines = scheduleHistoryLines(rest[0]!);
+    if (!lines.length) { io.out(`no runs for ${rest[0]}`); return; }
+    // The formatter already redacts each row's summary; the choke point stands at the
+    // line's source, so nothing needs a second pass here.
+    for (const line of lines) io.out(line);
+    return;
+  }
+
+  printUsage(io.err);
+  process.exitCode = 2;
+}
+
+// ─── pipeline subcommand ─────────────────────────────────────────────────────
+// The person's manual door: a run as the person, on the machine's one brain. The CLI runs
+// in the person's OWN process, so the model-shell marker is read HERE — over the socket the
+// daemon's env is what `inModelShell()` sees inside the brain, and a launch the model's
+// command started would otherwise read as the person's. `source: { kind: 'person' }` stays
+// a CLAIM on the wire, as every origin is; this check is the accident guard, not a proof.
+export interface PipelineCliDeps {
+  raise?: (dir: string) => Promise<DetachOutcome>;
+  attach?: (socket: string) => Promise<AttachOutcome>;
+  cwd?: () => string;
+  uuid?: () => string;
+}
+
+export async function runPipeline(args: string[], io: ConfigIo = consoleIo, deps: PipelineCliDeps = {}): Promise<void> {
+  const sub = (args[0] ?? '').toLowerCase();
+  if (sub !== 'run') { printUsage(io.err); process.exitCode = 2; return; }
+  const parsed = scheduleFlags(args.slice(1));
+  if (!parsed || parsed.positional.length !== 1 || parsed.tz !== undefined || parsed.seed !== undefined) {
+    printUsage(io.err);
+    process.exitCode = 2;
+    return;
+  }
+  if (inModelShell()) {
+    io.err('pipeline run: a model-run process cannot start a run as the person — the person runs it at their own terminal');
+    process.exitCode = 2;
+    return;
+  }
+  const agentFile = parsed.positional[0]!;
+  const project = parsed.project ?? (deps.cwd ?? (() => process.cwd()))();
+  const raise = deps.raise ?? startDetachedDaemon;
+  const attach = deps.attach ?? attachDaemon;
+  const raised = await raise(hostStateDir());
+  if (raised.kind === 'failed') return daemonNotUp(io, raised.log);
+  const attached = await attach(raised.socket);
+  if (attached.kind === 'refused') { io.err('flow-assist serve --stop'); process.exitCode = 1; return; }
+  if (attached.kind === 'failed') { io.err(redactSecrets(attached.error)); process.exitCode = 1; return; }
+  const spec: PipelineLaunchSpec = {
+    agentFile,
+    project,
+    // Every person's launch is its own work: a fresh key, never the same work twice.
+    dedupeKey: `person:${(deps.uuid ?? (() => randomUUID()))()}`,
+    source: { kind: 'person' },
+  };
+  try {
+    const launched = await attached.client.pipelineLaunch(spec);
+    if ('refused' in launched) {
+      io.err(redactSecrets(launched.refused));
+      process.exitCode = 1;
+      return;
+    }
+    io.out(redactSecrets(`pipeline run: started in session ${launched.sessionId}`));
+  } finally {
+    attached.client.closeConnection();
+  }
+}
+
 // ─── LLM config gate ──────────────────────────────────────────────────────────
 // Hard gate for LLM-facing subcommands (interactive TUI, one-shot prompt): if the
 // config is invalid or the LLM is not fully configured, print every warning and
@@ -831,6 +1008,9 @@ function printUsage(out: (line: string) => void = consoleIo.out, opts: { daemonR
       '                                    the rest waits for a restart)',
       '  flow-assist config <cmd> ...      get|set|unset|help — one key at a time',
       '  flow-assist plugins <cmd> ...     ls|install|trust|remove|update',
+      '  flow-assist schedule <cmd> ...    add|remove|list|history — one cron line and',
+      '                                    a zone per entry; add records trust in its file',
+      '  flow-assist pipeline run <file>   Start a run as the person; -p <project>',
       '  flow-assist <prompt>              One shot, no session; declines every write',
       '                                    unless --allow-writes, each said on stderr',
       '  flow-assist --help | --version',

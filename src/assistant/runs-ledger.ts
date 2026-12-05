@@ -112,11 +112,52 @@ export function seenDedupe(sourceKey: string, dedupeKey: string): DedupeLookup {
 // written only over a registry that was read: writing over an unreadable file would drop
 // the claims it holds, and a twin is exactly what they guard against.
 export function recordDedupe(record: DedupeRecord): void {
+  recordDedupeMany([record]);
+}
+
+// Several claims at once, over ONE read and one write: a catch-up run covers its older
+// instants with one pass, not a rewrite per slot. First write wins per key, as one claim's
+// write does.
+export function recordDedupeMany(claims: readonly DedupeRecord[]): void {
+  if (!claims.length) return;
   const { unreadable, records } = readDedupeFile();
   if (unreadable) throw new Error(`the dedupe registry ${dedupePath()} cannot be read`);
-  if (records.some((r) => r.sourceKey === record.sourceKey && r.dedupeKey === record.dedupeKey)) return;
-  records.push(record);
-  writePrivate(dedupePath(), `${JSON.stringify(records, null, 2)}\n`);
+  let moved = false;
+  for (const claim of claims) {
+    if (records.some((r) => r.sourceKey === claim.sourceKey && r.dedupeKey === claim.dedupeKey)) continue;
+    records.push(claim);
+    moved = true;
+  }
+  if (moved) writePrivate(dedupePath(), `${JSON.stringify(records, null, 2)}\n`);
+}
+
+// A reserved claim names the run that covers it (by that run's dedupe key); once the launch
+// answers, the run's session id is stamped over it. Keys the registry does not hold are left
+// alone — a claim another process made is never rewritten here.
+export function stampDedupeSession(sourceKey: string, dedupeKeys: readonly string[], sessionId: string): void {
+  if (!dedupeKeys.length) return;
+  const { unreadable, records } = readDedupeFile();
+  if (unreadable) throw new Error(`the dedupe registry ${dedupePath()} cannot be read`);
+  let moved = false;
+  for (const record of records) {
+    if (record.sourceKey !== sourceKey || !dedupeKeys.includes(record.dedupeKey)) continue;
+    if (record.sessionId === sessionId) continue;
+    record.sessionId = sessionId;
+    moved = true;
+  }
+  if (moved) writePrivate(dedupePath(), `${JSON.stringify(records, null, 2)}\n`);
+}
+
+// Claims a launch never earned: they go as one write, so the next tick may retry the
+// window. The caller passes only claims it has just read as reservations — a key a real
+// run holds is not in its list.
+export function forgetDedupe(sourceKey: string, dedupeKeys: readonly string[]): void {
+  if (!dedupeKeys.length) return;
+  const { unreadable, records } = readDedupeFile();
+  if (unreadable) throw new Error(`the dedupe registry ${dedupePath()} cannot be read`);
+  const kept = records.filter((r) => r.sourceKey !== sourceKey || !dedupeKeys.includes(r.dedupeKey));
+  if (kept.length === records.length) return;
+  writePrivate(dedupePath(), `${JSON.stringify(kept, null, 2)}\n`);
 }
 
 const isRow = (v: unknown): v is RunRow => {

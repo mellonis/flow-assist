@@ -2138,6 +2138,12 @@
           },
           "type": "array"
         },
+        "schedules": {
+          "items": {
+            "$ref": "#/$defs/ScheduleRow"
+          },
+          "type": "array"
+        },
         "sessionId": {
           "type": "string"
         },
@@ -2377,6 +2383,9 @@
       "properties": {
         "agentFile": {
           "type": "string"
+        },
+        "caughtUp": {
+          "type": "boolean"
         },
         "dedupeKey": {
           "type": "string"
@@ -3004,6 +3013,151 @@
         "dedupeKey",
         "startedAt",
         "deferrals"
+      ],
+      "type": "object"
+    },
+    "ScheduleAddRequest": {
+      "additionalProperties": {},
+      "description": "Add a schedule and record trust in its agent file.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "scheduleAdd",
+          "type": "string"
+        },
+        "spec": {
+          "$ref": "#/$defs/ScheduleSpec"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "spec"
+      ],
+      "type": "object"
+    },
+    "ScheduleListRequest": {
+      "additionalProperties": {},
+      "description": "The schedules registry, oldest first, with each next planned instant.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "scheduleList",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "ScheduleRemoveRequest": {
+      "additionalProperties": {},
+      "description": "Remove one schedule by its id.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "scheduleRemove",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ScheduleRow": {
+      "additionalProperties": {},
+      "description": "One schedule as the registry holds it, with its next planned instant.",
+      "properties": {
+        "agentFile": {
+          "type": "string"
+        },
+        "draftSeed": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "nextAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "type": "string"
+        },
+        "tz": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "line",
+        "tz",
+        "agentFile",
+        "project",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "ScheduleSpec": {
+      "additionalProperties": {},
+      "description": "One schedule: a cron-subset line, its zone, its agent file and project, and whether it fires.",
+      "properties": {
+        "agentFile": {
+          "type": "string"
+        },
+        "draftSeed": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "line": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "tz": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "line",
+        "tz",
+        "agentFile",
+        "project",
+        "enabled"
       ],
       "type": "object"
     },
@@ -4562,6 +4716,15 @@
         },
         {
           "$ref": "#/$defs/PipelineRunsRequest"
+        },
+        {
+          "$ref": "#/$defs/ScheduleAddRequest"
+        },
+        {
+          "$ref": "#/$defs/ScheduleRemoveRequest"
+        },
+        {
+          "$ref": "#/$defs/ScheduleListRequest"
         },
         {
           "$ref": "#/$defs/NewSessionRequest"

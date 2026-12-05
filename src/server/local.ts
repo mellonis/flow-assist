@@ -36,7 +36,8 @@ import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from 
 import { reloadConfig } from '../config/reload.js';
 import type { ReloadOutcome } from './protocol.js';
 import { PipelineRuns } from '../assistant/pipeline-runs.js';
-import type { PipelineLaunchOutcome, PipelineLaunchSpec, RunRow } from './protocol.js';
+import { ScheduleEngine, addSchedule, listSchedules, removeSchedule } from '../assistant/schedules.js';
+import type { PipelineLaunchOutcome, PipelineLaunchSpec, RunRow, ScheduleRow, ScheduleSpec } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
 // the command the call stands for, else the tool and its arguments.
@@ -150,10 +151,20 @@ export class LocalBrainClient implements BrainClient {
   private carriedNotes: { from: string; notes: string[] } | null = null;
   // The pipeline driver: the launches and the ledger, over this brain's own registry.
   private readonly pipelines: PipelineRuns;
+  // The schedule tick: the registry's due occurrences and the catch-up packs, launched on
+  // this brain. The daemon calls it on its interval; a test moves the clock and asks.
+  private readonly schedules: ScheduleEngine;
 
   constructor(private readonly brain: Brain) {
     localBrains.add(brain);
     this.pipelines = new PipelineRuns(brain);
+    this.schedules = new ScheduleEngine({
+      config: () => this.brain.config(),
+      launch: (spec) => this.pipelines.launch(spec),
+      log: (line) => {
+        try { (this.brain.services() as { pushLog?: (line: string) => void }).pushLog?.(redactSecrets(line)); } catch { /* a log line is never fatal */ }
+      },
+    });
     // The registry's own changes — a session parked, a kept one moved to waiting, a
     // conversation joining — move the list and what ids name; the conversations' own
     // changes are watched below.
@@ -431,6 +442,29 @@ export class LocalBrainClient implements BrainClient {
 
   async pipelineRuns(sourceKey?: string): Promise<RunRow[]> {
     return this.pipelines.runs(sourceKey);
+  }
+
+  // A schedule's add is the person's act: it records trust in the named agent file before
+  // the entry lands. The registry is the same file the daemon reads before every tick.
+  async scheduleAdd(spec: ScheduleSpec): Promise<{ ok: true; id: string } | { refused: string }> {
+    return addSchedule({
+      config: () => this.brain.config(),
+      agentPlugins: () => (this.brain.services() as { agentPlugins?: () => Array<{ name: string; dir: string }> }).agentPlugins?.() ?? [],
+    }, spec);
+  }
+
+  async scheduleRemove(id: string): Promise<WriteOutcome> {
+    return removeSchedule(id);
+  }
+
+  async scheduleList(): Promise<ScheduleRow[]> {
+    return listSchedules();
+  }
+
+  // The daemon's own tick, exposed for the brain's interval and a test that moves the
+  // clock: every due schedule fires once, a slept window packs into one catch-up run.
+  async tickSchedules(): Promise<void> {
+    await this.schedules.tick();
   }
 
   // A picker write names a session no conversation here runs: its file and lock are the

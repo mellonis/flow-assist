@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
-import { interactiveRefusal, mouseEnabled, mouseOption, parseCli, runDaemonTui, runServeReload } from '../../main';
+import { interactiveRefusal, mouseEnabled, mouseOption, parseCli, runDaemonTui, runPipeline, runSchedule, runServeReload } from '../../main';
 import { hostConfigSchema } from '../../config/schema';
-import { validateConfigWriteValue } from '../../config/load';
+import { validateConfigWriteValue, hostStateDir } from '../../config/load';
+import { appendRun } from '../../assistant/runs-ledger';
 import type { DetachOutcome } from '../../server/daemon';
+import type { PipelineLaunchSpec } from '../../server/protocol';
 
 test('the wheel is reported unless ui.mouse is explicitly false, and the key can be set', () => {
   expect(mouseEnabled({})).toBe(true);
@@ -30,6 +32,8 @@ test('parseCli maps argv to a subcommand', () => {
   expect(parseCli(['config', 'get', 'ai.model'])).toEqual({ cmd: 'config', args: ['get', 'ai.model'] });
   expect(parseCli(['plugins', 'ls'])).toEqual({ cmd: 'plugins', args: ['ls'] });
   expect(parseCli(['plugins', 'update', 'tracker'])).toEqual({ cmd: 'plugins', args: ['update', 'tracker'] });
+  expect(parseCli(['schedule', 'list'])).toEqual({ cmd: 'schedule', args: ['list'] });
+  expect(parseCli(['pipeline', 'run', 'nightly'])).toEqual({ cmd: 'pipeline', args: ['run', 'nightly'] });
   expect(parseCli([])).toEqual({ cmd: 'interactive', args: [] });
   expect(parseCli(['what is the status of ABC-123'])).toEqual({ cmd: 'prompt', args: ['what is the status of ABC-123'] });
 });
@@ -323,4 +327,118 @@ test('outside the app a settings file changed since it was last accepted is not 
   expect(second.stdout).toContain('Pondering');
   expect(second.stdout).not.toContain('Scheming');
   expect(second.stderr).toContain('flow-assist: config.local.json changed outside flow-assist since it was last accepted (ui.verbs) — not used; start flow-assist to review it');
+});
+
+// `schedule add|list|remove|history` are the person's rows: the registry is a file in the
+// host state the daemon reads, `add` records trust in its agent file, and `history` prints
+// the runs ledger newest first, each line naming its verdict.
+test('schedule add|list|remove|history are the person\'s rows', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-cli-schedule-'));
+  const saved = process.exitCode;
+  const out: string[] = [];
+  const err: string[] = [];
+  const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
+  const agents = path.join(hostStateDir(), 'agents');
+  fs.mkdirSync(agents, { recursive: true });
+  fs.writeFileSync(path.join(agents, 'cli-nightly.md'), '---\ndescription: nightly\nauto: reads\nwrites: ask\n---\nTidy the workspace.\n');
+  const config = { shell: { roots: [root] } };
+  try {
+    await runSchedule(['add', '0 4 * * *', 'cli-nightly', '-p', root, '--tz', 'UTC'], config, io);
+    expect(err).toEqual([]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toContain('added');
+    const id = /^schedule (\S+) added/.exec(out[0]!)?.[1] ?? '';
+    expect(id).not.toBe('');
+
+    out.length = 0;
+    await runSchedule(['list'], config, io);
+    expect(out.join('\n')).toContain(id);
+    expect(out.join('\n')).toContain('0 4 * * *');
+    expect(out.join('\n')).toContain('cli-nightly');
+    expect(out.join('\n')).toContain('UTC');
+
+    // The ledger the daemon appends to: two launches, newest first, each with its verdict.
+    appendRun({ sourceKey: `schedule:${id}`, dedupeKey: `schedule:${id}@2026-12-04T04:00:00.000Z`, startedAt: '2026-12-03T04:00:01.000Z', endedAt: '2026-12-03T04:02:00.000Z', verdict: 'stopped', deferrals: [] }, 200);
+    appendRun({ sourceKey: `schedule:${id}`, dedupeKey: `schedule:${id}@2026-12-04T04:00:00.000Z`, startedAt: '2026-12-04T04:00:01.000Z', endedAt: '2026-12-04T04:02:00.000Z', verdict: 'outcome', outcomeStatus: 'done', summary: 'tidied', caughtUp: true, deferrals: [] }, 200);
+    out.length = 0;
+    await runSchedule(['history', id], config, io);
+    expect(out).toHaveLength(2);
+    expect(out[0]).toContain('outcome');
+    expect(out[0]).toContain('done');
+    expect(out[0]).toContain('caught up');
+    expect(out[1]).toContain('stopped');
+
+    out.length = 0;
+    await runSchedule(['remove', id], config, io);
+    expect(out[0]).toContain('removed');
+    out.length = 0;
+    await runSchedule(['list'], config, io);
+    expect(out.join('\n')).not.toContain(id);
+    expect(process.exitCode).toBe(saved ?? 0);
+  } finally {
+    process.exitCode = saved ?? 0;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// `pipeline run` is the person's manual door: a fresh `person:<uuid>` key and `source:
+// person` on the wire. The CLI runs in the person's own process, so the model-shell mark is
+// read here; over the socket the daemon's env is what the brain's guard would see.
+test('pipeline run is the person\'s door, and a model-run process cannot use it', async () => {
+  const saved = process.exitCode;
+  const launches: PipelineLaunchSpec[] = [];
+  const client = {
+    pipelineLaunch: async (spec: PipelineLaunchSpec) => { launches.push(spec); return { ok: true as const, sessionId: 'ses_person' }; },
+    closeConnection: () => {},
+  };
+  const deps = {
+    raise: async () => ({ kind: 'running' as const, pid: 1, socket: '/state/flow-assist.sock' }),
+    attach: async () => ({ kind: 'up' as const, client } as never),
+    cwd: () => '/fallback',
+    uuid: () => 'uuid-1',
+  };
+  const out: string[] = [];
+  const err: string[] = [];
+  try {
+    await runPipeline(['run', 'nightly', '-p', '/work'], { out: (l) => out.push(l), err: (l) => err.push(l) }, deps);
+    expect(err).toEqual([]);
+    expect(out).toEqual(['pipeline run: started in session ses_person']);
+    expect(launches).toHaveLength(1);
+    expect(launches[0]).toMatchObject({
+      agentFile: 'nightly', project: '/work', dedupeKey: 'person:uuid-1', source: { kind: 'person' },
+    });
+
+    // No project flag: the person's own directory is the project.
+    await runPipeline(['run', 'nightly'], { out: () => {}, err: () => {} }, deps);
+    expect(launches[1]!.project).toBe('/fallback');
+
+    // A command the model runs cannot launder a person's launch through the socket.
+    const modelOut: string[] = [];
+    const modelErr: string[] = [];
+    process.env.FLOW_ASSIST_MODEL_SHELL = '1';
+    try {
+      await runPipeline(['run', 'nightly'], { out: (l) => modelOut.push(l), err: (l) => modelErr.push(l) }, deps);
+    } finally {
+      delete process.env.FLOW_ASSIST_MODEL_SHELL;
+    }
+    expect(modelOut).toEqual([]);
+    expect(modelErr.join('\n')).toContain('model-run process cannot start a run as the person');
+    expect(process.exitCode).toBe(2);
+    expect(launches).toHaveLength(2);
+
+    // A refusal is the launch's own words on stderr, a failure exit — never a made-up session.
+    const refusedOut: string[] = [];
+    const refusedErr: string[] = [];
+    const refusing = { pipelineLaunch: async () => ({ refused: 'pipelineLaunch: unknown agent file nightly' }), closeConnection: () => {} };
+    process.exitCode = saved ?? 0;
+    await runPipeline(['run', 'nightly'], { out: (l) => refusedOut.push(l), err: (l) => refusedErr.push(l) }, { ...deps, attach: async () => ({ kind: 'up' as const, client: refusing } as never) });
+    expect(refusedOut).toEqual([]);
+    expect(refusedErr.join('\n')).toContain('unknown agent file nightly');
+    expect(process.exitCode).toBe(1);
+  } finally {
+    process.exitCode = saved ?? 0;
+  }
 });

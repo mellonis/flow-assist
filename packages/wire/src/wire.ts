@@ -501,7 +501,31 @@ const PipelineLaunchSpec = z.looseObject({
   source: PipelineSource,
   draft: z.string().optional(),
   facts: z.array(PipelineFact).optional(),
+  // A run that covers slots a slept machine missed.
+  caughtUp: z.boolean().optional(),
 }).meta({ id: 'PipelineLaunchSpec', description: 'A pipeline launch: the agent file, its project, the work key, and the source with its seed.' });
+
+// A schedule: the cron-subset line and its zone, the agent file and project its run works
+// in, an optional seed, and whether it fires. The row adds the id and the next instant.
+const ScheduleSpec = z.looseObject({
+  line: z.string(),
+  tz: z.string(),
+  agentFile: z.string(),
+  project: z.string(),
+  draftSeed: z.string().optional(),
+  enabled: z.boolean(),
+}).meta({ id: 'ScheduleSpec', description: 'One schedule: a cron-subset line, its zone, its agent file and project, and whether it fires.' });
+const ScheduleRow = z.looseObject({
+  id: z.string(),
+  line: z.string(),
+  tz: z.string(),
+  agentFile: z.string(),
+  project: z.string(),
+  draftSeed: z.string().optional(),
+  enabled: z.boolean(),
+  // The next planned instant, ISO; null is a line that never matches a real date.
+  nextAt: z.string().nullable().optional(),
+}).meta({ id: 'ScheduleRow', description: 'One schedule as the registry holds it, with its next planned instant.' });
 
 // One finished run, as the runs ledger keeps it.
 const RunRow = z.looseObject({
@@ -564,6 +588,14 @@ const PipelineLaunchRequest = request({ op: z.literal('pipelineLaunch'), spec: P
   .meta({ id: 'PipelineLaunchRequest', description: 'A pipeline launch: a headless session the brain drives to its declared outcome.' });
 const PipelineRunsRequest = request({ op: z.literal('pipelineRuns'), sourceKey: z.string().optional() })
   .meta({ id: 'PipelineRunsRequest', description: "The runs ledger: one source's finished runs, or every source's." });
+// A schedule's management: the person's add (which records trust in the agent file), a
+// remove by id, and the registry read. The daemon's tick fires the due slots.
+const ScheduleAddRequest = request({ op: z.literal('scheduleAdd'), spec: ScheduleSpec })
+  .meta({ id: 'ScheduleAddRequest', description: 'Add a schedule and record trust in its agent file.' });
+const ScheduleRemoveRequest = request({ op: z.literal('scheduleRemove'), id: z.string() })
+  .meta({ id: 'ScheduleRemoveRequest', description: 'Remove one schedule by its id.' });
+const ScheduleListRequest = request({ op: z.literal('scheduleList') })
+  .meta({ id: 'ScheduleListRequest', description: 'The schedules registry, oldest first, with each next planned instant.' });
 const RenameRequest = request({ op: z.literal('rename'), id: z.string(), title: z.string() }).meta({ id: 'RenameRequest' });
 const MoveToProjectRequest = request({ op: z.literal('moveToProject'), id: z.string(), project: z.string().nullable() }).meta({ id: 'MoveToProjectRequest' });
 const RemoveRequest = request({ op: z.literal('remove'), id: z.string() }).meta({ id: 'RemoveRequest' });
@@ -736,6 +768,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest,
   SessionsRequest, MaintainRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
   PipelineLaunchRequest, PipelineRunsRequest,
+  ScheduleAddRequest, ScheduleRemoveRequest, ScheduleListRequest,
   NewSessionRequest, CloseRequest, ForkRequest, PersistRequest,
   AskConfirmRequest, AskUserRequest, EnqueueRequest, SetScreenRequest, ScreenOpenedRequest, ResumeRequest, PostRequest,
   EngineRequest, ContextRequest, SetModelRequest, SetEffortRequest, SetAutoModeRequest, HoldQueueRequest, ReleaseQueueRequest, PushPromptRequest,
@@ -763,6 +796,8 @@ const OkReply = z.looseObject({
   // A pipeline launch's answer — the session the run lives in — and the runs ledger.
   sessionId: z.string().optional(),
   runs: z.array(RunRow).optional(),
+  // The schedules registry, oldest first.
+  schedules: z.array(ScheduleRow).optional(),
   state: AskState.optional(),
   engine: EngineState.optional(),
   context: ContextData.optional(),
@@ -816,4 +851,4 @@ export const WireFrame = z.union([WireRequest, WireReply, WirePush]).meta({ id: 
 /** The frame schemas, under the names a consumer asks for them. */
 export const wireSchemas = { frame: WireFrame, request: WireRequest, reply: WireReply, push: WirePush } as const;
 
-export { Attached, BrainEvent, BrainSnapshot, ConversationInfo, EndData, Outcome, PipelineFact, PipelineLaunchSpec, PipelineSource, RowData, RunRow, SessionRow, TodoItem };
+export { Attached, BrainEvent, BrainSnapshot, ConversationInfo, EndData, Outcome, PipelineFact, PipelineLaunchSpec, PipelineSource, RowData, RunRow, ScheduleRow, ScheduleSpec, SessionRow, TodoItem };

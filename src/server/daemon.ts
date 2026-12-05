@@ -49,7 +49,7 @@ import { createPluginRepo, type PluginRepo } from '../loader/repo.js';
 import { fetchPluginFromRegistry } from '../loader/registry-download.js';
 import { projectRoot, availableDir, enabledDir } from '../install.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../views/modals.js';
-import type { AnswerOutcome, BrainEvent, CdTarget, InteractiveRecord, NewSessionCarry, PipelineFact, PipelineLaunchSpec, PipelineSource, ScreenItem, ScreenOpenedResult, SkillSend, StartChildSpec, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
+import type { AnswerOutcome, BrainEvent, CdTarget, InteractiveRecord, NewSessionCarry, PipelineFact, PipelineLaunchSpec, PipelineSource, ScheduleSpec, ScreenItem, ScreenOpenedResult, SkillSend, StartChildSpec, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
 
 // The built-in modal renderers, as `main` hands them to the loader: a plugin whose shape
 // draws a view reads them, and a daemon loads plugins the same way the TUI does.
@@ -85,6 +85,11 @@ export const DAEMON_SERVE_LOG = 'flow-assist.serve.log';
 // holds the exit.
 const SETTLE_POLL_MS = 25;
 const SETTLE_MAX_MS = 1_000;
+
+// How often the daemon asks the schedule registry whether a slot came due. It is the
+// machine's own tick, not a config key: a minute-aligned cron line is found inside the
+// first interval after it, and a slept window is covered on the start's first tick.
+const SCHEDULE_TICK_MS = 30_000;
 
 // Where the daemon listens: the host state dir's own file, resolved on every call (under
 // `bun test` a temp dir of the process, never the person's).
@@ -198,6 +203,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // Set by the first termination signal: from that moment nothing new is let into the
     // brain — a frame is not pushed to a client, and a request is answered, never started.
     let stopping = false;
+    // The daemon's schedule interval (and the start's own catch-up tick), cleared by the
+    // one way out.
+    let scheduleTimer: ReturnType<typeof setInterval> | null = null;
     // Which interactive runs a peer opened, and the releases armed for a peer that left.
     // A run is peer-affine: a terminal that dies without saying so leaves the brain's
     // `interactiveRun` live, and the only other caller of the abort verb is that terminal.
@@ -479,7 +487,31 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
         }
         spec.facts = facts;
       }
+      if (s.caughtUp !== undefined) {
+        if (typeof s.caughtUp !== 'boolean') return 'pipelineLaunch: caughtUp must be true or false';
+        spec.caughtUp = s.caughtUp;
+      }
       return spec;
+    };
+    // A schedule's shape: the line, its zone, the agent file and project, and whether it
+    // fires. A field of the wrong kind or an empty word is refused by name — a schedule
+    // that half-exists would fire a run nobody described.
+    const scheduleSpec = (raw: unknown): ScheduleSpec | string => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'scheduleAdd: the schedule spec is required';
+      const s = raw as Record<string, unknown>;
+      for (const [key, what] of [['line', 'a schedule line'], ['tz', 'a time zone'], ['agentFile', 'an agent file'], ['project', 'a project directory']] as const) {
+        if (typeof s[key] !== 'string' || !(s[key] as string).trim()) return `scheduleAdd: ${what} is required`;
+      }
+      if (typeof s.enabled !== 'boolean') return 'scheduleAdd: enabled must be true or false';
+      if (s.draftSeed !== undefined && typeof s.draftSeed !== 'string') return 'scheduleAdd: the draft seed must be text';
+      return {
+        line: s.line as string,
+        tz: s.tz as string,
+        agentFile: s.agentFile as string,
+        project: s.project as string,
+        ...(s.draftSeed !== undefined ? { draftSeed: s.draftSeed as string } : {}),
+        enabled: s.enabled,
+      };
     };
     // The facts `/memory forget` and `/memory accept` name: their scope and id, and — for
     // an accept — the hash the listing showed.
@@ -712,6 +744,29 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // that leaves this process.
             const sourceKey = typeof req.sourceKey === 'string' ? req.sourceKey : undefined;
             answer(peer, n, { runs: redactDeep(await hub!.pipelineRuns(sourceKey)) });
+            return;
+          }
+          case 'scheduleAdd': {
+            // A schedule is the person's act: the brain records trust in its agent file
+            // before the entry lands. A bad line, zone, project or record is its own words.
+            const spec = scheduleSpec(req.spec);
+            if (typeof spec === 'string') { refuse(peer, n, spec); return; }
+            const added = await hub!.scheduleAdd(spec);
+            if ('refused' in added) refuse(peer, n, redactSecrets(added.refused));
+            else answer(peer, n, { id: added.id });
+            return;
+          }
+          case 'scheduleRemove': {
+            if (!id) { refuse(peer, n, 'scheduleRemove: an id is required'); return; }
+            const removed = await hub!.scheduleRemove(id);
+            if ('refused' in removed) refuse(peer, n, redactSecrets(removed.refused));
+            else answer(peer, n);
+            return;
+          }
+          case 'scheduleList': {
+            // The registry is a read of the daemon's own file; the lines it carries are
+            // redacted like every line that leaves this process.
+            answer(peer, n, { schedules: redactDeep(await hub!.scheduleList()) });
             return;
           }
           case 'rename': {
@@ -1283,6 +1338,19 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     fs.chmodSync(socket, 0o600);
     console.error(`flow-assist serve: listening on ${socket}`);
 
+    // The schedule tick: the registry is read every interval, and the start's own tick
+    // covers a window the machine slept through. A tick that throws is one line, never a
+    // dead daemon; the interval is unref'd so it bounds nothing but its own work.
+    const runScheduleTick = (): void => {
+      if (stopping) return;
+      void hub!.tickSchedules().catch((e) => {
+        console.error(redactSecrets(`schedules: ${e instanceof Error ? e.message : String(e)}`));
+      });
+    };
+    runScheduleTick();
+    scheduleTimer = setInterval(runScheduleTick, SCHEDULE_TICK_MS);
+    (scheduleTimer as unknown as { unref?(): void }).unref?.();
+
     // ── the one way out
     // A termination signal runs the brain's ordered shutdown once and then ends this
     // process; nothing else here ends it (a client's death is a client's). The handlers stay
@@ -1314,6 +1382,8 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       const deadline = Date.now() + SETTLE_MAX_MS;
       const finish = (): void => {
         for (const sig of signals) process.off(sig, handlers[sig]);
+        // The schedule interval goes with the daemon: no tick may launch into a closing brain.
+        if (scheduleTimer) { clearInterval(scheduleTimer); scheduleTimer = null; }
         // The name goes with the daemon: the next `serve` binds afresh, and no lock is
         // left behind to be taken over as stale.
         try { server.stop(true); } catch { /* the listener is already down */ }

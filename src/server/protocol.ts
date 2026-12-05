@@ -634,9 +634,25 @@ export interface PipelineFact {
   text: string;
 }
 
+// What a schedule keeps: one cron-subset line and the zone it means, the agent file and
+// project its run works in, an optional seed for the run's note, and whether it fires. The
+// person's `add` is the trust act; the row beside it names the next planned instant.
+export interface ScheduleSpec {
+  line: string;
+  tz: string;
+  agentFile: string;
+  project: string;
+  draftSeed?: string;
+  enabled: boolean;
+}
+
+// One schedule as the registry holds it and a screen lists it: the spec, its id, and when
+// it next comes due (null — a line that never matches a real date).
+export type ScheduleRow = ScheduleSpec & { id: string; nextAt?: string | null };
+
 // What every launch door lands: the agent file to run as the instructions, the project
 // whose session and shell it starts in, the key that names the work, and the source with
-// its seed and facts.
+// its seed and facts. `caughtUp` marks a run that covers slots a slept machine missed.
 export interface PipelineLaunchSpec {
   agentFile: string;
   project: string;
@@ -644,6 +660,7 @@ export interface PipelineLaunchSpec {
   source: PipelineSource;
   draft?: string;
   facts?: PipelineFact[];
+  caughtUp?: boolean;
 }
 
 // What a launch did: the session the run lives in, or a refusal in the launch's own words
@@ -754,6 +771,12 @@ export interface BrainClient {
   // The runs ledger: one source's finished runs, or every source's, newest first. A read
   // of the daemon's own record — never a notification feed.
   pipelineRuns(sourceKey?: string): Promise<RunRow[]>;
+  // A schedule: the person's act, so its `add` records trust in the named agent file and
+  // refuses by name when the line, the zone, the project or that record cannot stand. The
+  // registry is the daemon's `schedules.json`; its tick fires the slots.
+  scheduleAdd(spec: ScheduleSpec): Promise<{ ok: true; id: string } | { refused: string }>;
+  scheduleRemove(id: string): Promise<WriteOutcome>;
+  scheduleList(): Promise<ScheduleRow[]>;
   // The picker's writes, carried out by the brain that holds the sessions' locks. A
   // session a live process holds is refused in the brain's own words, and a session this
   // brain still runs (or one of its own locks) is never renamed away from under it.
