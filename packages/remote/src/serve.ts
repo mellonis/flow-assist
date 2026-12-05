@@ -77,6 +77,11 @@ export async function serveConnections(onConnection: (io: PeerIo) => Promise<voi
   let finished = false;
 
   return new Promise<void>((done) => {
+    // The listening socket is the server's face: once the file exists a host may start
+    // stopping it, so the signal listeners go in BEFORE `Bun.listen` creates it. A
+    // signal in that window must unlink the socket and end the process by it, never
+    // fall to the default and leave the file behind.
+    let server: ReturnType<typeof Bun.listen> | null = null;
     const finish = (sig?: 'SIGTERM' | 'SIGINT') => {
       if (finished) return;
       finished = true;
@@ -84,7 +89,7 @@ export async function serveConnections(onConnection: (io: PeerIo) => Promise<voi
       process.removeListener('SIGTERM', onSigterm);
       process.removeListener('SIGINT', onSigint);
       opts.signal?.removeEventListener('abort', onAbort);
-      try { server.stop(true); } catch { /* already gone */ }
+      try { server?.stop(true); } catch { /* already gone */ }
       try { fs.unlinkSync(socketPath); } catch { /* already gone */ }
       done();
       if (sig && process.listenerCount(sig) === 0) process.kill(process.pid, sig);
@@ -92,6 +97,9 @@ export async function serveConnections(onConnection: (io: PeerIo) => Promise<voi
     const onSigterm = () => finish('SIGTERM');
     const onSigint = () => finish('SIGINT');
     const onAbort = () => finish();
+    process.on('SIGTERM', onSigterm);
+    process.on('SIGINT', onSigint);
+    opts.signal?.addEventListener('abort', onAbort);
     const armIdle = () => {
       // `finish` already ran (a signal, or an earlier idle firing) — closing the
       // remaining sockets it owns must not schedule a fresh timer behind it.
@@ -99,7 +107,7 @@ export async function serveConnections(onConnection: (io: PeerIo) => Promise<voi
       if (idle) clearTimeout(idle);
       idle = setTimeout(() => finish(), idleMs ?? opts.defaultIdleMs ?? 60_000);
     };
-    const server = Bun.listen({
+    try { server = Bun.listen({
       unix: socketPath,
       socket: {
         open(conn) {
@@ -162,10 +170,15 @@ export async function serveConnections(onConnection: (io: PeerIo) => Promise<voi
         error() {},
       },
     });
+    } catch (e) {
+      process.removeListener('SIGTERM', onSigterm);
+      process.removeListener('SIGINT', onSigint);
+      opts.signal?.removeEventListener('abort', onAbort);
+      throw e;
+    }
+    // `chmod` and the idle arming are not part of the server's face: the listeners are
+    // already in, and the file now exists only for a server that can be stopped.
     try { fs.chmodSync(socketPath, 0o600); } catch { /* platform without chmod semantics */ }
-    process.on('SIGTERM', onSigterm);
-    process.on('SIGINT', onSigint);
-    opts.signal?.addEventListener('abort', onAbort);
     armIdle(); // a host that never manages to connect leaves no orphan behind.
     opts.onListening?.();
   });

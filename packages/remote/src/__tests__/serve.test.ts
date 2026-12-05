@@ -85,6 +85,31 @@ test('a stale socket file is replaced, and ending leaves no signal listener behi
   }
 });
 
+// The socket file is the server's face: a host that can see it can ask the process to
+// stop. The signal listeners therefore exist by the time `Bun.listen` creates it, so a
+// SIGTERM in that window unlinks the socket instead of falling to the default and
+// leaving a stale file behind. Planted before the fix: `Bun.listen` saw no listener.
+test('the socket is created only once a signal can stop the server', async () => {
+  const { dir, path: p } = sock();
+  const realListen = Bun.listen;
+  let listenersAtListen = -1;
+  (Bun as unknown as { listen: (opts: unknown) => unknown }).listen = (opts: unknown) => {
+    listenersAtListen = process.listenerCount('SIGTERM');
+    return realListen(opts as Parameters<typeof realListen>[0]);
+  };
+  const stop = new AbortController();
+  try {
+    const listening = new Promise<void>((r) => { serveConnections(handleConnection, p, { onListening: r, signal: stop.signal, defaultIdleMs: 60_000 }); });
+    await listening;
+    expect(listenersAtListen).toBeGreaterThan(0);
+  } finally {
+    (Bun as unknown as { listen: typeof realListen }).listen = realListen;
+    stop.abort();
+    await Bun.sleep(20);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a server no client ever reaches still idle-exits, on the default idle armed at listen time', async () => {
   const { dir, path: p } = sock();
   try {
