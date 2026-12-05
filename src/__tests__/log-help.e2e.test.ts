@@ -323,7 +323,10 @@ test('the log keeps following past the ring cap', async () => {
   const ui = await bootApp(new ScriptedModel(), 100, 22);
   // Push PAST the ring's cap: it keeps LOG_MAX_LINES lines and drops the head, so the
   // buffer's length stops rising while the log plainly grows — the follow cannot be
-  // told by length any more.
+  // told by length any more. This pin holds the OUTCOME (the window follows at the
+  // cap); the growth signal itself is pinned at the service seam
+  // (`runtime/services/__tests__/log.test.ts`) — the ring's head-shift can carry the
+  // view to the end on its own, so this test alone would pass with the signal dead.
   const ringLine = (i: number) => `ring-${String(i).padStart(4, '0')} entry`;
   for (let i = 0; i <= LOG_MAX_LINES; i++) ui.services.pushLog(ringLine(i));
   await settle();

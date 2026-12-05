@@ -35,7 +35,7 @@ export function buildLogPlugin({ renders, config, make }: BuildLogParams): Plugi
     components: {
       // The log modal — fully self-sufficient: owns its state (open/closed) and input.
       // Opened by the host via host.store.log.openLog() (from the monolithic dispatcher
-      // keys.log), closed by l/q/Esc. While it is open the modal holds the keyboard the
+      // keys.log), closed by L/q/Esc. While it is open the modal holds the keyboard the
       // way `:help` does: closing keys close it, the keys the window scrolls with pass
       // to the ScrollBox (the wheel, PgUp/PgDn) and the window view's own arrows and
       // ends beneath, and every other key is swallowed. Registers a consumer: priority
