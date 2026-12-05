@@ -642,9 +642,19 @@ Verdict: needs fixes: <one line per finding>
 The verdict line is the last line of the review's report. A completion claim in the
 final answer names the verdict of an `@reviewer` run it stands on: "done", "ready" or
 "fixed" on the task as a whole, with no verdict behind it, says what was done and what
-remains instead. The review reads the design, never the plan the code was written from.
-The host reads no `Verdict:` line — the verdict is trusted prose honored by convention,
-never parsed or verified.
+remains instead. A review you start by hand reads the design, never the plan the code
+was written from; the routed run below checks the draft answer against the plan instead.
+
+The host makes that a record rather than a convention: a delivered report's last
+`Verdict:` line is parsed into the session, and a claim-shaped final answer names the
+newest verdict the record holds — a session that already reviewed pays no second run.
+Where the record holds none, the host routes exactly one `@reviewer` run over the draft
+answer and the plan; the claim names the verdict it returns, or reads "claimed, not
+verified" when the review left none or no `@reviewer` file you have trusted can run.
+`ai.reviewer` decides the seat: `off` (the default) keeps the prompt-only rule and fixes
+nothing, `on` routes the run unasked, `ask` puts one y/n first, and a no leaves the
+answer exactly as written. Set it with `config set ai.reviewer on`. The fixed answer
+ends on a line like `Stands on the reviewer's verdict: approve — reviewer`.
 
 ## Skills
 

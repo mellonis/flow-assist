@@ -76,6 +76,94 @@ test('promises ride a save and a load — closed records with their reason too',
   expect(back.plan.promises()).toEqual(promises);
 });
 
+// ─── a delivered report's verdict is kept in the session record ───────────────
+
+test('a delivered report with a verdict tail records the verdict; without one it records nothing', async () => {
+  const dir = tmp();
+  const home = projectHome(dir, null);
+  const s = session();
+  saveSession(home, s);
+  // One plain answer per child turn, in the order the children run.
+  const answers = ['The seal is checked.\nVerdict: approve', 'Looked around; nothing to report.'];
+  const c = new Conversation(fakeDeps({
+    sessionsDir: () => dir,
+    chatLLM: (async (_m: unknown, o: Record<string, any>) => {
+      const content = answers.shift() ?? '';
+      o.onLive?.(content);
+      o.onLiveCommit?.(content, true);
+      return { content, transcript: [{ role: 'assistant', content }], toolRuns: [] };
+    }) as never,
+  }));
+  c.attach(port());
+  c.applySession(s, sessionFingerprint(home, s.id), home);
+  const first = c.startChild({ kind: 'subagent', label: 'reviewer', prompt: 'check it', by: 'model' }, 'j1');
+  if ('refused' in first) throw new Error(first.refused);
+  await first.run();
+  // The trailing line is the record: what it said, whose report it was, and when it landed.
+  expect(c.verdicts).toHaveLength(1);
+  expect(c.verdicts[0]).toMatchObject({ kind: 'approve', text: '', from: 'reviewer' });
+  expect(c.verdicts[0]!.at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  // A report with no verdict tail adds nothing: the record is not rewritten.
+  const second = c.startChild({ kind: 'subagent', label: 'helper', prompt: 'look around', by: 'model' }, 'j2');
+  if ('refused' in second) throw new Error(second.refused);
+  await second.run();
+  expect(c.verdicts).toHaveLength(1);
+});
+
+test('a stopped report ending on a verdict records nothing — only an answered one does', async () => {
+  const dir = tmp();
+  const home = projectHome(dir, null);
+  const s = session();
+  saveSession(home, s);
+  const verdict = 'The seal is checked.\nVerdict: approve';
+  const c = new Conversation(fakeDeps({
+    sessionsDir: () => dir,
+    // The report is committed, then the turn is stopped: its text keeps the verdict tail,
+    // its outcome is `stopped`, and no verdict may enter the record.
+    chatLLM: (async (_m: unknown, o: Record<string, any> & { signal: AbortSignal }) => {
+      o.onLive?.(verdict);
+      o.onLiveCommit?.(verdict, true);
+      return new Promise((_r, reject) => {
+        if (o.signal.aborted) return reject(new DOMException('stopped', 'AbortError'));
+        o.signal.addEventListener('abort', () => reject(new DOMException('stopped', 'AbortError')));
+      });
+    }) as never,
+  }));
+  c.attach(port());
+  c.applySession(s, sessionFingerprint(home, s.id), home);
+  const started = c.startChild({ kind: 'subagent', label: 'reviewer', prompt: 'check it', by: 'model' }, 'j1');
+  if ('refused' in started) throw new Error(started.refused);
+  const done = started.run();
+  // Let the child commit its report and take the stop, as the person's Esc would.
+  await new Promise((r) => setTimeout(r, 10));
+  expect(started.child.stop('esc')).toBe(true);
+  const r = await done;
+  expect(r.outcome).toBe('stopped');
+  expect(r.text).toContain('Verdict: approve');
+  expect(c.verdicts).toEqual([]);
+});
+
+test('the verdicts key survives a save and load, and an older session without it reads whole', () => {
+  const dir = tmp();
+  const recorded = [{ kind: 'needs-fixes' as const, text: 'the seal is unchecked', from: 'reviewer', at: '2026-12-05T10:00:00.000Z' }];
+  const { c, home } = opened(dir, session({ verdicts: recorded }));
+  c.save();
+  const saved = loadSession(home, c.sessionId)!;
+  expect(saved.verdicts).toEqual(recorded);
+  // A later process opens the file: the record comes back whole.
+  const back = new Conversation(fakeDeps({ sessionsDir: () => dir }));
+  back.applySession(saved, sessionFingerprint(home, saved.id), home);
+  expect(back.verdicts).toEqual(recorded);
+  // A session written before the key existed reads whole, with no record.
+  const olderHome = projectHome(dir, null);
+  const older = session();
+  saveSession(olderHome, older);
+  const read = loadSession(olderHome, older.id)!;
+  expect(read.verdicts).toBeUndefined();
+  expect(read.messages).toEqual(older.messages);
+  expect(read.plan).toEqual([]);
+});
+
 test('nothing said: no id, no file, and journal lines wait for the first thing kept', () => {
   const dir = tmp();
   const c = new Conversation(fakeDeps({ sessionsDir: () => dir }));

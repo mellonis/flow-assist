@@ -40,6 +40,7 @@ import { workspaceFor } from './workspace.js';
 import { asBackgroundWork, asConversationWork, asForegroundWork, outsideWork, workOwner } from '../runtime/background-work.js';
 import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, pluginItem, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type InteractiveRun, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type SendOptions, type TurnEnd, type TreeNode, type ViewPort, type WriteOrigin } from './conversation-types.js';
 import { outcomeInput } from './outcome.js';
+import { verdictOf, type RecordedVerdict } from './reviews.js';
 import {
   applySession, closeOwnFile, currentProject, ensureSessionId, journal, journaledChatLLM, journalRowsTo, journalTo, journalToOwnFile, keepPersonWork, markRead, markSeen, newSubJournalId, persist, pushNote,
   releaseLockOf, writeSession, NO_FILE,
@@ -167,6 +168,11 @@ export class Conversation {
   // of the session, saved with it and read by a mirror. The last declaration wins;
   // `setOutcome` stamps `at`. A fresh conversation (/clear) carries none.
   outcome: Outcome | undefined = undefined;
+  // The reviewer verdicts delivered to this session's record (./reviews.ts): parsed from
+  // a child's report where it landed, each with the child's label and the delivery's
+  // stamp. The conversation's, like `outcome`: saved with the session, additive on its
+  // file, carried by no fresh conversation (/clear).
+  verdicts: RecordedVerdict[] = [];
   // Setting the shell's directory reads the project's instructions again.
   onShellSet: () => void = () => this.refreshProject();
   // Where this conversation's shell commands run — `!command` and the model's
@@ -1467,6 +1473,20 @@ export class Conversation {
     // later one that read a child's result.
     const handTo = (home: Conversation, r: ChildResult): { delivered: string; landedIn: NonNullable<ChildResult['landedIn']> } => {
       const delivered = childResultText(spec.label, r);
+      // A report's trailing `Verdict:` line is a fact of the session's record, read only
+      // from the delivered text — never from an answer. A failed or stopped child ends
+      // on no verdict, whatever its text ends with.
+      if (r.outcome === 'answer') {
+        const verdict = verdictOf(r.text);
+        if (verdict) {
+          // A child keeps no state file: a verdict delivered to a staying subagent still
+          // lands in the session at the root of the tree.
+          let session: Conversation = home;
+          while (session.parent) session = session.parent;
+          session.verdicts.push({ ...verdict, from: spec.label, at: new Date().toISOString() });
+          session.persist();
+        }
+      }
       // A stopped child's row is read with the person's next message: they have just
       // stopped the work and asked for no more.
       home.deliver({ kind: 'result', from: { key: child.key, label: spec.label, what: spec.kind }, text: delivered, quiet: r.outcome === 'stopped' });

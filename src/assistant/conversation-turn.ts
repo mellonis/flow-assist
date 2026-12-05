@@ -14,26 +14,28 @@ import { callEndEvent, callStartEvent, outputJournal } from './journal.js';
 import { journalReceipts } from './receipts.js';
 import { answerCeiling, llmOpts, withModel } from './llm-endpoint.js';
 import { thinkingOf } from './thinking.js';
-import { baseModel, modelWindow } from './model-roles.js';
+import { baseModel, modelWindow, roleStart } from './model-roles.js';
 import { retryClock, retryLabel, type RetryInfo } from './llm-retry.js';
 import { pushHistory } from './prompt-history.js';
 import { decideBatch, recallLimits, type RecallSource } from './recall.js';
+import { claimShaped, latestVerdict, nameVerdict } from './reviews.js';
 import { screenBlock } from './screen-context.js';
 import { addCalls, addReasoning, callRun, endRound, startsWithNext, type CallRun, type TurnPart } from './step.js';
-import { STOPPED_TURN, budgetNudge, budgetTurn, failedTurn, joinSystem, languageDirective, loopTurn, projectBlock, roundCapTurn, summaryBlock, systemParts } from './system-prompt.js';
+import { STOPPED_TURN, budgetNudge, budgetTurn, failedTurn, joinSystem, languageDirective, loopTurn, planBlock, projectBlock, roundCapTurn, summaryBlock, systemParts } from './system-prompt.js';
 import type { ViewRecord } from './views.js';
 import { chatToolGroupOf, type ToolDef } from '../loader/tools.js';
-import { agentsBlock, type AgentStarter } from './agent-model.js';
-import { findAgents, type PluginAgentSource } from './agent-find.js';
-import { agentKey } from './agent-trust.js';
-import { preloadSkills } from './agent-skills.js';
+import { fillPrompt } from './agent-file.js';
+import { agentsBlock, AGENT_FOLLOW_UP, type AgentStarter } from './agent-model.js';
+import { findAgents, resolveAgent, type PluginAgentSource } from './agent-find.js';
+import { agentKey, agentTrusted } from './agent-trust.js';
+import { preloadSkills, withPreload, type Preload } from './agent-skills.js';
 import { findSkills, type FoundSkills } from './skill-find.js';
 import { skillsBlock, withLoadedSkills } from './skill-model.js';
 import { SKILL_TOOL } from './skill-file.js';
-import { maxAutoOf } from './agent-start.js';
+import { absentGroupsNote, agentAutoMode, agentRef, agentToolGroups, maxAutoOf } from './agent-start.js';
 import { RESTART_NOTE, type ConfigChange } from '../config/load.js';
 import { keyGlyph } from '../playback/keys.js';
-import { answerAt, frameItem, frameSteered, type ChatMsg, type ChildSpec, type ConversationKind, type InboxItem, type OutcomeInput, type Queued, type SendOptions } from './conversation-types.js';
+import { answerAt, frameItem, frameSteered, type ChatMsg, type ChildSpec, type ConversationKind, type InboxItem, type OutcomeInput, type PendingConfirm, type Queued, type SendOptions } from './conversation-types.js';
 import type { Conversation } from './conversation.js';
 
 // A plain object holding every enumerable service, inherited ones included.
@@ -154,6 +156,97 @@ export function systemPromptOf(c: Conversation): string | null {
   if (!sysParts) return null;
   if (c.kind === 'session') sysParts.base = [sysParts.base, FRAME_NOTE].filter(Boolean).join('\n\n');
   return joinSystem({ ...sysParts, screens: c.screensBlock(), summary: summaryBlock(c.summary) }, [projectBlock(c.project), agentsNowOf(c), skillsNowOf(c)].filter(Boolean).join('\n\n'));
+}
+
+// The bounce a claim with no verdict under it takes: the rule named, and the two-shelf
+// honesty the claims clamps teach ("claimed, not verified"). `why` names which seat
+// check refused the claim.
+const bounceClaim = (why: string): string =>
+  `Call the whole task done only behind a named reviewer's verdict: ${why}. Say what was done and what remains — "claimed, not verified".`;
+// What each refusal names in the bounce: no seat to run (no file, a file the seat may
+// not run, or a start the conversation refused), or a seat that answered without the one
+// line its report must end on.
+const NO_REVIEWER_FILE = 'no reviewer agent file';
+const NO_VERDICT_LINE = 'the review left no "Verdict:" line';
+
+// The claim seat's route on a record miss — the one call the `ask` y/n wraps: exactly
+// one `@reviewer` turn, started through the same path the `subagent` tool's named-agent
+// call walks (./agent-model.ts) and gated on what that path gates on: the file trusted at
+// its content, its required parameters fillable, its named skills loadable — a file it
+// may not run reads as no file. The file's body is the checklist instruction and the
+// draft answer with the replayed plan block is the checklist input; its preloaded skills'
+// text goes between them and the follow-up; its tool groups, writes and model are the
+// file's own. The report lands through the usual `childResultText` delivery, where its
+// verdict is parsed into the record — read back here from the record, never parsed from
+// the outcome. A review that left no verdict in the record (no tail, failed, stopped), a
+// start the conversation refused and a task with no reviewer profile answer the bounce
+// naming the rule.
+export async function routeReviewer(c: Conversation, draft: string, journalId: string): Promise<{ answer: string } | { bounce: string }> {
+  const input = [draft, planBlock(c.plan.snapshot(), c.plan.promises())].filter(Boolean).join('\n\n');
+  const starter = agentStarterOf(c);
+  const hit = resolveAgent('reviewer', starter.found());
+  if (!hit.ok) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
+  const agent = hit.agent;
+  // The seat takes no arguments: a required parameter is one nobody fills here.
+  if (!agentTrusted(agent) || agent.params.some((p) => !p.optional)) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
+  const loaded: Preload = agent.skills.length
+    ? (starter.preload ? starter.preload(agent.skills, agent.id) : { ok: false, message: `@${agent.id} names skills, which cannot be loaded here` })
+    : { ok: true, skills: [], text: '' };
+  if (!loaded.ok) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
+  const filled = fillPrompt(agent, {});
+  const groups = agentToolGroups(agent, starter.loaded());
+  const role = roleStart(starter.ai?.() ?? {}, agent.model);
+  // `kind: 'subagent'`, not the `subagent` tool's 'task': a review is a subagent seat.
+  const spec: ChildSpec = {
+    kind: 'subagent', label: 'reviewer', by: 'model',
+    prompt: `${withPreload(filled, loaded.text)}\n\n${AGENT_FOLLOW_UP}\n${input}`,
+    head: `${filled}\n\n${AGENT_FOLLOW_UP}\n${input}`,
+    agent: agentRef(agent, agent.id),
+    writes: agent.writes ?? 'ask',
+    ...(groups.groups ? { toolGroups: groups.groups } : {}),
+    ...(loaded.skills.length ? { skills: loaded.skills } : {}),
+    ...(role.model ? { model: role.model } : {}),
+  };
+  const started = c.startChild(spec, journalId);
+  // A refused start means no review ran — the bounce says the why of no seat, never of
+  // a report without its line.
+  if ('refused' in started) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
+  // The file's capped auto mode is SET on the child, over the mode it inherits — the
+  // `subagent` tool's named path does the same (`tools-core.ts`).
+  started.child.setAutoMode(agentAutoMode(agent.auto, starter.cap()), false);
+  await started.run();
+  const v = latestVerdict(c);
+  // The named path's absent-groups note rides the route's own answer to the model, so
+  // the parent learns the review ran without some tool groups.
+  const note = absentGroupsNote(agent.id, groups.absent);
+  return v
+    ? { answer: `${note ? `${note}\n` : ''}${draft}\n\n${nameVerdict(v, v.from)}` }
+    : { bounce: `${note ? `${note}\n` : ''}${bounceClaim(NO_VERDICT_LINE)}` };
+}
+
+// The one y/n `ai.reviewer: 'ask'` costs: the person's consent to the seat's single
+// routed run, parked in the conversation's one confirmation slot as the settings guard
+// parks its own — a host question with its own title and line, not a tool's. `y` runs
+// the route; `n` leaves the draft exactly as written. False where no one can answer it
+// — a one-shot prompt, a closed conversation, another y/n or a question already parked
+// — and for a reset or a dismiss that closes it: the person's seat is kept by leaving
+// the answer untouched. A stop answers false too, and ends the turn (the caller reads
+// its abort).
+function seatConsent(c: Conversation): Promise<boolean> {
+  if (c.deps.canAsk === false || c.closed || c.confirm || c.question) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    c.confirm = { name: 'reviewer', args: '', resolve: (ok, by = 'person') => resolve(by === 'person' && ok) };
+    const request: PendingConfirm = {
+      name: 'reviewer', args: '',
+      title: '⚠ Claim the task done? Run the reviewer (y/n)',
+      line: 'One @reviewer run checks the answer and names its verdict; n leaves the answer as written.',
+      hint: 'y runs the reviewer · n leaves the answer as written',
+      whole: true, ...newAskStamp(),
+    };
+    c.drawConfirm(request);
+    c.emit({ type: 'confirm', request, host: true });
+    c.deps.notify();
+  });
 }
 
 // The sentence a conversation with an inbox (a session, a subagent) carries about the
@@ -378,6 +471,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     // It is the OpenAI round's own field — what `llmOpts` carries under `thinking`
     // (`ai.thinking`, the budget) is the Anthropic round's and is left as it is.
     const thinkingNow = thinkingOf(ai, c.effectiveModel(), c.thinkingOverride());
+    // The bounce a routed claim stands on for the rest of the turn (`claimReview`):
+    // the seat spends exactly one reviewer run per turn — a no from the person lands the
+    // draft as the answer and ends the turn, and a route's bounce holds every later claim.
+    let seatBounce: string | null = null;
     const turnOpts = {
       ...llm,
       ...(llm.provider === 'openai' ? { thinking: thinkingNow } : {}),
@@ -406,6 +503,37 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       systemPrompt: sysParts ? () => chatSystem(sysParts, true) : workerSystem,
       // 0 reaches the loop as no cap, not as a fall back to `ai.maxRounds`.
       ...(shape.taskCap ? { maxRounds: taskRoundsOf(cfg.ai) } : {}),
+      // The claim seat's say on the round that would be the answer (./agent.ts): a
+      // claim-shaped draft is fixed to name the verdict the session record holds —
+      // read only from the record (`latestVerdict`), never parsed from an answer. The
+      // seat is `ai.reviewer`, read here where the turn's other `ai.*` settings go:
+      // 'off', or a key not set, leaves every draft exactly as the model wrote it. On a
+      // record hit 'ask' is read exactly as 'on' — naming a verdict the record already
+      // holds costs no run and needs no question; on a miss it holds the run behind the
+      // person's one y/n (`seatConsent`). The seat is the SESSION's: the verdicts record
+      // is the tree root's (`./conversation.ts`, `handTo`), so a child's read would always
+      // be empty — the hook is built only for the kind whose record it means.
+      claimReview: c.kind === 'session' ? async (draft: string) => {
+        if ((ai.reviewer ?? 'off') === 'off' || !claimShaped(draft)) return null;
+        const v = latestVerdict(c);
+        if (v) return { answer: `${draft}\n\n${nameVerdict(v, v.from)}` };
+        // A record miss is routed (`routeReviewer`) — the one reviewer run of the
+        // turn. A later claim-shaped draft with still no verdict under it is bounced
+        // on the route's own standing: never a second reviewer, never a repair loop.
+        if (seatBounce) return { bounce: seatBounce };
+        // `'ask'` holds the run behind the person's y/n (`seatConsent`): a no lands the
+        // draft exactly as written — the answer — and the turn ends on it.
+        if ((ai.reviewer ?? 'off') === 'ask') {
+          const ok = await seatConsent(c);
+          // A stop while the y/n waited closed the question and the turn: the draft is
+          // not landed as an answer the person cancelled.
+          if (abort.signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+          if (!ok) return null;
+        }
+        const review = await routeReviewer(c, draft, journalId);
+        if ('bounce' in review) seatBounce = review.bounce;
+        return review;
+      } : undefined,
       // A line about the turn itself (a tool call the model wrote as text), a
       // note in the conversation where it happened.
       onNote: (text: string, detail?: { markup?: string }) => {

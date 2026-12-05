@@ -185,7 +185,7 @@ export type ConversationEvent =
   | { type: 'turn-start'; kind: BusyKind; label: string; hostAsk?: boolean; fromInbox?: boolean; steered?: boolean; prepared?: boolean }   // `steered`: a queued message's own turn, sent at a run's end (or mid-turn for a child) — not from the field, so the field and its history walk stay as they are. `prepared`: a `!!` that ran on the terminal was landed now, its field cleared when it began, so what the person typed since stays.
   | { type: 'turn-end'; end: TurnEnd }
   | { type: 'activity' }          // a new segment began: the chat's seconds start again from 0
-  | { type: 'confirm'; request: PendingConfirm | null; host?: true }   // `host`: the settings guard's own y/n, which closes no panel
+  | { type: 'confirm'; request: PendingConfirm | null; host?: true }   // `host`: a y/n the host asks of its own (the settings guard's, the reviewer seat's), which closes no panel
   | { type: 'ask-parent'; ask: ParentAskInfo | null }   // a task or a subagent asks the conversation above it (null: it was answered or ended)
   | { type: 'question'; state: AskState | null; parked?: boolean }
   | { type: 'tree' }              // something below this conversation changed what the live children show: a start or an end, a status, the latest step

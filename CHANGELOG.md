@@ -27,6 +27,18 @@ What each version of flow-assist brought, newest first. The version is the one i
   App's undocumented `host.services.brain`/`daemonClient` seams are gone; the chat reads
   the brain through `host.services.brainClient`.
 
+- **A claim names a verdict the record holds; where none stands, one reviewer runs.**
+  The third clamp's convention became a fact: a delivered report's trailing
+  `Verdict:` line is parsed into the session record — approve, or needs fixes with its
+  findings, and which report it came from — and a claim-shaped final answer names the
+  newest verdict there; an SDD-style run that already reviewed pays no second review.
+  Where the record holds none, the host routes exactly one `@reviewer` run over the
+  draft answer and the plan: its report lands in the conversation, its verdict is
+  recorded, and the claim names it. A review that leaves no verdict line, and a claim
+  with no `@reviewer` file the person has trusted, bounce the claim to "claimed, not
+  verified" rather than naming one. `ai.reviewer` chooses the seat: `off` (the
+  default) keeps the prompt-only rule, `on` routes unasked, `ask` puts one y/n first —
+  a no leaves the answer exactly as written.
 - **A journal is walked onward, not re-read whole at every call.** Each `todo` call
   checks its claims against the record as it was written, and a long session's journal
   grew a line per event — every check parsed all of it again. A conversation now keeps

@@ -121,6 +121,17 @@ export const hostConfigSchema = z.object({
     backgroundFollowUp: z.boolean().optional(),
     // How deep a chain of background tasks may go (default 2).
     subagentDepth: z.number().int().min(1).optional(),
+    // The reviewer seat behind a completion claim (src/assistant/reviews.ts), taken up
+    // by a turn's claim-review hook (src/assistant/conversation-turn.ts): 'on' — a
+    // claim-shaped final answer is fixed to name the verdict the session record holds,
+    // read only from the record, and on a record miss the host routes exactly one
+    // `@reviewer` run and the claim names the verdict that run returns ("claimed, not
+    // verified" where no trusted file can run or the review left no verdict); 'ask' —
+    // the same naming, with the person's one y/n before the routed run, and a no
+    // leaving the answer exactly as written; 'off', the default — every answer is kept
+    // exactly as the model wrote it. Naming a verdict already in the record costs no
+    // run and needs no question under either.
+    reviewer: z.enum(['off', 'ask', 'on']).optional(),
     // The cap on ONE tool result before it joins the model's history (default 40000
     // characters, src/assistant/tool-result-cap.ts). A longer result is cut, the head
     // kept and a short tail, with a note naming how much was cut. Display — a view, the
