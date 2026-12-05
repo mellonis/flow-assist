@@ -11,7 +11,7 @@ import { firstUser, type RecordedRequest, ScriptedModel } from '../../__tests__/
 import { homeIn } from '../../__tests__/helpers/session-files.ts';
 import { loadSession, saveSession } from '../sessions.ts';
 import { buildSecretSet, setActiveSecrets } from '../secrets.ts';
-import { OUTCOME_TEXT_MAX } from '../outcome.ts';
+import { OUTCOME_TEXT_MAX, outcomeStamps } from '../outcome.ts';
 import { MEMORY_TEXT_MAX } from '../../runtime/services/memory.ts';
 
 afterEach(() => { closeRigs(); });
@@ -241,4 +241,29 @@ test('a fresh conversation starts with no outcome', async () => {
   // A conversation of its own (/clear, /new) carries none: the declaration lives on
   // its conversation, never in state riding into the next one.
   expect(rig.fresh().outcome).toBeUndefined();
+});
+
+test('the ledger stamps lead the line, recovered first', () => {
+  expect(outcomeStamps({})).toBe('');
+  expect(outcomeStamps({ caughtUp: true })).toBe('caught up — ');
+  expect(outcomeStamps({ recovered: true })).toBe('recovered — ');
+  // Both stamps: the order every renderer shares is `recovered`, then `caught up`.
+  expect(outcomeStamps({ caughtUp: true, recovered: true })).toBe('recovered, caught up — ');
+});
+
+test('a run\'s stamps ride the declaration into the session file', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'Hi.' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('go');
+  await rig.idle();
+  // The launch's ledger flags reach the declaration through the conversation, and the
+  // saved session keeps them beside the status — the picker reads the same stamp.
+  rig.conv.caughtUp = true;
+  rig.conv.recovered = true;
+  rig.conv.setOutcome({ status: 'done', summary: 'done' });
+  expect(rig.conv.outcome).toMatchObject({ status: 'done', caughtUp: true, recovered: true });
+  rig.conv.save();
+  const again = rig.open(rig.conv.sessionId!);
+  expect(again.outcome).toMatchObject({ status: 'done', caughtUp: true, recovered: true });
 });

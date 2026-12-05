@@ -371,6 +371,10 @@ const outcomeRead = (v: unknown): Outcome | undefined => {
     at: o.at,
     ...(made.artifact ? { artifact: made.artifact } : {}),
     ...(made.summary ? { summary: made.summary } : {}),
+    // The run's stamps ride the declaration like the status does; a value that is not a
+    // boolean is not a stamp.
+    ...(o.caughtUp === true ? { caughtUp: true } : {}),
+    ...(o.recovered === true ? { recovered: true } : {}),
   };
 };
 

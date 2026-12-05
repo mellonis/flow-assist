@@ -384,7 +384,14 @@ const ToastEvent = z.looseObject({ type: z.literal('toast'), text: z.string() })
 // transcript's, and this carrier is a count and a key. `kind` and `outcome` are additive:
 // absent `kind` means the landing this event always was (a client that knows no
 // notification reads it as one), `outcome` says what a declared outcome was.
-const InboxOutcome = z.looseObject({ status: z.enum(['done', 'failed']), summary: z.string().optional() })
+const InboxOutcome = z.looseObject({
+  status: z.enum(['done', 'failed']),
+  summary: z.string().optional(),
+  // The run's late stamps, additive: a catch-up covers missed slots, a recovered run was
+  // resumed after a crash. They lead the event's `key`; a summary never produces them.
+  caughtUp: z.boolean().optional(),
+  recovered: z.boolean().optional(),
+})
   .meta({ id: 'InboxOutcome', description: 'What a conversation declared when its outcome notification arrived.' });
 const InboxEvent = z.looseObject({
   type: z.literal('inbox'),
@@ -451,6 +458,10 @@ const Outcome = z.looseObject({
   status: z.enum(['done', 'failed']),
   artifact: z.string().optional(),
   summary: z.string().optional(),
+  // The run's ledger stamps, additive: the declaration carries them so a reader drawing
+  // the session long after the row landed still says the run was late or resumed.
+  caughtUp: z.boolean().optional(),
+  recovered: z.boolean().optional(),
   at: z.string(),
 }).meta({ id: 'Outcome', description: "How a session's work ended, as the model's set_outcome declared it." });
 

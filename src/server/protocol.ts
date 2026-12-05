@@ -411,7 +411,10 @@ export type BrainEvent =
     key: string;
     // Absent is a landing; a declared outcome or a recovery names itself.
     kind?: 'landing' | 'outcome' | 'recovered';
-    outcome?: { status: 'done' | 'failed'; summary?: string };
+    // The run's late stamps, additive: `caughtUp` covers slots a slept machine missed,
+    // `recovered` a run the sweep picked up after a crash. They lead `key` and ride the
+    // picker's cell; a declaration's summary never produces them.
+    outcome?: { status: 'done' | 'failed'; summary?: string; caughtUp?: boolean; recovered?: boolean };
   }
   // The screen to open, for the client that draws the screens: `plugin` carries the
   // screen's TARGET key as `<plugin>:<screen>` (the plugin part names who declares it).
@@ -718,7 +721,10 @@ export interface RunRow {
 
 // What the pickup sweep did: the sessions it resumed, or the runs it held out in its own
 // words (a changed agent file, a claim with no hash). A held-out run is never auto-run.
-export type PipelineRecoverOutcome = { ok: true; recovered: string[] } | { refused: string };
+// `agents` names the agent file each resumed session works under, by session id: the
+// sweep resolved it while it resumed the run, so the door's recovery line takes the name
+// from here and never re-reads the registry.
+export type PipelineRecoverOutcome = { ok: true; recovered: string[]; agents?: Record<string, string> } | { refused: string };
 
 export interface BrainClient {
   // What this client knows of its brain right now. The in-process client is always `up`;

@@ -37,6 +37,7 @@ import { runMark, tildePath } from '../assistant/shell.js';
 import { formatDuration } from '../assistant/duration.js';
 import { sessionWhen } from '../assistant/session-text.js';
 import type { SessionRow } from '../server/protocol.js';
+import { outcomeStamps } from '../assistant/outcome.js';
 import { Fragment, createContext, createElement as h, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { nextGrapheme, rowIndexAt, wrapText } from '@flowtty/core';
 // The inline piece of ONE line of text (the `Span` named below is the local type of a
@@ -3144,12 +3145,13 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
     // doing), one held here for its background tasks (and what it is doing), another
     // process's, an answer not seen yet; nothing when it is idle.
     const status = rowStatus(r);
-    // The declaration, as it is: `done`/`failed` and the summary's first words. A
-    // declaration is not a terminal state — while the row's status is `working` the cell
-    // says `working —` FIRST, so `done` is never drawn as "finished now".
+    // The declaration, as it is: the run's late stamps first (`recovered —`, `caught up
+    // —`), then `done`/`failed` and the summary's first words. A declaration is not a
+    // terminal state — while the row's status is `working` the cell says `working —`
+    // FIRST, so `done` is never drawn as "finished now".
     const declared = r.outcome
       ? {
-          text: `${status === 'working' ? 'working — ' : ''}${r.outcome.status}${r.outcome.summary ? ` — ${redactSecrets(r.outcome.summary)}` : ''}`,
+          text: `${status === 'working' ? 'working — ' : ''}${outcomeStamps(r.outcome)}${r.outcome.status}${r.outcome.summary ? ` — ${redactSecrets(r.outcome.summary)}` : ''}`,
           style: r.outcome.status === 'failed' ? { color: m.warn } : { color: m.assistantAccent },
         }
       : null;

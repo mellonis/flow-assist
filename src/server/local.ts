@@ -15,6 +15,7 @@ import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { imagesInText } from '../assistant/images.js';
 import { pushHistory } from '../assistant/prompt-history.js';
 import type { ChatMsg, Outcome, PendingConfirm } from '../assistant/conversation-types.js';
+import { outcomeStamps } from '../assistant/outcome.js';
 import { bySomeone, closeSession, cutTitle, dropEmptyDirs, JOURNAL_DAYS, KEEP_SESSIONS, listSessions, loadSession, moveSessionToProject, pruneSessions, removeSession, renameSession, searchText, sessionFingerprint, sessionRows, sessionTitle, sweepJournals, acquireLock, type SessionInfo, type SessionRow } from '../assistant/sessions.js';
 import { cleanCutApi, closeOpenTurn } from '../assistant/btw.js';
 import { backgroundCommand } from '../assistant/background-bang.js';
@@ -36,7 +37,6 @@ import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from 
 import { reloadConfig } from '../config/reload.js';
 import type { ReloadOutcome } from './protocol.js';
 import { PipelineRuns } from '../assistant/pipeline-runs.js';
-import { readDedupe } from '../assistant/runs-ledger.js';
 import { ScheduleEngine, addSchedule, listSchedules, removeSchedule } from '../assistant/schedules.js';
 import type { PipelineLaunchOutcome, PipelineLaunchSpec, PipelineRecoverOutcome, PipelineTriggerOutcome, PipelineTriggerSpec, RunRow, ScheduleRow, ScheduleSpec } from './protocol.js';
 
@@ -469,11 +469,14 @@ export class LocalBrainClient implements BrainClient {
     this.tell();
     // A recovered run says so once, at the door: the resume is the news, and the sweep is
     // idempotent — a run already live is not recovered again, so a client's second poke
-    // raises nothing. The line is the same one the alert speaks.
+    // raises nothing. The line is the same one the alert speaks. The sweep resolved each
+    // agent file while it resumed the run, so the name comes from there — one source,
+    // never a second read of the registry that could fail and drop it.
     if ('ok' in out && out.recovered.length) {
-      const named = new Map(readDedupe().map((r) => [r.sessionId, r.agentFile]));
       for (const id of out.recovered) {
-        const agent = named.get(id);
+        // The sweep's own name is the source; the conversation it started carries the same
+        // one, so a reply that somehow lacked the map still names the file.
+        const agent = out.agents?.[id] ?? this.target(id)?.agentName;
         const key = redactSecrets(`recovered${agent ? ` — @${agent}` : ''}`).slice(0, 120);
         this.fire({ type: 'inbox', id, count: 1, key, kind: 'recovered' });
       }
@@ -1755,11 +1758,14 @@ export class LocalBrainClient implements BrainClient {
   // A declared outcome as the wire and the person hear it: ONE event per declaration,
   // carrying the same line the alert speaks. The declaration's summary and the agent
   // file's name are model/file words, so the whole line passes `redactSecrets` here; the
-  // payload's summary does too. `kind` is absent on a landing (an old client reads this
-  // event as the landing it always was) and only a notification names itself.
+  // payload's summary does too. The run's late stamps LEAD the line and ride the payload,
+  // both from the declaration's own fields (set from the ledger flags at launch or
+  // recovery) — never inferred from the summary. `kind` is absent on a landing (an old
+  // client reads this event as the landing it always was) and only a notification names
+  // itself.
   private announceOutcome(c: Conversation, o: Outcome): void {
     const summary = o.summary ? redactSecrets(o.summary) : '';
-    const key = redactSecrets(`${summary || o.status}${c.agentName ? ` — @${c.agentName}` : ''}`).slice(0, 120);
+    const key = redactSecrets(`${outcomeStamps(o)}${summary || o.status}${c.agentName ? ` — @${c.agentName}` : ''}`).slice(0, 120);
     this.tell(c);
     this.fire({
       type: 'inbox',
@@ -1767,7 +1773,7 @@ export class LocalBrainClient implements BrainClient {
       count: 1,
       key,
       kind: 'outcome',
-      outcome: { status: o.status, ...(summary ? { summary } : {}) },
+      outcome: { status: o.status, ...(summary ? { summary } : {}), ...(o.caughtUp ? { caughtUp: true } : {}), ...(o.recovered ? { recovered: true } : {}) },
     });
   }
 

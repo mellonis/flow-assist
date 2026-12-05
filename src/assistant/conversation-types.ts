@@ -265,8 +265,10 @@ export interface ConversationDeps {
 // How a session's work ended, as the `set_outcome` tool declares it: a field of the
 // session, never a new status value (a reader's status enum is closed, and an unknown
 // value drops the session). `at` is the conversation's own ISO stamp — the model has no
-// way to set a time.
-export type Outcome = { status: 'done' | 'failed'; artifact?: string; summary?: string; at: string };
+// way to set a time. `caughtUp` and `recovered` are the run's ledger flags, carried from
+// the launch or the pickup sweep before the row lands: they say the work covered missed
+// slots or was resumed after a crash, and no summary can claim them.
+export type Outcome = { status: 'done' | 'failed'; artifact?: string; summary?: string; at: string; caughtUp?: boolean; recovered?: boolean };
 // What the model may declare: the conversation stamps `at` itself.
 export type OutcomeInput = Omit<Outcome, 'at'>;
 

@@ -226,6 +226,7 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
   }
 
   const recovered: string[] = [];
+  const agents: Record<string, string> = {};
   const heldOut: string[] = [];
   const running = new Set<string>();
   const sessions = new Map(listSessions(root).map((info) => [info.id, info]));
@@ -435,6 +436,7 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
     }
     running.add(sessionId);
     recovered.push(sessionId);
+    agents[sessionId] = run.agent.id;
     deps.log(`pipeline ${claim.dedupeKey}: resumed session ${sessionId}`);
   }
 
@@ -446,5 +448,5 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
       : 'pipelineRecover: ';
     return { refused: `${prefix}held out: ${heldOut.join('; ')}` };
   }
-  return { ok: true, recovered };
+  return { ok: true, recovered, ...(recovered.length ? { agents } : {}) };
 }

@@ -109,7 +109,7 @@ test('a daemon restart resumes a run that died without a verdict', async () => {
   // The re-opened daemon: a fresh registry and driver over the same sessions directory.
   const restarted = brainOn(rig);
   const swept = await restarted.client.pipelineRecover();
-  expect(swept).toEqual({ ok: true, recovered: [out.sessionId] });
+  expect(swept).toMatchObject({ ok: true, recovered: [out.sessionId] });
 
   // The run was resumed under the daemon's own voice, re-read its agent file and declared.
   await rig.until(() => !!rowOf('recover-basic-1')?.verdict);
@@ -139,7 +139,7 @@ test('a run that died mid-ask takes the no-answer path and keeps going', async (
 
   const restarted = brainOn(rig);
   const swept = await restarted.client.pipelineRecover();
-  expect(swept).toEqual({ ok: true, recovered: [out.sessionId] });
+  expect(swept).toMatchObject({ ok: true, recovered: [out.sessionId] });
 
   // The recovered turn read the no-answer result BEFORE the resuming message: the ask
   // was settled by the no-answer path, never left waiting to be asked again.
@@ -174,7 +174,7 @@ test('a parked session is never resumed', async () => {
 
   const restarted = brainOn(rig);
   const swept = await restarted.client.pipelineRecover();
-  expect(swept).toEqual({ ok: true, recovered: [] });
+  expect(swept).toMatchObject({ ok: true, recovered: [] });
   await settle();
   // No turn was started behind the person's park.
   expect(model.requests).toHaveLength(requests);
@@ -199,7 +199,7 @@ test('recovery never twins a run that is alive', async () => {
   // The claim has no verdict row yet, but its session is a live run in this daemon: the
   // sweep must leave it alone.
   const swept = await first.client.pipelineRecover();
-  expect(swept).toEqual({ ok: true, recovered: [] });
+  expect(swept).toMatchObject({ ok: true, recovered: [] });
   expect(first.brain.registry.bySession(out.sessionId)?.busy).toBe(true);
   expect(model.requests).toHaveLength(1);
 
@@ -307,7 +307,7 @@ test("a claim newer than the ledger's oldest row is recovered from the claim", a
 
   const restarted = brainOn(rig);
   const swept = await restarted.client.pipelineRecover();
-  expect(swept).toEqual({ ok: true, recovered: [out.sessionId] });
+  expect(swept).toMatchObject({ ok: true, recovered: [out.sessionId] });
   await rig.until(() => !!rowOf('recover-cover-1')?.verdict);
   expect(rowOf('recover-cover-1')!.verdict).toBe('outcome');
   expect(rowOf('recover-cover-1')!.recovered).toBe(true);
@@ -429,7 +429,7 @@ test("a recovered key's stale crash row is not a live chain", async () => {
 
   const restarted = brainOn(rig);
   const swept = await restarted.client.pipelineRecover();
-  expect(swept).toEqual({ ok: true, recovered: [out.sessionId] });
+  expect(swept).toMatchObject({ ok: true, recovered: [out.sessionId] });
   await rig.until(() => rowOf('recover-chain-1')?.verdict === 'stopped');
   // The crash row is still open beside the verdict row the recovery wrote.
   expect(readRuns('person').filter((r) => r.dedupeKey === 'recover-chain-1' && r.verdict === undefined)).toHaveLength(1);
@@ -494,7 +494,7 @@ test('a recovered run re-derives the model role', async () => {
 
   const restarted = brainOn(rig);
   const swept = await restarted.client.pipelineRecover();
-  expect(swept).toEqual({ ok: true, recovered: [out.sessionId] });
+  expect(swept).toMatchObject({ ok: true, recovered: [out.sessionId] });
   await rig.until(() => !!rowOf('recover-role-1')?.verdict);
   expect(model.requests.some((r) => (r as { model?: unknown }).model === 'role-model-two')).toBe(true);
 });
@@ -539,7 +539,7 @@ test('two dead runs are resumed in one sweep, each once', async () => {
 
   const restarted = brainOn(rig);
   const swept = await restarted.client.pipelineRecover();
-  expect(swept).toEqual({ ok: true, recovered: [a.sessionId, b.sessionId] });
+  expect(swept).toMatchObject({ ok: true, recovered: [a.sessionId, b.sessionId] });
   await rig.until(() => !!rowOf('recover-two-a-1')?.verdict && !!rowOf('recover-two-b-1')?.verdict);
   for (const key of ['recover-two-a-1', 'recover-two-b-1']) {
     const rows = readRuns('person').filter((r) => r.dedupeKey === key);
@@ -643,7 +643,7 @@ test('a run whose person left keeps handedBack when recovery finishes it', async
 
   const restarted = brainOn(rig);
   const swept = await restarted.client.pipelineRecover();
-  expect(swept).toEqual({ ok: true, recovered: [out.sessionId] });
+  expect(swept).toMatchObject({ ok: true, recovered: [out.sessionId] });
   await rig.until(() => !!rowOf('recover-handback-1')?.verdict);
   const row = rowOf('recover-handback-1')!;
   expect(row.verdict).toBe('outcome');
@@ -660,7 +660,7 @@ test('a claim whose session never saved is named, never left open', async () => 
   recordDedupe({ dedupeKey: 'recover-ghost-1', sourceKey: 'person', sessionId: 'ses_20260101_000000_0000', at: new Date().toISOString(), agentFile: 'recover-ghost', agentHash: 'unknown' });
 
   const swept = await restarted.client.pipelineRecover();
-  expect(swept).toEqual({ ok: true, recovered: [] });
+  expect(swept).toMatchObject({ ok: true, recovered: [] });
   // The open claim is closed with a named failure, not left in silent limbo.
   const row = rowOf('recover-ghost-1')!;
   expect(row.verdict).toBe('cancelled');

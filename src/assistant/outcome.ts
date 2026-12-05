@@ -20,6 +20,17 @@ export { MEMORY_TEXT_MAX as OUTCOME_TEXT_MAX };
 // the conversation's, never the model's words.
 export const OUTCOME_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
+// The ledger's late-run stamps as a line leads with them: `recovered — `, `caught up — `,
+// or `recovered, caught up — `. The flags come from the run's ledger row (a run resumed
+// after a crash, a run that covers slots a slept machine missed) and never from the
+// declaration's summary; a declaration that says `done` cannot fake a stamp. One builder
+// for every renderer — the notification's key, the picker's cell — so the words and their
+// order cannot drift. The order is `recovered` first, then `caught up`.
+export function outcomeStamps(o: { caughtUp?: boolean; recovered?: boolean }): string {
+  const stamps = [o.recovered ? 'recovered' : '', o.caughtUp ? 'caught up' : ''].filter(Boolean);
+  return stamps.length ? `${stamps.join(', ')} — ` : '';
+}
+
 // The declaration held to its shape, or the word that refuses it. A break becomes a
 // space — the note row and the mirror draw a line, not a paragraph — an empty value is
 // left out, and a value over the cap is refused whole, never cut: the model re-says it

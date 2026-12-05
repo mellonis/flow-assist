@@ -172,6 +172,13 @@ export class Conversation {
   // The agent file a pipeline run works under, when one launched it: the announcement of
   // its outcome names the file beside the declaration. Unset for an ordinary chat.
   agentName: string | undefined = undefined;
+  // The run's ledger flags, when a pipeline launched or resumed it: a catch-up run covers
+  // slots a slept machine missed, a recovered one was picked up after a crash. Set at the
+  // launch or the sweep, before the ledger row that repeats them lands; the declaration
+  // carries them so its line says the stamp however late a client attaches. Unset for an
+  // ordinary chat.
+  caughtUp: boolean | undefined = undefined;
+  recovered: boolean | undefined = undefined;
   // The reviewer verdicts delivered to this session's record (./reviews.ts): parsed from
   // a child's report where it landed, each with the child's label and the delivery's
   // stamp. The conversation's, like `outcome`: saved with the session, additive on its
@@ -1286,6 +1293,8 @@ export class Conversation {
       status: made.status,
       ...(made.artifact ? { artifact: made.artifact } : {}),
       ...(made.summary ? { summary: made.summary } : {}),
+      ...(this.caughtUp ? { caughtUp: true } : {}),
+      ...(this.recovered ? { recovered: true } : {}),
       at: new Date().toISOString(),
     };
     this.outcome = outcome;

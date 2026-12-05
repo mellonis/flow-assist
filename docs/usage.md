@@ -1497,8 +1497,12 @@ work. The declaration is not a gate: the chat goes on if you write again, and a 
 declaration replaces the earlier one whole. You read it as one note line, `Outcome: done ·
 draft MR !123`. **A declaration is announced once**: a desktop alert says
 `<summary or status> — <agent file>`, and the same line rides the daemon's wire as an
-`inbox` event with `kind: 'outcome'` — the line a menubar renders as its own banner. The
-line is redacted at the door like every other line the brain sends. A session that
+`inbox` event with `kind: 'outcome'` — the line a menubar renders as its own banner. A
+declaration from an ordinary chat has no agent file, so its line has no `— @file` tail.
+A run that was resumed after a crash or started late leads its line with a stamp —
+`recovered — …`, `caught up — …`, or both as `recovered, caught up — …` — from the run's
+ledger, never from the summary's words, and the picker's outcome cell says the same stamp.
+The line is redacted at the door like every other line the brain sends. A session that
 declares nothing stays unresolved — the honest "I do not know" — and is the one a resume
 is for.
 

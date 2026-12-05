@@ -1562,6 +1562,12 @@
       "additionalProperties": {},
       "description": "What a conversation declared when its outcome notification arrived.",
       "properties": {
+        "caughtUp": {
+          "type": "boolean"
+        },
+        "recovered": {
+          "type": "boolean"
+        },
         "status": {
           "enum": [
             "done",
@@ -2298,6 +2304,12 @@
         },
         "at": {
           "type": "string"
+        },
+        "caughtUp": {
+          "type": "boolean"
+        },
+        "recovered": {
+          "type": "boolean"
         },
         "status": {
           "enum": [
