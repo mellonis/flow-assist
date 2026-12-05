@@ -17,7 +17,7 @@ assistant may set or save".
   which the screen uses at once; a client key read only when the TUI starts (`ui.mouse`,
   `ui.hover`, `keys`, `theme`, `keycaps`) takes effect at the next TUI start and the toast
   says so. A key the DAEMON reads (`ai.*`, `shell.*`, `web.*`, `fs.*`,
-  `agents.*`, `sessions.*`, `memory.*`, `project.*`, `workspace.*`, `user.*`,
+  `agents.*`, `pipelines.*`, `sessions.*`, `memory.*`, `project.*`, `workspace.*`, `user.*`,
   `cache.*`, `debug.*`, and a plugin's `roots` — with `plugins` and `plugins.<name>`,
   which hold them) is refused there with the way out:
   `flow-assist config set <key> <value>` from a shell, then `flow-assist serve --reload`.
@@ -122,6 +122,15 @@ assistant may set or save".
   highest auto mode an agent file may run in — its own `auto:` line says what it asks for,
   and the lower of the two applies. Only you can set it; the assistant cannot. See
   [usage.md](usage.md), "Agent files".
+- **Pipelines**: `pipelines.maxConcurrent` (2) — how many runs may be in flight at once;
+  `pipelines.maxDeferrals` (3) — how many times one chain may wait for its next trigger;
+  `pipelines.askWaitMs` (900 000 — fifteen minutes) — how long an unattended y/n or
+  question waits before its no-answer path; `pipelines.handbackMs` (300 000 — five
+  minutes) — how long a person's takeover may sit without them before the wheel goes back
+  to the daemon; `pipelines.keepRuns` (200) — how many runs one source's ledger keeps;
+  `pipelines.restWaitMs` (86 400 000 — one day) — how long a deferred chain waits for its
+  next trigger before a single wrap-up turn. They are the daemon's and the person's, never
+  the model's. See [usage.md](usage.md), "Pipelines that run themselves".
 - **Project instructions**: each `AGENTS.md` between the shell's directory and its
   `shell.roots` entry rides in the system prompt — see
   [usage.md](usage.md), "Project instructions". `project.instructionsCap` says how

@@ -19,6 +19,13 @@ export function agentAutoMode(fileAuto: AutoMode, cap: AutoMode): AutoMode {
   return AUTO_CYCLE[Math.min(AUTO_CYCLE.indexOf(fileAuto), AUTO_CYCLE.indexOf(cap))]!;
 }
 
+// The leash a run of an agent file wears: the file's own `auto:` mode, never above the
+// person's `agents.maxAuto`. One expression for a launch, a recovery and a hand-back, so
+// the run's mode is the same wherever it is restored.
+export function agentLeash(fileAuto: AutoMode, config: unknown): AutoMode {
+  return agentAutoMode(fileAuto, maxAutoOf(config));
+}
+
 // The tool groups the child may use besides the core group: null when the file names none
 // (no restriction), else the named ones. `absent` lists a named group the registry does not
 // hold now; the agent starts without it.

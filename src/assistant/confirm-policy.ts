@@ -2,7 +2,7 @@
 // the one function that turns a policy into the `confirmWrite` a run is handed
 // (AGENTS.md, "A path to the model that cannot ask the person declines writes").
 import type { AgentOpts } from './agent.js';
-import { autoConfirms, neverAutomatic } from './auto.js';
+import { autoConfirms, neverAutomatic, type AutoMode } from './auto.js';
 import { newAskStamp } from './ask.js';
 import { runMark, shellAutoRun } from './shell.js';
 import { sanitizeViewText } from './views.js';
@@ -43,6 +43,17 @@ export function childPolicy(writes: TaskWrites, mayVouch: boolean, say: (line: s
   if (writes === 'deny') return { kind: 'always-no', reason: 'read-only' };
   if (!mayVouch) return { kind: 'always-no', reason: 'cannot-ask' };
   return writes === 'allow' ? { kind: 'allow-writes', say } : { kind: 'ask' };
+}
+
+// The write policy of an unattended pipeline run: the file's own `writes` line, held to
+// its leash `min(the file's auto mode, agents.maxAuto)`. `deny` declines every write; an
+// `allow` file pre-authorizes the writes the chat's allow-run gives, and the leash is what
+// keeps that grant honest — at the strictest rung (`ask`) the pre-authorization does not
+// stand and every write asks the unattended wait's question. Any other file asks.
+export function pipelineWritePolicy(writes: TaskWrites | null, mode: AutoMode, say: (line: string) => void): ConfirmPolicy {
+  if (writes === 'deny') return { kind: 'always-no', reason: 'read-only' };
+  if (writes === 'allow' && mode !== 'ask') return { kind: 'allow-writes', say };
+  return { kind: 'ask' };
 }
 
 // The `confirmWrite` a run is handed, or none. `none` returns nothing on purpose:

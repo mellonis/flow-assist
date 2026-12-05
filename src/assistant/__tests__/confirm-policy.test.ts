@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { agentChat, type ChatRoundResult, type ToolRun } from '../agent.ts';
-import { childPolicy, confirmFor, writeLine, type ConfirmPolicy } from '../confirm-policy.ts';
+import { childPolicy, confirmFor, pipelineWritePolicy, writeLine, type ConfirmPolicy } from '../confirm-policy.ts';
 import { Conversation } from '../conversation.ts';
 import { readJournal } from '../journal.ts';
 import { journalPath } from '../sessions.ts';
@@ -181,4 +181,19 @@ test('a task that may not vouch gets cannot-ask, whatever it asked for', () => {
   const say = () => {};
   expect(childPolicy('allow', false, say)).toEqual({ kind: 'always-no', reason: 'cannot-ask' });
   expect(childPolicy('ask', false, say)).toEqual({ kind: 'always-no', reason: 'cannot-ask' });
+});
+
+// ── the pipeline's policy: the file's writes under the night's leash ──
+
+test("a pipeline's allow file pre-authorizes only above the strictest rung", () => {
+  const say = () => {};
+  // `all` and `reads` keep the file's grant: the file pre-authorizes, the leash agrees.
+  expect(pipelineWritePolicy('allow', 'all', say)).toEqual({ kind: 'allow-writes', say });
+  expect(pipelineWritePolicy('allow', 'reads', say)).toEqual({ kind: 'allow-writes', say });
+  // At `ask` the leash forbids every automatic write, so the grant becomes an ask.
+  expect(pipelineWritePolicy('allow', 'ask', say)).toEqual({ kind: 'ask' });
+  // A deny file is read-only at every rung; every other file asks, whatever the mode.
+  expect(pipelineWritePolicy('deny', 'all', say)).toEqual({ kind: 'always-no', reason: 'read-only' });
+  expect(pipelineWritePolicy('ask', 'all', say)).toEqual({ kind: 'ask' });
+  expect(pipelineWritePolicy(null, 'all', say)).toEqual({ kind: 'ask' });
 });

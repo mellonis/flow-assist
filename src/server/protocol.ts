@@ -675,9 +675,10 @@ export interface PipelineLaunchSpec {
   caughtUp?: boolean;
 }
 
-// What a launch did: the session the run lives in, or a refusal in the launch's own words
-// (unknown or untrusted agent file, a seen `dedupeKey`, a full concurrency lane, a bad
-// project).
+// What a launch did: the session the run lives in, or a refusal in the launch's own words.
+// The refusal's family: an unknown or untrusted agent file, a dedupe key already seen, a
+// full concurrency lane, a bad project, an agent file that needs parameters a launch fills
+// none of, a dedupe registry that cannot be read, and a daemon already stopping.
 export type PipelineLaunchOutcome = { ok: true; sessionId: string } | { refused: string };
 
 // A trigger for a chain that is already live: the same key and source the launch claimed,

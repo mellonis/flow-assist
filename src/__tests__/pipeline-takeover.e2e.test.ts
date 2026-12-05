@@ -291,3 +291,62 @@ test('two drivers never hold one loop in one tick', async () => {
   await rig.until(() => !!rowOf('takeover-race-1'));
   expect(rowOf('takeover-race-1')!.verdict).toBe('stopped');
 });
+
+test('the wheel hand-back shrinks the lease back', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ text: 'defer: waiting for a sign' }],
+    [{ hold: true }, { text: 'I steer it from here.' }],
+    // The daemon's hand-back turn: the write it meets now asks, whatever mode the person
+    // turned up while the wheel was theirs.
+    [{ tool: 'run_command', args: { command: 'echo after > after.txt' } }],
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'the wheel came back, the write asked' } }],
+    [{ text: 'Done.' }],
+  );
+  const { rig, brain, client } = brainOn(model, { pipelines: { restWaitMs: 60_000, handbackMs: 300_000, askWaitMs: 120_000 } });
+  agentFile('takeover-shrink');
+
+  const out = await client.pipelineLaunch(spec('takeover-shrink', rig.root, 'takeover-shrink-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  const c = brain.registry.bySession(out.sessionId)!;
+  const clock = clockSeam();
+  await rig.until(() => clock.waits.some((w) => w.ms === 60_000));
+
+  // The person takes the wheel and lifts their own confirmation for as long as they are
+  // there: the file's `auto: reads` is not what runs while the person drives.
+  await client.send(out.sessionId, 'Take the tidy the other way.');
+  await rig.until(() => model.held);
+  c.setAutoMode('all');
+  expect(c.autoMode).toBe('all');
+  model.release();
+  await rig.until(() => !c.busy);
+  // They leave: the claim on the end goes with them, and the hand-back clock starts.
+  await client.retire(out.sessionId);
+  expect(c.claimedEnd).toBe(false);
+
+  // The hand-back fires: the lease shrinks back to `min(the file's reads, the default
+  // maxAuto reads)`, and the write the daemon's turn meets asks — not the person's `all`.
+  clock.advance(300_000);
+  clock.last(300_000).fire();
+  await rig.until(() => !!c.confirm);
+  expect(c.autoMode).toBe('reads');
+  // The write grant is the file's own, set at the launch under the same leash: the
+  // person's `all` never moved it, so there is no second leg to reset here.
+  expect(c.policy.kind).toBe('ask');
+  expect(c.confirm!.name).toBe('run_command');
+  expect(fs.existsSync(path.join(rig.root, 'after.txt'))).toBe(false);
+
+  // Nobody is there to answer: the unattended wait takes its no-answer path, and the run
+  // finishes toward its outcome.
+  const askWait = clock.waits.find((w) => w.ms === 120_000);
+  if (!askWait) throw new Error('the unattended ask was never armed');
+  clock.advance(120_000);
+  askWait.fire();
+  await rig.until(() => model.requests.some((r) => JSON.stringify(r).includes('DECLINED')));
+  await rig.until(() => !!rowOf('takeover-shrink-1'));
+
+  const row = rowOf('takeover-shrink-1')!;
+  expect(row).toMatchObject({ verdict: 'outcome', driver: 'auto', handedBack: true, summary: 'the wheel came back, the write asked' });
+  expect(fs.existsSync(path.join(rig.root, 'after.txt'))).toBe(false);
+});
+

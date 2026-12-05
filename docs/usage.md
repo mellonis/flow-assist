@@ -565,6 +565,10 @@ answers — never `config_set`, an unlisted `web_fetch` or a plugin's `run_comma
 says each one in the log. Wherever the agent is started by name, the file's
 `writes` is what the work gets: its own `writes` argument does not move it. Only your
 file grants `allow`; a model asking for `allow` in a plain task is answered as `ask`.
+A pipeline honours the same grant as the chat: an `allow` file's writes run without the
+y/n and each is said, while the night's leash is the lower of the file's `auto:` and
+`agents.maxAuto`; at `ask` the pre-authorization does not stand and every write becomes
+the unattended ask's (declined when nobody answers).
 
 ### How it answers the night's questions
 
@@ -585,7 +589,7 @@ on-ask: [{"match":{"tool":"run_command"},"do":"decline"},{"match":{"kind":"quest
   beyond it the rule is ignored and the log says so once per run. An accept never lifts
   a command without `shell.autoRun`, `web_fetch`, `config_set` or a tool's own write
   flag. A decline rule is an ask's: it does not revoke a write the file pre-authorizes
-  with `writes: allow`.
+  with `writes: allow` — in a pipeline as in the chat.
 - `{"answer": "…"}` answers a question in the run's own voice — redacted as any model
   text is, and never as you. Use it for a question the file can answer from what it
   already states. It answers only the questions the run itself puts; a question you open
@@ -1510,10 +1514,11 @@ is for.
 
 A pipeline is a headless session the daemon starts for you, a schedule or a plugin event,
 and drives until it declares its outcome. Its runs are kept in a ledger — launch, end,
-verdict, deferrals — that `flow-assist schedule history <id>` prints for a schedule's lane
-and the daemon's own client read shows for the others. **A run reports itself**: its
-declaration raises the one alert above, naming the agent file it worked under, and the
-same line rides the wire; a run the daemon resumes after a crash says
+verdict, deferrals — that `flow-assist schedule history <id>` prints for a schedule's lane.
+The person's and a plugin event's lanes have no CLI verb in this release: a remote client
+reads them with the `pipelineRuns` request, which answers each run's row. **A run reports
+itself**: its declaration raises the one alert above, naming the agent file it worked
+under, and the same line rides the wire; a run the daemon resumes after a crash says
 `recovered — <agent file>` once, at the door, and its later declaration is its own
 notification. A `done` with a `skipped: …` summary is the run's judgment that there was
 nothing to do — the summary's words, never a status of their own.
@@ -1549,8 +1554,8 @@ and the agent file decides whether to do the work once, slot by slot, or declare
 `skipped: …`. The concurrency lane (`pipelines.maxConcurrent`), the deferral cap
 (`pipelines.maxDeferrals`) and the unattended asks' wait (`pipelines.askWaitMs`) bound a
 run; a run's writes are `min` the agent file's own mode and `agents.maxAuto`, and a file's
-`on-ask` rules may narrow that envelope but never widen it (see "How it answers the night's
-questions").
+`on-ask` rules may narrow the asks that envelope leaves and answer them, but never widen it
+(see "How it answers the night's questions").
 
 A person may take the wheel of a running pipeline by typing into it: the daemon stands
 down and starts no turn of its own while you drive. The wheel turns on a message you type

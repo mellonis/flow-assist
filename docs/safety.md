@@ -82,6 +82,11 @@ can do it in the chat. Reads run as usual. That holds for:
 - a plugin's own use of the model (`chatLLM`), in the chat or not — unless the plugin
   passes a confirmation of its own that asks you; a plugin in another language, over
   the remote protocol, always declines;
+- a pipeline run (docs/usage.md, "Pipelines that run themselves") is unattended at its ask:
+  a y/n or a question waits `pipelines.askWaitMs` and then takes the no-answer path; its
+  leash is the lower of the agent file's `auto:` and `agents.maxAuto`, a `writes: allow`
+  file pre-authorizes writes as it does in the chat, and the file's `on-ask` rules may
+  decline freely, accept only within that mode and answer questions — never widen it;
 - the one-shot prompt, unless you pass `--allow-writes` (above).
 
 `/compact` and the automatic compaction run no tools at all.

@@ -16,9 +16,9 @@ import { askClock } from './child-ask-guard.js';
 import { ReactionPolicy } from './agent-rules.js';
 import { fillPrompt } from './agent-file.js';
 import { findAgents, resolveAgent, type FoundAgent, type PluginAgentSource } from './agent-find.js';
-import { agentAutoMode, maxAutoOf } from './agent-start.js';
+import { agentLeash } from './agent-start.js';
 import { agentTrusted, recordAgentStart } from './agent-trust.js';
-import type { ConfirmPolicy } from './confirm-policy.js';
+import { pipelineWritePolicy, type ConfirmPolicy } from './confirm-policy.js';
 import type { Conversation } from './conversation.js';
 import { pipelineItem } from './conversation-types.js';
 import { roleStart } from './model-roles.js';
@@ -494,10 +494,12 @@ export class PipelineRuns {
       return { refused: `pipelineLaunch: the person's start of @${agent.id} could not be recorded — the launch refuses until the record is written` };
     }
 
-    // Who answers a write: the file's own `writes` line, as an agent run reads it. A
-    // deny file declines every write; every other file asks (the auto mode answers what
-    // the person already allowed).
-    const policy: ConfirmPolicy = agent.writes === 'deny' ? { kind: 'always-no', reason: 'read-only' } : { kind: 'ask' };
+    // Who answers a write: the file's own `writes` line, held to the night's leash. A
+    // deny file declines every write; an allow file pre-authorizes the writes the chat's
+    // allow-run gives while the leash is above `ask`; every other file asks, and an ask
+    // nobody answers is declined by the unattended wait.
+    const mode = agentLeash(agent.auto, config);
+    const policy: ConfirmPolicy = pipelineWritePolicy(agent.writes, mode, (line) => this.log(line));
     const c = this.host.registry.create({ kind: 'session', policy });
     // The agent file this run works under: its outcome announcement names it. The launch's
     // stamps are the ledger row's, carried to the declaration before the row lands.
@@ -510,9 +512,10 @@ export class PipelineRuns {
     const role = roleStart(config.ai, agent.model);
     if (role.model) c.model = role.model;
     else if (role.note) this.log(role.note);
-    c.setAutoMode(agentAutoMode(agent.auto, maxAutoOf(config)), false);
+    c.setAutoMode(mode, false);
     // The file's reaction rules reach the run's asks (y/n and questions), never its mode:
-    // they may narrow `min(file, agents.maxAuto)` and answer a question, nothing wider.
+    // they may narrow the asks the leash leaves and answer a question, nothing wider. A
+    // write the file pre-authorizes is nobody's ask, so a rule cannot take it back.
     c.reaction = new ReactionPolicy(agent.onAsk);
     // The run's instructions ride every round's system prompt, as a subagent's task does.
     c.task = fillPrompt(agent, {});
@@ -688,6 +691,10 @@ export class PipelineRuns {
           if (st.driver === 'person') continue;
           st.handedBack = true;
           st.stoodDown = false;
+          // The wheel coming back shrinks the lease to the file's own: a mode the person
+          // lifted while they drove does not outlive their presence. The write grant was
+          // set from the same leash at the launch, so no second call is owed here.
+          c.setAutoMode(agentLeash(agent.auto, this.host.config()), false);
           const resumed = await c.send(HAND_BACK, { origin: 'pipeline' });
           if (!resumed) this.log(`pipeline ${spec.dedupeKey}: the hand-back turn could not start`);
           if (!resumed || c.closed) break;

@@ -24,11 +24,11 @@ afterEach(() => {
   for (const file of agentFiles.splice(0)) fs.rmSync(file, { force: true });
 });
 
-function agentFile(name: string, body = 'Tidy the workspace and report what changed.'): void {
+function agentFile(name: string, body = 'Tidy the workspace and report what changed.', writes = 'ask', auto = 'reads', onAsk?: string): void {
   const dir = path.join(hostStateDir(), 'agents');
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${name}.md`);
-  fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: reads\nwrites: ask\n---\n${body}\n`);
+  fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: ${auto}\nwrites: ${writes}\n${onAsk ? `on-ask: ${onAsk}\n` : ''}---\n${body}\n`);
   agentFiles.push(file);
 }
 
@@ -200,4 +200,96 @@ test('an interrupted run keeps no verdict for recovery to find', async () => {
   const rows = readRuns('person').filter((r) => r.dedupeKey === 'rig-declared-1');
   expect(rows).toHaveLength(1);
   expect(rows[0]!.verdict).toBe('outcome');
+});
+
+// ── the file's own writes grant, held to the night's leash
+test('a writes-allow file writes in the night within the ceiling', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'run_command', args: { command: 'echo night > night.txt' } }],
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'wrote within the ceiling' } }],
+    [{ text: 'Done.' }],
+  );
+  const rig = conversationRig(model, { extra: { pipelines: { askWaitMs: 120_000 } } });
+  // The file pre-authorizes its writes; the cap is the default `reads`, so the leash
+  // `min(file, agents.maxAuto)` is `reads` and the grant stands. A decline rule is an
+  // ask's and cannot revoke what the file already allowed.
+  agentFile('night-allow', 'Tidy the workspace and report what changed.', 'allow', 'reads', '[{"match":{"tool":"run_command"},"do":"decline"}]');
+
+  const out = driverOn(rig).launch(spec('night-allow', rig.root, 'night-allow-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  const c = rig.registry.bySession(out.sessionId)!;
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'night-allow-1'));
+
+  // The write ran with no y/n: no ask was ever parked, and the file is on disk.
+  expect(fs.existsSync(path.join(rig.root, 'night.txt'))).toBe(true);
+  expect(c.confirm ?? null).toBeNull();
+  const row = readRuns('person').find((r) => r.dedupeKey === 'night-allow-1')!;
+  expect(row).toMatchObject({ verdict: 'outcome', summary: 'wrote within the ceiling' });
+});
+
+test("the ceiling still caps the night's writes", async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'run_command', args: { command: 'echo night > capped.txt' } }],
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'the write was declined' } }],
+    [{ text: 'Done.' }],
+  );
+  // The same file, with the person's cap at the strictest rung: the leash
+  // `min(reads, ask)` is `ask`, so the file's pre-authorization does not stand and the
+  // write asks. Nobody is there, and the unattended wait takes its no-answer path.
+  const rig = conversationRig(model, { extra: { agents: { maxAuto: 'ask' }, pipelines: { askWaitMs: 120_000 } } });
+  agentFile('night-capped', 'Tidy the workspace and report what changed.', 'allow', 'reads');
+  let now = 1_700_000_000_000;
+  askClock.now = () => now;
+  const waits: { ms: number; fire: () => void }[] = [];
+  pipelineClock.after = (ms, fn) => { waits.push({ ms, fire: fn }); return waits.length; };
+
+  const out = driverOn(rig).launch(spec('night-capped', rig.root, 'night-capped-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  const c = rig.registry.bySession(out.sessionId)!;
+  await rig.until(() => !!c.confirm);
+  expect(c.confirm!.name).toBe('run_command');
+  expect(fs.existsSync(path.join(rig.root, 'capped.txt'))).toBe(false);
+
+  const wait = waits.find((w) => w.ms === 120_000);
+  if (!wait) throw new Error('the unattended ask was never armed');
+  now += 120_000;
+  wait.fire();
+  await rig.until(() => model.requests.some((r) => JSON.stringify(r).includes('DECLINED')));
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'night-capped-1'));
+
+  expect(fs.existsSync(path.join(rig.root, 'capped.txt'))).toBe(false);
+  expect(readRuns('person').find((r) => r.dedupeKey === 'night-capped-1')!.summary).toBe('the write was declined');
+});
+
+test("the file's own ask mode caps the night's writes too", async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'run_command', args: { command: 'echo night > file-ask.txt' } }],
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'the file asked, so the write asked' } }],
+    [{ text: 'Done.' }],
+  );
+  // The cap is `all`, but the file's own `auto: ask` is the lower rung: the leash is
+  // `ask`, and `writes: allow` does not stand above it. Both legs of the min() bind.
+  const rig = conversationRig(model, { extra: { agents: { maxAuto: 'all' }, pipelines: { askWaitMs: 120_000 } } });
+  agentFile('night-file-ask', 'Tidy the workspace and report what changed.', 'allow', 'ask');
+  let now = 1_700_000_000_000;
+  askClock.now = () => now;
+  const waits: { ms: number; fire: () => void }[] = [];
+  pipelineClock.after = (ms, fn) => { waits.push({ ms, fire: fn }); return waits.length; };
+
+  const out = driverOn(rig).launch(spec('night-file-ask', rig.root, 'night-file-ask-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  const c = rig.registry.bySession(out.sessionId)!;
+  await rig.until(() => !!c.confirm);
+  expect(fs.existsSync(path.join(rig.root, 'file-ask.txt'))).toBe(false);
+
+  const wait = waits.find((w) => w.ms === 120_000);
+  if (!wait) throw new Error('the unattended ask was never armed');
+  now += 120_000;
+  wait.fire();
+  await rig.until(() => model.requests.some((r) => JSON.stringify(r).includes('DECLINED')));
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'night-file-ask-1'));
+  expect(fs.existsSync(path.join(rig.root, 'file-ask.txt'))).toBe(false);
 });

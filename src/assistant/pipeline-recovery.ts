@@ -20,11 +20,12 @@
 import { fillPrompt } from './agent-file.js';
 import { findAgents, resolveAgent, type FoundAgent, type PluginAgentSource } from './agent-find.js';
 import { ReactionPolicy } from './agent-rules.js';
-import { agentAutoMode, maxAutoOf } from './agent-start.js';
+import { agentLeash } from './agent-start.js';
 import { agentTrusted } from './agent-trust.js';
 import { askResult } from './ask.js';
+import type { AutoMode } from './auto.js';
 import type { ChatMessage } from './agent.js';
-import type { ConfirmPolicy } from './confirm-policy.js';
+import { pipelineWritePolicy, type ConfirmPolicy } from './confirm-policy.js';
 import type { Conversation } from './conversation.js';
 import { readJournal, type JournalEvent } from './journal.js';
 import { roleStart } from './model-roles.js';
@@ -101,7 +102,7 @@ const messageOf = (e: unknown): string => (e instanceof Error ? e.message : Stri
 // The agent file a claim names, re-read now: the same bytes it claimed and the bytes the
 // person's record accepts. A record with neither field, a file that vanished, a file that
 // changed — each is a named hold-out, never a run on instructions nobody accepted.
-function recoveredAgent(claim: DedupeRecord, cwd: string | null, deps: RecoverySweepDeps): { agent: FoundAgent; policy: ConfirmPolicy } | { refused: string } {
+function recoveredAgent(claim: DedupeRecord, cwd: string | null, deps: RecoverySweepDeps): { agent: FoundAgent; policy: ConfirmPolicy; mode: AutoMode } | { refused: string } {
   if (!claim.agentFile || !claim.agentHash) {
     return { refused: `pipelineRecover: the record for dedupeKey ${claim.dedupeKey} names no agent file hash — the run is held for the person's attention, never auto-run` };
   }
@@ -118,8 +119,11 @@ function recoveredAgent(claim: DedupeRecord, cwd: string | null, deps: RecoveryS
   if (agent.hash !== claim.agentHash || !agentTrusted(agent)) {
     return { refused: `pipelineRecover: the agent file @${agent.id} changed since the run claimed it (recorded hash ${claim.agentHash}, the file now ${agent.hash}) — the run is held for the person's attention, never auto-run` };
   }
-  const policy: ConfirmPolicy = agent.writes === 'deny' ? { kind: 'always-no', reason: 'read-only' } : { kind: 'ask' };
-  return { agent, policy };
+  // The same leash and the same write policy a launch gives the run: a recovered run is
+  // the same run, resumed, never a wider or narrower one.
+  const mode = agentLeash(agent.auto, deps.config());
+  const policy: ConfirmPolicy = pipelineWritePolicy(agent.writes, mode, (line) => deps.log(line));
+  return { agent, policy, mode };
 }
 
 // What an interrupted turn leaves in the model's history: the calls the session file
@@ -392,7 +396,7 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
       else if (role.note) deps.log(redactSecrets(role.note));
       conversation.task = fillPrompt(resolved.agent, {});
       conversation.reaction = new ReactionPolicy(resolved.agent.onAsk);
-      conversation.setAutoMode(agentAutoMode(resolved.agent.auto, maxAutoOf(deps.config())), false);
+      conversation.setAutoMode(resolved.mode, false);
       closeInterruptedAsk(conversation, journalPath(info.dir, sessionId));
     } catch (e) {
       try { conversation.close('park'); } catch { /* a session that cannot close is still not driven */ }
