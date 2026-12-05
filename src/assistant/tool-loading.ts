@@ -20,6 +20,7 @@
 // with the session and empties it on /clear; a background run and the one-shot CLI get
 // a fresh one. Everything here is pure; `agentChat` does the wiring.
 import type { ToolDef, ToolParameters } from '../loader/tools.js';
+import { skippedCoach, type DaemonSkips } from '../server/screen-broker.js';
 import { unframe } from './screen-context.js';
 import { sanitizeViewText } from './views.js';
 
@@ -260,9 +261,20 @@ function notInList(unknown: readonly string[]): string {
   return `Not in the list: ${unknown.join(', ')}${why}.`;
 }
 
+// What the daemon's own loader says of the names an answer could not place: one coaching
+// line per plugin the daemon skipped at boot (the shared words helper beside the broker),
+// or '' — an answer no skip explains is never decorated. A `group "x"` entry names x; the
+// helper maps a qualified name to its plugin.
+function skipLines(unknown: readonly string[], skips: DaemonSkips | undefined): string {
+  const named = unknown.map((n) => /^group "(.*)"$/.exec(n)?.[1] ?? n);
+  return [...new Set(named)].map((n) => skippedCoach(skips, n)).filter(Boolean).join('\n');
+}
+
 // A `tools_load` call. Returns what the model reads; throws when nothing it asked for
-// exists, so the result is an ERROR the model cannot mistake for a success.
-export function runToolsLoad(args: Record<string, unknown>, catalog: CatalogEntry[], set: ToolSet): string {
+// exists, so the result is an ERROR the model cannot mistake for a success. The daemon's
+// loader facts (`skips`) earn the answer one coaching line per name it refused that this
+// daemon's loader skipped at boot; absent — no line, and the answer is exactly as it was.
+export function runToolsLoad(args: Record<string, unknown>, catalog: CatalogEntry[], set: ToolSet, skips?: DaemonSkips): string {
   const deferred = deferredTools(catalog);
   const askedRaw = readNames(args.names);
   const asked = askedRaw.map((n) => (deferred.has(n) ? n : unqualify(n, deferred)));
@@ -307,7 +319,7 @@ export function runToolsLoad(args: Record<string, unknown>, catalog: CatalogEntr
       else unknown.push(`group "${group}"`);
     }
   }
-  if (!wanted.length && !always.length && !groupRefusal) throw new Error(`${notInList(unknown)} Groups: ${groups.join(', ')}.`);
+  if (!wanted.length && !always.length && !groupRefusal) throw new Error([`${notInList(unknown)} Groups: ${groups.join(', ')}.`, skipLines(unknown, skips)].filter(Boolean).join('\n'));
   const fresh = set.add(wanted);
   const already = [...new Set([...wanted.filter((n) => !fresh.includes(n)), ...always])];
   const summary = [
@@ -315,7 +327,7 @@ export function runToolsLoad(args: Record<string, unknown>, catalog: CatalogEntr
     already.length ? `Already loaded: ${already.join(', ')}.` : '',
     unknown.length ? notInList(unknown) : '',
   ].filter(Boolean).join(' ');
-  return [summary, groupRefusal].filter(Boolean).join('\n');
+  return [summary, groupRefusal, skipLines(unknown, skips)].filter(Boolean).join('\n');
 }
 
 // The answer to a call of a tool the index lists but this conversation has not loaded.

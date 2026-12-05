@@ -40,7 +40,7 @@ import { setupBrainPlugins } from './brain-plugins.js';
 import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
 import { createServices } from '../runtime/services.js';
 import { BUILTIN_PLUGINS, createRemoteScreens, type ScreenResult } from '../runtime/screens.js';
-import { createScreenBroker } from './screen-broker.js';
+import { createScreenBroker, type DaemonSkips } from './screen-broker.js';
 import { binaryChangedSince, buildLoadReport } from './load-report.js';
 import { buildKeys } from '../loader/registry.js';
 import { workOwner } from '../runtime/background-work.js';
@@ -162,6 +162,11 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     try { binaryMtimeMsAtStart = fs.statSync(process.execPath).mtimeMs; } catch { /* no stamp to compare against */ }
     const skipped = new Map<string, string>();
     const plugins = await loadPlugins({ config, repo, renders, enabledDir: deps.enabledDir ?? enabledDir, skipped });
+    // The same facts in the form the refusal words consult (src/server/screen-broker.ts):
+    // given to both text sites — the screen broker's refusals and, through the services'
+    // flatten onto every tool's ctx, the `tools_load` answer. The map is held live, so a
+    // refusal worded later reads it as it stands then.
+    const skips: DaemonSkips = { startedAt: startedAt.toISOString(), skipped };
     const loadedNames = plugins.map((p) => p.name);
     const tools = assembleToolRegistry({ plugins, config, repo: repo as never, screens: true });
     const services = createServices({ config, tools, repo, onExit: () => {} });
@@ -259,6 +264,10 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
 
     // The client draws the plugins' screens; the brain validates and asks it, and the
     // model reads the client's answer (src/runtime/screens.ts, src/server/screen-broker.ts).
+    // The loader facts with it: the broker's refusals name the daemon's own skip for a
+    // plugin its loader skipped. The `tools_load` answer words its skip from the same
+    // facts — the services flatten onto every tool's ctx, so the loop reads them there.
+    (daemonServices as Record<string, unknown>).daemonSkips = skips;
     const screenBroker = createScreenBroker({
       clients: () => {
         let listening = 0;
@@ -271,6 +280,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
         return hub!.idFor(c);
       },
       push: (event) => broadcast(screenPush(event)),
+      skips,
     });
     (daemonServices as Record<string, unknown>).screens = createRemoteScreens({
       plugins,

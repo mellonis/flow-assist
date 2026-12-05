@@ -46,6 +46,7 @@ import { planReminder, type Plan } from './plan.js';
 import { createLoopGuard } from './loop-guard.js';
 import { RAW_OMITTED, RAW_RESULT, findToolResult, keptRaw, toolReturn, type FoundResult } from './tool-results.js';
 import type { RecallSource } from './recall.js';
+import type { DaemonSkips } from '../server/screen-broker.js';
 
 // A single chat message. `role` is the OpenAI role; `content` may be null when a
 // message carries tool_calls. Extra fields (tool_calls, tool_call_id) ride along.
@@ -969,10 +970,16 @@ export async function agentChat(
     return [...before, ...current.slice(turnStart)];
   };
   // What a tool's ctx carries: the caller's, less the history handed in for the
-  // lookup above — the host's own, not a tool's to read.
-  const { toolResultHistory: _history, ...toolCtxForTools } = toolCtx as Record<string, unknown>;
+  // lookup above and the daemon's loader facts read below — the host's own, not a
+  // tool's to read.
+  const { toolResultHistory: _history, daemonSkips: daemonSkipsIn, ...toolCtxForTools } = toolCtx as Record<string, unknown>;
   const recallItems = () => { try { return (toolCtx as { recall?: RecallSource }).recall?.items() ?? []; } catch { return []; } };
   const say = (line: string) => { const f = (toolCtx as { pushLog?: unknown }).pushLog; if (typeof f === 'function') { try { (f as (l: string) => void)(line); } catch { /* the log's trouble */ } } };
+  // The daemon's own loader facts (src/server/screen-broker.ts), stamped on the services
+  // a daemon builds (src/server/daemon.ts): the `tools_load` refusal names a skip only
+  // where the host is a daemon. An in-process host stamps no such key — its world is the
+  // one it booted — and its answers are never decorated.
+  const daemonSkips = daemonSkipsIn as DaemonSkips | undefined;
   // The turn's own signal: the round setup below forwards it to each round's own
   // stop, and the round loop reads it before every round after the first.
   const turnSignal = typeof (opts.signal as { addEventListener?: unknown } | null | undefined)?.addEventListener === 'function' ? (opts.signal as AbortSignal) : null;
@@ -1402,7 +1409,7 @@ export async function agentChat(
           if (notLoaded) throw new Error(notLoadedError(tc.name));
           const runsItself = !!def?.run && chatToolLive(def);
           detail = onDemand && tc.name === TOOLS_LOAD
-            ? runToolsLoad(parsed, catalog, toolSet)
+            ? runToolsLoad(parsed, catalog, toolSet, daemonSkips)
             : runsItself
               ? await (def!.run as (args: Record<string, unknown>, ctx: ToolCtx) => unknown)(parsed, callCtx)
               : await execChatTool(tc.name, parsed, callCtx);

@@ -25,7 +25,9 @@ export interface ExpectedPlugin {
 export type RowVerdict = { text: string; tone: 'warn' | 'error' } | null;
 
 // The daemon's start in the person's own time, as the texts show it (`started <HH:MM>`).
-const startedHHMM = (iso: string): string => {
+// Shared with the refusals that name a skip (`src/server/screen-broker.ts`), so every
+// time a daemon time is shown reads the same.
+export const startedHHMM = (iso: string): string => {
   const d = new Date(iso);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };

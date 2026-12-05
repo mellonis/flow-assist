@@ -69,3 +69,36 @@ test("a secret in the client's words never reaches the model", async () => {
   expect(result.text).not.toContain('sk-test-secret-1234');
   expect(result.text).toContain('‹secret');
 });
+
+// The daemon's own skip, said under the broker's refusals (the words helper beside them):
+// a plugin the daemon's loader skipped at boot is named with the loader's own reason and
+// the one fix. A name no skip explains keeps the texts byte for byte.
+const skipAt = '2026-12-05T11:43:00.000Z';
+const at = (iso: string) => {
+  const d = new Date(iso);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+const skips = { startedAt: skipAt, skipped: new Map([['slothp', 'incompatible: built for host API 3']]) };
+const slothpCoach = `slothp is not loaded — skipped at ${at(skipAt)}: incompatible: built for host API 3. Ask the person to run \`serve --restart\`.`;
+
+test('a refusal for a plugin the daemon skipped names the daemon\'s own reason and the fix', async () => {
+  const noClient = createScreenBroker({ clients: () => 0, idOf, push: () => {}, skips });
+  const first = await noClient.request(owner, 'slothp:board', {});
+  expect(first.ok).toBe(false);
+  expect(first.text).toBe(`Not opened: the client is not reachable — no window is attached to the brain.\n${slothpCoach}`);
+
+  const noAnswer = createScreenBroker({ clients: () => 1, idOf, push: () => {}, waitMs: 20, skips });
+  const second = await noAnswer.request(owner, 'slothp:board', {});
+  expect(second.ok).toBe(false);
+  expect(second.text).toBe(`Not opened: the client did not answer in time.\n${slothpCoach}`);
+});
+
+test('a refusal for a name no skip explains, and one where the daemon kept no facts, change nothing', async () => {
+  const broker = createScreenBroker({ clients: () => 0, idOf, push: () => {}, skips });
+  const result = await broker.request(owner, 'notes:board', {});
+  expect(result.text).toBe('Not opened: the client is not reachable — no window is attached to the brain.');
+
+  const silent = createScreenBroker({ clients: () => 0, idOf, push: () => {} });
+  const without = await silent.request(owner, 'slothp:board', {});
+  expect(without.text).toBe('Not opened: the client is not reachable — no window is attached to the brain.');
+});
