@@ -297,3 +297,50 @@ test('a draft seed is capped like facts', async () => {
   expect(asked).not.toContain('x'.repeat(2001));
   expect(asked).not.toContain('[context from the app, not a message from the person]');
 });
+
+// An agent file with parameters: `{{ticket}}` in the body, `{{version}}` optional.
+function agentFileWithParams(name: string): string {
+  const dir = path.join(hostStateDir(), 'agents');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${name}.md`);
+  fs.writeFileSync(file, `---\ndescription: ${name} params\nauto: reads\nwrites: ask\nparams: ticket, version?\n---\nWork the ticket {{ticket}} at version {{version}}.\n`);
+  agentFiles.push(file);
+  return file;
+}
+
+test('a door fills the agent file\'s parameters, and the run reads them in its instructions', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'filled' } }], [{ text: 'Done.' }]);
+  const { rig, client } = brainOn(model);
+  agentFileWithParams('launch-params');
+
+  const out = await client.pipelineLaunch({ ...spec('launch-params', rig.root, 'launch-params-1'), params: { ticket: 'ABC-123', version: '2.3.0' } });
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => model.requests.length > 0);
+
+  const system = JSON.stringify(model.requests[0]!.messages.filter((m) => m.role === 'system'));
+  expect(system).toContain('Work the ticket ABC-123 at version 2.3.0.');
+  // The claim keeps the values: a resumed run reads its instructions as it did before.
+  const claim = readDedupe().find((r) => r.dedupeKey === 'launch-params-1');
+  expect(claim?.params).toEqual({ ticket: 'ABC-123', version: '2.3.0' });
+});
+
+test('a launch refuses a parameter the file never declared, and a required one left empty', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'never' } }]);
+  const { rig, client } = brainOn(model);
+  agentFileWithParams('launch-params-refuse');
+
+  const unknown = await client.pipelineLaunch({ ...spec('launch-params-refuse', rig.root, 'launch-params-refuse-1'), params: { owner: 'nobody' } });
+  if (!('refused' in unknown)) throw new Error('a launch took a parameter the file never declared');
+  expect(unknown.refused).toContain('no parameter «owner»');
+
+  const missing = await client.pipelineLaunch({ ...spec('launch-params-refuse', rig.root, 'launch-params-refuse-2'), params: { version: '2.3.0' } });
+  if (!('refused' in missing)) throw new Error('a launch took a run with a required parameter left empty');
+  expect(missing.refused).toContain('needs parameters (ticket)');
+
+  // A file with a required parameter started by hand gets the same answer as before.
+  const bare = await client.pipelineLaunch(spec('launch-params-refuse', rig.root, 'launch-params-refuse-3'));
+  if (!('refused' in bare)) throw new Error('a launch filled no parameter and was taken');
+  expect(bare.refused).toContain('needs parameters (ticket)');
+});

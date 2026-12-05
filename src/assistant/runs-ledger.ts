@@ -37,6 +37,10 @@ export interface DedupeRecord {
   // these fields existed names neither — recovery refuses it by name rather than guess.
   agentFile?: string;
   agentHash?: string;
+  // The parameter values the door supplied, so a resumed run's instructions read as they
+  // did before the crash — the session file keeps no copy of them. Absent for a run
+  // launched without any (a schedule, a file with no parameters).
+  params?: Record<string, string>;
   // The pickup sweep stamped the claim before it resumed the run: the record says the
   // work was recovered, and the run's own row carries the same stamp.
   recovered?: boolean;

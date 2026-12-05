@@ -533,11 +533,15 @@ const PipelineLaunchSpec = z.looseObject({
   project: z.string(),
   dedupeKey: z.string(),
   source: PipelineSource,
+  // The agent file's parameters by name: what a door knows and the file declares. A name
+  // the file does not declare, or a declared one left out with no value, refuses the
+  // launch by name; a parameter the file calls optional may stay away.
+  params: z.record(z.string(), z.string()).optional(),
   draft: z.string().optional(),
   facts: z.array(PipelineFact).optional(),
   // A run that covers slots a slept machine missed.
   caughtUp: z.boolean().optional(),
-}).meta({ id: 'PipelineLaunchSpec', description: 'A pipeline launch: the agent file, its project, the work key, and the source with its seed.' });
+}).meta({ id: 'PipelineLaunchSpec', description: 'A pipeline launch: the agent file, its project, the work key, the source with its seed, and the parameters the door fills.' });
 
 // A trigger for a chain that is already live: the key and source the launch claimed, with
 // the facts the source supplies now. It delivers to the run; it never starts one.

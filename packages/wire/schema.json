@@ -2462,7 +2462,7 @@
     },
     "PipelineLaunchSpec": {
       "additionalProperties": {},
-      "description": "A pipeline launch: the agent file, its project, the work key, and the source with its seed.",
+      "description": "A pipeline launch: the agent file, its project, the work key, the source with its seed, and the parameters the door fills.",
       "properties": {
         "agentFile": {
           "type": "string"
@@ -2481,6 +2481,15 @@
             "$ref": "#/$defs/PipelineFact"
           },
           "type": "array"
+        },
+        "params": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
         },
         "project": {
           "type": "string"

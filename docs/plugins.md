@@ -583,12 +583,20 @@ entry: ['notes'],                     // the key that leads in, on the start scr
     project: '/path/to/the/project',
     key: 'library-release',                             // the event of yours this run is about
     dedupeKey: 'release-2.1.0',                         // this occurrence of it
+    params: { ticket: 'ABC-123' },                      // the file's parameters, by name
     draft: 'The release notes are attached below.',     // the run's note, never the person's words
     facts: [{ label: 'release', text: '2.1.0 — …' }],   // DATA the run reads, framed as such
   });
   if ('refused' in out) host.services.chatNote?.(out.refused);  // the seam's own words
   else host.services.pushLog(`pipeline started: ${out.sessionId}`);
   ```
+
+  `params` are the agent file's own parameters by name, filled into its body's `{{name}}`
+  placeholders exactly as a `subagent` call fills them. A name the file never declared
+  refuses the launch, and so does a required one left empty; a parameter the file marks
+  optional may stay away. That is how a file stays source-agnostic: it declares
+  `ticket, version?`, and whichever door starts it — you, a schedule, a person — supplies
+  what it knows.
 
   The source of a launch from here is your plugin's own event; `key` is your identity
   for it and `dedupeKey` names this occurrence. A plugin's launch never speaks as the

@@ -686,6 +686,10 @@ export interface PipelineLaunchSpec {
   project: string;
   dedupeKey: string;
   source: PipelineSource;
+  // The agent file's parameters by name. A door fills what it knows — a schedule names
+  // none, a plugin supplies its own — and the file's optional ones may stay away; a
+  // required one with no value, or a name the file never declared, refuses the launch.
+  params?: Record<string, string>;
   draft?: string;
   facts?: PipelineFact[];
   caughtUp?: boolean;

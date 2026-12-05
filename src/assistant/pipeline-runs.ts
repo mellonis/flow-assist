@@ -515,8 +515,18 @@ export class PipelineRuns {
       return { refused: `pipelineLaunch: untrusted agent file @${agent.id} — no current record in agents.accepted.json; only the person's own start records trust, so a schedule, an event or a plugin may not start it` };
     }
     const required = agent.params.filter((p) => !p.optional).map((p) => p.name);
-    if (required.length) {
-      return { refused: `pipelineLaunch: agent file @${agent.id} needs parameters (${required.join(', ')}) — a launch fills none` };
+    // What a door supplied, checked against what the file declares: a name the file never
+    // wrote is the door's mistake, and a required one left empty stops the run before it
+    // starts — the same judgment a `subagent` call gets (agent-model.ts).
+    const given = (spec.params ?? {}) as Record<string, string>;
+    const declared = agent.params.map((p) => p.name);
+    const unknown = Object.keys(given).filter((k) => !declared.includes(k));
+    if (unknown.length) {
+      return { refused: `pipelineLaunch: agent file @${agent.id} has no parameter ${unknown.map((k) => `«${k}»`).join(', ')}${declared.length ? ` — it takes ${declared.join(', ')}` : ' — it takes none'}` };
+    }
+    const missing = required.filter((name) => !String(given[name] ?? '').trim());
+    if (missing.length) {
+      return { refused: `pipelineLaunch: agent file @${agent.id} needs parameters (${missing.join(', ')}) — a launch fills what its door supplies, and this one supplied none` };
     }
     const sourceKey = sourceKeyOf(spec.source);
     const lookup = seenDedupe(sourceKey, spec.dedupeKey);
@@ -562,12 +572,13 @@ export class PipelineRuns {
     // they may narrow the asks the leash leaves and answer a question, nothing wider. A
     // write the file pre-authorizes is nobody's ask, so a rule cannot take it back.
     c.reaction = new ReactionPolicy(agent.onAsk);
-    // The run's instructions ride every round's system prompt, as a subagent's task does.
-    c.task = fillPrompt(agent, {});
+    // The run's instructions ride every round's system prompt, as a subagent's task does,
+    // with the parameters this door supplied.
+    c.task = fillPrompt(agent, (spec.params ?? {}) as Record<string, string>);
 
     const startedAt = new Date().toISOString();
     try {
-      recordDedupe({ dedupeKey: spec.dedupeKey, sourceKey, sessionId, at: startedAt, agentFile: agent.id, agentHash: agent.hash });
+      recordDedupe({ dedupeKey: spec.dedupeKey, sourceKey, sessionId, at: startedAt, agentFile: agent.id, agentHash: agent.hash, ...(Object.keys(spec.params ?? {}).length ? { params: spec.params } : {}) });
     } catch (e) {
       // A claim that cannot be written is a launch that cannot be made: without it a
       // crash could twin the work. The session it would have run in is let go.
@@ -600,6 +611,10 @@ export class PipelineRuns {
     if (typeof spec.project !== 'string' || !spec.project.trim()) return 'pipelineLaunch: bad project — a project directory is required';
     if (typeof spec.dedupeKey !== 'string' || !spec.dedupeKey.trim()) return 'pipelineLaunch: a dedupeKey is required';
     if (spec.draft !== undefined && typeof spec.draft !== 'string') return 'pipelineLaunch: draft must be a string';
+    if (spec.params !== undefined) {
+      if (!spec.params || typeof spec.params !== 'object' || Array.isArray(spec.params)) return 'pipelineLaunch: params must be an object of names and values';
+      for (const [name, value] of Object.entries(spec.params)) if (typeof value !== 'string') return `pipelineLaunch: params.${name} must be a string`;
+    }
     if (spec.facts !== undefined && !Array.isArray(spec.facts)) return 'pipelineLaunch: facts must be a list';
     if (spec.caughtUp !== undefined && typeof spec.caughtUp !== 'boolean') return 'pipelineLaunch: caughtUp must be true or false';
     const source = spec.source as PipelineSource | undefined;

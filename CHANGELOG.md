@@ -5,6 +5,15 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **A launch fills the agent file's parameters.** `pipelineLaunch` takes `params` — the
+  file's own parameters by name — and the run's instructions carry the values from its
+  first round, the way a `subagent` call fills them: a name the file never declared is
+  refused by name, a required one left empty refuses the launch, an optional one may stay
+  away, and the claim keeps the values so a resumed run reads its instructions as before.
+  Additive and optional, `WIRE_V` stays 1: a launch without `params` behaves as it did.
+  With it, one file — `params: ticket, version?` — serves a person, a schedule and a
+  plugin's event alike.
+
 - **A host modal keeps its own keys while the chat holds focus.** The help, the log
   and a host panel with the keyboard — the picker, the work picker, the pager — take
   their Esc first and hold their own keys whatever the chat is doing: Esc closes the

@@ -394,7 +394,7 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
       const role = roleStart(deps.config().ai, resolved.agent.model);
       if (role.model) conversation.model = role.model;
       else if (role.note) deps.log(redactSecrets(role.note));
-      conversation.task = fillPrompt(resolved.agent, {});
+      conversation.task = fillPrompt(resolved.agent, claim.params ?? {});
       conversation.reaction = new ReactionPolicy(resolved.agent.onAsk);
       conversation.setAutoMode(resolved.mode, false);
       closeInterruptedAsk(conversation, journalPath(info.dir, sessionId));
