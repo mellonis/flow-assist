@@ -27,8 +27,7 @@ What each version of flow-assist brought, newest first. The version is the one i
   wheel and the keys its hint names scroll it; resting at the end, new lines pull the
   view with them — scrolled up, the person's place holds — and back at the end
   following resumes. The title counts the window's place (`Log · 1–12 of 40`) and says
-  the bare total when everything fits. One caveat at the buffer's cap: the ring drops
-  the oldest line for each new one, so a held place creeps one row per arrival there.
+  the bare total when everything fits.
 
 - **Pipelines run when nobody is typing.** A pipeline is a headless session on the
   machine's one brain, started by the person, a schedule or a plugin event, and driven
