@@ -381,9 +381,20 @@ const ToastEvent = z.looseObject({ type: z.literal('toast'), text: z.string() })
 // What landed together in a conversation's inbox (a background result, a plugin's post):
 // the count and the key the alert names — the first line of the first item, cut where
 // every alert line is. One event per landing, and never the items' text: the rows are the
-// transcript's, and this carrier is a count and a key.
-const InboxEvent = z.looseObject({ type: z.literal('inbox'), id: z.string(), count: z.number(), key: z.string() })
-  .meta({ id: 'InboxEvent', description: 'What landed together in a conversation\'s inbox: its count and the first line of its first item.' });
+// transcript's, and this carrier is a count and a key. `kind` and `outcome` are additive:
+// absent `kind` means the landing this event always was (a client that knows no
+// notification reads it as one), `outcome` says what a declared outcome was.
+const InboxOutcome = z.looseObject({ status: z.enum(['done', 'failed']), summary: z.string().optional() })
+  .meta({ id: 'InboxOutcome', description: 'What a conversation declared when its outcome notification arrived.' });
+const InboxEvent = z.looseObject({
+  type: z.literal('inbox'),
+  id: z.string(),
+  count: z.number(),
+  key: z.string(),
+  kind: z.enum(['landing', 'outcome', 'recovered']).optional(),
+  outcome: InboxOutcome.optional(),
+})
+  .meta({ id: 'InboxEvent', description: 'What landed together in a conversation\'s inbox, or the outcome it declared: its count and the line an alert names.' });
 // One item of what the person's screens show now (`chatContext`): a label and its text,
 // cleaned and capped by the brain before a model can read it.
 const ScreenItem = z.looseObject({ label: z.string(), text: z.string() })

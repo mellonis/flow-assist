@@ -402,8 +402,17 @@ export type BrainEvent =
   // What landed together in a conversation's inbox (a background result, a plugin's
   // post): its count and the key an alert names — the first line of the first item, cut
   // where every alert line is. One event per landing; the items' text is the rows', never
-  // this carrier's.
-  | { type: 'inbox'; id: string; count: number; key: string }
+  // this carrier's. `kind` and `outcome` are the notification additions: absent `kind` is
+  // a landing (what a wagon-1 client reads), `outcome` says what the declaration was.
+  | {
+    type: 'inbox';
+    id: string;
+    count: number;
+    key: string;
+    // Absent is a landing; a declared outcome or a recovery names itself.
+    kind?: 'landing' | 'outcome' | 'recovered';
+    outcome?: { status: 'done' | 'failed'; summary?: string };
+  }
   // The screen to open, for the client that draws the screens: `plugin` carries the
   // screen's TARGET key as `<plugin>:<screen>` (the plugin part names who declares it).
   // `request` names this ask so the answer cannot settle another one; the client decides

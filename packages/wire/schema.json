@@ -1523,7 +1523,7 @@
     },
     "InboxEvent": {
       "additionalProperties": {},
-      "description": "What landed together in a conversation's inbox: its count and the first line of its first item.",
+      "description": "What landed together in a conversation's inbox, or the outcome it declared: its count and the line an alert names.",
       "properties": {
         "count": {
           "type": "number"
@@ -1533,6 +1533,17 @@
         },
         "key": {
           "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "landing",
+            "outcome",
+            "recovered"
+          ],
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/InboxOutcome"
         },
         "type": {
           "const": "inbox",
@@ -1544,6 +1555,26 @@
         "id",
         "count",
         "key"
+      ],
+      "type": "object"
+    },
+    "InboxOutcome": {
+      "additionalProperties": {},
+      "description": "What a conversation declared when its outcome notification arrived.",
+      "properties": {
+        "status": {
+          "enum": [
+            "done",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
       ],
       "type": "object"
     },

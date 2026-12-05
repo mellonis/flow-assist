@@ -236,6 +236,8 @@ export class PipelineRuns {
       start: (run) => {
         const bounds = pipelineBounds(this.host.config());
         this.active.add(run.sessionId);
+        // The agent file this run works under: its outcome announcement names it.
+        run.conversation.agentName = run.agent.id;
         const chain: TriggerChain = { sessionId: run.sessionId, deferrals: run.deferrals.map((d) => ({ ...d })) };
         this.chains.set(chainId(run.claim.sourceKey, run.claim.dedupeKey), chain);
         this.runStates.set(run.sessionId, {
@@ -486,6 +488,8 @@ export class PipelineRuns {
     // the person already allowed).
     const policy: ConfirmPolicy = agent.writes === 'deny' ? { kind: 'always-no', reason: 'read-only' } : { kind: 'ask' };
     const c = this.host.registry.create({ kind: 'session', policy });
+    // The agent file this run works under: its outcome announcement names it.
+    c.agentName = agent.id;
     // The project is where the run's shell starts, so the session belongs there and its
     // own instructions (AGENTS.md) are read from it.
     c.shell.setCwd(project);

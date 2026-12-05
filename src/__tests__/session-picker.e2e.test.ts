@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ScriptedModel, bootApp, settle, settleUntil } from './helpers/scripted';
+import { hostStateDir } from '../config/load';
+import { OUTCOME_AT } from '../assistant/outcome';
 import { acquireLock, journalPath, lockPath, newSessionId, projectHome } from '../assistant/sessions';
 import { BRAIN_GONE } from '../assistant/brain-lost';
 import type { BrainClient } from '../server/protocol';
@@ -12,7 +14,7 @@ import { homeIn, listTree, sessionFiles, sessionIdOf } from './helpers/session-f
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
-afterEach(() => { globalThis.fetch = realFetch; });
+afterEach(() => { globalThis.fetch = realFetch; fs.rmSync(path.join(hostStateDir(), 'agents', 'picker-outcome.md'), { force: true }); });
 
 const dirOf = () => fs.mkdtempSync(path.join(os.tmpdir(), 'fa-picker-e2e-'));
 const flat = (s: string) => s.replace(/[\s│╭╮╰╯─]+/g, '');
@@ -563,5 +565,53 @@ test('a picker write lost with the brain draws the standing line, not the wire�
   await settle();
   expect(ui.backend.lastFrame).toContain(BRAIN_GONE);
   expect(ui.backend.lastFrame).not.toContain('lost with the connection');
+  await ui.close();
+});
+
+test('a busy session\'s outcome cell says working first', async () => {
+  const project = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-picker-outcome-')));
+  const dir = dirOf();
+  const agent = path.join(hostStateDir(), 'agents', 'picker-outcome.md');
+  fs.mkdirSync(path.dirname(agent), { recursive: true });
+  fs.writeFileSync(agent, '---\ndescription: picker outcome pipeline\nauto: reads\nwrites: ask\n---\nTidy the workspace.\n');
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'the tidy finished' } }],
+    // The declaration lands, and the run still works: the row's status is a fact.
+    [{ hold: true }, { text: 'Done.' }],
+  );
+  let door: BrainClient | undefined;
+  const ui = await bootApp(model, 160, 40, undefined, { sessions: { dir }, shell: { roots: [project] } }, {
+    startDir: project,
+    brainClient: (local) => (door = local),
+  });
+  await ui.press('F');
+  const out = await door!.pipelineLaunch({ agentFile: 'picker-outcome', project, dedupeKey: 'picker-outcome-1', source: { kind: 'person' } });
+  if ('refused' in out) throw new Error(out.refused);
+  const run = ui.brain!.registry.bySession(out.sessionId)!;
+  await settleUntil(() => !!run.outcome && model.held);
+
+  ui.backend.press({ name: 's', ctrl: true });
+  await settle(10);
+  let frame = ui.backend.lastFrame!;
+  // A declaration is not a terminal state: the working status comes FIRST, and `done`
+  // never reads as "finished now" while the mirror says the run works.
+  expect(rowOf(frame, 'the tidy finished')).toContain('working — done — the tidy finished');
+
+  // Let the run rest and read the list from disk again: the exact stamp survives the
+  // session reader, so the declaration still stands without a live row to carry it.
+  await ui.press('escape');
+  model.release();
+  await settleUntil(() => run.closed);
+  const rows = await door!.sessions();
+  const row = rows.find((r) => r.id === out.sessionId)!;
+  expect(row.outcome?.at).toMatch(OUTCOME_AT);
+  expect(row.outcome?.summary).toBe('the tidy finished');
+
+  ui.backend.press({ name: 's', ctrl: true });
+  await settle(10);
+  frame = ui.backend.lastFrame!;
+  expect(rowOf(frame, 'the tidy finished')).toContain('done — the tidy finished');
+  expect(frame).not.toContain('working — done — the tidy finished');
   await ui.close();
 });

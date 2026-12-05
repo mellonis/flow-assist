@@ -14,7 +14,7 @@ import type { AskIdentity, AskQuestion, AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { imagesInText } from '../assistant/images.js';
 import { pushHistory } from '../assistant/prompt-history.js';
-import type { ChatMsg, PendingConfirm } from '../assistant/conversation-types.js';
+import type { ChatMsg, Outcome, PendingConfirm } from '../assistant/conversation-types.js';
 import { bySomeone, closeSession, cutTitle, dropEmptyDirs, JOURNAL_DAYS, KEEP_SESSIONS, listSessions, loadSession, moveSessionToProject, pruneSessions, removeSession, renameSession, searchText, sessionFingerprint, sessionRows, sessionTitle, sweepJournals, acquireLock, type SessionInfo, type SessionRow } from '../assistant/sessions.js';
 import { cleanCutApi, closeOpenTurn } from '../assistant/btw.js';
 import { backgroundCommand } from '../assistant/background-bang.js';
@@ -36,6 +36,7 @@ import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from 
 import { reloadConfig } from '../config/reload.js';
 import type { ReloadOutcome } from './protocol.js';
 import { PipelineRuns } from '../assistant/pipeline-runs.js';
+import { readDedupe } from '../assistant/runs-ledger.js';
 import { ScheduleEngine, addSchedule, listSchedules, removeSchedule } from '../assistant/schedules.js';
 import type { PipelineLaunchOutcome, PipelineLaunchSpec, PipelineRecoverOutcome, PipelineTriggerOutcome, PipelineTriggerSpec, RunRow, ScheduleRow, ScheduleSpec } from './protocol.js';
 
@@ -466,6 +467,17 @@ export class LocalBrainClient implements BrainClient {
     const out = this.pipelines.recover();
     this.sync();
     this.tell();
+    // A recovered run says so once, at the door: the resume is the news, and the sweep is
+    // idempotent — a run already live is not recovered again, so a client's second poke
+    // raises nothing. The line is the same one the alert speaks.
+    if ('ok' in out && out.recovered.length) {
+      const named = new Map(readDedupe().map((r) => [r.sessionId, r.agentFile]));
+      for (const id of out.recovered) {
+        const agent = named.get(id);
+        const key = redactSecrets(`recovered${agent ? ` — @${agent}` : ''}`).slice(0, 120);
+        this.fire({ type: 'inbox', id, count: 1, key, kind: 'recovered' });
+      }
+    }
     return out;
   }
 
@@ -1524,6 +1536,11 @@ export class LocalBrainClient implements BrainClient {
       const key = redactSecrets(String(ev.items[0] ?? '').split('\n')[0] ?? '').slice(0, 120);
       this.fire({ type: 'inbox', id: this.idOf(c), count: ev.items.length, key });
     }));
+    // A declared outcome announces itself once per declaration: the alert's line is the
+    // wire's line, naming the declaration and the agent file the run worked under, and
+    // both are redacted here — the door every line leaving the brain passes. A landing is
+    // still a landing; this event is not one.
+    offs.push(c.on('outcome', (ev) => this.announceOutcome(c, ev.outcome)));
     offs.push(c.on('tree', () => { this.syncTree(c); this.tell(c); }));
     offs.push(c.on('children', () => { this.syncTree(c); this.tell(c); }));
     // A y/n or question of the conversation, and a y/n or question of a descendant
@@ -1733,6 +1750,25 @@ export class LocalBrainClient implements BrainClient {
       this.fire({ type: 'rows', id: this.idOf(c), rows: [...snap.messages] as RowData[] });
     }
     this.tell(c);
+  }
+
+  // A declared outcome as the wire and the person hear it: ONE event per declaration,
+  // carrying the same line the alert speaks. The declaration's summary and the agent
+  // file's name are model/file words, so the whole line passes `redactSecrets` here; the
+  // payload's summary does too. `kind` is absent on a landing (an old client reads this
+  // event as the landing it always was) and only a notification names itself.
+  private announceOutcome(c: Conversation, o: Outcome): void {
+    const summary = o.summary ? redactSecrets(o.summary) : '';
+    const key = redactSecrets(`${summary || o.status}${c.agentName ? ` — @${c.agentName}` : ''}`).slice(0, 120);
+    this.tell(c);
+    this.fire({
+      type: 'inbox',
+      id: this.idOf(c),
+      count: 1,
+      key,
+      kind: 'outcome',
+      outcome: { status: o.status, ...(summary ? { summary } : {}) },
+    });
   }
 
   // Something changed: the list is rebuilt by its next reader, and the screens the change

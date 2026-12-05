@@ -169,6 +169,9 @@ export class Conversation {
   // of the session, saved with it and read by a mirror. The last declaration wins;
   // `setOutcome` stamps `at`. A fresh conversation (/clear) carries none.
   outcome: Outcome | undefined = undefined;
+  // The agent file a pipeline run works under, when one launched it: the announcement of
+  // its outcome names the file beside the declaration. Unset for an ordinary chat.
+  agentName: string | undefined = undefined;
   // The reviewer verdicts delivered to this session's record (./reviews.ts): parsed from
   // a child's report where it landed, each with the child's label and the delivery's
   // stamp. The conversation's, like `outcome`: saved with the session, additive on its
@@ -1288,6 +1291,10 @@ export class Conversation {
     this.outcome = outcome;
     this.noteRow(redactSecrets(outcomeLine(outcome)));
     this.persist();
+    // The declaration announces itself once: the brain's clients hear it as the outcome
+    // notification, and the person's alert says the same line. A later declaration is a
+    // new announcement — the last one wins on the session, every one is reported.
+    this.emit({ type: 'outcome', outcome });
   }
 
   // ── what runs, as the status line draws it

@@ -42,7 +42,12 @@ read it`), and the session counts as `●` until you have read it. A
 background task's result has its own toast. The row under the chat's field shows, at its
 right, `⏸ N` for the other sessions waiting for your answer and `● N` for the ones you
 left whose answer you have not read (nothing when there are none; the session you are in
-is never counted; the count is lost on a restart, the picker's `done` is not). Tab shows
+is never counted; the count is lost on a restart, the picker's `done` is not). A session
+that declared an outcome shows it in the row's `outcome` column — `done` or `failed` and
+the summary's first words. The declaration is not a terminal state: while the row's
+status is `working`, the cell says `working —` first, so `done` never reads as
+"finished now" over a run that still works. The column is what the session says, not an
+action: the picker's keys are unchanged. Tab shows
 every session, grouped under each project's path. Type to filter by the title
 or by any word of the conversation; ⏎ opens one (the session you are in is saved first;
 a `here` one is taken back as you left it: its draft with the caret, unfolded blocks,
@@ -1490,14 +1495,23 @@ The assistant can declare how its work ended with the `set_outcome` tool — `do
 a ticket, a URL — something you can look at outside the process — not a feeling about the
 work. The declaration is not a gate: the chat goes on if you write again, and a later
 declaration replaces the earlier one whole. You read it as one note line, `Outcome: done ·
-draft MR !123`. A session that declares nothing stays unresolved — the honest "I do not
-know" — and is the one a resume is for.
+draft MR !123`. **A declaration is announced once**: a desktop alert says
+`<summary or status> — <agent file>`, and the same line rides the daemon's wire as an
+`inbox` event with `kind: 'outcome'` — the line a menubar renders as its own banner. The
+line is redacted at the door like every other line the brain sends. A session that
+declares nothing stays unresolved — the honest "I do not know" — and is the one a resume
+is for.
 
 ## Pipelines that run themselves
 
 A pipeline is a headless session the daemon starts for you, a schedule or a plugin event,
 and drives until it declares its outcome. Its runs are kept in a ledger — launch, end,
-verdict, deferrals — that `pipelineRuns` reads.
+verdict, deferrals — that `pipelineRuns` reads. **A run reports itself**: its declaration
+raises the one alert above, naming the agent file it worked under, and the same line rides
+the wire; a run the daemon resumes after a crash says `recovered — <agent file>` once, at
+the door, and its later declaration is its own notification. A `done` with a `skipped: …`
+summary is the run's judgment that there was nothing to do — the summary's words, never a
+status of their own.
 
 A person may take the wheel of a running pipeline by typing into it: the daemon stands
 down and starts no turn of its own while you drive. The wheel turns on a message you type

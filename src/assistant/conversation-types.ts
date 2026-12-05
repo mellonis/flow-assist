@@ -197,6 +197,7 @@ export type ConversationEvent =
   | { type: 'notice'; text: string; level: 'error' }
   | { type: 'shell-wake'; job: string; command: string; woke: boolean }   // a model-started job ended and landed: `woke` — it starts a turn of the model by itself; false — the cap of woken turns in a row was reached, and the model reads it with the person's next message
   | { type: 'inbox'; items: string[]; shown: boolean }   // every item that landed together; `shown`: the chat is open
+  | { type: 'outcome'; outcome: Outcome }   // the model declared how the work ended: one announcement per declaration, never a landing
   | { type: 'children'; count: number }   // a child started or its result is in: how many there are now
   | { type: 'closed'; reason: CloseReason };
 

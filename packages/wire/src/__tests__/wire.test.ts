@@ -213,6 +213,9 @@ test("the wire source describes today's frames 1:1: every op name and frame key 
     ask: { push: 'event', event: { type: 'ask', id: 's1', kind: 'question', body: 'which?' } },
     'ask-done': { push: 'event', event: { type: 'ask-done', id: 's1', ok: null } },
     toast: { push: 'event', event: { type: 'toast', text: 'saved' } },
+    inbox: { push: 'event', event: { type: 'inbox', id: 's1', count: 2, key: 'result A' } },
+    'inbox/outcome': { push: 'event', event: { type: 'inbox', id: 's1', count: 1, key: 'shipped it — @nightly', kind: 'outcome', outcome: { status: 'done', summary: 'shipped it' } } },
+    'inbox/recovered': { push: 'event', event: { type: 'inbox', id: 's1', count: 1, key: 'recovered — @nightly', kind: 'recovered' } },
     openScreen: { push: 'event', event: { type: 'openScreen', id: 's1', request: 'screen-1', plugin: 'notes:board', params: { filter: 'mine' } } },
     writeApplied: { push: 'event', event: { type: 'writeApplied', id: 's1' } },
     up: { push: 'event', event: { type: 'up' } },
@@ -227,6 +230,21 @@ test("the wire source describes today's frames 1:1: every op name and frame key 
   // The op vocabulary is exactly the verbs the daemon switches on: a schema that lost one
   // would still parse the rest, so name every op and check it is offered.
   expect(opNamesOf(WireRequest)).toEqual(Object.keys(requests).filter((k) => !k.includes('/')).sort());
+});
+
+test('an inbox event keeps the landing shape and grows its notification kinds additively', () => {
+  // The wagon-1 landing: no kind, no outcome — what a client that knows no notification
+  // reads, and draws as the landing it always was.
+  const landing = WirePush.safeParse({ push: 'event', event: { type: 'inbox', id: 's1', count: 1, key: 'result A' } });
+  expect(landing.success).toBe(true);
+  if (landing.success) expect((landing.data as { event: Record<string, unknown> }).event).not.toHaveProperty('kind');
+  // The artifact's required set is the landing's own; the notification rides optional
+  // fields only, so an old generated client keeps parsing the event.
+  const document = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as {
+    $defs: { InboxEvent: { required: string[]; properties: Record<string, unknown> } };
+  };
+  expect(document.$defs.InboxEvent.required).toEqual(['type', 'id', 'count', 'key']);
+  expect(Object.keys(document.$defs.InboxEvent.properties).sort()).toEqual(['count', 'id', 'key', 'kind', 'outcome', 'type']);
 });
 
 test("a terminal !! upload requires the run's result; a client that cannot say how it ended is refused", () => {

@@ -25,6 +25,14 @@ The answer verbs (`answerConfirm`, `answerAsk`, `setQuestion`, `answerQuestion`,
 submit wins) or `refused` in its own words. `markRead` moves a session's `done` to `idle`,
 changing nothing else.
 
+The `inbox` event carries two things: a landing (what arrived in a conversation's inbox)
+and a notification (a declared outcome, or a recovered run). `kind` is optional — absent
+means the landing this event always was, so a client generated before this addition keeps
+reading and drawing it. `kind: 'outcome'` carries `outcome: { status, summary? }`, and
+`kind: 'recovered'` says the daemon resumed a run whose work was still owed; `key` is the
+one line a banner shows in either case. The line is redacted by the daemon before it is
+sent, and no notification adds a required key or renames one.
+
 `send`, `enqueue` and `resume` are PERSON-VOICED: they write what the person writes —
 except `send` with `opts.fromInbox`, which lands the text as a `bg` DATA row for the inbox
 (the follow-up turn), not as the person's words. `send` and `enqueue` carry an OPTIONAL

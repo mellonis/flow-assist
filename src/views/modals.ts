@@ -3144,17 +3144,28 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
     // doing), one held here for its background tasks (and what it is doing), another
     // process's, an answer not seen yet; nothing when it is idle.
     const status = rowStatus(r);
+    // The declaration, as it is: `done`/`failed` and the summary's first words. A
+    // declaration is not a terminal state — while the row's status is `working` the cell
+    // says `working —` FIRST, so `done` is never drawn as "finished now".
+    const declared = r.outcome
+      ? {
+          text: `${status === 'working' ? 'working — ' : ''}${r.outcome.status}${r.outcome.summary ? ` — ${redactSecrets(r.outcome.summary)}` : ''}`,
+          style: r.outcome.status === 'failed' ? { color: m.warn } : { color: m.assistantAccent },
+        }
+      : null;
     const mark = status === 'held' ? { text: 'in use elsewhere', style: { color: m.warn } }
       : r.lock === 'ours' ? { text: status === 'idle' ? 'this chat' : `this chat · ${status}`, style: status === 'waiting' ? { color: m.warn } : { dim: true } }
       : r.lock === 'here' ? { text: status === 'idle' ? 'here' : `here · ${status}`, style: status === 'waiting' ? { color: m.warn } : { dim: true } }
       : status === 'done' ? { text: 'done', style: { color: m.assistantAccent } }
       : null;
     // The title is what a person picks by, so it keeps up to half the row; the meta gives
-    // way first (it shrinks far faster), then whose it is — each cut, never pushed off.
+    // way first (it shrinks far faster), then the declaration, then whose it is — each
+    // cut, never pushed off.
     return h(ListRow, { key: r.id, hover: hover && !!pick, onClick: pick ? () => pick(i) : undefined, draw: (lit: boolean) => [
       h(Text, { key: 'mark', bold: true, color: m.accent, selectable: false }, active ? '› ' : '  '),
       h(Box, { key: 'title', flexGrow: 1, flexShrink: 1, overflow: 'hidden', minWidth: Math.min(cellWidth(title), Math.floor((inner - 2) / 2)) },
         h(Text, { wrap: 'truncate', bold: active, underline: lit, color: active ? m.accent : undefined }, title)),
+      declared ? h(Box, { key: 'outcome', flexShrink: 20, overflow: 'hidden' }, h(Text, { ...declared.style, selectable: false, wrap: 'truncate' }, `  ${declared.text}`)) : null,
       mark ? h(Box, { key: 'whose', flexShrink: 1, overflow: 'hidden' }, h(Text, { ...mark.style, selectable: false, wrap: 'truncate' }, `  ${mark.text}`)) : null,
       h(Box, { key: 'meta', flexShrink: 1000, overflow: 'hidden' }, h(Text, { dim: true, selectable: false, wrap: 'truncate' }, `  ${meta}`))] });
   };

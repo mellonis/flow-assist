@@ -1016,6 +1016,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const screens = (host.services as { screens?: import('../runtime/screens.js').Screens }).screens;
                 void replyForOpen(screens, ev).then((result) => client.screenOpened(ev.id, ev.request, result));
               } else if (ev.type === 'inbox') {
+                // An outcome (or a recovered run) announces itself wherever the person is:
+                // one alert, carrying the same line the menubar reads — the declaration and
+                // the agent file it ran under, already redacted at the door. It is not a
+                // landing, so the unread count and the "is it my screen" rule do not apply.
+                if (ev.kind === 'outcome' || ev.kind === 'recovered') {
+                  (host.services as { alert?: (title: string, body?: string) => void }).alert?.('flow-assist', ev.key);
+                  return;
+                }
                 // What landed in the conversation this chat draws while its chat is
                 // closed: counted unread on the footer, and said once per landing beyond
                 // the counter — the first line of the first item and how many more
