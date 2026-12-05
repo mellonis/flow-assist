@@ -1371,9 +1371,11 @@ export class LocalBrainClient implements BrainClient {
   }
 
   // A question the chat's own flows open on a conversation (`/agent`'s missing value),
-  // the wizard the person answers as the state its `askUser` resolves with.
+  // the wizard the person answers as the state its `askUser` resolves with. This door is
+  // the person speaking: the agent file's rules are skipped, so their words never fill in
+  // what the person was asked for.
   askUser(id: string, questions: AskQuestion[]): Promise<AskState> {
-    return this.resolve('askUser', id).askUser(questions);
+    return this.resolve('askUser', id).askUser(questions, 'person');
   }
 
   // The wire's way to begin work: an id nobody names yet starts a conversation of its

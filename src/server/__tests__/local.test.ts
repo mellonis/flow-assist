@@ -10,6 +10,7 @@ import { png } from '../../__tests__/helpers/image-fixtures.ts';
 import { homeIn } from '../../__tests__/helpers/session-files.ts';
 import { ScriptedModel, type RecordedRequest } from '../../__tests__/helpers/scripted.ts';
 import { askKey } from '../../assistant/ask.ts';
+import { ReactionPolicy } from '../../assistant/agent-rules.ts';
 import { createBrain, type Brain } from '../../assistant/brain.ts';
 import { scheduleChild } from '../../assistant/child-schedule.ts';
 import type { Conversation } from '../../assistant/conversation.ts';
@@ -253,6 +254,25 @@ test('askUser parks a question with its identity and resolves when the ask is an
   const done = await asked;
   expect(done.done).toBe(true);
   expect(done.answers[0]?.other).toBe('mine');
+});
+
+test("the askUser door is the person's: a rule never answers what the TUI asks", async () => {
+  const model = new ScriptedModel();
+  const { rig, client, conv, id } = clientOn(model);
+  // The run carries a question rule; the verb the TUI's `/subagent` prompt uses is the
+  // person speaking, so the rule's words never fill in the parameter.
+  conv.reaction = new ReactionPolicy([{ match: { kind: 'question' }, do: { answer: 'deploy' } }]);
+
+  const asked = client.askUser(id, [{ question: 'Value for «target»', options: [] }]);
+  await rig.until(() => !!client.snapshot().conversations[0]?.ask, 5_000);
+  const ask = client.snapshot().conversations[0]!.ask!;
+  expect(ask).toMatchObject({ kind: 'question' });
+
+  const submitted = askKey(askKey(ask.state!, { name: 'paste', text: 'staging' }), { name: 'return' });
+  expect(await client.answerQuestion(id, submitted, { askId: ask.identity!.askId })).toEqual({ ok: 'applied' });
+  const done = await asked;
+  expect(done.rule).toBeUndefined();
+  expect(done.answers[0]?.other).toBe('staging');
 });
 
 test('askUser refuses while a question waits: the first ask keeps its promise', async () => {

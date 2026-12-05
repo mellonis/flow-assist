@@ -724,8 +724,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // The plugin's OWN host-issued token: a plugin can present itself but
         // not impersonate one.
         pluginToken: c.deps.pluginToken,
-        // Nobody answers a question where nobody can answer a y/n (`deps.canAsk`).
-        askUser: shape.askUser && c.deps.canAsk !== false ? (questions: AskQuestion[]) => c.askUser(questions) : undefined,
+        // Nobody answers a question where nobody can answer a y/n (`deps.canAsk`). The
+        // tool's question is the model's: an agent file's rule may answer it.
+        askUser: shape.askUser && c.deps.canAsk !== false ? (questions: AskQuestion[]) => c.askUser(questions, 'model') : undefined,
         // A task or a subagent puts its question to the conversation that started it.
         askParent: shape.askParent && c.parent ? (question: string) => c.askParent(question) : undefined,
         // A session or a subagent answers a question one of its children put to it.

@@ -77,9 +77,11 @@ function issueText(issue: IssueLike): string {
   return `on-ask: ${issue.message ?? 'invalid rule'}${at}`;
 }
 
-// One ask's answer from the rules: the first rule scoped to it whose `do` can act on its
-// kind. A settings ask is never a rule's to answer; an `accept` is only a y/n's, an
-// `{ answer }` only a question's.
+// One ask's answer from the rules: the first rule that ACTS on it wins. A rule scoped to
+// the ask whose `do` cannot act on its kind (an `accept` of a question, an `{ answer }` of
+// a y/n — the reader refuses such a file, but a policy built by hand may carry one) is
+// inert: it neither answers nor blocks the search, so the next acting rule is consulted.
+// A settings ask is never a rule's to answer.
 export class ReactionPolicy {
   private readonly widened = new Set<OnAsk>();
 
@@ -87,7 +89,8 @@ export class ReactionPolicy {
 
   ruleFor(ask: AskView): OnAsk | null {
     // The settings guard is the person's alone: a file carries no settings rule, and an
-    // ask of that kind is no rule's to answer.
+    // ask of that kind is no rule's to answer. Past it, the first rule that acts wins; a
+    // scoped rule whose `do` cannot act on the kind is skipped, not a blocker.
     if (ask.kind === 'settings') return null;
     for (const rule of this.rules) {
       if (!scoped(rule.match, ask)) continue;

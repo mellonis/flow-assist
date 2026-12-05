@@ -1948,23 +1948,29 @@ export class Conversation {
   }
   // `ask_user`: the same kind of pause as the y/n, but the person picks among options.
   // The chat steps the state key by key (src/assistant/ask.ts) and hands it back.
-  askUser(questions: AskQuestion[]): Promise<AskState> {
+  // `by` says whose question it is: the model's own tool call (`ask_user` on the run's
+  // turn, default), or the person's — the TUI's `/subagent` missing-parameter prompt asks
+  // through the server door. A rule speaks only where the model speaks: the person's
+  // question is never filled in by the file's words, it waits for them.
+  askUser(questions: AskQuestion[], by: 'model' | 'person' = 'model'): Promise<AskState> {
     // The ask slot holds ONE question: a second `ask_user` while one waits is refused with
     // `askParent`'s own words, in the verb's own name — never parked over the first, whose
     // asker's promise would be dropped on the floor.
     if (this.question) return Promise.reject(new Error('askUser: a question is already waiting for its answer'));
     // The agent file's rules answer or dismiss a question in the run's own voice before it
     // ever parks. The answer is redacted where it is formed; a settings ask never gets here.
-    const rule = this.reaction.ruleFor({ tool: 'ask_user', kind: 'question', text: questions.map((q) => q.question).join('\n') });
-    if (rule?.do === 'decline') return Promise.resolve({ ...askStart(questions), done: true, cancelled: true, rule: true });
-    if (rule && typeof rule.do === 'object') {
-      const answer = redactSecrets(rule.do.answer);
-      return Promise.resolve({
-        ...askStart(questions),
-        answers: questions.map((q) => ({ question: q.question, labels: [], other: answer })),
-        done: true,
-        rule: true,
-      });
+    if (by === 'model') {
+      const rule = this.reaction.ruleFor({ tool: 'ask_user', kind: 'question', text: questions.map((q) => q.question).join('\n') });
+      if (rule?.do === 'decline') return Promise.resolve({ ...askStart(questions), done: true, cancelled: true, rule: true });
+      if (rule && typeof rule.do === 'object') {
+        const answer = redactSecrets(rule.do.answer);
+        return Promise.resolve({
+          ...askStart(questions),
+          answers: questions.map((q) => ({ question: q.question, labels: [], other: answer })),
+          done: true,
+          rule: true,
+        });
+      }
     }
     return new Promise<AskState>((resolve) => {
       const identity = newAskIdentity();

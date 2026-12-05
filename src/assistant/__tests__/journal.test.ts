@@ -289,6 +289,16 @@ test('a command\'s output goes to the journal in chunks as it arrives, capped wi
   expect(quiet).toEqual([{ t: 'shell-out', text: 'ok\n' }]);
 });
 
+test('a rule\'s y/n renders as the agent file\'s rule, with the other actors', () => {
+  const md = exportMarkdown([
+    { t: 'start', id: 'x' },
+    { t: 'call-start', id: 'c1', name: 'write_file', args: {}, confirm: true },
+    { t: 'confirm', id: 'c1', name: 'write_file', answer: 'yes', by: 'rule' },
+    { t: 'call', id: 'c1', name: 'write_file', args: {}, outcome: 'applied', result: 'ok' },
+  ], { title: 't', id: 'x' });
+  expect(md).toContain('answered yes by the agent file\'s rule');
+});
+
 test('a command that never ended is drawn in its place, said not to have finished; a background y/n reads as it was answered', () => {
   const md = exportMarkdown([
     { t: 'start', id: 'x' },

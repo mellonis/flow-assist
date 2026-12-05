@@ -578,10 +578,14 @@ on-ask: [{"match":{"tool":"run_command"},"do":"decline"},{"match":{"kind":"quest
 - `do` is `decline`, `accept`, or `{"answer": "…"}`. A rule may always decline. `accept`
   is only the permission the run's `auto` mode (after `agents.maxAuto`) already gives:
   beyond it the rule is ignored and the log says so once. An accept never lifts a command
-  without `shell.autoRun`, `web_fetch`, `config_set` or a tool's own write flag.
+  without `shell.autoRun`, `web_fetch`, `config_set` or a tool's own write flag. A decline
+  rule is an ask's: it does not revoke a write the file pre-authorizes with
+  `writes: allow`.
 - `{"answer": "…"}` answers a question in the run's own voice — redacted as any model
   text is, and never as you. Use it for a question the file can answer from what it
-  already states.
+  already states. It answers only the questions the run itself puts; a question you open
+  yourself — one asked in the chat, or a `/subagent` parameter you fill in by hand — is
+  always yours to answer.
 - An ask no rule matches is the mode's, and a question nobody answers is the
   `pipelines.askWaitMs` wait's, exactly as without a file.
 - A bad rule refuses the file by name and line, as any header error does.

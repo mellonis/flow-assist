@@ -94,6 +94,53 @@ test('the settings question is never answered by a rule', async () => {
   expect((await answer).answers[0]).toMatchObject({ other: 'yes, apply it' });
 });
 
+test("a rule never answers the person's own question", async () => {
+  const c = new Conversation(fakeDeps());
+  c.reaction = policy({ match: { kind: 'question' }, do: { answer: 'main' } });
+  const questions = [{ question: 'Which branch should the tidy use?', options: [{ label: 'main' }, { label: 'dev' }] }];
+  // The person's door (the TUI's own `/subagent` prompt asks through it) skips the policy:
+  // the file's words never stand where the person speaks. The ask waits.
+  const byPerson = c.askUser(questions, 'person');
+  expect(c.question).not.toBeNull();
+  c.answerQuestion({ ...c.question!.state, done: true, cancelled: true }, { record: false });
+  const answered = await byPerson;
+  expect(answered.rule).toBeUndefined();
+  expect(answered.cancelled).toBe(true);
+  expect(answered.answers[0]?.other).toBeUndefined();
+
+  // The model's door consults the rule as before, in the run's own voice.
+  const byModel = await c.askUser(questions, 'model');
+  expect(byModel).toMatchObject({ done: true, rule: true });
+  expect(byModel.answers[0]?.other).toBe('main');
+});
+
+test('an inert rule does not block a later rule', async () => {
+  const { c, journalId } = conversation();
+  c.setAutoMode('all', false);
+  // An `answer` scoped to a y/n cannot act on one; the decline after it is the first rule
+  // that does, and it wins. A non-acting match is inert, never a blocker.
+  c.reaction = policy(
+    { match: { tool: 'notes_write' }, do: { answer: 'merge' } },
+    { match: { tool: 'notes_write' }, do: 'decline' },
+  );
+  expect(await askPerson(c, journalId)('notes_write', '{}')).toBe(false);
+  expect(c.confirm).toBeNull();
+});
+
+test("a rule's answer passes the redaction choke point", async () => {
+  const token = 'rule-answer-secret-123456';
+  const { buildSecretSet, setActiveSecrets } = await import('../secrets.ts');
+  setActiveSecrets(buildSecretSet({}, { WIKI_TOKEN: token }));
+  try {
+    const c = new Conversation(fakeDeps());
+    c.reaction = policy({ match: { kind: 'question' }, do: { answer: `use ${token}` } });
+    const done = await c.askUser([{ question: 'Which token?', options: [] }], 'model');
+    expect(done.answers[0]?.other).toBe('use ‹secret WIKI_TOKEN›');
+  } finally {
+    setActiveSecrets(null);
+  }
+});
+
 test('a rule pattern never touches an argument', async () => {
   // The tool's NAME is what a pattern reads: a decline by name takes back the mode's yes.
   const named = conversation();
