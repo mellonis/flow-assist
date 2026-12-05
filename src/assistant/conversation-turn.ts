@@ -26,8 +26,8 @@ import { chatToolGroupOf, type ToolDef } from '../loader/tools.js';
 import { fillPrompt } from './agent-file.js';
 import { agentsBlock, AGENT_FOLLOW_UP, type AgentStarter } from './agent-model.js';
 import { findAgents, resolveAgent, type PluginAgentSource } from './agent-find.js';
-import { agentKey } from './agent-trust.js';
-import { preloadSkills } from './agent-skills.js';
+import { agentKey, agentTrusted } from './agent-trust.js';
+import { preloadSkills, withPreload, type Preload } from './agent-skills.js';
 import { findSkills, type FoundSkills } from './skill-find.js';
 import { skillsBlock, withLoadedSkills } from './skill-model.js';
 import { SKILL_TOOL } from './skill-file.js';
@@ -169,28 +169,39 @@ const NO_VERDICT_LINE = 'the review left no "Verdict:" line';
 
 // The claim seat's route on a record miss — the one call the `ask` y/n wraps: exactly
 // one `@reviewer` turn, started through the same path the `subagent` tool's named-agent
-// call walks (./agent-model.ts). The file's body is the checklist instruction and the
-// draft answer with the replayed plan block is the checklist input; its tool groups,
-// writes and model are the file's own. The report lands through the usual
-// `childResultText` delivery, where its verdict is parsed into the record — read back
-// here from the record, never parsed from the outcome. A review that left no verdict in
-// the record (no tail, failed, stopped), a start the conversation refused and a task
-// with no reviewer profile answer the bounce naming the rule.
+// call walks (./agent-model.ts) and gated on what that path gates on: the file trusted at
+// its content, its required parameters fillable, its named skills loadable — a file it
+// may not run reads as no file. The file's body is the checklist instruction and the
+// draft answer with the replayed plan block is the checklist input; its preloaded skills'
+// text goes between them and the follow-up; its tool groups, writes and model are the
+// file's own. The report lands through the usual `childResultText` delivery, where its
+// verdict is parsed into the record — read back here from the record, never parsed from
+// the outcome. A review that left no verdict in the record (no tail, failed, stopped), a
+// start the conversation refused and a task with no reviewer profile answer the bounce
+// naming the rule.
 export async function routeReviewer(c: Conversation, draft: string, journalId: string): Promise<{ answer: string } | { bounce: string }> {
   const input = [draft, planBlock(c.plan.snapshot(), c.plan.promises())].filter(Boolean).join('\n\n');
   const starter = agentStarterOf(c);
   const hit = resolveAgent('reviewer', starter.found());
   if (!hit.ok) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
   const agent = hit.agent;
-  const body = fillPrompt(agent, {});
+  // The seat takes no arguments: a required parameter is one nobody fills here.
+  if (!agentTrusted(agent) || agent.params.some((p) => !p.optional)) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
+  const loaded: Preload = agent.skills.length
+    ? (starter.preload ? starter.preload(agent.skills, agent.id) : { ok: false, message: `@${agent.id} names skills, which cannot be loaded here` })
+    : { ok: true, skills: [], text: '' };
+  if (!loaded.ok) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
+  const filled = fillPrompt(agent, {});
   const groups = agentToolGroups(agent, starter.loaded());
   const role = roleStart(starter.ai?.() ?? {}, agent.model);
   const spec: ChildSpec = {
     kind: 'subagent', label: 'reviewer', by: 'model',
-    prompt: `${body}\n\n${AGENT_FOLLOW_UP}\n${input}`,
+    prompt: `${withPreload(filled, loaded.text)}\n\n${AGENT_FOLLOW_UP}\n${input}`,
+    head: `${filled}\n\n${AGENT_FOLLOW_UP}\n${input}`,
     agent: agentRef(agent, agent.id),
     writes: agent.writes ?? 'ask',
     ...(groups.groups ? { toolGroups: groups.groups } : {}),
+    ...(loaded.skills.length ? { skills: loaded.skills } : {}),
     ...(role.model ? { model: role.model } : {}),
   };
   const started = c.startChild(spec, journalId);

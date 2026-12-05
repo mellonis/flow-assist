@@ -6,7 +6,8 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { agentHash } from '../assistant/agent-file.ts';
-import { recordAgentStart } from '../assistant/agent-trust.ts';
+import { recordAgentStart, recordSkillLoad } from '../assistant/agent-trust.ts';
+import { loadSkillFresh } from '../assistant/skill-file.ts';
 import { AGENT_FOLLOW_UP } from '../assistant/agent-model.ts';
 import { childResultText, type ChildSpec } from '../assistant/conversation-types.ts';
 import { nameVerdict } from '../assistant/reviews.ts';
@@ -99,23 +100,36 @@ const REVIEW_BODY = [
   'Verdict: needs fixes: <one line per finding>',
 ].join('\n');
 const REVIEW_DOC = `---\ndescription: checks work against the design and ends with a verdict\nwrites: deny\n---\n${REVIEW_BODY}\n`;
-const writeReviewer = (rig: Rig) => {
+const writeReviewer = (rig: Rig, doc: string, trusted = true) => {
   const file = path.join(rig.root, '.flow-assist', 'agents', 'reviewer.md');
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, REVIEW_DOC);
-  recordAgentStart({ path: file, source: { kind: 'project' }, hash: agentHash(REVIEW_DOC) });
+  fs.writeFileSync(file, doc);
+  // A project file the person has started before reads as trusted; written without the
+  // record it stays the file nobody has vetted.
+  if (trusted) recordAgentStart({ path: file, source: { kind: 'project' }, hash: agentHash(doc) });
+};
+// A project skill the person has recorded at its content — a reviewer file's `skills:`
+// may preload it (`agent-skills.ts`, the trust rule the model's own path uses).
+const writeSkill = (rig: Rig, name: string, body: string) => {
+  const dir = path.join(rig.root, '.flow-assist', 'skills', name);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\ndescription: ${name} words\n---\n${body}\n`);
+  const fresh = loadSkillFresh(dir, { kind: 'project' });
+  if (!fresh.ok) throw new Error('the fixture skill is unreadable');
+  recordSkillLoad({ dir, source: { kind: 'project' }, hash: fresh.skill.hash });
 };
 
 // The seat's route: an EMPTY record (nothing delivered before the claim), the seat
 // `'on'`, and `answers` — the conversation's own turns, in order. The routed reviewer's
 // turn is scripted apart: `The person's task:` is only ever a child's system.
-async function routed(report: string, answers: string[], file = true) {
+async function routed(report: string, answers: string[], opts: { file?: 'trusted' | 'untrusted' | 'none'; doc?: string; setup?: (rig: Rig) => void } = {}) {
   const model = new ScriptedModel();
   const sub = model.when((req) => system(req).includes("The person's task:") && (req as { stream?: boolean }).stream === true);
   sub.script([{ text: report }]);
   model.script(...answers.map((text) => [{ text }]));
   const rig = conversationRig(model, { ai: { backgroundFollowUp: false, reviewer: 'on' } });
-  if (file) writeReviewer(rig);
+  if ((opts.file ?? 'trusted') !== 'none') writeReviewer(rig, opts.doc ?? REVIEW_DOC, opts.file !== 'untrusted');
+  opts.setup?.(rig);
   rig.registry.show(rig.conv);
   await rig.conv.send('Finish the job.');
   await rig.idle();
@@ -164,7 +178,7 @@ test('a review that leaves no verdict line bounces the claim, naming the rule', 
 });
 
 test('no reviewer agent file bounces the claim too', async () => {
-  const { rig, sub } = await routed('', ['Done.', SHELF], false);
+  const { rig, sub } = await routed('', ['Done.', SHELF], { file: 'none' });
   expect(spawned(rig)).toEqual([]);
   expect(sub.requests).toHaveLength(0);
   expect(rig.sent(-1).some((m) => String(m.content) === bounceOf('no reviewer agent file'))).toBe(true);
@@ -178,4 +192,42 @@ test('a second claim in the same turn bounces the standing rule — one reviewer
   expect(spawned(rig)).toEqual(['reviewer']);
   expect(sub.requests).toHaveLength(1);
   expect(rig.conv.content).toBe(SHELF);
+});
+
+test('a reviewer file the person never started bounces the claim — nothing runs', async () => {
+  const { rig, sub } = await routed('', ['Done.', SHELF], { file: 'untrusted' });
+  // The named-agent path's trust rule holds the seat too: a file nobody has vetted at
+  // this content reads as no file and takes its bounce why.
+  expect(spawned(rig)).toEqual([]);
+  expect(sub.requests).toHaveLength(0);
+  expect(rig.sent(-1).some((m) => String(m.content) === bounceOf('no reviewer agent file'))).toBe(true);
+  expect(rig.conv.content).toBe(SHELF);
+});
+
+test('a reviewer file with a required parameter nothing fills bounces the claim — nothing runs', async () => {
+  const doc = `---\ndescription: checks work against the design and ends with a verdict\nparams: ticket\n---\nYou are the reviewer. Check {{ticket}} and end your report on a Verdict: line.\n`;
+  const { rig, sub } = await routed('', ['Done.', SHELF], { doc });
+  // The seat takes no arguments: the named-agent path refuses a required parameter it
+  // cannot fill, and so does the seat — the same bounce why as no file.
+  expect(spawned(rig)).toEqual([]);
+  expect(sub.requests).toHaveLength(0);
+  expect(rig.sent(-1).some((m) => String(m.content) === bounceOf('no reviewer agent file'))).toBe(true);
+  expect(rig.conv.content).toBe(SHELF);
+});
+
+test('a skill the reviewer file names is preloaded into its prompt, after the body and before the follow-up', async () => {
+  const doc = `---\ndescription: checks work against the design and ends with a verdict\nskills: review-notes\nwrites: deny\n---\n${REVIEW_BODY}\n`;
+  const { rig, sub } = await routed('The seal is checked.\nVerdict: approve', ['Done.'], {
+    doc,
+    setup: (r) => writeSkill(r, 'review-notes', 'THE-REVIEW-NOTES'),
+  });
+  expect(spawned(rig)).toEqual(['reviewer']);
+  const prompt = firstUser(sub.requests[0]!);
+  // The named skill's framed body rides the prompt exactly where the named-agent path
+  // puts it: after the file's body, before the follow-up that carries the checklist
+  // input.
+  expect(prompt).toContain('THE-REVIEW-NOTES');
+  expect(prompt.indexOf('THE-REVIEW-NOTES')).toBeGreaterThan(prompt.indexOf(REVIEW_BODY));
+  expect(prompt.indexOf('THE-REVIEW-NOTES')).toBeLessThan(prompt.indexOf(AGENT_FOLLOW_UP));
+  expect(rig.conv.content).toBe(`Done.\n\n${nameVerdict({ kind: 'approve', text: '' }, 'reviewer')}`);
 });
