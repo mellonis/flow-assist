@@ -11,6 +11,7 @@ import { loadSkillFresh } from '../assistant/skill-file.ts';
 import { AGENT_FOLLOW_UP } from '../assistant/agent-model.ts';
 import { childResultText, type ChildSpec } from '../assistant/conversation-types.ts';
 import { nameVerdict } from '../assistant/reviews.ts';
+import { planBlock } from '../assistant/system-prompt.ts';
 import { ScriptedModel, firstUser, type RecordedRequest } from './helpers/scripted';
 import { closeRigs, conversationRig, type Rig } from './helpers/conversation';
 
@@ -120,18 +121,27 @@ const writeSkill = (rig: Rig, name: string, body: string) => {
 };
 
 // The seat's route: an EMPTY record (nothing delivered before the claim), the seat
-// `'on'`, and `answers` — the conversation's own turns, in order. The routed reviewer's
-// turn is scripted apart: `The person's task:` is only ever a child's system.
-async function routed(report: string, answers: string[], opts: { file?: 'trusted' | 'untrusted' | 'none'; doc?: string; setup?: (rig: Rig) => void } = {}) {
+// `'on'` unless `reviewer` says otherwise, and `answers` — the conversation's own turns,
+// in order. The routed reviewer's turn is scripted apart: `The person's task:` is only
+// ever a child's system. `consent` answers the seat's y/n where `'ask'` raises it, as
+// the person's key does.
+async function routed(report: string, answers: string[], opts: { file?: 'trusted' | 'untrusted' | 'none'; doc?: string; reviewer?: 'on' | 'ask'; consent?: boolean; setup?: (rig: Rig) => void } = {}) {
   const model = new ScriptedModel();
   const sub = model.when((req) => system(req).includes("The person's task:") && (req as { stream?: boolean }).stream === true);
   sub.script([{ text: report }]);
   model.script(...answers.map((text) => [{ text }]));
-  const rig = conversationRig(model, { ai: { backgroundFollowUp: false, reviewer: 'on' } });
+  const rig = conversationRig(model, { ai: { backgroundFollowUp: false, reviewer: opts.reviewer ?? 'on' } });
   if ((opts.file ?? 'trusted') !== 'none') writeReviewer(rig, opts.doc ?? REVIEW_DOC, opts.file !== 'untrusted');
   opts.setup?.(rig);
   rig.registry.show(rig.conv);
-  await rig.conv.send('Finish the job.');
+  const sending = rig.conv.send('Finish the job.');
+  // The seat's y/n is the person's to answer: the turn waits on it, so it is answered
+  // before the send's own await.
+  if (opts.consent !== undefined) {
+    await rig.until(() => rig.pending() !== null);
+    rig.answerNext(opts.consent);
+  }
+  await sending;
   await rig.idle();
   await rig.until(() => rig.journal().some((e) => e.t === 'answer'));
   return { rig, sub };
@@ -157,6 +167,17 @@ test('a claim with no verdict behind it runs one reviewer, and the answer names 
   // The verdict the delivery parsed into the record is the one the claim names.
   const fixed = `Done.\n\n${nameVerdict({ kind: 'approve', text: '' }, 'reviewer')}`;
   expect(rig.conv.content).toBe(fixed);
+});
+
+test('a non-empty plan rides the routed input after the draft answer', async () => {
+  const { rig, sub } = await routed('The seal is checked.\nVerdict: approve', ['Done.'], {
+    setup: (r) => { r.conv.plan.exec({ action: 'add', text: 'seal the valve', source: '<no source>' }); },
+  });
+  // The checklist input is the draft answer, then the plan block the system prompt
+  // draws — the reviewer checks the plan's items beside the answer.
+  const block = planBlock(rig.conv.plan.snapshot(), rig.conv.plan.promises());
+  expect(block).toContain('seal the valve');
+  expect(firstUser(sub.requests[0]!)).toBe(`${REVIEW_BODY}\n\n${AGENT_FOLLOW_UP}\nDone.\n\n${block}`);
 });
 
 test('a needs-fixes verdict is named as it stands — no second run, no repair loop', async () => {
@@ -230,4 +251,22 @@ test('a skill the reviewer file names is preloaded into its prompt, after the bo
   expect(prompt.indexOf('THE-REVIEW-NOTES')).toBeGreaterThan(prompt.indexOf(REVIEW_BODY));
   expect(prompt.indexOf('THE-REVIEW-NOTES')).toBeLessThan(prompt.indexOf(AGENT_FOLLOW_UP));
   expect(rig.conv.content).toBe(`Done.\n\n${nameVerdict({ kind: 'approve', text: '' }, 'reviewer')}`);
+});
+
+// ── the seat the person holds ──────────────────────────────────────────────────
+
+test('ask asks before routing — y runs the seat, n leaves the answer untouched', async () => {
+  const report = 'The seal is checked.\nVerdict: approve';
+  // y: the seat is offered, the person takes it, and the routed verdict is named.
+  const yes = await routed(report, ['Done.'], { reviewer: 'ask', consent: true });
+  expect(spawned(yes.rig)).toEqual(['reviewer']);
+  expect(yes.sub.requests).toHaveLength(1);
+  expect(yes.rig.conv.content).toBe(`Done.\n\n${nameVerdict({ kind: 'approve', text: '' }, 'reviewer')}`);
+  // n: the person keeps the seat — nothing spawns and the draft lands exactly as written,
+  // with no naming line under it.
+  const no = await routed(report, ['Done.'], { reviewer: 'ask', consent: false });
+  expect(spawned(no.rig)).toEqual([]);
+  expect(no.sub.requests).toHaveLength(0);
+  expect(no.rig.conv.content).toBe('Done.');
+  expect(no.rig.journal().filter((e) => e.t === 'answer').at(-1)?.text).toBe('Done.');
 });

@@ -34,7 +34,7 @@ import { SKILL_TOOL } from './skill-file.js';
 import { agentRef, agentToolGroups, maxAutoOf } from './agent-start.js';
 import { RESTART_NOTE, type ConfigChange } from '../config/load.js';
 import { keyGlyph } from '../playback/keys.js';
-import { answerAt, frameItem, frameSteered, type ChatMsg, type ChildSpec, type ConversationKind, type InboxItem, type OutcomeInput, type Queued, type SendOptions } from './conversation-types.js';
+import { answerAt, frameItem, frameSteered, type ChatMsg, type ChildSpec, type ConversationKind, type InboxItem, type OutcomeInput, type PendingConfirm, type Queued, type SendOptions } from './conversation-types.js';
 import type { Conversation } from './conversation.js';
 
 // A plain object holding every enumerable service, inherited ones included.
@@ -208,6 +208,31 @@ export async function routeReviewer(c: Conversation, draft: string, journalId: s
   if (!('refused' in started)) await started.run();
   const v = latestVerdict(c);
   return v ? { answer: `${draft}\n\n${nameVerdict(v, v.from)}` } : { bounce: bounceClaim(NO_VERDICT_LINE) };
+}
+
+// The one y/n `ai.reviewer: 'ask'` costs: the person's consent to the seat's single
+// routed run, parked in the conversation's one confirmation slot as the settings guard
+// parks its own — a host question with its own title and line, not a tool's. `y` runs
+// the route; `n` leaves the draft exactly as written. False where no one can answer it
+// — a one-shot prompt, a closed conversation, another y/n or a question already parked
+// — and for a reset or a dismiss that closes it: the person's seat is kept by leaving
+// the answer untouched. A stop answers false too, and ends the turn (the caller reads
+// its abort).
+function seatConsent(c: Conversation): Promise<boolean> {
+  if (c.deps.canAsk === false || c.closed || c.confirm || c.question) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    c.confirm = { name: 'reviewer', args: '', resolve: (ok, by = 'person') => resolve(by === 'person' && ok) };
+    const request: PendingConfirm = {
+      name: 'reviewer', args: '',
+      title: '⚠ Claim the task done? Run the reviewer (y/n)',
+      line: 'One @reviewer run checks the answer and names its verdict; n leaves the answer as written.',
+      hint: 'y runs the reviewer · n leaves the answer as written',
+      whole: true, at: parkedAt(),
+    };
+    c.drawConfirm(request);
+    c.emit({ type: 'confirm', request });
+    c.deps.notify();
+  });
 }
 
 // The sentence a conversation with an inbox (a session, a subagent) carries about the
@@ -430,8 +455,11 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     // (`ai.thinking`, the budget) is the Anthropic round's and is left as it is.
     const thinkingNow = thinkingOf(ai, c.effectiveModel(), c.thinkingOverride());
     // The bounce a routed claim stands on for the rest of the turn (`claimReview`):
-    // the seat spends exactly one reviewer run per turn.
+    // the seat spends exactly one reviewer run per turn. `seatAsked` is the same budget
+    // for the question: `'ask'` puts one y/n to the person per turn, and a later
+    // claim-shaped draft is never offered the run a second time.
     let seatBounce: string | null = null;
+    let seatAsked = false;
     const turnOpts = {
       ...llm,
       ...(llm.provider === 'openai' ? { thinking: thinkingNow } : {}),
@@ -464,9 +492,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       // claim-shaped draft is fixed to name the verdict the session record holds —
       // read only from the record (`latestVerdict`), never parsed from an answer. The
       // seat is `ai.reviewer`, read here where the turn's other `ai.*` settings go:
-      // 'off', or a key not set, leaves every draft exactly as the model wrote it.
-      // 'ask' is read exactly as 'on' on the record hit — naming a verdict the record
-      // already holds costs no run and needs no question.
+      // 'off', or a key not set, leaves every draft exactly as the model wrote it. On a
+      // record hit 'ask' is read exactly as 'on' — naming a verdict the record already
+      // holds costs no run and needs no question; on a miss it holds the run behind the
+      // person's one y/n (`seatConsent`).
       claimReview: async (draft: string) => {
         if ((ai.reviewer ?? 'off') === 'off' || !claimShaped(draft)) return null;
         const v = latestVerdict(c);
@@ -475,6 +504,18 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // turn. A later claim-shaped draft with still no verdict under it is bounced
         // on the route's own standing: never a second reviewer, never a repair loop.
         if (seatBounce) return { bounce: seatBounce };
+        // `'ask'` holds the run behind the person's y/n (`seatConsent`): a no leaves the
+        // draft exactly as written. The question is spent once per turn — a later claim
+        // is never offered the run again.
+        if (seatAsked) return null;
+        if ((ai.reviewer ?? 'off') === 'ask') {
+          seatAsked = true;
+          const ok = await seatConsent(c);
+          // A stop while the y/n waited closed the question and the turn: the draft is
+          // not landed as an answer the person cancelled.
+          if (abort.signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+          if (!ok) return null;
+        }
         const review = await routeReviewer(c, draft, journalId);
         if ('bounce' in review) seatBounce = review.bounce;
         return review;
