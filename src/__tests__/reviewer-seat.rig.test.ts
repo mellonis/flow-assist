@@ -2,11 +2,13 @@
 // answer is fixed to name the newest verdict in the record — read only from there,
 // never from an answer. Everything else is kept exactly as the model wrote it: a
 // passing remark, and every answer with the seat (`ai.reviewer`) off or unset.
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { agentHash } from '../assistant/agent-file.ts';
 import { recordAgentStart, recordSkillLoad } from '../assistant/agent-trust.ts';
+import { absentGroupsNote } from '../assistant/agent-start.ts';
+import { Conversation } from '../assistant/conversation.ts';
 import { loadSkillFresh } from '../assistant/skill-file.ts';
 import { AGENT_FOLLOW_UP } from '../assistant/agent-model.ts';
 import { childResultText, type ChildSpec } from '../assistant/conversation-types.ts';
@@ -269,4 +271,80 @@ test('ask asks before routing — y runs the seat, n leaves the answer untouched
   expect(no.sub.requests).toHaveLength(0);
   expect(no.rig.conv.content).toBe('Done.');
   expect(no.rig.journal().filter((e) => e.t === 'answer').at(-1)?.text).toBe('Done.');
+});
+
+// ── the seat is the session's ─────────────────────────────────────────────────
+
+test('a child conversation\'s claim-shaped answer is fixed untouched — no spawn, no naming line, no question', async () => {
+  const model = new ScriptedModel();
+  const sub = checkScript(model, 'check that');
+  sub.script([{ text: 'Done.' }]);
+  const rig = conversationRig(model, { ai: { backgroundFollowUp: false, reviewer: 'on' } });
+  writeReviewer(rig, REVIEW_DOC);
+  rig.registry.show(rig.conv);
+  const id = rig.conv.journal({ t: 'row', role: 'user', text: 'check it' }, { person: true });
+  const started = rig.conv.startChild({ kind: 'subagent', label: 'worker', prompt: 'check that', by: 'model' }, id);
+  if ('refused' in started) throw new Error(started.refused);
+  const r = await started.run();
+  // The seat is the session's: the verdicts record is the tree root's (./conversation.ts,
+  // `handTo`), so a child's claim-shaped answer is its result exactly as written — no
+  // reviewer run behind it, no naming line under it, no question over it.
+  expect(r).toMatchObject({ outcome: 'answer', text: 'Done.' });
+  expect(spawned(rig)).toEqual(['worker']);
+  expect(rig.pendingIn(started.child)).toBeNull();
+  expect(rig.pending()).toBeNull();
+  // Its own round, and nothing routed behind it.
+  expect(sub.requests).toHaveLength(1);
+});
+
+// ── the route keeps the named path's leash ────────────────────────────────────
+
+test('the reviewer file\'s auto cap is set on the routed child — a file at reads leaves it at reads', async () => {
+  const modes: string[] = [];
+  // The call is the observation, as the named path's own cap test reads it: nothing
+  // else may move a child's auto mode here.
+  const spy = spyOn(Conversation.prototype, 'setAutoMode').mockImplementation(function (this: Conversation, mode: string) { if (this.parent) modes.push(mode); });
+  try {
+    // `writes: deny` starts the child at `ask` untouched by inheritance, and the file's
+    // `auto: reads` is the only thing that can move it.
+    const doc = `---\ndescription: checks work against the design and ends with a verdict\nwrites: deny\nauto: reads\n---\n${REVIEW_BODY}\n`;
+    await routed('The seal is checked.\nVerdict: approve', ['Done.'], { doc });
+    expect(modes).toEqual(['reads']);
+  } finally { spy.mockRestore(); }
+});
+
+test('a tool group the reviewer file names and the host does not load is said in a note above the fixed answer', async () => {
+  const note = absentGroupsNote('reviewer', ['gitlab']);
+  const doc = `---\ndescription: checks work against the design and ends with a verdict\nwrites: deny\ntools: gitlab\n---\n${REVIEW_BODY}\n`;
+  const { rig, sub } = await routed('The seal is checked.\nVerdict: approve', ['Done.'], { doc });
+  // The named path's absent-groups note (./agent-start.ts) reaches the parent as the
+  // tool's reaches the model: on top of the answer the route returns.
+  expect(rig.conv.content).toBe(`${note}\n${`Done.\n\n${nameVerdict({ kind: 'approve', text: '' }, 'reviewer')}`}`);
+  expect(sub.requests).toHaveLength(1);
+});
+
+test('a start the conversation refuses bounces the claim with the file\'s why — the review never ran', async () => {
+  const { rig, sub } = await routed('', ['Done.', SHELF], {
+    // The seat may hold no reviewer file at all when the conversation refuses the
+    // start (`startChild`): nothing ran, and the bounce must not blame a missing
+    // `Verdict:` line.
+    setup: (r) => { r.conv.startChild = () => ({ refused: 'Background chaining depth exceeded (max 2) — finish this task; do not spawn further background tasks.' }); },
+  });
+  expect(spawned(rig)).toEqual([]);
+  expect(sub.requests).toHaveLength(0);
+  expect(rig.sent(-1).some((m) => String(m.content) === bounceOf('no reviewer agent file'))).toBe(true);
+  expect(rig.conv.content).toBe(SHELF);
+});
+
+test('the seat y/n is a host question — its confirm event carries host: true', async () => {
+  const report = 'The seal is checked.\nVerdict: approve';
+  const seen: Array<{ host?: true; title: string }> = [];
+  const { rig } = await routed(report, ['Done.'], {
+    reviewer: 'ask', consent: true,
+    setup: (r) => { r.conv.on('confirm', (ev) => { if (ev.request) seen.push({ ...(ev.host ? { host: ev.host } : {}), title: ev.request.title ?? '' }); }); },
+  });
+  // The settings guard's precedent (./conversation.ts): the host's own y/n is emitted
+  // with `host: true` — it closes no pager, and the registry names it as the guard's.
+  expect(seen.at(-1)).toMatchObject({ host: true, title: '⚠ Claim the task done? Run the reviewer (y/n)' });
+  expect(rig.conv.content).toBe(`Done.\n\n${nameVerdict({ kind: 'approve', text: '' }, 'reviewer')}`);
 });

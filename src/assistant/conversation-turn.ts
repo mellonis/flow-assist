@@ -31,7 +31,7 @@ import { preloadSkills, withPreload, type Preload } from './agent-skills.js';
 import { findSkills, type FoundSkills } from './skill-find.js';
 import { skillsBlock, withLoadedSkills } from './skill-model.js';
 import { SKILL_TOOL } from './skill-file.js';
-import { agentRef, agentToolGroups, maxAutoOf } from './agent-start.js';
+import { absentGroupsNote, agentAutoMode, agentRef, agentToolGroups, maxAutoOf } from './agent-start.js';
 import { RESTART_NOTE, type ConfigChange } from '../config/load.js';
 import { keyGlyph } from '../playback/keys.js';
 import { answerAt, frameItem, frameSteered, type ChatMsg, type ChildSpec, type ConversationKind, type InboxItem, type OutcomeInput, type PendingConfirm, type Queued, type SendOptions } from './conversation-types.js';
@@ -162,8 +162,9 @@ export function systemPromptOf(c: Conversation): string | null {
 // check refused the claim.
 const bounceClaim = (why: string): string =>
   `Call the whole task done only behind a named reviewer's verdict: ${why}. Say what was done and what remains — "claimed, not verified".`;
-// What each refusal names in the bounce: no seat to run, or a seat that answered without
-// the one line its report must end on.
+// What each refusal names in the bounce: no seat to run (no file, a file the seat may
+// not run, or a start the conversation refused), or a seat that answered without the one
+// line its report must end on.
 const NO_REVIEWER_FILE = 'no reviewer agent file';
 const NO_VERDICT_LINE = 'the review left no "Verdict:" line';
 
@@ -194,6 +195,7 @@ export async function routeReviewer(c: Conversation, draft: string, journalId: s
   const filled = fillPrompt(agent, {});
   const groups = agentToolGroups(agent, starter.loaded());
   const role = roleStart(starter.ai?.() ?? {}, agent.model);
+  // `kind: 'subagent'`, not the `subagent` tool's 'task': a review is a subagent seat.
   const spec: ChildSpec = {
     kind: 'subagent', label: 'reviewer', by: 'model',
     prompt: `${withPreload(filled, loaded.text)}\n\n${AGENT_FOLLOW_UP}\n${input}`,
@@ -205,9 +207,20 @@ export async function routeReviewer(c: Conversation, draft: string, journalId: s
     ...(role.model ? { model: role.model } : {}),
   };
   const started = c.startChild(spec, journalId);
-  if (!('refused' in started)) await started.run();
+  // A refused start means no review ran — the bounce says the why of no seat, never of
+  // a report without its line.
+  if ('refused' in started) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
+  // The file's capped auto mode is SET on the child, over the mode it inherits — the
+  // `subagent` tool's named path does the same (`tools-core.ts`).
+  started.child.setAutoMode(agentAutoMode(agent.auto, starter.cap()), false);
+  await started.run();
   const v = latestVerdict(c);
-  return v ? { answer: `${draft}\n\n${nameVerdict(v, v.from)}` } : { bounce: bounceClaim(NO_VERDICT_LINE) };
+  // The named path's absent-groups note rides the route's own answer to the model, so
+  // the parent learns the review ran without some tool groups.
+  const note = absentGroupsNote(agent.id, groups.absent);
+  return v
+    ? { answer: `${note ? `${note}\n` : ''}${draft}\n\n${nameVerdict(v, v.from)}` }
+    : { bounce: `${note ? `${note}\n` : ''}${bounceClaim(NO_VERDICT_LINE)}` };
 }
 
 // The one y/n `ai.reviewer: 'ask'` costs: the person's consent to the seat's single
@@ -230,7 +243,7 @@ function seatConsent(c: Conversation): Promise<boolean> {
       whole: true, at: parkedAt(),
     };
     c.drawConfirm(request);
-    c.emit({ type: 'confirm', request });
+    c.emit({ type: 'confirm', request, host: true });
     c.deps.notify();
   });
 }
@@ -455,11 +468,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     // (`ai.thinking`, the budget) is the Anthropic round's and is left as it is.
     const thinkingNow = thinkingOf(ai, c.effectiveModel(), c.thinkingOverride());
     // The bounce a routed claim stands on for the rest of the turn (`claimReview`):
-    // the seat spends exactly one reviewer run per turn. `seatAsked` is the same budget
-    // for the question: `'ask'` puts one y/n to the person per turn, and a later
-    // claim-shaped draft is never offered the run a second time.
+    // the seat spends exactly one reviewer run per turn — a no from the person lands the
+    // draft as the answer and ends the turn, and a route's bounce holds every later claim.
     let seatBounce: string | null = null;
-    let seatAsked = false;
     const turnOpts = {
       ...llm,
       ...(llm.provider === 'openai' ? { thinking: thinkingNow } : {}),
@@ -495,8 +506,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       // 'off', or a key not set, leaves every draft exactly as the model wrote it. On a
       // record hit 'ask' is read exactly as 'on' — naming a verdict the record already
       // holds costs no run and needs no question; on a miss it holds the run behind the
-      // person's one y/n (`seatConsent`).
-      claimReview: async (draft: string) => {
+      // person's one y/n (`seatConsent`). The seat is the SESSION's: the verdicts record
+      // is the tree root's (`./conversation.ts`, `handTo`), so a child's read would always
+      // be empty — the hook is built only for the kind whose record it means.
+      claimReview: c.kind === 'session' ? async (draft: string) => {
         if ((ai.reviewer ?? 'off') === 'off' || !claimShaped(draft)) return null;
         const v = latestVerdict(c);
         if (v) return { answer: `${draft}\n\n${nameVerdict(v, v.from)}` };
@@ -504,12 +517,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // turn. A later claim-shaped draft with still no verdict under it is bounced
         // on the route's own standing: never a second reviewer, never a repair loop.
         if (seatBounce) return { bounce: seatBounce };
-        // `'ask'` holds the run behind the person's y/n (`seatConsent`): a no leaves the
-        // draft exactly as written. The question is spent once per turn — a later claim
-        // is never offered the run again.
-        if (seatAsked) return null;
+        // `'ask'` holds the run behind the person's y/n (`seatConsent`): a no lands the
+        // draft exactly as written — the answer — and the turn ends on it.
         if ((ai.reviewer ?? 'off') === 'ask') {
-          seatAsked = true;
           const ok = await seatConsent(c);
           // A stop while the y/n waited closed the question and the turn: the draft is
           // not landed as an answer the person cancelled.
@@ -519,7 +529,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         const review = await routeReviewer(c, draft, journalId);
         if ('bounce' in review) seatBounce = review.bounce;
         return review;
-      },
+      } : undefined,
       // A line about the turn itself (a tool call the model wrote as text), a
       // note in the conversation where it happened.
       onNote: (text: string, detail?: { markup?: string }) => {

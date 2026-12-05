@@ -1139,10 +1139,11 @@ export async function agentChat(
           // rows and the journal keep it), and the model is asked again with the
           // bounce in the person's voice after it — the pattern the tool call written
           // as text above walks.
-          process += roundContent;
-          if (opts.onLiveCommit) opts.onLiveCommit(roundContent, false);
-          else if (roundContent) onProcess?.(roundContent);
-          if (roundContent) current.push({ role: 'assistant', content: roundContent });
+          const kept = roundContent;
+          process += kept;
+          if (opts.onLiveCommit) opts.onLiveCommit(kept, false);
+          else if (kept) onProcess?.(kept);
+          if (kept) current.push({ role: 'assistant', content: kept });
           // The round's reported size covers what it wrote; the line below joins after it.
           if (r.usage) usageAt = current.length;
           current.push({ role: 'user', content: review.bounce });
