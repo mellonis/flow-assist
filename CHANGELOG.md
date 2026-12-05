@@ -5,6 +5,50 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **Pipelines run when nobody is typing.** A pipeline is a headless session on the
+  machine's one brain, started by the person, a schedule or a plugin event, and driven
+  until it declares `set_outcome`. One launch seam carries all three
+  (`pipelineLaunch`): `{ agentFile, project, dedupeKey, source, draft?, facts? }` answers
+  the session the run lives in, or a refusal by name — an unknown or untrusted agent
+  file, a `dedupeKey` already claimed, a full concurrency lane, a project the shell may
+  not start in. The claim is written before the first turn, so a crash cannot twin the
+  work, and the verdict is a row in a per-source ledger (`pipelineRuns`): `outcome`,
+  `stopped` or `cancelled`, its summary, its deferral chain, and the `recovered` /
+  `caughtUp` stamps. The `status`/`outcome` unions stay closed, `contract v1` grows only
+  these optional fields, and `WIRE_V` stays 1.
+
+- **A schedule, a trigger, and the runs they leave.** `flow-assist schedule
+  add|remove|list|history` manages one cron-subset line and a zone in the daemon's own
+  registry; `add` is the person's act and records trust in its agent file, and a machine
+  that slept packs its missed slots into ONE catch-up run whose facts say what was missed.
+  `flow-assist pipeline run <agent-file> [-p <project>]` is the person's own door. A
+  trigger (`pipelineTrigger`) for a live chain lands in that run as data and never starts
+  a twin; deferrals are recorded and capped. A plugin that watches something starts a run
+  through `host.services.pipelines.launch` — the brain half's capability, added beside
+  `HOST_API` 4 without a bump (a plugin checks the member is there) — and a plugin may
+  launch only an agent file `agents.accepted.json` already records: a plugin is not the
+  person, so its launch never records trust. Six bounds are the person's:
+  `pipelines.maxConcurrent` (2), `pipelines.maxDeferrals` (3), `pipelines.askWaitMs`
+  (15 minutes), `pipelines.handbackMs` (5 minutes), `pipelines.keepRuns` (200) and
+  `pipelines.restWaitMs` (one day).
+
+- **A run's reaction policy belongs to its agent file.** The header's `on-ask` rules say
+  how an unattended run answers a y/n or a question it meets (`decline`, `accept`, or a
+  fixed `answer`). A rule may always decline; an accept is only the permission the file's
+  `auto` mode after `agents.maxAuto` already gives, never a lifted write flag, a command
+  without `shell.autoRun`, `web_fetch`, `config_set` or the settings guard. An unmatched
+  ask keeps the mode's answer, and a question nobody answers takes the
+  `pipelines.askWaitMs` no-answer path.
+
+- **An outcome says itself, and a takeover is experimental.** A declaration raises one
+  notification — the TUI's alert, and the same line on the wire for the menubar (`inbox`
+  with `kind: 'outcome'`, `outcome: { status, summary? }`; a recovery landing says
+  `kind: 'recovered'`), all of it redacted at the door. The session picker's `outcome`
+  column draws the declaration as it is and prefixes `working —` while the session still
+  works, so `done` never reads as "finished now". A person may take a running pipeline's
+  wheel by typing into it; the daemon stands down, and hands it back after
+  `pipelines.handbackMs` with no screen attached — **the wheel hand-back is experimental.**
+
 - **Host API 4.** A plugin built for host API 3 must declare `hostApi: 4` (a list may
   include it) and stop reading the App's `host.services.brain` and
   `host.services.daemonClient`, which are gone: the chat reads the brain through

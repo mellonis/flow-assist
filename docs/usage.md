@@ -1510,12 +1510,41 @@ is for.
 
 A pipeline is a headless session the daemon starts for you, a schedule or a plugin event,
 and drives until it declares its outcome. Its runs are kept in a ledger — launch, end,
-verdict, deferrals — that `pipelineRuns` reads. **A run reports itself**: its declaration
-raises the one alert above, naming the agent file it worked under, and the same line rides
-the wire; a run the daemon resumes after a crash says `recovered — <agent file>` once, at
-the door, and its later declaration is its own notification. A `done` with a `skipped: …`
-summary is the run's judgment that there was nothing to do — the summary's words, never a
-status of their own.
+verdict, deferrals — that `flow-assist schedule history <id>` prints for a schedule's lane
+and the daemon's own client read shows for the others. **A run reports itself**: its
+declaration raises the one alert above, naming the agent file it worked under, and the
+same line rides the wire; a run the daemon resumes after a crash says
+`recovered — <agent file>` once, at the door, and its later declaration is its own
+notification. A `done` with a `skipped: …` summary is the run's judgment that there was
+nothing to do — the summary's words, never a status of their own.
+
+A run starts from one of three doors, all landing the same seam. **You** start one with
+`flow-assist pipeline run <agent-file> [-p <project>]`, which raises the daemon when it is
+not answering and prints the session the run lives in; the run then goes on behind the
+command. A **schedule** is a line and a zone in the daemon's registry:
+`flow-assist schedule add '<minute> <hour> <day-of-month> <month> <day-of-week>'
+<agent-file> [-p <project>] [--tz <zone>] [--seed <text>]`. The line is the five-field
+cron subset — `*`, `*/n`, a value, a range `a-b`, and lists of those — read on the wall of
+`--tz` (the machine's own zone when it is not named), and the answer carries the id and the
+next planned instant. `flow-assist schedule list` shows the entries and when each one next
+comes due, `flow-assist schedule remove <id>` takes one out, and `flow-assist schedule
+history <id>` prints that source's ledger newest first: when each run began, its verdict
+(`outcome`, `stopped`, `cancelled`), what it declared, and the `recovered` / `caught up`
+stamps. Adding a schedule is your act and records trust in the
+named agent file, as starting it in the chat would. A **plugin** starts a run when it sees
+an event of its own (`host.services.pipelines.launch`, docs/plugins.md, "Commands, keys and
+the footer"): the host runs no subscription of its own — the plugin owns the watching, the
+protocol and the polling — and a plugin may launch only a file that is already trusted: a
+plugin is not you, so its launch never records trust.
+
+A machine that slept catches up in one run: the missed slots are packed, newest first, into
+the run's facts (`caught up` on its ledger row), capped at a page with the rest counted,
+and the agent file decides whether to do the work once, slot by slot, or declare
+`skipped: …`. The concurrency lane (`pipelines.maxConcurrent`), the deferral cap
+(`pipelines.maxDeferrals`) and the unattended asks' wait (`pipelines.askWaitMs`) bound a
+run; a run's writes are `min` the agent file's own mode and `agents.maxAuto`, and a file's
+`on-ask` rules may narrow that envelope but never widen it (see "How it answers the night's
+questions").
 
 A person may take the wheel of a running pipeline by typing into it: the daemon stands
 down and starts no turn of its own while you drive. The wheel turns on a message you type
