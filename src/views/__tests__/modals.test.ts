@@ -979,6 +979,46 @@ test('a hint row names a key that is bound — a word that is no cap is no row',
   handle.unmount();
 });
 
+test("a hint names a fixed key's drawn cap — a screen's editing keys act with no binding", async () => {
+  const backend = new TestBackend(110, 30);
+  const handle = await render(
+    h(renderHelp, {
+      width: 110,
+      height: 30,
+      theme: { base: { bg: undefined } },
+      helpOpen: true,
+      // No binding stands behind any of these caps: ←/→/⌫ are a field's own editing
+      // keys, `return` the bar's choose — each drawn by `keyGlyph`, and a cap that
+      // draws one (or a run of them, `←→`) is admitted where it acts.
+      keys: { board: ['B'] },
+      keyHints: ['←→ field', '⌫ clear', '⏎ choose'],
+    }),
+    backend,
+  );
+  expect(sectionRows(backend.lastFrame, "on a plugin's own screen", ['more keys appear', 'Commands —']))
+    .toEqual(['←→ field', '⌫ clear', '⏎ choose']);
+  handle.unmount();
+});
+
+test('a cap that merely resembles a glyph is no key — the lookalikes stay out', async () => {
+  const backend = new TestBackend(110, 30);
+  const handle = await render(
+    h(renderHelp, {
+      width: 110,
+      height: 30,
+      theme: { base: { bg: undefined } },
+      helpOpen: true,
+      keys: { board: ['B'] },
+      // A lookalike arrow, a drawn glyph followed by junk, a word that starts like one,
+      // and a status: each names no fixed key — admission is whole-draw equality.
+      keyHints: ['←→ field', '⬅ trap', '⌫x trap', 'Ends everywhere', '◆ 2 new', 'notacapstring'],
+    }),
+    backend,
+  );
+  expect(sectionRows(backend.lastFrame, "on a plugin's own screen", ['more keys appear', 'Commands —'])).toEqual(['←→ field']);
+  handle.unmount();
+});
+
 test("the help lists the plugins' keys of the screen beneath — one row per answered hint", async () => {
   const backend = new TestBackend(110, 40);
   const handle = await render(

@@ -618,3 +618,79 @@ test('over the diff, the help names the keys that act there', async () => {
   await ui.press('escape');
   ui.app.unmount();
 });
+
+// ─── The help over a screen's own fixed keys ─────────────────────────────────
+// A screen's editing keys are FIXED keys — not bindings — and drawn as they are. A
+// filter bar names exactly these (`←→ field`, `⏎ choose`, `⌫ clear`): the help lists
+// them where they act, on the screen beneath.
+
+// A guest whose screen is a filter bar: `f` puts the keyboard on it, and the bar's own
+// editing keys act by themselves — left/right walk its fields, Backspace clears, Enter
+// chooses, `s` opens the saved sets — with no key map behind any of them. The rows are
+// proven by pressing them: a row's honesty is the handler's, not the filter's.
+const filterBarGuest = (state: { bar?: boolean; field?: number; cleared?: boolean; chosen?: boolean; saved?: boolean }) => (make: any) => [make('filters', {
+  name: 'filters',
+  keys: { openBar: 'f' },
+  entry: ['openBar'],
+  usesCache: false,
+  keycaps: () => (state.bar ? ['←→ field', '⏎ choose', '⌫ clear', 's saved sets'] : []),
+  components: {
+    furniture: (api: any) => function Furniture() {
+      api.host.useInputHandler({
+        mode: 'consume',
+        priority: (ui: { cmdOpen?: boolean }) => (ui.cmdOpen ? 0 : 10),
+        handler: (key: { name?: string }, ui: { cmdOpen?: boolean }) => {
+          if (ui.cmdOpen) return false;
+          if (key.name === 'f' && !state.bar) { state.bar = true; api.host.notify(); return true; }
+          if (!state.bar) return false;
+          if (key.name === 'left' || key.name === 'right') {
+            state.field = Math.max(0, (state.field ?? 0) + (key.name === 'right' ? 1 : -1));
+            api.host.notify();
+            return true;
+          }
+          if (key.name === 'backspace') { state.cleared = true; api.host.notify(); return true; }
+          if (key.name === 'return') { state.chosen = true; api.host.notify(); return true; }
+          if (key.name === 's') { state.saved = true; api.host.notify(); return true; }
+          return false;
+        },
+      });
+      return null;
+    },
+    view: (api: any) => function View() {
+      return api.ui.h(api.ui.Text, null, `FILTERS bar=${state.bar ? 'on' : 'off'} field=${state.field ?? 0}${state.cleared ? ' cleared' : ''}${state.chosen ? ' chosen' : ''}${state.saved ? ' saved' : ''}`);
+    },
+  },
+})];
+
+test('the help admits the fixed keys a screen names — the bar\'s arrows and ⌫', async () => {
+  const width = 120;
+  const state: { bar?: boolean } = {};
+  const ui = await bootApp(new ScriptedModel(), width, 50, filterBarGuest(state));
+  // On the start screen the bar has no keyboard and the plugin answers nothing: none
+  // of its rows is listed — a fixed key on any other screen is an instruction to nothing.
+  await openHelp(ui);
+  let rows = helpRows(ui.backend.lastFrame, width);
+  const homeKeys = between(rows, 'Keys — anywhere', ['Commands —']).join('\n');
+  expect(homeKeys).not.toMatch(/field/);
+  expect(homeKeys).not.toMatch(/⌫/);
+  await ui.press('escape');
+
+  // On the bar its fixed keys are the rows — drawn as they are, with no binding behind
+  // them. `s saved sets` keeps its row through the key map: a binding draws `s` (the
+  // diff viewer's `s`), and a cap the key map draws is admitted on its own.
+  await ui.press('f');
+  await openHelp(ui);
+  rows = helpRows(ui.backend.lastFrame, width);
+  expect(pluginRows(rows)).toEqual(['←→ field', '⏎ choose', '⌫ clear', 's saved sets']);
+  await ui.press('escape');
+
+  // The rows are instructions the bar obeys: ←/→ walk its fields, ⌫ clears, ⏎ chooses.
+  expect(ui.backend.lastFrame).toContain('field=0');
+  await ui.press('right');
+  expect(ui.backend.lastFrame).toContain('field=1');
+  await ui.press('backspace');
+  expect(ui.backend.lastFrame).toContain('cleared');
+  await ui.press('return');
+  expect(ui.backend.lastFrame).toContain('chosen');
+  ui.app.unmount();
+});
