@@ -349,6 +349,9 @@
           },
           "type": "array"
         },
+        "replyBy": {
+          "type": "string"
+        },
         "request": {
           "$ref": "#/$defs/PendingConfirm"
         },
@@ -441,6 +444,9 @@
             "question",
             "user"
           ],
+          "type": "string"
+        },
+        "replyBy": {
           "type": "string"
         },
         "type": {
@@ -2148,6 +2154,12 @@
           },
           "type": "array"
         },
+        "live": {
+          "items": {
+            "$ref": "#/$defs/PipelineLiveRow"
+          },
+          "type": "array"
+        },
         "memory": {
           "$ref": "#/$defs/MemoryData"
         },
@@ -2470,6 +2482,53 @@
         "project",
         "dedupeKey",
         "source"
+      ],
+      "type": "object"
+    },
+    "PipelineLiveRow": {
+      "additionalProperties": {},
+      "description": "A pipeline run the daemon drives now, before its ledger row lands.",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "caughtUp": {
+          "type": "boolean"
+        },
+        "dedupeKey": {
+          "type": "string"
+        },
+        "deferrals": {
+          "type": "number"
+        },
+        "driver": {
+          "enum": [
+            "auto",
+            "person"
+          ],
+          "type": "string"
+        },
+        "recovered": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sourceKey": {
+          "type": "string"
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "sourceKey",
+        "dedupeKey",
+        "startedAt"
       ],
       "type": "object"
     },

@@ -26,10 +26,10 @@ import type { ConversationRegistry } from './registry.js';
 import { capItems, cleanItem, screenNonce, type ContextItem } from './screen-context.js';
 import { redactSecrets } from './secrets.js';
 import { dirAllowed, realOf } from './shell.js';
-import { appendRun, dedupePath, latestRun, readRuns, recordDedupe, seenDedupe, sourceKeyOf } from './runs-ledger.js';
+import { appendRun, dedupePath, latestRun, readDedupe, readRuns, recordDedupe, seenDedupe, sourceKeyOf } from './runs-ledger.js';
 import { RECOVERY_MESSAGE, recoverPipelines } from './pipeline-recovery.js';
 import { inModelShell } from '../config/load.js';
-import type { PipelineFact, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineRecoverOutcome, PipelineSource, PipelineTriggerOutcome, PipelineTriggerSpec, RunRow } from '../server/protocol.js';
+import type { PipelineFact, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineSource, PipelineTriggerOutcome, PipelineTriggerSpec, RunRow } from '../server/protocol.js';
 
 // The bounds a launch reads. Each is a config key under `pipelines`; these are the values
 // the schema's bounds fall back to, so the driver and the config cannot disagree.
@@ -221,6 +221,51 @@ export class PipelineRuns {
   // The runs ledger, newest first: one source's, or every source's.
   runs(sourceKey?: string): RunRow[] {
     return readRuns(sourceKey);
+  }
+
+  // The runs the daemon drives now, newest first: each live session's claim names the
+  // source, the key and the instant it began, and its run state names the wheel. A run
+  // has no ledger row until it ends, so this is the read that names it while it works.
+  liveRows(sourceKey?: string): PipelineLiveRow[] {
+    const claims = readDedupe();
+    const rows: PipelineLiveRow[] = [];
+    for (const [sessionId, st] of this.runStates) {
+      // The run's own claim is the one no reservation points at; a catch-up's older slots
+      // name their run in `runKey` and share its session.
+      const claim = claims.find((c) => c.sessionId === sessionId && c.runKey === undefined)
+        ?? claims.find((c) => c.sessionId === sessionId);
+      if (!claim) continue;
+      if (sourceKey !== undefined && claim.sourceKey !== sourceKey) continue;
+      const conversation = this.host.registry.bySession(sessionId);
+      const title = conversation?.title;
+      const deferrals = this.chains.get(chainId(claim.sourceKey, claim.dedupeKey))?.deferrals.length ?? 0;
+      rows.push({
+        sessionId,
+        ...(title ? { title } : {}),
+        sourceKey: claim.sourceKey,
+        dedupeKey: claim.dedupeKey,
+        ...(claim.agentFile ? { agent: claim.agentFile } : {}),
+        driver: st.driver,
+        startedAt: claim.at,
+        ...(deferrals > 0 ? { deferrals } : {}),
+        // The run's late stamps, read off the live conversation: the launch's catch-up
+        // and the sweep's recovery are set there before the ledger row that repeats them
+        // lands, so a working run's row says the same stamps its end will.
+        ...(conversation?.caughtUp ? { caughtUp: true } : {}),
+        ...(conversation?.recovered ? { recovered: true } : {}),
+      });
+    }
+    return rows.sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0));
+  }
+
+  // The instant the run's no-answer window takes an ask parked at `at`: the ask's own
+  // stamp plus `pipelines.askWaitMs`. A session this daemon does not drive has no window,
+  // so it has no deadline — the absence is the honest answer, never a guess.
+  askDeadline(sessionId: string | undefined, at: string): string | undefined {
+    if (!sessionId || !this.runStates.has(sessionId)) return undefined;
+    const due = Date.parse(at);
+    if (!Number.isFinite(due)) return undefined;
+    return new Date(due + pipelineBounds(this.host.config()).askWaitMs).toISOString();
   }
 
   // The pickup sweep: resume every run the daemon's own record says is still open. The

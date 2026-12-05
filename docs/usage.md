@@ -1558,7 +1558,9 @@ itself**: its declaration raises the one alert above, naming the agent file it w
 under, and the same line rides the wire; a run the daemon resumes after a crash says
 `recovered — <agent file>` once, at the door, and its later declaration is its own
 notification. A `done` with a `skipped: …` summary is the run's judgment that there was
-nothing to do — the summary's words, never a status of their own.
+nothing to do — the summary's words, never a status of their own. The menubar's night desk
+reads the runs at work and the parked asks over `flow-assist.sock` and answers an ask
+there; a run's ask carries its `replyBy` deadline as a fact of the ask.
 
 A run starts from one of three doors, all landing the same seam. **You** start one with
 `flow-assist pipeline run <agent-file> [-p <project>]`, which raises the daemon when it is

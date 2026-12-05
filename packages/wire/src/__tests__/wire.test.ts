@@ -157,7 +157,12 @@ const replies: Record<string, Record<string, unknown>> = {
   maintain: { n: 90, ok: true, pruned: 1, swept: 0 },
   pipelineLaunch: { n: 91, ok: true, sessionId: 's1' },
   pipelineTrigger: { n: 97, ok: true, deliveredTo: 'run', deferrals: 2 },
-  pipelineRuns: { n: 92, ok: true, runs: [{ sourceKey: 'schedule:nightly', dedupeKey: 'slot-2026-12-05T04:00', startedAt: '2026-12-05T04:00:00.000Z', endedAt: '2026-12-05T04:01:00.000Z', verdict: 'outcome', outcomeStatus: 'done', summary: 'tidied', deferrals: [], driver: 'auto', handedBack: true }] },
+  pipelineRuns: {
+    n: 92,
+    ok: true,
+    runs: [{ sourceKey: 'schedule:nightly', dedupeKey: 'slot-2026-12-05T04:00', startedAt: '2026-12-05T04:00:00.000Z', endedAt: '2026-12-05T04:01:00.000Z', verdict: 'outcome', outcomeStatus: 'done', summary: 'tidied', deferrals: [], driver: 'auto', handedBack: true }],
+    live: [{ sessionId: 's1', title: 'the nightly tidy', sourceKey: 'schedule:nightly', dedupeKey: 'slot-2026-12-05T04:00', agent: 'nightly', driver: 'auto', startedAt: '2026-12-05T04:00:00.000Z', deferrals: 1 }],
+  },
   pipelineRecover: { n: 98, ok: true, recovered: ['s1'] },
   scheduleAdd: { n: 94, ok: true, id: 'sch-1' },
   scheduleRemove: { n: 95, ok: true },
@@ -211,6 +216,7 @@ test("the wire source describes today's frames 1:1: every op name and frame key 
     rows: { push: 'event', event: { type: 'rows', id: 's1', rows: [row] } },
     'turn-end': { push: 'event', event: { type: 'turn-end', id: 's1', end: { kind: 'turn', outcome: 'answer', ms: 1200, tokens: 30 } } },
     ask: { push: 'event', event: { type: 'ask', id: 's1', kind: 'question', body: 'which?' } },
+    'ask/reply-by': { push: 'event', event: { type: 'ask', id: 's1', kind: 'question', body: 'which?', identity: { askId: 'ask-1', at: '2026-12-05T04:00:00.000Z' }, replyBy: '2026-12-05T04:15:00.000Z' } },
     'ask-done': { push: 'event', event: { type: 'ask-done', id: 's1', ok: null } },
     toast: { push: 'event', event: { type: 'toast', text: 'saved' } },
     inbox: { push: 'event', event: { type: 'inbox', id: 's1', count: 2, key: 'result A' } },
@@ -245,6 +251,25 @@ test('an inbox event keeps the landing shape and grows its notification kinds ad
   };
   expect(document.$defs.InboxEvent.required).toEqual(['type', 'id', 'count', 'key']);
   expect(Object.keys(document.$defs.InboxEvent.properties).sort()).toEqual(['count', 'id', 'key', 'kind', 'outcome', 'type']);
+});
+
+test('the live runs and the ask deadline ride optional fields only', () => {
+  const document = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as {
+    $defs: Record<string, { required?: string[]; properties?: Record<string, unknown> }>;
+  };
+  // The live row is the exact shape the menu draws: its required facts, the optional
+  // stamps around them, and the driver union that does not grow.
+  expect(document.$defs.PipelineLiveRow!.required).toEqual(['sessionId', 'sourceKey', 'dedupeKey', 'startedAt']);
+  expect(Object.keys(document.$defs.PipelineLiveRow!.properties!).sort()).toEqual(['agent', 'caughtUp', 'dedupeKey', 'deferrals', 'driver', 'recovered', 'sessionId', 'sourceKey', 'startedAt', 'title']);
+  // The runs reply keeps its ledger field and grows `live` beside it, required by nothing.
+  expect(document.$defs.OkReply!.required).toEqual(['n', 'ok']);
+  expect(document.$defs.OkReply!.properties).toHaveProperty('runs');
+  expect(document.$defs.OkReply!.properties).toHaveProperty('live');
+  // An ask frame's deadline is additive: neither the event nor the read requires it.
+  expect(document.$defs.AskEvent!.required ?? []).not.toContain('replyBy');
+  expect(document.$defs.AskData!.required ?? []).not.toContain('replyBy');
+  expect(document.$defs.AskEvent!.properties).toHaveProperty('replyBy');
+  expect(document.$defs.AskData!.properties).toHaveProperty('replyBy');
 });
 
 test("a terminal !! upload requires the run's result; a client that cannot say how it ended is refused", () => {

@@ -39,7 +39,7 @@ import { reloadConfig } from '../config/reload.js';
 import type { ReloadOutcome } from './protocol.js';
 import { PipelineRuns } from '../assistant/pipeline-runs.js';
 import { ScheduleEngine, addSchedule, listSchedules, removeSchedule } from '../assistant/schedules.js';
-import type { PipelineLaunchOutcome, PipelineLaunchSpec, PipelineRecoverOutcome, PipelineTriggerOutcome, PipelineTriggerSpec, RunRow, ScheduleRow, ScheduleSpec } from './protocol.js';
+import type { PipelineLaunchOutcome, PipelineLaunchSpec, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, ScheduleRow, ScheduleSpec } from './protocol.js';
 
 // The line a y/n puts in front of the person: the host's own title when it has one, else
 // the command the call stands for, else the tool and its arguments.
@@ -469,8 +469,12 @@ export class LocalBrainClient implements BrainClient {
     return this.pipelines.trigger(spec);
   }
 
-  async pipelineRuns(sourceKey?: string): Promise<RunRow[]> {
-    return this.pipelines.runs(sourceKey);
+  // The ledger's finished runs beside the runs this daemon drives now. The live rows are
+  // the brain's own state (its run states and claims); the daemon's door is where they
+  // pass the redaction every line leaving the process does.
+  async pipelineRuns(sourceKey?: string): Promise<PipelineRunsReply> {
+    const live = this.pipelines.liveRows(sourceKey);
+    return { ok: true, rows: this.pipelines.runs(sourceKey), ...(live.length ? { live } : {}) };
   }
 
   // The pickup sweep: the driver resumes the runs its own record says are open. The daemon
@@ -1661,7 +1665,7 @@ export class LocalBrainClient implements BrainClient {
     const ask = this.askOf(c);
     const prev = this.lastOffered.get(c) ?? null;
     this.lastOffered.set(c, ask);
-    if (ask && !sameAsk(prev, ask)) this.fire({ type: 'ask', id: this.idOf(c), kind: ask.kind, body: ask.body, ...(ask.identity ? { identity: ask.identity } : {}) });
+    if (ask && !sameAsk(prev, ask)) this.fire({ type: 'ask', id: this.idOf(c), kind: ask.kind, body: ask.body, ...(ask.identity ? { identity: ask.identity } : {}), ...(ask.replyBy ? { replyBy: ask.replyBy } : {}) });
   }
 
   // What waits for the person in a conversation: its own y/n first, then its own
@@ -1669,15 +1673,24 @@ export class LocalBrainClient implements BrainClient {
   // data and the question's wizard ride along (`request`, `state`), with the node whose
   // wait it is — what a scoped answer settles.
   private askOf(c: Conversation): AskData | null {
-    if (c.confirmDrawn) return { kind: 'confirm', body: confirmBody(c.confirmDrawn), path: [], owner: c.key, request: c.confirmDrawn, ...(c.confirmDrawn.identity ? { identity: c.confirmDrawn.identity } : {}) };
-    if (c.questionDrawn) return { kind: 'question', body: questionBody(c.questionDrawn), path: [], owner: c.key, state: c.questionDrawn, ...(c.questionDrawn.identity ? { identity: c.questionDrawn.identity } : {}) };
+    if (c.confirmDrawn) return { kind: 'confirm', body: confirmBody(c.confirmDrawn), path: [], owner: c.key, request: c.confirmDrawn, ...this.askIdentityOf(c, c.confirmDrawn.identity, true) };
+    if (c.questionDrawn) return { kind: 'question', body: questionBody(c.questionDrawn), path: [], owner: c.key, state: c.questionDrawn, ...this.askIdentityOf(c, c.questionDrawn.identity, true) };
     const offered = c.offered();
     if (!offered) return null;
     if (offered.kind === 'confirm') {
-      return { kind: 'confirm', body: confirmBody(offered.request), path: offered.path, owner: offered.owner.key, request: offered.request, ...(offered.request.identity ? { identity: offered.request.identity } : {}) };
+      return { kind: 'confirm', body: confirmBody(offered.request), path: offered.path, owner: offered.owner.key, request: offered.request, ...this.askIdentityOf(c, offered.request.identity, false) };
     }
     const identity = offered.request.identity ?? offered.request.state.identity;
-    return { kind: 'user', body: offered.request.text, path: offered.path, owner: offered.owner.key, state: offered.request.state, ...(identity ? { identity } : {}) };
+    return { kind: 'user', body: offered.request.text, path: offered.path, owner: offered.owner.key, state: offered.request.state, ...this.askIdentityOf(c, identity, false) };
+  }
+
+  // The identity a frame carries and, for the run's own ask, the instant its window
+  // closes. A child's ask is offered up, never armed by the run's driver, so it carries
+  // no deadline — the absence is the honest answer.
+  private askIdentityOf(c: Conversation, identity: AskIdentity | undefined, own: boolean): { identity?: AskIdentity; replyBy?: string } {
+    if (!identity) return {};
+    const replyBy = own ? this.pipelines.askDeadline(c.sessionId, identity.at) : undefined;
+    return { identity, ...(replyBy ? { replyBy } : {}) };
   }
 
   // The drawn state beyond the list: the `ConversationSnapshot` fields the chat renders,
