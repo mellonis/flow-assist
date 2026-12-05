@@ -5,10 +5,12 @@
 // the launch's first message says whose instructions it carries; a pipeline never speaks
 // as the person.
 //
-// The driver owns the asks: a run that parks a y/n or a question with nobody attached
-// waits `pipelines.askWaitMs` on the ask clock, then takes the no-answer path — a write
-// is declined, a question dismissed. Attached means a screen draws it (`port` or the
-// `show` verb's claim); Task 5's reaction rules and Task 4's takeover build on this seam.
+// The driver owns the asks: every y/n or question a run parks gets a window of
+// `pipelines.askWaitMs` on the ask clock, then takes the no-answer path — a write is
+// declined, a question dismissed. The window is bounded whether or not a screen draws the
+// ask: a person who is present can answer inside it, and a person who watches and leaves
+// changes nothing, so presence can never hold one of the concurrency lanes.
+// Task 5's reaction rules and Task 4's takeover build on this seam.
 import path from 'node:path';
 import { askClock } from './child-ask-guard.js';
 import { fillPrompt } from './agent-file.js';
@@ -22,7 +24,8 @@ import type { ConversationRegistry } from './registry.js';
 import { capItems, cleanItem, screenNonce, type ContextItem } from './screen-context.js';
 import { redactSecrets } from './secrets.js';
 import { dirAllowed, realOf } from './shell.js';
-import { appendRun, readRuns, recordDedupe, seenDedupe, sourceKeyOf } from './runs-ledger.js';
+import { appendRun, dedupePath, readRuns, recordDedupe, seenDedupe, sourceKeyOf } from './runs-ledger.js';
+import { inModelShell } from '../config/load.js';
 import type { PipelineFact, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineSource, RunRow } from '../server/protocol.js';
 
 // The bounds a launch reads. Each is a config key under `pipelines`; these are the values
@@ -102,13 +105,21 @@ function factsOf(facts: readonly PipelineFact[] | undefined): ContextItem[] {
   return capItems(items);
 }
 
+// The launch's own seed, cleaned and capped as a fact is: frame words taken out, one
+// item's text at most. It is the run's note, never the person's words.
+function seedOf(draft: string | undefined): string {
+  if (!draft) return '';
+  return cleanItem({ label: 'seed', text: draft })?.text ?? '';
+}
+
 // The launch's first message: the run's source, the agent file it works under (its block
 // itself rides the system prompt), the launch's own seed, and the source's facts in a
 // nonce-marked frame. The first line is what the session's title becomes.
 function launchMessage(spec: PipelineLaunchSpec, agent: FoundAgent, facts: readonly ContextItem[]): string {
   const head = `[Pipeline run: ${sourceLabel(spec.source)} — the host's own voice, not the person's]`;
   const instruction = `This run works under the agent file «@${agent.id}» (${agent.path}), whose instructions are in this request's system prompt. Follow it. Declare how the work ended with set_outcome (status done or failed) when it is finished.`;
-  const seed = spec.draft?.trim() ? `The run's own note (a seed, not the person's words):\n${spec.draft.trim()}` : '';
+  const seedText = seedOf(spec.draft);
+  const seed = seedText ? `The run's own note (a seed, not the person's words):\n${seedText}` : '';
   let block = '';
   if (facts.length) {
     const nonce = screenNonce();
@@ -135,6 +146,11 @@ export class PipelineRuns {
   launch(spec: PipelineLaunchSpec): PipelineLaunchOutcome {
     const bad = this.problem(spec);
     if (bad) return { refused: bad };
+    // A command the model runs is not the person, and the person's door records trust in
+    // an agent file — the model may not write that record (`agent-trust.ts`).
+    if (spec.source.kind === 'person' && inModelShell()) {
+      return { refused: 'pipelineLaunch: a launch as the person cannot come from the model\'s shell — the person starts a run at their own terminal' };
+    }
     const config = this.host.config();
     const bounds = pipelineBounds(config);
     const project = projectOf(config, spec.project);
@@ -162,10 +178,24 @@ export class PipelineRuns {
       return { refused: `pipelineLaunch: agent file @${agent.id} needs parameters (${required.join(', ')}) — a launch fills none` };
     }
     const sourceKey = sourceKeyOf(spec.source);
-    const seen = seenDedupe(sourceKey, spec.dedupeKey);
-    if (seen) return { refused: `pipelineLaunch: dedupeKey ${spec.dedupeKey} seen — a run for it already started (${seen.sessionId})` };
+    const lookup = seenDedupe(sourceKey, spec.dedupeKey);
+    // A registry that cannot be read is not an empty one: without it a launch cannot
+    // tell a twin from a first run, so it refuses rather than risk the same work twice.
+    if (lookup.unreadable) {
+      return { refused: `pipelineLaunch: the dedupe registry ${dedupePath()} cannot be read — a launch refuses rather than risk a twin` };
+    }
+    if (lookup.seen) return { refused: `pipelineLaunch: dedupeKey ${spec.dedupeKey} seen — a run for it already started (${lookup.seen.sessionId})` };
     if (this.active.size >= bounds.maxConcurrent) {
       return { refused: `pipelineLaunch: concurrency full — ${this.active.size} pipelines run now (pipelines.maxConcurrent ${bounds.maxConcurrent})` };
+    }
+
+    // A person's launch is their act and records trust in the file; a schedule's or an
+    // event's launch may only use a file the record already accepts. A record that cannot
+    // be written — a state directory that refuses it — refuses the launch: a run whose
+    // trust is not recorded is not one the person started. A plugin's file has no record
+    // (the plugin's own trust decided it was found).
+    if (spec.source.kind === 'person' && agent.source.kind !== 'plugin' && !recordAgentStart(agent)) {
+      return { refused: `pipelineLaunch: the person's start of @${agent.id} could not be recorded — the launch refuses until the record is written` };
     }
 
     // Who answers a write: the file's own `writes` line, as an agent run reads it. A
@@ -177,9 +207,6 @@ export class PipelineRuns {
     // own instructions (AGENTS.md) are read from it.
     c.shell.setCwd(project);
     const sessionId = c.ensureSessionId();
-    // A person's launch is their act and records trust in the file; a schedule's or an
-    // event's launch may only use a file the record already accepts.
-    if (spec.source.kind === 'person') recordAgentStart(agent);
     const role = roleStart(config.ai, agent.model);
     if (role.model) c.model = role.model;
     else if (role.note) this.log(role.note);
@@ -234,11 +261,11 @@ export class PipelineRuns {
       pipelineClock.clear(wait);
       wait = null;
     };
-    // An attached run's ask is the person's to answer; an unattended one takes the
-    // no-answer path when the wait ends.
-    const attended = (): boolean => c.port !== null || c.claimedEnd;
+    // Every ask's window is the same whether or not a screen draws it: a person who is
+    // present can answer inside it, and an ask nobody answers takes the no-answer path at
+    // its end. Presence is never a condition of settling — a screen left open on a dead
+    // connection would otherwise hold the lane forever.
     const settle = (): void => {
-      if (attended()) return;
       if (c.confirm) c.answerConfirm(false, 'dismiss');
       else if (c.question) c.dismissQuestion();
     };
@@ -253,25 +280,32 @@ export class PipelineRuns {
       };
       wait = pipelineClock.after(bounds.askWaitMs, tick);
     };
+    let accepted = false;
     try {
       stops.push(c.on('confirm', (ev) => { if (ev.request) arm(pipelineClock.now()); else clearWait(); }));
       stops.push(c.on('question', (ev) => { if (ev.state) arm(pipelineClock.now()); else clearWait(); }));
       const message = launchMessage(spec, agent, factsOf(spec.facts));
-      const accepted = await c.send(message, { origin: 'pipeline' });
+      accepted = await c.send(message, { origin: 'pipeline' });
       if (!accepted) this.log(`pipeline ${spec.dedupeKey}: the run could not start a turn`);
     } catch (e) {
       this.log(`pipeline ${spec.dedupeKey}: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       clearWait();
       for (const off of stops) off();
+      // A verdict is a fact, not a door closing: only a run that came to rest on its own
+      // writes one. A turn the process aborted (an exit or a server shutdown) or a send
+      // that never started one leaves the row without a verdict — the work is still open,
+      // and recovery reads the open rows at start.
+      const interrupted = !accepted || c.stopKey === 'exit' || c.closeReason === 'exit';
       const outcome = c.outcome;
       const row: RunRow = {
         sourceKey,
         dedupeKey: spec.dedupeKey,
         startedAt,
         endedAt: new Date().toISOString(),
-        verdict: outcome ? 'outcome' : 'stopped',
-        ...(outcome ? { outcomeStatus: outcome.status, ...(outcome.summary ? { summary: outcome.summary } : {}) } : {}),
+        ...(outcome
+          ? { verdict: 'outcome' as const, outcomeStatus: outcome.status, ...(outcome.summary ? { summary: outcome.summary } : {}) }
+          : interrupted ? {} : { verdict: 'stopped' as const }),
         deferrals: [],
       };
       try { appendRun(row, bounds.keepRuns); } catch (e) {

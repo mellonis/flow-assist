@@ -4,7 +4,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { conversationRig, closeRigs, type Rig } from '../__tests__/helpers/conversation.ts';
+import { conversationRig, closeRigs, FakePort, type Rig } from '../__tests__/helpers/conversation.ts';
 import { ScriptedModel } from '../__tests__/helpers/scripted.ts';
 import { askClock } from '../assistant/child-ask-guard.ts';
 import { PipelineRuns, pipelineClock } from '../assistant/pipeline-runs.ts';
@@ -93,4 +93,67 @@ test('an unattended ask waits, then takes the no-answer path', async () => {
   // The run comes to rest with a verdict row (no declared outcome: the driver stopped it).
   await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-ask-1'));
   expect(readRuns('person').find((r) => r.dedupeKey === 'rig-ask-1')!.verdict).toBe('stopped');
+});
+
+test("a watching person never freezes the ask's no-answer path", async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'ask_user', args: { questions: [{ question: 'Which branch should the tidy use?', options: [{ label: 'main' }, { label: 'the tip' }] }] } }],
+    [{ text: 'I proceeded on my best assumption.' }],
+  );
+  const rig = conversationRig(model, { extra: { pipelines: { askWaitMs: 120_000 } } });
+  agentFile('rig-watch');
+
+  let now = 1_700_000_000_000;
+  askClock.now = () => now;
+  const waits: { ms: number; fire: () => void }[] = [];
+  pipelineClock.after = (ms, fn) => { waits.push({ ms, fire: fn }); return waits.length; };
+
+  const out = driverOn(rig).launch(spec('rig-watch', rig.root, 'rig-watch-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => !!rig.registry.bySession(out.sessionId)?.question);
+
+  // A person opens the session and watches: a screen draws the ask, and nothing else.
+  const watched = rig.registry.bySession(out.sessionId)!;
+  watched.attach(new FakePort());
+  expect(waits).toHaveLength(1);
+  expect(waits[0]!.ms).toBe(120_000);
+
+  // The wait is a bounded window whether or not a screen draws it: at its end the
+  // no-answer path runs and the run goes on. Presence never holds the lane.
+  now += 120_000;
+  waits[0]!.fire();
+  await rig.until(() => model.requests.some((r) => JSON.stringify(r).includes('dismissed the question without answering')));
+  expect(watched.question ?? null).toBeNull();
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-watch-1'));
+});
+
+test('an interrupted run keeps no verdict for recovery to find', async () => {
+  const model = new ScriptedModel();
+  model.script([{ hold: true }, { tool: 'set_outcome', args: { status: 'done', summary: 'too late' } }]);
+  const rig = conversationRig(model);
+  agentFile('rig-interrupted');
+
+  const out = driverOn(rig).launch(spec('rig-interrupted', rig.root, 'rig-interrupted-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => model.held);
+
+  // The daemon goes: the registry's exit abort closes the run mid-turn. The row it
+  // leaves carries no verdict, so recovery can find it and the work is not lost.
+  rig.registry.closeAll('exit');
+  await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-interrupted-1'));
+  const open = readRuns('person').find((r) => r.dedupeKey === 'rig-interrupted-1')!;
+  expect(open.verdict).toBeUndefined();
+
+  // A run that declared its outcome still writes exactly one verdict row.
+  const declared = new ScriptedModel();
+  declared.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'finished' } }], [{ text: 'Done.' }]);
+  const second = conversationRig(declared);
+  agentFile('rig-declared');
+  const ok = driverOn(second).launch(spec('rig-declared', second.root, 'rig-declared-1'));
+  if ('refused' in ok) throw new Error(ok.refused);
+  await second.until(() => readRuns('person').some((r) => r.dedupeKey === 'rig-declared-1'));
+  const rows = readRuns('person').filter((r) => r.dedupeKey === 'rig-declared-1');
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.verdict).toBe('outcome');
 });

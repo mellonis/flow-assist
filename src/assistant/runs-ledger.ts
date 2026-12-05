@@ -1,10 +1,15 @@
 // A pipeline's two records in the daemon's own state: the runs ledger — one append-only
-// JSONL per source, a row per finished run — and the dedupe registry, the claim a launch
-// writes BEFORE its first turn so a crash cannot twin it.
+// JSONL per source, a row per run — and the dedupe registry, the claim a launch writes
+// BEFORE its first turn so a crash cannot twin it.
 //
-// Both live under `<host state>/pipelines/`, resolved on every call (a test's state
-// directory is a temp one of its process, and an import-time path would pin the person's
-// own). Files are 0600 and directories 0700: a run's summary is model text.
+// A row's verdict is a fact, not a door closing: `outcome` says the run declared its end,
+// `stopped` and `cancelled` that it came to rest without a declaration or was given up.
+// A run whose process died or was shut down mid-work leaves a row with NO verdict — the
+// work is still open, and recovery reads those open rows at start.
+//
+// Both records live under `<host state>/pipelines/`, resolved on every call (a test's
+// state directory is a temp one of its process, and an import-time path would pin the
+// person's own). Files are 0600 and directories 0700: a run's summary is model text.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,7 +29,7 @@ export interface DedupeRecord {
 
 export const pipelinesDir = (): string => path.join(hostStateDir(), 'pipelines');
 const runsDir = (): string => path.join(pipelinesDir(), 'runs');
-const dedupePath = (): string => path.join(pipelinesDir(), 'dedupe.json');
+export const dedupePath = (): string => path.join(pipelinesDir(), 'dedupe.json');
 
 // The source as its ledger names it: one id per source, whatever kind it is. A schedule's
 // is its own id, an event's its plugin and key, the person's the single `person` lane.
@@ -48,8 +53,7 @@ function fileOf(sourceKey: string): string {
 }
 const runsFile = (sourceKey: string): string => path.join(runsDir(), fileOf(sourceKey));
 
-// A private file written whole: a temp beside it, renamed over it. A read that cannot
-// parse is not fatal — it is a record to be rewritten by the next write.
+// A private file written whole: a temp beside it, renamed over it.
 function writePrivate(file: string, text: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
@@ -64,31 +68,52 @@ const isRecord = (v: unknown): v is DedupeRecord => {
     && typeof r.sessionId === 'string' && typeof r.at === 'string';
 };
 
-function readDedupeFile(): DedupeRecord[] {
+// The registry as one read found it: its claims, or the fact that it cannot be trusted.
+// A registry that cannot be read is NOT an empty one — a launch that cannot read it
+// cannot tell a twin from a first run, so it refuses. A missing file is a registry with
+// no claims yet, not a failure.
+interface DedupeFile {
+  unreadable: boolean;
+  records: DedupeRecord[];
+}
+
+function readDedupeFile(): DedupeFile {
   let raw: string;
-  try { raw = fs.readFileSync(dedupePath(), 'utf8'); } catch { return []; }
+  try { raw = fs.readFileSync(dedupePath(), 'utf8'); }
+  catch (e) { return { unreadable: (e as NodeJS.ErrnoException).code !== 'ENOENT', records: [] }; }
   try {
     const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isRecord);
-  } catch { return []; }
+    if (!Array.isArray(parsed) || !parsed.every(isRecord)) return { unreadable: true, records: [] };
+    return { unreadable: false, records: parsed };
+  } catch { return { unreadable: true, records: [] }; }
 }
 
-// Every claim the daemon holds, in the order it made them.
+// Every claim the daemon holds, in the order it made them. The read side shows what it
+// could parse; the launch's guard is `seenDedupe`, which also says when the read failed.
 export function readDedupe(): DedupeRecord[] {
-  return readDedupeFile();
+  return readDedupeFile().records;
 }
 
-// The claim a launch of this source with this key already made, or undefined.
-export function seenDedupe(sourceKey: string, dedupeKey: string): DedupeRecord | undefined {
-  return readDedupeFile().find((r) => r.sourceKey === sourceKey && r.dedupeKey === dedupeKey);
+// What the registry says about one key: its claim when the file was read, or that the
+// file could not be read at all. The two are never the same answer.
+export type DedupeLookup =
+  | { unreadable: true }
+  | { unreadable: false; seen?: DedupeRecord };
+
+export function seenDedupe(sourceKey: string, dedupeKey: string): DedupeLookup {
+  const { unreadable, records } = readDedupeFile();
+  if (unreadable) return { unreadable: true };
+  return { unreadable: false, seen: records.find((r) => r.sourceKey === sourceKey && r.dedupeKey === dedupeKey) };
 }
 
 // One claim. A key already held is left as it is: first write wins, as the first launch
 // wins the name. The record holds ids and a stamp, never model or person text — redacting
-// a key here would part the claim from the key a second launch asks about.
+// a key here would part the claim from the key a second launch asks about. A claim is
+// written only over a registry that was read: writing over an unreadable file would drop
+// the claims it holds, and a twin is exactly what they guard against.
 export function recordDedupe(record: DedupeRecord): void {
-  const records = readDedupeFile();
+  const { unreadable, records } = readDedupeFile();
+  if (unreadable) throw new Error(`the dedupe registry ${dedupePath()} cannot be read`);
   if (records.some((r) => r.sourceKey === record.sourceKey && r.dedupeKey === record.dedupeKey)) return;
   records.push(record);
   writePrivate(dedupePath(), `${JSON.stringify(records, null, 2)}\n`);

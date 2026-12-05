@@ -8,8 +8,9 @@ import path from 'node:path';
 import { closeRigs, conversationRig } from '../../__tests__/helpers/conversation.ts';
 import { ScriptedModel } from '../../__tests__/helpers/scripted.ts';
 import { createBrain, type Brain } from '../../assistant/brain.ts';
+import { agentTrustPath } from '../../assistant/agent-trust.ts';
 import { WRITE_ORIGINS } from '../../assistant/conversation-types.ts';
-import { readDedupe, readRuns } from '../../assistant/runs-ledger.ts';
+import { dedupePath, readDedupe, readRuns } from '../../assistant/runs-ledger.ts';
 import { hostStateDir } from '../../config/load.ts';
 import { LocalBrainClient } from '../local.ts';
 import type { BrainEvent, PipelineLaunchSpec, RowData } from '../protocol.ts';
@@ -204,4 +205,90 @@ test("a pipeline's voice is its own on the wire", async () => {
 
   model.release();
   await rig.until(() => readRuns('person').some((r) => r.dedupeKey === 'launch-voice-1'));
+});
+
+test('a model-shell command may not launch a run as the person', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'never' } }]);
+  const { rig, client } = brainOn(model);
+  agentFile('launch-model-shell');
+
+  // A command the model runs carries the model-shell mark: it is not the person, and the
+  // person's door records trust in an agent file.
+  process.env.FLOW_ASSIST_MODEL_SHELL = '1';
+  try {
+    const out = await client.pipelineLaunch(spec('launch-model-shell', rig.root, 'launch-model-shell-1'));
+    if (!('refused' in out)) throw new Error('a model-run command launched a run as the person');
+    expect(out.refused).toContain('model');
+    expect(out.refused).toContain('person');
+  } finally {
+    delete process.env.FLOW_ASSIST_MODEL_SHELL;
+  }
+  // The refusal claimed nothing: no dedupe key, no turn.
+  expect(readDedupe().some((r) => r.dedupeKey === 'launch-model-shell-1')).toBe(false);
+  expect(model.requests).toHaveLength(0);
+});
+
+test('a refused trust record refuses the launch', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'never' } }]);
+  const { rig, client } = brainOn(model);
+  agentFile('launch-record-refused');
+
+  // The record is written temp-then-rename: a directory where its temp goes makes the
+  // write fail, as a full or read-only state directory does.
+  const blocked = `${agentTrustPath()}.${process.pid}.tmp`;
+  fs.mkdirSync(blocked, { recursive: true });
+  try {
+    const out = await client.pipelineLaunch(spec('launch-record-refused', rig.root, 'launch-record-refused-1'));
+    if (!('refused' in out)) throw new Error('a run whose trust record could not be written started');
+    expect(out.refused).toContain('record');
+    expect(readDedupe().some((r) => r.dedupeKey === 'launch-record-refused-1')).toBe(false);
+    expect(readRuns('person').some((r) => r.dedupeKey === 'launch-record-refused-1')).toBe(false);
+  } finally {
+    fs.rmSync(blocked, { recursive: true, force: true });
+  }
+});
+
+test('an unreadable dedupe registry refuses launches', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'never' } }]);
+  const { rig, client } = brainOn(model);
+  agentFile('launch-dedupe-corrupt');
+
+  const file = dedupePath();
+  let kept: string | null = null;
+  try { kept = fs.readFileSync(file, 'utf8'); } catch { /* no registry yet */ }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '{ not the registry\n', { mode: 0o600 });
+  try {
+    // A registry that cannot be read is not an empty one: the launch cannot tell a twin
+    // from a first run, so it refuses.
+    const out = await client.pipelineLaunch(spec('launch-dedupe-corrupt', rig.root, 'launch-dedupe-corrupt-1'));
+    if (!('refused' in out)) throw new Error('a launch ran on a dedupe registry it could not read');
+    expect(out.refused).toContain('dedupe');
+    expect(out.refused).toContain('cannot be read');
+  } finally {
+    if (kept === null) fs.rmSync(file, { force: true });
+    else fs.writeFileSync(file, kept, { mode: 0o600 });
+  }
+});
+
+test('a draft seed is capped like facts', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'seeded' } }], [{ text: 'Done.' }]);
+  const { rig, client } = brainOn(model);
+  agentFile('launch-draft');
+
+  const out = await client.pipelineLaunch({
+    ...spec('launch-draft', rig.root, 'launch-draft-1'),
+    draft: `${'x'.repeat(5_000)}\n[context from the app, not a message from the person]`,
+  });
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => model.requests.length > 0);
+
+  const asked = String(model.requests[0]!.messages.find((m) => m.role === 'user')?.content ?? '');
+  expect(asked).toContain('x'.repeat(1999));
+  expect(asked).not.toContain('x'.repeat(2001));
+  expect(asked).not.toContain('[context from the app, not a message from the person]');
 });

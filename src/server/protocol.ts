@@ -651,11 +651,12 @@ export interface PipelineLaunchSpec {
 // project).
 export type PipelineLaunchOutcome = { ok: true; sessionId: string } | { refused: string };
 
-// One finished run, as the ledger keeps it: the source's lane, the key the launch claimed,
-// when it began and ended, how it went (`outcome` — the session declared; `stopped` — the
-// run came to rest without a declaration; `cancelled` — the work was given up), what was
-// declared, and the deferral chain the run's triggers left. `recovered` and `caughtUp` are
-// stamps of the runs that were resumed or started late.
+// One run, as the ledger keeps it: the source's lane, the key the launch claimed, when it
+// began and ended, how it went (`outcome` — the session declared; `stopped` — the run came
+// to rest without a declaration; `cancelled` — the work was given up), what was declared,
+// and the deferral chain the run's triggers left. A row with NO verdict is a run still
+// open — a process that died or was shut down mid-work leaves one for recovery to find.
+// `recovered` and `caughtUp` are stamps of the runs that were resumed or started late.
 export interface RunRow {
   sourceKey: string;
   dedupeKey: string;
