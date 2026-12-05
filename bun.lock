@@ -7,9 +7,9 @@
       "dependencies": {
         "@flow-assist/remote": "workspace:*",
         "@flow-assist/wire": "workspace:*",
-        "@flowtty/core": "^1.0.0-alpha.45",
-        "@flowtty/react": "^1.0.0-alpha.45",
-        "@flowtty/tty-backend": "^1.0.0-alpha.45",
+        "@flowtty/core": "^1.0.0-alpha.46",
+        "@flowtty/react": "^1.0.0-alpha.46",
+        "@flowtty/tty-backend": "^1.0.0-alpha.46",
         "react": "^19.2.8",
         "zod": "^4.6.5",
       },
@@ -37,11 +37,11 @@
 
     "@flow-assist/wire": ["@flow-assist/wire@workspace:packages/wire"],
 
-    "@flowtty/core": ["@flowtty/core@1.0.0-alpha.45", "", { "dependencies": { "yoga-layout": "^3.2.1" } }, "sha512-7uSbmNFIvfvcKNKW+nGYtcwvqQg8e7hmXGgF5ibRWLCMhuAJFPrp9G516K+AZ66r7dQuqnVWkzvoEr1nwytE+w=="],
+    "@flowtty/core": ["@flowtty/core@1.0.0-alpha.46", "", { "dependencies": { "yoga-layout": "^3.2.1" } }, "sha512-QMYj+9cHF+mk9dWqDj44WgTw6tbTtBeTu9LI0UKX0p1yM050vadpHSM/IbgYYMzGeKCLPVU/2Z6/yDk7joIW2w=="],
 
-    "@flowtty/react": ["@flowtty/react@1.0.0-alpha.45", "", { "dependencies": { "@flowtty/core": "1.0.0-alpha.45" }, "peerDependencies": { "react": "^19.3.0" } }, "sha512-53v7iJkqVIxQjCcGeTr07//aPkQh4Ckbb3eMNcChwGbqIby9XgjC7+q9yKyIPaYDeegZmF3gPu5vyeoOALAZaA=="],
+    "@flowtty/react": ["@flowtty/react@1.0.0-alpha.46", "", { "dependencies": { "@flowtty/core": "1.0.0-alpha.46" }, "peerDependencies": { "react": "^19.3.0" } }, "sha512-WobcvRto6R3yCX4tDB9HDiRFrti+55D4Lr+LCDEN4TSD78KWpVfnPI8Q5q2ZoomgkUHdtx4XOXSdRnVxgGK9gg=="],
 
-    "@flowtty/tty-backend": ["@flowtty/tty-backend@1.0.0-alpha.45", "", { "dependencies": { "@flowtty/core": "1.0.0-alpha.45" } }, "sha512-6Y1gQD/JvdRXGNa9OntYYjERAF5BKLc8VI0VsTMcdbeici+hY8tx44J1qRtfR7ZR3hnlXwgvuHgT2qtkkmutnw=="],
+    "@flowtty/tty-backend": ["@flowtty/tty-backend@1.0.0-alpha.46", "", { "dependencies": { "@flowtty/core": "1.0.0-alpha.46" } }, "sha512-nQPMwXxaQs3ZvEqeu9buB8i5OBMg7kpQctrfusZkidkosPuNl5e+8D5RFIEoTHdjenSzv471oJ83LCHVmCjDJg=="],
 
     "@types/bun": ["@types/bun@1.4.2", "", { "dependencies": { "bun-types": "1.4.2" } }, "sha512-GimotNn7+ZV0uVArItBbriZsR1oNf0+WTzPkdcFrzShI7k2norL0uzEaJT8T33dWr7O/c9ZDuAFQrctKCi72oQ=="],
 

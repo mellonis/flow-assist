@@ -2,7 +2,7 @@
   "name": "mcp",
   "version": "0.1.0",
   "hostApi": 4,
-  "flowtty": ">=1.0.0-alpha.45 <1.0.0-alpha.46",
+  "flowtty": ">=1.0.0-alpha.46 <1.0.0-alpha.47",
   "description": "MCP servers — their tools, as the assistant's tools",
   "tools": ["mcp"],
   "brainOnly": true
