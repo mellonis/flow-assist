@@ -5,6 +5,17 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **A host modal keeps its own keys while the chat holds focus.** The help, the log
+  and a host panel with the keyboard — the picker, the work picker, the pager — take
+  their Esc first and hold their own keys whatever the chat is doing: Esc closes the
+  modal and the keyboard stays with its holder, and a letter that is none of the
+  modal's own goes into the field (`L` types into a focused chat while the log reads
+  on beside it) — while `F`, `J` and `L` open nothing over a standing one
+  (`ui.modalActive` is alive: true while a host modal draws, and the trigger keys read
+  it). In the log, a held reading place now holds at the ring's cap as old lines drop
+  away, and the title claims no count before the window has measured — `Log` alone
+  until then.
+
 - **The help lists only the keys that act.** Its key rows are the plugins' `keycaps`
   answers at the moment `:help` opens — the keys of the screen beneath, each one acting
   there — while keys that act nowhere here (unbound placeholders like `open` or the

@@ -365,6 +365,55 @@ test('the picker goes with the chat when it closes', async () => {
   t.ui.app.unmount();
 });
 
+// A standing picker mutes the capitals (`ui.modalActive`, which the trigger gates
+// read): with the keyboard at the plugin's side — nothing but the triggers stands
+// between those letters and the doors they open — `F`, `J` and `L` open nothing over
+// the picker, refocus nothing, and the picker keeps the frame it had.
+test('a standing picker mutes the capitals: F, J and L open nothing over it and leave it standing', async () => {
+  // A guest screen to dock the chat beside: its keys component is furniture (always
+  // mounted) and it holds `host` for what the test reads of the keyboard's house.
+  let host: any = null;
+  const make = (mk: any) => [mk('boards', {
+    name: 'boards',
+    keycaps: () => ['c card'],
+    components: {
+      keys: (api: any) => function Keys() {
+        host = api.host;
+        api.host.useInputHandler({ mode: 'consume', priority: () => 50, handler: () => false });
+        return null;
+      },
+      view: (api: any) => function View() {
+        return api.ui.h(api.ui.Text, null, 'BOARD-SURFACE');
+      },
+    },
+  })];
+  const ui = await bootApp(new ScriptedModel(), 160, 40, make as never, { sessions: { dir: dirOf() } }, { chatMode: 'panel' });
+  const press = async (key: { name: string; ctrl?: boolean }) => { ui.backend.press(key); await settle(); };
+  await press({ name: 's', ctrl: true }); // the picker, on the chat's key
+  expect(ui.backend.lastFrame).toContain('Sessions ·');
+  // The keyboard goes back to the plugin's side: the picker stands on its own.
+  await press({ name: ']', ctrl: true });
+  expect(host!.store.chat!.focus).toBe('plugin');
+  for (const name of ['F', 'J', 'L']) {
+    const before = ui.backend.lastFrame;
+    await press({ name });
+    // Nothing opened, nothing refocused: the picker's frame is untouched, no log and
+    // no work picker stands over or beside it, and the keyboard keeps its house.
+    expect(ui.backend.lastFrame).toBe(before);
+    expect(ui.backend.lastFrame).toContain('Sessions ·');
+    expect(ui.backend.lastFrame).not.toMatch(/╭─ Log/);
+    expect(ui.backend.lastFrame).not.toContain('Flow Assist · Work');
+    expect(host!.store.chat!.focus).toBe('plugin');
+  }
+  // The picker is alive, not frozen: with the keyboard back at the chat its own Esc
+  // still closes it.
+  await press({ name: ']', ctrl: true });
+  expect(host!.store.chat!.focus).toBe('chat');
+  await press({ name: 'escape' });
+  expect(ui.backend.lastFrame).not.toContain('Sessions ·');
+  ui.app.unmount();
+});
+
 test('a session taken by another process after the list was read: ⏎ is refused and the picker stays; a rename of one whose file is gone says so', async () => {
   const dir = dirOf();
   const t = await boot(dir, 'taken answer', 'mine answer');
