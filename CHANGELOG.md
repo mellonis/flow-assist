@@ -5,15 +5,32 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
-- **`serve` grows its honest grammar: `serve --restart`, and both killers refuse to kill
-  work.** `flow-assist serve --restart` ends the one daemon and raises a fresh one
-  detached — the same two steps as `serve --stop`, then `serve`, in one command. Both
-  killers ask the daemon what a kill would end first: while an answer is coming, a
+- **The `:plugins` rows say what the daemon loaded.** Each row speaks for the daemon's
+  half of a plugin: `the daemon: NOT loaded (skipped: <why>)` beside one its loader
+  refused, in the loader's own reason (whole in the details); `brain-only — the daemon
+  has NOT loaded it (skipped: <why>)` for a tools-only plugin; `the daemon: predates it
+  (started 11:43)` beside one that reached the disk after the daemon started. A plugin the
+  daemon still holds that the disk has dropped is noted in its details — a running
+  conversation keeps its tools.
+- **The start screen names a daemon behind the disk.** While what the daemon loaded and
+  what the disk offers disagree, one quiet line says it —
+  ``the daemon started 11:43 — it has not loaded 2 plugins: notes, mcp — to pick them up
+  ask the person to run `serve --restart` `` — and one says the daemon's own file changed
+  under it; the log keeps what both said. A healthy daemon says nothing.
+- **`serve` is one honest grammar: `serve [--stop|--restart|--reload|-d] [--force]`.**
+  `flow-assist serve --restart` ends the one daemon and raises a fresh one detached — the
+  same two steps as `serve --stop`, then `flow-assist` (or `serve -d`), in one command.
+  Both killers ask the daemon what a kill would end first: while an answer is coming, a
   question waits, a child runs or a background job runs, they refuse with the words
   naming it and exit 1 (a script hears «not stopped», never silence) — `--force` is the
-  person's override. `--force` belongs to those two verbs alone (beside `--reload`,
-  `-d`/`--detach` or alone it is a usage refusal, exit 2), and both killers refuse from
-  the model's own shell: the offer is the person's to complete.
+  person's override and says what ended. `--force` belongs to those two verbs alone
+  (beside `--reload`, `-d`/`--detach` or alone it is a usage refusal, exit 2), and both
+  killers refuse from the model's own shell: the offer is the person's to complete.
+- **A refusal a daemon fact explains, explains itself.** A call whose target the daemon
+  cannot find — a tool group, a tool, a screen — is answered with the daemon's own words
+  — ``notes is not loaded — skipped at 11:43: incompatible: built for host API 3. Ask the
+  person to run `serve --restart`.`` — one line per plugin the daemon skipped at its
+  start, never a bare refusal.
 - **Host API 4.** A plugin built for host API 3 must declare `hostApi: 4` (a list may
   include it) and stop reading the App's `host.services.brain` and
   `host.services.daemonClient`, which are gone: the chat reads the brain through

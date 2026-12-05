@@ -305,8 +305,9 @@ test('a bare word after serve prints the usage text on stderr and exits 2', asyn
     await main(['serve', 'foo'], usage.io);
     expect(usage.out).toEqual([]);
     expect(usage.err.join('\n')).toContain('Usage:');
-    // The help names `serve` once, with its flags under it — never a flag as its own entry.
-    expect(usage.err.join('\n')).toContain('flow-assist serve');
+    // The help names `serve` once, its grammar in the one entry — never a flag as its
+    // own entry.
+    expect(usage.err.join('\n')).toContain('flow-assist serve [--stop|--restart|--reload|-d] [--force]');
     expect(usage.err.join('\n')).toContain('--stop');
     expect(usage.err.join('\n')).not.toContain('flow-assist serve --stop');
     expect(process.exitCode).toBe(2);

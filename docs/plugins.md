@@ -124,6 +124,8 @@ runs as a client of the machine's one brain (`docs/usage.md`, "The one brain"):
   and the TUI calls the client half's (the one whose screen shows the document), once per
   turn that applied a write. A two-half plugin's `afterWrite` therefore runs twice, once
   per process, and each call reloads what that process shows.
+- The daemon says what it loaded: the loader's `skipped` reasons are its report, and the
+  `:plugins` list shows each one beside the plugin the daemon did not take up.
 
 The manifest's field is additive beside `tools`, `skills` and `agents`: a host that does
 not know it loads the plugin as a whole, which is what a two-half plugin wants.
