@@ -324,6 +324,11 @@ test('a skipped plugin is coached in a partial answer as well', () => {
     .toBe(`Loaded: get_issue — call them now. Not in the list: slothp.\n${slothpCoach}`);
 });
 
+test('two names of one skipped plugin share one coaching line', () => {
+  expect(errorText(() => runToolsLoad({ names: ['slothp:a', 'slothp:b'] }, catalog, createToolSet(), skips)))
+    .toBe(`Not in the list: slothp:a, slothp:b. Groups: repo, acme.\n${slothpCoach}`);
+});
+
 test('a name that matches nothing gets the texts unchanged', () => {
   expect(errorText(() => runToolsLoad({ group: 'nope' }, catalog, createToolSet(), skips)))
     .toBe('Not in the list: group "nope". Groups: repo, acme.');

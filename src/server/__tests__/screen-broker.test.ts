@@ -98,6 +98,11 @@ test('a refusal for a name no skip explains, and one where the daemon kept no fa
   const result = await broker.request(owner, 'notes:board', {});
   expect(result.text).toBe('Not opened: the client is not reachable — no window is attached to the brain.');
 
+  // The timeout refusal, with facts present and no skip for the name: byte-unchanged too.
+  const noAnswer = createScreenBroker({ clients: () => 1, idOf, push: () => {}, waitMs: 20, skips });
+  const timeout = await noAnswer.request(owner, 'notes:board', {});
+  expect(timeout.text).toBe('Not opened: the client did not answer in time.');
+
   const silent = createScreenBroker({ clients: () => 0, idOf, push: () => {} });
   const without = await silent.request(owner, 'slothp:board', {});
   expect(without.text).toBe('Not opened: the client is not reachable — no window is attached to the brain.');

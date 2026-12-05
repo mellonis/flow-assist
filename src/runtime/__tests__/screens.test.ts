@@ -136,15 +136,17 @@ const remoteSkips = (line?: (name: string) => string) =>
 
 test("the missing-plugin refusal of a plugin the daemon skipped carries the daemon's own reason and the fix", async () => {
   const screens = remoteSkips(skipLine);
-  // Both doors of the remote screens service name the missing plugin the same way, and
-  // both gain the line.
+  // Every render of the missing-plugin refusal is coated — `open`, `ui_open` and `close`
+  // name the missing plugin the same way, and all gain the line.
   expect(await screens.open(null, 'slothp:board', {})).toEqual({ ok: false, text: `Not opened: no plugin slothp is loaded.\n${slothpCoach}` });
   expect(await screens.uiOpen('slothp')).toEqual({ ok: false, text: `Not opened: no plugin slothp is loaded.\n${slothpCoach}` });
+  expect(await screens.close(null, 'slothp:board')).toEqual({ ok: false, text: `Not closed: no plugin slothp is loaded.\n${slothpCoach}` });
 });
 
 test('the same refusal with no matching skip — and a door with no facts — change nothing', async () => {
   const screens = remoteSkips(skipLine);
   expect(await screens.open(null, 'other:board', {})).toEqual({ ok: false, text: 'Not opened: no plugin other is loaded.' });
+  expect(await screens.close(null, 'other:board')).toEqual({ ok: false, text: 'Not closed: no plugin other is loaded.' });
   const bare = remoteSkips();
   expect(await bare.open(null, 'slothp:board', {})).toEqual({ ok: false, text: 'Not opened: no plugin slothp is loaded.' });
   expect(await bare.uiOpen('slothp')).toEqual({ ok: false, text: 'Not opened: no plugin slothp is loaded.' });

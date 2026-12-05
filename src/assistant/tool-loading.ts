@@ -264,10 +264,11 @@ function notInList(unknown: readonly string[]): string {
 // What the daemon's own loader says of the names an answer could not place: one coaching
 // line per plugin the daemon skipped at boot (the shared words helper beside the broker),
 // or '' — an answer no skip explains is never decorated. A `group "x"` entry names x; the
-// helper maps a qualified name to its plugin.
+// helper maps a qualified name to its plugin, and names that map to one plugin share one
+// line.
 function skipLines(unknown: readonly string[], skips: DaemonSkips | undefined): string {
   const named = unknown.map((n) => /^group "(.*)"$/.exec(n)?.[1] ?? n);
-  return [...new Set(named)].map((n) => skippedCoach(skips, n)).filter(Boolean).join('\n');
+  return [...new Set(named.map((n) => skippedCoach(skips, n)).filter(Boolean))].join('\n');
 }
 
 // A `tools_load` call. Returns what the model reads; throws when nothing it asked for
