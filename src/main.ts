@@ -271,52 +271,68 @@ export async function daemonWorkWords(
 // The seam shape both killers take beside their stop: the busy ask (`ask`) and `--force`.
 export type KillOpts = { ask?: (dir: string) => Promise<string[] | null>; force?: boolean };
 
-// The busy guard both killers lead with. The model's own shell refuses FIRST — before
-// `--force`, before the busy ask: the killers are the person's (the offer is theirs to
-// complete — the model is told to tell them), so a model-run stop hears the voice refusal
-// whatever the daemon is doing, even when its own turn is what made the daemon busy.
-// Then: while anything a kill would end is running, the daemon is NOT ended — its words
-// name what it holds and the exit is 1 (a script hears «not stopped», never silence).
-// `--force` is the person's override and needs no ask. `false` means the guard refused
-// and nothing may be signalled.
-async function killAllowed(stateDir: string, io: ConfigIo, verb: 'stop' | 'restart', opts: KillOpts): Promise<boolean> {
+// The guard both killers lead with, and the report a forced kill answers with. The
+// model's own shell refuses FIRST — before `--force`, before the busy ask: the killers are
+// the person's (the offer is theirs to complete — the model is told to tell them), so a
+// model-run stop hears the voice refusal whatever the daemon is doing, even when its own
+// turn is what made the daemon busy.
+//
+// Then the busy ask runs — best effort, whatever the flags say: it is the gate's evidence
+// and the report's words at once. Without `--force`, words of what a kill would end turn
+// the kill away (exit 1 — a script hears «not stopped», never silence); `--force` turns
+// that gate off and carries the same words to the caller as what the kill ended, to be
+// said beside the stop line. `[]`/`null` (nothing running, or a daemon that cannot say —
+// the old-daemon grace) is silence either way. `ok: false` means the guard refused and
+// nothing may be signalled.
+type KillGate = { ok: true; ended: string[] } | { ok: false };
+
+async function killGate(stateDir: string, io: ConfigIo, verb: 'stop' | 'restart', opts: KillOpts): Promise<KillGate> {
   if (inModelShell()) {
     io.err(`serve --${verb}: a model-run process cannot ${verb} the person's daemon`);
     process.exitCode = 1;
-    return false;
+    return { ok: false };
   }
-  if (opts.force) return true;
   const words = (await (opts.ask ?? daemonWorkWords)(stateDir)) ?? [];
-  if (!words.length) return true;
+  if (opts.force) return { ok: true, ended: words };
+  if (!words.length) return { ok: true, ended: [] };
   io.err(redactSecrets(`an answer is on its way — ${words.join('; ')}; Esc it first, or run \`serve --${verb} --force\``));
   process.exitCode = 1;
-  return false;
+  return { ok: false };
 }
 
-// The words one stop outcome earns, and which way the run stands: a stop and
-// nothing-to-stop are goal states (exit 0) and the kill came to an end, a daemon still
-// holding its lock, or a stop that failed, is a failure (exit 1) and nothing may follow
-// it. Shared by `serve --stop` and `serve --restart`, so one outcome has one line here.
-function sayStop(io: ConfigIo, outcome: StopOutcome): boolean {
+// The words one stop outcome earns, said where it stands: a stop and nothing-to-stop are
+// goal states (exit 0) and the kill came to an end, a daemon still holding its lock, or a
+// stop that failed, is a failure (exit 1) and nothing may follow it. Shared by
+// `serve --stop` and `serve --restart`, so one outcome has one line here; it answers with
+// the kind it said, so only a stop that really happened reports what it ended.
+function sayStop(io: ConfigIo, outcome: StopOutcome): StopOutcome['kind'] {
   switch (outcome.kind) {
     case 'stopped':
       io.out(`stopped (pid ${outcome.pid})`);
-      return true;
+      return outcome.kind;
     case 'none':
       io.out('no daemon is running');
-      return true;
+      return outcome.kind;
     case 'timeout':
       io.err('the daemon did not stop');
       process.exitCode = 1;
-      return false;
+      return outcome.kind;
     case 'failed':
       io.err(redactSecrets(outcome.error));
       process.exitCode = 1;
-      return false;
+      return outcome.kind;
   }
 }
 
-// `serve --stop`'s lines, in the CLI family's words, after the busy guard lets it pass.
+// What a kill ended, said beside the stop line: the daemon's own words of what it held —
+// `workInFlight`'s, from the busy ask — one line. Only a stop that really happened has
+// ended anything; an ask with no words, or a daemon that cannot say (the old-daemon
+// grace), is the pid line alone.
+function sayEnded(io: ConfigIo, ended: readonly string[]): void {
+  if (ended.length) io.out(ended.join('; '));
+}
+
+// `serve --stop`'s lines, in the CLI family's words, after the guard lets it pass.
 // `stopDaemon` catches its own throws and redacts them into `failed`; `stop` and `ask`
 // are the seams a test drives the outcomes and the guard through.
 export async function runServeStop(
@@ -325,23 +341,28 @@ export async function runServeStop(
   stop: (dir: string) => Promise<StopOutcome> = stopDaemon,
   opts: KillOpts = {},
 ): Promise<void> {
-  if (!(await killAllowed(stateDir, io, 'stop', opts))) return;
-  sayStop(io, await stop(stateDir));
+  const gate = await killGate(stateDir, io, 'stop', opts);
+  if (!gate.ok) return;
+  if (sayStop(io, await stop(stateDir)) === 'stopped') sayEnded(io, gate.ended);
 }
 
 // `serve --restart`'s deliverable: the one daemon ended and one raised in its place — the
-// same two steps the person types today, run as one command. The busy guard comes first;
-// a stop that did not come to an end raises nothing (the old daemon still holds the name),
-// and its failure is the run's. Each step's own line is said as it lands. `stop`, `raise`
-// and `ask` are the seams a test drives the steps through.
+// same two steps the person types today, run as one command. The guard comes first; a
+// stop that did not come to an end raises nothing (the old daemon still holds the name),
+// and its failure is the run's. Each step's own line is said as it lands, with what the
+// kill ended between them. `stop`, `raise` and `ask` are the seams a test drives the
+// steps through.
 export async function runServeRestart(
   stateDir: string,
   io: ConfigIo = consoleIo,
   stop: (dir: string) => Promise<StopOutcome> = stopDaemon,
   opts: KillOpts & { raise?: (dir: string) => Promise<DetachOutcome> } = {},
 ): Promise<void> {
-  if (!(await killAllowed(stateDir, io, 'restart', opts))) return;
-  if (!sayStop(io, await stop(stateDir))) return;
+  const gate = await killGate(stateDir, io, 'restart', opts);
+  if (!gate.ok) return;
+  const kind = sayStop(io, await stop(stateDir));
+  if (kind === 'stopped') sayEnded(io, gate.ended);
+  if (kind !== 'stopped' && kind !== 'none') return;
   sayRaised(io, await (opts.raise ?? startDetachedDaemon)(stateDir));
 }
 

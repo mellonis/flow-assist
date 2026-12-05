@@ -342,27 +342,44 @@ test('serve --stop refuses while work runs: the words name what a kill would end
   }
 });
 
-// `--force` is the person's override: the price is named by the flag itself, so the busy
-// ask is skipped and the kill goes straight through. A daemon that cannot say what a kill
-// would end (none answering, or one from before the `busy` verb) keeps its silence — the
-// old-daemon grace: the stop travels on by pid and lock exactly as it always did.
-test('force needs no ask, and a daemon that cannot say keeps its silence', async () => {
+// `--force` is the person's override: it skips the GATE (the refusal) and never the
+// report. The busy ask still runs — best effort — and after the stop its words say what
+// ended beside the `stopped (pid …)` line. No words, or a daemon that cannot say (none
+// answering, or one from before the `busy` verb — the old-daemon grace), is the pid line
+// alone.
+test('force says what ended beside the stop line; a daemon that cannot say gets the pid line alone', async () => {
   const before = process.exitCode;
   try {
     let asked = 0;
     const forced = sink();
-    await runServeStop('/none', forced.io, async () => ({ kind: 'stopped', pid: 42 }), { force: true, ask: async () => { asked++; return ['a turn is running in «desk»']; } });
-    expect(asked).toBe(0);
-    expect(forced.out).toEqual(['stopped (pid 42)']);
+    await runServeStop('/none', forced.io, async () => ({ kind: 'stopped', pid: 42 }), { force: true, ask: async () => { asked++; return ['a turn is running in «desk»', 'a job is running — «sleep 30»']; } });
+    // The gate is off — the stop went through busy work — but the ask is not.
+    expect(asked).toBe(1);
+    expect(forced.out).toEqual(['stopped (pid 42)', 'a turn is running in «desk»; a job is running — «sleep 30»']);
+    expect(forced.err).toEqual([]);
     expect(process.exitCode).toBe(before);
 
     for (const say of [async () => null, async () => []]) {
       const quiet = sink();
-      await runServeStop('/none', quiet.io, async () => ({ kind: 'none' }), { ask: say });
-      expect(quiet.out).toEqual(['no daemon is running']);
+      await runServeStop('/none', quiet.io, async () => ({ kind: 'stopped', pid: 42 }), { force: true, ask: say });
+      expect(quiet.out).toEqual(['stopped (pid 42)']);
       expect(quiet.err).toEqual([]);
       expect(process.exitCode).toBe(before);
+
+      // Without --force the same silence is a plain stop, unchanged.
+      const plain = sink();
+      await runServeStop('/none', plain.io, async () => ({ kind: 'none' }), { ask: say });
+      expect(plain.out).toEqual(['no daemon is running']);
+      expect(plain.err).toEqual([]);
+      expect(process.exitCode).toBe(before);
     }
+
+    // A kill that did not happen ended nothing: the words stay unsaid.
+    const failed = sink();
+    await runServeStop('/none', failed.io, async () => ({ kind: 'timeout', pid: 42 }), { force: true, ask: async () => ['a turn is running in «desk»'] });
+    expect(failed.out).toEqual([]);
+    expect(failed.err).toEqual(['the daemon did not stop']);
+    expect(process.exitCode).toBe(1);
   } finally {
     process.exitCode = before ?? 0;
   }
@@ -419,12 +436,25 @@ test('serve --restart stops and re-raises: each step its own line, and a failed 
     ]);
     expect(done.err).toEqual([]);
 
+    // A forced restart reports what ended between the two steps' lines.
+    const forced = sink();
+    await runServeRestart('/none', forced.io, async () => ({ kind: 'stopped', pid: 42 }), {
+      force: true,
+      ask: async () => ['a turn is running in «desk»'],
+      raise: async () => { raised++; return { kind: 'started', pid: 43, socket: '/none/flow-assist.sock' }; },
+    });
+    expect(forced.out).toEqual([
+      'stopped (pid 42)',
+      'a turn is running in «desk»',
+      'flow-assist serve: listening on /none/flow-assist.sock (pid 43)',
+    ]);
+
     const failed = sink();
     await runServeRestart('/none', failed.io, async () => ({ kind: 'timeout', pid: 42 }), {
       ask: async () => [],
       raise: async () => { raised++; return { kind: 'started', pid: 43, socket: '/none/flow-assist.sock' }; },
     });
-    expect(raised).toBe(1);
+    expect(raised).toBe(2); // the failed stop raised nothing
     expect(failed.out).toEqual([]);
     expect(failed.err).toEqual(['the daemon did not stop']);
     expect(process.exitCode).toBe(1);

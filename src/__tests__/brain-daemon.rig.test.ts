@@ -2832,12 +2832,16 @@ test('serve --stop refuses while a turn is in flight — the words name what it 
     // Nothing was signalled: the lock still holds the daemon's own pid.
     expect((JSON.parse(fs.readFileSync(lockFile, 'utf8')) as { pid: number }).pid).toBe(daemon.proc.pid);
 
-    // `--force` is the person's override: the stop goes straight through.
+    // `--force` is the person's override: the stop goes straight through — and the report
+    // goes with it. The busy ask runs best-effort; what a kill ended is said beside the
+    // stop line in the daemon's own words.
     const forced: string[] = [];
     const forcedErr: string[] = [];
     await runServeStop(daemon.stateDir, { out: (l) => forced.push(l), err: (l) => forcedErr.push(l) }, (d) => stopDaemon(d, { waitMs: 10_000 }), { force: true });
     expect(forcedErr).toEqual([]);
-    expect(forced.join('\n')).toContain('stopped (pid');
+    expect(forced[0]).toMatch(/^stopped \(pid \d+\)$/);
+    expect(forced[1]).toMatch(/^a turn is running in «.+»$/);
+    expect(forced).toHaveLength(2);
     expect(await exitWithin(daemon.proc)).not.toBe('timeout');
     expect(fs.existsSync(lockFile)).toBe(false);
   } finally {
