@@ -243,12 +243,19 @@ test('a superseded connection’s late close leaves the live one alone', async (
   conns[0]!.drop();
   await waitUntil(() => conns.length === 2, 2_000, 'the reconnect');
   await waitUntil(() => conns[1]!.lines().length >= 3, 2_000, 'the new handshake');
+  conns[1]!.say({ n: 0, ok: true });
+  await waitUntil(() => client.connection === 'up', 2_000, 'the live handshake');
   // The dead connection reports itself again, after the new one is live.
   conns[0]!.drop();
-  // The live connection is still the one the client writes to, and no third one is opened.
+  // The live connection is still the one the client writes to, and the client still reads
+  // the brain as up — a stale close honoured would say `down` and bring a third one.
   client.stop('desk', 'esc');
   await waitUntil(() => conns[1]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'stop'), 2_000, 'the stop on the live connection');
-  await new Promise((r) => setTimeout(r, 150));
+  expect(client.connection).toBe('up');
+  // A line a superseded connection still delivers is not read either: no snapshot it
+  // carries lands in the read side.
+  conns[0]!.say({ push: 'snapshot', snapshot: { conversations: [{ id: 'ghost', title: 'ghost', status: 'working', tree: [], queue: [], ask: null, snap: C.snap }] } });
+  expect(client.snapshot().conversations).toEqual([]);
   expect(conns).toHaveLength(2);
 });
 
@@ -760,4 +767,54 @@ test('attachDaemon says up for a daemon of the flip, and a silent handshake is a
   const gone = await attachDaemon('/sock', { newClient: () => silent as never, timeoutMs: 20 });
   expect(gone.kind).toBe('failed');
   expect(closed).toBe(true);
+});
+
+// The daemon's `send` answer is the turn's acceptance: a brain that is busy, or that
+// refuses the turn, answers `accepted: false`, and the client must hand that back — never
+// read a present reply as "sent".
+test('a send the daemon did not take answers false over the wire', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+  const sent = client.send('desk', 'while it works');
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'send'), 2_000, 'the send');
+  const frame = conns[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).find((f) => f.op === 'send')!;
+  conns[0]!.say({ n: frame.n, ok: true, id: 'desk', accepted: false });
+  expect(await sent).toBe(false);
+});
+
+// An `attach` answer speaks for the moment it was asked: a rows push the same conversation
+// received after the ask is newer, and the answer must not put the older list back.
+test('an attach answer does not overwrite rows a push delivered while it was in flight', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+
+  const read = client.attach();
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as { op?: string }).op === 'attach'), 2_000, 'the attach');
+  const attached = conns[0]!.lines().map((l) => JSON.parse(l) as { n?: number; op?: string }).filter((f) => f.op === 'attach').at(-1)!;
+  // The row lands after the ask was sent but before the answer: the newer state.
+  conns[0]!.say({ push: 'event', event: { type: 'rows', id: 'desk', rows: [{ role: 'user', content: 'newer' }] } });
+  conns[0]!.say({ n: attached.n, ok: true, conversations: [{ id: 'desk', title: 'desk', status: 'idle', tree: [], queue: [], ask: null, snap: C.snap }], rows: [{ id: 'desk', rows: [{ role: 'user', content: 'stale' }] }] });
+  await read;
+  expect(client.draw('desk').messages).toMatchObject([{ content: 'newer' }]);
+});
+
+// A closed door has nobody to answer: the verbs the chat may still call settle at once in
+// their own words instead of registering a pending the client will never hear back on.
+test('a closed client settles send, askUser and askConfirm instead of parking them', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+  client.closeConnection();
+
+  expect(await client.send('desk', 'gone')).toBe(false);
+  await expect(client.askUser('desk', [{ question: 'value?', options: [] }]))
+    .rejects.toThrow('the daemon client is closed');
+  expect(await client.askConfirm('desk', { title: 'skill', line: '/skill', hint: 'trust it' })).toBeNull();
+  // Nothing was written for them: the socket ended with the close.
+  expect(conns).toHaveLength(1);
 });

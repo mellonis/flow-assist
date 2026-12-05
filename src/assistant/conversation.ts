@@ -1908,6 +1908,8 @@ export class Conversation {
   }
   // The person's key stepped the question this conversation asked them: the block redraws,
   // and a finished one settles the wait. A dismissal or an empty answer is the no-answer text.
+  // With no question parked this does NOTHING and says nothing: a stale submit is dropped
+  // here, invisibly to the caller (the answer vocabulary that reports a fate is Basket B).
   stepParentAsk(next: AskState): void {
     const a = this.parentAsk;
     if (!a) return;
@@ -2007,6 +2009,9 @@ export class Conversation {
     this.deps.notify();
   }
   answerQuestion(done: AskState, opts: { record?: boolean } = {}): void {
+    // A conversation with no question parked answers nothing and says nothing: a stale
+    // submit (or one whose reply died) is dropped here, invisibly to the caller — the
+    // fate-reporting vocabulary is Basket B.
     const a = this.question;
     if (!a) return;
     this.question = null;

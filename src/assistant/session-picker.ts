@@ -76,6 +76,33 @@ export function pickerReload(state: PickerState, rows: SessionRow[], notice = ''
 // the brain already says what they are doing; only their lock word is the client's (`here`).
 export const rowStatus = (row: SessionRow): SessionStatus => row.status ?? 'idle';
 
+// The rows with the brain's live read side over them: a conversation's status reaches the
+// row that names it by its session id, and by the client's pinned id for a conversation
+// first snapshotted under a key id — after it gains a session, a fresh snapshot carries
+// both names, so a row is never left with the file's older word for no reason. A row no
+// conversation names keeps the list's own status; the same array comes back when nothing
+// moved, so a view's memo sees no list replaced that changed nothing.
+export function liveRows(
+  rows: readonly SessionRow[],
+  conversations: readonly { id: string; sessionId?: string; status?: SessionStatus }[],
+): readonly SessionRow[] {
+  const live = new Map<string, SessionStatus>();
+  for (const c of conversations) {
+    if (!c.status) continue;
+    if (c.sessionId) live.set(c.sessionId, c.status);
+    live.set(c.id, c.status);
+  }
+  if (!live.size) return rows;
+  let moved = false;
+  const next = rows.map((r) => {
+    const status = live.get(r.id);
+    if (!status || status === r.status) return r;
+    moved = true;
+    return { ...r, status };
+  });
+  return moved ? next : rows;
+}
+
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;

@@ -260,7 +260,9 @@ const frame = (body: Record<string, unknown>, opts: { handshake?: boolean } = {}
 // again on a reconnect (a read's answer belongs to the brain); anything else goes out ONCE
 // (a verb that must never run twice). A reply that dies with the connection never comes, so
 // `lost` settles the caller — the at-most-once trade-off: the frame was whole on the wire or
-// it was not, and a verb already sent is never repeated.
+// it was not, and a verb already sent is never repeated. The one exception is `eventSettled`
+// (a parked `askConfirm`): its whole frame stays parked on the brain, and the daemon's
+// `ask-done` settles it, so a drop must not resolve it as nobody's consent.
 interface Pending {
   body: Record<string, unknown>;
   take: (got: Record<string, unknown>) => void;
@@ -283,7 +285,8 @@ export class SocketBrainClient implements BrainClient {
   // and no verb can be repeated for it (a verb answers at acceptance, not at an ack) — the
   // hardening for later is an idempotent request id on the wire. A frame that never
   // started waits here and goes out whole on the next connection; a frame already whole on
-  // the wire had its caller settled when the connection went.
+  // the wire had its caller settled when the connection went — except an `eventSettled`
+  // ask, whose parked frame is the brain's and is settled by `ask-done`.
   //
   // A `handshake` frame (the connection's own `subscribe`/`events`/`snapshot`) is not a
   // verb and is not kept across a drop: every connection asks for what the read side
@@ -295,8 +298,9 @@ export class SocketBrainClient implements BrainClient {
   private readonly pending = new Map<number, Pending>();
   // Who waits for each host ask this client parked (`askConfirm`), per conversation, in
   // the order they were parked: the daemon says the settling of each on `ask-done`, and
-  // the oldest one for that conversation takes it.
-  private readonly hostAsks = new Map<string, Array<(ok: boolean | null) => void>>();
+  // the oldest one for that conversation takes it. The waiter carries the frame's request
+  // number, so settling by event drops the pending entry the reply would have deleted.
+  private readonly hostAsks = new Map<string, Array<{ resolve: (ok: boolean | null) => void; n: number }>>();
   private retry: ReturnType<typeof setTimeout> | null = null;
   private delay = RETRY_MIN_MS;
   private seq = 0;
@@ -323,6 +327,11 @@ export class SocketBrainClient implements BrainClient {
   // it — or when the brain's answer refills it after a gap). `draws` remembers each screen
   // so a rebuilt one stands for its predecessor when nothing in it moved (`sameDraw`).
   private readonly rowsById = new Map<string, RowData[]>();
+  // When a conversation's rows last arrived by push, and the clock those stamps are in:
+  // an `attach` answer speaks for the moment it was asked, so rows a push delivered while
+  // it was in flight are newer and stand (`applyAttached`).
+  private readonly rowsSeq = new Map<string, number>();
+  private rowsEpoch = 0;
   // The last screen uploaded for each conversation, with the key it was uploaded under:
   // a render that asks again with the same screen sends nothing, and a brain that went
   // away and came back is handed the last one again (see `setConnection`).
@@ -415,23 +424,31 @@ export class SocketBrainClient implements BrainClient {
     return new Promise<Attached>((resolve, reject) => {
       const n = ++this.seq;
       const body = { n, op: 'attach' };
-      this.pending.set(n, { body, read: true, take: (got) => resolve(this.applyAttached(got)), fail: reject });
+      // The answer is the brain as of this ask: a rows push that lands before the reply
+      // does is newer than it and must not be overwritten.
+      const since = this.rowsEpoch;
+      this.pending.set(n, { body, read: true, take: (got) => resolve(this.applyAttached(got, since)), fail: reject });
       this.push(body);
     });
   }
 
   // The brain's answer to a read: its conversations and the rows each holds, taken into
   // the caches `draw` serves. The transcript entries are the answer's own lists — a
-  // screen's array moves with them exactly when the brain replaces the list it names. The
+  // screen's array moves with them exactly when the brain replaces the list it names. A
+  // conversation whose rows a push delivered after this ask was sent keeps that push's
+  // list: the answer speaks for the moment it was asked, the push for after it. The
   // daemon's load report is taken per answer, exactly as the frame carries it: a frame
   // carrying none (or a malformed `null`) leaves the attachment without one and CLEARS
   // the kept report — the daemon on the wire now reports nothing, and words of a daemon
   // that is gone are never spoken over it.
-  private applyAttached(got: Record<string, unknown>): Attached {
+  private applyAttached(got: Record<string, unknown>, since: number): Attached {
     const attached: Attached = { conversations: (got.conversations as ConversationInfo[]) ?? [], rows: (got.rows as Array<{ id: string; rows: RowData[] }>) ?? [], ...(got.daemon ? { daemon: got.daemon as DaemonReport } : {}) };
     this.daemon = attached.daemon;
     this.snap = { conversations: attached.conversations };
-    for (const entry of attached.rows) this.rowsById.set(entry.id, entry.rows);
+    for (const entry of attached.rows) {
+      if ((this.rowsSeq.get(entry.id) ?? 0) > since) continue;
+      this.rowsById.set(entry.id, entry.rows);
+    }
     this.tell();
     return attached;
   }
@@ -446,6 +463,8 @@ export class SocketBrainClient implements BrainClient {
   // that is stopping) or when the reply died with the connection, so nothing says the turn
   // began. Its end arrives as an event.
   send(id: string, text: string, opts?: { steered?: boolean; fromInbox?: boolean; skill?: { id: string; source: string; path: string; hash: string; framed: string } }): Promise<boolean> {
+    // A closed door sends nothing: the typed line goes back to the chat.
+    if (this.ending) return Promise.resolve(false);
     return new Promise<boolean>((resolve) => {
       const n = ++this.seq;
       // The person's voice, unless this process is one a model's command started.
@@ -1293,11 +1312,14 @@ export class SocketBrainClient implements BrainClient {
   // settles the oldest waiter here. A refusal (the daemon stopping, a malformed ask)
   // says why and never parks anything.
   askConfirm(id: string, request: { title: string; line: string; hint: string }, name: 'agent' | 'skill' = 'agent'): Promise<boolean | null> {
+    // A closed door has nothing to park on: nobody can consent, and the flow is told so
+    // rather than left waiting on a promise this client will never settle.
+    if (this.ending) return Promise.resolve(null);
     return new Promise<boolean | null>((resolve, reject) => {
       const n = ++this.seq;
       const body = { n, op: 'askConfirm', id, request, name };
       const queue = this.hostAsks.get(id) ?? [];
-      queue.push(resolve);
+      queue.push({ resolve, n });
       this.hostAsks.set(id, queue);
       this.pending.set(n, {
         body,
@@ -1305,7 +1327,7 @@ export class SocketBrainClient implements BrainClient {
         take: () => { /* parked: the ask-done event settles this one */ },
         fail: (e) => {
           const q = this.hostAsks.get(id);
-          const at = q ? q.indexOf(resolve) : -1;
+          const at = q ? q.findIndex((w) => w.resolve === resolve) : -1;
           if (at >= 0) q!.splice(at, 1);
           reject(e);
         },
@@ -1313,7 +1335,7 @@ export class SocketBrainClient implements BrainClient {
         // connection was never answered for — the flow it held is told nobody consented.
         lost: () => {
           const q = this.hostAsks.get(id);
-          const at = q ? q.indexOf(resolve) : -1;
+          const at = q ? q.findIndex((w) => w.resolve === resolve) : -1;
           if (at >= 0) q!.splice(at, 1);
           resolve(null);
         },
@@ -1325,6 +1347,9 @@ export class SocketBrainClient implements BrainClient {
   // The chat's own question wizard: the request parks the ask on the daemon and answers
   // when whoever holds it settles it. The reply carries the settled state.
   askUser(id: string, questions: AskQuestion[]): Promise<AskState> {
+    // A closed door cannot park a question: the caller is told the client is gone rather
+    // than waiting on a reply that will never come.
+    if (this.ending) return Promise.reject(new Error('the daemon client is closed'));
     return new Promise<AskState>((resolve, reject) => {
       const n = ++this.seq;
       const body = { n, op: 'askUser', id, questions };
@@ -1350,7 +1375,7 @@ export class SocketBrainClient implements BrainClient {
     // caller's promise waiting on a connection this client will not open again.
     for (const [, waiting] of this.pending) waiting.fail(new Error('the daemon client is closed'));
     this.pending.clear();
-    for (const [, queue] of this.hostAsks) for (const waiter of queue.splice(0)) waiter(null);
+    for (const [, queue] of this.hostAsks) for (const waiter of queue.splice(0)) waiter.resolve(null);
     this.hostAsks.clear();
     const conn = this.conn;
     this.conn = null;
@@ -1363,7 +1388,7 @@ export class SocketBrainClient implements BrainClient {
     const gen = ++this.generation;
     this.connect({ unix: this.socketPath, socket: {
       open: () => {},
-      data: (_s, d) => this.splitter.feed(this.decoder.decode(d, { stream: true })),
+      data: (_s, d) => { if (gen === this.generation) this.splitter.feed(this.decoder.decode(d, { stream: true })); },
       drain: () => this.flush(),
       close: () => this.dropped(gen),
       error: () => this.dropped(gen),
@@ -1392,12 +1417,14 @@ export class SocketBrainClient implements BrainClient {
         this.refreshing = true;
         const n = ++this.seq;
         const body = { n, op: 'attach' };
+        const since = this.rowsEpoch;
         this.pending.set(n, {
           body,
           read: true,
-          take: (got) => { this.refreshing = false; this.applyAttached(got); },
+          take: (got) => { this.refreshing = false; this.applyAttached(got, since); },
+          // A read is never settled as lost by a drop (`dropped` keeps it), so only `fail`
+          // settles it here — the closed door, where no answer will come.
           fail: () => { this.refreshing = false; },
-          lost: () => { this.refreshing = false; },
         });
         this.queue.push(frame(body));
       }
@@ -1422,9 +1449,10 @@ export class SocketBrainClient implements BrainClient {
     // only, so the rest of it dies here rather than reaching a daemon as a fragment it
     // would refuse. An action goes out ONCE — whole and shifted off the queue, or cut with
     // this connection — and a reply that dies with it is never coming, so its caller is
-    // told (`lost`) rather than left waiting for an answer that cannot arrive. A frame
-    // never begun is kept and goes out whole on the next connection; a read is kept too,
-    // its answer belonging to the brain and asked again by `open`.
+    // told (`lost`) rather than left waiting for an answer that cannot arrive. A parked
+    // ask is the exception: its whole frame is on the brain and `ask-done` settles it. A
+    // frame never begun is kept and goes out whole on the next connection; a read is kept
+    // too, its answer belonging to the brain and asked again by `open`.
     for (const f of this.queue) {
       if (f.handshake || f.sent === 0 || f.n === undefined) continue;
       const waiting = this.pending.get(f.n);
@@ -1434,10 +1462,9 @@ export class SocketBrainClient implements BrainClient {
       }
     }
     this.queue = this.queue.filter((f) => !f.handshake && f.sent === 0 && (f.n === undefined || this.pending.get(f.n)?.read !== true));
-    for (const f of this.queue) f.sent = 0;
     // An action whose frame already left the queue — written whole before the connection
     // died — is settled the same way: its reply cannot come, and waiting would hang until
-    // `close()`.
+    // `close()`. An event-settled ask is left to its `ask-done`, as above.
     const queued = new Set(this.queue.map((f) => f.n));
     for (const [n, waiting] of this.pending) {
       if (waiting.read === true || waiting.eventSettled === true || queued.has(n)) continue;
@@ -1486,13 +1513,19 @@ export class SocketBrainClient implements BrainClient {
       // The transcript a conversation now carries — the list the screen's rows are,
       // replaced as one whenever the conversation replaces it (`draw` reads it back by
       // identity, so the memo the rows key on sees exactly those moves).
-      if (got.event.type === 'rows') { this.rowsById.set(got.event.id, got.event.rows); this.tell(); }
+      if (got.event.type === 'rows') {
+        this.rowsById.set(got.event.id, got.event.rows);
+        this.rowsSeq.set(got.event.id, ++this.rowsEpoch);
+        this.tell();
+      }
       // A host ask this client parked is settled: the oldest waiter for that conversation
       // takes the outcome (its own flow goes on — a dismissal resolves nobody's consent).
+      // The pending entry goes with it: a reply that never came would otherwise stand in
+      // the map until `close()`.
       if (got.event.type === 'ask-done') {
         const queue = this.hostAsks.get(got.event.id);
         const waiter = queue?.shift();
-        waiter?.(got.event.ok ?? null);
+        if (waiter) { this.pending.delete(waiter.n); waiter.resolve(got.event.ok ?? null); }
         if (queue && !queue.length) this.hostAsks.delete(got.event.id);
       }
       this.fire(got.event);

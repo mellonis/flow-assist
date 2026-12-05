@@ -32,6 +32,14 @@ async function until(ok: () => boolean | Promise<boolean>, ms = 20_000): Promise
   }
   throw new Error('until: the condition never held');
 }
+// `p` bounded by `ms`: the timer is cleared when `p` settles first, so a race leaves
+// nothing holding the loop and no retry timer lingers behind the answer.
+function timed<T>(p: Promise<T>, ms: number): Promise<T | 'timeout'> {
+  return new Promise<T | 'timeout'>((resolve) => {
+    const t = setTimeout(() => resolve('timeout'), ms);
+    void p.then((v) => { clearTimeout(t); resolve(v); });
+  });
+}
 const ROOT = process.cwd();
 const SOCKET_NAME = 'flow-assist.sock';
 
@@ -208,6 +216,16 @@ function startDaemon(model: StubModel, reuse?: Daemon, extra: Record<string, unk
       const { value, done } = await reader.read();
       if (done) return;
       err += decoder.decode(value, { stream: true });
+    }
+  })().catch(() => { /* the stream goes with the process */ });
+  // The child's stdout is piped too: nothing here reads it, but an unread pipe fills and
+  // holds the daemon's writes. Draining it is the whole point of the stream.
+  const out = proc.stdout?.getReader();
+  void (async () => {
+    if (!out) return;
+    for (;;) {
+      const { done } = await out.read();
+      if (done) return;
     }
   })().catch(() => { /* the stream goes with the process */ });
   const daemon: Daemon = { dir, stateDir, socket: path.join(stateDir, SOCKET_NAME), sessions, proc, err: () => err };
@@ -497,8 +515,15 @@ async function shutdownUnderSignal(signal: 'SIGTERM' | 'SIGINT' | 'SIGHUP', code
 
 // ─── tests ──────────────────────────────────────────────────────────────────
 
-test('serve: a client sends a message and sees rows stream back over the socket', async () => {
+test('the daemon socket is the account\'s own: 0600', async () => {
   const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  const daemon = startDaemon(model);
+  await listening(daemon);
+  expect(fs.statSync(daemon.socket).mode & 0o777).toBe(0o600);
+}, 30_000);
+
+test('serve: a client sends a message and sees rows stream back over the socket', async () => {  const model = new StubModel().start();
   cleanups.push(() => model.stop());
   model.script([{ text: 'the daemon answers over the wire' }]);
   const daemon = startDaemon(model);
@@ -1733,7 +1758,30 @@ test('a /skill send crosses the wire, and a verb the wire cannot carry is answer
   // is refused by name, never dropped in silence.
   const unsendable = await rawLine(daemon.socket, { n: 9, op: 'send', id: 'skillful', text: 'go', opts: { bogus: true } });
   expect(unsendable).toEqual({ n: 9, ok: false, error: 'send opts.bogus is unavailable over the daemon' });
+  // A flag of the wrong kind is refused, not read as false: a caller bug must not send the
+  // message the other way.
+  const wrongKind = await rawLine(daemon.socket, { n: 10, op: 'send', id: 'skillful', text: 'go', opts: { steered: 'yes' } });
+  expect(wrongKind).toEqual({ n: 10, ok: false, error: 'send: opts.steered must be true or false' });
 });
+
+test('a send while the desk works answers accepted: false over the wire', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'the first answer' }]).holdNext();
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  const events: BrainEvent[] = [];
+  client.events((ev) => events.push(ev));
+
+  await client.send('desk', 'begin');
+  await settleUntil(() => model.requests.length === 1);
+  // The turn runs on the brain: a second send is not queued as a person's turn by this
+  // verb — it is refused at acceptance, and the chat gives the typed line back.
+  expect(await client.send('desk', 'while it works')).toBe(false);
+  expect(model.requests.length).toBe(1);
+  model.release();
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'desk'));
+}, 30_000);
 
 test('a client that says v:2 is refused by name and the socket closes — no hang', async () => {
   const model = new StubModel().start();
@@ -2082,10 +2130,7 @@ test('SIGTERM while a command runs: the shutdown waits for its closing lines, an
   // pin asks again until one lands in that window; a daemon that died first answers none.
   let refusal = '';
   while (!refusal && Date.now() - startedAt < 2_000) {
-    refusal = await Promise.race([
-      late.attach().then(() => '', (e: Error) => e.message),
-      new Promise<string>((resolve) => setTimeout(() => resolve('timeout'), 500)),
-    ]);
+    refusal = await timed(late.attach().then(() => '', (e: Error) => e.message), 500);
     if (refusal === 'timeout') break;
     if (!refusal) await new Promise((resolve) => setTimeout(resolve, 10));
   }
@@ -2340,9 +2385,10 @@ test('a drop mid-turn costs the screen nothing: after the wire returns, draw sho
   await settleUntil(() => model.requests.length === 1);
 
   // The wire drops mid-turn and STAYS down while the turn ends: every push the daemon
-  // makes while the client is away reaches nobody.
+  // makes while the client is away reaches nobody. The drop is the client's own event —
+  // its state says so at once, so no sleep marks the moment.
   drop();
-  await new Promise((r) => setTimeout(r, 250));
+  expect(client.connection).toBe('down');
   const heard = events.length;
   model.release();
   await settleUntil(() => !!mirrorOf(daemon, 'done'), 10_000);

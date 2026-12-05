@@ -1,11 +1,12 @@
 // The session brain outside React: one registry and one state-file mirror built from
 // plain dependencies, with no app, no component and no render (AGENTS.md, "the host
 // makes its conversations through one registry").
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createBrain, type Brain, type BrainInit } from '../brain.ts';
+import { startStateFiles } from '../state-file.ts';
 import { acquireLock, loadSession, releaseLock, sessionFingerprint } from '../sessions.ts';
 
 const dirs: string[] = [];
@@ -95,34 +96,37 @@ test('a conversation the brain makes saves its session and comes back through it
 });
 
 test('closeAll closes every conversation the brain made and stops its mirror', () => {
-  const started: unknown[] = [];
-  const cleared: unknown[] = [];
-  const realSet = globalThis.setInterval;
-  const realClear = globalThis.clearInterval;
-  globalThis.setInterval = ((fn: () => void, ms?: number) => {
-    const handle = realSet(fn, ms);
-    started.push(handle);
-    return handle;
-  }) as unknown as typeof setInterval;
-  globalThis.clearInterval = ((handle?: Parameters<typeof realClear>[0]) => {
-    cleared.push(handle);
-    realClear(handle);
-  }) as unknown as typeof clearInterval;
+  const started = spyOn(globalThis, 'setInterval');
+  const cleared = spyOn(globalThis, 'clearInterval');
   try {
     const { brain: b } = brain();
     // The mirror's tick is the one interval a brain starts.
-    expect(started).toHaveLength(1);
+    expect(started).toHaveBeenCalledTimes(1);
     const made = b.registry.fresh({ kind: 'session', policy: { kind: 'ask' } });
     expect(b.registry.live()).toEqual([made]);
 
     b.closeAll('exit');
     expect(made.closed).toBe(true);
     expect(b.registry.live()).toEqual([]);
-    // The mirror's timer went with the conversations: nothing ticks after the close.
-    expect(cleared).toEqual(started);
+    // The mirror's timer went with the conversations: the one started handle is the one
+    // cleared, so nothing ticks after the close.
+    expect(cleared.mock.calls).toHaveLength(1);
+    expect(cleared.mock.calls[0]![0] as unknown).toBe(started.mock.results[0]!.value);
   } finally {
-    globalThis.setInterval = realSet;
-    globalThis.clearInterval = realClear;
+    started.mockRestore();
+    cleared.mockRestore();
+  }
+});
+
+test('a brain kept in memory starts no mirror timer', () => {
+  const started = spyOn(globalThis, 'setInterval');
+  try {
+    const writer = startStateFiles({ dir: null, sources: () => [] });
+    expect(started).not.toHaveBeenCalled();
+    writer.stop();
+    writer.flushNow();
+  } finally {
+    started.mockRestore();
   }
 });
 

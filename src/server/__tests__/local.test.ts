@@ -18,6 +18,7 @@ import type { ChildSpec } from '../../assistant/conversation-types.ts';
 import type { Make } from '../../loader/plugin.ts';
 import { acquireLock, projectHome, releaseLock } from '../../assistant/sessions.ts';
 import { LocalBrainClient, servicesForBrain } from '../local.ts';
+import { activeSecrets, buildSecretSet, setActiveSecrets } from '../../assistant/secrets.ts';
 import { WATCH_ROWS_MAX, type BrainEvent, type RowData, type StartChildSpec } from '../protocol.ts';
 
 const brains: Brain[] = [];
@@ -358,6 +359,9 @@ test('a child’s tree move and parked question invalidate the cached snapshot a
   expect(now).not.toBe(before);
   const info = now.conversations.find((c) => c.id === id)!;
   expect(info.status).toBe('waiting');
+  // The wire's read side and the registry's own `statusOf` are one clause table: a session
+  // the registry holds by its id reads exactly as the list draws it.
+  expect(brain.registry.statusOf(conv.sessionId)).toBe(info.status);
   expect(info.ask).toMatchObject({ kind: 'user', body: 'which one?', path: ['maker'] });
   expect(info.tree).toMatchObject([{ label: 'maker', status: 'asks', asks: true }]);
 
@@ -472,6 +476,34 @@ test('the brain’s services send its toasts and the registry’s failed park to
   expect(view.live).toBe('inherited');
   // Only the toasts and the plan's one log line reached the client; the chat log did not.
   expect(toasts).toEqual(['saved', 'the body', 'registry.park: s1: the disk is full']);
+});
+
+// A local (non-wire) client has no socket's own redaction: the toast leaves the brain
+// through this door, so the secret is taken out HERE, before any listener draws it.
+test('a secret-shaped toast reaches a local listener redacted', () => {
+  const before = activeSecrets();
+  setActiveSecrets(buildSecretSet({}, { SOMETHING_TOKEN: 'aardvark-secret-value' }));
+  try {
+    const toasts: string[] = [];
+    const view = servicesForBrain({}, (t) => toasts.push(t));
+    (view.showMessage as (t: string) => void)('the token aardvark-secret-value leaked');
+    (view.alert as (t: string, body?: string) => void)('flow-assist', 'again aardvark-secret-value');
+    expect(toasts).toEqual(['the token ‹secret SOMETHING_TOKEN› leaked', 'again ‹secret SOMETHING_TOKEN›']);
+  } finally {
+    setActiveSecrets(before);
+  }
+});
+
+// The transcript replay a late client hears is guarded as a live event is: a listener's
+// throw is its own, never the caller's and never the rest of the stream's.
+test('a throwing listener does not break the rows a late client replays', () => {
+  const model = new ScriptedModel();
+  const { client, conv } = clientOn(model);
+  conv.setRows((cur) => [...cur, { role: 'user', content: 'a row the late client missed' }]);
+  const heard: BrainEvent[] = [];
+  expect(() => client.events(() => { throw new Error('a listener is nobody’s failure'); })).not.toThrow();
+  client.events((ev) => heard.push(ev));
+  expect(heard.length).toBeGreaterThan(0);
 });
 
 test('a node-scoped step settles the wait it names, and a second submit is stale', async () => {

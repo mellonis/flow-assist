@@ -15,6 +15,17 @@ import { hostStateDir } from '../config/load.js';
 import { ShellJobs } from './shell-job.js';
 import { acquireLock, flushOnExit, makeLockToken, newSessionId, projectHome, saveSession, type Session, type SessionFingerprint } from './sessions.js';
 
+// What a registry change is about: the conversations and the list (`state`), or only the
+// unread bookkeeping (`attention`), which moves no drawn screen.
+export type ChangeReason = 'state' | 'attention';
+
+// The one clause table a live conversation's picker status is read from: waiting wins (its
+// own y/n or question, or one below it), then working while a child works, else its own
+// status. `statusOf` reads a session the registry holds and the wire's read side reads a
+// conversation it knows by name, so both ask here and cannot drift.
+export const liveStatus = (own: ConversationStatus, subtreeWaiting: boolean, hasWorkingChildren: boolean): ConversationStatus =>
+  own === 'waiting' || subtreeWaiting ? 'waiting' : hasWorkingChildren ? 'working' : own;
+
 // The host's bookkeeping for background tasks, shared by every conversation it makes
 // (sessions-journal-spec.md, "A host makes its conversations through one registry").
 export interface ChildSlots {
@@ -167,7 +178,7 @@ export class ConversationRegistry {
     // that re-renders lands after that render.
     queueMicrotask(() => {
       for (const fn of [...this.changeListeners]) {
-        try { fn(); } catch { /* a listener is never fatal */ }
+        try { fn('state'); } catch { /* a listener is never fatal */ }
       }
     });
     return c;
@@ -282,9 +293,7 @@ export class ConversationRegistry {
   statusOf(id: string): ConversationStatus | null {
     const c = this.bySession(id);
     if (!c) return null;
-    const own = c.status;
-    if (own === 'waiting' || c.subtreeWaiting) return 'waiting';
-    return c.hasWorkingChildren ? 'working' : own;
+    return liveStatus(c.status, c.subtreeWaiting, c.hasWorkingChildren);
   }
   // A client read a live session's end: the picker's `done` moves to `idle`, and the read
   // side is told. The answer, its time and the transcript are untouched — only `seenAt`
@@ -462,7 +471,7 @@ export class ConversationRegistry {
     return this.keptUnread.has(c) || c.unreadAnswers().length > 0;
   }
   forget(id: string): void {
-    if (this.unseen.delete(id)) this.notifyChange();
+    if (this.unseen.delete(id)) this.notifyChange('attention');
   }
   // Keeps only the remembered ids among `ids` (the sessions a read of the saved list found):
   // one whose file is gone — removed, or pruned by another process — is owed to nobody.
@@ -471,7 +480,7 @@ export class ConversationRegistry {
     const keep = new Set(ids);
     let dropped = false;
     for (const id of [...this.unseen]) if (!keep.has(id)) { this.unseen.delete(id); dropped = true; }
-    if (dropped) this.notifyChange();
+    if (dropped) this.notifyChange('attention');
   }
   // The turns running in sessions the chat has left: work the person started that goes on
   // where they are not looking (the chat's `N in background` adds it to the tasks').
@@ -504,16 +513,18 @@ export class ConversationRegistry {
   }
   // What reads the registry hears it changed: the host redraws (the footer's count, the
   // picker), then each `onChange` listener runs — each on its own, so one that throws
-  // skips neither the redraw nor the others.
-  private readonly changeListeners = new Set<() => void>();
-  onChange(fn: () => void): () => void {
+  // skips neither the redraw nor the others. `attention` is the bookkeeping's own news
+  // (an unread mark forgotten or reconciled): it moves no conversation's drawn state, so
+  // a reader that rebuilds its list may skip rebuilding the screens.
+  private readonly changeListeners = new Set<(reason: ChangeReason) => void>();
+  onChange(fn: (reason: ChangeReason) => void): () => void {
     this.changeListeners.add(fn);
     return () => { this.changeListeners.delete(fn); };
   }
-  private notifyChange(): void {
+  private notifyChange(reason: ChangeReason = 'state'): void {
     try { this.init.notify(); } catch { /* a redraw is never fatal */ }
     for (const fn of [...this.changeListeners]) {
-      try { fn(); } catch { /* a listener is never fatal */ }
+      try { fn(reason); } catch { /* a listener is never fatal */ }
     }
   }
 

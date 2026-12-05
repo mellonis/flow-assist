@@ -25,7 +25,7 @@ import { cutTitle, sessionTitle, sessionWhen } from '../assistant/session-text.j
 import { pickToContinue, projectSessions } from '../assistant/session-choice.js';
 import { journalPath, lockPath, subJournalPath } from '../assistant/session-paths.js';
 import { exportMarkdown, readJournal, rowOf, type JournalEvent } from '../assistant/journal.js';
-import { pickerKey, pickerReload, pickerStart, type PickerAction, type PickerState } from '../assistant/session-picker.js';
+import { liveRows as livePickerRows, pickerKey, pickerReload, pickerStart, type PickerAction, type PickerState } from '../assistant/session-picker.js';
 import type { ChangeView } from '../assistant/diff.js';
 import { defaultBaseRef, diffScopeOf, gitTops, listBaseRefs, workingTreeDiff, type DiffMode, type DiffSection } from '../assistant/working-tree.js';
 import { lastTurnChanges } from '../assistant/turn-diff.js';
@@ -909,9 +909,19 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // is the lock word `here` — a session the brain runs that is not the one on screen.
           const mapPickerRows = (read: SessionRow[]): SessionRow[] => {
             // Read at call time: a listener outlives the render whose `snap` it closed
-            // over, and the id mints the rows of the very conversation it names.
-            const mine = client.draw(convId()).sessionId;
-            return read.map((r) => (r.lock === 'ours' && r.id !== mine ? { ...r, lock: 'here' } : r));
+            // over, and the id mints the rows of the very conversation it names. The chat's
+            // own conversation is spared by EVERY name its list gives it: one first
+            // snapshotted before its session existed keeps the key id the client pinned,
+            // and the row that stands for it carries the session id.
+            const mine = new Set<string>();
+            const own = client.draw(convId()).sessionId;
+            if (own) mine.add(own);
+            for (const c of client.snapshot().conversations) {
+              if (c.id !== convId() && c.sessionId !== convId()) continue;
+              mine.add(c.id);
+              if (c.sessionId) mine.add(c.sessionId);
+            }
+            return read.map((r) => (r.lock === 'ours' && !mine.has(r.id) ? { ...r, lock: 'here' } : r));
           };
           // The brain's list, as the picker draws it; every read is a fresh answer — and
           // the badge counts the very rows the read returned (`sessions` reconciles what
@@ -950,20 +960,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // matched by its session id first: a client's own `id` may be the process key
           // it pinned before the session had one.
           const pickerLive = (state: PickerState): PickerState => {
-            const live = new Map<string, SessionRow['status']>();
-            for (const c of client.snapshot().conversations) {
-              if (c.sessionId) live.set(c.sessionId, c.status);
-              live.set(c.id, c.status);
-            }
-            if (!live.size) return state;
-            let moved = false;
-            const rows = state.rows.map((r) => {
-              const status = live.get(r.id);
-              if (!status || status === r.status) return r;
-              moved = true;
-              return { ...r, status };
-            });
-            return moved ? { ...state, rows } : state;
+            const rows = livePickerRows(state.rows, client.snapshot().conversations);
+            return rows === state.rows ? state : { ...state, rows: [...rows] };
           };
           // A plugin command's panel (`ctx.openPanel`, src/assistant/command-panel.ts),
           // drawn in the conversation's place as the picker is; null — none. Its rows are

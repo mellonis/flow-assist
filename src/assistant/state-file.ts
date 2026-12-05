@@ -349,8 +349,10 @@ export function startStateFiles(opts: {
     }
   };
 
-  const timer = setInterval(flushNow, opts.intervalMs ?? 1000);
-  (timer as { unref?: () => void }).unref?.();
+  // A brain kept in memory has no file to write: it starts no timer, so nothing ticks over
+  // a writer whose whole body is an early return.
+  const timer = dir ? setInterval(flushNow, opts.intervalMs ?? 1000) : null;
+  (timer as unknown as { unref?: () => void } | null)?.unref?.();
 
-  return { stop: () => clearInterval(timer), flushNow };
+  return { stop: () => { if (timer) clearInterval(timer); }, flushNow };
 }

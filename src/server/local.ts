@@ -9,6 +9,7 @@
 // the read side when one of them changes, and to turn what a conversation reports into
 // data events.
 import type { Brain } from '../assistant/brain.js';
+import { liveStatus } from '../assistant/registry.js';
 import type { Conversation } from '../assistant/conversation.js';
 import type { AskIdentity, AskQuestion, AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
@@ -75,13 +76,17 @@ export function servicesForBrain(host: Record<string, unknown>, toast: (text: st
   const call = (name: string, ...args: unknown[]): void => {
     try { (host[name] as ((...a: unknown[]) => void) | undefined)?.(...args); } catch { /* a service is never fatal */ }
   };
+  // A toast leaves the brain: redact it HERE, so a local client (which has no wire's own
+  // redaction) hears the same line a socket client does. The host's own channel keeps its
+  // raw text — it draws this process's screens.
+  const said = (text: unknown): void => toast(redactSecrets(String(text)));
   const view = Object.create(host) as Record<string, unknown>;
-  view.showMessage = (text: unknown) => { call('showMessage', String(text)); toast(String(text)); };
-  view.alert = (title: string, body?: string) => { call('alert', title, body); toast(String(body ?? title)); };
+  view.showMessage = (text: unknown) => { call('showMessage', String(text)); said(text); };
+  view.alert = (title: string, body?: string) => { call('alert', title, body); said(body ?? title); };
   view.pushLog = (line: unknown) => {
     const text = String(line);
     call('pushLog', text);
-    if (text.startsWith('registry.park:')) toast(text);
+    if (text.startsWith('registry.park:')) said(text);
   };
   return view;
 }
@@ -169,7 +174,13 @@ export class LocalBrainClient implements BrainClient {
     // The registry's own changes — a session parked, a kept one moved to waiting, a
     // conversation joining — move the list and what ids name; the conversations' own
     // changes are watched below.
-    brain.registry.onChange(() => { this.sync(); this.tell(); });
+    brain.registry.onChange((reason) => {
+      // An unread mark is not a drawn state: the readers are told (the picker's list reads
+      // the attention itself), but the snapshot and every kept screen stand.
+      if (reason === 'attention') { this.tellReaders(); return; }
+      this.sync();
+      this.tell();
+    });
   }
 
   // A brain in this process is never away: the seam says so for the one code path the
@@ -227,11 +238,14 @@ export class LocalBrainClient implements BrainClient {
     this.sync();
     this.eventListeners.add(fn);
     // What a conversation already holds: a client that arrives mid-session draws the
-    // transcript it missed, not only the rows that follow.
+    // transcript it missed, not only the rows that follow. Each replay is guarded like a
+    // live event, so one listener's throw skips neither the rest nor the caller.
     for (const c of this.brain.registry.live()) {
       if (c.closed) continue;
       const rows = c.getSnapshot().messages;
-      if (rows.length) fn({ type: 'rows', id: this.idOf(c), rows: [...rows] as RowData[] });
+      if (rows.length) {
+        try { fn({ type: 'rows', id: this.idOf(c), rows: [...rows] as RowData[] }); } catch { /* a listener is never fatal */ }
+      }
     }
     return () => { this.eventListeners.delete(fn); };
   }
@@ -300,7 +314,7 @@ export class LocalBrainClient implements BrainClient {
 
   // The person's words instead of a step through the keys: the conversation's own question
   // (the model's `ask_user`), else the question a child parked below it (the owner answers
-  // it), else — when the conversation itself is the one asking — its own parent ask.
+  // it). A session never asks up, so there is no fallback of its own.
   async answerAsk(id: string, text: string, opts?: { askId?: string }): Promise<AnswerOutcome> {
     const c = this.target(id);
     if (!c) return notLive('answerAsk', id);
@@ -314,11 +328,6 @@ export class LocalBrainClient implements BrainClient {
     if (offered?.kind === 'ask') {
       if (!answeredAsk(opts?.askId, offered.request.identity ?? offered.request.state.identity)) return { ok: 'stale' };
       offered.owner.stepParentAsk(answeredBy(offered.request.state, text));
-      return { ok: 'applied' };
-    }
-    if (c.parentAsk) {
-      if (!answeredAsk(opts?.askId, c.parentAsk.identity ?? c.parentAsk.state.identity)) return { ok: 'stale' };
-      c.stepParentAsk(answeredBy(c.parentAsk.state, text));
       return { ok: 'applied' };
     }
     return { ok: 'stale' };
@@ -1816,15 +1825,22 @@ export class LocalBrainClient implements BrainClient {
     }
   }
 
+  // The readers hear it without the snapshot and the kept screens being rebuilt.
+  private tellReaders(): void {
+    for (const fn of [...this.listeners]) {
+      try { fn(); } catch { /* a listener is never fatal */ }
+    }
+  }
+
   private fire(ev: BrainEvent): void {
     for (const fn of [...this.eventListeners]) {
       try { fn(ev); } catch { /* an event listener is never fatal */ }
     }
   }
 
-  // One conversation as the read side lists it. The status mirrors the registry's
-  // `statusOf` (a session with a waiting child waits, with a working one works) — computed
-  // here as well, because a conversation that has no session id yet is not in that map.
+  // One conversation as the read side lists it. The status comes from the registry's one
+  // clause table (`liveStatus`), computed from the conversation itself because a
+  // conversation that has no session id yet is not in the registry's map.
   private info(c: Conversation): ConversationInfo {
     return {
       id: this.idOf(c),
@@ -1839,8 +1855,9 @@ export class LocalBrainClient implements BrainClient {
   }
 
   private statusOf(c: Conversation): ConversationStatus {
-    const own = c.status;
-    return own === 'waiting' || c.subtreeWaiting ? 'waiting' : c.hasWorkingChildren ? 'working' : own;
+    // The registry's own clause table, so a conversation the registry has not named yet
+    // (no session id) reads exactly as it would once it has one.
+    return liveStatus(c.status, c.subtreeWaiting, c.hasWorkingChildren);
   }
 
   // One conversation's screen — the transcript, the snapshot's fields and the list's read
@@ -1852,7 +1869,7 @@ export class LocalBrainClient implements BrainClient {
     const draw: ConvDraw = c
       // The name and the session id are composed here from the same source the list's
       // entry names (`ConversationInfo`) — one source per name, never twice on the wire.
-      ? { id, ...(c.sessionId ? { sessionId: c.sessionId } : {}), title: c.title, ...this.snapOf(c), messages: c.getSnapshot().messages as readonly ChatMsg[] as RowData[], ask: this.askOf(c), tree: c.tree(), status: this.statusOf(c) }
+      ? { id, ...(c.sessionId ? { sessionId: c.sessionId } : {}), title: c.title, ...this.snapOf(c), messages: c.getSnapshot().messages, ask: this.askOf(c), tree: c.tree(), status: this.statusOf(c) }
       : emptyDraw(id);
     this.draws.set(id, { conv: c ?? null, draw });
     return draw;
