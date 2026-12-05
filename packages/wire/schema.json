@@ -326,6 +326,12 @@
       "additionalProperties": {},
       "description": "What waits for the person in a conversation, with the ask's identity.",
       "properties": {
+        "above": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "body": {
           "type": "string"
         },
@@ -429,6 +435,12 @@
     "AskEvent": {
       "additionalProperties": {},
       "properties": {
+        "above": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "body": {
           "type": "string"
         },

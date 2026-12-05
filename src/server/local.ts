@@ -51,6 +51,30 @@ const confirmBody = (r: PendingConfirm): string =>
 const questionBody = (s: AskState): string =>
   s.questions[Math.min(Math.max(s.index, 0), s.questions.length - 1)]?.question ?? '';
 
+// The chat above an ask, as the menu's card draws it: the owner's drawn rows just before
+// the question, non-empty content only, each passed through `redactSecrets` at the door,
+// cut to 200 characters with an ellipsis, and the last five kept in the order the chat
+// shows them. Absent when the tail is empty — never an empty list.
+const ABOVE_ROWS = 5;
+const ABOVE_CHARS = 200;
+function aboveTail(rows: readonly RowData[]): string[] | undefined {
+  const tail: string[] = [];
+  for (let i = rows.length - 1; i >= 0 && tail.length < ABOVE_ROWS; i--) {
+    const content = rows[i]?.content;
+    if (typeof content !== 'string' || !content.trim()) continue;
+    const line = redactSecrets(content);
+    tail.push(line.length > ABOVE_CHARS ? `${line.slice(0, ABOVE_CHARS - 1)}…` : line);
+  }
+  return tail.length ? tail.reverse() : undefined;
+}
+
+// The field an ask gains from its owner's rows: present only when a tail exists, so an
+// empty chat sends no `above` at all.
+const aboveOf = (rows: readonly RowData[]): { above?: string[] } => {
+  const above = aboveTail(rows);
+  return above ? { above } : {};
+};
+
 // Two reads of one conversation's ask say the same thing: the same kind, the same words
 // and the same node and path (the event carries no path, but a second child at the same
 // depth asking the same words is a different wait).
@@ -1590,7 +1614,7 @@ export class LocalBrainClient implements BrainClient {
     // A conversation that itself asks up (a child): the event names its own wait, and the
     // name it carries is the ask's identity — the one the answers present. A session never
     // asks up, and a child is not in the registry yet.
-    offs.push(c.on('ask-parent', (ev) => { if (ev.ask) this.fire({ type: 'ask', id: this.idOf(c), kind: 'user', body: ev.ask.text, ...(ev.ask.identity ? { identity: ev.ask.identity } : {}) }); }));
+    offs.push(c.on('ask-parent', (ev) => { if (ev.ask) this.fire({ type: 'ask', id: this.idOf(c), kind: 'user', body: ev.ask.text, ...(ev.ask.identity ? { identity: ev.ask.identity } : {}), ...aboveOf(c.getSnapshot().messages) }); }));
     // A conversation leaving is everyone's news — its own screen goes with the list's
     // rebuild below.
     offs.push(c.on('closed', () => { this.unwatch(c); this.tell(); }));
@@ -1665,7 +1689,7 @@ export class LocalBrainClient implements BrainClient {
     const ask = this.askOf(c);
     const prev = this.lastOffered.get(c) ?? null;
     this.lastOffered.set(c, ask);
-    if (ask && !sameAsk(prev, ask)) this.fire({ type: 'ask', id: this.idOf(c), kind: ask.kind, body: ask.body, ...(ask.identity ? { identity: ask.identity } : {}), ...(ask.replyBy ? { replyBy: ask.replyBy } : {}) });
+    if (ask && !sameAsk(prev, ask)) this.fire({ type: 'ask', id: this.idOf(c), kind: ask.kind, body: ask.body, ...(ask.identity ? { identity: ask.identity } : {}), ...(ask.replyBy ? { replyBy: ask.replyBy } : {}), ...(ask.above ? { above: ask.above } : {}) });
   }
 
   // What waits for the person in a conversation: its own y/n first, then its own
@@ -1673,15 +1697,15 @@ export class LocalBrainClient implements BrainClient {
   // data and the question's wizard ride along (`request`, `state`), with the node whose
   // wait it is — what a scoped answer settles.
   private askOf(c: Conversation): AskData | null {
-    if (c.confirmDrawn) return { kind: 'confirm', body: confirmBody(c.confirmDrawn), path: [], owner: c.key, request: c.confirmDrawn, ...this.askIdentityOf(c, c.confirmDrawn.identity, true) };
-    if (c.questionDrawn) return { kind: 'question', body: questionBody(c.questionDrawn), path: [], owner: c.key, state: c.questionDrawn, ...this.askIdentityOf(c, c.questionDrawn.identity, true) };
+    if (c.confirmDrawn) return { kind: 'confirm', body: confirmBody(c.confirmDrawn), path: [], owner: c.key, request: c.confirmDrawn, ...this.askIdentityOf(c, c.confirmDrawn.identity, true), ...aboveOf(c.getSnapshot().messages) };
+    if (c.questionDrawn) return { kind: 'question', body: questionBody(c.questionDrawn), path: [], owner: c.key, state: c.questionDrawn, ...this.askIdentityOf(c, c.questionDrawn.identity, true), ...aboveOf(c.getSnapshot().messages) };
     const offered = c.offered();
     if (!offered) return null;
     if (offered.kind === 'confirm') {
-      return { kind: 'confirm', body: confirmBody(offered.request), path: offered.path, owner: offered.owner.key, request: offered.request, ...this.askIdentityOf(c, offered.request.identity, false) };
+      return { kind: 'confirm', body: confirmBody(offered.request), path: offered.path, owner: offered.owner.key, request: offered.request, ...this.askIdentityOf(c, offered.request.identity, false), ...aboveOf(offered.owner.getSnapshot().messages) };
     }
     const identity = offered.request.identity ?? offered.request.state.identity;
-    return { kind: 'user', body: offered.request.text, path: offered.path, owner: offered.owner.key, state: offered.request.state, ...this.askIdentityOf(c, identity, false) };
+    return { kind: 'user', body: offered.request.text, path: offered.path, owner: offered.owner.key, state: offered.request.state, ...this.askIdentityOf(c, identity, false), ...aboveOf(offered.owner.getSnapshot().messages) };
   }
 
   // The identity a frame carries and, for the run's own ask, the instant its window
@@ -1773,10 +1797,10 @@ export class LocalBrainClient implements BrainClient {
     const offered = root.offeredWithin(node);
     if (!offered) return null;
     if (offered.kind === 'confirm') {
-      return { kind: 'confirm', body: confirmBody(offered.request), path: offered.path, owner: offered.owner.key, request: offered.request, ...(offered.request.identity ? { identity: offered.request.identity } : {}) };
+      return { kind: 'confirm', body: confirmBody(offered.request), path: offered.path, owner: offered.owner.key, request: offered.request, ...(offered.request.identity ? { identity: offered.request.identity } : {}), ...aboveOf(offered.owner.getSnapshot().messages) };
     }
     const identity = offered.request.identity ?? offered.request.state.identity;
-    return { kind: 'user', body: offered.request.text, path: offered.path, owner: offered.owner.key, state: offered.request.state, ...(identity ? { identity } : {}) };
+    return { kind: 'user', body: offered.request.text, path: offered.path, owner: offered.owner.key, state: offered.request.state, ...(identity ? { identity } : {}), ...aboveOf(offered.owner.getSnapshot().messages) };
   }
 
   // One queued line as the wire carries it: its text, ⇥'s hold, and whether it names an
