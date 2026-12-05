@@ -549,6 +549,10 @@ const RunRow = z.looseObject({
   deferrals: z.array(z.looseObject({ at: z.string(), reason: z.string() })),
   recovered: z.boolean().optional(),
   caughtUp: z.boolean().optional(),
+  // Who held the wheel at the end: the daemon, or a person who took over. A run a person
+  // left and the daemon resumed says `auto` beside `handedBack`.
+  driver: z.enum(['auto', 'person']).optional(),
+  handedBack: z.boolean().optional(),
 }).meta({ id: 'RunRow', description: 'One finished pipeline run, as the runs ledger keeps it.' });
 
 const envelope = {

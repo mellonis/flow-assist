@@ -241,6 +241,10 @@ export class LocalBrainClient implements BrainClient {
   // ── the write side
   send(id: string, text: string, opts?: { steered?: boolean; fromInbox?: boolean; skill?: { id: string; source: string; path: string; hash: string; framed: string } }): Promise<boolean> {
     const c = this.resolve('send', id);
+    // A person's words into a pipeline run take the wheel: the driver stands down for
+    // that session until a hand-back. This door is the person's (the daemon has already
+    // checked the voice on its side).
+    if (c.sessionId) this.pipelines.personWrite(c.sessionId);
     // `Conversation.send` starts the turn synchronously and its promise settles at the
     // turn's end; this verb answers as the turn is accepted, and the end arrives as an
     // event. A turn that fails says so in its own end, never as a rejected verb. The
@@ -269,6 +273,7 @@ export class LocalBrainClient implements BrainClient {
     const dismiss = opts?.by === 'dismiss';
     const c = this.target(id);
     if (!c) return notLive('answerConfirm', id);
+    this.personSpoke(c);
     if (opts?.node !== undefined) {
       const asked = this.offeredNode(c, opts.node);
       if (asked?.kind !== 'confirm' || !answeredAsk(opts.askId, asked.request.identity)) return { ok: 'stale' };
@@ -294,6 +299,7 @@ export class LocalBrainClient implements BrainClient {
   async answerAsk(id: string, text: string, opts?: { askId?: string }): Promise<AnswerOutcome> {
     const c = this.target(id);
     if (!c) return notLive('answerAsk', id);
+    this.personSpoke(c);
     if (c.question) {
       if (!answeredAsk(opts?.askId, c.question.identity)) return { ok: 'stale' };
       c.answerQuestion(answeredBy(c.question.state, text));
@@ -319,6 +325,7 @@ export class LocalBrainClient implements BrainClient {
   async setQuestion(id: string, state: AskState, opts?: { askId?: string }): Promise<AnswerOutcome> {
     const c = this.target(id);
     if (!c) return notLive('setQuestion', id);
+    this.personSpoke(c);
     if (!c.question) return { ok: 'stale' };
     if (!answeredAsk(opts?.askId ?? state.identity?.askId, c.question.identity)) return { ok: 'stale' };
     c.setQuestion(state);
@@ -328,6 +335,7 @@ export class LocalBrainClient implements BrainClient {
   async answerQuestion(id: string, state: AskState, opts?: { askId?: string }): Promise<AnswerOutcome> {
     const c = this.target(id);
     if (!c) return notLive('answerQuestion', id);
+    this.personSpoke(c);
     if (!c.question) return { ok: 'stale' };
     if (!answeredAsk(opts?.askId ?? state.identity?.askId, c.question.identity)) return { ok: 'stale' };
     c.answerQuestion(state);
@@ -339,6 +347,7 @@ export class LocalBrainClient implements BrainClient {
   async stepParentAsk(id: string, state: AskState, opts?: { node?: string; askId?: string }): Promise<AnswerOutcome> {
     const c = this.target(id);
     if (!c) return notLive('stepParentAsk', id);
+    this.personSpoke(c);
     const asked = opts?.node !== undefined ? this.offeredNode(c, opts.node) : c.offered();
     if (asked?.kind !== 'ask') return { ok: 'stale' };
     if (!answeredAsk(opts?.askId ?? state.identity?.askId, asked.request.identity ?? asked.request.state.identity)) return { ok: 'stale' };
@@ -581,6 +590,9 @@ export class LocalBrainClient implements BrainClient {
       if (kind !== 'park' && kind !== 'clear') return { refused: 'close: kind must be park or clear' };
       const c = this.session('close', id);
       if (kind === 'park') {
+        // A person's `/park` of a pipeline run ends it for good: the driver writes the
+        // row as `cancelled` and never resumes. A run still at work refuses the park.
+        if (c.sessionId) this.pipelines.personParked(c.sessionId);
         this.brain.registry.park(c);
         return { ok: true };
       }
@@ -938,6 +950,10 @@ export class LocalBrainClient implements BrainClient {
     return this.write(() => {
       const c = this.session('retire', id);
       c.claimedEnd = false;
+      // A pipeline run is the driver's, not the chat's: leaving it ends a person's
+      // presence and hands the wheel back on the hand-back clock; it is never parked as
+      // a left chat would be. The run puts itself away when it comes to rest.
+      if (c.sessionId && this.pipelines.personLeft(c.sessionId)) return { ok: true };
       this.brain.registry.retire(c);
       return { ok: true };
     });
@@ -1000,7 +1016,16 @@ export class LocalBrainClient implements BrainClient {
   }
 
   enqueue(id: string, text: string): void {
-    this.resolve('enqueue', id).enqueue(text);
+    const c = this.resolve('enqueue', id);
+    // A queued person message is a person's word too: it takes the wheel.
+    if (c.sessionId) this.pipelines.personWrite(c.sessionId);
+    c.enqueue(text);
+  }
+
+  // An answer is person-voice activity without a takeover: it resets the hand-back clock
+  // of a run a person already drives.
+  private personSpoke(c: Conversation): void {
+    if (c.sessionId) this.pipelines.personActivity(c.sessionId);
   }
 
   // The screen the person's plugins show now, handed over by the client that draws them:

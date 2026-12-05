@@ -293,7 +293,8 @@ test('a deferred chain rests at most restWaitMs and then wraps up', async () => 
   const model = new ScriptedModel();
   model.script(
     [{ text: 'defer: the feed waits for the next pass' }],
-    [{ text: 'Nothing more came; declaring done.' }],
+    // The wrap-up turn is held so the closing window can be tested while it runs.
+    [{ hold: true }, { text: 'Nothing more came; declaring done.' }],
   );
   const rig = conversationRig(model, { extra: { pipelines: { restWaitMs: 60_000 } } });
   agentFile('rig-trigger-rest');
@@ -312,13 +313,51 @@ test('a deferred chain rests at most restWaitMs and then wraps up', async () => 
   expect(waits.filter((w) => w.ms === 60_000)).toHaveLength(1);
   waits.find((w) => w.ms === 60_000)!.fire();
 
-  // ONE wrap-up turn asks for the outcome, and the run comes to rest unread — no new
-  // status, and no second wait.
+  // ONE wrap-up turn asks for the outcome. While it runs, the chain is closing: a trigger
+  // refuses instead of landing where no turn will read it.
   await rig.until(() => model.requests.some((r) => JSON.stringify(r).includes('No further trigger came')));
+  await rig.until(() => model.held);
+  const closing = runs.trigger(triggerSpec('rig-trigger-rest-1', [{ label: 'the item', text: 'changed while wrapping up' }]));
+  expect('refused' in closing).toBe(true);
+  if ('refused' in closing) {
+    expect(closing.refused).toContain('wrapping up');
+    expect(closing.refused).toContain('rig-trigger-rest-1');
+  }
+
+  // The run comes to rest unread — no new status, and no second wait.
+  model.release();
   await rig.until(() => readRuns('event:feed:item-7').some((r) => r.dedupeKey === 'rig-trigger-rest-1'));
   const row = readRuns('event:feed:item-7').find((r) => r.dedupeKey === 'rig-trigger-rest-1')!;
   expect(row.verdict).toBe('stopped');
   expect(waits.filter((w) => w.ms === 60_000)).toHaveLength(1);
+});
+
+test('a wrap-up turn may declare an outcome', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ text: 'defer: the feed waits for the next pass' }],
+    // The wrap-up turn declares: the verdict is the declaration, never `stopped`.
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'wrapped up on the rest' } }],
+    [{ text: 'Done.' }],
+  );
+  const rig = conversationRig(model, { extra: { pipelines: { restWaitMs: 60_000 } } });
+  agentFile('rig-trigger-wrap-outcome');
+  trustAgent(rig, 'rig-trigger-wrap-outcome');
+  const runs = driverOn(rig);
+
+  const waits: { ms: number; fire: () => void }[] = [];
+  pipelineClock.after = (ms, fn) => { waits.push({ ms, fire: fn }); return waits.length; };
+  pipelineClock.clear = () => {};
+
+  const out = runs.launch(launchSpec('rig-trigger-wrap-outcome', rig.root, 'rig-trigger-wrap-outcome-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => waits.some((w) => w.ms === 60_000));
+  waits.find((w) => w.ms === 60_000)!.fire();
+
+  await rig.until(() => readRuns('event:feed:item-7').some((r) => r.dedupeKey === 'rig-trigger-wrap-outcome-1'));
+  const row = readRuns('event:feed:item-7').find((r) => r.dedupeKey === 'rig-trigger-wrap-outcome-1')!;
+  expect(row.verdict).toBe('outcome');
+  expect(row.summary).toBe('wrapped up on the rest');
 });
 
 test('a deferral is the pinned words, and a bare defer says no reason', () => {

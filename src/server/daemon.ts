@@ -660,6 +660,8 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             if (!id) { refuse(peer, n, 'send: an id is required'); return; }
             const voice = personVoice('send', req.origin);
             if (voice) { refuse(peer, n, voice); return; }
+            // A person's voice is checked here; the brain's own door flips the wheel of a
+            // pipeline run this send reaches (`LocalBrainClient.send`).
             const opts = sendOpts(req.opts);
             if (typeof opts === 'string') { refuse(peer, n, opts); return; }
             // R18: an id nobody names yet begins a conversation of its own, kept under the

@@ -167,12 +167,36 @@ export function deferralReason(text: string): string | null {
 // waits again after this turn.
 const REST_WRAP_UP = 'No further trigger came — declare your outcome now: handle what you have, or declare `done` with a `skipped: <why>` summary.';
 
+// The message the driver sends when a person who took the wheel has left: the run goes on
+// toward its outcome under the daemon's own voice. What the person said earlier stays in
+// the conversation as history, never as a command to un-run.
+const HAND_BACK = 'The person has stepped away — continue the run and declare its outcome when the work is done.';
+
 // One chain's live state: the session its run lives in and the deferrals the model has
 // asked for so far. The ledger is the record that survives a restart; this is what a
-// trigger and the driver read while the run is in flight.
+// trigger and the driver read while the run is in flight. `closing` is set for the
+// wrap-up turn: no later turn reads a trigger, so a trigger refuses instead of landing
+// where nothing will read it.
 interface TriggerChain {
   sessionId: string;
   deferrals: { at: string; reason: string }[];
+  closing?: boolean;
+}
+
+// Where the wheel is for one live run. `person` is a person's takeover: the driver stands
+// down and starts no turn of its own until a hand-back. `stoodDown` keeps a person's own
+// turns out of the deferral reading. `handedBack` marks a run the person left that the
+// daemon resumed; `personEnded` marks one a person's outcome or `/park` ended for good.
+// The hand-back timer is the clock seam; `epoch` makes a cleared timer harmless.
+interface RunState {
+  driver: 'auto' | 'person';
+  stoodDown: boolean;
+  handedBack: boolean;
+  personEnded: boolean;
+  lastPersonAt: number;
+  epoch: number;
+  handback: unknown;
+  wake: Set<() => void>;
 }
 
 const chainId = (sourceKey: string, dedupeKey: string): string => `${sourceKey}\n${dedupeKey}`;
@@ -183,12 +207,108 @@ export class PipelineRuns {
   private readonly active = new Set<string>();
   // The live chain of each key a launch claimed, with the deferrals its triggers earned.
   private readonly chains = new Map<string, TriggerChain>();
+  // Where the wheel is, by the session id of a run in flight.
+  private readonly runStates = new Map<string, RunState>();
 
   constructor(private readonly host: PipelineHost) {}
 
   // The runs ledger, newest first: one source's, or every source's.
   runs(sourceKey?: string): RunRow[] {
     return readRuns(sourceKey);
+  }
+
+  // A person's words into a live run: the takeover. The wheel is theirs until a hand-back,
+  // and the daemon starts no turn of its own meanwhile. The write is what takes the wheel,
+  // never a mere attach; `personActivity` is the same for an answer, which is presence
+  // without a takeover. false — the session is not a run in flight.
+  personWrite(sessionId: string): boolean {
+    const st = this.runStates.get(sessionId);
+    if (!st || st.personEnded) return false;
+    st.lastPersonAt = pipelineClock.now();
+    st.stoodDown = true;
+    if (st.driver === 'auto') {
+      st.driver = 'person';
+      this.wake(st);
+    }
+    this.armHandback(sessionId, st);
+    return true;
+  }
+
+  // Person-voice activity that is not a write (an answer to an ask): it holds the wheel's
+  // clock without taking it. false — the session is not a run in flight.
+  personActivity(sessionId: string): boolean {
+    const st = this.runStates.get(sessionId);
+    if (!st || st.personEnded) return false;
+    st.lastPersonAt = pipelineClock.now();
+    if (st.driver === 'person') this.armHandback(sessionId, st);
+    return true;
+  }
+
+  // The person's presence ends: from here the hand-back is `pipelines.handbackMs` away,
+  // unless the person comes back. false — the session is not a run in flight.
+  personLeft(sessionId: string): boolean {
+    const st = this.runStates.get(sessionId);
+    if (!st || st.personEnded) return false;
+    if (st.driver === 'person') this.armHandback(sessionId, st);
+    return true;
+  }
+
+  // A person's `/park` of a live run: the person's word wins, the run ends for good, and
+  // the driver writes its row as `cancelled`. The caller parks only a quiescent
+  // conversation, so this marks nothing a refused park would leave behind. false — the
+  // session is not a run in flight.
+  personParked(sessionId: string): boolean {
+    const st = this.runStates.get(sessionId);
+    if (!st || st.personEnded) return false;
+    const c = this.host.registry.bySession(sessionId);
+    if (!c || !this.host.registry.quiescent(c)) return false;
+    st.driver = 'person';
+    st.stoodDown = true;
+    st.personEnded = true;
+    this.clearHandback(st);
+    this.wake(st);
+    return true;
+  }
+
+  // A client attached to a run counts as presence while it is there; a mere watcher never
+  // resets the activity clock (only a write or an answer does).
+  private present(c: Conversation): boolean {
+    return c.port !== null || (c.claimedEnd && c.deps.current?.() === c);
+  }
+
+  private wake(st: RunState): void {
+    for (const fn of [...st.wake]) fn();
+  }
+
+  private clearHandback(st: RunState): void {
+    st.epoch += 1;
+    if (st.handback !== null) pipelineClock.clear(st.handback);
+    st.handback = null;
+  }
+
+  // The wheel's clock: `pipelines.handbackMs` with no client attached and no person-voice
+  // activity. A present person re-arms it. The flip and the hand-back are one synchronous
+  // pass: a person's write in the same tick flips the state back before the driver's
+  // waiting continuation can start a turn, so exactly one driver holds the loop.
+  private armHandback(sessionId: string, st: RunState): void {
+    this.clearHandback(st);
+    const epoch = st.epoch;
+    const bounds = pipelineBounds(this.host.config());
+    st.handback = pipelineClock.after(bounds.handbackMs, () => {
+      if (epoch !== st.epoch) return;
+      st.handback = null;
+      if (st.driver !== 'person' || st.personEnded) return;
+      const c = this.host.registry.bySession(sessionId);
+      if (!c || c.closed) return;
+      if (c.busy || this.present(c) || pipelineClock.now() - st.lastPersonAt < bounds.handbackMs) {
+        this.armHandback(sessionId, st);
+        return;
+      }
+      st.driver = 'auto';
+      st.stoodDown = false;
+      st.handedBack = true;
+      this.wake(st);
+    });
   }
 
   // One launch. It claims the dedupe key before the first turn can run: everything up to
@@ -232,6 +352,12 @@ export class PipelineRuns {
     if (c.outcome) {
       this.chains.delete(key);
       return { refused: redactSecrets(`pipelineTrigger: the run for dedupeKey ${spec.dedupeKey} (${sourceLabel(spec.source)}) has declared its outcome — a trigger delivers to a live run; the launcher starts new work`) };
+    }
+    // The wrap-up turn reads no trigger: the run is closing after `pipelines.restWaitMs`,
+    // so a trigger refuses instead of landing where no turn will read it. The chain stays
+    // cached until the driver writes the run's row.
+    if (chain.closing) {
+      return { refused: redactSecrets(`pipelineTrigger: the run for dedupeKey ${spec.dedupeKey} (${sourceLabel(spec.source)}) is wrapping up after pipelines.restWaitMs — no turn will read a trigger; the launcher starts new work`) };
     }
     const bounds = pipelineBounds(this.host.config());
     const body = redactSecrets(triggerMessage(spec, factsOf(spec.facts), chain.deferrals.length, bounds.maxDeferrals));
@@ -340,6 +466,16 @@ export class PipelineRuns {
     this.active.add(sessionId);
     const chain: TriggerChain = { sessionId, deferrals: [] };
     this.chains.set(chainId(sourceKey, spec.dedupeKey), chain);
+    this.runStates.set(sessionId, {
+      driver: 'auto',
+      stoodDown: false,
+      handedBack: false,
+      personEnded: false,
+      lastPersonAt: 0,
+      epoch: 0,
+      handback: null,
+      wake: new Set(),
+    });
     void this.drive(c, spec, agent, sourceKey, sessionId, startedAt, bounds, chain);
     return { ok: true, sessionId };
   }
@@ -370,6 +506,7 @@ export class PipelineRuns {
   // The run is put away when it comes to rest, so its session file holds the declaration
   // and the picker can read it.
   private async drive(c: Conversation, spec: PipelineLaunchSpec, agent: FoundAgent, sourceKey: string, sessionId: string, startedAt: string, bounds: PipelineBounds, chain: TriggerChain): Promise<void> {
+    const st = this.runStates.get(sessionId)!;
     const stops: Array<() => void> = [];
     let wait: unknown = null;
     const clearWait = (): void => {
@@ -405,10 +542,11 @@ export class PipelineRuns {
     });
     // The model's answer to a turn: a leading `defer` with its reason is a deferral until
     // the chain has spent `pipelines.maxDeferrals`; past that it is a normal answer and
-    // the run does not wait on it again. One turn is read once (`c.turn` names it).
+    // the run does not wait on it again. One turn is read once (`c.turn` names it), and a
+    // person's own turn is never read: what the person said is history, not a deferral.
     let readTurn = -1;
     const recordTurn = (): boolean => {
-      if (c.turn === readTurn) return false;
+      if (st.stoodDown || c.turn === readTurn) return false;
       readTurn = c.turn;
       const reason = deferralReason(c.lastAnswer());
       if (!reason || chain.deferrals.length >= bounds.maxDeferrals) return false;
@@ -416,6 +554,30 @@ export class PipelineRuns {
       return true;
     };
     const triggerWaiting = (): boolean => c.inbox.some((i) => i.from.what === 'pipeline');
+    // The wheel is a person's: the driver starts no turn of its own and reads no answer
+    // until the hand-back clock flips the state back to `auto`. A person's outcome ends
+    // the run; a park closes it. While the person's own turn runs, the wait holds: the
+    // driver never speaks over it.
+    const standDown = (): Promise<'resume' | 'ended' | 'closed'> => new Promise((resolve) => {
+      let settled = false;
+      const offs: Array<() => void> = [];
+      const finish = (why: 'resume' | 'ended' | 'closed'): void => {
+        if (settled) return;
+        settled = true;
+        for (const off of offs) off();
+        st.wake.delete(check);
+        resolve(why);
+      };
+      const check = (): void => {
+        if (c.closed) { finish('closed'); return; }
+        if (c.outcome) { st.personEnded = true; finish('ended'); return; }
+        if (st.personEnded) { finish('ended'); return; }
+        if (st.driver !== 'person' && !c.busy) finish('resume');
+      };
+      st.wake.add(check);
+      offs.push(c.on('turn-end', check), c.on('closed', () => finish('closed')));
+      check();
+    });
 
     let accepted = false;
     // The rest wait's timer: one per rest, never two. `clearRest` is silent with none.
@@ -450,8 +612,26 @@ export class PipelineRuns {
       // late for that turn) is taken as its follow-up turn and read the same way.
       let deferred = accepted && recordTurn();
       while (accepted && !c.closed && !c.stopKey && c.closeReason !== 'exit') {
+        // The wheel is a person's: the driver stands down at once and starts no turn of
+        // its own. A hand-back puts the wheel back in the daemon's hand; a person's
+        // outcome or park ends the run for good.
+        if (st.personEnded) break;
+        if (st.driver === 'person') {
+          const why = await standDown();
+          if (why !== 'resume') break;
+          // A person's write in the tick that woke this continuation keeps the wheel:
+          // the state is read again before a turn starts, so no two drivers start one.
+          if (st.driver === 'person') continue;
+          st.handedBack = true;
+          st.stoodDown = false;
+          const resumed = await c.send(HAND_BACK, { origin: 'pipeline' });
+          if (!resumed) this.log(`pipeline ${spec.dedupeKey}: the hand-back turn could not start`);
+          if (!resumed || c.closed) break;
+          deferred = recordTurn();
+          continue;
+        }
         // A declared outcome closes the run — but a trigger that landed after the last
-        // request is read first, ONE turn per landed trigger, so a trigger racing the
+        // request is read first, one more turn reads what waits, so a trigger racing the
         // finish is never written down unread. The loop ends when no trigger waits; the
         // verdict is written then.
         if (c.outcome) {
@@ -473,8 +653,10 @@ export class PipelineRuns {
           if (by === 'turn') { deferred = recordTurn(); continue; }
           // The bound passed. A trigger that raced it is the work and is read; otherwise
           // ONE wrap-up turn asks for the outcome, and the run comes to rest when it ends
-          // — never waiting again.
+          // — never waiting again. `closing` is set before the send: from here no turn
+          // reads a trigger, so one that arrives refuses instead of dying unseen.
           if (c.busy || triggerWaiting()) continue;
+          chain.closing = true;
           const wrap = await c.send(REST_WRAP_UP, { origin: 'pipeline' });
           if (!wrap) this.log(`pipeline ${spec.dedupeKey}: the wrap-up turn could not start`);
           break;
@@ -496,13 +678,16 @@ export class PipelineRuns {
     } finally {
       clearWait();
       clearRest();
+      this.clearHandback(st);
       for (const off of stops) off();
       // A verdict is a fact, not a door closing: only a run that came to rest on its own
       // writes one. A turn the process aborted (an exit or a server shutdown) or a send
       // that never started one leaves the row without a verdict — the work is still open,
-      // and recovery reads the open rows at start.
+      // and recovery reads the open rows at start. A person's park ends the run as
+      // `cancelled`; a person's declaration stamps `outcome`; either says who drove.
       const interrupted = !accepted || c.stopKey === 'exit' || c.closeReason === 'exit';
       const outcome = c.outcome;
+      const personEnded = st.personEnded;
       const row: RunRow = {
         sourceKey,
         dedupeKey: spec.dedupeKey,
@@ -510,15 +695,18 @@ export class PipelineRuns {
         endedAt: new Date().toISOString(),
         ...(outcome
           ? { verdict: 'outcome' as const, outcomeStatus: outcome.status, ...(outcome.summary ? { summary: outcome.summary } : {}) }
-          : interrupted ? {} : { verdict: 'stopped' as const }),
+          : interrupted ? {} : { verdict: personEnded ? 'cancelled' as const : 'stopped' as const }),
         deferrals: chain.deferrals.map((d) => ({ ...d })),
         ...(spec.caughtUp ? { caughtUp: true } : {}),
+        driver: st.driver === 'person' || personEnded ? 'person' : 'auto',
+        ...(st.handedBack ? { handedBack: true } : {}),
       };
       try { appendRun(row, bounds.keepRuns); } catch (e) {
         this.log(`pipeline ${spec.dedupeKey}: the runs ledger could not be written: ${e instanceof Error ? e.message : String(e)}`);
       }
       this.chains.delete(chainId(sourceKey, spec.dedupeKey));
       this.active.delete(sessionId);
+      this.runStates.delete(sessionId);
       if (!c.closed) {
         try { this.host.registry.park(c); } catch (e) {
           this.log(`pipeline ${spec.dedupeKey}: the session could not be put away: ${e instanceof Error ? e.message : String(e)}`);

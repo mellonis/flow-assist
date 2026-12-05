@@ -3035,8 +3035,18 @@
           },
           "type": "array"
         },
+        "driver": {
+          "enum": [
+            "auto",
+            "person"
+          ],
+          "type": "string"
+        },
         "endedAt": {
           "type": "string"
+        },
+        "handedBack": {
+          "type": "boolean"
         },
         "outcomeStatus": {
           "enum": [

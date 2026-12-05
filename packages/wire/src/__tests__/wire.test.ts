@@ -156,7 +156,7 @@ const replies: Record<string, Record<string, unknown>> = {
   maintain: { n: 90, ok: true, pruned: 1, swept: 0 },
   pipelineLaunch: { n: 91, ok: true, sessionId: 's1' },
   pipelineTrigger: { n: 97, ok: true, deliveredTo: 'run', deferrals: 2 },
-  pipelineRuns: { n: 92, ok: true, runs: [{ sourceKey: 'schedule:nightly', dedupeKey: 'slot-2026-12-05T04:00', startedAt: '2026-12-05T04:00:00.000Z', endedAt: '2026-12-05T04:01:00.000Z', verdict: 'outcome', outcomeStatus: 'done', summary: 'tidied', deferrals: [] }] },
+  pipelineRuns: { n: 92, ok: true, runs: [{ sourceKey: 'schedule:nightly', dedupeKey: 'slot-2026-12-05T04:00', startedAt: '2026-12-05T04:00:00.000Z', endedAt: '2026-12-05T04:01:00.000Z', verdict: 'outcome', outcomeStatus: 'done', summary: 'tidied', deferrals: [], driver: 'auto', handedBack: true }] },
   scheduleAdd: { n: 94, ok: true, id: 'sch-1' },
   scheduleRemove: { n: 95, ok: true },
   scheduleList: { n: 96, ok: true, schedules: [{ id: 'sch-1', line: '0 4 * * *', tz: 'Europe/Moscow', agentFile: 'nightly', project: '/project', enabled: true, nextAt: '2026-12-05T01:00:00.000Z' }] },

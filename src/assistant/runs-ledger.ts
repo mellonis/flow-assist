@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { hostStateDir } from '../config/load.js';
+import { CONTEXT_TEXT_MAX } from './screen-context.js';
 import { redactSecrets } from './secrets.js';
 import type { PipelineSource, RunRow } from '../server/protocol.js';
 
@@ -214,7 +215,9 @@ const isRow = (v: unknown): v is RunRow => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
   const r = v as Record<string, unknown>;
   return typeof r.sourceKey === 'string' && typeof r.dedupeKey === 'string'
-    && typeof r.startedAt === 'string' && Array.isArray(r.deferrals);
+    && typeof r.startedAt === 'string' && Array.isArray(r.deferrals)
+    && (r.driver === undefined || r.driver === 'auto' || r.driver === 'person')
+    && (r.handedBack === undefined || typeof r.handedBack === 'boolean');
 };
 
 function parseRows(file: string): RunRow[] {
@@ -243,7 +246,7 @@ export function readRuns(sourceKey?: string): RunRow[] {
 
 // A deferral's reason is model text: the ledger holds it to the same cap as a fact's,
 // after redaction so a cut can never split a secret mark open.
-const DEFERRAL_REASON_MAX = 2000;
+const DEFERRAL_REASON_MAX = CONTEXT_TEXT_MAX;
 
 // One finished run appended, and the source's ledger held to its bound: past `keep` rows
 // the oldest go, so the file is a window on the runs, never an unbounded log. The text the

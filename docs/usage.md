@@ -1462,6 +1462,19 @@ declaration replaces the earlier one whole. You read it as one note line, `Outco
 draft MR !123`. A session that declares nothing stays unresolved — the honest "I do not
 know" — and is the one a resume is for.
 
+## Pipelines that run themselves
+
+A pipeline is a headless session the daemon starts for you, a schedule or a plugin event,
+and drives until it declares its outcome. Its runs are kept in a ledger — launch, end,
+verdict, deferrals — that `pipelineRuns` reads.
+
+A person may take the wheel of a running pipeline by typing into it: the daemon stands
+down and starts no turn of its own while you drive. When you leave — no screen is attached
+and you have said nothing for `pipelines.handbackMs` (five minutes) — the wheel goes back
+to the daemon and the run carries on toward its outcome; what you said stays in the
+conversation as history, never as a command to un-run. Your own `set_outcome` or `/park`
+ends the pipeline for good. **The wheel hand-back is fresh — takeover is experimental.**
+
 ## Acting on a session from outside: `resume` and `post`
 
 The daemon's clients can write into a living session over its socket. `resume` sends your

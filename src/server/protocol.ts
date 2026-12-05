@@ -690,6 +690,8 @@ export type PipelineTriggerOutcome = { ok: true; deliveredTo: 'run' | 'queued'; 
 // and the deferral chain the run's triggers left. A row with NO verdict is a run still
 // open — a process that died or was shut down mid-work leaves one for recovery to find.
 // `recovered` and `caughtUp` are stamps of the runs that were resumed or started late.
+// `driver` says who held the wheel at the end: the daemon (`auto`) or a person who took
+// over (`person`); `handedBack` marks a run a person left and the daemon resumed.
 export interface RunRow {
   sourceKey: string;
   dedupeKey: string;
@@ -701,6 +703,8 @@ export interface RunRow {
   deferrals: { at: string; reason: string }[];
   recovered?: boolean;
   caughtUp?: boolean;
+  driver?: 'auto' | 'person';
+  handedBack?: boolean;
 }
 
 export interface BrainClient {
