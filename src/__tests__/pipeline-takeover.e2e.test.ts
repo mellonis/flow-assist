@@ -31,17 +31,17 @@ afterEach(() => {
   for (const file of agentFiles.splice(0)) fs.rmSync(file, { force: true });
 });
 
-function agentFile(name: string, body = 'Tidy the workspace and report what changed.'): void {
+function agentFile(name: string, body = 'Tidy the workspace and report what changed.', writes = 'ask', auto = 'reads'): void {
   const dir = path.join(hostStateDir(), 'agents');
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${name}.md`);
-  fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: reads\nwrites: ask\n---\n${body}\n`);
+  fs.writeFileSync(file, `---\ndescription: ${name} pipeline\nauto: ${auto}\nwrites: ${writes}\n---\n${body}\n`);
   agentFiles.push(file);
 }
 
 // A brain on the rig's host and the door the chat drives it through.
-function brainOn(model: ScriptedModel, extra: Record<string, unknown> = {}) {
-  const rig = conversationRig(model, { extra });
+function brainOn(model: ScriptedModel, extra: Record<string, unknown> = {}, rigOpts: { shell?: Record<string, unknown> } = {}) {
+  const rig = conversationRig(model, { ...rigOpts, extra });
   const brain = createBrain({
     config: () => rig.config,
     services: () => rig.services as unknown as Record<string, unknown>,
@@ -297,14 +297,19 @@ test('the wheel hand-back shrinks the lease back', async () => {
   model.script(
     [{ text: 'defer: waiting for a sign' }],
     [{ hold: true }, { text: 'I steer it from here.' }],
-    // The daemon's hand-back turn: the write it meets now asks, whatever mode the person
-    // turned up while the wheel was theirs.
+    // The daemon's hand-back turn: the write it meets asks, because the person lowered
+    // the ceiling while they drove — the grant follows the lease down.
     [{ tool: 'run_command', args: { command: 'echo after > after.txt' } }],
     [{ tool: 'set_outcome', args: { status: 'done', summary: 'the wheel came back, the write asked' } }],
     [{ text: 'Done.' }],
   );
-  const { rig, brain, client } = brainOn(model, { pipelines: { restWaitMs: 60_000, handbackMs: 300_000, askWaitMs: 120_000 } });
-  agentFile('takeover-shrink');
+  const { rig, brain, client } = brainOn(
+    model,
+    { agents: { maxAuto: 'all' }, pipelines: { restWaitMs: 60_000, handbackMs: 300_000, askWaitMs: 120_000 } },
+    { shell: { autoRun: true } },
+  );
+  // The file pre-authorizes its writes; the ceiling starts wide enough for the grant.
+  agentFile('takeover-shrink', undefined, 'allow', 'all');
 
   const out = await client.pipelineLaunch(spec('takeover-shrink', rig.root, 'takeover-shrink-1'));
   if ('refused' in out) throw new Error(out.refused);
@@ -312,26 +317,24 @@ test('the wheel hand-back shrinks the lease back', async () => {
   const clock = clockSeam();
   await rig.until(() => clock.waits.some((w) => w.ms === 60_000));
 
-  // The person takes the wheel and lifts their own confirmation for as long as they are
-  // there: the file's `auto: reads` is not what runs while the person drives.
+  // The person takes the wheel. While they drive, they lower `agents.maxAuto` to the
+  // strictest rung: the settings guard applies it live, and the hand-back must read it.
   await client.send(out.sessionId, 'Take the tidy the other way.');
   await rig.until(() => model.held);
-  c.setAutoMode('all');
-  expect(c.autoMode).toBe('all');
+  expect(c.policy.kind).toBe('allow-writes');
+  rig.config.agents = { maxAuto: 'ask' };
   model.release();
   await rig.until(() => !c.busy);
   // They leave: the claim on the end goes with them, and the hand-back clock starts.
   await client.retire(out.sessionId);
   expect(c.claimedEnd).toBe(false);
 
-  // The hand-back fires: the lease shrinks back to `min(the file's reads, the default
-  // maxAuto reads)`, and the write the daemon's turn meets asks — not the person's `all`.
+  // The hand-back fires: the lease shrinks to `min(the file's all, the lowered ask)` and
+  // BOTH legs follow it — the mode, and the write grant the stale launch left behind.
   clock.advance(300_000);
   clock.last(300_000).fire();
   await rig.until(() => !!c.confirm);
-  expect(c.autoMode).toBe('reads');
-  // The write grant is the file's own, set at the launch under the same leash: the
-  // person's `all` never moved it, so there is no second leg to reset here.
+  expect(c.autoMode).toBe('ask');
   expect(c.policy.kind).toBe('ask');
   expect(c.confirm!.name).toBe('run_command');
   expect(fs.existsSync(path.join(rig.root, 'after.txt'))).toBe(false);
@@ -348,6 +351,54 @@ test('the wheel hand-back shrinks the lease back', async () => {
   const row = rowOf('takeover-shrink-1')!;
   expect(row).toMatchObject({ verdict: 'outcome', driver: 'auto', handedBack: true, summary: 'the wheel came back, the write asked' });
   expect(fs.existsSync(path.join(rig.root, 'after.txt'))).toBe(false);
+});
+
+test('the wheel hand-back lifts the grant with the lease', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ text: 'defer: waiting for a sign' }],
+    [{ hold: true }, { text: 'I steer it from here.' }],
+    // The hand-back turn's write is pre-authorized: the person raised the ceiling while
+    // they drove, so the grant follows the lease up rather than staying at the launch's.
+    [{ tool: 'run_command', args: { command: 'echo after > after.txt' } }],
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'the wheel came back, the write ran' } }],
+    [{ text: 'Done.' }],
+  );
+  const { rig, brain, client } = brainOn(
+    model,
+    { agents: { maxAuto: 'ask' }, pipelines: { restWaitMs: 60_000, handbackMs: 300_000, askWaitMs: 120_000 } },
+    { shell: { autoRun: true } },
+  );
+  // The file asks for `all`; the launch's ceiling caps it at `ask`, so the grant asks.
+  agentFile('takeover-lift', undefined, 'allow', 'all');
+
+  const out = await client.pipelineLaunch(spec('takeover-lift', rig.root, 'takeover-lift-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  const c = brain.registry.bySession(out.sessionId)!;
+  const clock = clockSeam();
+  await rig.until(() => clock.waits.some((w) => w.ms === 60_000));
+  expect(c.autoMode).toBe('ask');
+  expect(c.policy.kind).toBe('ask');
+
+  // The person takes the wheel and raises `agents.maxAuto` while they drive.
+  await client.send(out.sessionId, 'Take the tidy the other way.');
+  await rig.until(() => model.held);
+  rig.config.agents = { maxAuto: 'all' };
+  model.release();
+  await rig.until(() => !c.busy);
+  await client.retire(out.sessionId);
+
+  // The hand-back fires: the lease is `min(all, all)` and the grant is lifted with it, so
+  // the write runs with no y/n (and each one is said).
+  clock.advance(300_000);
+  clock.last(300_000).fire();
+  await rig.until(() => !!c.confirm || fs.existsSync(path.join(rig.root, 'after.txt')));
+  expect(c.autoMode).toBe('all');
+  expect(c.policy.kind).toBe('allow-writes');
+  expect(c.confirm ?? null).toBeNull();
+  expect(fs.existsSync(path.join(rig.root, 'after.txt'))).toBe(true);
+  await rig.until(() => !!rowOf('takeover-lift-1'));
+  expect(rowOf('takeover-lift-1')).toMatchObject({ verdict: 'outcome', driver: 'auto', handedBack: true });
 });
 
 test('a dead terminal hands the wheel back', async () => {

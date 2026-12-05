@@ -157,8 +157,8 @@ export class Conversation {
   headless = false;
   readonly deps: ConversationDeps;
   // Who answers a write's y/n in this conversation (src/assistant/confirm-policy.ts):
-  // `ask` for the chat's; decided when it is made, never changed.
-  readonly policy: ConfirmPolicy;
+  // `ask` for the chat's; a pipeline run re-derives it at the hand-back with the lease.
+  policy: ConfirmPolicy;
 
   // ── the model's side
   // The plan is this conversation's: handed to the `todo` tool through the tool context,

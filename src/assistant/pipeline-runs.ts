@@ -691,10 +691,12 @@ export class PipelineRuns {
           if (st.driver === 'person') continue;
           st.handedBack = true;
           st.stoodDown = false;
-          // The wheel coming back shrinks the lease to the file's own: a mode the person
-          // lifted while they drove does not outlive their presence. The write grant was
-          // set from the same leash at the launch, so no second call is owed here.
-          c.setAutoMode(agentLeash(agent.auto, this.host.config()), false);
+          // The wheel coming back restores the file's own lease: a mode the person lifted
+          // while they drove does not outlive their presence, and the write grant follows
+          // the same leash down (or up) as the launch and recovery gave it.
+          const leash = agentLeash(agent.auto, this.host.config());
+          c.setAutoMode(leash, false);
+          c.policy = pipelineWritePolicy(agent.writes, leash, (line) => this.log(line));
           const resumed = await c.send(HAND_BACK, { origin: 'pipeline' });
           if (!resumed) this.log(`pipeline ${spec.dedupeKey}: the hand-back turn could not start`);
           if (!resumed || c.closed) break;
