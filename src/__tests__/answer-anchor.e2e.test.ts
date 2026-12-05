@@ -77,10 +77,11 @@ test('a short answer leaves the list at the bottom, as it always did', async () 
   await ui.press('F');
   await ui.type('fill the screen');
   await ui.press('return');
-  await settle(20);
+  await drawn(ui, 'filler 15');
   await ui.type('five lines');
   await ui.press('return');
-  await settle(20);
+  await drawn(ui, 'short 05');
+  await turnOver(ui);
   const rows = conversation(ui.backend.lastFrame);
   // Followed to the end: the last line of the answer is on screen, the start of the
   // conversation is not.
@@ -200,11 +201,13 @@ test('the next message sent from an anchored answer scrolls to the end', async (
   await ui.press('F');
   await ui.type('print forty lines');
   await ui.press('return');
-  await settle(20);
+  await drawn(ui, 'answer line 01');
+  await turnOver(ui);
   expect(topRow(ui.backend.lastFrame, 'print forty lines')).toContain('answer line 01');
   await ui.type('again');
   await ui.press('return');
-  await settle(20);
+  await drawn(ui, 'the newest answer');
+  await turnOver(ui);
   expect(ui.backend.lastFrame).toContain('the newest answer');
   expect(ui.backend.lastFrame).toContain('answer line 40');
   ui.app.unmount();

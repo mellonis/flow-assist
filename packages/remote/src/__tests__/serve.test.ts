@@ -88,9 +88,10 @@ test('a stale socket file is replaced, and ending leaves no signal listener behi
 // The socket file is the server's face: a host that can see it can ask the process to
 // stop. The signal listeners therefore exist by the time `Bun.listen` creates it, so a
 // SIGTERM in that window unlinks the socket instead of falling to the default and
-// leaving a stale file behind. Planted before the fix: `Bun.listen` saw no listener.
+// leaving a stale file behind. This pin counts the listeners exactly at `Bun.listen`.
 test('the socket is created only once a signal can stop the server', async () => {
   const { dir, path: p } = sock();
+  const before = process.listenerCount('SIGTERM');
   const realListen = Bun.listen;
   let listenersAtListen = -1;
   (Bun as unknown as { listen: (opts: unknown) => unknown }).listen = (opts: unknown) => {
@@ -98,14 +99,20 @@ test('the socket is created only once a signal can stop the server', async () =>
     return realListen(opts as Parameters<typeof realListen>[0]);
   };
   const stop = new AbortController();
+  let serving: Promise<void> | undefined;
   try {
-    const listening = new Promise<void>((r) => { serveConnections(handleConnection, p, { onListening: r, signal: stop.signal, defaultIdleMs: 60_000 }); });
+    // The start's own promise is observed: a listen that fails rejects `listening` with
+    // its error, so the test fails on the failure rather than waiting for a callback.
+    const listening = new Promise<void>((resolve, reject) => {
+      serving = serveConnections(handleConnection, p, { onListening: resolve, signal: stop.signal, defaultIdleMs: 60_000 });
+      serving.catch(reject);
+    });
     await listening;
-    expect(listenersAtListen).toBeGreaterThan(0);
+    expect(listenersAtListen).toBe(before + 1);
   } finally {
     (Bun as unknown as { listen: typeof realListen }).listen = realListen;
     stop.abort();
-    await Bun.sleep(20);
+    await serving;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

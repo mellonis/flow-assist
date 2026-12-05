@@ -223,13 +223,13 @@ test('a Next: line is its step without the token — streaming, drawn, opened an
   for (const s of ['read app.ts', 'count the entries', 'The notebook has a header.']) expect(ui.backend.lastFrame).toContain(s);
   expect(times(ui.backend.lastFrame, '+ 1 tool')).toBe(2);
   ui.backend.press({ name: 'o', ctrl: true });
-  await settle(6);
+  await settleUntil(() => times(ui.backend.lastFrame, '▾ + 1 tool') === 2);
   seen.push(ui.backend.lastFrame);
   expect(ui.backend.lastFrame).toContain('read app.ts');
   expect(ui.backend.lastFrame).toContain('count the entries');
   await ui.type('/notes open');
   await ui.press('return');
-  await settle(6);
+  await shown(ui, 'notes: open');
   seen.push(ui.backend.lastFrame);
   for (const frame of seen) {
     expect(frame).not.toContain('Next');
@@ -289,7 +289,7 @@ test("each step's calls fold on their own: a click opens one, ^o opens all, and 
 
   // ^o: every fold at once, each where it happened; the texts stay where they are.
   ui.backend.press({ name: 'o', ctrl: true });
-  await settle(6);
+  await settleUntil(() => times(ui.backend.lastFrame, '▾ + 1 tool') === 4 && times(ui.backend.lastFrame, '⌁ datetime · ok') === 2);
   expect(times(ui.backend.lastFrame, '▾ + 1 tool')).toBe(4);
   expect(times(ui.backend.lastFrame, '⌁ datetime · ok')).toBe(2);
   expect(rowOf(ui, 'First I read it.')).toBe(ys[0]);
@@ -297,9 +297,9 @@ test("each step's calls fold on their own: a click opens one, ^o opens all, and 
   expect(rowOf(ui, 'Now I read it again.')).toBeGreaterThan(rowOf(ui, '✎ clone/app.ts'));
   // …and on to the records' bodies, then every fold folded again.
   ui.backend.press({ name: 'o', ctrl: true });
-  await settle(6);
+  await settleUntil(() => times(ui.backend.lastFrame, '→ ok') >= 2);
   ui.backend.press({ name: 'o', ctrl: true });
-  await settle(6);
+  await settleUntil(() => times(ui.backend.lastFrame, '▸ + 1 tool') === 4);
   expect(times(ui.backend.lastFrame, '▸ + 1 tool')).toBe(4);
   expect(folds()).toEqual(ys.map((y) => y + 2));
   ui.app.unmount();
