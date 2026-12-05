@@ -35,8 +35,9 @@ What each version of flow-assist brought, newest first. The version is the one i
 - **A plugin may nudge its running chain.** `host.services.pipelines.trigger({ key,
   dedupeKey, facts? })` lands in the live run of that chain as data — mid-turn or at rest,
   never starting a twin — and a key with no live run refuses by name; it sits beside
-  `launch` without an `HOST_API` bump. A launch or a trigger fired after the daemon begins
-  its ordered shutdown answers `the daemon is stopping` and claims nothing.
+  `launch` without an `HOST_API` bump. A launch after the daemon begins its ordered
+  shutdown answers `the daemon is stopping` and claims nothing, and a trigger that reaches
+  the daemon's door after that point is refused the same way.
 
 - **A run's reaction policy belongs to its agent file.** The header's `on-ask` rules say
   how an unattended run answers a y/n or a question it meets (`decline`, `accept`, or a
