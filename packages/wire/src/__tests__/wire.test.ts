@@ -260,7 +260,7 @@ test('the live runs and the ask deadline ride optional fields only', () => {
   // The live row is the exact shape the menu draws: its required facts, the optional
   // stamps around them, and the driver union that does not grow.
   expect(document.$defs.PipelineLiveRow!.required).toEqual(['sessionId', 'sourceKey', 'dedupeKey', 'startedAt']);
-  expect(Object.keys(document.$defs.PipelineLiveRow!.properties!).sort()).toEqual(['agent', 'dedupeKey', 'deferrals', 'driver', 'sessionId', 'sourceKey', 'startedAt', 'title']);
+  expect(Object.keys(document.$defs.PipelineLiveRow!.properties!).sort()).toEqual(['agent', 'caughtUp', 'dedupeKey', 'deferrals', 'driver', 'recovered', 'sessionId', 'sourceKey', 'startedAt', 'title']);
   // The runs reply keeps its ledger field and grows `live` beside it, required by nothing.
   expect(document.$defs.OkReply!.required).toEqual(['n', 'ok']);
   expect(document.$defs.OkReply!.properties).toHaveProperty('runs');

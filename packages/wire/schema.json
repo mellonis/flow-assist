@@ -2492,6 +2492,9 @@
         "agent": {
           "type": "string"
         },
+        "caughtUp": {
+          "type": "boolean"
+        },
         "dedupeKey": {
           "type": "string"
         },
@@ -2504,6 +2507,9 @@
             "person"
           ],
           "type": "string"
+        },
+        "recovered": {
+          "type": "boolean"
         },
         "sessionId": {
           "type": "string"

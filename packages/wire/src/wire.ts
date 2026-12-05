@@ -596,6 +596,11 @@ const PipelineLiveRow = z.looseObject({
   driver: z.enum(['auto', 'person']).optional(),
   startedAt: z.string(),
   deferrals: z.number().optional(),
+  // The run's late stamps, the same ones its ledger row repeats at the end: a catch-up
+  // covers missed slots, a recovered run was resumed after a crash. Additive and
+  // optional — a client that knows neither draws the plain working row.
+  caughtUp: z.boolean().optional(),
+  recovered: z.boolean().optional(),
 }).meta({ id: 'PipelineLiveRow', description: 'A pipeline run the daemon drives now, before its ledger row lands.' });
 
 const envelope = {

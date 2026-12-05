@@ -236,7 +236,8 @@ export class PipelineRuns {
         ?? claims.find((c) => c.sessionId === sessionId);
       if (!claim) continue;
       if (sourceKey !== undefined && claim.sourceKey !== sourceKey) continue;
-      const title = this.host.registry.bySession(sessionId)?.title;
+      const conversation = this.host.registry.bySession(sessionId);
+      const title = conversation?.title;
       const deferrals = this.chains.get(chainId(claim.sourceKey, claim.dedupeKey))?.deferrals.length ?? 0;
       rows.push({
         sessionId,
@@ -247,6 +248,11 @@ export class PipelineRuns {
         driver: st.driver,
         startedAt: claim.at,
         ...(deferrals > 0 ? { deferrals } : {}),
+        // The run's late stamps, read off the live conversation: the launch's catch-up
+        // and the sweep's recovery are set there before the ledger row that repeats them
+        // lands, so a working run's row says the same stamps its end will.
+        ...(conversation?.caughtUp ? { caughtUp: true } : {}),
+        ...(conversation?.recovered ? { recovered: true } : {}),
       });
     }
     return rows.sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0));

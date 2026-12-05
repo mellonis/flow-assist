@@ -8,7 +8,9 @@ import { closeRigs, conversationRig } from '../../__tests__/helpers/conversation
 import { ScriptedModel } from '../../__tests__/helpers/scripted.ts';
 import { createBrain, type Brain } from '../../assistant/brain.ts';
 import { readRuns } from '../../assistant/runs-ledger.ts';
+import { activeSecrets, refreshSecrets, setActiveSecrets, setSecretsEnv } from '../../assistant/secrets.ts';
 import { hostStateDir } from '../../config/load.ts';
+import { runsReply } from '../daemon.ts';
 import { LocalBrainClient } from '../local.ts';
 import type { BrainEvent, PipelineLaunchSpec } from '../protocol.ts';
 
@@ -123,6 +125,64 @@ test("an ask carries its reply-by when a run's clock is set", async () => {
     e.type === 'ask' && e.kind === 'confirm' && e.id === chatId;
   await rig.until(() => events.some(isChatAsk));
   expect(events.find(isChatAsk)!.replyBy).toBeUndefined();
+});
+
+// The run's late stamps are its own facts: a catch-up launch carries `caughtUp`, a
+// resumed run carries `recovered`, and both ride the live row through the redaction door
+// (booleans are not text; a secret in the row's words still leaves).
+test("a live run's stamps ride its row", async () => {
+  const model = new ScriptedModel();
+  // The first turn holds before it declares: the run is live while the reads below run.
+  model.script(
+    [{ hold: true }, { tool: 'set_outcome', args: { status: 'done', summary: 'declared' } }],
+    [{ text: 'Done.' }],
+  );
+  const { rig, brain, client } = brainOn(model);
+  agentFile('stamp-row');
+
+  const out = await client.pipelineLaunch({ ...spec('stamp-row', rig.root, 'stamp-row-1'), caughtUp: true });
+  if ('refused' in out) throw new Error(out.refused);
+  await rig.until(() => model.held);
+
+  // A catch-up launch: the conversation carries the flag the ledger row would repeat.
+  const conv = brain.registry.bySession(out.sessionId);
+  expect(conv?.caughtUp).toBe(true);
+  const caughtUp = (await client.pipelineRuns('person')).live?.find((r) => r.sessionId === out.sessionId);
+  expect(caughtUp).toMatchObject({ caughtUp: true });
+  // A run nothing resumed carries no `recovered`: the absence is the honest answer.
+  expect(caughtUp?.recovered).toBeUndefined();
+
+  // The sweep's own stamp, set on the live conversation: the row says it while the run
+  // still works, never only at its ledger row.
+  conv!.recovered = true;
+  const resumed = (await client.pipelineRuns('person')).live?.find((r) => r.sessionId === out.sessionId);
+  expect(resumed).toMatchObject({ caughtUp: true, recovered: true });
+
+  // The daemon's redaction door takes a secret out of the row's words and keeps the
+  // flags — they are the run's facts, not prose.
+  const secret = 'sk-stamp-row-secret-1234';
+  const before = activeSecrets();
+  try {
+    setSecretsEnv(() => ({ LIVE_ROW_TOKEN: secret }));
+    refreshSecrets({});
+    const crossed = runsReply([], [{
+      sessionId: out.sessionId,
+      title: `night work on ${secret}`,
+      sourceKey: 'person',
+      dedupeKey: 'stamp-row-1',
+      startedAt: new Date().toISOString(),
+      caughtUp: true,
+      recovered: true,
+    }]);
+    expect(crossed.live?.[0]).toMatchObject({
+      caughtUp: true,
+      recovered: true,
+      title: 'night work on ‹secret LIVE_ROW_TOKEN›',
+    });
+  } finally {
+    setSecretsEnv(null);
+    setActiveSecrets(before);
+  }
 });
 
 // One request spoken raw on the wire, answered once — the daemon's exact line, before

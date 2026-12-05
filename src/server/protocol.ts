@@ -740,7 +740,9 @@ export interface RunRow {
 // ledger writes a row at a run's end. The identity is the claim's: the source's lane, the
 // key the launch claimed, the session it lives in and the instant it began. `title` and
 // `agent` are the run's own words, taken out at the daemon's redaction door; `driver`
-// says who holds the wheel now, and `deferrals` is the chain's count so far.
+// says who holds the wheel now, and `deferrals` is the chain's count so far. `caughtUp`
+// and `recovered` are the same late stamps the ledger row repeats at the run's end,
+// read off the live conversation so a working run's row can say them too.
 export interface PipelineLiveRow {
   sessionId: string;
   title?: string;
@@ -750,6 +752,8 @@ export interface PipelineLiveRow {
   driver?: 'auto' | 'person';
   startedAt: string;
   deferrals?: number;
+  caughtUp?: boolean;
+  recovered?: boolean;
 }
 
 // What the runs read answers: the ledger's finished rows and, when the daemon drives
