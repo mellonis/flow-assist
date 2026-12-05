@@ -2,6 +2,7 @@
 // waits, the session it is saved as. The chat draws one and drives it (AGENTS.md, "The chat — the contracts").
 import crypto from 'node:crypto';
 import { apiHistory, requestTools, type ChatMessage, type TokenUsage } from './agent.js';
+import { ReactionPolicy } from './agent-rules.js';
 import { askShown, askStart, askTime, newAskIdentity, newAskStamp, type AskIdentity, type AskQuestion, type AskState } from './ask.js';
 import type { AutoMode } from './auto.js';
 import { btwAnswer, btwCutHolds, btwCutMark, btwMode, btwTimeoutError, btwWrap, cleanCutApi, closeOpenTurn, BTW_CLOSED_ERROR, BTW_TIMEOUT_MS, type BtwCut } from './btw.js';
@@ -300,6 +301,9 @@ export class Conversation {
   liveTimer: ReturnType<typeof setTimeout> | null = null;
   confirm: { name: string; args: string; input?: string; resolve: (ok: boolean, by?: 'person' | 'stop' | 'reset' | 'dismiss') => void } | null = null;   // a write's y/n, or the settings guard's (`name: 'config'`)
   question: { state: AskState; identity: AskIdentity; resolve: (done: AskState) => void } | null = null;
+  // The agent file's reaction policy: the rules it states for the run's y/n and question
+  // pauses. Empty — no rule answers, and every ask is the mode's and the person's.
+  reaction = new ReactionPolicy();
   // The question this task or subagent put to the conversation that started it, until it
   // is answered (`ask_parent`): one at a time. It counts as a wait, as a y/n does.
   parentAsk: (ChildQuestion & { resolve: (answer: string) => void }) | null = null;
@@ -1949,6 +1953,19 @@ export class Conversation {
     // `askParent`'s own words, in the verb's own name — never parked over the first, whose
     // asker's promise would be dropped on the floor.
     if (this.question) return Promise.reject(new Error('askUser: a question is already waiting for its answer'));
+    // The agent file's rules answer or dismiss a question in the run's own voice before it
+    // ever parks. The answer is redacted where it is formed; a settings ask never gets here.
+    const rule = this.reaction.ruleFor({ tool: 'ask_user', kind: 'question', text: questions.map((q) => q.question).join('\n') });
+    if (rule?.do === 'decline') return Promise.resolve({ ...askStart(questions), done: true, cancelled: true, rule: true });
+    if (rule && typeof rule.do === 'object') {
+      const answer = redactSecrets(rule.do.answer);
+      return Promise.resolve({
+        ...askStart(questions),
+        answers: questions.map((q) => ({ question: q.question, labels: [], other: answer })),
+        done: true,
+        rule: true,
+      });
+    }
     return new Promise<AskState>((resolve) => {
       const identity = newAskIdentity();
       const state = { ...askStart(questions), identity };

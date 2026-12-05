@@ -9,10 +9,11 @@
 // `pipelines.askWaitMs` on the ask clock, then takes the no-answer path — a write is
 // declined, a question dismissed. The window is bounded whether or not a screen draws the
 // ask: a person who is present can answer inside it, and a person who watches and leaves
-// changes nothing, so presence can never hold one of the concurrency lanes.
-// Task 5's reaction rules and Task 4's takeover build on this seam.
+// changes nothing, so presence can never hold one of the concurrency lanes. The agent
+// file's reaction rules and a person's takeover act at this same pause.
 import path from 'node:path';
 import { askClock } from './child-ask-guard.js';
+import { ReactionPolicy } from './agent-rules.js';
 import { fillPrompt } from './agent-file.js';
 import { findAgents, resolveAgent, type FoundAgent, type PluginAgentSource } from './agent-find.js';
 import { agentAutoMode, maxAutoOf } from './agent-start.js';
@@ -220,10 +221,15 @@ export class PipelineRuns {
   // A person's words into a live run: the takeover. The wheel is theirs until a hand-back,
   // and the daemon starts no turn of its own meanwhile. The write is what takes the wheel,
   // never a mere attach; `personActivity` is the same for an answer, which is presence
-  // without a takeover. false — the session is not a run in flight.
+  // without a takeover. The signal is the chat's `send`/`enqueue` door, not `resume`: a
+  // resume is another client's data, not a person at this terminal. false — the session is
+  // not a run in flight, or it already declared its outcome.
   personWrite(sessionId: string): boolean {
     const st = this.runStates.get(sessionId);
     if (!st || st.personEnded) return false;
+    // A run that declared its outcome is never relabelled a person's: the declaration
+    // already says how the run ended, and a message after it is history, not a takeover.
+    if (this.host.registry.bySession(sessionId)?.outcome) return false;
     st.lastPersonAt = pipelineClock.now();
     st.stoodDown = true;
     if (st.driver === 'auto') {
@@ -450,6 +456,9 @@ export class PipelineRuns {
     if (role.model) c.model = role.model;
     else if (role.note) this.log(role.note);
     c.setAutoMode(agentAutoMode(agent.auto, maxAutoOf(config)), false);
+    // The file's reaction rules reach the run's asks (y/n and questions), never its mode:
+    // they may narrow `min(file, agents.maxAuto)` and answer a question, nothing wider.
+    c.reaction = new ReactionPolicy(agent.onAsk);
     // The run's instructions ride every round's system prompt, as a subagent's task does.
     c.task = fillPrompt(agent, {});
 

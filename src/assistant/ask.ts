@@ -111,6 +111,9 @@ export interface AskState {
   answers: AskAnswer[];
   done: boolean;
   cancelled: boolean;
+  // An agent file's reaction rule settled this ask, in the run's own voice — never the
+  // person's. Absent: a person answered it, or nobody did.
+  rule?: true;
   // The ask this wizard belongs to, when it is a live ask rather than a pure state: the
   // client presents it back so a late answer cannot settle another question.
   identity?: AskIdentity;
@@ -363,6 +366,17 @@ export function askKey(state: AskState, key: AskKey, width = 60): AskState {
 // and the model must not quietly fill in the answer it wanted. An answer with nothing
 // in it is said as one too — never left to look like a broken line.
 export function askResult(state: AskState): string {
+  if (state.rule) {
+    if (state.cancelled) {
+      return 'The agent file\'s rule declined the question without answering. It is not the person\'s answer: proceed on your best assumption and say which one you made, or stop and explain what you need.';
+    }
+    const lines = state.questions.map((q, i) => {
+      const a = state.answers[i] ?? { question: q.question, labels: [] };
+      const parts = [...a.labels, ...(a.other ? [`(the rule's words) ${a.other}`] : [])];
+      return `- ${q.question} → ${parts.length ? parts.join(', ') : 'no answer given'}`;
+    });
+    return `The agent file's rule answered (the run's own voice, not the person's):\n${lines.join('\n')}`;
+  }
   if (state.cancelled) {
     return 'The user dismissed the question without answering. Do not assume an answer: either proceed without it and say which assumption you made, or stop and explain what you need.';
   }

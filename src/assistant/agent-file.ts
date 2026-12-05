@@ -12,6 +12,7 @@
 //   model:       a role from ai.roles — never a model id, so the file travels
 //                between machines unchanged
 //   writes:      allow | ask | deny (omitted: ask) — what a run of the agent may change
+//   on-ask:      a JSON list of reaction rules for y/n and question asks (./agent-rules.ts)
 //
 // An unknown or repeated key is an error, a `{{name}}` the header does not declare is
 // an error, and so is a declared parameter the body never uses. Single braces in the
@@ -19,6 +20,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { TaskWrites } from './conversation-types.js';
+import { parseOnAsk, type OnAsk } from './agent-rules.js';
 
 export type AgentSource = { kind: 'project' } | { kind: 'person' } | { kind: 'plugin'; plugin: string };
 export type AgentAuto = 'ask' | 'reads' | 'all';
@@ -32,6 +34,7 @@ export interface Agent {
   auto: AgentAuto;
   model?: string; // a role from ai.roles, as written; absent — the key is omitted
   writes: TaskWrites | null; // what a run may change; null — the key is omitted (the start reads `ask`)
+  onAsk: OnAsk[]; // the reaction rules the header states; [] — the key is omitted
   body: string;
   path: string;
   source: AgentSource;
@@ -40,7 +43,7 @@ export interface Agent {
 export interface AgentError { path: string; line: number; message: string }
 export type ParsedAgent = { ok: true; agent: Agent } | { ok: false; errors: AgentError[] };
 
-export const AGENT_KEYS = ['description', 'params', 'tools', 'skills', 'auto', 'model', 'writes'] as const;
+export const AGENT_KEYS = ['description', 'params', 'tools', 'skills', 'auto', 'model', 'writes', 'on-ask'] as const;
 export const AGENT_AUTOS: readonly AgentAuto[] = ['ask', 'reads', 'all'];
 // The same membership check `taskWritesOf` maps a call's own `writes` argument with.
 const AGENT_WRITES: Record<TaskWrites, true> = { allow: true, ask: true, deny: true };
@@ -157,6 +160,16 @@ export function parseAgentFile(file: string, content: string | Uint8Array, sourc
     else err(writesAt.line, `writes is «${writesAt.value}» — one of allow, ask, deny`);
   }
 
+  // The reaction rules: a JSON list, validated here so a bad rule refuses the file by
+  // name and line as every other header error does.
+  let onAsk: OnAsk[] = [];
+  const onAskAt = seen.get('on-ask');
+  if (onAskAt) {
+    const rules = parseOnAsk(onAskAt.value);
+    if (rules.ok) onAsk = rules.rules;
+    else for (const message of rules.errors) err(onAskAt.line, message);
+  }
+
   // The body's placeholders, each on its own line.
   const used = new Set<string>();
   for (let i = close + 1; i < lines.length; i++) {
@@ -171,7 +184,7 @@ export function parseAgentFile(file: string, content: string | Uint8Array, sourc
 
   if (errors.length || name === null || !description) return { ok: false, errors };
   const body = lines.slice(close + 1).join('\n').replace(/^\s*\n/, '').trimEnd();
-  return { ok: true, agent: { name, description: description.value, params, tools, skills, auto, ...(model ? { model } : {}), writes, body, path: file, source, hash: agentHash(typeof content === 'string' ? Buffer.from(content, 'utf8') : content) } };
+  return { ok: true, agent: { name, description: description.value, params, tools, skills, auto, ...(model ? { model } : {}), writes, onAsk, body, path: file, source, hash: agentHash(typeof content === 'string' ? Buffer.from(content, 'utf8') : content) } };
 }
 
 // The body with every `{{name}}` replaced by its value; a name with none (an optional

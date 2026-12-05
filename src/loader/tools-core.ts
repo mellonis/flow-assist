@@ -21,6 +21,7 @@ import { inBackgroundWork, inUnattachedWork } from '../runtime/background-work.j
 import { type ChildSpec, type ChildStart, type OutcomeInput, type TaskWrites } from '../assistant/conversation-types.js';
 import { outcomeInput } from '../assistant/outcome.js';
 import { planAgentStart, type AgentStarter } from '../assistant/agent-model.js';
+import { ReactionPolicy } from '../assistant/agent-rules.js';
 import { roleStart } from '../assistant/model-roles.js';
 import { SKILL_FILE_MAX_CHARS, skillToolResult } from '../assistant/skill-model.js';
 import { SKILL_TOOL } from '../assistant/skill-file.js';
@@ -926,6 +927,8 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         // The file's capped auto mode is SET on the child, over the mode it inherits —
         // `ask` included, where the file wants every write asked.
         if (named) scheduled.child.setAutoMode(named.mode);
+        // The file's reaction rules reach the child's asks, never past its mode.
+        if (named) scheduled.child.reaction = new ReactionPolicy(named.onAsk);
         // The demotion note maps the call's own argument to a plain task's writes; a
         // named agent's writes come from its file, so the note is the plain path's.
         const notes = [...(named ? [absentGroupsNote(named.id, named.absent), named.note] : []), started.note ?? '', named ? '' : mapped.note].filter(Boolean).join('\n');

@@ -6,6 +6,7 @@ import { autoConfirms, neverAutomatic } from './auto.js';
 import { newAskStamp } from './ask.js';
 import { runMark, shellAutoRun } from './shell.js';
 import { sanitizeViewText } from './views.js';
+import { redactSecrets } from './secrets.js';
 import { configSetLine } from '../config/commands.js';
 import { parseValue } from '../config/load.js';
 import type { PendingConfirm, TaskWrites } from './conversation-types.js';
@@ -125,23 +126,43 @@ export function configLineOf(name: string, args: string): string | null {
 // waits for the chat's key.
 export function askPerson(c: Conversation, journalId: string): ConfirmWrite {
   return (name: string, argsStr: unknown, info?: { input?: string; inputId?: string; hostShell?: boolean; id?: string }) => new Promise<boolean>((resolve) => {
-    // The one place a confirmation may be answered without the person:
-    // the auto mode (src/assistant/auto.ts), which only `all` ever lets
-    // say yes, never for an unlisted web_fetch or config_set, and for
-    // run_command only while the person's `shell.autoRun` is on and the
-    // call is the host's own shell tool (`info.hostShell`) — the key read
-    // here, at the call, so a value set mid-session holds at once. It
-    // answers BEFORE anything on screen moves — a call that does not
-    // pause must not close the `/context` panel the person is reading.
-    // Nothing here relaxes what agentChat asks about: a tool with no
-    // write flag never reaches this function, and the trail and the ✎
-    // diff block still show what ran.
-    if (autoConfirms(c.autoMode, name, { autoRun: shellAutoRun(c.deps.config() as { shell?: unknown }), hostShell: info?.hostShell === true })) {
-      c.journalTo(journalId, { t: 'confirm', ...(info?.id ? { id: info.id } : {}), name, answer: 'yes', by: 'auto' });
+    // The one place a confirmation may be answered without the person is a rule the
+    // agent file states, then the auto mode (src/assistant/auto.ts). A rule may always
+    // decline; its `accept` is consulted only where the mode already permits, so it can
+    // only narrow what `all` would answer — never lift `run_command` without
+    // `shell.autoRun`, an unlisted `web_fetch`, `config_set` or a tool's own write flag.
+    // An accept beyond the mode says so once and is ignored. The auto mode itself only
+    // `all` ever lets say yes, and answers BEFORE anything on screen moves — a call
+    // that does not pause must not close the `/context` panel the person is reading.
+    // Nothing here relaxes what agentChat asks about: a tool with no write flag never
+    // reaches this function, and the trail and the ✎ diff block still show what ran.
+    const run = { autoRun: shellAutoRun(c.deps.config() as { shell?: unknown }), hostShell: info?.hostShell === true };
+    const args = typeof argsStr === 'string' ? argsStr : JSON.stringify(argsStr ?? '');
+    // The rule's and the mode's answers go into the journal as they are given; the
+    // `rule` word says which one answered.
+    const journaled = (ok: boolean, by: 'rule' | 'auto') =>
+      c.journalTo(journalId, { t: 'confirm', ...(info?.id ? { id: info.id } : {}), name, answer: ok ? 'yes' : 'no', by });
+    // A y/n's `text` is the block's own line; a rule reads the kind and the tool's
+    // name/pattern only (`ruleFor` never matches on this text).
+    const rule = c.reaction.ruleFor({ tool: name, kind: 'y/n', text: args });
+    if (rule?.do === 'decline') {
+      journaled(false, 'rule');
+      resolve(false);
+      return;
+    }
+    if (rule?.do === 'accept' && autoConfirms(c.autoMode, name, run)) {
+      journaled(true, 'rule');
       resolve(true);
       return;
     }
-    const args = typeof argsStr === 'string' ? argsStr : JSON.stringify(argsStr ?? '');
+    if (rule?.do === 'accept') {
+      c.reaction.noteWidening(rule, c.autoMode, (line) => c.deps.pushLog(redactSecrets(line)));
+    }
+    if (autoConfirms(c.autoMode, name, run)) {
+      journaled(true, 'auto');
+      resolve(true);
+      return;
+    }
     const command = shellCommandOf(name, args, (id) => c.jobById(id)?.command);
     const line = configLineOf(name, args);
     // The tool whose earlier result the call takes as its input — the

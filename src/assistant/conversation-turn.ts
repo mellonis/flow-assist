@@ -25,6 +25,7 @@ import { STOPPED_TURN, budgetNudge, budgetTurn, failedTurn, joinSystem, language
 import type { ViewRecord } from './views.js';
 import { chatToolGroupOf, type ToolDef } from '../loader/tools.js';
 import { fillPrompt } from './agent-file.js';
+import { ReactionPolicy } from './agent-rules.js';
 import { agentsBlock, AGENT_FOLLOW_UP, type AgentStarter } from './agent-model.js';
 import { findAgents, resolveAgent, type PluginAgentSource } from './agent-find.js';
 import { agentKey, agentTrusted } from './agent-trust.js';
@@ -214,6 +215,7 @@ export async function routeReviewer(c: Conversation, draft: string, journalId: s
   // The file's capped auto mode is SET on the child, over the mode it inherits — the
   // `subagent` tool's named path does the same (`tools-core.ts`).
   started.child.setAutoMode(agentAutoMode(agent.auto, starter.cap()), false);
+  started.child.reaction = new ReactionPolicy(agent.onAsk);
   await started.run();
   const v = latestVerdict(c);
   // The named path's absent-groups note rides the route's own answer to the model, so
@@ -1307,9 +1309,10 @@ export function compact(c: Conversation): void {
 // A settings file changed outside the host (src/config/load.ts, the guard) is
 // put to the person as a y/n of its own, in the confirmation's place: yes lays
 // it on the running config, no keeps it off until restart. Never answered by
-// the auto mode — it does not go through `confirmWrite`. A stop or a reset that
-// closes it answers nothing: the next check asks again. Asked between a round's
-// results and the next request (`beforeRequest` waits for it), after a
+// the auto mode — it does not go through `confirmWrite` — and never by an agent file's
+// reaction rule: there is no settings rule, and this path consults none. A stop or a
+// reset that closes it answers nothing: the next check asks again. Asked between a
+// round's results and the next request (`beforeRequest` waits for it), after a
 // `!command` and after a turn — never over another pending y/n or question.
 // The y/n sits in the conversation's one confirmation slot, so a write's y/n and this one
 // never stand together; it closes no panel, and the auto mode never answers it.

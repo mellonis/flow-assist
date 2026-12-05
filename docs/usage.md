@@ -521,6 +521,8 @@ Read the diff, then answer with the findings, worst first. In a code block, brac
   runs).
 - `writes` is `allow`, `ask` or `deny`; without it each write and command waits for your
   y/n (see What it may do).
+- `on-ask` is a JSON list of reaction rules for the run's y/n and question pauses (see
+  How it answers the night's questions).
 - The prompt spells each parameter as `{{name}}`. A `{{name}}` that `params` does not declare is
   an error, and so is a declared parameter the prompt never uses. A value left out of an
   optional parameter is the empty text. Single braces are left alone.
@@ -558,6 +560,31 @@ answers — never `config_set`, an unlisted `web_fetch` or a plugin's `run_comma
 says each one in the log. Wherever the agent is started by name, the file's
 `writes` is what the work gets: its own `writes` argument does not move it. Only your
 file grants `allow`; a model asking for `allow` in a plain task is answered as `ask`.
+
+### How it answers the night's questions
+
+A file may carry `on-ask`, a JSON list of rules that answer the y/n and question pauses
+of its run when nobody is there. Each rule has a `match` and a `do`:
+
+```markdown
+on-ask: [{"match":{"tool":"run_command"},"do":"decline"},{"match":{"kind":"question"},"do":{"answer":"main"}}]
+```
+
+- `match.kind` is `y/n` or `question`. A settings-file question is never a rule's to
+  answer — it is always yours. `match.tool` names a tool exactly; `match.pattern` is a
+  regular expression over the tool's NAME. A rule is scoped by the kind and the tool's
+  name/pattern, never by an argument: there is no key for one, and a pattern never reads
+  one.
+- `do` is `decline`, `accept`, or `{"answer": "…"}`. A rule may always decline. `accept`
+  is only the permission the run's `auto` mode (after `agents.maxAuto`) already gives:
+  beyond it the rule is ignored and the log says so once. An accept never lifts a command
+  without `shell.autoRun`, `web_fetch`, `config_set` or a tool's own write flag.
+- `{"answer": "…"}` answers a question in the run's own voice — redacted as any model
+  text is, and never as you. Use it for a question the file can answer from what it
+  already states.
+- An ask no rule matches is the mode's, and a question nobody answers is the
+  `pipelines.askWaitMs` wait's, exactly as without a file.
+- A bad rule refuses the file by name and line, as any header error does.
 
 ### Which model it runs
 
@@ -1469,11 +1496,13 @@ and drives until it declares its outcome. Its runs are kept in a ledger — laun
 verdict, deferrals — that `pipelineRuns` reads.
 
 A person may take the wheel of a running pipeline by typing into it: the daemon stands
-down and starts no turn of its own while you drive. When you leave — no screen is attached
-and you have said nothing for `pipelines.handbackMs` (five minutes) — the wheel goes back
-to the daemon and the run carries on toward its outcome; what you said stays in the
-conversation as history, never as a command to un-run. Your own `set_outcome` or `/park`
-ends the pipeline for good. **The wheel hand-back is fresh — takeover is experimental.**
+down and starts no turn of its own while you drive. The wheel turns on a message you type
+(`send`/`enqueue`); a `resume` from another client is data, not a takeover. When you leave
+— no screen is attached and you have said nothing for `pipelines.handbackMs` (five
+minutes) — the wheel goes back to the daemon and the run carries on toward its outcome;
+what you said stays in the conversation as history, never as a command to un-run. Your own
+`set_outcome` or `/park` ends the pipeline for good. **The wheel hand-back is fresh —
+takeover is experimental.**
 
 ## Acting on a session from outside: `resume` and `post`
 

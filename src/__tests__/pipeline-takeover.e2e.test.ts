@@ -86,6 +86,31 @@ function clockSeam() {
   };
 }
 
+test("a declared run is never relabelled as a person's", async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'the daemon declared' } }],
+    // The turn stays open past the declaration: a person's word can land here.
+    [{ hold: true }, { text: 'Done.' }],
+    [{ text: 'Done.' }],
+  );
+  const { rig, brain, client } = brainOn(model);
+  agentFile('takeover-declared');
+
+  const out = await client.pipelineLaunch(spec('takeover-declared', rig.root, 'takeover-declared-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  const c = brain.registry.bySession(out.sessionId)!;
+  // The run has declared its outcome and is still in its own turn: the word is history.
+  await rig.until(() => !!c.outcome && model.held);
+  await client.send(out.sessionId, 'After the declaration.');
+  model.release();
+  await rig.until(() => !!rowOf('takeover-declared-1'));
+
+  // The verdict already says who drove: a message after the declaration does not make the
+  // run a person's, and the row keeps the daemon's own word.
+  expect(rowOf('takeover-declared-1')!.driver).toBe('auto');
+});
+
 test("a person's word takes the wheel and the daemon stands down", async () => {
   const model = new ScriptedModel();
   model.script(
