@@ -1,12 +1,23 @@
 // The log and the help, as a person meets them.
 import { afterEach, expect, test } from 'bun:test';
 import { ScriptedModel, bootApp, settle } from './helpers/scripted';
+import { keyGlyph } from '../playback/keys.js';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
 afterEach(() => { globalThis.fetch = realFetch; });
 
 const footer = (ui: { backend: { lastFrame: string } }) => ui.backend.lastFrame.split('\n').filter((r) => r.trim()).at(-1) ?? '';
+
+// One log line per terminal row (`wrap: 'truncate'`), each line naming its own index,
+// so a frame says which rows of the log it shows and how the window moved.
+const logEntry = (i: number) => `log-${String(i).padStart(3, '0')} entry`;
+const fillLog = (ui: { services: { pushLog: (line: string) => void } }, n = 40) => {
+  for (let i = 0; i < n; i++) ui.services.pushLog(logEntry(i));
+};
+const shown = (frame: string): number[] => [...frame.matchAll(/log-(\d{3})\b/g)].map((m) => Number(m[1]));
+const topLine = (frame: string): number | null => { const s = shown(frame); return s.length ? Math.min(...s) : null; };
+const bottomLine = (frame: string): number | null => { const s = shown(frame); return s.length ? Math.max(...s) : null; };
 
 test('the footer says `L` opens the log — and stops saying it while the log is open', async () => {
   const ui = await bootApp(new ScriptedModel(), 100, 26);
@@ -79,4 +90,84 @@ test(':help shows keys and commands, inside the screen, each command once', asyn
   await ui.press('escape');
   expect(ui.backend.lastFrame).not.toContain('╭─ Help');
   ui.app.unmount();
+});
+
+test('the wheel scrolls the log window, a flick runs its count', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  fillLog(ui);
+  await ui.press('L');
+  expect(ui.backend.lastFrame).toContain('╭─ Log');
+  const before = topLine(ui.backend.lastFrame);
+  expect(before).not.toBeNull();
+  // The key carries the run length as `count`: one notch is one wheel step (3 rows),
+  // a flick runs the step once per notch — 9 rows here, not 3.
+  ui.backend.press({ name: 'wheelup', count: 3 });
+  await settle();
+  expect(before! - topLine(ui.backend.lastFrame)!).toBe(9);
+  ui.backend.press({ name: 'wheeldown', count: 3 });
+  await settle();
+  expect(topLine(ui.backend.lastFrame)).toBe(before);
+  ui.app.unmount();
+});
+
+test("every key the log's hint row advertises acts", async () => {
+  // The hint is an exact string; every key it names does what its label says — and
+  // at the STEP the label names: the arrows a line, the page keys a page.
+  const CAP = { upDown: `${keyGlyph('up')}${keyGlyph('down')}`, page: `${keyGlyph('pageup')}/${keyGlyph('pagedown')}`, esc: keyGlyph('escape') };
+  const hint = `${CAP.upDown} a line · ${CAP.page} a page · the wheel · Home/End · ${CAP.esc} close`;
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  fillLog(ui);
+  await ui.press('L');
+  expect(ui.backend.lastFrame).toContain(hint);
+  const start = topLine(ui.backend.lastFrame)!;
+  expect(start).toBeGreaterThan(0); // the window rests at the newest lines
+  // One terminal row per log line, so the window's height in rows is on screen.
+  const windowRows = bottomLine(ui.backend.lastFrame)! - start + 1;
+  await ui.press('up');
+  expect(topLine(ui.backend.lastFrame)).toBe(start - 1); // ↑ — one line toward the older
+  await ui.press('down');
+  expect(topLine(ui.backend.lastFrame)).toBe(start); // ↓ — one line back
+  await ui.press('pageup');
+  // PgUp — a page toward the older: the box's page, one row of context kept.
+  expect(topLine(ui.backend.lastFrame)).toBe(start - (windowRows - 1));
+  await ui.press('pagedown');
+  expect(topLine(ui.backend.lastFrame)).toBe(start); // PgDn — a page back
+  await ui.press('home');
+  expect(topLine(ui.backend.lastFrame)).toBe(0); // Home — the first line
+  await ui.press('end');
+  expect(topLine(ui.backend.lastFrame)).toBe(start); // End — the newest line, at the bottom
+  expect(bottomLine(ui.backend.lastFrame)).toBe(39);
+  await ui.press('escape');
+  expect(ui.backend.lastFrame).not.toContain('╭─ Log'); // Esc closes
+  ui.app.unmount();
+});
+
+test('the empty log keeps its message, and a 3-row frame shows a scrollbar without crashing', async () => {
+  // Wide enough for the whole empty message on its one row.
+  const ui = await bootApp(new ScriptedModel(), 130, 22);
+  await ui.press('L');
+  expect(ui.backend.lastFrame).toContain('Nothing has happened yet — tool calls, background tasks and errors land here.');
+  await ui.press('escape');
+  ui.app.unmount();
+
+  // A terminal this short leaves the frame a window of three rows, scrollbar included.
+  const tiny = await bootApp(new ScriptedModel(), 60, 13);
+  fillLog(tiny);
+  await tiny.press('L');
+  const rows = tiny.backend.lastFrame.split('\n');
+  const at = rows.findIndex((r) => r.includes('╭─ Log'));
+  expect(at).toBeGreaterThanOrEqual(0);
+  const end = rows.slice(at).findIndex((r) => r.includes('╰'));
+  const box = rows.slice(at, at + end + 1);
+  expect(box.filter((r) => /log-\d{3}/.test(r)).length).toBe(3);
+  expect(box.join('\n')).toMatch(/[█│]/);
+  tiny.app.unmount();
+
+  // A huge terminal: the frame is as tall as what it holds, and nothing divides by zero.
+  const huge = await bootApp(new ScriptedModel(), 100, 120);
+  fillLog(huge);
+  await huge.press('L');
+  expect(huge.backend.lastFrame).toContain('╭─ Log · 40');
+  expect(shown(huge.backend.lastFrame).length).toBe(40);
+  huge.app.unmount();
 });

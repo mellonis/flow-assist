@@ -821,15 +821,14 @@ test('chat footer omits the bg-count indicator when none are running', async () 
 });
 
 test('the log is as tall as what it holds, says when, and makes a failure stand out', async () => {
-  const backend = new TestBackend(90, 30);
+  // Wide enough for the whole hint row — the frame is 7/10 of the terminal.
+  const backend = new TestBackend(100, 30);
   const handle = await render(
     h(renderLogModal, {
-      width: 90,
+      width: 100,
       height: 30,
       theme: { base: { danger: 'red' }, log: { bg: undefined } },
       logs: ['10:00:01 [chat] hi → 2 chars', '10:00:02 ⚠ glab failed: not installed', '10:00:03 [round 0] finish=stop'],
-      logModalRows: 17,
-      logScroll: 0,
     }),
     backend,
   );
@@ -857,17 +856,18 @@ test('the log is as tall as what it holds, says when, and makes a failure stand 
 
 test('an empty log says what will land in it', async () => {
   const backend = new TestBackend(90, 24);
-  const handle = await render(h(renderLogModal, { width: 90, height: 24, theme: {}, logs: [], logModalRows: 10, logScroll: 0 }), backend);
+  const handle = await render(h(renderLogModal, { width: 90, height: 24, theme: {}, logs: [] }), backend);
   expect(backend.lastFrame).toContain('Nothing has happened yet');
   handle.unmount();
 });
 
 test('a long log says where you are and how to move', async () => {
-  const backend = new TestBackend(90, 24);
+  // Wide enough for the whole hint row — the frame is 7/10 of the terminal.
+  const backend = new TestBackend(100, 24);
   const logs = Array.from({ length: 40 }, (_, i) => `10:00:${String(i).padStart(2, '0')} line ${i + 1}`);
-  const handle = await render(h(renderLogModal, { width: 90, height: 24, theme: {}, logs, logModalRows: 10, logScroll: 0 }), backend);
-  expect(backend.lastFrame).toContain('Log · 31–40 of 40');
-  expect(backend.lastFrame).toMatch(/scroll · Home\/End · Esc close/);
+  const handle = await render(h(renderLogModal, { width: 100, height: 24, theme: {}, logs }), backend);
+  expect(backend.lastFrame).toContain('Log · 40');
+  expect(backend.lastFrame).toContain(`${keyGlyph('up')}${keyGlyph('down')} a line · ${keyGlyph('pageup')}/${keyGlyph('pagedown')} a page · the wheel · Home/End · ${keyGlyph('escape')} close`);
   handle.unmount();
 });
 

@@ -1,5 +1,5 @@
 // Plugin «log»: the log modal (the host's last messages). Self-sufficient: owns
-// its state (open/closed, scroll) and input. Its state lives in `ui.useState`
+// its state (open/closed) and input. Its state lives in `ui.useState`
 // (a plugin may not import react directly), and `addTrigger` is taken from the
 // host's registry.
 
@@ -32,11 +32,14 @@ export function buildLogPlugin({ renders, config, make }: BuildLogParams): Plugi
     },
     views: { log: renders.log },
     components: {
-      // The log modal — fully self-sufficient: owns its state (open/closed, scroll)
-      // and input. Opened by the host via host.store.log.openLog() (from the monolithic
-      // dispatcher keys.log), closed by l/q/Esc, paged by ↑↓/PgUp/PgDn/Home/End.
-      // Registers a consumer: priority 100 when open, 0 otherwise — so a closed modal
-      // intercepts nothing, while an open one eats input like the monolithic branch.
+      // The log modal — fully self-sufficient: owns its state (open/closed) and input.
+      // Opened by the host via host.store.log.openLog() (from the monolithic dispatcher
+      // keys.log), closed by l/q/Esc. The window scrolls on flowtty's ScrollBox — the
+      // wheel and PgUp/PgDn are the box's own, ↑/↓/Home/End the window view's — and
+      // every one of them is heard before this handler is ever asked, so the handler
+      // consumes only the closing keys and leaves every scrolling key alone. Registers
+      // a consumer: priority 100 when open, 0 otherwise — so a closed modal intercepts
+      // nothing, while an open one eats input like the monolithic branch.
       log: (api) => {
         const { ui, host } = api as PluginApi;
         return function LogModal() {
@@ -44,7 +47,7 @@ export function buildLogPlugin({ renders, config, make }: BuildLogParams): Plugi
           // Inline of the tracker's useLog hook: the plugin may not import react, so
           // it reads `ui.useState` instead. `pushLog` is the host's (host.services), so
           // the log-tick re-render channel lives on the host side — here we keep only
-          // the modal/scroll state.
+          // the modal state.
           const [logModal, setLogModalState] = ui.useState(false);
           // What the footer reads (`store.log.open`) is patched HERE, synchronously: the
           // host draws its footer before this component re-renders, so a value assigned
@@ -56,37 +59,35 @@ export function buildLogPlugin({ renders, config, make }: BuildLogParams): Plugi
             // …and the host is told, or its footer keeps the hint of the state before.
             host.notify();
           };
-          const [logScroll, setLogScroll] = ui.useState(0);
-          const logs = ((host.services as Record<string, { length: number } | undefined>).logs ?? []) as { length: number }[];
-          const logModalRows = Math.max(3, Math.floor(height * 0.7) - 4);
           host.useInputHandler({
             mode: 'consume',
             priority: (ui) => ui.cmdOpen ? 0 : (logModal ? 100 : 0),
             handler: (key) => {
               if (!logModal) return false;
-              const maxScroll = Math.max(0, (logs ?? []).length - logModalRows);
               // Closed by the key that opened it — whatever `log` is bound to now, not a
               // letter written here — and by q / Esc.
               const mine = ([] as string[]).concat(host.keys.log ?? []);
-              if (mine.includes(key.name) || key.name === 'q' || key.name === 'escape') setLogModal(false);
-              if (key.name === 'up') setLogScroll(s => Math.min(s + 1, maxScroll));
-              if (key.name === 'down') setLogScroll(s => Math.max(0, s - 1));
-              if (key.name === 'pageup') setLogScroll(s => Math.min(s + logModalRows, maxScroll));
-              if (key.name === 'pagedown') setLogScroll(s => Math.max(0, s - logModalRows));
-              if (key.name === 'home') setLogScroll(maxScroll);
-              if (key.name === 'end') setLogScroll(0);
-              return true;
+              if (mine.includes(key.name) || key.name === 'q' || key.name === 'escape') {
+                setLogModal(false);
+                return true;
+              }
+              // Every scrolling key passes: the act reaches the window's ScrollBox
+              // (the wheel, PgUp/PgDn) or its handle (↑/↓/Home/End) beneath.
+              return false;
             },
           });
           // Publish the API to the host so it can open the modal from the monolith.
           (host.store as Record<string, any>).log = {
             ...((host.store as Record<string, any>).log ?? {}),
-            openLog: () => { setLogScroll(0); setLogModal(true); host.notify(); },
+            openLog: () => { setLogModal(true); host.notify(); },
           };
           // Trigger-open: the plugin itself knows `l` opens the log, not the host.
-          addTrigger({ host, action: 'log', isOpen: () => logModal, open: () => { setLogScroll(0); setLogModal(true); host.notify(); } });
-          if (!logModal) return null;
-          return (host.viewRegistry.log as (p: Record<string, unknown>) => unknown)({ width, height, theme: host.config.theme, logs: (host.services as Record<string, unknown>).logs, logModalRows, logScroll });
+          addTrigger({ host, action: 'log', isOpen: () => logModal, open: () => { setLogModal(true); host.notify(); } });
+          // The view runs on every render whatever is open — its hooks (the window's
+          // ScrollBox handle and metrics) keep one order — and what it returns is the
+          // tree the open modal shows.
+          const tree = (host.viewRegistry.log as (p: Record<string, unknown>) => unknown)({ width, height, theme: host.config.theme, logs: (host.services as Record<string, unknown>).logs });
+          return logModal ? tree : null;
         };
       },
     },

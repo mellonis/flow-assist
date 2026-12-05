@@ -53,6 +53,7 @@ import {
   Shimmer,
   Text,
   useHover,
+  useInput,
   layoutMarkdown,
   layoutMarkdownDetailed,
   caretPosition,
@@ -4185,32 +4186,54 @@ export function renderLogModal({
   height,
   theme,
   logs,
-  logModalRows,
-  logScroll,
 }: {
   width: number;
   height: number;
   theme: Theme | undefined;
   logs: string[];
-  logModalRows: number;
-  logScroll: number;
 }) {
+  // The window is one ScrollBox: PgUp/PgDn and the wheel are the box's own, and
+  // ↑/↓/Home/End are this view's (`useInput` below) — one scroll engine under every
+  // key the hint names. The plugin calls this view on every render whatever is open,
+  // so these hooks keep one order: the box lives only in the tree the open modal shows.
+  const box = useRef<ScrollBoxHandle | null>(null);
+  const metrics = useRef<ScrollMetrics | null>(null);
+  // The window opens on the newest entries and rests there until the person scrolls.
+  // `onMetrics` fires once after mount with the box's final measure, which is what
+  // `scrollToEnd` needs to land on the last row.
+  const landed = useRef(false);
+  const see = (x: ScrollMetrics) => {
+    metrics.current = x;
+    if (!landed.current && box.current) {
+      landed.current = true;
+      box.current.scrollToEnd();
+    }
+  };
+  // A closed window has no box mounted; the next open lands at the end again.
+  useEffect(() => { if (!box.current) landed.current = false; });
+  // The arrows and the ends, one row or one end per press — never while a modifier is
+  // held (a chord is a different key). Unmounted box, no act and no key consumed:
+  // a closed log hears nothing.
+  useInput((key) => {
+    if (!box.current || !metrics.current || key.ctrl || key.meta || key.shift) return;
+    if (key.name === 'up') { box.current.scrollTo(Math.max(0, metrics.current.scrollTop - 1)); return true; }
+    if (key.name === 'down') { box.current.scrollTo(Math.min(metrics.current.maxScrollTop, metrics.current.scrollTop + 1)); return true; }
+    if (key.name === 'home') { box.current.scrollToStart(); return true; }
+    if (key.name === 'end') { box.current.scrollToEnd(); return true; }
+    return;
+  });
   const m = theme?.log ?? {};
-  const total = logs.length;
-  const maxScroll = Math.max(0, total - logModalRows);
-  const scroll = Math.min(logScroll, maxScroll);
-  const start = Math.max(0, total - logModalRows - scroll);
-  const visible = logs.slice(start, start + logModalRows);
-  const more = total > visible.length;
-  const title = more ? `Log · ${start + 1}–${start + visible.length} of ${total}` : total ? `Log · ${total}` : 'Log';
+  const title = logs.length ? `Log · ${logs.length}` : 'Log';
   return h(Box, overlay(width, height),
     // As tall as what it holds: a fixed frame would leave two lines sitting in a box made for forty.
-    h(Box, frame(m, title, { width: Math.max(40, Math.floor(width * 0.7)), paddingY: 1, gap: 1 }),
-      h(Box, { flexDirection: 'column' },
-        visible.length
-          ? visible.map((line, index) => h(Box, { key: start + index, flexDirection: 'row' }, logLine(line, m, theme?.base?.danger, theme?.chat?.bgAccent)))
+    h(Box, frame(m, title, { width: Math.max(40, Math.floor(width * 0.7)), maxHeight: height - 4, paddingY: 1, gap: 1 }),
+      // The lines scroll inside the frame; the scrollbar is how a person learns the
+      // log goes on above and below. Each line keeps its own row and its own colour.
+      h(ScrollBox, { flexGrow: 1, flexShrink: 1, flexDirection: 'column', scrollbar: true, ref: box, onScroll: (_o: number, x: ScrollMetrics) => see(x), onMetrics: see },
+        logs.length
+          ? logs.map((line, index) => h(Box, { key: index, flexDirection: 'row' }, logLine(line, m, theme?.base?.danger, theme?.chat?.bgAccent)))
           : h(Text, { dim: true }, 'Nothing has happened yet — tool calls, background tasks and errors land here.')),
-      h(Text, { dim: true, selectable: false }, `${more ? `${CAP.upDown} ${CAP.page} scroll · Home/End · ` : ''}${CAP.esc} close`),
+      h(Text, { dim: true, selectable: false }, `${CAP.upDown} a line · ${CAP.page} a page · the wheel · Home/End · ${CAP.esc} close`),
     ),
   );
 }
