@@ -33,6 +33,7 @@ import { bindingGlyph } from '../playback/keys.js';
 import { toolArgsError } from '../assistant/tool-args.js';
 import { sanitizeGroupDescription } from '../assistant/tool-loading.js';
 import { cutStep } from '../cells.js';
+import { parseScreenId } from './screen-id.js';
 import { inBackgroundWork, inUnattachedWork, workOwner, type WorkOwner } from './background-work.js';
 
 // One screen as a plugin declares it.
@@ -166,8 +167,7 @@ const noPluginLoaded = (name: string) => `no plugin ${said(name, 40)} is loaded`
 // it), a bare name is its caller's — or its own, when there is no caller (`ui_open`).
 const pluginNameOf = (from: string | null, screen: string): string => {
   const raw = String(screen ?? '').trim();
-  const at = raw.indexOf(':');
-  return at > 0 ? raw.slice(0, at) : from ?? raw;
+  return parseScreenId(raw)?.plugin ?? from ?? raw;
 };
 function screenRules(d: ScreenRuleDeps): {
   usable: (p: Plugin) => boolean;
@@ -191,9 +191,9 @@ function screenRules(d: ScreenRuleDeps): {
   };
   const resolve = (from: string | null, screen: string): Resolved | string => {
     const raw = String(screen ?? '').trim();
-    const at = raw.indexOf(':');
-    const pluginName = at > 0 ? raw.slice(0, at) : from;
-    const name = at > 0 ? raw.slice(at + 1) : raw;
+    const id = parseScreenId(raw);
+    const pluginName = id ? id.plugin : from;
+    const name = id ? id.screen : raw;
     if (!pluginName) return 'name the plugin as well: <plugin>:<screen>';
     const no = pluginRefusal(pluginName);
     if (no) return no;
@@ -245,8 +245,8 @@ export function promptBlockOf(d: ScreenRuleDeps & { keys: Record<string, string[
 // model reads instead. The two doors share it, so a refusal says the same thing.
 function uiOpenTarget(pluginRefusal: (name: string) => string | null, plugins: Plugin[], nameIn: string): { key: string } | { text: string } {
   const raw = String(nameIn ?? '').trim();
-  const at = raw.indexOf(':');
-  const pluginName = at > 0 ? raw.slice(0, at) : raw;
+  const id = parseScreenId(raw);
+  const pluginName = id ? id.plugin : raw;
   const no = pluginRefusal(pluginName);
   if (no) return { text: `Not opened: ${no}.` };
   const plugin = plugins.find((p) => p.name === pluginName)!;
@@ -254,7 +254,7 @@ function uiOpenTarget(pluginRefusal: (name: string) => string | null, plugins: P
   const tools = [...new Set(screensOf(plugin).flatMap(([, s]) => s.tools ?? []))];
   const own = tools.length ? ` — its screens open with its own tools: ${tools.join(', ')}` : '';
   if (!entry) return { text: `Not opened: ${pluginName} has no screen ui_open can open${own || ' — the person opens it with its key'}.` };
-  if (at > 0 && raw.slice(at + 1) !== entry[0]) return { text: `Not opened: ui_open opens ${pluginName}'s entry screen (${entry[0]})${own}.` };
+  if (id && id.screen !== entry[0]) return { text: `Not opened: ui_open opens ${pluginName}'s entry screen (${entry[0]})${own}.` };
   const required = (entry[1].params as { required?: unknown } | undefined)?.required;
   if (Array.isArray(required) && required.length) return { text: `Not opened: ${pluginName}'s entry screen needs ${required.join(', ')}${own}.` };
   return { key: `${pluginName}:${entry[0]}` };

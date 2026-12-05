@@ -4297,7 +4297,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // read from the refs at the moment it is asked.
             // The draft counts while the chat has the keys: folded away, or with the keys on
             // the plugin's side, nobody is typing into it.
-            busy: () => snap.busy !== null, typing: () => focusedRef.current && inputRef.current.trim() !== '', asking: () => !!snap.pendingConfirm || !!snap.pendingQuestion };
+            busy: () => snap.busy !== null, typing: () => focusedRef.current && inputRef.current.trim() !== '', asking: () => !!snap.pendingConfirm || !!snap.pendingQuestion,
+            // The host panels drawn over the conversation — the session picker, the work
+            // picker, the pager — what `ui.modalActive` counts (src/runtime/app.tsx): a
+            // host panel has the keyboard while drawn. A picker a drawn y/n or question
+            // stands over is not the one on screen.
+            pickerUp: !!pickerRef.current && !snap.pendingConfirm && !snap.pendingQuestion,
+            workUp: !!panelRef.current && !snap.pendingConfirm && !snap.pendingQuestion,
+            pagerUp: !!pagerShownRef.current };
           // A host-reachable channel to put a message into the chat from OUTSIDE (a
           // plugin's), into the session on screen. Registered per render (idempotent). This
           // one writes the assistant's OWN services view — every OTHER plugin's view would
@@ -4305,11 +4312,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // binding the App gives `services.postToChat` (src/runtime/app.tsx), which asks
           // this store's `post`.
           (host.services as Record<string, any>).postToChat = (text: string) => { void client.post(pluginHome(), text); };
-          // While the chat has the keyboard it owns every key: above a modal's
-          // catch-all (100 — the log, the help, a plugin's own), for the keyboard
-          // follows the pointer's last press and a press in the chat keeps it — `L`
-          // types into the field while the log reads on beside it. Below the reminder
-          // banner (200): its Esc dismisses it first, whatever is below.
+          // The chat is one consumer among the host's: above a plugin's own trigger (10),
+          // below a DRAWN host modal (180 — the log, the help) and below the reminder
+          // banner (200), whose Esc dismisses it first whatever is below. Over this
+          // focused field the modal keeps Esc alone — it closes the modal and the
+          // keyboard stays with the typing — and every letter is the field's: `L` types
+          // into the field while the log reads on beside it. The modal's window hears
+          // its own scroll keys before any handler.
           host.useInputHandler({
             mode: 'consume',
             // Docked with the plugin at the keys, the chat asks for none — only for what

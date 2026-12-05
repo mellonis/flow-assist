@@ -5,7 +5,7 @@
 // the wiring too. React rendering is not asserted here (the e2e tests draw it).
 
 import { expect, test } from 'bun:test';
-import { twoPhaseDispatch } from '../app';
+import { modalActiveOf, twoPhaseDispatch } from '../app';
 import { partitionInput, runConsumers } from '../../loader/registry';
 
 test('twoPhaseDispatch runs observers first, never consuming; consumers short-circuit', () => {
@@ -73,4 +73,22 @@ test('runConsumers stops at the first strict-true handler (host-race semantics)'
   ];
   expect(runConsumers(consumers as never, {})).toBe(true);
   expect(hits).toBe(1);
+});
+
+// `ui.modalActive` counts a drawn host modal — the help, the log — or a host panel
+// with the keyboard: the session picker, the work picker, the pager. Its readers are
+// the trigger gates: a trigger key opens nothing over one.
+test('modalActive counts the help, the log and the host panels while drawn', () => {
+  expect(modalActiveOf({}, false)).toBe(false);
+  expect(modalActiveOf({ log: { open: true } }, false)).toBe(true);
+  expect(modalActiveOf({ help: { helpModal: true } }, false)).toBe(true);
+  expect(modalActiveOf({ chat: { pickerUp: true } }, false)).toBe(true);
+  expect(modalActiveOf({ chat: { workUp: true } }, false)).toBe(true);
+  expect(modalActiveOf({ chat: { pagerUp: true } }, false)).toBe(true);
+  // The runtime's own panel has the keyboard while drawn, as the chat's panels do.
+  expect(modalActiveOf({}, true)).toBe(true);
+  // A closed modal and an empty room claim nothing.
+  expect(modalActiveOf({ log: { open: false }, help: { helpModal: false }, chat: {} }, false)).toBe(false);
+  // A picker a drawn y/n or question stands over is not the one on screen.
+  expect(modalActiveOf({ chat: { pickerUp: false, workUp: false, pagerUp: false } }, false)).toBe(false);
 });

@@ -393,6 +393,20 @@ export function pluginHasKeyboard(store: Record<string, unknown>, ui: { cmdOpen?
   return !(s.chat?.open && s.chat.focus !== 'plugin');
 }
 
+// Whether a host modal is drawn (`ui.modalActive`): the help, the log, or a host panel
+// with the keyboard — the session picker, the work picker, the pager. While one is
+// drawn its Esc reaches it first whatever the chat focus, and at its own door its
+// letters close it (the modals' consumers sit above the chat's); a trigger key opens
+// nothing over it (src/loader/registry.ts).
+export function modalActiveOf(store: Record<string, unknown>, hostPanel: boolean): boolean {
+  const s = store as {
+    log?: { open?: boolean };
+    help?: { helpModal?: boolean };
+    chat?: { pickerUp?: boolean; workUp?: boolean; pagerUp?: boolean };
+  };
+  return hostPanel || !!s.log?.open || !!s.help?.helpModal || !!s.chat?.pickerUp || !!s.chat?.workUp || !!s.chat?.pagerUp;
+}
+
 // How often a console line may redraw the App (see `consoleLog` in renderApp) — the
 // chat's own rate for a view that updates fast.
 const CONSOLE_REDRAW_MS = 200;
@@ -850,6 +864,9 @@ export async function renderApp(
     const apiMap = useRef<Record<string, PluginApi>>({}).current;
     live.apis = apiMap;
     live.store = hostBase.store;
+    // What `ui.modalActive` counts is drawn — a host modal, or a host panel holding the
+    // keyboard — recomputed every render, as the states it reads live in the stores.
+    ui.modalActive = modalActiveOf(hostBase.store, !!ui.hostPanel);
     // The plugins whose `chatContext` threw and was logged — once each, for the run.
     const contextFailed = useRef(new Set<string>()).current;
     // Built per plugin, once: a plugin that joins after the first frame gets its own on

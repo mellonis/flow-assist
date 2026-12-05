@@ -372,6 +372,35 @@ test('Esc closes the one Help modal and gives the keyboard back to where it was'
   ui.app.unmount();
 });
 
+// The same promise with the CHAT as the key holder: the chat's focus never eats a host
+// modal's keys. The modal's own keys — its closing keys and the ones its hint row
+// advertises — reach it first whatever the chat focus, and what is none of them goes on
+// into the field, so the typing and the reading survive together.
+test('a host modal keeps its own keys while the chat holds the keyboard: Esc closes the help, typing goes on', async () => {
+  const g = guest({ take: ['z'] });
+  const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: 'panel' });
+  await ui.press('F');
+  await press(ui, CTRL_RIGHT_BRACKET);
+  await ui.press(':');
+  await ui.type('help');
+  await ui.press('return');
+  await settle();
+  expect(helpModals(ui)).toBe(1);
+  // The chat takes the keys with the help still up (Ctrl+]) — the state the flake
+  // family lives in. Esc is the help's, wherever the keyboard is.
+  await press(ui, CTRL_RIGHT_BRACKET);
+  await ui.press('escape');
+  await settle();
+  expect(helpModals(ui)).toBe(0);
+  // The keyboard is with its holder after the close: the next character types into the
+  // field, and the plugin hears none of it.
+  await ui.type('z');
+  await settle();
+  expect(ui.backend.lastFrame).toContain('❯ z');
+  expect(g.seen).toEqual([]);
+  ui.app.unmount();
+});
+
 test('a click outside a window closes it and gives the keyboard to the plugin; a press inside keeps the chat', async () => {
   const g = guest({ take: ['z'] });
   const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: 'window' });
@@ -421,6 +450,33 @@ test('the log open takes nothing from a chat the pointer chose: the key types', 
   await ui.press('z');
   expect(ui.backend.lastFrame).toContain('❯ z');
   expect(ui.backend.lastFrame).toMatch(/╭─ Log/);
+  ui.app.unmount();
+});
+
+// A LETTER is the typing's over a host modal: `L` and `q` are the log's close keys at
+// ITS door, and plain text at a focused field — the designed coexistence ("`L` types
+// into the field while the log reads on beside it") written as a pin. Esc is the one
+// key the modal keeps over the typing: it closes the log and leaves the sentence be.
+test('letters type into a focused chat while the log reads on — `L` and `q` never close it over the typing', async () => {
+  const g = guest({ take: ['z'] });
+  const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: 'panel' });
+  await ui.press('F');
+  // The log's own door: the keys to the plugin, where `L` opens (and would close) it.
+  await press(ui, CTRL_RIGHT_BRACKET);
+  await ui.press('L');
+  expect(ui.backend.lastFrame).toMatch(/╭─ Log/);
+  // The chat takes the keys and the log reads on beside it.
+  await press(ui, CTRL_RIGHT_BRACKET);
+  await ui.type('Lq');
+  await settle();
+  expect(ui.backend.lastFrame).toContain('❯ Lq');
+  expect(ui.backend.lastFrame).toMatch(/╭─ Log/);
+  // Esc closes the log over the typing and the keyboard stays with its holder: the
+  // sentence the letters joined is still there, untouched.
+  await ui.press('escape');
+  await settle();
+  expect(ui.backend.lastFrame).not.toMatch(/╭─ Log/);
+  expect(ui.backend.lastFrame).toContain('❯ Lq');
   ui.app.unmount();
 });
 

@@ -3,6 +3,7 @@
 // (ctx); there are almost no view components: the host keeps only the `help`
 // modal and `views.help` — a plugin brings its own views.
 
+import { chatHoldsKeys } from '../loader/registry.js';
 import type { Make } from '../loader/plugin.js';
 import type { Plugin } from '../loader/plugin.js';
 import type { PluginApi } from '../runtime/plugin-api.js';
@@ -52,8 +53,10 @@ export function buildCorePlugin({ renders, config, make }: BuildCoreParams): Plu
     },
     components: {
       // Help — a self-sufficient modal on core: owns its state and input. Opened by
-      // the :help command (via ctx.setHelpModal), closed by Esc/Enter/q/l. It is a
-      // consumer: priority 100 when open, 0 otherwise.
+      // the :help command (via ctx.setHelpModal). Esc closes it wherever the keyboard
+      // is; `q` closes it at its own door, while a letter at the focused chat's field
+      // stays the field's. It is a consumer: 180 when open (over the chat's 150, under
+      // the reminder's 200), 0 otherwise.
       help: (api) => {
         const { ui, host } = api as PluginApi;
         return function HelpModal() {
@@ -71,11 +74,23 @@ export function buildCorePlugin({ renders, config, make }: BuildCoreParams): Plu
           else openedHints.current ??= (host.services as unknown as HostServices).keycapHints?.() ?? [];
           host.useInputHandler({
             mode: 'consume',
-            priority: (ui) => ui.cmdOpen ? 0 : (helpModal ? 100 : 0),
+            // 180 while the help draws: above the chat's 150, so Esc reaches the help
+            // first whatever the chat focus, and below the reminder's 200, whose Esc
+            // dismisses it first. A closed modal intercepts nothing (0).
+            priority: (ui) => ui.cmdOpen ? 0 : (helpModal ? 180 : 0),
             handler: (key) => {
               if (!helpModal) return false;
-              // PgUp/PgDn and the wheel are the scroll box's; everything else is swallowed.
-              if (key.name === 'escape' || key.name === 'q') setHelpModal(false);
+              // Esc is the help's over the typing: it closes it wherever the keyboard
+              // is, and the keyboard stays with its holder.
+              if (key.name === 'escape') { setHelpModal(false); return true; }
+              // With the keyboard its own, `q` closes and every other key is the
+              // modal's swallow. With the chat's keys held, what is not Esc is the
+              // typing — `q` is a letter and goes into the field, while the help reads
+              // on above it.
+              if (chatHoldsKeys(host.store)) return false;
+              if (key.name === 'q') { setHelpModal(false); return true; }
+              // PgUp/PgDn and the wheel are the scroll box's — it hears them before this
+              // race.
               return true;
             },
           });
@@ -88,7 +103,7 @@ export function buildCorePlugin({ renders, config, make }: BuildCoreParams): Plu
       // by services.reminder (set by the `remind` tool's timer, cleared by the
       // App-bound dismissReminder). It consumes ONLY the close keys (Esc/Enter) so
       // it never hijacks the keyboard — every other key falls through to whatever
-      // was active. Priority 200 beats the modals (100) so it truly sits on top;
+      // was active. Priority 200 beats the modals (180) so it truly sits on top;
       // the renderer uses zIndex 20 (keycaps is 10) for the same reason.
       reminder: (api) => {
         const { ui, host } = api as PluginApi;

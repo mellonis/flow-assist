@@ -150,6 +150,41 @@ test("every key the log's hint row advertises acts", async () => {
   ui.app.unmount();
 });
 
+// The ring's cap is where a frozen reading place met its one leak: every arrival there
+// takes the oldest row off the head, and rows walk up under an offset that counted them
+// from a top which no longer exists — the place crept one row per arrival. Entries name
+// their own number in full (the 3-digit marks above stop teaching the frame anything at
+// four digits), so the frame says which CONTENT row the window starts on.
+const capEntry = (i: number) => `ring-${i} line`;
+const capTopLine = (frame: string): number | null => {
+  const ns = [...frame.matchAll(/ring-(\d+) line/g)].map((m) => Number(m[1]));
+  return ns.length ? Math.min(...ns) : null;
+};
+
+test('a frozen reading place holds at the ring cap: the top line keeps its content row', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  // The ring full past its cap: what it holds is the newest lines only.
+  for (let i = 0; i < LOG_MAX_LINES + 20; i++) ui.services.log.append(capEntry(i));
+  ui.services.notify();
+  await settle(4);
+  await ui.press('L');
+  await settle(4);
+  expect(ui.backend.lastFrame).toContain('╭─ Log');
+  // One row up from the end: a reading place, frozen — no arrival pulls it along.
+  await ui.press('up');
+  await settle(4);
+  const top = capTopLine(ui.backend.lastFrame)!;
+  expect(top).toBeGreaterThan(0);
+  // Five more lines at the cap: five oldest rows go off the head with them.
+  for (let i = LOG_MAX_LINES + 20; i < LOG_MAX_LINES + 25; i++) ui.services.log.append(capEntry(i));
+  ui.services.notify();
+  await settle(4);
+  // The window still starts at the SAME content row — the drops move the offset with
+  // the rows, or every arrival creeps the place one row on.
+  expect(capTopLine(ui.backend.lastFrame)).toBe(top);
+  ui.app.unmount();
+}, 20_000);
+
 test('the empty log keeps its message, and a 3-row frame shows a scrollbar without crashing', async () => {
   // Wide enough for the whole empty message on its one row.
   const ui = await bootApp(new ScriptedModel(), 130, 22);

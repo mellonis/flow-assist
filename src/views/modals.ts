@@ -4197,6 +4197,17 @@ function logLine(line: string, m: Record<string, string | undefined>, errorColor
   ];
 }
 
+// The log window's title — where the window stands over the whole log: `Log · 1–12 of
+// 40` at the top-most scroll, `Log · 40` when everything fits and there is no window
+// past the fold to count by rows. Before the box has measured — no rows of window yet —
+// it claims nothing at all: `Log` alone.
+export function logTitle(total: number, top: number, rows: number): string {
+  if (!total || rows === 0) return 'Log';
+  return total <= rows
+    ? `Log · ${total}`
+    : `Log · ${Math.min(top + 1, total)}–${Math.min(top + rows, total)} of ${total}`;
+}
+
 export function renderLogModal({
   width,
   height,
@@ -4231,6 +4242,9 @@ export function renderLogModal({
   // what following acts on. A scroll move reports through `onScroll`, not a measure,
   // so it never eats growth.
   const seen = useRef(0);
+  // The rows the ring had dropped from its head at the last hold: at the cap
+  // (`LOG_MAX_LINES`) every new line takes the oldest one with it.
+  const heldDrop = useRef<number | null>(null);
   // Whether the view rides the newest lines. A scroll move sets it from the fresh
   // metrics: `scrollTop >= maxScrollTop` is resting at the end, and only there do new
   // lines pull the view with them. Anywhere else the person's place holds — which the
@@ -4262,6 +4276,19 @@ export function renderLogModal({
     }
     see(x);
   };
+  // Content-anchored hold: a frozen reading place keeps the identity of its first
+  // visible row. The offset counts rows from the top of content that a drop just took
+  // away from above, so without compensation the place creeps one row per arrival at
+  // the ring's cap; the offset drops with the rows. It runs on every draw because at
+  // the cap the row count never moves — no measure says anything happened.
+  useEffect(() => {
+    const dropped = Math.max(0, revision - logs.length);
+    const k = heldDrop.current === null ? 0 : dropped - heldDrop.current;
+    heldDrop.current = dropped;
+    const x = metrics.current;
+    if (!landed.current || !box.current || !x || k <= 0 || follow.current) return;
+    box.current.scrollTo(Math.max(0, x.scrollTop - k));
+  });
   // A closed window has no box mounted; the next open lands at the end again.
   useEffect(() => { if (!box.current) landed.current = false; });
   // The arrows and the ends, one row or one end per press — never while a modifier is
@@ -4276,15 +4303,13 @@ export function renderLogModal({
     return;
   });
   const m = theme?.log ?? {};
-  // The title counts the window's place over the whole log — `1–12 of 40` at the
-  // top-most scroll — and drops to the bare total when everything fits: with no
-  // window past the fold there is nothing left to count by rows.
+  // The title counts the window's place over the whole log (logTitle): `1–12 of 40` at
+  // the top-most scroll, the bare total when everything fits, and `Log` alone until the
+  // box has measured — a count claimed before the measure would say everything fits.
   const total = logs.length;
   const top = view?.top ?? 0;
   const rows = view?.rows ?? 0;
-  const title = !total ? 'Log'
-    : rows === 0 || total <= rows ? `Log · ${total}`
-    : `Log · ${Math.min(top + 1, total)}–${Math.min(top + rows, total)} of ${total}`;
+  const title = logTitle(total, top, rows);
   // Two hint widths, as the family trims its rows: the full line names every step of
   // every key; on a frame too narrow for it the compact line names the keys still —
   // minus the ends, which act at every width. The threshold is the full line's width

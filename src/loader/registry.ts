@@ -312,13 +312,23 @@ export function runConsumers(consumers: InputEntry[], key: InputKey, ui: UiState
 // plugin may open itself via its key. We stay silent in the command line and
 // with monolith modals open — there the same letter
 // means something else (an input field/confirmation). Also silent when the plugin
-// is already open: its input is handled by the base consumer (priority 100), not
+// is already open: its input is handled by the modal's own consumer (above the chat's),
+// not
 // the trigger. `extraGate(ui)` is extra context (only on the board / only on the
 // detail and so on) where the key means exactly this plugin opening.
 export function triggerOpenable(ui: UiState, isOpen: boolean, extraGate: (ui: UiState) => boolean = () => true): boolean {
   if (ui.cmdOpen || ui.modalActive) return false;
   if (isOpen) return false;
   return extraGate(ui);
+}
+
+// Whether the chat is the keyboard's holder (`store.chat` as the chat publishes it):
+// open, and not docked with the keyboard given to the plugin's side. A drawn host modal
+// shares the keyboard with it: Esc reaches the modal first there, and every letter goes
+// on to the field — while the modal's own letters close it and its swallow-all stands
+// where the modal holds the keyboard itself.
+export function chatHoldsKeys(store: { chat?: { open?: boolean; focus?: string } }): boolean {
+  return !!store.chat?.open && store.chat.focus !== 'plugin';
 }
 
 type TriggerHost = {
@@ -335,7 +345,7 @@ type AddTriggerArgs = {
 
 // Registers a trigger-open: while the modal is closed and the context fits, the
 // plugin catches ONLY its key (foreign keys return false — the race continues),
-// opens, and consumes (true). Priority 10 — below an open modal (100), above the
+// opens, and consumes (true). Priority 10 — below a drawn modal (180), above the
 // residual monolith (0). So the host holds no built-in knowledge like "f opens
 // filters" — the plugin registers its own open key itself.
 export function addTrigger({ host, action, isOpen, open, extraGate = () => true }: AddTriggerArgs): void {

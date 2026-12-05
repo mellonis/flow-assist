@@ -706,6 +706,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // where an earlier call's result is found by its id (run_command's
         // stdinFrom, src/assistant/tool-results.ts).
         toolResultHistory: () => c.api,
+        // The daemon's loader facts (src/server/screen-broker.ts) — the host's own
+        // diagnostics, carried for the loop's `tools_load` read alone and kept out of
+        // every tool's ctx (./agent.ts). Absent where the host is not a daemon.
+        daemonSkips: c.deps.daemonSkips,
         // What `refreshProject` read when the directory was last set — `cd`
         // answers from it rather than reading the files a second time.
         projectInstructions: () => c.project,
