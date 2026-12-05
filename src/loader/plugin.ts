@@ -107,7 +107,12 @@ export type Command = {
   // 'chat'`, `say`, `openPanel` — docs/plugins.md, "Commands, keys and the footer"). The
   // chat's own commands keep their names.
   chat?: boolean;
-  run?: (ctx?: unknown, arg?: string) => unknown;
+  // What `run` returns is its answer to the person for a command that cannot act: the
+  // `:` line prints a returned line as its one-line toast, and awaits a promise of one.
+  // A `run` that acted returns nothing — that silence is its success. A throw (or a
+  // rejection) is answered too, never swallowed: `command failed: <name> — <why>` on
+  // the `:` line, the chat's error line in the chat.
+  run?: (ctx?: unknown, arg?: string) => string | void | Promise<string | void>;
 };
 
 // Resolved plugin — `make`'s output. `config` is the plugin's config slice,

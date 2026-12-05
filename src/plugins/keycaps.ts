@@ -11,7 +11,7 @@ import type { PluginApi } from '../runtime/plugin-api.js';
 
 // The app-glue dispatched to by the :keycaps command.
 interface KeycapsCtx {
-  toggleKeycaps?(arg?: string): unknown;
+  toggleKeycaps?(arg?: string): void;
 }
 
 type BuildKeycapsParams = {

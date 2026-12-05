@@ -31,6 +31,7 @@ import {
   composeFooterHints,
   findIn,
   helpFor as helpForRegistry,
+  keycapHints,
   partitionInput,
   runConsumers,
 } from '../loader/registry.js';
@@ -694,6 +695,17 @@ export async function renderApp(
   });
   (services as unknown as HostServices).screens = screens;
   (services as unknown as HostServices).agentPlugins = () => agentPluginsOf(plugins, { builtins: BUILTIN_PLUGINS, disabled: disabledNow, untrusted: site.untrusted });
+  // The key hints the footer composes (src/loader/registry.ts): the plugins' `keycaps`
+  // answers plus the host's own (`x flush cache` where it plays). The help reads them
+  // when it opens and lists the keys of the screen beneath it. A plugin whose keycaps
+  // throws gives nothing, and it is said in the log once per plugin, not per open —
+  // the `chatContext` rule; the line is queued, never written mid-render.
+  const keycapFailed = new Set<string>();
+  (services as unknown as HostServices).keycapHints = () => composeFooterHints(plugins, live.apis, keys, (name, e) => {
+    if (keycapFailed.has(name)) return;
+    keycapFailed.add(name);
+    queueMicrotask(() => services.log.append(`[${name}] keycaps failed: ${e instanceof Error ? e.message : String(e)}`));
+  });
 
   // Shared per-app mutable state (created ONCE; read by the App and the
   // fallback handler so a re-render never resets them).
@@ -1256,6 +1268,13 @@ export async function renderApp(
           openChat: (t?: string) => (hostBase.store as { chat?: { openChat?: (t?: string) => void } } | undefined)?.chat?.openChat?.(t),
         };
         if (cmd?.run) {
+          // What the command answers the person is read from what `run` returns (a
+          // promise of it is awaited) or throws — never swallowed: silence after Enter
+          // reads as a hang. It is said through the same one-line toast `Unknown
+          // command:` speaks in. A `run` that acted returns nothing, and that silence
+          // is its success.
+          const say = (line: string) => { toast.showMessage(redactSecrets(line)); notify(); };
+          const failed = (e: unknown) => say(`command failed: ${cmd.name} — ${e instanceof Error ? e.message : String(e)}`);
           try {
             // A plugin command (`tracker:open`) forwards its `run(ctx, arg)` into a
             // plugin-specific ctx (TrackerCommandCtx). The base ctx carries only
@@ -1265,9 +1284,16 @@ export async function renderApp(
             // nav/modals; the host base closures stay on top (name collisions win
             // for the host — `showMessage` stays the toast, not a plugin no-op).
             const ctxForCmd = commandContextFor(cmd, ctx, apiMap as never);
-            cmd.run(ctxForCmd as never, arg);
-          } catch {
-            // A failing host command must not crash the shell.
+            const out = cmd.run(ctxForCmd as never, arg);
+            if (out && typeof (out as Promise<string | void>).then === 'function') {
+              void (out as Promise<string | void>).then((line) => { if (typeof line === 'string') say(line); }, failed);
+            } else if (typeof out === 'string') {
+              say(out);
+            }
+          } catch (e) {
+            // A throw is an answer too — `command failed:` says why — and never takes
+            // the shell down.
+            failed(e);
           }
         } else {
           // Base commands (BASE_COMMANDS) have no `run` — dispatch by name.
@@ -1469,7 +1495,9 @@ export async function renderApp(
     const surfaceActive = (p: PluginShape): boolean => {
       const kc = (p as Plugin).keycaps;
       const api = apiMap[p.name];
-      return !kc || !api ? true : kc(api).length > 0;
+      // Through `keycapHints`, not the raw hook: a keycaps that throws gives nothing —
+      // its surface simply stays unmounted — and never takes the render down.
+      return !kc || !api ? true : keycapHints([p], apiMap).length > 0;
     };
     const atHome = !overlayComps.some((c) => c.surface && surfaceActive(c.plugin));
 

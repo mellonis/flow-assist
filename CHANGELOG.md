@@ -5,6 +5,17 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **The help lists only the keys that act.** Its key rows are the plugins' `keycaps`
+  answers at the moment `:help` opens — the keys of the screen beneath, each one acting
+  there — while keys that act nowhere here (unbound placeholders like `open` or the
+  diff's own vocabulary) leave the list, and the footnote says the list is scoped.
+- **A `:` command that cannot act says why.** A plugin command's `run` returns the one
+  line that answers the person — printed as the toast `Unknown command:` speaks in — or
+  a promise of one, which is awaited before its line is said; a throw (or a rejection)
+  is answered `command failed: <name> — <why>` instead of closing the line in silence —
+  silence after Enter reads as a hang. A command that did its work returns nothing, and
+  that silent success stays silent.
+
 - **The log window scrolls, and follows new lines until the person reads back.** The
   wheel and the keys its hint names scroll it; resting at the end, new lines pull the
   view with them — scrolled up, the person's place holds — and back at the end

@@ -916,22 +916,140 @@ test('help fits the screen, names the keys, and wraps what it says', async () =>
   expect(frame).toMatch(/F\s+talk to the assistant/);
   expect(frame).toMatch(/L\s+the log/);
   expect(frame).toMatch(/\^s\s+saved sessions/);
-  // A key the host does not act on is not listed as if it worked anywhere.
-  const anywhere = rows.findIndex((r) => r.includes('Keys — anywhere'));
-  const plugins = rows.findIndex((r) => r.includes("on a plugin's own screen"));
-  const open = rows.findIndex((r) => /⏎\s+open/.test(r));
-  const saved = rows.findIndex((r) => /\^s\s+saved sessions/.test(r));
-  expect(saved).toBeGreaterThan(anywhere);
-  expect(saved).toBeLessThan(plugins);
-  expect(anywhere).toBeGreaterThanOrEqual(0);
-  expect(open).toBeGreaterThan(plugins);
-  // An unbound action is not offered at all.
+  // A key the host does not act on is not listed as if it worked anywhere: `open` is
+  // plugin vocabulary — a screen names it through its own answer — and an unbound
+  // action is not offered at all.
+  expect(frame).not.toMatch(/⏎\s+open/);
   expect(frame).not.toContain('disabled');
   expect(frame).not.toContain('undefined');
+  // The lists describe the screen beneath the help — said so in the footnote's words.
+  expect(frame).toContain('more keys appear on their own screens · these are the screen beneath');
   handle.unmount();
 });
 
-test("the diff viewer's keys read as plain words in the help", async () => {
+// The normalized rows of a drawn frame: the frame's borders become spaces and the
+// runs of padding collapse, so a row reads as the hint string behind it (`B board`).
+const innerRows = (frame: string): string[] =>
+  frame.split('\n').map((r) => r.replace(/[│║┃]/g, ' ').replace(/\s+/g, ' ').trim());
+// What one section of the list holds: from just under its heading to the first row
+// naming `stop` below it.
+const sectionRows = (frame: string, heading: string, stop: string[]): string[] => {
+  const rows = innerRows(frame);
+  const at = rows.findIndex((r) => r.includes(heading));
+  const out: string[] = [];
+  if (at < 0) return out;
+  for (let i = at + 1; i < rows.length && !stop.some((s) => rows[i]!.includes(s)); i++) if (rows[i]) out.push(rows[i]!);
+  return out;
+};
+
+test('a garbage hint entry adds no row and never throws', async () => {
+  const backend = new TestBackend(110, 30);
+  const handle = await render(
+    h(renderHelp, {
+      width: 110,
+      height: 30,
+      theme: { base: { bg: undefined } },
+      helpOpen: true,
+      keys: { board: ['B'] },
+      // A number, an object, a string that names no key, an empty string: each
+      // contributes no row, and none of them takes the help down with it.
+      keyHints: [42, { cap: 'B' }, 'notacapstring', '', 'B board'] as unknown as string[],
+    }),
+    backend,
+  );
+  expect(sectionRows(backend.lastFrame, "on a plugin's own screen", ['more keys appear', 'Commands —'])).toEqual(['B board']);
+  handle.unmount();
+});
+
+test('a hint row names a key that is bound — a word that is no cap is no row', async () => {
+  const backend = new TestBackend(110, 30);
+  const handle = await render(
+    h(renderHelp, {
+      width: 110,
+      height: 30,
+      theme: { base: { bg: undefined } },
+      helpOpen: true,
+      // `B` is bound (its cap is `B`); `z` is not — a hint naming it names no key here.
+      keys: { board: ['B'] },
+      keyHints: ['B board', 'z zebra'],
+    }),
+    backend,
+  );
+  expect(sectionRows(backend.lastFrame, "on a plugin's own screen", ['more keys appear', 'Commands —'])).toEqual(['B board']);
+  handle.unmount();
+});
+
+test("the help lists the plugins' keys of the screen beneath — one row per answered hint", async () => {
+  const backend = new TestBackend(110, 40);
+  const handle = await render(
+    h(renderHelp, {
+      width: 110,
+      height: 40,
+      theme: { base: { bg: undefined } },
+      helpOpen: true,
+      commands: COMMANDS,
+      keys: { commandLine: [':'], chat: ['F'], back: ['escape'], board: ['B'], tags: ['t'], prev: ['up'], next: ['down'], open: ['enter'], openBrowser: ['b'] },
+      keyHints: ['B board', 't tags', '⏎ open'],
+    }),
+    backend,
+  );
+  // Exactly what the plugin answered — the rows are the footer's own hint strings.
+  expect(sectionRows(backend.lastFrame, "on a plugin's own screen", ['more keys appear', 'Commands —']))
+    .toEqual(['B board', 't tags', '⏎ open']);
+  // The blank row goes back between the door rows and the plugin key heading; the
+  // footnote keeps its gap.
+  const norm = innerRows(backend.lastFrame);
+  expect(norm[norm.findIndex((r) => r.includes("on a plugin's own screen")) - 1]).toBe('');
+  expect(norm[norm.findIndex((r) => r.includes('more keys appear')) - 1]).toBe('');
+  // The unactioned placeholders leave the global pile: bound here, named by no answer,
+  // they are listed by no screen. A plugin screen that names `open` — like a board's
+  // `⏎ open` above — brings it in through ITS answer.
+  const frame = backend.lastFrame;
+  for (const label of ['previous', 'next', 'open in the browser']) expect(frame).not.toContain(label);
+  handle.unmount();
+});
+
+test('a cap speaks once: the host doors name theirs, and one answer per cap', async () => {
+  const backend = new TestBackend(110, 40);
+  const handle = await render(
+    h(renderHelp, {
+      width: 110,
+      height: 40,
+      theme: { base: { bg: undefined } },
+      helpOpen: true,
+      keys: { chat: ['F'], log: ['L'], board: ['B'] },
+      keyHints: ['F chat', 'L log', 'B board', 'B back'],
+    }),
+    backend,
+  );
+  const frame = backend.lastFrame;
+  // The doors speak for their caps — the same key is not taught twice, in two voices.
+  expect(frame).toMatch(/F\s+talk to the assistant/);
+  expect(frame).not.toContain('F chat');
+  expect(frame).not.toContain('L log');
+  // Among the answers the first cap wins its row.
+  expect(sectionRows(frame, "on a plugin's own screen", ['more keys appear', 'Commands —'])).toEqual(['B board']);
+  handle.unmount();
+});
+
+test('a plugin that answers nothing leaves no rows and no empty header', async () => {
+  const backend = new TestBackend(110, 24);
+  const handle = await render(
+    h(renderHelp, {
+      width: 110,
+      height: 24,
+      theme: { base: { bg: undefined } },
+      helpOpen: true,
+      keys: { chat: ['F'], log: ['L'] },
+      keyHints: [],
+    }),
+    backend,
+  );
+  expect(backend.lastFrame).not.toContain("Keys — on a plugin's own screen");
+  handle.unmount();
+});
+
+test("the diff viewer's keys are not listed from bindings — its own screen names them", async () => {
   const backend = new TestBackend(110, 40);
   const handle = await render(
     h(renderHelp, {
@@ -949,13 +1067,11 @@ test("the diff viewer's keys read as plain words in the help", async () => {
     }),
     backend,
   );
+  // Bound keys are not instructions: here (the help over any other screen) the
+  // viewer's keys act nowhere, so the pile that named them is gone. The panel's own
+  // hint row names them on the screen where they act.
   const frame = backend.lastFrame;
-  // One plain phrase per action — what the ticket calls it, not the camelCase name.
-  for (const label of [
-    'next change', 'previous change', 'next file', 'previous file', 'scroll down', 'scroll up',
-    'page down', 'page up', 'half page down', 'half page up', 'to the first change', 'to the last change',
-    'mark reviewed', 'one file / all files', 'diff source', 'full screen', 'the diff panel', 'close the diff panel',
-  ]) expect(frame).toContain(label);
+  for (const label of ['next change', 'mark reviewed', 'the diff panel', 'close the diff panel']) expect(frame).not.toContain(label);
   expect(frame).not.toContain('diff next');
   expect(frame).not.toContain('diffClose');
   handle.unmount();
@@ -987,16 +1103,22 @@ test('a key remapped to a wide glyph still lines up the label column in help', a
       theme: { base: { bg: undefined } },
       helpOpen: true,
       // `chat` remapped to a wide grapheme; `log` stays a narrow one.
-      keys: { chat: ['笔'], log: ['L'] },
+      keys: { chat: ['笔'], log: ['L'], board: ['B'] },
+      keyHints: ['B board'],
     }),
     backend,
   );
   const rows = backend.lastFrame.split('\n');
   const wideY = rows.findIndex((r) => r.includes('talk to the assistant'));
   const asciiY = rows.findIndex((r) => r.includes('the log'));
+  const hintY = rows.findIndex((r) => /B\s+board/.test(r));
   expect(wideY).toBeGreaterThanOrEqual(0);
   expect(asciiY).toBeGreaterThanOrEqual(0);
+  // An answered hint takes the same two-width row: its cap in the cap column, its
+  // label where every label starts.
+  expect(hintY).toBeGreaterThanOrEqual(0);
   expect(columnOf(backend, wideY, 90, 'talk to the assistant')).toBe(columnOf(backend, asciiY, 90, 'the log'));
+  expect(columnOf(backend, wideY, 90, 'talk to the assistant')).toBe(columnOf(backend, hintY, 90, 'board'));
   handle.unmount();
 });
 
