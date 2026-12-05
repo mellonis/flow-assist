@@ -224,6 +224,10 @@ export interface ConversationDeps {
   // conversation (the daemon's stored upload): read at request-build, ahead of `screen`.
   // Absent — the App's screens are one list for every conversation.
   screenOf?: (c: Conversation) => ContextItem[];
+  // The daemon's loader facts (src/server/screen-broker.ts), the host's own diagnostics:
+  // the `tools_load` refusal words its skip from them. Never a service — a tool's ctx is
+  // handed them for the loop's own read alone. Absent where the host is not a daemon.
+  daemonSkips?: import('../server/screen-broker.js').DaemonSkips;
   afterWrite: () => void;
   notify: () => void;
   showMessage: (text: string) => void;

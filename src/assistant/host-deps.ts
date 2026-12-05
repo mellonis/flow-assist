@@ -7,6 +7,7 @@ import { renderConsole } from './console-view.js';
 import type { Conversation } from './conversation.js';
 import type { ConversationDeps } from './conversation-types.js';
 import type { ContextItem } from './screen-context.js';
+import type { DaemonSkips } from '../server/screen-broker.js';
 import type { ViewRenderers } from './views.js';
 
 export interface DepsSource {
@@ -27,6 +28,12 @@ export interface DepsSource {
   // A conversation's own screen, where the host keeps one per conversation (the daemon's
   // uploaded screen). `services().chatContext` remains the App's one list.
   screenOf?: (c: Conversation) => ContextItem[];
+  // The daemon's loader facts (src/server/screen-broker.ts): when the daemon booted and
+  // why its loader skipped each plugin. The `tools_load` refusal words its skip from them;
+  // they are the host's own diagnostics — never a key on `host.services`, where every key
+  // is a host service a plugin may call. Absent where the host is not a daemon (an
+  // in-process host boots its own world), and the answers are never decorated.
+  daemonSkips?: DaemonSkips;
 }
 
 export function hostDeps(src: DepsSource): ConversationDeps {
@@ -44,6 +51,7 @@ export function hostDeps(src: DepsSource): ConversationDeps {
     viewRenderers: () => (svc().viewRenderers as ViewRenderers | undefined) ?? { console: renderConsole },
     screen: () => { try { return (svc().chatContext as (() => ContextItem[]) | undefined)?.() ?? []; } catch { return []; } },
     ...(src.screenOf ? { screenOf: src.screenOf } : {}),
+    ...(src.daemonSkips ? { daemonSkips: src.daemonSkips } : {}),
     afterWrite: () => { void (svc().afterWrite as (() => Promise<void>) | undefined)?.(); },
     notify: src.notify,
     showMessage: (text) => svc().showMessage?.(text),

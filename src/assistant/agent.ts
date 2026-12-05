@@ -975,10 +975,10 @@ export async function agentChat(
   const { toolResultHistory: _history, daemonSkips: daemonSkipsIn, ...toolCtxForTools } = toolCtx as Record<string, unknown>;
   const recallItems = () => { try { return (toolCtx as { recall?: RecallSource }).recall?.items() ?? []; } catch { return []; } };
   const say = (line: string) => { const f = (toolCtx as { pushLog?: unknown }).pushLog; if (typeof f === 'function') { try { (f as (l: string) => void)(line); } catch { /* the log's trouble */ } } };
-  // The daemon's own loader facts (src/server/screen-broker.ts), stamped on the services
-  // a daemon builds (src/server/daemon.ts): the `tools_load` refusal names a skip only
-  // where the host is a daemon. An in-process host stamps no such key — its world is the
-  // one it booted — and its answers are never decorated.
+  // The daemon's own loader facts (src/server/screen-broker.ts), carried on the host's
+  // own seam (./conversation-turn.ts): the `tools_load` refusal names a skip only where
+  // the host is a daemon. An in-process host hands no such facts — its world is the one it
+  // booted — and its answers are never decorated.
   const daemonSkips = daemonSkipsIn as DaemonSkips | undefined;
   // The turn's own signal: the round setup below forwards it to each round's own
   // stop, and the round loop reads it before every round after the first.

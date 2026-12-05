@@ -218,6 +218,10 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       // The screen the client uploaded for this conversation, appended where the App's
       // `chatContext` is appended in process — at the very end of every request.
       screenOf: (c) => hub?.screenItems(c) ?? [],
+      // This daemon's loader facts: the diagnostics a `tools_load` refusal words its skip
+      // from (src/assistant/tool-loading.ts). The screen broker takes the same facts
+      // directly when it is built below.
+      daemonSkips: skips,
       // The daemon is the process that owns its sessions: it flushes them at exit.
       exitHook: true,
     });
@@ -299,8 +303,8 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // model reads the client's answer (src/runtime/screens.ts, src/server/screen-broker.ts).
     // The loader facts with it: the broker's refusals name the daemon's own skip for a
     // plugin its loader skipped. The `tools_load` answer words its skip from the same
-    // facts — the services flatten onto every tool's ctx, so the loop reads them there.
-    (daemonServices as Record<string, unknown>).daemonSkips = skips;
+    // facts — handed to the brain on the host's own seam beside `screenOf`
+    // (src/assistant/brain.ts), never as a key on the services every tool's ctx carries.
     const screenBroker = createScreenBroker({
       clients: () => {
         let listening = 0;

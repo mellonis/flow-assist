@@ -73,6 +73,21 @@ test('a brain is born with an empty registry and no conversation of its own', ()
   expect(typeof b.stateFiles.stop).toBe('function');
 });
 
+// A daemon's loader facts are the host's own diagnostics (`src/server/screen-broker.ts`):
+// they reach a conversation's own seam — the `tools_load` refusal reads them there — and
+// never as a key on the services, where every key is a host service a plugin may call and
+// every tool's ctx grows one more member.
+test("a daemon's loader facts ride the brain's own seam, never a key on the services", () => {
+  const facts = { startedAt: '2026-12-05T12:00:00.000Z', skipped: new Map([['slothp', 'broken: no build']]) };
+  const { brain: b } = brain({ daemonSkips: facts });
+  const made = b.registry.fresh({ kind: 'session', policy: { kind: 'ask' } });
+  expect(made.deps.daemonSkips).toBe(facts);
+  expect(Object.hasOwn(b.services(), 'daemonSkips')).toBe(false);
+  // A host that is not a daemon hands no facts, and its answers are never decorated.
+  const plain = brain().brain.registry.fresh({ kind: 'session', policy: { kind: 'ask' } });
+  expect(plain.deps.daemonSkips).toBeUndefined();
+});
+
 test('a conversation the brain makes saves its session and comes back through it', () => {
   const { brain: b } = brain();
   const made = b.registry.fresh({ kind: 'session', policy: { kind: 'ask' } });
