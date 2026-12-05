@@ -14,7 +14,7 @@ What each version of flow-assist brought, newest first. The version is the one i
   conversation keeps its tools.
 - **The start screen names a daemon behind the disk.** While what the daemon loaded and
   what the disk offers disagree, one quiet line says it —
-  ``the daemon started 11:43 — it has not loaded 2 plugins: notes, mcp — to pick them up
+  ``the daemon started 11:43 — it has not loaded 2 plugins: mcp, notes — to pick them up
   ask the person to run `serve --restart` — a restart ends the work the daemon holds`` —
   and one says the daemon's own file changed under it; the log keeps what both said. A
   healthy daemon says nothing.
