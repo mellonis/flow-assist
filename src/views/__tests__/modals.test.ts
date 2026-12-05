@@ -5,7 +5,7 @@ import { TestBackend } from '@flowtty/core/testing';
 import { buildModels, resolveAppTheme } from '../../playback/theme.js';
 import { CHAT_KEYS } from '../../playback/palette-defaults.js';
 import { toggleFold } from '../../assistant/folds.js';
-import { blockRows, chatMarkdownOptions, chatRows, condenseRuns, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelBody, diffPanelFileKeys, diffPanelItems, helpEntries, toolSummary, inputVisualRows, mdLines, chatRoom, nextFoldLevel, pagerTitle, pendingChatRows, renderChatModal, renderCommandPanel, renderDiffPanel, renderHelp, renderLogModal, renderReminder, typedLines, type CommandPanelView, type DiffCursor, type RowOpts } from '../modals.js';
+import { blockRows, chatMarkdownOptions, chatRows, condenseRuns, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelBody, diffPanelFileKeys, diffPanelItems, helpEntries, logTitle, toolSummary, inputVisualRows, mdLines, chatRoom, nextFoldLevel, pagerTitle, pendingChatRows, renderChatModal, renderCommandPanel, renderDiffPanel, renderHelp, renderLogModal, renderReminder, typedLines, type CommandPanelView, type DiffCursor, type RowOpts } from '../modals.js';
 import { renderConsole } from '../../assistant/console-view.js';
 import { changeView, unifiedDiff, CHANGE_DIFF_MAX_BYTES, CHANGE_DRAW_MAX_LINES, fileDiffCounts, type ChangeView } from '../../assistant/diff.js';
 import { diffFileKey, type DiffSection, type FileDiff } from '../../assistant/working-tree.js';
@@ -835,7 +835,10 @@ test('the log is as tall as what it holds, says when, and makes a failure stand 
   );
   const frame = backend.lastFrame;
   const rows = frame.split('\n').filter((r) => r.trim());
-  expect(frame).toContain('Log · 3');
+  // The counter appears with the box's measure (logTitle): `3` is the everything-fits
+  // claim, and the measure is what earns it — let that render run first.
+  for (let i = 0; i < 20 && !backend.lastFrame.includes('Log · 3'); i++) await new Promise((r) => setTimeout(r, 0));
+  expect(backend.lastFrame).toContain('Log · 3');
   // The chat's frame, not a double one of its own.
   expect(frame).toContain('╭─ Log');
   expect(frame).not.toContain('╔');
@@ -860,6 +863,19 @@ test('an empty log says what will land in it', async () => {
   const handle = await render(h(renderLogModal, { width: 90, height: 24, theme: {}, logs: [], revision: 0 }), backend);
   expect(backend.lastFrame).toContain('Nothing has happened yet');
   handle.unmount();
+});
+
+// The title before the box has measured: the rows=0 fallback claims NO count at all.
+// `Log · N` is the everything-fits form and may only follow a measure that found it
+// fits — a pre-measure frame claiming it would say "everything fits" about a window
+// that has measured nothing (the transitional frame the contract refuses).
+test('the log title before the measure claims nothing', () => {
+  expect(logTitle(40, 0, 0)).toBe('Log');
+  expect(logTitle(0, 0, 0)).toBe('Log');
+  // Measured, the two honest claims: the bare total when everything fits …
+  expect(logTitle(3, 0, 12)).toBe('Log · 3');
+  // … and the rows covered, over the whole log, when it does not.
+  expect(logTitle(40, 5, 12)).toBe('Log · 6–17 of 40');
 });
 
 test('a long log says where you are and how to move', async () => {

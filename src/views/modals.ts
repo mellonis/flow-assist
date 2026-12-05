@@ -4197,6 +4197,17 @@ function logLine(line: string, m: Record<string, string | undefined>, errorColor
   ];
 }
 
+// The log window's title — where the window stands over the whole log: `Log · 1–12 of
+// 40` at the top-most scroll, `Log · 40` when everything fits and there is no window
+// past the fold to count by rows. Before the box has measured — no rows of window yet —
+// it claims nothing at all: `Log` alone.
+export function logTitle(total: number, top: number, rows: number): string {
+  if (!total || rows === 0) return 'Log';
+  return total <= rows
+    ? `Log · ${total}`
+    : `Log · ${Math.min(top + 1, total)}–${Math.min(top + rows, total)} of ${total}`;
+}
+
 export function renderLogModal({
   width,
   height,
@@ -4292,15 +4303,13 @@ export function renderLogModal({
     return;
   });
   const m = theme?.log ?? {};
-  // The title counts the window's place over the whole log — `1–12 of 40` at the
-  // top-most scroll — and drops to the bare total when everything fits: with no
-  // window past the fold there is nothing left to count by rows.
+  // The title counts the window's place over the whole log (logTitle): `1–12 of 40` at
+  // the top-most scroll, the bare total when everything fits, and `Log` alone until the
+  // box has measured — a count claimed before the measure would say everything fits.
   const total = logs.length;
   const top = view?.top ?? 0;
   const rows = view?.rows ?? 0;
-  const title = !total ? 'Log'
-    : rows === 0 || total <= rows ? `Log · ${total}`
-    : `Log · ${Math.min(top + 1, total)}–${Math.min(top + rows, total)} of ${total}`;
+  const title = logTitle(total, top, rows);
   // Two hint widths, as the family trims its rows: the full line names every step of
   // every key; on a frame too narrow for it the compact line names the keys still —
   // minus the ends, which act at every width. The threshold is the full line's width
