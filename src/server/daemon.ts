@@ -118,7 +118,15 @@ interface Peer {
   close(): void;
   greeted: boolean;
   wants: { snapshot: boolean; events: boolean };
+  // The conversation this peer draws now (one screen, one conversation). It is what the
+  // daemon clears when the peer dies without saying it left.
+  shown: string | null;
 }
+
+// Whether some peer still draws the conversation a leaving peer drew: two clients on one
+// conversation are one presence, so one leaving changes nothing while the other shows it.
+export const shownElsewhere = (peers: Iterable<{ shown: string | null }>, id: string): boolean =>
+  [...peers].some((p) => p.shown === id);
 
 // One `openScreen` push as it goes on the wire: the same secret rule every event leaves
 // this process under (R17), a screen's `params` included.
@@ -243,14 +251,19 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     const peerLeft = (peer: Peer): void => {
       const owned = interactiveOwners.get(peer);
       interactiveOwners.delete(peer);
-      if (!owned) return;
-      for (const id of owned) {
+      for (const id of owned ?? []) {
         // Another live peer may still hold the same run; only a run nobody here owns is
         // armed, so a second client attached to it keeps it alive.
         let held = false;
         for (const set of interactiveOwners.values()) if (set.has(id)) { held = true; break; }
         if (!held) armRelease(id);
       }
+      // A screen that dies without saying so leaves the conversation it drew: its claim
+      // on the end goes — and a pipeline reads it as the person leaving — only when no
+      // other peer still shows the same conversation.
+      const drawn = peer.shown;
+      peer.shown = null;
+      if (drawn && !shownElsewhere(peers, drawn)) void hub!.screenLeft(drawn);
     };
     const broadcast = (frame: WirePush): void => {
       const line = JSON.stringify(frame);
@@ -916,7 +929,12 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             const claim = (req as { end?: unknown }).end;
             const shown = await hub!.show(id, claim === false ? { end: false } : claim === true ? { end: true } : undefined);
             if ('refused' in shown) refuse(peer, n, redactSecrets(shown.refused));
-            else answer(peer, n);
+            else {
+              // The peer draws this conversation now: it is the presence a dead terminal's
+              // disconnect clears (`peerLeft`).
+              peer.shown = id;
+              answer(peer, n);
+            }
             return;
           }
           case 'compact': {
@@ -1048,7 +1066,12 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             if (!id) { refuse(peer, n, 'retire: an id is required'); return; }
             const retired = await hub!.retire(id);
             if ('refused' in retired) refuse(peer, n, redactSecrets(retired.refused));
-            else answer(peer, n);
+            else {
+              // A screen that says it left draws nothing more: a later disconnect must not
+              // read a stale conversation as its own presence.
+              if (peer.shown === id) peer.shown = null;
+              answer(peer, n);
+            }
             return;
           }
           case 'attachImage': {
@@ -1363,6 +1386,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
           const peer: Peer = {
             wants: { snapshot: false, events: false },
             greeted: false,
+            shown: null,
             // A push is dropped once the daemon is stopping; a reply to a request is not.
             send: (line) => { if (gone || refused || stopping) return; queue.push(Buffer.from(`${line}\n`)); flush(); },
             reply: (line) => { if (gone) return; queue.push(Buffer.from(`${line}\n`)); flush(); },

@@ -984,6 +984,20 @@ export class LocalBrainClient implements BrainClient {
     });
   }
 
+  // A screen that drew a conversation has died without saying it left (its terminal is
+  // gone): the claim on the conversation's end goes with it, and a pipeline run reads the
+  // loss as the person leaving. Nothing is parked here — a run puts itself away when its
+  // work is done — so an ordinary chat keeps running headless, as after a leave.
+  screenLeft(id: string): WriteOutcome {
+    return this.write(() => {
+      const c = this.find(id);
+      if (!c || c.kind !== 'session') return { ok: true };
+      c.claimedEnd = false;
+      if (c.sessionId) this.pipelines.personLeft(c.sessionId);
+      return { ok: true };
+    });
+  }
+
   // The person attached an image by its path: the brain reads the file the person chose,
   // checks its magic bytes and the limit, and keeps the ref in the conversation (the bytes
   // read once, here, are the ones sent). A path it cannot read as an image is refused in

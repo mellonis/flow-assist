@@ -350,3 +350,40 @@ test('the wheel hand-back shrinks the lease back', async () => {
   expect(fs.existsSync(path.join(rig.root, 'after.txt'))).toBe(false);
 });
 
+test('a dead terminal hands the wheel back', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ text: 'defer: waiting for a sign' }],
+    [{ hold: true }, { text: 'I steer it from here.' }],
+    [{ tool: 'set_outcome', args: { status: 'done', summary: 'the dead screen left, the run finished' } }],
+    [{ text: 'Done, without the screen.' }],
+  );
+  const { rig, brain, client } = brainOn(model, { pipelines: { restWaitMs: 60_000, handbackMs: 300_000 } });
+  agentFile('takeover-dead');
+
+  const out = await client.pipelineLaunch(spec('takeover-dead', rig.root, 'takeover-dead-1'));
+  if ('refused' in out) throw new Error(out.refused);
+  const c = brain.registry.bySession(out.sessionId)!;
+  const clock = clockSeam();
+  await rig.until(() => clock.waits.some((w) => w.ms === 60_000));
+
+  // The person takes the wheel, then their terminal dies without a `retire`: the door a
+  // dead peer leaves by clears the screen's claim on the end, as a leave does.
+  await client.send(out.sessionId, 'Take the tidy the other way.');
+  await rig.until(() => model.held);
+  model.release();
+  await rig.until(() => !c.busy);
+  expect(client.screenLeft(out.sessionId)).toEqual({ ok: true });
+  expect(c.claimedEnd).toBe(false);
+
+  // The hand-back clock is what bounds a takeover when the screen is gone: the daemon
+  // resumes the run after `pipelines.handbackMs` and the run finishes its outcome.
+  clock.advance(300_000);
+  clock.last(300_000).fire();
+  await rig.until(() => model.requests.some((r) => JSON.stringify(r).includes('The person has stepped away')));
+  await rig.until(() => !!rowOf('takeover-dead-1'));
+
+  const row = rowOf('takeover-dead-1')!;
+  expect(row).toMatchObject({ verdict: 'outcome', driver: 'auto', handedBack: true, summary: 'the dead screen left, the run finished' });
+  expect(model.requests.some((r) => JSON.stringify(r).includes('Take the tidy the other way.'))).toBe(true);
+});
