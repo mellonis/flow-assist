@@ -165,3 +165,35 @@ test('the note stands beside a drawn guest list, and a matching report says noth
   expect(ui.backend.lastFrame).not.toContain('serve --restart');
   ui.app.unmount();
 });
+
+// A recomputation that cannot be read leaves NO note — silence beats a stale claim —
+// and a note standing from an earlier answer is cleared with it (R20). The repository
+// read (`site.repo.list`) is the recompute's one fallible step; a `plugins-available`
+// that is a plain file of that name fails it.
+test('a recompute that throws leaves no note, and clears a standing one', async () => {
+  const d = pluginDirs();
+  brainOnly(d, 'slothp');
+  const slot = { report: report({ loaded: ['slothp'] }) as DaemonReport | undefined };
+  const rig = movingReport(slot);
+  const ui = await bootApp(new ScriptedModel(), 320, 40, undefined, {}, { dirs: d, role: 'client', brainClient: rig.brainClient });
+  const brk = () => { fs.renameSync(d.available, `${d.available}.dir`); fs.writeFileSync(d.available, 'not a directory'); };
+  const heal = () => { fs.rmSync(d.available); fs.renameSync(`${d.available}.dir`, d.available); };
+  brk();
+  slot.report = report({ loaded: ['owlp'] });
+  rig.stir();
+  await settle();
+  expect(ui.backend.lastFrame).not.toContain('the daemon started');
+  expect(ui.backend.lastFrame).not.toContain('serve --restart');
+  // The read works again: the same disagreement would have said its piece.
+  heal();
+  slot.report = report({ loaded: ['owlp'] });
+  rig.stir();
+  await until(ui, () => ui.backend.lastFrame.includes(NOTE1), 'the attach note once the read works');
+  // And a recompute that throws takes the standing note away with it.
+  brk();
+  slot.report = report({ loaded: [] });
+  rig.stir();
+  await until(ui, () => !ui.backend.lastFrame.includes('the daemon started'), 'the note cleared by a failing recompute');
+  expect(ui.backend.lastFrame).not.toContain('serve --restart');
+  ui.app.unmount();
+});

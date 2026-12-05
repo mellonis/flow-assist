@@ -575,7 +575,14 @@ export async function renderApp(
       // match that clears the note adds nothing of its own.
       if (next) logLine(`[plugins] ${next}`);
       redraw();
-    }, () => { /* a repository that cannot be read keeps the note silent */ });
+    }, () => {
+      // A recomputation that cannot be read leaves NO note: silence beats a stale
+      // claim — what cannot be confirmed right now is never left standing, and a note
+      // standing from an earlier answer is cleared with it.
+      if (seq !== noteSeq || !attachNote) return;
+      attachNote = null;
+      redraw();
+    });
   };
   recomputeAttachNote();
   clientOf().subscribe(recomputeAttachNote);
