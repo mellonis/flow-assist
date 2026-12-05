@@ -66,6 +66,9 @@ export interface RecoverySweepDeps {
   registry: ConversationRegistry;
   config: () => Record<string, unknown>;
   services: () => Record<string, unknown>;
+  // The host has begun its one ordered shutdown: a sweep resumes nothing into a brain
+  // that is going, and says so by name.
+  closed: () => boolean;
   // How many rows a source's ledger keeps (`pipelines.keepRuns`): the sweep's named
   // failure rows are bounded like the driver's own.
   keepRuns: () => number;
@@ -212,6 +215,9 @@ function closeDanglingTail(c: Conversation): void {
 // with a named failure row (a session that has no file, one that was cleared, one that
 // already declared its outcome before its row landed).
 export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcome {
+  // The host is closing: a run resumed now would start a turn nothing drives and no
+  // record would attest. The sweep says so in its own words rather than claiming work.
+  if (deps.closed()) return { refused: 'pipelineRecover: the daemon is stopping — no run is resumed into a brain that is shutting down' };
   const snapshot = readDedupeSnapshot();
   if (snapshot.unreadable) {
     return { refused: 'pipelineRecover: the dedupe registry cannot be read — a sweep refuses rather than recover what it cannot see' };

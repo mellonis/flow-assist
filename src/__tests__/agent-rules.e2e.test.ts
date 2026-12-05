@@ -40,6 +40,7 @@ function driverOn(rig: Rig): PipelineRuns {
     registry: rig.registry,
     config: () => rig.config,
     services: () => rig.services as unknown as Record<string, unknown>,
+    closed: () => false,
   });
 }
 

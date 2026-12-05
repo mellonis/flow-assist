@@ -98,8 +98,8 @@ test('a plugin launches a run through the host\'s seam and hears its refusal by 
     plugins: [watcher((p) => { pipelines = p; })],
     launchPipeline: (s) => client.pipelineLaunch(s),
   });
-  if (!pipelines) throw new Error('the plugin surface has no pipelines capability');
-  const launch: (s: PluginPipelineSpec) => Promise<PipelineLaunchOutcome> = pipelines.launch;
+  const launch: ((s: PluginPipelineSpec) => Promise<PipelineLaunchOutcome>) | undefined = pipelines?.launch;
+  if (!launch) throw new Error('the plugin surface has no pipelines capability');
 
   const out = await launch(spec('plugin-launch', rig.root, 'plugin-launch-1'));
   if ('refused' in out) throw new Error(out.refused);
@@ -135,11 +135,12 @@ test('a plugin may not launch an untrusted agent file', async () => {
     plugins: [watcher((p) => { pipelines = p; })],
     launchPipeline: (s) => client.pipelineLaunch(s),
   });
-  if (!pipelines) throw new Error('the plugin surface has no pipelines capability');
+  const launch = pipelines?.launch;
+  if (!launch) throw new Error('the plugin surface has no pipelines capability');
 
   // The plugin is not the person: the file was never started, so its launch records no
   // trust and the seam refuses by name — the record, not a person's voice, is the gate.
-  const out = await pipelines.launch(spec('plugin-untrusted', rig.root, 'plugin-untrusted-1'));
+  const out = await launch(spec('plugin-untrusted', rig.root, 'plugin-untrusted-1'));
   if (!('refused' in out)) throw new Error('a plugin launched an untrusted agent file');
   expect(out.refused).toContain('untrusted agent file');
   expect(out.refused).toContain('agents.accepted.json');
@@ -156,7 +157,7 @@ test('a plugin may not launch an untrusted agent file', async () => {
   // is by content hash, not by name.
   trust(rig, 'plugin-untrusted');
   fs.appendFileSync(agentFile('plugin-untrusted'), '\nOne more instruction.\n');
-  const changed = await pipelines.launch(spec('plugin-untrusted', rig.root, 'plugin-untrusted-2'));
+  const changed = await launch(spec('plugin-untrusted', rig.root, 'plugin-untrusted-2'));
   if (!('refused' in changed)) throw new Error('a plugin launched a changed agent file');
   expect(changed.refused).toContain('untrusted agent file');
   expect(changed.refused).toContain('agents.accepted.json');
@@ -181,20 +182,49 @@ test('a refusal the capability answers is redacted at the door', async () => {
       plugins: [watcher((p) => { pipelines = p; })],
       launchPipeline: (s) => client.pipelineLaunch(s),
     });
-    if (!pipelines) throw new Error('the plugin surface has no pipelines capability');
+    const launch = pipelines?.launch;
+    if (!launch) throw new Error('the plugin surface has no pipelines capability');
     const key = `plugin-redact-${secret}`;
-    const first = await pipelines.launch(spec('plugin-redact', rig.root, key));
+    const first = await launch(spec('plugin-redact', rig.root, key));
     if ('refused' in first) throw new Error(first.refused);
 
     // The refusal repeats the caller's own key: the capability answers it with the secret
     // taken out, as every line leaving the daemon is.
-    const twice = await pipelines.launch(spec('plugin-redact', rig.root, key));
+    const twice = await launch(spec('plugin-redact', rig.root, key));
     if (!('refused' in twice)) throw new Error('a second launch of one key was taken');
     expect(twice.refused).not.toContain(secret);
     expect(twice.refused).toContain('‹secret PLUGIN_TEST_TOKEN›');
   } finally {
     setActiveSecrets(null);
   }
+});
+
+test('a launch after the brain began closing is refused by name and claims nothing', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'never runs' }]);
+  const { rig, brain, client } = brainOn(model);
+  agentFile('plugin-late');
+  trust(rig, 'plugin-late');
+
+  let pipelines: PipelinesService | undefined;
+  setupBrainPlugins({
+    config: rig.config,
+    services: rig.services as unknown as Record<string, unknown>,
+    plugins: [watcher((p) => { pipelines = p; })],
+    launchPipeline: (s) => client.pipelineLaunch(s),
+  });
+  if (!pipelines?.launch) throw new Error('the plugin surface has no pipelines capability');
+
+  // The one ordered shutdown has begun: the plugin's async code may still fire inside the
+  // settle window, and nothing new is let into the brain.
+  brain.closeAll('exit');
+  const out = await pipelines.launch(spec('plugin-late', rig.root, 'plugin-late-1'));
+  if (!('refused' in out)) throw new Error('a launch after the close was taken');
+  expect(out.refused).toContain('the daemon is stopping');
+  // A refusal claims nothing: no dedupe key, no ledger row, no turn.
+  expect(readDedupe().some((r) => r.dedupeKey === 'plugin-late-1')).toBe(false);
+  expect(readRuns('event:watcher:release-2.1.0').filter((r) => r.dedupeKey === 'plugin-late-1')).toHaveLength(0);
+  expect(model.requests).toHaveLength(0);
 });
 
 test('the capability is absent-checked, not assumed', () => {

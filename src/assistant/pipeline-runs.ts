@@ -77,12 +77,16 @@ export const pipelineClock: { now: () => number; after: (ms: number, fn: () => v
   clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 
-// What the driver needs of its host: the one registry sessions are made through, and the
-// live config and services (a Brain answers all three).
+// What the driver needs of its host: the one registry sessions are made through, the
+// live config and services (a Brain answers all three), and whether the host has begun
+// its one ordered shutdown. A launch or a sweep reads the last before any lookup, so a
+// plugin's async code that fires while the brain settles is refused by name instead of
+// claiming a key no driver will run.
 export interface PipelineHost {
   registry: ConversationRegistry;
   config: () => Record<string, unknown>;
   services: () => Record<string, unknown>;
+  closed: () => boolean;
 }
 
 const sourceLabel = (source: PipelineSource): string =>
@@ -230,6 +234,7 @@ export class PipelineRuns {
       registry: this.host.registry,
       config: this.host.config,
       services: this.host.services,
+      closed: () => this.host.closed(),
       keepRuns: () => pipelineBounds(this.host.config()).keepRuns,
       log: (line) => this.log(line),
       isLive: (sessionId) => this.active.has(sessionId) || this.runStates.has(sessionId) || !!this.host.registry.bySession(sessionId),
@@ -362,6 +367,7 @@ export class PipelineRuns {
   // One launch. It claims the dedupe key before the first turn can run: everything up to
   // the claim is synchronous, so two launches of one key cannot both pass it.
   launch(spec: PipelineLaunchSpec): PipelineLaunchOutcome {
+    if (this.host.closed()) return { refused: 'pipelineLaunch: the daemon is stopping' };
     const bad = this.problem(spec);
     if (bad) return { refused: bad };
     // A command the model runs is not the person, and the person's door records trust in

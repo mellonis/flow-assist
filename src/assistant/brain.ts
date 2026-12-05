@@ -35,6 +35,9 @@ export interface Brain {
   services: () => Record<string, unknown>;
   // The mirror's writer (state-file.ts): `stop` ends it, `flushNow` ticks it once.
   stateFiles: { stop(): void; flushNow(): void };
+  // Whether this brain has begun its one ordered shutdown (`closeAll`): the pipeline
+  // seam reads it before letting new work in.
+  closed(): boolean;
   closeAll(reason: 'exit' | 'server'): void;
 }
 
@@ -68,6 +71,7 @@ export function createBrain(init: BrainInit): Brain {
     config: init.config,
     services: init.services,
     stateFiles,
+    closed: () => closed,
     // The one ordered shutdown of a brain, run once however often it is asked: a second
     // signal, a client detaching while it runs or a re-entrant call finds the work done.
     // It is the registry's own exit close, whole and in its order — every background shell

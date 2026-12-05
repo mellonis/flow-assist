@@ -193,16 +193,25 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       exitHook: true,
     });
     hub = new LocalBrainClient(brain);
+    // Set by the first termination signal: from that moment nothing new is let into the
+    // brain — a frame is not pushed to a client, a request is answered, never started, and
+    // a plugin's launch is refused by name.
+    let stopping = false;
+    const stopped = (): { refused: string } => ({ refused: 'the daemon is stopping' });
     // The brain half's `setup()` runs HERE, before a turn: a brain-only plugin's only
     // setup, and a two-half plugin's second one (`docs/plugins.md`). The pair is the
     // daemon's own — services, config, keys, identity, no UI — and is kept for the hooks
-    // the daemon calls later (`afterWrite`).
-    const brainApis = setupBrainPlugins({ config, services: daemonServices, plugins, launchPipeline: (spec) => hub!.pipelineLaunch(spec) });
+    // the daemon calls later (`afterWrite`). The gate beside the seam is the belt: a
+    // plugin's async code may fire inside the settle window, where the seam's own probe
+    // refuses anyway, and the door lets no new work in.
+    const brainApis = setupBrainPlugins({
+      config,
+      services: daemonServices,
+      plugins,
+      launchPipeline: (spec) => (stopping ? Promise.resolve(stopped()) : hub!.pipelineLaunch(spec)),
+    });
 
     const peers = new Set<Peer>();
-    // Set by the first termination signal: from that moment nothing new is let into the
-    // brain — a frame is not pushed to a client, and a request is answered, never started.
-    let stopping = false;
     // The daemon's schedule interval (and the start's own catch-up tick), cleared by the
     // one way out.
     let scheduleTimer: ReturnType<typeof setInterval> | null = null;
