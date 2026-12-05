@@ -34,12 +34,16 @@ const gone = (pid: number, ms = 1500) => heldWithin(() => !groupAlive(pid), ms);
 const lockOf = (rig: Rig, id: string) => path.join(homeIn(rig.sessionsDir!, id), `${id}.lock`);
 const rigWith = (shell: Record<string, unknown> = {}) => conversationRig(new ScriptedModel(), { shell });
 
-// Starts a job in `c` and waits until its group exists, so a kill that follows reaches it.
-async function start(c: Conversation, command: string, by: 'model' | 'person' = 'person'): Promise<ShellJob> {
+// Starts a job in `c` and returns it. A job a kill follows has a process group when
+// this returns, so the kill reaches it; `mayEnd` is the call's own word that the job is
+// allowed to be gone before the first look — a command like `true`, or one that returns
+// at once, is a legal end, not a broken start. A long-lived job without it keeps the
+// alive-at-return pin.
+async function start(c: Conversation, command: string, by: 'model' | 'person' = 'person', mayEnd = false): Promise<ShellJob> {
   const r = c.startJob({ command, cwd: c.shell.cwd(), by });
   if (!('job' in r)) throw new Error(r.refused);
   strays.push(r.job.pid!);
-  expect(await heldWithin(() => groupAlive(r.job.pid!))).toBe(true);
+  expect(await heldWithin(() => (mayEnd && !r.job.running) || groupAlive(r.job.pid!))).toBe(true);
   return r.job;
 }
 const jobEvents = (rig: Rig, c: Conversation, t: string) => rig.journal(c.sessionId).filter((e) => e.t === t);
@@ -47,7 +51,7 @@ const jobEvents = (rig: Rig, c: Conversation, t: string) => rig.journal(c.sessio
 test('the journal gets job-start, the output coalesced by id, and job-end with the exit code; /export stitches them', async () => {
   const rig = rigWith();
   const c = rig.conv;
-  const j = await start(c, 'echo one; sleep 0.05; echo two; exit 3');
+  const j = await start(c, 'echo one; sleep 0.05; echo two; exit 3', 'person', true);
   await j.wait(3000);
   await rig.until(() => jobEvents(rig, c, 'job-end').length === 1);
   const events = rig.journal(c.sessionId);
@@ -68,7 +72,7 @@ test('a job started by the model is journaled by: model', async () => {
   const rig = rigWith();
   const c = rig.conv;
   c.ensureSessionId();
-  const j = await start(c, 'true', 'model');
+  const j = await start(c, 'true', 'model', true);
   await j.wait(3000);
   await rig.until(() => jobEvents(rig, c, 'job-end').length === 1);
   expect(jobEvents(rig, c, 'job-start')[0]).toMatchObject({ by: 'model' });
@@ -99,7 +103,7 @@ test('the work picker\'s one shell list: kept jobs and UNREAD ends, never an aba
   expect(c.workJobs()).toEqual([]);
   // A kept job that ends is the picker's until the person opens it — the same set the
   // tree draws. Its record stays for `/agents`; the list and the tree drop the read end.
-  const j = await start(c, 'echo kept; sleep 0.2');
+  const j = await start(c, 'echo kept; sleep 0.2', 'person', true);
   await j.wait(3000);
   await rig.until(() => c.jobs.size === 0);
   expect(c.workJobs().map((x) => x.job.id)).toEqual([j.id]);
@@ -147,13 +151,13 @@ test('a running job is held beside the children; an ended one keeps its record a
   expect(c.jobs.get('sh-1')).toBe(first);
   expect(c.jobById('sh-1')).toBe(first);
   expect(c.children.size).toBe(0);
-  await rig.until(() => first.total > 0);
+  await rig.until(() => first.read().text.includes('kept\n'));
   first.kill('person');
   await first.wait(3000);
   expect(c.jobs.size).toBe(0);
   expect(c.endedShellJobs).toEqual([first]);
   expect(c.jobById('sh-1')!.read().text).toBe('kept\n');
-  for (let i = 0; i < 24; i++) { const j = await start(c, 'true'); await j.wait(3000); }
+  for (let i = 0; i < 24; i++) { const j = await start(c, 'true', 'person', true); await j.wait(3000); }
   expect(c.endedShellJobs).toHaveLength(20);
   expect(c.endedShellJobs[0]!.id).toBe('sh-6');
   expect(c.endedShellJobs.at(-1)!.id).toBe('sh-25');
@@ -197,7 +201,7 @@ test('a conversation with a running job is not quiescent, and a session left wit
 test('/clear (the conversation\'s close) ends its jobs with SIGTERM, writes the end line, and forgets the ended ones', async () => {
   const rig = rigWith();
   const c = rig.conv;
-  const done = await start(c, 'true');
+  const done = await start(c, 'true', 'person', true);
   await done.wait(3000);
   const j = await start(c, 'sleep 30');
   expect(c.endedShellJobs).toHaveLength(1);
@@ -377,13 +381,13 @@ test('a rig lists no job in the shared state directory', async () => {
 test('a job that ends on its own with a program of its group left running ends that group and journals `leftover`', async () => {
   const rig = rigWith();
   const c = rig.conv;
-  const j = await start(c, 'sleep 37.1 >/dev/null 2>&1 & echo started');
+  const j = await start(c, 'sleep 37.1 >/dev/null 2>&1 & echo started', 'person', true);
   await j.wait(5000);
   await rig.until(() => jobEvents(rig, c, 'job-end').length === 1);
   expect(jobEvents(rig, c, 'job-end')[0]).toMatchObject({ id: 'sh-1', code: 0, by: 'self', leftover: true });
   expect(await gone(j.pid!, 4000)).toBe(true);
   // A job whose group ended with it says nothing of the kind.
-  const k = await start(c, 'echo plain');
+  const k = await start(c, 'echo plain', 'person', true);
   await k.wait(5000);
   await rig.until(() => jobEvents(rig, c, 'job-end').length === 2);
   expect(jobEvents(rig, c, 'job-end')[1]!.leftover).toBeUndefined();
