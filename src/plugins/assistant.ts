@@ -262,7 +262,7 @@ const DIFF_ACTIONS = [
   'diffMarkReviewed', 'diffSinglePatch', 'diffSource', 'diffFullscreen', 'diffHelp', 'diffClose',
 ] as const;
 // What a `/diff` key does, in the plain words its `keycaps` answers say — the rows the
-// help lists over the viewer ("these are the screen beneath"). The viewer's own hint
+// help lists over the viewer ("these are from the screen beneath"). The viewer's own hint
 // row speaks the short form of the same. `toEnd` joins behind the vocabulary: while
 // the viewer holds the keyboard its `End` is `diffLast` (one key, the act that wins),
 // and a hint names the act, never the key twice.
