@@ -866,7 +866,15 @@ test('a long log says where you are and how to move', async () => {
   const backend = new TestBackend(100, 24);
   const logs = Array.from({ length: 40 }, (_, i) => `10:00:${String(i).padStart(2, '0')} line ${i + 1}`);
   const handle = await render(h(renderLogModal, { width: 100, height: 24, theme: {}, logs }), backend);
-  expect(backend.lastFrame).toContain('Log · 40');
+  // The window lands at the end through the box's first measure, and the counter
+  // follows in the render that measure sets off — let that render run first.
+  for (let i = 0; i < 20 && !/Log · \d+–\d+ of 40/.test(backend.lastFrame); i++) await new Promise((r) => setTimeout(r, 0));
+  const nums = [...backend.lastFrame.matchAll(/\bline (\d+)\b/g)].map((m) => Number(m[1]));
+  const first = Math.min(...nums);
+  const last = Math.max(...nums);
+  // The title counts exactly the rows the window shows, over the whole log.
+  expect(backend.lastFrame).toContain(`Log · ${first}–${last} of 40`);
+  expect(nums.length).toBe(last - first + 1); // one line per row, none hidden
   expect(backend.lastFrame).toContain(`${keyGlyph('up')}${keyGlyph('down')} a line · ${keyGlyph('pageup')}/${keyGlyph('pagedown')} a page · the wheel · Home/End · ${keyGlyph('escape')} close`);
   handle.unmount();
 });

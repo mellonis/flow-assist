@@ -250,3 +250,70 @@ test('a chord over the open log is swallowed whole — it neither scrolls nor re
   expect(ui.backend.lastFrame).not.toContain('╭─ Log');
   ui.app.unmount();
 }, 15_000);
+
+test('new lines follow while the person rests at the end', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  fillLog(ui);
+  await ui.press('L');
+  // The window opens on the newest entries and rests there.
+  expect(bottomLine(ui.backend.lastFrame)).toBe(39);
+  // Three lines land while the person rests at the end — the view is pulled with
+  // them, with no key and no wheel: the newest line is on screen.
+  for (let i = 40; i < 43; i++) ui.services.pushLog(logEntry(i));
+  await settle();
+  expect(bottomLine(ui.backend.lastFrame)).toBe(42);
+  ui.app.unmount();
+});
+
+test('scrolled up, the person keeps their place while lines arrive', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  fillLog(ui);
+  await ui.press('L');
+  const resting = topLine(ui.backend.lastFrame)!;
+  for (let i = 0; i < 5; i++) await ui.press('up');
+  const held = topLine(ui.backend.lastFrame)!;
+  expect(held).toBe(resting - 5); // five rows up from the end
+  for (let i = 40; i < 43; i++) ui.services.pushLog(logEntry(i));
+  await settle();
+  // The window shows the same top line as before the push: the person's place holds,
+  // and the newest line is not dragged into view over what they are reading.
+  expect(topLine(ui.backend.lastFrame)).toBe(held);
+  expect(shown(ui.backend.lastFrame)).not.toContain(42);
+  ui.app.unmount();
+});
+
+test('back at the end, the list follows again', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  fillLog(ui);
+  await ui.press('L');
+  for (let i = 0; i < 5; i++) await ui.press('up');
+  for (let i = 40; i < 43; i++) ui.services.pushLog(logEntry(i));
+  await settle();
+  // End brings the view back to the newest lines — and brings following with it.
+  await ui.press('end');
+  expect(bottomLine(ui.backend.lastFrame)).toBe(42);
+  ui.services.pushLog(logEntry(43));
+  await settle();
+  expect(bottomLine(ui.backend.lastFrame)).toBe(43);
+  ui.app.unmount();
+});
+
+test('the title counter says which lines the window shows', async () => {
+  // N lines in a window of R rows: at the top-most scroll the title counts the
+  // window's place over the whole log.
+  const ui = await bootApp(new ScriptedModel(), 100, 22);
+  fillLog(ui);
+  await ui.press('L');
+  await ui.press('home');
+  const rows = shown(ui.backend.lastFrame).length;
+  expect(rows).toBeLessThan(40); // the window holds only part of the log
+  expect(ui.backend.lastFrame).toContain(`Log · 1–${rows} of 40`);
+  ui.app.unmount();
+  // When everything fits there is no window to count by: the total is the title.
+  const fits = await bootApp(new ScriptedModel(), 100, 22);
+  fillLog(fits, 3);
+  await fits.press('L');
+  expect(fits.backend.lastFrame).toContain('Log · 3');
+  expect(fits.backend.lastFrame).not.toContain(' of 3');
+  fits.app.unmount();
+});

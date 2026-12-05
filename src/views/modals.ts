@@ -4198,16 +4198,47 @@ export function renderLogModal({
   // so these hooks keep one order: the box lives only in the tree the open modal shows.
   const box = useRef<ScrollBoxHandle | null>(null);
   const metrics = useRef<ScrollMetrics | null>(null);
+  // The title's counter: which rows of the log the window covers. One log line per
+  // terminal row, so the box's rows ARE the log's lines.
+  const [view, setView] = useState<{ top: number; rows: number } | null>(null);
   // The window opens on the newest entries and rests there until the person scrolls.
   // `onMetrics` fires once after mount with the box's final measure, which is what
   // `scrollToEnd` needs to land on the last row.
   const landed = useRef(false);
+  // The log lines the last measure saw: a rise since then is new lines arriving —
+  // what following acts on. A scroll move reports through `onScroll`, not a measure,
+  // so it never eats growth.
+  const seen = useRef(0);
+  // Whether the view rides the newest lines. A scroll move sets it from the fresh
+  // metrics: `scrollTop >= maxScrollTop` is resting at the end, and only there do new
+  // lines pull the view with them. Anywhere else the person's place holds — which the
+  // top-anchored box keeps by itself as the rows grow below (growth preservation is
+  // the freeze's job, not a second scroll engine's).
+  const follow = useRef(true);
   const see = (x: ScrollMetrics) => {
     metrics.current = x;
-    if (!landed.current && box.current) {
+    follow.current = x.scrollTop >= x.maxScrollTop;
+    setView((v) => (v && v.top === x.scrollTop && v.rows === x.viewportHeight ? v : { top: x.scrollTop, rows: x.viewportHeight }));
+  };
+  // A measure is where growth meets following: the rows below changed, or the box
+  // mounted. Every branch leaves through `scrollToEnd`'s own `onScroll` or `see`,
+  // so the view state is never left one move behind.
+  const measured = (x: ScrollMetrics) => {
+    metrics.current = x;
+    const grew = logs.length > seen.current;
+    seen.current = logs.length;
+    if (!landed.current) {
       landed.current = true;
-      box.current.scrollToEnd();
+      box.current?.scrollToEnd();
+      return;
     }
+    if (grew && follow.current) {
+      // New lines arrived while the view rests at the end: they pull it with them,
+      // against THIS measure's maximum, so the newest line is in the next paint.
+      box.current?.scrollToEnd();
+      return;
+    }
+    see(x);
   };
   // A closed window has no box mounted; the next open lands at the end again.
   useEffect(() => { if (!box.current) landed.current = false; });
@@ -4223,7 +4254,15 @@ export function renderLogModal({
     return;
   });
   const m = theme?.log ?? {};
-  const title = logs.length ? `Log · ${logs.length}` : 'Log';
+  // The title counts the window's place over the whole log — `1–12 of 40` at the
+  // top-most scroll — and drops to the bare total when everything fits: with no
+  // window past the fold there is nothing left to count by rows.
+  const total = logs.length;
+  const top = view?.top ?? 0;
+  const rows = view?.rows ?? 0;
+  const title = !total ? 'Log'
+    : rows === 0 || total <= rows ? `Log · ${total}`
+    : `Log · ${Math.min(top + 1, total)}–${Math.min(top + rows, total)} of ${total}`;
   // Two hint widths, as the family trims its rows: the full line names every step of
   // every key; on a frame too narrow for it the compact line names the keys still —
   // minus the ends, which act at every width. The threshold is the full line's width
@@ -4237,7 +4276,7 @@ export function renderLogModal({
     h(Box, frame(m, title, { width: frameW, maxHeight: height - 4, paddingY: 1, gap: 1 }),
       // The lines scroll inside the frame; the scrollbar is how a person learns the
       // log goes on above and below. Each line keeps its own row and its own colour.
-      h(ScrollBox, { flexGrow: 1, flexShrink: 1, flexDirection: 'column', scrollbar: true, ref: box, onScroll: (_o: number, x: ScrollMetrics) => see(x), onMetrics: see },
+      h(ScrollBox, { flexGrow: 1, flexShrink: 1, flexDirection: 'column', scrollbar: true, ref: box, onScroll: (_o: number, x: ScrollMetrics) => see(x), onMetrics: measured },
         logs.length
           ? logs.map((line, index) => h(Box, { key: index, flexDirection: 'row' }, logLine(line, m, theme?.base?.danger, theme?.chat?.bgAccent)))
           : h(Text, { dim: true }, 'Nothing has happened yet — tool calls, background tasks and errors land here.')),
