@@ -6,8 +6,9 @@
 //
 // One row per plugin — enabled, disabled, starting, skipped, not trusted — with its
 // version, its state and what it brings (tool groups, tools, keys). The keys:
-//   ⏎  details — what it is, the ranges it declares, why it was skipped, where its link
-//      leads, its settings
+//   ⏎  details — what it is, the ranges it declares (the `flowtty` row is `n/a —
+//      daemon-only, no screens` for a plugin with no screens: its range is not checked),
+//      why it was skipped, where its link leads, its settings
 //   r  restart — a remote plugin's process stopped and started again, through the same
 //      path a plugin that joins after the first frame takes; a brain-only plugin lives in
 //      the daemon, so the panel names `serve --restart` rather than claim a local instance
@@ -34,7 +35,7 @@ import type { PluginRepo, RepoEntry } from '../loader/repo.js';
 import type { DaemonReport } from '../server/protocol.js';
 import { daemonRow, expectedPlugins, restartCost, staleNames, type ExpectedPlugin } from './daemon-compare.js';
 import { DISABLED_DIR, isTrustedNow, pluginTrustOf, shownName, trustPlugin, untrustedOf as untrustedFrom, untrustedText, type PluginTrustState, type TrustOptions, type Untrusted } from '../loader/trust.js';
-import { readPluginManifest } from '../loader/compat.js';
+import { brainOnlyManifest, readPluginManifest } from '../loader/compat.js';
 import { isRemotePlugin } from '../remote/index.js';
 import { flattenConfigPaths } from '../config/commands.js';
 import { shownValue } from '../config/load.js';
@@ -376,7 +377,11 @@ export function createPluginsPanel(host: PluginsHost) {
     if (entry?.version) add('version', `v${entry.version}${entry.source && entry.source !== 'git' ? ` · ${entry.source}` : ''}`);
     const hostApi = manifest?.hostApi;
     add('host API', hostApi === undefined ? '1 (not declared)' : Array.isArray(hostApi) ? hostApi.join(', ') : String(hostApi));
-    add('flowtty', typeof manifest?.flowtty === 'string' ? manifest.flowtty : 'not declared');
+    // A daemon-only plugin has no screens (src/loader/compat.ts): its flowtty range is
+    // not checked whatever it declares, and read as a requirement it is one the host
+    // never makes — the row says n/a, not the range.
+    const daemonOnly = brainOnly(name) || brainOnlyManifest(manifest);
+    add('flowtty', daemonOnly ? 'n/a — daemon-only, no screens' : typeof manifest?.flowtty === 'string' ? manifest.flowtty : 'not declared');
     if (entry?.incompatible) add('cannot load', entry.incompatible, 'error');
     const why = site.skipped.get(name);
     if (why && !p) add('skipped', why, 'error');
