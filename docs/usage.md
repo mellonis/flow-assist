@@ -1428,9 +1428,11 @@ link led and where it leads now, when that changed) or `disabled`. It works with
 closed, and without the chat at all — the place to look when a plugin is broken.
 `/plugins` in the chat opens the same list in the chat's frame. The keys:
 
-- **⏎** — its details: what it is, the host API and flowtty range it declares, why it
-  was skipped (whole), and its settings under `plugins.<name>`, a secret-looking one
-  masked and each environment variable it needs marked set or `required — unset`.
+- **⏎** — its details: what it is, the host API and the flowtty range it declares (a
+  daemon-only plugin has no screens, so its `flowtty` row reads `n/a — daemon-only, no
+  screens` — that range is not checked), why it was skipped (whole), and its settings
+  under `plugins.<name>`, a secret-looking one masked and each environment variable it
+  needs marked set or `required — unset`.
 - **r** — restart a plugin in another language: its process is stopped and started
   again, and it rejoins as it does at a start. A plugin that runs inside the app is
   reloaded by restarting the app. A brain-only plugin's instance is the daemon's: the
