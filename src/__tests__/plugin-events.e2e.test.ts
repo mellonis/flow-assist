@@ -14,6 +14,7 @@ import path from 'node:path';
 import { SocketBrainClient } from '../server/client';
 import { HOST_API } from '../version';
 import { ScriptedModel, bootApp } from './helpers/scripted';
+import type { PluginEventSpec } from '../runtime/services';
 
 const ROOT = process.cwd();
 
@@ -68,8 +69,10 @@ export default function build({ make }) {
     call: (api, call, args) => {
       const bus = api.host.services;
       if (call === 'fire') {
+        // The event goes as the call wrote it — a caller may name a plugin or leave the
+        // field out entirely; the host stamps who fired it either way.
         bus.pushPluginEvent({
-          plugin: typeof args?.plugin === 'string' ? args.plugin : 'sayer',
+          ...(typeof args?.plugin === 'string' ? { plugin: args.plugin } : {}),
           kind: typeof args?.kind === 'string' ? args.kind : 'log',
           ...(args?.payload !== undefined ? { payload: args.payload } : {}),
         });
@@ -299,7 +302,7 @@ test('onListenersChange fires 1→0 with the exact sequence as one app comes and
   expect(await call(daemon, 'heard')).toMatchObject({ ok: true, value: [1, 0] });
 }, 60_000);
 
-test("a pushed event names its sender — the plugin whose services fired it, whatever the call wrote", async () => {
+test("a pushed event names its sender — the plugin whose services fired it — whatever the call wrote, or left out", async () => {
   const daemon = startDaemon(fixtures());
   await listening(daemon);
   const model = new ScriptedModel();
@@ -307,9 +310,16 @@ test("a pushed event names its sender — the plugin whose services fired it, wh
   const socket = connect(daemon);
   const ui = await bootApp(model, 320, 40, recorder(seen), {}, { brainClient: () => socket });
   await until(async () => (await call(daemon, 'count')).value === 1, 'the app listening');
-  // The call claims another plugin's name; the event still says who fired it.
+  // The type is the compile pin: `plugin` is the host's to stamp, so a typed caller
+  // compiles with the field left out (`PluginEventSpec`). This literal reaches the
+  // fixture's call as it is — no `plugin` inside — and the received event still names
+  // its sender (the runtime pin).
+  const omitted: PluginEventSpec = { kind: 'journal', payload: 2 };
+  expect(await call(daemon, 'fire', omitted)).toMatchObject({ ok: true, value: 'pushed' });
+  // And a call that claims another plugin's name is stamped back to its sender.
   expect(await call(daemon, 'fire', { plugin: 'pretender', kind: 'changed', payload: 1 })).toMatchObject({ ok: true, value: 'pushed' });
-  await until(() => seen.length === 1, 'the event arrived');
-  expect(seen[0]).toMatchObject({ type: 'pluginEvent', plugin: 'sayer', kind: 'changed', payload: 1 });
+  await until(() => seen.length === 2, 'both events arrived');
+  expect(seen[0]).toMatchObject({ type: 'pluginEvent', plugin: 'sayer', kind: 'journal', payload: 2 });
+  expect(seen[1]).toMatchObject({ type: 'pluginEvent', plugin: 'sayer', kind: 'changed', payload: 1 });
   await ui.close();
 }, 60_000);

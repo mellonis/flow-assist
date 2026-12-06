@@ -38,7 +38,7 @@ import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
 import { setupBrainPlugins } from './brain-plugins.js';
 import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
-import { createServices, type PluginEventSpec } from '../runtime/services.js';
+import { createServices, type StampedPluginEvent } from '../runtime/services.js';
 import { BUILTIN_PLUGINS, createRemoteScreens, type ScreenResult } from '../runtime/screens.js';
 import { createScreenBroker, skippedCoach, type DaemonSkips } from './screen-broker.js';
 import { binaryChangedSince, buildLoadReport } from './load-report.js';
@@ -270,7 +270,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
         try { cb(n); } catch { /* a watcher is never fatal */ }
       }
     };
-    const pushPluginEvent = (event: PluginEventSpec): void => {
+    const pushPluginEvent = (event: StampedPluginEvent): void => {
       broadcast({
         push: 'event',
         event: redactDeep({

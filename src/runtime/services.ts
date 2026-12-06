@@ -46,10 +46,15 @@ export type PluginPipelineSpec = Omit<PipelineLaunchSpec, 'source' | 'caughtUp'>
 export type PluginTriggerSpec = Omit<PipelineTriggerSpec, 'source'> & { key: string };
 
 // One event a plugin's half fires at its other half (`PluginEventPush` on the wire):
-// `plugin` names who fired it, `kind` is the plugin's own word for what happened and
-// `payload` its own body. The daemon stamps the instant (`at`) as it fans the event out —
-// and holds `plugin` to the sender's own name (`src/server/brain-plugins.ts`).
-export interface PluginEventSpec { plugin: string; kind: string; payload?: unknown }
+// `kind` is the plugin's own word for what happened and `payload` its own body. `plugin`
+// names who fired it and is the HOST'S to stamp (`src/server/brain-plugins.ts`): the
+// sender's own name, as a pipeline's source is stamped — whatever a caller writes there,
+// or nothing at all. The daemon stamps the instant (`at`) as it fans the event out.
+export interface PluginEventSpec { plugin?: string; kind: string; payload?: unknown }
+
+// The same event as the daemon's fanout seam takes (`src/server/daemon.ts`): the sender's
+// name stamped in, so the frame the daemon builds always says who fired it.
+export type StampedPluginEvent = PluginEventSpec & { plugin: string };
 
 // The pipeline capability a brain half reads as `host.services.pipelines`:
 // `launch(spec)` answers the session the run lives in or a refusal; `trigger(spec)` answers
