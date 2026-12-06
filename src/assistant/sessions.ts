@@ -580,7 +580,7 @@ export function sessionRows(root: string, token: string, deps: LockDeps = {}): S
   return out.sort(newestFirst);
 }
 
-// `/clear`: the conversation stays on the list, but a restart does not bring it back.
+// `/clear`: the conversation stays on the list, its row closed.
 // Its state file is a mirror of a live session, so it goes: a watcher must not read a
 // wait that nobody is going to answer.
 export function closeSession(dir: string, id: string): void {

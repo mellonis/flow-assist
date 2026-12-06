@@ -1173,8 +1173,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             });
           };
           // ── The auto mode (src/assistant/auto.ts) — how much of a turn runs without
-          // the y/n. This conversation's and nothing else's: it rides the session file,
-          // so a restart continues it, and `/clear` and `/new` start a fresh one on
+          // the y/n. This conversation's and nothing else's: it rides the session file
+          // and comes back with `/resume`, and `/clear` and `/new` start a fresh one on
           // `ask`. It is the brain conversation's one value — the confirmation closure
           // reads it when it runs — and the render draws it from the read side.
           // ── The steps (src/assistant/step.ts) — how the text the model writes between
@@ -1326,10 +1326,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           };
 
           // ── Sessions (src/assistant/sessions.ts) ───────────────────────────────
-          // The conversation is written to disk after every change, so a restart
-          // continues it. A session gets its id — and its ownership lock — when it
-          // first has something to keep; `/clear` starts a new one and leaves the old
-          // for `/resume`.
+          // The conversation is written to disk after every change, so nothing is lost
+          // and `/resume` picks it up later. A session gets its id — and its ownership
+          // lock — when it first has something to keep; `/clear` starts a new one and
+          // leaves the old for `/resume`.
           // What `/resume` numbers: the current project's sessions, newest first — the
           // top level's when there is no project — as the BRAIN lists them
           // (`client.sessions`, the same read the picker draws and the badge counts). The
@@ -2672,8 +2672,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             host.notify();
           };
           // `/new`: a fresh session, the one being left written and kept as it is — not
-          // closed (what `/clear` does), so a restart with nothing said since continues
-          // it. A turn or a `!command` still running goes on in the session left.
+          // closed (what `/clear` does), on the picker's list for `/resume`. A turn or a
+          // `!command` still running goes on in the session left.
           const startNew = (): boolean => askLeave(convId(), () => {
             const prev = convRef.current;
             if (!prev) return false;

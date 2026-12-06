@@ -69,8 +69,8 @@ session. A session you leave with a subagent you started still in it stays open 
 process too, so coming back finds the subagent where it was; it is put away when the last
 subagent ends.
 `/clear` also starts a fresh session, but it stops an answer that is still coming and
-the session's background tasks, and marks the old session closed, so a restart starts
-empty. `/resume` lists the current
+the session's background tasks, and marks the old session closed — `/resume` still opens
+it. `/resume` lists the current
 project's saved sessions (the top level's when there is no project) and `/resume <n>`
 opens one; the others are a Tab away in `/sessions`.
 
@@ -91,10 +91,10 @@ branch declares one itself (`How the work ends: the outcome`).
 
 Sessions live in `sessions/` in the config directory, under a mirror of their project's
 path (`sessions/Users/me/app/<id>.json`; a session with no project, and one saved by an
-older version, at the top level), readable by you only (every run opens an empty chat —
-`sessions.keep` — how many are kept per project, 50 by default;
-`sessions.maxRunning` — how many conversations of the process may work at once, your own
-turn included, 4 by default, so a turn's background tasks run three at a time). What a
+older version, at the top level), readable by you only. Every run opens an empty chat of
+its own. `sessions.keep` says how many sessions are kept per project (50 by default);
+`sessions.maxRunning` says how many conversations of the process may work at once, your
+own turn included (4 by default, so a turn's background tasks run three at a time). What a
 restart restores is bounded — the last 400 messages of the conversation, fewer of the
 commands' output blocks — but each session also keeps a journal beside it,
 `<id>.log.jsonl`: everything as it happened — every tool call with
