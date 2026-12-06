@@ -194,11 +194,13 @@ export default function buildNotesPlugin({ config, make, z, modelMaySet, modelMa
   short. **A plugin that waits on someone** — a server it connects to, a process it
   starts — returns at once and says so with `ready`, a promise on the plugin object
   that settles once it is done waiting (either way): the start screen names the plugin
-  as starting until then (`starting: mcp…`), the one-shot prompt and `flow-assist
-  config set plugins.…` wait for it before they read the tools, and its tools join
-  through `toolsChanged` (below) as they come. The `mcp` plugin does this: `ready` is
-  every server's first attempt. Bound the wait yourself. A host older than this
-  ignores `ready` and uses the plugin as its builder returned it.
+  as starting until then (`starting: mcp…`), the one-shot prompt waits for it before it
+  reads the tools, and its tools join through `toolsChanged` (below) as they come.
+  `config set` is not that kind of reader: it validates a key against the plugin's
+  exported `configSchema` without building the plugin, so it never starts the plugin and
+  never waits for `ready`. The `mcp` plugin does this: `ready` is every server's first
+  attempt. Bound the wait yourself. A host older than this ignores `ready` and uses the
+  plugin as its builder returned it.
 
   ```ts
   const plugin = make('late', { tools: [] });

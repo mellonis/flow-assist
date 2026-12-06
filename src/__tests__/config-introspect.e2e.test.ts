@@ -5,7 +5,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readPluginSchemas } from '../loader/build';
+import { RETRY } from '../../plugins-available/mcp/src/servers.ts';
 import { pluginTrustPath } from '../loader/trust';
 import { saveConfigUnset } from '../config/load';
 import { runConfig } from '../main';
@@ -13,6 +13,7 @@ import { HOST_API } from '../version';
 
 afterEach(() => {
   saveConfigUnset('plugins.mcp.servers.sentry.connectTimeoutMs');
+  saveConfigUnset('plugins.marker.flag');
   delete (globalThis as Record<string, unknown>).__introspectBuild;
   delete (globalThis as Record<string, unknown>).__introspectSetup;
 });
@@ -42,8 +43,10 @@ function markerPlugin(root: string): string {
 test('config set of a plugin key reaches its schema without starting the plugin', async () => {
   const enabled = markerPlugin(mkdtempSync(join(tmpdir(), 'fa-introspect-')));
   const repo = { enabledPlugins: async () => ['marker'], list: async () => [] } as never;
-  const schemas = await readPluginSchemas({ config: {}, repo, enabledDir: enabled });
-  expect(schemas.marker).toBeDefined();
+  const out: string[] = [];
+  const err: string[] = [];
+  await runConfig(['set', 'plugins.marker.flag', 'true'], {}, repo, { out: (l) => out.push(l), err: (l) => err.push(l) }, { enabledDir: enabled });
+  expect(out).toEqual(['true']);
   expect((globalThis as Record<string, unknown>).__introspectBuild ?? 0).toBe(0);
   expect((globalThis as Record<string, unknown>).__introspectSetup ?? 0).toBe(0);
   // Reading a schema is not the first start: it records no trust.
@@ -66,10 +69,11 @@ test('a config set of a plugin key exits without a live retry timer', async () =
   const retries = new Set<unknown>();
   const realSet = globalThis.setTimeout;
   // Only the plugin's own retry waits: the client's per-request abort timer is short and
-  // cleared by the request that armed it.
+  // cleared by the request that armed it. The threshold is the schedule's own first
+  // delay, so a changed schedule cannot make this pin green on red.
   globalThis.setTimeout = ((fn: Parameters<typeof setTimeout>[0], ms?: number, ...args: unknown[]) => {
     const timer = realSet(fn, ms, ...args);
-    if ((ms ?? 0) >= 5_000) retries.add(timer);
+    if ((ms ?? 0) >= RETRY.delays[0]!) retries.add(timer);
     return timer;
   }) as typeof setTimeout;
   try {
