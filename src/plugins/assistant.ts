@@ -93,6 +93,7 @@ import { parseSkillLine, SKILL_DEFAULT_TEXT, skillListing, skillTrustRequest, sk
 import { chatToolGroupOf } from '../loader/tools.js';
 import type { ChildSpec } from '../assistant/conversation-types.js';
 import type { HostServices } from '../runtime/services.js';
+import { daemonOnlyCommand, daemonOnlyCommandNamed } from '../runtime/daemon-commands.js';
 import { agentCompletions, agentListing, parseSubagentLine, stopTargetIndex, subagentLabel, subagentListing, tellTargetIndex, uniqueLabel } from '../assistant/subagent-command.js';
 
 // Slash-commands of the chat — a single source for runChatCommand and Tab-completion.
@@ -3851,7 +3852,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               default: {
                 const plugin = pluginChatCommands().find((p) => p.name === String(name ?? '').toLowerCase());
                 if (plugin) { runPluginCommand(plugin.name, plugin.cmd, arg); return; }
-                setError(`unknown command /${name} — available: ${[...CHAT_COMMANDS, ...pluginChatCommands().map((p) => p.name)].map(c => `/${c}`).join(', ')}`);
+                const available = [...CHAT_COMMANDS, ...pluginChatCommands().map((p) => p.name)].map(c => `/${c}`).join(', ');
+                // `/mcp` for a brain-only plugin's `mcp` command: the command is real, the
+                // prefix is not, and neither is any prefix — its `run` lives with what the
+                // DAEMON holds, and no screen of this process can call it. Saying that beats
+                // a list that only looks complete.
+                const declared = (host.services as Pick<HostServices, 'daemonOnlyCommands'>).daemonOnlyCommands?.() ?? [];
+                const daemon = daemonOnlyCommandNamed(declared, String(name ?? ''));
+                setError(daemon
+                  ? `unknown command /${name} — ${daemonOnlyCommand(daemon.plugin)}; available: ${available}`
+                  : `unknown command /${name} — available: ${available}`);
                 return;
               }
             }

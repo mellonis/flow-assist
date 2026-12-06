@@ -43,6 +43,7 @@ const tutor = (state: TutorState) => (make: any) => [make('tutor', {
   keys: { lessons: 'H' },
   entry: ['lessons'],
   keycaps: () => (state.lesson ? ['H lessons'] : []),
+  commands: [{ name: 'lessons', usage: 'lessons [next]', description: 'the Haskell lessons', chat: true }],
   setup: (api: any) => { state.host = api.host; },
   components: {
     view: (api: any) => function View() {
@@ -88,6 +89,9 @@ test('ui_open opens a plugin\'s entry screen, and the system prompt lists its sc
   const sys = systemOf(model, 0);
   expect(sys).toContain('## Screens');
   expect(sys).toContain('- tutor — lessons, one lesson · key H · open with ui_open("tutor"), open_lesson');
+  // The plugin's command is in the model's own list, in the form it is really typed.
+  expect(sys).toContain('## Commands');
+  expect(sys).toContain('- tutor:lessons — typed `:lessons` on the command line, `/lessons` in the chat — `lessons [next]` — the Haskell lessons');
   ui.app.unmount();
 });
 

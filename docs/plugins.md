@@ -116,7 +116,10 @@ runs as a client of the machine's one brain (`docs/usage.md`, "The one brain"):
   The `:plugins` panel honours the declaration wherever it loads a plugin, and such a
   plugin's row in the list says `daemon-only (brain) — the daemon loads it` — its not being loaded
   in the TUI is the design, not a failure — followed by the tool groups its manifest
-  declares (`· 1 group: gitlab`), and `t` names the same. The panel's actions act on the
+  declares (`· 1 group: gitlab`), and `t` names the same. Its `commands` are the daemon's
+  too: the client's lists name each as daemon-only, never in a form to type — the daemon
+  has no command surface of its own, so the honest answer is that the person's screen
+  cannot run it (`docs/usage.md`, "MCP servers"). The panel's actions act on the
   disk and on the trust record: a restart or a load of a brain-only plugin is the
   daemon's (`serve --restart`), and the panel names that rather than acting locally. Its
   settings are set from a shell (`flow-assist config set plugins.<name>.<key> <value>`, which
@@ -511,6 +514,19 @@ entry: ['notes'],                     // the key that leads in, on the start scr
 ```
 
 - A command is its first word; the rest of the line is its argument (`run(ctx, arg)`).
+- **Its metadata is declared once, in the source, and generated into the manifest.** A
+  plugin that registers commands exports a plain list beside the builder —
+  `export const commandMeta: CommandMeta[] = [{ name, usage, description, chat }]` — and
+  the builder spreads the same entry into the command it hands `make`, so what the host
+  registers and what the manifest says are one source. `bun scripts/gen-plugin-manifests.ts`
+  writes the `commands` field of the plugin's `manifest.json` from that export (it imports
+  the module and calls nothing: no `make`, no `setup`, no server), and a pin test fails when
+  the checked-in manifest and the export drift. The manifest matters beyond hygiene: a
+  brain-only plugin's module never loads in the client (below, "Where the halves run"), so
+  its manifest is the only place the client's lists — the chat's "available:" line, the
+  `:` line, the model's `## Commands` block — can learn its commands at all. Those lists
+  name such a command as **daemon-only** and give it NO typed form: its `run` closes over
+  what the daemon holds, and no screen of the person's can call it.
 - **Return a string to answer the person when the command cannot act** — its service is
   missing, no issue is open. Silence after Enter reads as a hang: on the `:` line the
   returned line is printed as the one-line toast `ctx.showMessage` speaks to —

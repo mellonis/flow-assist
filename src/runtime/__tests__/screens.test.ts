@@ -54,6 +54,40 @@ test('the model\'s list caps the screens and tools of a line, and the whole bloc
   expect(block).toMatch(/- \+\d+ more plugins$/);
 });
 
+// The model's command list (src/runtime/screens.ts, `commandsBlockOf`): a plugin command's
+// REAL form — `:name` on the `:` line, `/name` in the chat when it is marked for the chat —
+// and, for a brain-only plugin, no form at all. That plugin's `run` closes over what the
+// daemon holds; the model used to name `/mcp` (the `## Screens` header did), the person
+// typed it, and got `unknown command /mcp`.
+test('the model\'s Command block names a plugin command\'s real form, and gives a brain-only one none', () => {
+  const plugins = [
+    { name: 'tracker', commands: [{ name: 'open', usage: 'open <what>', description: 'open a board or card', chat: true }] },
+    { name: 'notes', commands: [{ name: 'note', usage: 'note <text>', description: 'save a note' }] },
+    { name: 'mcp', brainOnly: true, commands: [{ name: 'mcp', usage: 'mcp [restart <name>]', description: 'MCP servers', chat: true }] },
+    { name: 'off', commands: [{ name: 'hidden', usage: 'hidden' }] },
+  ];
+  const s = createScreens({
+    plugins: plugins as never, builtins: [], disabled: new Set(['off']), untrusted: () => [], starting: () => [], keys: {}, apiOf: () => ({}),
+    busy: () => false, blocker: () => null, asking: () => false, covered: () => false, notify: () => {}, log: () => {}, say: () => {},
+  });
+  const block = s.promptBlock();
+  expect(block).toContain('## Commands');
+  expect(block).toContain('- tracker:open — typed `:open` on the command line, `/open` in the chat — `open <what>` — open a board or card');
+  // A command the chat does not run has the `:` line's form only.
+  expect(block).toContain('- notes:note — typed `:note` on the command line — `note <text>` — save a note');
+  expect(block).toContain("- mcp:mcp — daemon-only; the person's screen cannot run it (`mcp [restart <name>]` — MCP servers)");
+  // No form the screen cannot run, and nothing of a disabled plugin.
+  expect(block).not.toContain('`:mcp`');
+  expect(block).not.toContain('`/mcp`');
+  expect(block).not.toContain('hidden');
+});
+
+test('a plugin with no commands adds no Command block', () => {
+  const block = mk(() => [{ name: 'a', screens: { main: { entry: true, open: () => undefined } } }]).s.promptBlock();
+  expect(block).toContain('## Screens');
+  expect(block).not.toContain('## Commands');
+});
+
 // A client draws the screens when the brain is apart (src/runtime/screens.ts,
 // `createRemoteScreens`): the brain validates the plugin and the params, then asks the
 // client, and the model reads the client's own sentence — never a brain-made one.

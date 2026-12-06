@@ -210,9 +210,14 @@ function screenRules(d: ScreenRuleDeps): {
   return { usable, pluginRefusal, resolve };
 }
 
-// The system prompt's `## Screens` block, for either door: the plugins the person can
-// open, one line each. Past its size the rest are counted, not listed.
+// The system prompt's `## Screens` and `## Commands` blocks, for either door: the plugins
+// the person can open, and the commands they can type, one line each. Past a block's size
+// the rest are counted, not listed.
 export function promptBlockOf(d: ScreenRuleDeps & { keys: Record<string, string[]> }): string {
+  return [screensBlockOf(d), commandsBlockOf(d)].filter(Boolean).join('\n\n');
+}
+
+function screensBlockOf(d: ScreenRuleDeps & { keys: Record<string, string[]> }): string {
   const { usable } = screenRules(d);
   const lines: string[] = [];
   for (const p of d.plugins) {
@@ -236,7 +241,34 @@ export function promptBlockOf(d: ScreenRuleDeps & { keys: Record<string, string[
   if (kept.length < lines.length) kept.push(`- +${lines.length - kept.length} more plugins`);
   return [
     '## Screens',
-    'The plugins\' screens the person can see, one line each: what they show, the key the person presses, and how you open one. Open a screen when the person asks to see it. The host\'s own panels (:plugins, /mcp, the sessions, settings) are the person\'s to open, never yours.',
+    'The plugins\' screens the person can see, one line each: what they show, the key the person presses, and how you open one. Open a screen when the person asks to see it. The host\'s own panels (:plugins, the sessions, settings) are the person\'s to open, never yours.',
+    ...kept,
+  ].join('\n');
+}
+
+// `## Commands` — a plugin's command METADATA and the form each is typed in, never its
+// code. A brain-only plugin's `run` closes over what the DAEMON holds and no screen of the
+// person's can call it, so its line names that and gives NO typed form: a made-up one
+// (`/mcp`) is exactly what the model used to recommend, and the person then typed it.
+function commandsBlockOf(d: ScreenRuleDeps): string {
+  const { usable } = screenRules(d);
+  const lines: string[] = [];
+  for (const p of d.plugins) {
+    if (!usable(p) || !p.commands?.length) continue;
+    for (const c of p.commands) {
+      const what = [c.usage ? `\`${c.usage}\`` : '', c.description ?? ''].filter(Boolean).join(' — ');
+      lines.push(p.brainOnly
+        ? `- ${p.name}:${c.name} — daemon-only; the person's screen cannot run it${what ? ` (${what})` : ''}`
+        : `- ${p.name}:${c.name} — typed \`:${c.name}\` on the command line${c.chat ? `, \`/${c.name}\` in the chat` : ''}${what ? ` — ${what}` : ''}`);
+    }
+  }
+  if (!lines.length) return '';
+  let size = 0;
+  const kept = lines.filter((l) => (size += l.length + 1) <= PROMPT_BLOCK_MAX);
+  if (kept.length < lines.length) kept.push(`- +${lines.length - kept.length} more commands`);
+  return [
+    '## Commands',
+    'The person\'s own commands — they type them; you never run one, and never present one as a step you took. Name one only in the form written here. The chat\'s own `/…` commands are not listed; never invent one.',
     ...kept,
   ].join('\n');
 }

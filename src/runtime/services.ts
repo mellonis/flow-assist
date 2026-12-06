@@ -93,6 +93,12 @@ export interface HostServices {
   // The plugins that may offer agent files now: loaded, enabled, trusted. Bound by
   // `renderApp`.
   agentPlugins?: () => import('../assistant/agent-find.js').PluginAgentSource[];
+  // A brain-only plugin's commands, as its manifest declares them (src/loader/
+  // manifest-commands.ts): the client never imports such a plugin, so this is all it can
+  // know of them. They run in the daemon and cannot be typed here; the chat's list and the
+  // `:` line say exactly that instead of naming a form that does nothing. Bound by
+  // `renderApp` from the repository's own listing (enabled, trusted, `brainOnly`).
+  daemonOnlyCommands?: () => import('../loader/manifest-commands.js').DaemonOnlyCommand[];
   // The key hints the footer composes (src/loader/registry.ts, `composeFooterHints`):
   // the plugins' `keycaps` answers plus the host's own where they play. The help reads
   // them as it opens, to list the keys of the screen beneath it. Bound by `renderApp`.

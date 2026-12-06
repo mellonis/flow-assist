@@ -41,6 +41,11 @@ would only be refused again. The reason says so; fix the token, then `/mcp resta
 
 ## `/mcp` — the servers, from the chat
 
+**In the shipped host this plugin is daemon-only** (`"brainOnly": true`), and its command
+is the daemon's alone: the chat and the `:` line name it as a daemon-only plugin's command
+and say the screen cannot run it (`docs/usage.md`, "MCP servers"). What follows is the
+command's own contract — its behaviour wherever it is run, and its reference.
+
 `/mcp` in the chat lists the servers in the conversation's place — each one's name,
 transport (`http` or `stdio`), state (`connected · 23 tools`, `failed — HTTP 502 ·
 retrying in 12 s`, `disabled`) and how many of its tools run without asking — with keys:

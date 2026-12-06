@@ -81,6 +81,8 @@ import { isRemotePlugin, stopRemotePlugin } from '../remote/index.js';
 import { UntrustedPluginError } from '../loader/build.js';
 import { BUILTIN_PLUGINS, createScreens } from './screens.js';
 import { agentPluginsOf } from '../assistant/agent-plugins.js';
+import type { DaemonOnlyCommand } from '../loader/manifest-commands.js';
+import { daemonOnlyCommandNamed, daemonOnlyCommandRoute } from './daemon-commands.js';
 import { outsideWork } from './background-work.js';
 import { FOOTER_ROWS, TITLE_ROWS, chatModeOf, panelLayout, type ChatMode, type PanelLayout } from './panel-layout.js';
 
@@ -710,6 +712,22 @@ export async function renderApp(
   });
   (services as unknown as HostServices).screens = screens;
   (services as unknown as HostServices).agentPlugins = () => agentPluginsOf(plugins, { builtins: BUILTIN_PLUGINS, disabled: disabledNow, untrusted: site.untrusted });
+  // A brain-only plugin's commands: this process never imports its module, so its manifest
+  // is all there is of them (src/loader/manifest-commands.ts). Read once at start from the
+  // repository's own listing — enabled, trusted, `brainOnly` — and not re-read per key: a
+  // link the `:plugins` panel moves while the app runs has a stale answer until the next
+  // start, and the answer it gives is the same either way — the command cannot run here.
+  let daemonOnly: DaemonOnlyCommand[] = [];
+  void (async () => {
+    try {
+      const entries = (await site.repo?.list()) ?? [];
+      daemonOnly = entries
+        .filter((e) => e.active && e.brainOnly === true && !e.refused && !!e.commands?.length)
+        .filter((e) => !site.untrusted.some((u) => u.name === e.name))
+        .map((e) => ({ plugin: e.name, commands: e.commands! }));
+    } catch { /* a listing that cannot be read leaves the lists silent, never wrong */ }
+  })();
+  (services as unknown as HostServices).daemonOnlyCommands = () => daemonOnly;
   // The key hints the footer composes (src/loader/registry.ts): the plugins' `keycaps`
   // answers plus the host's own (`x flush cache` where it plays). More than one surface
   // asks — the footer's draw, the `x` flush gate, a surface's mount, the help's
@@ -1128,7 +1146,15 @@ export async function renderApp(
         case 'perf': runPerfCmd(); break;
         case 'plugins': openHostPanel(pluginsPanel.spec()); break;
         // A typo is answered, not swallowed: silence after Enter reads as a hang.
-        default: if (name) toast.showMessage(`Unknown command: ${name} — try :help`);
+        default: {
+          // A brain-only plugin's command is declared in a manifest this client can read,
+          // and it cannot run here (its `run` closes over what the daemon holds). Naming
+          // the fact beats `Unknown command` — the person's command exists, just not on
+          // this screen — and beats a form that would do nothing.
+          const declared = (services as unknown as HostServices).daemonOnlyCommands?.() ?? [];
+          const daemon = daemonOnlyCommandNamed(declared, name);
+          if (name) toast.showMessage(daemon ? daemonOnlyCommandRoute(daemon.plugin) : `Unknown command: ${name} — try :help`);
+        };
       }
     };
 

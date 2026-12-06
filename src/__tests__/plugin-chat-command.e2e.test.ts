@@ -5,9 +5,11 @@
 // runs), and a config write that goes the `config set` path (`setConfig`).
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { ScriptedModel, bootApp, settle } from './helpers/scripted';
 import { hostStateDir } from '../config/load';
+import { HOST_API } from '../version';
 import type { Make } from '../loader/plugin';
 import { z } from 'zod';
 
@@ -17,6 +19,7 @@ afterEach(() => { globalThis.fetch = realFetch; });
 
 type Ui = Awaited<ReturnType<typeof bootApp>>;
 const frame = (ui: Ui) => ui.backend.lastFrame;
+const flat = (s: string) => s.replace(/\s+/g, ' ');
 
 function guest(state: { ran: string[]; host?: { services: Record<string, any> } }) {
   const servers = [{ id: 'webstorm', state: 'connected · 23 tools' }, { id: 'safari', state: 'failed — HTTP 502' }];
@@ -211,5 +214,54 @@ test('a click on a row of a panel that does not follow moves the cursor without 
   await settle(6);
   await ui.press('r');
   expect(frame(ui)).toContain('went beta');
+  ui.app.unmount();
+});
+
+// A brain-only plugin's command, on the real client: the plugin's module is NEVER imported
+// (src/loader/build.ts, `role === 'client'`), so `host.commandRegistry` cannot hold its
+// command — and its `run` closes over what the daemon holds, so no screen here could call
+// it anyway. The manifest declares the command (its `commands` is generated from the
+// plugin's own `commandMeta`), and both lists now name it with the truth instead of leaving
+// it out: `/srv` in the chat says it is daemon-only, `:srv` on the line says the same and
+// where the way out is — never a prefix that would do nothing.
+function brainOnlyDirs() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-daemon-command-'));
+  const available = path.join(root, 'plugins-available');
+  const enabled = path.join(root, 'plugins-enabled');
+  fs.mkdirSync(available);
+  fs.mkdirSync(enabled);
+  const dir = path.join(available, 'srv');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
+    name: 'srv', version: '0.1.0', hostApi: HOST_API, description: 'Servers, elsewhere',
+    commands: [{ name: 'srv', usage: 'srv [restart <name>]', description: 'The servers', chat: true }],
+    brainOnly: true,
+  }));
+  // Its code would say so loudly: the client must run none of it.
+  fs.writeFileSync(path.join(dir, 'index.ts'), "export default () => { throw new Error('the client imported a brain-only plugin'); };\n");
+  fs.symlinkSync(dir, path.join(enabled, 'srv'));
+  return { available, enabled };
+}
+
+test('a brain-only plugin\'s command is named by both lists, and neither pretends this screen can run it', async () => {
+  const dirs = brainOnlyDirs();
+  const ui = await bootApp(new ScriptedModel(), 640, 30, undefined, {}, { dirs, role: 'client' });
+  // Never imported: nothing of it was loaded here.
+  expect(ui.plugins.some((p) => p.name === 'srv')).toBe(false);
+  expect(flat(frame(ui))).not.toContain('imported a brain-only plugin');
+  // `:srv` — the command exists, and this is why it does nothing here.
+  await ui.type(':srv restart sentry');
+  await ui.press('return');
+  await settle();
+  expect(flat(frame(ui))).toContain("srv is a daemon-only plugin's command — this screen cannot run it");
+  expect(flat(frame(ui))).toContain('`serve --restart` reloads it');
+  expect(flat(frame(ui))).not.toContain('Unknown command: srv');
+  // `/srv` — the chat's list names it too, in its own words, after the ones it does run.
+  await ui.press('F');
+  await ui.type('/srv restart sentry');
+  await ui.press('return');
+  await settle();
+  expect(flat(frame(ui))).toMatch(/unknown command \/srv — srv is a daemon-only plugin's command — this screen cannot run it; available: /);
+  expect(flat(frame(ui))).toContain('/exit, /plugins');
   ui.app.unmount();
 });
