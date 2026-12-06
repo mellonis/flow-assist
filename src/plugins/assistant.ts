@@ -536,7 +536,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               if (!live || switchSeq.current !== seq) { fresh.dispose(); return; }
               convRef.current = fresh;
               setScreenEpoch((n) => n + 1);
-              continueOnStart();
+              startNotes();
             }, (e) => {
               if (!live) return;
               setError(redactSecrets((e as Error).message));
@@ -1485,9 +1485,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // Sessions are pruned once a launch, and a fresh run's first chat is a NEW
           // session — an earlier one is never resumed silently. Continuation is one key
           // away: the picker, `/resume` and `/sessions` reach the old sessions, their
-          // rows carrying status and last-time.
+          // rows carrying status and last-time. What waits is said once, at the start:
+          // this project's own count, or where another project's sessions are.
           const startedRef = ui.useRef(false);
-          function continueOnStart(): void {
+          function startNotes(): void {
             if (startedRef.current) return;
             startedRef.current = true;
             // The records are the brain's: it prunes the old sessions and sweeps journals
@@ -1496,13 +1497,20 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // session whatever the list says.
             void client.maintain().catch(() => { /* not fatal */ });
             if (drawnRef.current.length) return;
-            // Sessions of other projects, and none here: say where the others are — one
-            // key and Tab away. This project's own are the picker's rows to speak for.
             void client.sessions().then((all) => {
               const here = client.draw(convId()).project ?? null;
-              if (projectSessions(all, here).length || !all.length) return;
-              const key = firstGlyph(host.keys.sessions ?? []);
-              (host.services as Record<string, any>).showMessage?.(`No session in this project yet — ${key ? `${key}, then ` : '/sessions, then '}${keyGlyph('tab')} for all`);
+              const mine = projectSessions(all, here);
+              if (mine.length) {
+                // This project's own sessions: how many wait, and the command that lists
+                // them.
+                const n = mine.length;
+                (host.services as Record<string, any>).showMessage?.(`${n} session${n === 1 ? '' : 's'} — /resume to pick one`);
+              } else if (all.length) {
+                // Sessions of other projects, and none here: say where the others are —
+                // one key and Tab away.
+                const key = firstGlyph(host.keys.sessions ?? []);
+                (host.services as Record<string, any>).showMessage?.(`No session in this project yet — ${key ? `${key}, then ` : '/sessions, then '}${keyGlyph('tab')} for all`);
+              }
               host.notify();
             }, () => { /* a read; the next opening of the picker says it */ });
           }

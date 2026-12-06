@@ -3,9 +3,10 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ScriptedModel, bootApp, settle } from './helpers/scripted';
+import { ScriptedModel, bootApp, settle, settleUntil } from './helpers/scripted';
 import { LOGO } from '../views/home';
 import { refreshSecrets, setSecretsEnv } from '../assistant/secrets';
+import { SESSION_VERSION, newSessionId, projectHome, saveSession, type Session } from '../assistant/sessions';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -89,6 +90,23 @@ test('the chat says where it is — one honest note line at the top, said once w
   expect(note).toBeDefined();
   // A fresh run: the project and the shell's directory are one place — said once.
   expect(note!).not.toContain('shell');
+  ui.app.unmount();
+});
+
+test('the fresh chat says how many of this project\'s sessions wait — /resume to pick one', async () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-hint-')));
+  const sessions = path.join(base, 'sessions');
+  fs.mkdirSync(sessions);
+  const saved = (title: string, at: string): Session => ({
+    version: SESSION_VERSION, id: newSessionId(), title, createdAt: at, updatedAt: at,
+    messages: [{ role: 'user', content: title }, { role: 'assistant', content: `${title} — answer` }],
+    api: [{ role: 'user', content: title }, { role: 'assistant', content: `${title} — answer` }],
+    summary: '', plan: [], usage: null, prompts: [], draft: '', project: base, shellCwd: base,
+  });
+  saveSession(projectHome(sessions, base), saved('an older question', '2026-09-20T09:00:00.000Z'));
+  saveSession(projectHome(sessions, base), saved('another old question', '2026-09-21T09:00:00.000Z'));
+  const ui = await bootApp(new ScriptedModel(), 100, 26, undefined, { sessions: { dir: sessions }, shell: { roots: [base] } }, { startDir: base });
+  await settleUntil(() => ui.backend.lastFrame.includes('2 sessions — /resume to pick one'), 4000);
   ui.app.unmount();
 });
 
