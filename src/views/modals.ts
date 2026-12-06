@@ -274,7 +274,7 @@ interface Completion {
   ghost: string;
   label?: string;
   others: string[];
-  // The candidates as a list over the field, when two or more match.
+  // The candidates as a list over the field, whenever one or more match.
   list?: CompletionList | null;
 }
 
@@ -295,7 +295,13 @@ export function completionListBox(available: number, anchor = 0): { left: number
 // one row per candidate in view, the selected one inverted, its detail dim after the
 // name; the count line when more exist than rows. `anchor` is the caret's column, so the
 // list starts under what is being typed. Chrome: never copied by a drag.
-export function renderCompletionList(list: CompletionList, width: number, anchor = 0) {
+//
+// The list is an overlay, drawn over whatever is above the input row: its wrapper is a
+// zero-row box and the rows are pulled up out of it (the negative margin of their own
+// height), so their bottom row lands just above the input row and nothing beside the
+// line moves while the list is up. What the rows cover is covered — `ground` paints
+// their place over it — and comes back untouched when the list goes.
+export function renderCompletionList(list: CompletionList, width: number, anchor = 0, ground?: string) {
   const box = completionListBox(width, anchor);
   const nameW = Math.min(Math.max(...list.rows.map((r) => cellWidth(r.value))), Math.max(8, Math.floor(box.width / 2)));
   const rows = list.rows.map((r, i) => {
@@ -305,9 +311,11 @@ export function renderCompletionList(list: CompletionList, width: number, anchor
     const text = r.detail ? `${name}${pad}  ${redactSecrets(r.detail)}` : name;
     return h(Text, { key: `r${i}`, wrap: 'truncate', ...(i === list.at ? { inverse: true } : {}) }, ` ${text}`);
   });
-  return h(Box, { flexDirection: 'column', width: box.width, marginLeft: box.left, flexShrink: 0, selectable: false },
-    rows,
-    list.count ? h(Text, { key: 'n', dim: true, wrap: 'truncate' }, ` ${list.count}`) : null);
+  return h(Box, { height: 0, width: '100%', flexDirection: 'column', selectable: false },
+    h(Box, { width: '100%', flexDirection: 'column', marginTop: -list.height, flexShrink: 0, selectable: false, ...(ground ? { backgroundColor: ground } : {}) },
+      h(Box, { flexDirection: 'column', width: box.width, marginLeft: box.left, flexShrink: 0, selectable: false },
+        rows,
+        list.count ? h(Text, { key: 'n', dim: true, wrap: 'truncate' }, ` ${list.count}`) : null)));
 }
 
 // The resolved theme (`host.config.theme`, src/playback/theme.ts): the base roles at
@@ -2960,7 +2968,7 @@ export function renderChatModal({
             // not text to copy, and a drag over it must not pick them up.
             : h(Box, { flexDirection: 'column', width: '100%' },
                 askNotice ? h(Text, { color: m.warn, wrap: 'truncate', selectable: false }, askNotice) : null,
-                completion?.list ? renderCompletionList(completion.list, boxW - 4, completionAnchor) : null,
+                completion?.list ? renderCompletionList(completion.list, boxW - 4, completionAnchor, m.bg) : null,
                 h(Box, { flexDirection: 'column', width: '100%', backgroundColor: m.fieldBg, selectable: false },
                 visible.map((row, i) => {
                   // The prompt marks the field's first line; it dims while an answer is

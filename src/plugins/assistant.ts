@@ -4806,7 +4806,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   return true;
                 }
               }
-              // ── The completion list, while two or more candidates match: ↑/↓ and ⇧⇥ move
+              // ── The completion list over the field, for the candidates that match —
+              // a lone one included: ↑/↓ and ⇧⇥ move
               // its selection, ⇥ and ⏎ take it (⏎ never sends then), Esc closes it until
               // the text changes. Only with the caret at the end of a one-line field,
               // where the list is drawn; with no list open every one of these keys is
@@ -4896,7 +4897,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 });
                 return true;
               }
-              // ── Tab with no list open (a single candidate, or the list closed by Esc):
+              // ── Tab with no list open (Esc closed it, or the line was recalled from
+              // history):
               // completion — a `/command`, its argument, a path in shell mode
               // (`chatComplete`). It takes the offer drawn after the caret and then walks
               // the other candidates, the `:` line's way; only with the caret at the end
@@ -5059,7 +5061,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const screen = screenNow();
           drawCosts.current.screen = performance.now() - drawStart;
           // The field's completion: the part of the offer not typed yet right after the
-          // caret and its label, and with two or more candidates the list over the field
+          // caret and its label, and the candidates that match — a lone one included —
+          // as the list over the field
           // (`listRef`) — a `/command`, its argument, or a path in shell mode
           // (`chatComplete`), through the `:` line's own `lineViewWithList`. With the list
           // closed by Esc, Tab walks the candidates: the field then holds a whole one,

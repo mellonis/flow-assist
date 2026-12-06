@@ -1,4 +1,4 @@
-// The completion list: with two or more candidates a list opens over the chat's field
+// The completion list: with one candidate or more a list opens over the chat's field
 // and over the `:` line. ↑/↓ move, Tab and Enter take (Enter never sends or runs while
 // it is open), Esc closes it until the text changes. The pure parts are in
 // src/config/__tests__/commandline.test.ts.
@@ -23,7 +23,7 @@ const echo = (got: string[]) => (make: any) => [make('boards', {
   commands: [{ name: 'open', run: (_c: unknown, arg: string) => { got.push(arg); }, usage: 'open <key>', minArgs: 1, maxArgs: -1, description: 'Open a card', values: ['board', 'card', 'cart'] }],
 })];
 
-test('the field\'s list opens at two candidates, shows each one\'s description, and closes at one', async () => {
+test('the field\'s list opens at one candidate and up, each row saying what it is', async () => {
   const ui = await bootApp(new ScriptedModel(), 100, 28);
   await ui.press('F');
   await ui.type('/co');
@@ -34,7 +34,8 @@ test('the field\'s list opens at two candidates, shows each one\'s description, 
   expect(ui.backend.lastFrame).not.toContain('⇥');
   expect(fieldRow(ui)).toContain('❯ /compact');
   await ui.type('nt');
-  expect(ui.backend.lastFrame).not.toContain('what fills the model');
+  // One candidate left: its row stays and still says what `context` is.
+  expect(ui.backend.lastFrame).toMatch(/context +what fills the model/);
   expect(fieldRow(ui)).toContain('❯ /content'.replace('content', 'context'));
   ui.app.unmount();
 });
@@ -96,7 +97,8 @@ test('after an arrow moved the selection Enter takes it and does not run; the ne
   expect(ui.backend.lastFrame).not.toContain('Unknown');
   expect(model.requests).toHaveLength(0);
   expect(ui.backend.lastFrame).not.toContain('what the assistant remembers');
-  // The list is gone with the unique candidate: now Enter runs it, and the field empties.
+  // The take changed the line, so the selection is untouched again: Enter is the
+  // field's own, runs the command, and the field empties.
   await ui.press('return');
   await settle(4);
   expect(fieldRow(ui)).not.toContain('/mode');
@@ -166,6 +168,36 @@ test('with the list closed ↑ keeps its jobs in the field: recalling the last m
   await ui.press('up');
   expect(fieldRow(ui)).toContain('❯ /cd');
   expect(fieldRow(ui)).not.toContain('hello there');
+  ui.app.unmount();
+});
+
+test('the panel floats over the conversation: the rows behind it keep their rows', async () => {
+  const model = new ScriptedModel();
+  // A conversation deep enough that its rows fill the chat down to the strip under it.
+  model.script(...Array.from({ length: 6 }, (_, i) => [{ text: `answer number ${i}` }]));
+  const ui = await bootApp(model, 100, 28);
+  await ui.press('F');
+  for (let i = 0; i < 6; i++) {
+    await ui.type(`question ${i}`);
+    await ui.press('return');
+    await settle(20);
+  }
+  const mine = rowOf(ui, /question number 1/);
+  const said = rowOf(ui, /answer number 2/);
+  const deep = rowOf(ui, /answer number 5/);
+  expect(deep).toBeGreaterThan(said);
+  // The candidates of `/co` are rows of popup OVER what the conversation drew: the
+  // rows behind the popup keep their rows, the covered ones among them included —
+  // they come back exactly where they were.
+  await ui.type('/co');
+  expect(ui.backend.lastFrame).toMatch(/fold the conversation/);
+  expect(rowOf(ui, /question number 1/)).toBe(mine);
+  expect(rowOf(ui, /answer number 2/)).toBe(said);
+  // And closing it brings back exactly what was there.
+  await ui.press('escape');
+  expect(ui.backend.lastFrame).not.toContain('fold the conversation');
+  expect(rowOf(ui, /answer number 5/)).toBe(deep);
+  expect(rowOf(ui, /question number 1/)).toBe(mine);
   ui.app.unmount();
 });
 
@@ -256,11 +288,12 @@ test('a row is cut to the width, its detail first', async () => {
   ui.app.unmount();
 });
 
-test('a single candidate still completes inline with Tab, with no list', async () => {
+test('a single candidate is a row of the list too, and Tab completes inline', async () => {
   const ui = await bootApp(new ScriptedModel(), 100, 28);
   await ui.press('F');
   await ui.type('/not');
-  expect(ui.backend.lastFrame).not.toContain('how the steps between tool calls are drawn');
+  // The one candidate is a row of its own, saying what `/notes` is.
+  expect(ui.backend.lastFrame).toMatch(/notes +how the steps between tool calls are drawn/);
   expect(fieldRow(ui)).toContain('❯ /notes');
   await ui.press('tab');
   expect(fieldRow(ui)).toContain('❯ /notes');

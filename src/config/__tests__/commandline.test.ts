@@ -107,11 +107,21 @@ const many = (count: number) => (text: string): CompleteResult => {
   return { head, hasSpace: true, best: candidates.find((c) => c !== head) ?? candidates[0] ?? '', candidates, details: { item01: 'the second' } };
 };
 
-test('the list opens at two candidates and not at one or none', () => {
+test('the list opens at one candidate and not at none', () => {
+  // The one candidate that matches is a row of its own — what matched and what it
+  // is — while the rest of the word stays the line's ghost.
+  const one = openList('he', newListState(), complete);
+  expect(one).toMatchObject({ selected: 'help', ghost: 'lp', height: 1, count: '' });
+  expect(one!.rows).toEqual([{ value: 'help', detail: 'List the commands' }]);
+  // The word typed in full keeps its row too — nothing is left to ghost — while it
+  // still matches.
+  expect(openList('help', newListState(), complete)).toMatchObject({ selected: 'help', ghost: '', height: 1 });
+  // A walk that narrows the candidates keeps opening the rows that remain.
   const c = many(12);
   expect(openList('x item0', newListState(), c)?.total).toBe(10);
   expect(openList('x item1', newListState(), c)?.total).toBe(2);
-  expect(openList('x item11', newListState(), c)).toBeNull();
+  expect(openList('x item11', newListState(), c)).toMatchObject({ total: 1, number: 1, selected: 'item11', ghost: '', height: 1, count: '' });
+  // No candidate left is no list.
   expect(openList('x zzz', newListState(), c)).toBeNull();
   // An empty line offers nothing.
   expect(openList('', newListState(), c)).toBeNull();
@@ -207,10 +217,12 @@ test('the completion popup shrinks with fewer variants', () => {
   expect(openList('x item', st, c)!.height).toBe(LIST_ROWS + 1);
   // Two candidates left: the popup hugs them, with no rows of air under the input.
   expect(openList('x item1', st, c)!.height).toBe(2);
+  // One candidate left: the one row it needs.
+  expect(openList('x item11', st, c)!.height).toBe(1);
   // Growing again still works.
   expect(openList('x item', st, c)!.height).toBe(LIST_ROWS + 1);
-  // Closing forgets it; reopening takes the count it has then.
-  expect(openList('x item11', st, c)).toBeNull();
+  // A line with no candidate left closes it; reopening takes the count it has then.
+  expect(openList('x zzz', st, c)).toBeNull();
   expect(openList('x item1', st, c)!.height).toBe(2);
 });
 
@@ -228,9 +240,11 @@ test('with a list open the line is drawn with the selected rest and the label, n
   const { view, list } = lineViewWithList('a', 1, null, st, c);
   expect(view).toEqual({ caret: 1, ghost: 'c', label: 'second', others: [] });
   expect(list?.selected).toBe('ac');
-  // With one candidate it is the inline view.
-  const one = lineViewWithList('help', 4, null, newListState(), (t) => completeCommand(t, BASE_COMMANDS, {}));
-  expect(one.list).toBeNull();
+  // With one candidate the row is in the list too, and the line carries the selected
+  // rest there.
+  const one = lineViewWithList('he', 2, null, newListState(), (t) => completeCommand(t, BASE_COMMANDS, {}));
+  expect(one.view).toEqual({ caret: 2, ghost: 'lp', label: '', others: [] });
+  expect(one.list).toMatchObject({ rows: [{ value: 'help', detail: 'List the commands' }], selected: 'help', ghost: 'lp', height: 1 });
 });
 
 test('the list and its ghost hold only while the caret is at the end of the line', () => {

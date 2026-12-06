@@ -1212,7 +1212,8 @@ export async function renderApp(
       // only — with the box open they must type into `:back`/`:quit` instead of
       // firing quit/clearCache/openBrowser (a real runtime defect).
       if (cmdline.current.open) {
-        // The completion list, while two or more candidates match: ↑/↓ and ⇧⇥ move its
+        // The completion list over the line, for the candidates that match — a lone
+        // one included: ↑/↓ and ⇧⇥ move its
         // selection, ⇥ and ⏎ take it (⏎ never runs the line then), Esc closes the list
         // and keeps the text. It belongs to the line's last word, so it holds keys only
         // while the caret is at the end — as the chat's field. Ahead of the keys below,
@@ -1592,9 +1593,9 @@ export async function renderApp(
     // says it on its own strip.
     const status = chat && !chat.open && (dock ? dock.side === 'right' : true) && !armed && !toast.message ? chat.statusRow : null;
     const bottom = armed || toast.message || hints;
-    // The command line completes inline with one candidate: the untyped rest of the
-    // suggestion after the caret. With two or more, a list sits over the line and is as
-    // tall as the candidates in view.
+    // The command line completes inline: the untyped rest of the
+    // suggestion after the caret. The candidates that match — a lone one included —
+    // sit over the line in a list as tall as the candidates in view.
     const shownLine = cmdline.current.open ? lineViewWithList(cmdline.current.input, cmdline.current.caret, cmdline.current.walk, cmdline.current.list, completeLine) : null;
     const line = shownLine?.view ?? null;
     // The line as drawn: the text before the caret, the caret cell — the whole cluster
@@ -1689,7 +1690,7 @@ export async function renderApp(
         // not know it, so an `as any` would hide that the footer is never dimmed.
         line
           ? h(Box, { flexDirection: 'column' },
-            shownLine?.list ? renderCompletionList(shownLine.list, lineFieldWidth(region.width), 2 + cellWidth(lineInput.slice(0, lineCaret))) : null,
+            shownLine?.list ? renderCompletionList(shownLine.list, lineFieldWidth(region.width), 2 + cellWidth(lineInput.slice(0, lineCaret)), base.bg) : null,
             h(Box, { flexDirection: 'row' },
               // The prompt, the inline offer and the candidate list are the host
               // speaking, not text anyone asked for: a copy of the command line is

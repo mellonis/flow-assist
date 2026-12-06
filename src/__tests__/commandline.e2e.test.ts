@@ -126,9 +126,12 @@ test('completion is inline and the screen does not jump while typing', async () 
   const y0 = lineY();
   const logoY0 = rowsOf().findIndex((r) => r.includes('╭──╮'));
   await ui.type('he');
-  // The rest of `help` is ON the line; no second row of candidates appeared…
+  // With one candidate the panel opens its one row over the line — `help`, and what it
+  // does — and the rest of `help` is ON the line, the caret on the `lp` under it.
   expect(rowsOf()[lineY()]).toContain(': help');
-  // …so neither the line nor anything above it moved.
+  expect(ui.backend.lastFrame).toMatch(/help +List the commands/);
+  // The panel floats OVER the rows above the line — they keep their rows while it is
+  // up, and the typed line keeps its own: the panel moves nothing.
   expect(lineY()).toBe(y0);
   expect(rowsOf().findIndex((r) => r.includes('╭──╮'))).toBe(logoY0);
   // Tab takes it.
@@ -137,6 +140,29 @@ test('completion is inline and the screen does not jump while typing', async () 
   await ui.press('return');
   await settle();
   expect(ui.backend.lastFrame).toMatch(/help|commands/i);
+  ui.app.unmount();
+});
+
+test('a multi-row panel moves nothing above the line either', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 24);
+  const rowsOf = () => ui.backend.lastFrame.split('\n');
+  await ui.press(':');
+  const lineY = () => rowsOf().findLastIndex((r) => /^\s*:(\s|$)/.test(r));
+  const y0 = lineY();
+  const logoY0 = rowsOf().findIndex((r) => r.includes('╭──╮'));
+  // `c` has four candidates: the rows over the line take the rows of nothing above it.
+  await ui.type('c');
+  expect(ui.backend.lastFrame).toMatch(/cache +Turn the cache/);
+  expect(lineY()).toBe(y0);
+  expect(rowsOf().findIndex((r) => r.includes('╭──╮'))).toBe(logoY0);
+  // Narrowing and growing the panel moves nothing either — and when it goes, the
+  // rows behind it are exactly where they were.
+  await ui.type('ac');
+  expect(ui.backend.lastFrame).toMatch(/cache +Turn the cache/);
+  expect(rowsOf().findIndex((r) => r.includes('╭──╮'))).toBe(logoY0);
+  await ui.press('backspace', 'backspace', 'backspace');
+  expect(ui.backend.lastFrame).not.toContain('Turn the cache');
+  expect(rowsOf().findIndex((r) => r.includes('╭──╮'))).toBe(logoY0);
   ui.app.unmount();
 });
 
