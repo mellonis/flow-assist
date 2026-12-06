@@ -1442,6 +1442,26 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             else answer(peer, n);
             return;
           }
+          case 'pluginCall': {
+            // One half of a plugin calling the other (`Plugin.call`, src/loader/plugin.ts):
+            // the verb names the plugin, its call word and the arguments, and this routes
+            // them into that plugin's own `call` hook — the pair the daemon holds for it
+            // (`brainApis`). What the hook returns is the reply's `value`, redacted like
+            // every line that leaves this process; a hook that throws is answered in its
+            // own message, and a plugin this daemon carries no hook of says so by name.
+            const name = typeof req.plugin === 'string' ? req.plugin : '';
+            const api = brainApis[name];
+            const plugin = plugins.find((p) => p.name === name);
+            if (!api || !plugin) { refuse(peer, n, `no plugin «${name}» is loaded here`); return; }
+            if (!plugin.call) { refuse(peer, n, `«${name}» takes no such calls`); return; }
+            try {
+              const value = await plugin.call(api, typeof req.call === 'string' ? req.call : '', req.args);
+              answer(peer, n, { value: redactDeep(value) });
+            } catch (e) {
+              refuse(peer, n, redactSecrets(`«${name}» call failed: ${e instanceof Error ? e.message : String(e)}`));
+            }
+            return;
+          }
           default:
             // A verb the wire does not carry is answered by name — never dropped in silence.
             refuse(peer, n, `${String(req.op ?? 'that')} is unavailable over the daemon`);

@@ -6,6 +6,7 @@
 // the plugins themselves can both import it without a cycle.
 import type { ContextItem } from '../assistant/screen-context.js';
 import type { ArgComplete, ArgValues } from '../config/commands.js';
+import type { PluginApi } from '../runtime/plugin-api.js';
 import type { ScreenDecl } from '../runtime/screens.js';
 
 export type { ContextItem, ScreenDecl };
@@ -71,6 +72,15 @@ export type PluginShape = {
   // plugin reloads what it shows — otherwise the screen keeps the text from before
   // the write. May return a promise; a failure is logged.
   afterWrite?: (api: unknown) => unknown;
+  // One half of a plugin calling the other across the daemon socket
+  // (`BrainClient.pluginCall`, `src/server/protocol.ts`): the hook a client half's
+  // `host.services.brainClient.pluginCall('<plugin>', call, args)` reaches in the
+  // plugin's DAEMON instance — its brain half (`docs/plugins.md`, "Where the halves
+  // run"), given that instance's pair, the caller's call word and its arguments. What it
+  // returns is the caller's `{ ok: true, value }`; a throw is answered as
+  // `«<plugin>» call failed: <message>`. Optional: a plugin without it answers
+  // `«<plugin>» takes no such calls`.
+  call?: (api: PluginApi, call: string, args?: unknown) => Promise<unknown> | unknown;
   // Settles once the plugin is done with what it waits on at start — the `mcp` plugin's
   // first attempt at every server, connected or not. The app draws without waiting for
   // it and names the plugin as starting until then; the one-shot prompt and the CLI wait
@@ -153,6 +163,14 @@ export interface Plugin {
   chatContext?: (api: unknown) => ContextItem[] | null | undefined;
   chatSubject?: (api: unknown) => string | null | undefined;
   afterWrite?: (api: unknown) => unknown;
+  // One half of a plugin calling the other across the daemon socket
+  // (`BrainClient.pluginCall`, `src/server/protocol.ts`): the hook a client half's
+  // `host.services.brainClient.pluginCall('<plugin>', call, args)` reaches in the
+  // plugin's DAEMON instance — its brain half — given that instance's pair, the caller's
+  // call word and its arguments. What it returns is the caller's `{ ok: true, value }`;
+  // a throw is answered as `«<plugin>» call failed: <message>`. Optional: a plugin
+  // without it answers `«<plugin>» takes no such calls`.
+  call?: (api: PluginApi, call: string, args?: unknown) => Promise<unknown> | unknown;
   ready?: Promise<unknown>;
 }
 

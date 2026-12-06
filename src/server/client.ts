@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -40,6 +40,12 @@ export const RETRY_MAX_MS = 2_000;
 // brain to land or abort. Past it the terminal is gone for good, and the run must not
 // hold its conversation busy forever.
 export const INTERACTIVE_LEAVE_GRACE_MS = 10_000;
+
+// How long a `pluginCall` waits for the plugin's answer before it settles the caller as
+// refused: the hook runs in the daemon and may hang, and a caller must not wait on it
+// forever. A test's shorter bound is handed to the client itself (`waitMs`, the seam
+// `./screen-broker.ts` names the same way).
+export const PLUGIN_CALL_MS = 30_000;
 
 // What a connection gives the client, and the callbacks it is handed. The seam a test
 // replaces with a scripted connection (`SocketBrainClient`'s second argument).
@@ -349,7 +355,7 @@ export class SocketBrainClient implements BrainClient {
   private readonly splitter = new LineSplitter((line) => this.heard(line));
   private readonly decoder = new TextDecoder();
 
-  constructor(private readonly socketPath: string, private readonly connect: ConnectFn = bunConnect) {
+  constructor(private readonly socketPath: string, private readonly connect: ConnectFn = bunConnect, private readonly waitMs: number = PLUGIN_CALL_MS) {
     this.open();
   }
 
@@ -370,6 +376,39 @@ export class SocketBrainClient implements BrainClient {
         refused: () => resolve(false),
         fail: () => resolve(false),
         lost: () => resolve(false),
+      });
+      this.push(body);
+    });
+  }
+
+  // One half of a plugin calling the other (`PluginCallOutcome`): the verb names the
+  // plugin, its call word and the arguments, and the reply carries what the plugin's
+  // `call` hook returned (`value`) or why the call did not run (the daemon's own words).
+  // A call is an action and goes out once, as `writeOp` does — a drop settles it as lost,
+  // not as something to ask again — and one that never answers is given up on in
+  // `waitMs`: the hook runs in the daemon and may hang, and the socket is none the worse
+  // for it (a reply heard after this settles the caller is for a request no one waits on
+  // and is dropped).
+  pluginCall(plugin: string, call: string, args?: unknown): Promise<PluginCallOutcome> {
+    return new Promise<PluginCallOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body: Record<string, unknown> = { n, op: 'pluginCall', plugin, call };
+      if (args !== undefined) body.args = args;
+      const timer = setTimeout(() => {
+        this.pending.delete(n);
+        resolve({ ok: false, error: 'pluginCall: no answer in time' });
+      }, this.waitMs);
+      (timer as unknown as { unref?(): void }).unref?.();
+      const settled = (outcome: PluginCallOutcome): void => {
+        clearTimeout(timer);
+        resolve(outcome);
+      };
+      this.pending.set(n, {
+        body,
+        take: (got) => settled({ ok: true, value: got.value }),
+        refused: (got) => settled({ ok: false, error: typeof got.error === 'string' ? got.error : 'pluginCall: the daemon refused the request' }),
+        fail: (e) => settled({ ok: false, error: `pluginCall: ${e.message}` }),
+        lost: () => settled({ ok: false, error: 'pluginCall: the request was lost with the connection' }),
       });
       this.push(body);
     });

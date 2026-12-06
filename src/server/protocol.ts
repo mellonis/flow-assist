@@ -810,6 +810,13 @@ export interface BrainClient {
   // toast the host raised. A subscription hears the rows a conversation holds when it
   // arrives, then each change.
   events(fn: (ev: BrainEvent) => void): () => void;
+  // One half of a plugin calling the other: the plugin's name, its call word and the
+  // arguments, routed into that plugin's own `call` hook (`Plugin.call` in the loader's
+  // shape) in its daemon instance. The outcome is what the hook returned, or the daemon's
+  // honest words for a call that did not run. Optional — a brain with no halves bus
+  // (`LocalBrainClient`, a rig's in-process door) carries no member, and a plugin checks
+  // it is there before it calls, as it checks `pipelines`.
+  pluginCall?(plugin: string, call: string, args?: unknown): Promise<PluginCallOutcome>;
   // The write side: the verbs of a conversation. `send` answers when the turn is
   // ACCEPTED, never when it ends — `true` when the message was taken up, `false` with
   // nothing to send or something already running. The turn's end arrives as an event.
@@ -1107,6 +1114,11 @@ export interface BrainClient {
 // An answer verb's reply carries the ask's fate under `outcome` — `applied`, `stale` or
 // `refused` with its error — while `ok` says whether the verb ran at all and `stale` marks
 // an ask settled by an earlier answer (first submit wins) or gone away.
+// What `pluginCall` answers its caller: what the plugin's `call` hook returned (`value`),
+// or the daemon's own words for a call that did not run — the plugin not loaded here, no
+// such call on it, or one that threw.
+export type PluginCallOutcome = { ok: true; value: unknown } | { ok: false; error: string };
+
 export interface WireRequest {
   n: number;
   op: string;
@@ -1119,6 +1131,8 @@ export interface WireReply {
   error?: string;
   stale?: true;
   outcome?: AnswerOutcome;
+  // `pluginCall`'s answer: what the call returned.
+  value?: unknown;
   [k: string]: unknown;
 }
 
