@@ -438,8 +438,18 @@ const WriteAppliedEvent = z.looseObject({ type: z.literal('writeApplied'), id: z
 const UpEvent = z.looseObject({ type: z.literal('up') }).meta({ id: 'UpEvent' });
 const DownEvent = z.looseObject({ type: z.literal('down') }).meta({ id: 'DownEvent' });
 const RefusedEvent = z.looseObject({ type: z.literal('refused'), dialect: z.string() }).meta({ id: 'RefusedEvent' });
+// A plugin's event for its other half: `plugin` names who fired it, `kind` is the plugin's
+// own word for what happened (a watcher says `log`/`journal`, a canvas says `changed`/
+// `presence`), `payload` its own body and `at` the instant it fired.
+const PluginEventPush = z.looseObject({
+  type: z.literal('pluginEvent'),
+  plugin: z.string(),
+  kind: z.string(),
+  payload: z.unknown().optional(),
+  at: z.number(),
+}).meta({ id: 'PluginEventPush', description: 'A plugin\'s event, pushed to its other half.' });
 
-const BrainEvent = z.discriminatedUnion('type', [RowsEvent, TurnEndEvent, AskEvent, AskDoneEvent, ToastEvent, InboxEvent, OpenScreenEvent, WriteAppliedEvent, UpEvent, DownEvent, RefusedEvent])
+const BrainEvent = z.discriminatedUnion('type', [RowsEvent, TurnEndEvent, AskEvent, AskDoneEvent, ToastEvent, InboxEvent, OpenScreenEvent, WriteAppliedEvent, UpEvent, DownEvent, RefusedEvent, PluginEventPush])
   .meta({ id: 'BrainEvent', description: 'What a client hears as the brain works.' });
 
 // ─── the write side: one request per verb ───────────────────────────────────
@@ -840,6 +850,10 @@ const HelloRequest = request({ op: z.literal('hello') }).meta({ id: 'HelloReques
 // what waits for a new process. The reload is the person's command; `origin` is optional
 // (absent is a wagon-1 client), and a declared model-shell voice is refused.
 const ReloadRequest = request({ op: z.literal('reload'), origin: WriteOrigin.optional() }).meta({ id: 'ReloadRequest', description: 'Re-read config*.json; ai.* applies live, structural keys need a restart.' });
+// A plugin's call from one half to the other: `plugin` names who is called, `call` the
+// verb it offers and `args` its arguments — each plugin spells its own. The answer is
+// what the call returned, in the reply's `value`.
+const PluginCallRequest = request({ op: z.literal('pluginCall'), plugin: z.string(), call: z.string(), args: z.unknown().optional() }).meta({ id: 'PluginCallRequest', description: "One half of a plugin calls the other: its plugin, its verb and the arguments." });
 
 export const WireRequest = z.discriminatedUnion('op', [
   SnapshotRequest, AttachRequest, SubscribeRequest, EventsRequest,
@@ -855,7 +869,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   ShellRequest, JobsRequest, JobOutputRequest, KillJobRequest, ShellEnvRequest, InteractiveStartRequest, RecordInteractiveRequest, InteractiveAbortRequest,
   OpenSessionRequest, ShowRequest, CompactRequest, BtwRequest, SetCwdRequest, StartChildRequest, ChildrenRequest, TellChildRequest, StopChildRequest,
   MemoryRequest, ForgetMemoryRequest, AcceptMemoryRequest, NoteRequest, PluginNoteRequest, RetireRequest, AnswerSeenRequest, SetDraftRequest, AttachImageRequest,
-  HelloRequest, ReloadRequest,
+  HelloRequest, ReloadRequest, PluginCallRequest,
 ]).meta({ id: 'WireRequest', description: 'One request: a verb and its arguments, matched to its reply by `n`.' });
 
 // ─── the answer ─────────────────────────────────────────────────────────────
@@ -909,6 +923,8 @@ const OkReply = z.looseObject({
   // that wait for a new process.
   applied: z.array(z.string()).optional(),
   needsRestart: z.array(z.string()).optional(),
+  // `pluginCall`'s answer: what the call returned.
+  value: z.unknown().optional(),
   outcome: AnswerOutcome.optional(),
 }).meta({ id: 'OkReply' });
 

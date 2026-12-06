@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import { z } from 'zod';
 import pkg from '../../package.json';
 import { renderSchema } from '../../scripts/gen';
+import { breakingDiff } from '../compat';
 import { WIRE_V, WirePush, WireReply, WireRequest, wireSchemas } from '../wire';
 
 // One AskState as the chat writes it: the wizard state a setQuestion/answerQuestion frame
@@ -135,6 +136,7 @@ const requests: Record<string, Record<string, unknown>> = {
   acceptMemory: { n: 74, op: 'acceptMemory', id: 's1', facts: [{ scope: 'global', id: 'f2', hash: 'abc' }] },
   note: { n: 76, op: 'note', id: 's1', text: 'now in /project' },
   pluginNote: { n: 83, op: 'pluginNote', id: 's1', text: 'a plugin says' },
+  pluginCall: { n: 99, op: 'pluginCall', plugin: 'watcher', call: 'status' },
   setDraft: { n: 84, op: 'setDraft', id: 's1', text: 'a half-written line' },
   retire: { n: 85, op: 'retire', id: 's1' },
   answerSeen: { n: 86, op: 'answerSeen', id: 's1', node: 'n1' },
@@ -236,6 +238,31 @@ test("the wire source describes today's frames 1:1: every op name and frame key 
   // The op vocabulary is exactly the verbs the daemon switches on: a schema that lost one
   // would still parse the rest, so name every op and check it is offered.
   expect(opNamesOf(WireRequest)).toEqual(Object.keys(requests).filter((k) => !k.includes('/')).sort());
+});
+
+test('a pluginCall round trip and a pluginEvent push parse, and the artifact grows without a breaking change', () => {
+  // The two halves of a plugin ride the same wire: `pluginCall` names the plugin, the
+  // verb it offers and the arguments it carries (each plugin spells its own); its answer
+  // is the call's return in `value`.
+  const call = { n: 99, op: 'pluginCall', plugin: 'watcher', call: 'status' };
+  expect(WireRequest.safeParse(call).success).toBe(true);
+  const callWithArgs = { n: 100, op: 'pluginCall', plugin: 'watcher', call: 'tail', args: { kind: 'log', lines: 20 } };
+  const parsedCall = WireRequest.safeParse(callWithArgs);
+  expect(parsedCall.success).toBe(true);
+  if (parsedCall.success) expect(parsedCall.data as unknown).toEqual(callWithArgs);
+  expect(WireReply.safeParse({ n: 99, ok: true, value: { active: true } }).success).toBe(true);
+  // The event a plugin pushes to its other half: its own `kind` word, a payload it
+  // chooses, and the instant it fired. A payload-less event rides as well.
+  const pushed = { push: 'event', event: { type: 'pluginEvent', plugin: 'watcher', kind: 'log', payload: { line: 'ok' }, at: 1700000000000 } };
+  const parsedPush = WirePush.safeParse(pushed);
+  expect(parsedPush.success).toBe(true);
+  if (parsedPush.success) expect(parsedPush.data as unknown).toEqual(pushed);
+  expect(WirePush.safeParse({ push: 'event', event: { type: 'pluginEvent', plugin: 'canvas', kind: 'presence', at: 1700000000000 } }).success).toBe(true);
+  // The schema.json pin's shape: what the source renders beside the checked-in artifact
+  // is no breaking change — the verb, the reply's `value` and the event grow the dialect
+  // additively, so its number stays 1.
+  const checkedIn = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8'));
+  expect(breakingDiff(checkedIn, JSON.parse(renderSchema()))).toEqual([]);
 });
 
 test('an inbox event keeps the landing shape and grows its notification kinds additively', () => {
