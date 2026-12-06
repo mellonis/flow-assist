@@ -14,8 +14,8 @@
 // the model (`ui_open(plugin)`, the core tool, an entry screen with no params). The
 // rules hold for both:
 // - only a screen a loaded plugin declared, of a plugin the person trusts and has not
-//   disabled — never one of the host's own panels (`:plugins`, `/mcp`, the session
-//   picker, settings, the help, the log), which are the person's to open;
+//   disabled — never one of the host's own panels (`:plugins`, the session picker,
+//   settings, the help, the log), which are the person's to open;
 // - never over the person's typing — the chat's field holding a draft, the `:` line open
 //   — or over a y/n or question waiting for them: the open waits for the turn's end
 //   (for the chat to be free, outside a turn), and the answer says so at once — a tool
@@ -34,6 +34,9 @@ import { toolArgsError } from '../assistant/tool-args.js';
 import { sanitizeGroupDescription } from '../assistant/tool-loading.js';
 import { cutStep } from '../cells.js';
 import { parseScreenId } from './screen-id.js';
+import { commandClaims } from '../loader/command-claims.js';
+import { CHAT_COMMANDS } from '../assistant/chat-commands.js';
+import { BASE_COMMAND_NAMES, HOST_CHAT_COMMANDS } from '../config/commands.js';
 import { inBackgroundWork, inUnattachedWork, workOwner, type WorkOwner } from './background-work.js';
 
 // One screen as a plugin declares it.
@@ -210,9 +213,14 @@ function screenRules(d: ScreenRuleDeps): {
   return { usable, pluginRefusal, resolve };
 }
 
-// The system prompt's `## Screens` block, for either door: the plugins the person can
-// open, one line each. Past its size the rest are counted, not listed.
+// The system prompt's `## Screens` and `## Commands` blocks, for either door: the plugins
+// the person can open, and the commands they can type, one line each. Past a block's size
+// the rest are counted, not listed.
 export function promptBlockOf(d: ScreenRuleDeps & { keys: Record<string, string[]> }): string {
+  return [screensBlockOf(d), commandsBlockOf(d)].filter(Boolean).join('\n\n');
+}
+
+function screensBlockOf(d: ScreenRuleDeps & { keys: Record<string, string[]> }): string {
   const { usable } = screenRules(d);
   const lines: string[] = [];
   for (const p of d.plugins) {
@@ -236,7 +244,68 @@ export function promptBlockOf(d: ScreenRuleDeps & { keys: Record<string, string[
   if (kept.length < lines.length) kept.push(`- +${lines.length - kept.length} more plugins`);
   return [
     '## Screens',
-    'The plugins\' screens the person can see, one line each: what they show, the key the person presses, and how you open one. Open a screen when the person asks to see it. The host\'s own panels (:plugins, /mcp, the sessions, settings) are the person\'s to open, never yours.',
+    'The plugins\' screens the person can see, one line each: what they show, the key the person presses, and how you open one. Open a screen when the person asks to see it. The host\'s own panels (:plugins, the sessions, settings) are the person\'s to open, never yours.',
+    ...kept,
+  ].join('\n');
+}
+
+// `## Commands` — a plugin's command METADATA and the form each is typed in, never its
+// code. The chat's door to a plugin command is ONE named class, `/command <name> [args…]`
+// (the flat `/name` is not a command — it reads as the chat's own); the command panel's
+// `:name` is the host line's own form and is named beside it. A brain-only plugin's `run`
+// closes over what the DAEMON holds and no screen of the person's can call it, so its line
+// names that and gives NO typed form.
+function commandsBlockOf(d: ScreenRuleDeps): string {
+  const { usable } = screenRules(d);
+  const lines: string[] = [];
+  // Two scopes, each its own ground truth (src/loader/command-claims.ts):
+  //   - the command panel's (`:name`, `findIn`) — ALL commands, no seed: the first plugin
+  //     in load order keeps the bare `:name`, a later claimant is `:plugin:name`;
+  //   - the chat's (`/command name`) — the chat commands alone, with the chat's own and
+  //     the host's names seeded, so a plugin's `compact` is not taught as `/command`.
+  // Each line then shows the forms its command REALLY has, from both answers.
+  const claimable = d.plugins
+    .filter((p) => usable(p) && !p.brainOnly)
+    .flatMap((p) => (p.commands ?? []).map((c) => ({ plugin: p.name, name: String(c.name ?? ''), chat: c.chat === true })));
+  // The panel seed is the BASE commands' names and aliases (src/config/commands.ts,
+  // `BASE_COMMAND_NAMES`): `findIn` matches them exactly first, so `:help` is the host's
+  // help whatever a plugin calls its own command.
+  const panel = commandClaims(claimable, BASE_COMMAND_NAMES);
+  const chat = commandClaims(claimable.filter((c) => c.chat), [...CHAT_COMMANDS, ...HOST_CHAT_COMMANDS]);
+  // Whose a name a plugin did not claim is: another plugin's, or the host's own (the seed
+  // claims it as `''`).
+  const ownerPhrase = (owner: string | undefined): string => (owner ? `${owner}'s` : "the host's");
+  for (const p of d.plugins) {
+    if (!usable(p) || !p.commands?.length) continue;
+    for (const c of p.commands) {
+      const what = [c.usage ? `\`${c.usage}\`` : '', c.description ?? ''].filter(Boolean).join(' — ');
+      const name = String(c.name ?? '');
+      if (p.brainOnly) {
+        lines.push(`- ${p.name}:${name} — daemon-only; the person's screen cannot run it${what ? ` (${what})` : ''}`);
+        continue;
+      }
+      const panelOwner = panel.winners.get(name.toLowerCase());
+      const chatOwner = chat.winners.get(name.toLowerCase());
+      const isPanel = panelOwner === p.name;
+      const isChat = c.chat === true && chatOwner === p.name;
+      const notes: string[] = [];
+      if (!isPanel) notes.push(`the bare \`:${name}\` is ${ownerPhrase(panelOwner)}`);
+      if (c.chat === true && chatOwner === '') notes.push(`the chat's \`/${name}\` is its own command`);
+      const forms = isChat
+        ? isPanel
+          ? `\`/command ${name} [args]\` in the chat, \`:${name}\` on the command panel`
+          : `\`/command ${name} [args]\` in the chat, \`:${p.name}:${name} [args]\` on the command panel`
+        : `\`:${isPanel ? name : `${p.name}:${name}`} [args]\` on the command panel`;
+      lines.push(`- ${p.name}:${name} — ${forms}${notes.length ? ` (${notes.join('; ')})` : ''}${what ? ` — ${what}` : ''}`);
+    }
+  }
+  if (!lines.length) return '';
+  let size = 0;
+  const kept = lines.filter((l) => (size += l.length + 1) <= PROMPT_BLOCK_MAX);
+  if (kept.length < lines.length) kept.push(`- +${lines.length - kept.length} more commands`);
+  return [
+    '## Commands',
+    'The person\'s own commands — they type them; you never run one, and never present one as a step you took. Name one only in the form written here. A plugin command in the chat is `/command <name> [args…]`, never `/<name>`; the chat\'s own `/…` commands are not listed, so never invent one.',
     ...kept,
   ].join('\n');
 }

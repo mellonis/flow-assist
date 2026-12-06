@@ -808,7 +808,7 @@ a background shell's output, a command's capped output — opens where you click
 open it, anywhere inside it to close it again. A block opens at its first row, so a
 long one starts where it starts; a drag is still a selection and never folds anything.
 A fold line is underlined while the pointer is over it, and so is a row of the session
-picker or of a command's panel like `/mcp`, where a click puts the cursor (⏎ still
+picker or of a command's panel, where a click puts the cursor (⏎ still
 opens); nothing else changes under the pointer. `config set ui.hover false` keeps the
 mouse and drops the motion reports, for a terminal or a slow link that feels them.
 A block opens where it is, however tall — a build's output, a turn of dozens of
@@ -1370,11 +1370,29 @@ a value you type at a prompt that shows it back — is part of the recording: it
 to the assistant and is saved with the session (a password prompt echoes nothing).
 Like `!`, it is refused while an answer is coming.
 
-## MCP servers: `/mcp`
+## A plugin's commands: `/command`
 
-`/mcp` in the chat lists the MCP servers the `mcp` plugin reaches — each one's name,
-transport, state and how many of its tools run without asking — and from there a
-server is disabled, enabled, restarted or its tools listed. The plugin's own page,
+`/command <name> [args…]` in the chat is the one chat form of a plugin's command — a
+command the plugin marks for the chat (`chat: true`), e.g. `/command mcp restart sentry`.
+The command line's own `:name [args]` is unchanged and is what a plugin's command panel
+runs. A flat `/name` is not a command: typing one a plugin knows answers `plugin commands
+run as /command <name> — try /command <name> …` and runs nothing, so the chat's own
+commands (`/notes`, `/compact`) and a plugin's can never be mistaken for one another.
+`/command` alone lists the plugin commands there are; one the daemon holds — a brain-only
+plugin's — is named as such and cannot be run from here.
+
+## MCP servers: the daemon's
+
+The `mcp` plugin is daemon-only (`"brainOnly": true` in its manifest): the TUI never loads
+it, so its servers, its tools and the command that manages them are the daemon's. The
+chat's `/command mcp` and the `:` line's `:mcp` both name it as a daemon-only plugin's
+command and say this screen cannot run it — never a form that would only come back
+`unknown command`. That is the contract, not a fault: the command's `run` closes over the
+server manager the daemon holds, and the daemon has no command surface of its own.
+
+What you set from here is the disk: `flow-assist config set plugins.mcp.servers.<name>
+…` (`enabled`, a `url` or a `command`, `headers`, `env`), then `flow-assist serve
+--restart` brings the daemon up with it. The plugin's own reference,
 `plugins-available/mcp/README.md`, has the whole command set and its settings.
 
 The screen does not wait for the servers. While they connect, the start screen says so
@@ -1395,7 +1413,7 @@ works (`/new`, `/resume`) opens nothing over the one you are in — the assistan
 told you are away — and a screen it had waiting when you left is dropped. A plugin's own field is not
 watched: a screen may open while you type there. In the panel the screen is beside the chat; in a
 window, or with the chat over the whole terminal, it is behind the chat until you close
-it. Esc closes it. The assistant never opens `:plugins`, `/mcp`, the sessions or
+it. Esc closes it. The assistant never opens `:plugins`, the sessions or
 the settings for you — those stay yours — and never a plugin you have not trusted or
 have disabled. A plugin in another language is opened at its entry, as its key opens
 it.

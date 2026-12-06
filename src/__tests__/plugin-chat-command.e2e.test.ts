@@ -1,13 +1,16 @@
-// A plugin's command in the chat: declared once with `chat: true`, it is the chat's
-// `/name` as well as the `:` line's, completes every word it declares, says what it has to
-// say as a note, and opens a panel in the conversation's place with keys of its own. The
+// A plugin's command in the chat: declared once with `chat: true`, it runs as
+// `/command <name> [args…]` (the `:` line keeps `:name`), completes every word it
+// declares, says what it has to say as a note, and opens a panel in the conversation's
+// place with keys of its own. The
 // host's services beside it: a note from outside a command (`chatNote`, held while a turn
 // runs), and a config write that goes the `config set` path (`setConfig`).
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { ScriptedModel, bootApp, settle } from './helpers/scripted';
 import { hostStateDir } from '../config/load';
+import { HOST_API } from '../version';
 import type { Make } from '../loader/plugin';
 import { z } from 'zod';
 
@@ -17,6 +20,7 @@ afterEach(() => { globalThis.fetch = realFetch; });
 
 type Ui = Awaited<ReturnType<typeof bootApp>>;
 const frame = (ui: Ui) => ui.backend.lastFrame;
+const flat = (s: string) => s.replace(/\s+/g, ' ');
 
 function guest(state: { ran: string[]; host?: { services: Record<string, any> } }) {
   const servers = [{ id: 'webstorm', state: 'connected · 23 tools' }, { id: 'safari', state: 'failed — HTTP 502' }];
@@ -45,12 +49,12 @@ function guest(state: { ran: string[]; host?: { services: Record<string, any> } 
   } as never)];
 }
 
-test('/name runs a plugin command marked for the chat; its later words complete; a note says what it said', async () => {
+test('the chat runs a plugin command through /command', async () => {
   const state = { ran: [] as string[] };
   const ui = await bootApp(new ScriptedModel(), 110, 30, guest(state));
   await ui.press('F');
-  await ui.type('/sr');
-  expect(frame(ui)).toContain('/srv'); // offered by name
+  await ui.type('/command sr');
+  expect(frame(ui)).toContain('/command srv'); // the name, behind the class's one word
   await ui.press('tab');
   await ui.type(' restart sa');
   expect(frame(ui)).toContain('restart safari');
@@ -59,23 +63,71 @@ test('/name runs a plugin command marked for the chat; its later words complete;
   expect(state.ran).toEqual(['chat:restart safari']);
   expect(frame(ui)).toContain('[srv] restarting safari');
   ui.app.unmount();
-  // An unknown command names the plugin's among the ones there are. The list is one row,
-  // cut to the frame's width: the boot is wide enough to hold every command there is (and
-  // some room for the next), or the row would end mid-list and the tail would mean nothing.
+  // An unknown command names the chat's own, then the plugin commands in their one form.
+  // The list is one row, cut to the frame's width: the boot is wide enough to hold every
+  // command there is (and some room for the next), or the tail would mean nothing.
   const wide = await bootApp(new ScriptedModel(), 640, 30, guest({ ran: [] }));
   await wide.press('F');
   await wide.type('/nope');
   await wide.press('return');
   expect(frame(wide)).toMatch(/unknown command \/nope — available: /);
-  expect(frame(wide)).toMatch(/unknown command \/nope — available: .*\/exit, \/plugins, \/srv/);
+  expect(frame(wide)).toMatch(/unknown command \/nope — available: .*\/exit, \/plugins; plugin commands: /);
+  expect(frame(wide)).toContain('plugin commands: /command srv (The servers)');
+  // The flat name is not offered as a command of the chat's.
+  expect(frame(wide)).not.toMatch(/available: .*\/srv\b/);
   wide.app.unmount();
+});
+
+test('a bare /name for a plugin command points at /command', async () => {
+  const state = { ran: [] as string[] };
+  const ui = await bootApp(new ScriptedModel(), 110, 30, guest(state));
+  await ui.press('F');
+  await ui.type('/srv restart safari');
+  await ui.press('return');
+  // It did not run, and it did not read as a command nobody knows.
+  expect(state.ran).toEqual([]);
+  expect(frame(ui)).toContain('plugin commands run as /command <name> — try /command srv …');
+  expect(frame(ui)).not.toContain('unknown command /srv');
+  expect(frame(ui)).not.toContain('restarting safari');
+  ui.app.unmount();
+});
+
+test('/command with no name lists the plugin commands it knows', async () => {
+  const ui = await bootApp(new ScriptedModel(), 200, 30, guest({ ran: [] }));
+  await ui.press('F');
+  await ui.type('/command');
+  await ui.press('return');
+  expect(flat(frame(ui))).toContain('/command <name> [args…] — plugin commands: /command srv (The servers)');
+  ui.app.unmount();
+});
+
+test('/command <prefix> completes plugin command names', async () => {
+  const ui = await bootApp(new ScriptedModel(), 110, 30, guest({ ran: [] }));
+  await ui.press('F');
+  await ui.type('/command sr');
+  // The rest of the name is offered after the caret, as any chat command's is.
+  expect(frame(ui)).toContain('/command srv');
+  await ui.press('tab');
+  expect(frame(ui)).toContain('/command srv');
+  ui.app.unmount();
+});
+
+test('/command <name> <prefix> delegates to the command\'s complete', async () => {
+  const ui = await bootApp(new ScriptedModel(), 110, 30, guest({ ran: [] }));
+  await ui.press('F');
+  await ui.type('/command srv restart sa');
+  // `srv`'s own `complete` closure supplies the words after its name.
+  expect(frame(ui)).toContain('restart safari');
+  await ui.press('tab');
+  expect(frame(ui)).toContain('/command srv restart safari');
+  ui.app.unmount();
 });
 
 test('a command\'s panel stands in the conversation\'s place: rows, a cursor, the plugin\'s keys, a panel over it, Esc back', async () => {
   const state = { ran: [] as string[] };
   const ui = await bootApp(new ScriptedModel(), 110, 30, guest(state));
   await ui.press('F');
-  await ui.type('/srv');
+  await ui.type('/command srv');
   await ui.press('return');
   expect(frame(ui)).toContain('Servers');
   expect(frame(ui)).toContain('webstorm');
@@ -124,7 +176,7 @@ test('chatNote says a plugin\'s news in the chat — after the turn, when one ru
   await ui.press('return');
   state.host!.services.chatNote('webstorm connected — 23 tools');
   // A command's own note waits the same way.
-  await ui.type('/srv restart ide');
+  await ui.type('/command srv restart ide');
   await ui.press('return');
   await settle();
   // Held: a note in the middle would split the turn's message.
@@ -194,7 +246,7 @@ test('a click on a row of a panel that does not follow moves the cursor without 
   } as never)];
   const ui = await bootApp(new ScriptedModel(), 110, 30, make);
   await ui.press('F');
-  await ui.type('/pn');
+  await ui.type('/command pn');
   await ui.press('return');
   await settle(4);
   expect(frame(ui)).toContain('Plain');
@@ -211,5 +263,178 @@ test('a click on a row of a panel that does not follow moves the cursor without 
   await settle(6);
   await ui.press('r');
   expect(frame(ui)).toContain('went beta');
+  ui.app.unmount();
+});
+
+test('two plugins claiming one command name: the first runs it, and the clash is said once', async () => {
+  // The bare name is claimed once, as a tool's name is (src/loader/command-claims.ts): the
+  // winner keeps `/command open`, the loser is offered only its namespaced panel form, and
+  // the log says the clash — the model must not be taught a form that runs another plugin.
+  const ran: string[] = [];
+  const pair = (make: Make) => [
+    make('alpha', { name: 'alpha', commands: [{ name: 'open', chat: true, usage: 'open', description: 'Alpha open', run: () => { ran.push('alpha'); } }] } as never),
+    make('beta', { name: 'beta', commands: [{ name: 'open', chat: true, usage: 'open', description: 'Beta open', run: () => { ran.push('beta'); } }] } as never),
+  ];
+  const runner = await bootApp(new ScriptedModel(), 110, 30, pair);
+  await runner.press('F');
+  await runner.type('/command open');
+  await runner.press('return');
+  expect(ran).toEqual(['alpha']);
+  runner.app.unmount();
+  const help = await bootApp(new ScriptedModel(), 200, 30, pair);
+  const said = (help.services as unknown as { log: { read: () => string[] } }).log.read().join('\n');
+  expect(said).toContain('[command] "open" is declared by both alpha and beta — alpha keeps /command open and :open; beta\'s is offered as :beta:open on the command panel');
+  await help.press('F');
+  await help.type('/command');
+  await help.press('return');
+  expect(flat(frame(help))).toContain('plugin commands: /command open (Alpha open)');
+  expect(flat(frame(help))).not.toContain('Beta open');
+  help.app.unmount();
+});
+
+// The panel's claim is over ALL commands; the chat's is over the chat commands alone,
+// seeded with the chat's own names. A chat:false plugin that declares a name first keeps
+// the bare `:` form, and the chat:true plugin that declares it second still runs
+// `/command <name>` — the model must teach both, the log must say the clash.
+const claimPair = (alphaChat: boolean, betaChat: boolean, ran: string[]) => (make: Make) => [
+  make('alpha', { name: 'alpha', commands: [{ name: 'open', chat: alphaChat, usage: 'open', description: 'Alpha open', run: () => { ran.push('alpha'); } }] } as never),
+  make('beta', { name: 'beta', commands: [{ name: 'open', chat: betaChat, usage: 'open', description: 'Beta open', run: () => { ran.push('beta'); } }] } as never),
+];
+
+test('a chat:false first claimant does not hide the chat claimant\'s /command form', async () => {
+  const ran: string[] = [];
+  const ui = await bootApp(new ScriptedModel(), 200, 30, claimPair(false, true, ran));
+  // The chat's route is beta's; the panel's bare form is alpha's; the namespaced form is
+  // beta's — and a namespaced panel form really dispatches.
+  await ui.press('F');
+  await ui.type('/command open');
+  await ui.press('return');
+  expect(ran).toEqual(['beta']);
+  // The `:` line is the host's: the chat lets go of the keys first.
+  await ui.press('escape', 'escape');
+  await ui.type(':open');
+  await ui.press('return');
+  expect(ran).toEqual(['beta', 'alpha']);
+  await ui.type(':beta:open');
+  await ui.press('return');
+  expect(ran).toEqual(['beta', 'alpha', 'beta']);
+  // The clash the model names is in the log.
+  const said = (ui.services as unknown as { log: { read: () => string[] } }).log.read().join('\n');
+  expect(said).toContain('[command] "open" is declared by both alpha and beta — alpha keeps :open; beta\'s is offered as :beta:open on the command panel (the chat runs it as /command open)');
+  ui.app.unmount();
+});
+
+test('a non-chat clash is logged', async () => {
+  const ran: string[] = [];
+  const ui = await bootApp(new ScriptedModel(), 200, 30, claimPair(false, false, ran));
+  const said = (ui.services as unknown as { log: { read: () => string[] } }).log.read().join('\n');
+  expect(said).toContain('[command] "open" is declared by both alpha and beta — alpha keeps :open; beta\'s is offered as :beta:open on the command panel');
+  // Neither is a chat command; `/command open` says so rather than running one.
+  await ui.press('F');
+  await ui.type('/command open');
+  await ui.press('return');
+  expect(flat(frame(ui))).toContain('/command: no plugin command «open»');
+  expect(ran).toEqual([]);
+  ui.app.unmount();
+});
+
+test(':beta:open runs the namespaced command', async () => {
+  // The form the model is taught for a later claimant is real dispatch, not copy.
+  const ran: string[] = [];
+  const ui = await bootApp(new ScriptedModel(), 110, 30, claimPair(true, true, ran));
+  await ui.type(':open');
+  await ui.press('return');
+  await ui.type(':beta:open');
+  await ui.press('return');
+  expect(ran).toEqual(['alpha', 'beta']);
+  ui.app.unmount();
+});
+
+test('a plugin command named like a chat command is not taught as /command <name>', async () => {
+  const ran: string[] = [];
+  const guests = (make: Make) => [make('notes', { name: 'notes', commands: [{ name: 'compact', chat: true, usage: 'compact', description: 'Notes compact', run: () => { ran.push('notes'); } }] } as never)] as never;
+  const ui = await bootApp(new ScriptedModel(), 200, 30, guests);
+  await ui.press('F');
+  await ui.type('/command compact');
+  await ui.press('return');
+  // The chat's `/compact` owns the name; the dispatcher refuses the plugin's.
+  expect(flat(frame(ui))).toContain('/command: no plugin command «compact»');
+  expect(ran).toEqual([]);
+  ui.app.unmount();
+});
+
+// A brain-only plugin's command, on the real client: the plugin's module is NEVER imported
+// (src/loader/build.ts, `role === 'client'`), so `host.commandRegistry` cannot hold its
+// command — and its `run` closes over what the daemon holds, so no screen here could call
+// it anyway. The manifest declares the command (its `commands` is generated from the
+// plugin's own `commandMeta`), and both lists now name it with the truth instead of leaving
+// it out: `/srv` in the chat says it is daemon-only, `:srv` on the line says the same and
+// where the way out is — never a prefix that would do nothing.
+function brainOnlyDirs() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-daemon-command-'));
+  const available = path.join(root, 'plugins-available');
+  const enabled = path.join(root, 'plugins-enabled');
+  fs.mkdirSync(available);
+  fs.mkdirSync(enabled);
+  const dir = path.join(available, 'srv');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
+    name: 'srv', version: '0.1.0', hostApi: HOST_API, description: 'Servers, elsewhere',
+    commands: [{ name: 'srv', usage: 'srv [restart <name>]', description: 'The servers', chat: true }],
+    brainOnly: true,
+  }));
+  // Its code would say so loudly: the client must run none of it.
+  fs.writeFileSync(path.join(dir, 'index.ts'), "export default () => { throw new Error('the client imported a brain-only plugin'); };\n");
+  fs.symlinkSync(dir, path.join(enabled, 'srv'));
+  return { available, enabled };
+}
+
+test('a brain-only plugin\'s command is named by the panel line, and the plugin is never imported', async () => {
+  const dirs = brainOnlyDirs();
+  const ui = await bootApp(new ScriptedModel(), 640, 30, undefined, {}, { dirs, role: 'client' });
+  // Never imported: nothing of it was loaded here.
+  expect(ui.plugins.some((p) => p.name === 'srv')).toBe(false);
+  expect(flat(frame(ui))).not.toContain('imported a brain-only plugin');
+  // `:srv` — the command exists, and this is why it does nothing here.
+  await ui.type(':srv restart sentry');
+  await ui.press('return');
+  await settle();
+  expect(flat(frame(ui))).toContain("srv is a daemon-only plugin's command — this screen cannot run it");
+  expect(flat(frame(ui))).toContain('`serve --restart` reloads it');
+  expect(flat(frame(ui))).not.toContain('Unknown command: srv');
+  ui.app.unmount();
+});
+
+test('a bare /name for a daemon-only plugin command points at /command too', async () => {
+  const dirs = brainOnlyDirs();
+  const ui = await bootApp(new ScriptedModel(), 640, 30, undefined, {}, { dirs, role: 'client' });
+  await ui.press('F');
+  await ui.type('/srv restart sentry');
+  await ui.press('return');
+  await settle();
+  expect(flat(frame(ui))).toContain('plugin commands run as /command <name> — try /command srv …');
+  expect(flat(frame(ui))).not.toContain('unknown command /srv');
+  ui.app.unmount();
+});
+
+test('/command <daemon-only name> says the daemon holds it', async () => {
+  const dirs = brainOnlyDirs();
+  const ui = await bootApp(new ScriptedModel(), 640, 30, undefined, {}, { dirs, role: 'client' });
+  await ui.press('F');
+  await ui.type('/command srv restart sentry');
+  await ui.press('return');
+  await settle();
+  expect(flat(frame(ui))).toContain("srv is a daemon-only plugin's command — this screen cannot run it; `serve --restart` reloads it — a restart ends the work the daemon holds");
+  ui.app.unmount();
+});
+
+test('/command with no name lists a daemon-only command as the daemon\'s', async () => {
+  const dirs = brainOnlyDirs();
+  const ui = await bootApp(new ScriptedModel(), 640, 30, undefined, {}, { dirs, role: 'client' });
+  await ui.press('F');
+  await ui.type('/command');
+  await ui.press('return');
+  await settle();
+  expect(flat(frame(ui))).toContain('/command <name> [args…] — no plugin command is loaded here; the daemon holds /command srv — this screen cannot run it');
   ui.app.unmount();
 });

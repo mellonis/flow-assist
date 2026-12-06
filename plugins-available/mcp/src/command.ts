@@ -1,12 +1,12 @@
-// `/mcp` in the chat and `:mcp` on the command line: the servers and what can be done to
-// them, by the person — never a tool for the model (config is the person's).
+// `/command mcp` in the chat, `:mcp` on the command line: the servers and what can be
+// done to them, by the person — never a tool for the model (config is the person's).
 //
-//   /mcp                              the list: in the chat a panel with keys, on the line text
-//   /mcp disable|enable <name>        off or on at once, saved (`--session`: this run only)
-//   /mcp restart <name>               tried now, the backoff started over
-//   /mcp add <name> <url | command…>  a new server, saved to config.local.json
-//   /mcp remove <name>                gone from config.local.json and from the run
-//   /mcp tools <name>                 its tools, the read-only ones marked
+//   /command mcp                              the list: in the chat a panel with keys, on the line text
+//   /command mcp disable|enable <name>        off or on at once, saved (`--session`: this run only)
+//   /command mcp restart <name>               tried now, the backoff started over
+//   /command mcp add <name> <url | command…>  a new server, saved to config.local.json
+//   /command mcp remove <name>                gone from config.local.json and from the run
+//   /command mcp tools <name>                 its tools, the read-only ones marked
 //
 // `headers` and `env` are never taken here: they hold tokens, and a line typed in the
 // chat is kept in its history and its session. They are set with `config set`, which
@@ -35,13 +35,35 @@ export const SUBCOMMANDS = ['disable', 'enable', 'restart', 'add', 'remove', 'to
 const NAMED = new Set(['disable', 'enable', 'restart', 'remove', 'tools']);
 const NAME = /^[A-Za-z0-9_-]+$/;
 
+// The command's METADATA, declared here once and read two ways: `mcpCommand` spreads it
+// into the command the loader registers, and the generator that writes `manifest.json`
+// reads it without calling the builder (scripts/gen-plugin-manifests.ts). The client never
+// imports this plugin (it is brain-only), so its manifest is how the person's and the
+// model's command lists learn that `mcp` exists at all.
+export type CommandMeta = {
+  name: string;
+  usage: string;
+  description: string;
+  chat?: boolean;
+};
+
+export const MCP_COMMAND_META: CommandMeta = {
+  name: 'mcp',
+  usage: 'mcp [disable|enable|restart|add|remove|tools|help] …',
+  description: 'MCP servers: list, disable/enable, restart, add, remove, tools',
+  chat: true,
+};
+
+// What the manifest's `commands` is generated from — a list, as a plugin may have several.
+export const commandMeta: CommandMeta[] = [MCP_COMMAND_META];
+
 export const MCP_HELP = [
-  '/mcp — the servers; in the chat a list with keys',
-  '/mcp disable|enable <name> [--session] — off or on at once, saved (--session: this run only)',
-  '/mcp restart <name> — try it now, the backoff started over',
-  '/mcp add <name> <url | command args…> [--session] — a new server (a command is split on spaces, no shell)',
-  '/mcp remove <name> — out of config.local.json and this run',
-  '/mcp tools <name> — its tools, the read-only ones marked',
+  '/command mcp — the servers; in the chat a list with keys',
+  '/command mcp disable|enable <name> [--session] — off or on at once, saved (--session: this run only)',
+  '/command mcp restart <name> — try it now, the backoff started over',
+  '/command mcp add <name> <url | command args…> [--session] — a new server (a command is split on spaces, no shell)',
+  '/command mcp remove <name> — out of config.local.json and this run',
+  '/command mcp tools <name> — its tools, the read-only ones marked',
   'headers and env are never taken here — they hold secrets: config set plugins.mcp.servers.<name>.headers \'{…}\'',
 ].join('\n');
 
@@ -65,7 +87,7 @@ export function serverRow(v: ServerView, now: number) {
 
 // The list as one line, for the `:` line's toast.
 export const listLine = (views: ServerView[], now: number) =>
-  views.length ? `${views.map((v) => `${v.name} (${v.transport}) ${stateText(v, now)}`).join(' · ')}` : 'no servers — /mcp add <name> <url | command…>';
+  views.length ? `${views.map((v) => `${v.name} (${v.transport}) ${stateText(v, now)}`).join(' · ')}` : 'no servers — /command mcp add <name> <url | command…>';
 
 export function mcpCommand(manager: ServerManager, deps: { services: () => Services | undefined; now?: () => number }) {
   const now = deps.now ?? (() => Date.now());
@@ -93,7 +115,7 @@ export function mcpCommand(manager: ServerManager, deps: { services: () => Servi
 
   const panel = () => ({
     title: `MCP servers · ${manager.list().length}`,
-    empty: 'No servers — /mcp add <name> <url | command…>',
+    empty: 'No servers — /command mcp add <name> <url | command…>',
     rows: () => { const t = now(); return manager.list().map((v) => serverRow(v, t)); },
     keys: [
       { key: 'd', label: 'disable / enable', run: (id: string | null) => {
@@ -110,7 +132,7 @@ export function mcpCommand(manager: ServerManager, deps: { services: () => Servi
   const run = (ctx: Ctx = {}, arg = ''): void => {
     try { act(ctx, arg); } catch (e) {
       const message = (e as Error).message;
-      if (ctx.surface === 'chat' && ctx.error) ctx.error(`/mcp: ${message}`); else ctx.showMessage?.(`mcp: ${message}`);
+      if (ctx.surface === 'chat' && ctx.error) ctx.error(`/command mcp: ${message}`); else ctx.showMessage?.(`mcp: ${message}`);
     }
   };
   const act = (ctx: Ctx, arg: string): void => {
@@ -136,13 +158,13 @@ export function mcpCommand(manager: ServerManager, deps: { services: () => Servi
     }
     const verb = sub.toLowerCase();
     if (verb === 'help' || !(SUBCOMMANDS as readonly string[]).includes(verb)) { say(verb === 'help' ? MCP_HELP : `no such action "${sub}"\n${MCP_HELP}`); return; }
-    if (!name) throw new Error(`${verb} takes a server's name — /mcp help`);
+    if (!name) throw new Error(`${verb} takes a server's name — /command mcp help`);
     if (NAMED.has(verb) && !manager.has(name)) throw new Error(`no server "${name}"${names().length ? ` — there are ${names().join(', ')}` : ''}`);
     switch (verb) {
       case 'disable': say(toggle(name, false, session)); return;
       case 'enable': say(toggle(name, true, session)); return;
       case 'restart':
-        if (!manager.restart(name)) throw new Error(`${name} is disabled — /mcp enable ${name}`);
+        if (!manager.restart(name)) throw new Error(`${name} is disabled — /command mcp enable ${name}`);
         say(`restarting ${name}`);
         return;
       case 'tools': {
@@ -154,7 +176,7 @@ export function mcpCommand(manager: ServerManager, deps: { services: () => Servi
       }
       case 'add': {
         if (!NAME.test(name)) throw new Error(`a server's name is letters, digits, - and _ — "${name}" is not`);
-        if (manager.has(name)) throw new Error(`"${name}" is there already — /mcp remove ${name} first`);
+        if (manager.has(name)) throw new Error(`"${name}" is there already — /command mcp remove ${name} first`);
         if (!rest.length) throw new Error(`add ${name} <url | command args…>`);
         const spec: ServerSpec = /^https?:\/\//i.test(rest[0]!) && rest.length === 1 ? { url: rest[0]! } : { command: rest[0]!, ...(rest.length > 1 ? { args: rest.slice(1) } : {}) };
         const svc = deps.services();
@@ -167,7 +189,7 @@ export function mcpCommand(manager: ServerManager, deps: { services: () => Servi
       }
       case 'remove': {
         // A remove is of the saved entry: for this run only, a server is turned off.
-        if (session) throw new Error(`remove takes no --session — /mcp disable ${name} --session turns it off for this run`);
+        if (session) throw new Error(`remove takes no --session — /command mcp disable ${name} --session turns it off for this run`);
         const svc = deps.services();
         if (!svc?.unsetConfig) throw new Error(`this needs the app — config unset plugins.mcp.servers.${name}`);
         const wasOff = manager.list().find((v) => v.name === name)?.state === 'disabled';
@@ -177,7 +199,7 @@ export function mcpCommand(manager: ServerManager, deps: { services: () => Servi
         // the server's own overrides with it — a disable among them, which is put back.
         if (res.value !== undefined) {
           if (wasOff) svc.setConfig?.(`plugins.mcp.servers.${name}.enabled`, false, { session });
-          throw new Error(`${name} is set in config.json — remove it there, or /mcp disable ${name}`);
+          throw new Error(`${name} is set in config.json — remove it there, or /command mcp disable ${name}`);
         }
         manager.remove(name);
         say(`removed ${name}`);
@@ -196,10 +218,7 @@ export function mcpCommand(manager: ServerManager, deps: { services: () => Servi
   };
 
   return {
-    name: 'mcp',
-    usage: 'mcp [disable|enable|restart|add|remove|tools|help] …',
-    description: 'MCP servers: list, disable/enable, restart, add, remove, tools',
-    chat: true,
+    ...MCP_COMMAND_META,
     minArgs: 0,
     maxArgs: -1,
     complete,

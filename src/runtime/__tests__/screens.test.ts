@@ -54,6 +54,91 @@ test('the model\'s list caps the screens and tools of a line, and the whole bloc
   expect(block).toMatch(/- \+\d+ more plugins$/);
 });
 
+// The model's command list (src/runtime/screens.ts, `commandsBlockOf`): a plugin command's
+// REAL form — `/command <name>` in the chat when the command is marked for it, `:name` on
+// the command panel — and, for a brain-only plugin, no form at all: its `run` closes over
+// what the daemon holds, and no screen here can call it.
+test('the model\'s Command block names a plugin command\'s real form, and gives a brain-only one none', () => {
+  const plugins = [
+    { name: 'tracker', commands: [{ name: 'open', usage: 'open <what>', description: 'open a board or card', chat: true }] },
+    { name: 'notes', commands: [{ name: 'note', usage: 'note <text>', description: 'save a note' }] },
+    { name: 'mcp', brainOnly: true, commands: [{ name: 'mcp', usage: 'mcp [restart <name>]', description: 'MCP servers', chat: true }] },
+    { name: 'off', commands: [{ name: 'hidden', usage: 'hidden' }] },
+  ];
+  const s = createScreens({
+    plugins: plugins as never, builtins: [], disabled: new Set(['off']), untrusted: () => [], starting: () => [], keys: {}, apiOf: () => ({}),
+    busy: () => false, blocker: () => null, asking: () => false, covered: () => false, notify: () => {}, log: () => {}, say: () => {},
+  });
+  const block = s.promptBlock();
+  expect(block).toContain('## Commands');
+  // The chat's one form for a plugin command is the `/command` class; the panel's `:name`
+  // is named beside it, never offered as a chat command.
+  expect(block).toContain('- tracker:open — `/command open [args]` in the chat, `:open` on the command panel — `open <what>` — open a board or card');
+  // A command the chat does not run has the panel's form only.
+  expect(block).toContain('- notes:note — `:note [args]` on the command panel — `note <text>` — save a note');
+  expect(block).toContain("- mcp:mcp — daemon-only; the person's screen cannot run it (`mcp [restart <name>]` — MCP servers)");
+  // No flat `/name` and no form the screen cannot run.
+  expect(block).not.toContain('`/open`');
+  expect(block).not.toContain('`:mcp`');
+  expect(block).not.toContain('`/mcp`');
+  expect(block).not.toContain('hidden');
+});
+
+test('the model\'s Command block claims a bare name once and names the clash', () => {
+  const plugins = [
+    { name: 'alpha', commands: [{ name: 'open', usage: 'open <what>', description: 'Alpha open', chat: true }] },
+    { name: 'beta', commands: [{ name: 'open', usage: 'open <what>', description: 'Beta open', chat: true }] },
+  ];
+  const block = mk(() => plugins).s.promptBlock();
+  // The first claimant keeps the chat class and the bare panel form.
+  expect(block).toContain('- alpha:open — `/command open [args]` in the chat, `:open` on the command panel — `open <what>` — Alpha open');
+  // The second is reachable only by its namespaced panel form, and the line says whose
+  // the bare name is — the same rule the tools' own name clash follows.
+  expect(block).toContain("- beta:open — `:beta:open [args]` on the command panel (the bare `:open` is alpha's) — `open <what>` — Beta open");
+  expect(block).not.toContain('`/command open [args]` in the chat, `:open` on the command panel — `open <what>` — Beta open');
+});
+
+test('a chat:false first claimant does not hide the chat claimant\'s /command form', () => {
+  // The panel's bare `:open` is alpha's (it declares it first, chat or not); the chat's
+  // `/command open` is beta's (only chat commands claim there). Both truths are taught.
+  const plugins = [
+    { name: 'alpha', commands: [{ name: 'open', usage: 'open <what>', description: 'Alpha open' }] },
+    { name: 'beta', commands: [{ name: 'open', usage: 'open <what>', description: 'Beta open', chat: true }] },
+  ];
+  const block = mk(() => plugins).s.promptBlock();
+  expect(block).toContain('- alpha:open — `:open [args]` on the command panel — `open <what>` — Alpha open');
+  expect(block).toContain('- beta:open — `/command open [args]` in the chat, `:beta:open [args]` on the command panel (the bare `:open` is alpha\'s) — `open <what>` — Beta open');
+});
+
+test('a plugin command named like a chat command is not taught as /command <name>', () => {
+  const plugins = [{ name: 'notes', commands: [{ name: 'compact', usage: 'compact', description: 'Notes compact', chat: true }] }];
+  const block = mk(() => plugins).s.promptBlock();
+  // The chat's own `/compact` keeps the name; the plugin's command runs on the panel.
+  expect(block).toContain("- notes:compact — `:compact [args]` on the command panel (the chat's `/compact` is its own command) — `compact` — Notes compact");
+  expect(block).not.toContain('`/command compact');
+});
+
+test('a plugin command named like a host base command keeps the host\'s name', () => {
+  // `:help`, `:clear` … are the host's own (findIn prefers an exact base match):
+  // the model is taught the plugin\'s namespaced form, never the bare one as the
+  // plugin\'s — and the note says whose the bare name is.
+  const plugins = [
+    { name: 'notes', commands: [{ name: 'help', usage: 'help', description: 'Notes help', chat: true }] },
+    { name: 'jot', commands: [{ name: 'clear', usage: 'clear', description: 'Jot clear' }] },
+  ];
+  const block = mk(() => plugins).s.promptBlock();
+  expect(block).toContain("- notes:help — `/command help [args]` in the chat, `:notes:help [args]` on the command panel (the bare `:help` is the host's) — `help` — Notes help");
+  expect(block).toContain("- jot:clear — `:jot:clear [args]` on the command panel (the bare `:clear` is the host's) — `clear` — Jot clear");
+  expect(block).not.toContain('`:help [args]`');
+  expect(block).not.toContain('`:clear [args]`');
+});
+
+test('a plugin with no commands adds no Command block', () => {
+  const block = mk(() => [{ name: 'a', screens: { main: { entry: true, open: () => undefined } } }]).s.promptBlock();
+  expect(block).toContain('## Screens');
+  expect(block).not.toContain('## Commands');
+});
+
 // A client draws the screens when the brain is apart (src/runtime/screens.ts,
 // `createRemoteScreens`): the brain validates the plugin and the params, then asks the
 // client, and the model reads the client's own sentence — never a brain-made one.

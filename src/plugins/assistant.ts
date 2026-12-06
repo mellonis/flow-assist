@@ -93,51 +93,13 @@ import { parseSkillLine, SKILL_DEFAULT_TEXT, skillListing, skillTrustRequest, sk
 import { chatToolGroupOf } from '../loader/tools.js';
 import type { ChildSpec } from '../assistant/conversation-types.js';
 import type { HostServices } from '../runtime/services.js';
+import { daemonOnlyCommandNamed, daemonOnlyCommandRoute } from '../runtime/daemon-commands.js';
+import { commandClaims } from '../loader/command-claims.js';
+import { HOST_CHAT_COMMANDS } from '../config/commands.js';
 import { agentCompletions, agentListing, parseSubagentLine, stopTargetIndex, subagentLabel, subagentListing, tellTargetIndex, uniqueLabel } from '../assistant/subagent-command.js';
-
-// Slash-commands of the chat — a single source for runChatCommand and Tab-completion.
-// `/analyze` is a tracker slash command and is removed.
-// `history: false` would keep a command out of the ↑/↓ history, which is saved with the
-// session — for a command whose argument may carry a secret
-// (src/assistant/prompt-history.ts). None of these takes one: a path, a number, a
-// mode word, a session's name.
-// `values` is what a command's argument may be, and Tab completes it from them
-// (src/config/fieldcomplete.ts). `/resume`'s are the saved sessions, read where the
-// sessions directory is known (`chatCommandDefs` in the chat).
-type ChatCommand = HistoryCommand & ChatCommandDef;
-const CHAT_COMMAND_DEFS: ChatCommand[] = [
-  { name: 'compact', description: 'fold the conversation into a handoff summary' },
-  { name: 'context', description: 'what fills the model\'s context' },
-  { name: 'btw', description: 'ask a side question without entering the conversation' },
-  { name: 'diff', description: 'working-tree changes in a split panel' },
-  { name: 'subagent', description: 'start a subagent from an agent file' },
-  { name: 'sub', description: 'start a subagent from an agent file' },
-  { name: 'agents', description: 'the live and ended subagents and tasks' },
-  { name: 'work', description: 'the subagents and shells running beside the chat' },
-  { name: 'skill', description: 'list the skills, or send a turn with one' },
-  { name: 'copy', description: 'copy an answer to the clipboard' },
-  { name: 'image', description: 'attach an image' },
-  { name: 'resume', description: 'continue a saved session' },
-  { name: 'sessions', description: 'pick a saved session' },
-  { name: 'new', description: 'start a new session' },
-  { name: 'fork', description: 'branch the conversation from here' },
-  { name: 'title', description: 'name this session' },
-  { name: 'export', description: 'save the conversation to a file' },
-  { name: 'clear', description: 'clear the conversation' },
-  { name: 'memory', description: 'what the assistant remembers', values: ['project', 'global', 'forget', 'accept'] },
-  { name: 'workspace', description: 'the project\'s workspace and its files' },
-  // `cd`'s own argument is a path, not a fixed set of values — its completion is
-  // special-cased in `chatComplete`, the way shell mode's own path completion is.
-  { name: 'cd', description: 'change the shell\'s directory' },
-  { name: 'auto', description: 'what runs without asking', values: ['reads', 'all', 'off'] },
-  { name: 'notes', description: 'how the steps between tool calls are drawn', values: NOTES_MODES },
-  { name: 'mode', description: 'the chat\'s layout', values: CHAT_MODES },
-  { name: 'model', description: 'the model this conversation runs' },
-  { name: 'effort', description: 'the thinking effort this conversation sends' },
-  { name: 'log', description: 'share the tail of the host log' },
-  { name: 'exit', description: 'close the chat' },
-];
-const CHAT_COMMANDS = CHAT_COMMAND_DEFS.map((c) => c.name);
+// The chat's own commands: one list for the dispatcher, completion, history and the names
+// a plugin command may not take.
+import { CHAT_COMMANDS, CHAT_COMMAND_DEFS } from '../assistant/chat-commands.js';
 
 // `/log [N]`: the person shares the tail of the host log with the model, as their
 // own message. The model has no log tool — what it sees of the log is what the
@@ -1376,21 +1338,64 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The chat's commands with `/resume`'s values filled in: the saved sessions,
           // newest first, numbered as `/resume` lists them, each number labelled with
           // its title. Read when the field is drawn, from the brain's latest list.
-          // The plugins' commands marked for the chat (`chat: true`), by the bare name the
-          // person types, after the chat's own; a name the chat's own commands have stays
-          // the chat's, and the first plugin to claim a name keeps it.
-          const pluginChatCommands = (): Array<{ name: string; cmd: PluginCommand }> => {
+          // The chat's plugin commands, two kinds the registry holds apart: the HOST's own
+          // marked for the chat (`plugins` — no namespace, typed flat, as it always was) and
+          // a PLUGIN's (`<plugin>:<command>`, typed `/command <name>` — the one named class
+          // a flat plugin command needed). A name the chat's own commands have stays the
+          // chat's, and the first plugin to claim a name keeps it.
+          const registryChatCommands = (): PluginCommand[] => {
             const reg = (Array.isArray(host.commandRegistry) ? host.commandRegistry : []) as PluginCommand[];
-            const taken = new Set<string>(CHAT_COMMANDS);
+            return reg.filter((c) => c && c.chat === true && typeof c.run === 'function' && typeof c.name === 'string');
+          };
+          const hostChatCommands = (): Array<{ name: string; cmd: PluginCommand }> =>
+            registryChatCommands()
+              .filter((c) => !c.name.includes(':'))
+              .map((c) => ({ name: c.name.toLowerCase(), cmd: c }));
+          const pluginChatCommands = (): Array<{ name: string; cmd: PluginCommand }> => {
+            // The bare name is claimed once (src/loader/command-claims.ts): the chat's own
+            // commands and the host's keep their names, and of two plugins claiming one
+            // name the first in load order keeps it — the second is not offered here.
+            const mine = registryChatCommands().filter((c) => c.name.includes(':'));
+            const claims = commandClaims(
+              mine.map((c) => ({ plugin: c.name.slice(0, c.name.lastIndexOf(':')), name: c.name.slice(c.name.lastIndexOf(':') + 1) })),
+              [...CHAT_COMMANDS, ...HOST_CHAT_COMMANDS, ...hostChatCommands().map((h) => h.name)],
+            );
             const out: Array<{ name: string; cmd: PluginCommand }> = [];
-            for (const c of reg) {
-              if (!c || c.chat !== true || typeof c.run !== 'function' || typeof c.name !== 'string') continue;
-              const bare = (c.name.includes(':') ? c.name.slice(c.name.lastIndexOf(':') + 1) : c.name).toLowerCase();
-              if (!bare || taken.has(bare)) continue;
-              taken.add(bare);
+            for (const c of mine) {
+              const bare = c.name.slice(c.name.lastIndexOf(':') + 1).toLowerCase();
+              const plugin = c.name.slice(0, c.name.lastIndexOf(':'));
+              if (!bare || claims.winners.get(bare) !== plugin) continue;
               out.push({ name: bare, cmd: c });
             }
             return out;
+          };
+          // A brain-only plugin's declared commands: the manifest is all this process
+          // knows of them (src/loader/manifest-commands.ts) — they run where the daemon
+          // holds them, and this screen cannot.
+          const daemonOnlyDeclared = () => (host.services as Pick<HostServices, 'daemonOnlyCommands'>).daemonOnlyCommands?.() ?? [];
+          const commandOneLine = (text: string, max = 70): string => {
+            const s = String(text ?? '').replace(/\s+/g, ' ').trim();
+            return s.length <= max ? s : `${s.slice(0, Math.max(0, max - 1))}…`;
+          };
+          // The one chat form of a plugin command, and the line that names them: `/command`
+          // bare asks for it, an unknown name gets the same list, and the unknown-command
+          // error closes with it. `/name` is never offered — a flat plugin command was
+          // indistinguishable from the chat's own, and `/command <name>` says whose it is
+          // at a glance.
+          const pluginCommandHelp = (lead = ''): string => {
+            const runnable = pluginChatCommands().map(({ name, cmd }) => `/command ${name}${cmd.description ? ` (${commandOneLine(cmd.description)})` : ''}`);
+            const held = daemonOnlyDeclared().flatMap((d) => d.commands.map((c) => `/command ${c.name}`));
+            const list = runnable.length ? `plugin commands: ${runnable.join(', ')}` : 'no plugin command is loaded here';
+            return `${lead}${list}${held.length ? `; the daemon holds ${held.join(', ')} — this screen cannot run ${held.length === 1 ? 'it' : 'them'}` : ''}`;
+          };
+          // The plugin command a name belongs to, runnable or daemon-only: the two lists
+          // above are what `/command`, the bare `/name` hint and the error's list all read.
+          const pluginCommandNamed = (name: string): { cmd?: PluginCommand; daemon?: string } | null => {
+            const wanted = String(name ?? '').toLowerCase();
+            const run = pluginChatCommands().find((p) => p.name === wanted);
+            if (run) return { cmd: run.cmd };
+            const d = daemonOnlyCommandNamed(daemonOnlyDeclared(), wanted);
+            return d ? { daemon: d.plugin } : null;
           };
           // The agent files, read when asked: the shell's directory now, the plugins
           // that may offer theirs.
@@ -1410,12 +1415,36 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 : c.name === 'skill'
                   // The first word: `trust` or a skill's name; after `trust`, a name.
                   ? { ...c, complete: (before: string[]) => (before.length > 1 || (before.length === 1 && before[0] !== 'trust') ? [] : [...(before.length ? [] : [{ value: 'trust', label: 'record a project skill without loading it' }]), ...skillsFound().skills.map((s) => ({ value: s.id, label: s.description }))]) }
+                : c.name === 'command'
+                  // The name of a plugin command, then that command's own words — the same
+                  // completions the flat form offered, now behind the class's one name.
+                  ? { ...c, complete: (before: string[]) => {
+                    if (!before.length) return pluginChatCommands().map(({ name, cmd }) => ({ value: name, label: cmd.description }));
+                    const hit = pluginChatCommands().find((p) => p.name === before[0]!.toLowerCase());
+                    if (!hit) return [];
+                    const more = before.slice(1);
+                    if (hit.cmd.complete) return hit.cmd.complete(more);
+                    const values = hit.cmd.values;
+                    return typeof values === 'function' ? values() : (values ?? []);
+                  } }
                   : c)),
-            ...pluginChatCommands().map(({ name, cmd }) => ({ name, values: cmd.values, complete: cmd.complete, description: cmd.description })),
+            // The host's own chat commands (`/plugins`) keep their flat names — they are
+            // the host's, not a plugin's, and `/command` is the plugin class alone.
+            ...hostChatCommands().map(({ name, cmd }) => ({ name, values: cmd.values, complete: cmd.complete, description: cmd.description })),
           ];
-          // What the ↑/↓ history asks of a command: the chat's own, and a plugin's as it
-          // declares (`history: false` for one whose argument may be a secret).
-          const historyCommands = () => [...CHAT_COMMAND_DEFS, ...pluginChatCommands().map(({ name, cmd }) => ({ name, history: cmd.history }))];
+          // What the ↑/↓ history asks of a command, by name: the chat's own, the host's, and
+          // — for a `/command <name>` line — the NAMED plugin command's own word. One entry
+          // per name, the named command's last, so its `history: false` (a secret-bearing
+          // argument) wins over `/command`'s own entry in `CHAT_COMMAND_DEFS`.
+          const historyCommands = (line = '') => {
+            const byName = new Map<string, HistoryCommand>();
+            for (const c of CHAT_COMMAND_DEFS) byName.set(c.name, c);
+            for (const { name, cmd } of hostChatCommands()) byName.set(name, { name, history: cmd.history });
+            const named = /^\/command\s+(\S+)/i.exec(line)?.[1];
+            const hit = named ? pluginChatCommands().find((p) => p.name === named.toLowerCase()) : undefined;
+            if (hit) byName.set('command', { name: 'command', history: hit.cmd.history });
+            return [...byName.values()];
+          };
           // What the field completes, from its text alone: in shell mode the word being
           // typed as a path under the shell's directory (nothing outside the roots by
           // real path — `dirAllowed`'s own rule); `/cd`'s own argument the same way, but
@@ -3045,7 +3074,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // never sent), a failure the chat's error line, and it may open a panel.
           const runPluginCommand = (name: string, cmd: PluginCommand, arg: string) => {
             setField('');
-            const fail = (e: unknown) => { setError(redactSecrets(`/${name}: ${(e as Error)?.message ?? String(e)}`)); host.notify(); };
+            // A plugin's failure names the class it was typed in (`/command mcp: …`); the
+            // host's own `plugins` command is still its flat `/plugins: …`.
+            const label = cmd.name.includes(':') ? `/command ${name}` : `/${name}`;
+            const fail = (e: unknown) => { setError(redactSecrets(`${label}: ${(e as Error)?.message ?? String(e)}`)); host.notify(); };
             const ctx = {
               surface: 'chat',
               // The command's plugin speaks: its name in front, held while a turn runs.
@@ -3846,12 +3878,39 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 })();
                 return;
               }
+              case 'command': {
+                // The chat's ONE door to a plugin command: `/command <name> [args…]`.
+                // A flat `/name` is not one of the chat's commands: the default case below
+                // points it here. A
+                // client-loaded command runs through the same code the flat form used
+                // (`runPluginCommand`, byte for byte); a brain-only one says where it
+                // lives; an unknown name and a bare `/command` get the list, in this form.
+                const [want = '', ...more] = arg.trim().split(/\s+/).filter(Boolean);
+                if (!want) { setError(`/command <name> [args…] — ${pluginCommandHelp()}`); return; }
+                const hit = pluginCommandNamed(want);
+                if (hit?.cmd) { runPluginCommand(want.toLowerCase(), hit.cmd, more.join(' ')); return; }
+                if (hit?.daemon) { setError(redactSecrets(daemonOnlyCommandRoute(hit.daemon))); return; }
+                setError(`/command: no plugin command «${want}» — ${pluginCommandHelp()}`);
+                return;
+              }
               case 'compact': compactNow(); return;
               case 'exit': closeChat(); return;
               default: {
-                const plugin = pluginChatCommands().find((p) => p.name === String(name ?? '').toLowerCase());
-                if (plugin) { runPluginCommand(plugin.name, plugin.cmd, arg); return; }
-                setError(`unknown command /${name} — available: ${[...CHAT_COMMANDS, ...pluginChatCommands().map((p) => p.name)].map(c => `/${c}`).join(', ')}`);
+                const wanted = String(name ?? '');
+                // The host's own chat command (`/plugins`) keeps its flat name and runs as
+                // it always did — it is the host's, not a plugin's.
+                const own = hostChatCommands().find((p) => p.name === wanted.toLowerCase());
+                if (own) { runPluginCommand(own.name, own.cmd, arg); return; }
+                // A bare `/name` for a known plugin command — runnable or daemon-only —
+                // points at the class instead of running or reading as unknown.
+                const hit = pluginCommandNamed(wanted);
+                if (hit) {
+                  const form = hit.cmd ? wanted.toLowerCase() : hit.daemon!;
+                  setError(`plugin commands run as /command <name> — try /command ${form} …`);
+                  return;
+                }
+                const available = [...CHAT_COMMANDS, ...hostChatCommands().map((p) => p.name)].map(c => `/${c}`).join(', ');
+                setError(`unknown command /${name} — available: ${available}; ${pluginCommandHelp()}`);
                 return;
               }
             }
@@ -4927,7 +4986,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   // false`) — before it runs, and again after if it replaced the
                   // history: `/resume 2` loads that session's own, and ↑ there should
                   // still offer the `/resume` that led to it.
-                  const kept = keptInHistory(cmd, historyCommands());
+                  const kept = keptInHistory(cmd, historyCommands(cmd));
                   if (kept) rememberPrompt(cmd);
                   histAt.current = null;
                   histShown.current = '';

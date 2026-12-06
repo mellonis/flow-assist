@@ -152,6 +152,42 @@ test('walking history never opens suggestions', async () => {
   line.app.unmount();
 });
 
+test('a history:false command run through /command is never kept', async () => {
+  // `/command` is the chat's one door to a plugin command, and a command that opts out of
+  // history opts out THROUGH that door too: its argument may be a token, and the history
+  // is written to the session file. The class's own name in `CHAT_COMMAND_DEFS` must not
+  // shadow the named command's flag.
+  const dir = tmp('fa-hist-command-');
+  const guests = (make: Make) => [make('vault', {
+    name: 'vault',
+    commands: [
+      { name: 'login', chat: true, history: false, usage: 'login <token>', description: 'Log in with a token', run: (ctx: any) => ctx.say?.('logged in') },
+      { name: 'peek', chat: true, usage: 'peek', description: 'Peek at the vault', run: (ctx: any) => ctx.say?.('peeked') },
+    ],
+  } as never)];
+  const model = new ScriptedModel();
+  model.script([{ text: 'Sure.' }]);
+  const ui = await bootApp(model, 110, 30, guests, { sessions: { dir } });
+  await ui.press('F');
+  await ui.type('a question');
+  await ui.press('return');
+  await settleUntil(() => model.requests.length >= 1);
+  await ui.type('/command peek');
+  await ui.press('return');
+  await ui.type('/command login s3cret-token');
+  await ui.press('return');
+  await settle(6);
+  // ↑ offers the kept line only, and the secret is nowhere on screen.
+  await ui.press('up');
+  expect(ui.backend.lastFrame).toContain('/command peek');
+  await ui.press('up');
+  expect(ui.backend.lastFrame).not.toContain('s3cret-token');
+  await ui.press('escape', 'escape'); // arm, then close: the session is saved at once
+  // The session file is the write the flag exists for: the question and the kept command.
+  expect(promptsIn(dir)).toEqual(['a question', '/command peek']);
+  ui.app.unmount();
+});
+
 test('a `:` command declared with history: false is not recalled by ↑; one without the flag is', async () => {
   const guests = (make: Make) => [make('vault', {
     name: 'vault',

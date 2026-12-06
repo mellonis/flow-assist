@@ -4,5 +4,13 @@
   "hostApi": 4,
   "description": "MCP servers — their tools, as the assistant's tools",
   "tools": ["mcp"],
+  "commands": [
+    {
+      "name": "mcp",
+      "usage": "mcp [disable|enable|restart|add|remove|tools|help] …",
+      "description": "MCP servers: list, disable/enable, restart, add, remove, tools",
+      "chat": true
+    }
+  ],
   "brainOnly": true
 }

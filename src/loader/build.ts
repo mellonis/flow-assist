@@ -204,6 +204,7 @@ export async function loadEnabledPlugin(name: string, { config, enabledDir, rend
     const transport = (remoteTransport ?? transportFor)(manifest, at, { log: say });
     const remote = await remotePlugin({ manifest, transport, config, make, log: say });
     remote.dir = at;
+    if (brainOnlyManifest(manifest)) remote.brainOnly = true;
     return withManifestPalette(remote, name, manifest, say);
   }
   // Import the entry FILE (not the symlinked directory), so the compiled binary and the
@@ -220,6 +221,7 @@ export async function loadEnabledPlugin(name: string, { config, enabledDir, rend
   // unless the shape says it itself.
   plugin.description ??= manifestDescription(at);
   plugin.dir = at;
+  if (brainOnlyManifest(manifest)) plugin.brainOnly = true;
   return withManifestPalette(plugin, name, manifest ?? {}, log ?? ((line) => console.warn(line)));
 }
 

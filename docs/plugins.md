@@ -116,7 +116,10 @@ runs as a client of the machine's one brain (`docs/usage.md`, "The one brain"):
   The `:plugins` panel honours the declaration wherever it loads a plugin, and such a
   plugin's row in the list says `daemon-only (brain) — the daemon loads it` — its not being loaded
   in the TUI is the design, not a failure — followed by the tool groups its manifest
-  declares (`· 1 group: gitlab`), and `t` names the same. The panel's actions act on the
+  declares (`· 1 group: gitlab`), and `t` names the same. Its `commands` are the daemon's
+  too: the client's lists name each as daemon-only, never in a form to type — the daemon
+  has no command surface of its own, so the honest answer is that the person's screen
+  cannot run it (`docs/usage.md`, "MCP servers"). The panel's actions act on the
   disk and on the trust record: a restart or a load of a brain-only plugin is the
   daemon's (`serve --restart`), and the panel names that rather than acting locally. Its
   settings are set from a shell (`flow-assist config set plugins.<name>.<key> <value>`, which
@@ -499,7 +502,7 @@ cannot pass a confirmation, so `host.chatLLM` declines every write for it.
 ```ts
 commands: [{
   name: 'notebook', usage: 'notebook', description: 'Count the notes in the notebook',
-  chat: true,                         // `/notebook` in the chat too (below)
+  chat: true,                         // `/command notebook` in the chat too (below)
   run: (ctx) => (ctx.surface === 'chat' ? ctx.say?.(`${count()} notes`) : ctx.showMessage?.(`${count()} notes`)),
 }],
 keys: { notes: 'N' },                 // an action and its default binding
@@ -511,6 +514,19 @@ entry: ['notes'],                     // the key that leads in, on the start scr
 ```
 
 - A command is its first word; the rest of the line is its argument (`run(ctx, arg)`).
+- **Its metadata is declared once, in the source, and generated into the manifest.** A
+  plugin that registers commands exports a plain list beside the builder —
+  `export const commandMeta: CommandMeta[] = [{ name, usage, description, chat }]` — and
+  the builder spreads the same entry into the command it hands `make`, so what the host
+  registers and what the manifest says are one source. `bun scripts/gen-plugin-manifests.ts`
+  writes the `commands` field of the plugin's `manifest.json` from that export (it imports
+  the module and calls nothing: no `make`, no `setup`, no server), and a pin test fails when
+  the checked-in manifest and the export drift. The manifest matters beyond hygiene: a
+  brain-only plugin's module never loads in the client (below, "Where the halves run"), so
+  its manifest is the only place the client's lists — the chat's "available:" line, the
+  `:` line, the model's `## Commands` block — can learn its commands at all. Those lists
+  name such a command as **daemon-only** and give it NO typed form: its `run` closes over
+  what the daemon holds, and no screen of the person's can call it.
 - **Return a string to answer the person when the command cannot act** — its service is
   missing, no issue is open. Silence after Enter reads as a hang: on the `:` line the
   returned line is printed as the one-line toast `ctx.showMessage` speaks to —
@@ -534,14 +550,26 @@ entry: ['notes'],                     // the key that leads in, on the start scr
   `complete: (w) => w.length === 0 ? ['restart', 'tools'] : w.length === 1 ? servers() : []`
   completes `restart <server>` in both places. Optional: a command without either
   completes its name and nothing more.
-- **A command can be the chat's too.** `chat: true` makes it `/name` in the chat as well
-  as `:name` on the command line. The chat's own commands keep their names — `/notes`
-  is the chat's, which is why the example's command is `notebook`. `run(ctx,
-  arg)` tells the two apart by `ctx.surface` — `'line'` or `'chat'`. On the `:` line
-  `ctx.showMessage(text)` is the one-line toast; in the chat `ctx.say(text)` puts a note
-  in the conversation — shown to the person, never sent to the model —
-  `ctx.error(text)` is the chat's error line, and a thrown error (or a rejected promise)
-  lands there too.
+- **A command can be the chat's too — through `/command`.** `chat: true` makes it
+  `/command <name> [args…]` in the chat, the chat's ONE form for a plugin's command;
+  `:name [args]` on the command line stays the host line's own form. A flat `/name` is
+  not a plugin's command: typing one for a known plugin command answers
+  `plugin commands run as /command <name> — try /command <name> …` and runs nothing.
+  The chat's own commands keep their names — `/notes` is the chat's, which is why the
+  example's command is `notebook`. `run(ctx, arg)` tells the two apart by `ctx.surface` —
+  `'line'` or `'chat'`. On the `:` line `ctx.showMessage(text)` is the one-line toast; in
+  the chat `ctx.say(text)` puts a note in the conversation — shown to the person, never
+  sent to the model — `ctx.error(text)` is the chat's error line, and a thrown error (or
+  a rejected promise) lands there too.
+- **A command name is claimed once.** On the command panel the bare `:name` is the
+  host's where one of its own commands holds it (`:help`, `:clear`, `:config` …); among
+  plugins, the first in load order keeps it and a later plugin declaring the same name is
+  reached as `:plugin:name` (an exact match, `src/loader/registry.ts`). In the chat only
+  the commands marked `chat: true` claim, after the chat's own names and the host's — a
+  plugin's `compact` is a command-panel command, never `/command compact`. Every clash is
+  said in the log — `[command] "open" is declared by both a and b — a keeps :open; b's is
+  offered as :b:open on the command panel` — and the model is taught only the forms each
+  command really has.
 - **In the chat a command may open a panel** in the conversation's place, as the
   session picker is drawn — a list with a cursor and keys of the plugin's own:
 
@@ -857,7 +885,7 @@ make('tutor', {
   dropped when it is left. That is about the turn and what its tools start: your
   component's renders and effects are never a session's work, whatever streams
   meanwhile, so a screen opened from an effect opens as if the person asked. Only a loaded plugin's screens open, and only while the person trusts it and has not disabled it; the host's
-  own panels — `:plugins`, `/mcp`, the session picker, the settings, the help, the log —
+  own panels — `:plugins`, the session picker, the settings, the help, the log —
   never do. A screen that opens while the chat covers the plugin's side (a window, the
   whole terminal) is said to be behind the chat.
 - **`ui_open(plugin)` is the model's.** A core tool — a read, no y/n — that opens a

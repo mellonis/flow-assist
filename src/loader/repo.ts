@@ -29,6 +29,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { THIS_HOST, brainOnlyManifest, pluginCompat, readPluginManifest } from './compat.js';
+import { declaredCommands, type DeclaredCommand } from './manifest-commands.js';
 import { isRemoteManifest } from '../remote/transport.js';
 import { DISABLED_DIR, isPluginName, untrustPlugin, type TrustOptions } from './trust.js';
 
@@ -67,6 +68,10 @@ export interface RepoEntry {
   source?: PluginSource;
   surfaces?: string[];
   tools?: string[];
+  // The manifest's `commands` (./manifest-commands.ts): `{ name, usage, description, chat }`
+  // as the generator wrote them from the plugin's own `commandMeta`. Readable without
+  // importing the plugin, so a brain-only plugin's commands are known to the client too.
+  commands?: DeclaredCommand[];
 }
 
 // Injection point for the registry download (registry-download.ts is the real one).
@@ -441,6 +446,8 @@ export function createPluginRepo({ availableDir, enabledDir, projectRoot, fetchP
         if (brainOnlyManifest(readPluginManifest(pluginDir))) entry.brainOnly = true;
         if (manifest.surfaces && manifest.surfaces.length) entry.surfaces = manifest.surfaces;
         if (manifest.tools && manifest.tools.length) entry.tools = manifest.tools;
+        const commands = declaredCommands(manifest.commands);
+        if (commands.length) entry.commands = commands;
         entries.push(entry);
       }
       // A plugin enabled by a link to somewhere else — kept in a repository of its own —
@@ -482,6 +489,8 @@ export function createPluginRepo({ availableDir, enabledDir, projectRoot, fetchP
           if (!compat.ok) entry.incompatible = compat.reason;
           if (brainOnlyManifest(parsed)) entry.brainOnly = true;
           if (manifest.tools && manifest.tools.length) entry.tools = manifest.tools;
+          const commands = declaredCommands(manifest.commands);
+          if (commands.length) entry.commands = commands;
           entries.push(entry);
         }
       }

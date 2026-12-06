@@ -145,6 +145,10 @@ export interface Plugin {
   // Where the plugin lives on disk, set by the loader (the place its trust was checked
   // at); absent on a built-in. The host resolves the files a manifest lists against it.
   dir?: string;
+  // The manifest's `brainOnly` (src/loader/compat.ts), set by the loader: no client half,
+  // so the client never imports it and its `commands` cannot run on the person's screen.
+  // The model's `## Commands` block says so rather than name a form that does not work.
+  brainOnly?: boolean;
   setup?: (api: unknown) => unknown;
   chatContext?: (api: unknown) => ContextItem[] | null | undefined;
   chatSubject?: (api: unknown) => string | null | undefined;
