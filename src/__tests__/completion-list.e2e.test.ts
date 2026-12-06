@@ -43,12 +43,18 @@ test('↑/↓ move the selection and wrap; the field offers the selected one; Ta
   const ui = await bootApp(new ScriptedModel(), 100, 28);
   await ui.press('F');
   await ui.type('/co');
+  // Four candidates at `/co` — compact, context, command, copy — in the declared order.
   await ui.press('down');
   expect(fieldRow(ui)).toContain('❯ /context');
   await ui.press('down', 'down');
-  expect(fieldRow(ui)).toContain('❯ /compact');
-  await ui.press('up');
   expect(fieldRow(ui)).toContain('❯ /copy');
+  await ui.press('down');
+  expect(fieldRow(ui)).toContain('❯ /compact'); // ↓ wraps to the first
+  await ui.press('up');
+  expect(fieldRow(ui)).toContain('❯ /copy'); // ↑ wraps back to the last
+  ui.backend.press({ name: 'tab', shift: true });
+  await settle(2);
+  expect(fieldRow(ui)).toContain('❯ /command'); // shift-tab steps back the other way
   ui.backend.press({ name: 'tab', shift: true });
   await settle(2);
   expect(fieldRow(ui)).toContain('❯ /context');
@@ -172,11 +178,11 @@ test('the completion list hugs the candidates in view, and a count says where th
   expect(top).toBeGreaterThan(0);
   const before = rows(ui).length;
   await ui.type('o');
-  // Three candidates left: the list drops the rows it no longer needs and sits lower,
+  // Four candidates left: the list drops the rows it no longer needs and sits lower,
   // its last row still hugging the field. The screen itself keeps its height.
   const after = rowOf(ui, /compact +fold/);
   expect(after).toBeGreaterThan(top);
-  expect(field - after).toBe(3);
+  expect(field - after).toBe(4);
   expect(rowOf(ui, /copy +copy an answer/)).toBe(field - 1);
   expect(rows(ui)).toHaveLength(before);
   ui.app.unmount();
@@ -221,10 +227,10 @@ test('the completion list starts at the caret column, in the field and on the `:
   const field = lines.findLastIndex((r) => r.includes('❯ '));
   const prompt = lines[field]!.indexOf('❯');
   expect(prompt).toBeGreaterThan(0);
-  // `❯ ` (the gutter) and `/co`, then the row's own leading space: three candidates,
-  // so their rows sit on the three rows just above the field.
-  expect(lines[field - 3]!.indexOf('compact')).toBe(prompt + 2 + '/co'.length + 1);
-  expect(lines[field - 2]!.indexOf('context')).toBe(prompt + 2 + '/co'.length + 1);
+  // `❯ ` (the gutter) and `/co`, then the row's own leading space: four candidates,
+  // so their rows sit on the four rows just above the field.
+  expect(lines[field - 4]!.indexOf('compact')).toBe(prompt + 2 + '/co'.length + 1);
+  expect(lines[field - 3]!.indexOf('context')).toBe(prompt + 2 + '/co'.length + 1);
   ui.app.unmount();
 
   const cmd = await bootApp(new ScriptedModel(), 100, 28);
