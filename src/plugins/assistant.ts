@@ -41,7 +41,7 @@ import { endedWord, watchPath, watchState } from '../assistant/watch.js';
 import { agentsPanelRows, stopQuestion } from '../assistant/agent-tree.js';
 import { anchorRow, askFieldWidth, blockRows, chatFieldWidth, chatRoom, chatRows, chatSplitWrap, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, renderBtwDialog, renderDiffFull, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
 import { CHAT_MODES, PLUGIN_MIN_ROWS, chatModeOf, inRect, type ChatMode, type PanelLayout, type Rect } from '../runtime/panel-layout.js';
-import { KEEP_VIEWS, recalledFolds, rememberView, type ViewMemory } from '../assistant/view-memory.js';
+import { KEEP_VIEWS, emptyDiffView, recalledFolds, rememberView, type DiffViewState, type ViewMemory } from '../assistant/view-memory.js';
 import { allFolded, isClicked, isOpen, openInFull, toggleFold, type FoldState } from '../assistant/folds.js';
 import { groupOpen, toggleGroup } from '../assistant/view-groups.js';
 import { bindingGlyph, canonicalBinding, firstGlyph, isKey, isMouseButton, isMouseKey, keyGlyph } from '../playback/keys.js';
@@ -1658,11 +1658,37 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             }
             setPager(null);
           };
+          // The `/diff` panel's own place, per session (`src/assistant/view-memory.ts`):
+          // the cursor, the folds and the review marks belong to the conversation on
+          // screen and reach no other — remembered when a session is left and applied
+          // when one comes on screen. `null` leaves the panel as it is (the chat stays
+          // on its session); a session this chat has not seen gets the fresh default,
+          // its cursor on the first row the first walk draws.
+          const diffViewState = (): DiffViewState => ({
+            cursor: diffCursorRef.current,
+            folded: [...diffCollapsedRef.current],
+            reviewed: [...diffReviewedRef.current],
+            single: diffSingleRef.current,
+          });
+          const restoreDiffView = (of: string | null) => {
+            if (of === null) return;
+            const d = (of ? viewMemory.current.get(of)?.diff : undefined) ?? emptyDiffView();
+            diffCursorRef.current = d.cursor; setDiffCursor(d.cursor);
+            const folded = new Set(d.folded); diffCollapsedRef.current = folded; setDiffCollapsed(folded);
+            const reviewed = new Set(d.reviewed); diffReviewedRef.current = reviewed; setDiffReviewed(reviewed);
+            diffSingleRef.current = d.single; setDiffSingle(d.single);
+            // The move counter tells the scroll-into-view carry that the cursor RESTORED:
+            // its row comes under the eye however the panel was left.
+            setDiffScrollNonce((n: number) => n + 1);
+          };
           // The chat's half of opening a saved session.
           // `of` is the conversation taken back, when it is one the chat left: its
           // remembered folds and notes mode replace those two resets.
-          const applySessionView = (s: { draft?: string }, of?: string, rows?: ChatMsg[]) => {
+          // `diffOf` is the session's own id — every open carries it, take-back or
+          // restore, so the diff panel's place follows the session through either.
+          const applySessionView = (s: { draft?: string }, of?: string, rows?: ChatMsg[], diffOf: string | null = null) => {
             restoreView(of, rows);
+            restoreDiffView(diffOf);
             dropPanel();
             histAt.current = null;
             setBangLevel(0); // the level is never saved — a restored draft is plain text
@@ -2352,8 +2378,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 adopt(id);
                 // A session the brain still held live is taken back as it was left: its
                 // folds, notes mode, place and caret, and the draft the brain kept (a
-                // failed turn's queue comes back ahead of it while it is away).
-                applySessionView({ draft: fate.draft ?? '' }, fate.takenBack ? id : undefined, fate.takenBack ? (convRef.current?.snapshot.messages as ChatMsg[]) : undefined);
+                // failed turn's queue comes back ahead of it while it is away). The diff
+                // panel's place is the session's own whether it was held live or read
+                // back from its file.
+                applySessionView({ draft: fate.draft ?? '' }, fate.takenBack ? id : undefined, fate.takenBack ? (convRef.current?.snapshot.messages as ChatMsg[]) : undefined, id);
                 // The `/resume <n>` that led here is ↑'s, in the session it resumed.
                 if (remember) void client.pushPrompt(id, remember);
                 (host.services as Record<string, any>).showMessage?.(`Resumed «${title || 'session'}»`);
@@ -2543,8 +2571,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             setElapsedMs(0);
             memoryShownRef.current = null;
             if (contextOpenRef.current) setContextOpen(false);
+            // The diff panel is the session on screen's too: its place is remembered
+            // before the panel goes with the conversation it showed.
+            const diffWas = diffViewState();
             closeDiff();
-            viewMemory.current.set(snap.sessionId ?? prev, rememberView(foldsRef.current, notesRef.current, viewportRef.current && !viewportRef.current.atEnd ? rowAnchor(drawn(), rowOpts(foldsRef.current), viewportRef.current.scrollTop) : null, draftCaret()));
+            viewMemory.current.set(snap.sessionId ?? prev, rememberView(foldsRef.current, notesRef.current, viewportRef.current && !viewportRef.current.atEnd ? rowAnchor(drawn(), rowOpts(foldsRef.current), viewportRef.current.scrollTop) : null, draftCaret(), diffWas));
             while (viewMemory.current.size > KEEP_VIEWS) viewMemory.current.delete(viewMemory.current.keys().next().value!);
             void client.setDraft(prev, fieldDraft());
             // A session left at rest is parked — written and its lock released. One with a
@@ -2622,6 +2653,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             setError(null);
             setElapsedMs(0);
             restoreView();
+            // A fresh conversation opens the panel as its own: no cursor, no folds, no
+            // marks of the session left.
+            restoreDiffView('');
             dropPanel();
             closeDiff();
             disarmEsc();
