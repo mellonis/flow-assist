@@ -134,11 +134,14 @@ test('plugins ls lists a plugin linked in from elsewhere, with why it cannot loa
   const d = pluginsDir({ fits: { manifest: { hostApi: HOST_API, flowtty: FITS } } });
   // A plugin kept in a repository of its own, linked into plugins-enabled/.
   const elsewhere = mkdtempSync(join(tmpdir(), 'fa-compat-own-'));
-  writeFileSync(join(elsewhere, 'manifest.json'), JSON.stringify({ name: 'corp', version: '3.0.0', hostApi: OTHER }));
+  writeFileSync(join(elsewhere, 'manifest.json'), JSON.stringify({ name: 'corp', version: '3.0.0', hostApi: OTHER, tools: ['corp'] }));
   symlinkSync(elsewhere, join(d.enabledDir, 'corp'));
   const listed = await d.repo.list();
   expect(listed.find((e) => e.name === 'corp')).toMatchObject({
     version: '3.0.0', active: true, source: 'linked',
+    // A linked plugin's manifest declares its tool groups too — the panel names them
+    // without importing the plugin.
+    tools: ['corp'],
     incompatible: `incompatible: built for host API ${OTHER}, host provides ${HOST_API}`,
   });
   // One linked from plugins-available/ is listed once, from there.

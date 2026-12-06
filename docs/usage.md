@@ -1427,7 +1427,8 @@ closed, and without the chat at all — the place to look when a plugin is broke
   gets its tools back). A brain-only plugin's instance the daemon holds stays until the
   daemon restarts, and the panel says so.
 - **t** — its tools, the ones that ask before they run marked. A brain-only plugin's
-  tools are the daemon's: the panel lists what this process holds and names the rest.
+  tools are the daemon's: the panel lists what this process holds and names the tool
+  groups its manifest declares (`Its tools are the daemon's (gitlab) — …`).
 - **y** — trust it, as `flow-assist plugins trust <name>` would, and it loads. A plugin
   trusted for the first time shows where its link leads, one whose link now leads
   elsewhere shows both places, and each waits for a second `y`. Enabling a plugin never

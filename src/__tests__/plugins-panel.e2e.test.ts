@@ -477,6 +477,52 @@ test("t on a brain-only plugin says its tools are the daemon's", async () => {
   ui.app.unmount();
 });
 
+// A brain-only plugin's manifest is readable without loading the plugin, and its `tools`
+// declaration names the tool groups the daemon will register. The row says what the
+// manifest declares — a bare "brain-only — the daemon loads it" reads as a plugin that
+// brings nothing, which the manifest contradicts.
+test('a brain-only row shows its manifest-declared tools', async () => {
+  const d = pluginDirs();
+  jsPlugin(d, 'slothp', { manifest: { brainOnly: true, tools: ['gitlab'] } });
+  const ui = await bootApp(new ScriptedModel(), 200, 36, undefined, {}, { dirs: d, role: 'client' });
+  await openPanel(ui);
+  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the brain-only row');
+  expect(rowOf(ui, 'slothp')).toContain('brain-only — the daemon loads it · 1 group: gitlab');
+  ui.app.unmount();
+});
+
+// The `t` panel says the same from the manifest: the daemon holds the tools, and the
+// names are the ones it will register.
+test("the tools panel names a brain-only plugin's declared tools", async () => {
+  const d = pluginDirs();
+  jsPlugin(d, 'slothp', { manifest: { brainOnly: true, tools: ['gitlab'] } });
+  const ui = await bootApp(new ScriptedModel(), 200, 36, undefined, {}, { dirs: d, role: 'client' });
+  await openPanel(ui);
+  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the brain-only row');
+  await cursorTo(ui, 'slothp');
+  await ui.press('t');
+  await until(ui, () => ui.backend.lastFrame.includes('Plugins · slothp · tools'), 'the tools panel');
+  expect(flat(ui.backend.lastFrame)).toContain("Its tools are the daemon's (gitlab) — this panel lists the ones this process holds.");
+  ui.app.unmount();
+});
+
+// A manifest that declares no tools is not given a count it never made: the row stays
+// bare, and the panel says the declaration is empty rather than invent one.
+test('a brain-only plugin that declares no tools keeps the bare row and says so in t', async () => {
+  const d = pluginDirs();
+  jsPlugin(d, 'slothp', { manifest: { brainOnly: true } });
+  const ui = await bootApp(new ScriptedModel(), 200, 36, undefined, {}, { dirs: d, role: 'client' });
+  await openPanel(ui);
+  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the brain-only row');
+  expect(rowOf(ui, 'slothp')).toContain('v1.2.3 · brain-only — the daemon loads it');
+  expect(rowOf(ui, 'slothp')).not.toContain('group');
+  await cursorTo(ui, 'slothp');
+  await ui.press('t');
+  await until(ui, () => ui.backend.lastFrame.includes('Plugins · slothp · tools'), 'the tools panel');
+  expect(flat(ui.backend.lastFrame)).toContain("Its tools are the daemon's — its manifest declares no tools, and this panel lists the ones this process holds.");
+  ui.app.unmount();
+});
+
 // Disabling a brain-only plugin takes its link away; the instance the daemon holds goes
 // only when the daemon restarts, and the panel says so instead of a bare "disabled".
 test('disable of a brain-only plugin says the daemon keeps it until it restarts', async () => {
