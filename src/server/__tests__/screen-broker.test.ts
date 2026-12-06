@@ -4,6 +4,7 @@
 // settling another request; a stale answer is dropped.
 import { afterEach, expect, test } from 'bun:test';
 import { refreshSecrets, setSecretsEnv } from '../../assistant/secrets.ts';
+import { restoreSecretsEnv } from '../../__tests__/helpers/scripted.ts';
 import type { WorkOwner } from '../../runtime/background-work.ts';
 import type { ScreenResult } from '../../runtime/screens.ts';
 import { createScreenBroker } from '../screen-broker.ts';
@@ -12,7 +13,7 @@ type Owner = WorkOwner;
 const owner: Owner = { attached: true, kind: 'session', key: 'desk', closed: false };
 const idOf = (o: WorkOwner) => (o as Owner).key;
 
-afterEach(() => { setSecretsEnv(null); refreshSecrets(undefined); });
+afterEach(() => { restoreSecretsEnv(); refreshSecrets(undefined); });
 
 test('no client attached: the model gets a refusal, never an invented opened', async () => {
   const broker = createScreenBroker({ clients: () => 0, idOf, push: () => {} });

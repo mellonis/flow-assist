@@ -3,7 +3,7 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ScriptedModel, bootApp, settle, settleUntil } from './helpers/scripted';
+import { ScriptedModel, bootApp, restoreSecretsEnv, settle, settleUntil } from './helpers/scripted';
 import { LOGO } from '../views/home';
 import { refreshSecrets, setSecretsEnv } from '../assistant/secrets';
 import { SESSION_VERSION, newSessionId, projectHome, saveSession, type Session } from '../assistant/sessions';
@@ -126,7 +126,7 @@ test('the where line is redacted like everything shown', async () => {
     expect(note).not.toContain(secret);
     ui.app.unmount();
   } finally {
-    setSecretsEnv(null);
+    restoreSecretsEnv();
     refreshSecrets(undefined);
   }
 });

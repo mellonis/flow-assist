@@ -391,6 +391,12 @@ const testEnv = (): Record<string, string | undefined> =>
   Object.fromEntries(Object.entries(process.env).filter(([k, v]) => MACHINE_ENV[k] !== v));
 setSecretsEnv(testEnv);
 
+// Where a test that pointed the source elsewhere returns: the rig's own (`testEnv`).
+// `setSecretsEnv(null)` is NOT a restore — it points the source at the machine's own
+// environment again, and the tokens there hold back streamed tails in every later
+// frame of the run (the very sentence above).
+export const restoreSecretsEnv = (): void => setSecretsEnv(testEnv);
+
 export async function bootApp(model: ScriptedModel, cols = 100, rows = 28, guests?: (make: Make) => Plugin[], extra: Record<string, unknown> = {}, opts: { toastMs?: number; scheme?: 'light' | 'dark' | 'unknown'; clipboardImage?: () => ClipboardImage; pluginsNote?: string; interactive?: InteractiveDeps; chatMode?: 'panel' | 'window' | 'full' | null; backend?: TestBackend; remote?: { manifest: Record<string, unknown>; transport: RestartingTransport }; startDir?: string; frameMeter?: FrameMeter; late?: boolean; untrusted?: import('../../loader/trust.ts').Untrusted[]; trustNotes?: string[]; dirs?: { available: string; enabled: string }; trustFile?: string; role?: 'brain' | 'client'; brainClient?: (local: import('../../server/protocol.ts').BrainClient) => import('../../server/protocol.ts').BrainClient; settingsOwner?: 'client' | 'brain' } = {}) {
   process.env.LLM_TOKEN = '^scripted-llm-token';
   model.install();

@@ -168,6 +168,7 @@ test('an array edit writes the files\' value back, never a session value', async
 
 test('a value that names another variable brings its value into the secrets at once', async () => {
   const { activeSecrets, redactSecrets, setActiveSecrets, setSecretsEnv } = await import('../../assistant/secrets.ts');
+  const { restoreSecretsEnv } = await import('../../__tests__/helpers/scripted.ts');
   const { resetSessionConfig, setConfigValue, unsetConfigValue } = await import('../load');
   setSecretsEnv(() => ({ WIKI_ACCESS: 'wiki-access-value-001' }));
   try {
@@ -178,7 +179,7 @@ test('a value that names another variable brings its value into the secrets at o
     unsetConfigValue(config, 'ai.tokenEnv', { scope: 'session' });
     expect(activeSecrets()?.names).not.toContain('WIKI_ACCESS');
   } finally {
-    setSecretsEnv(null);
+    restoreSecretsEnv();
     setActiveSecrets(null);
     resetSessionConfig();
   }
