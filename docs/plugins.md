@@ -1390,7 +1390,9 @@ one:
   alpha you built against: `>=1.0.0-alpha.46 <1.0.0-alpha.47` — an alpha may change what the next one gives. A
   prerelease is matched only by a range that names one: `^1.0.0`, and even `*`, do not
   take `1.0.0-alpha.37`. A plugin with no field is loaded unchecked, and the log says
-  so — a plugin with no screens has nothing to check; the bundled ones declare it.
+  so — a plugin with no screens has nothing to check. A `brainOnly` plugin has no client
+  half and so no screens: whatever range it names is not checked, and the log says that
+  too. The bundled brain-only plugins declare no range at all.
 
 An addition that a plugin built for the previous host can ignore, and that a host
 without it ignores in a plugin, keeps the number: an optional field of the shape, a

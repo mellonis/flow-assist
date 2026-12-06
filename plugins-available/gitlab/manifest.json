@@ -2,7 +2,6 @@
   "name": "gitlab",
   "version": "0.1.0",
   "hostApi": 4,
-  "flowtty": ">=1.0.0-alpha.46 <1.0.0-alpha.47",
   "description": "glab CLI",
   "tools": ["gitlab"],
   "brainOnly": true

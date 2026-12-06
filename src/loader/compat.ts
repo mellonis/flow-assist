@@ -7,9 +7,10 @@
 //   them. Missing is 1. The plugin is compatible when the host's number is one of them.
 // - `flowtty`: a semver range of the flowtty versions its screens need, checked against
 //   the flowtty the host runs. Missing is accepted, with a note: a plugin with no
-//   screens has nothing to check. A prerelease is matched only by a range that names
-//   one — `^1.0.0` and `*` do not take `1.0.0-alpha.37`, `>=1.0.0-alpha.37 <1.0.0-alpha.38`
-//   does.
+//   screens has nothing to check. A `brainOnly` plugin has no client half, so it has no
+//   screens either: its range is not checked, whatever it names — the daemon runs it.
+//   A prerelease is matched only by a range that names one — `^1.0.0` and `*` do not
+//   take `1.0.0-alpha.37`, `>=1.0.0-alpha.37 <1.0.0-alpha.38` does.
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -43,6 +44,10 @@ export function pluginCompat(manifest: Record<string, unknown> | null, host: Hos
   if (!apis.includes(host.api)) {
     return { ok: false, reason: `incompatible: built for host API${apis.length > 1 ? 's' : ''} ${apis.join(', ')}, host provides ${host.api}` };
   }
+  // A brain-only plugin has no client half, so it has no screens: a flowtty range it
+  // declares speaks about screens this host never mounts, and checking it could only
+  // reject a plugin the daemon would run fine.
+  if (brainOnlyManifest(manifest)) return { ok: true, note: 'brain-only — no screens, its flowtty range is not checked' };
   const range = manifest.flowtty;
   if (range === undefined) return { ok: true, note: 'declares no flowtty range — loaded unchecked' };
   if (typeof range !== 'string' || !range.trim()) return { ok: false, reason: `incompatible: flowtty ${JSON.stringify(range)} is not a semver range` };
