@@ -170,6 +170,41 @@ are the optional members older hosts lack (the same rule as `pipelines`): check 
 `host.services.brainClient.pluginCall` is there before a cross-half action, and answer
 one honest line of the plugin's own where it is not.
 
+## One half telling the other: `pluginEvent`
+
+`call` is the ask; the event push is the tell — and the count of who is listening. Where
+a `call` reaches one plugin, an event is fired at EVERY attached app: the plugin's brain
+half pushes it, the daemon fans it out, and each app hands it to the plugin's own client
+half. Three services do this on the brain side and one on the client side; all four are
+additive `host.services` members (`HOST_API` stays), and each is absent where its half is
+not — an older host has none of them, a brain half has no `onPluginEvent` — so check each
+is there before you call, as with `pipelines`:
+
+- `host.services.pushPluginEvent(event)` fires one event at every attached app. `event.kind`
+  is the plugin's own word for what happened — open, never interpreted by the host:
+  `log`/`journal` are the known kinds of a watcher, `changed`/`presence` of a canvas — and
+  `payload` is the plugin's own body, carried loose, however the two halves agree to read
+  it. The host stamps the event: `plugin` becomes the sender's own name, whatever the
+  field says or leaves out, and `at` the instant the push went out; a secret is taken out
+  of the copy that leaves the daemon, as of every line.
+- `host.services.listenerCount()` answers how many apps are listening right now.
+- `host.services.onListenersChange(cb)` calls `cb(count)` when that number MOVES — once
+  per change, never for a count it already had — and returns its own unsubscribe. An
+  engine that polls only while someone watches reads `listenerCount()` when it starts and
+  reconciles on every tell.
+- `host.services.onPluginEvent(cb)` — the client half's — delivers the events ITS OWN
+  daemon half fired, to this app, `cb` getting `{ plugin, kind, payload?, at }` per event
+  and answering with its own unsubscribe. The delivery is per plugin and per app: one
+  plugin never hears another's bus, and every attached app hears its own copy.
+
+The `log` kind is the delivery a person reads: every app that hears a `log`-kind event
+puts a line of it in ITS log — `[<plugin>] <text>`, with `text` read from `payload.text` —
+so a report reaches the log of every TUI that is up. The other kinds are for a screen:
+their `payload` is read by the client half that subscribed. With nobody listening a push
+is dropped in silence — nothing thrown, and never kept for an app that arrives later —
+which is the other half of the listener count: work that happens only for a listener
+never piles up behind one that left.
+
 ## The builder
 
 The entry default-exports a function that gets `{ renders, config, make, z,
@@ -701,6 +736,16 @@ entry: ['notes'],                     // the key that leads in, on the start scr
   Check that the member is there, as with `launch`: the client half and an older host have
   no `trigger`. A `key`/`dedupeKey` is durable and should carry no secret — the dedupe
   registry keeps it in clear by design, so name an occurrence, never a credential.
+- `host.services.pushPluginEvent(event)`, `listenerCount()` and `onListenersChange(cb)`
+  are the plugin-event bus's brain side — fire one event at every attached app, say how
+  many are listening, be told when that number moves ("One half telling the other:
+  `pluginEvent`"). The capability is the **brain half's**; the client half and a host
+  older than these members have none of the three, so check each is there before you use
+  it — an absent service stays absent, never a no-op.
+- `host.services.onPluginEvent(cb)` is the bus's client side: your client half hears the
+  events your own daemon half fired, this app's own copy of them (the same section). It
+  is the **client half's** — absent in the brain half and outside a booted app — so check
+  it is there the same way.
 - The `:` line remembers what was run, for ↑/↓. A command whose argument may be a
   secret — a token, a password, a header — says `history: false` and is never kept:
   `{ name: 'login', usage: 'login <token>', history: false, run: … }`. It is part of

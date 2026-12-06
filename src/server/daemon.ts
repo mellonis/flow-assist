@@ -247,14 +247,14 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       const line = JSON.stringify(frame);
       for (const peer of peers) if (frame.push === 'snapshot' ? peer.wants.snapshot : peer.wants.events) peer.send(line);
     };
-    // The plugin-event bus (docs/plugins.md, "Where the halves run"): a plugin's brain
-    // half fires one event and every attached app hears it — pushed as a `pluginEvent`
-    // frame with the instant of the push stamped on it and a secret taken out first
-    // (R17), and dropped in silence when nobody is listening: there is nowhere to put it,
-    // and a client that arrives later hears nothing of it (a push is never queued). The
-    // listener count is the number of peers that asked for `events` — the same count the
-    // screen broker answers its `clients()` with — and the watches are told only when
-    // that number MOVES, whatever the connections behind it do.
+    // The plugin-event bus (docs/plugins.md, "One half telling the other: `pluginEvent`"):
+    // a plugin's brain half fires one event and every attached app hears it — pushed as a
+    // `pluginEvent` frame with the instant of the push stamped on it and a secret taken
+    // out first (R17), and dropped in silence when nobody is listening: there is nowhere
+    // to put it, and a client that arrives later hears nothing of it (a push is never
+    // queued). The listener count is the number of peers that asked for `events` — the
+    // same count the screen broker answers its `clients()` with — and the watches are
+    // told only when that number MOVES, whatever the connections behind it do.
     const listeningCount = (): number => {
       let n = 0;
       for (const peer of peers) if (peer.wants.events) n += 1;
