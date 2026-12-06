@@ -1,0 +1,5154 @@
+{
+  "$defs": {
+    "AcceptMemoryRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "facts": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "hash": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "scope": {
+                "enum": [
+                  "global",
+                  "project"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "scope",
+              "id",
+              "hash"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "acceptMemory",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "facts"
+      ],
+      "type": "object"
+    },
+    "Activity": {
+      "additionalProperties": {},
+      "description": "What runs now, as the status line draws it.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "phase": {
+          "enum": [
+            "thinking",
+            "writing"
+          ],
+          "type": "string"
+        },
+        "toolCount": {
+          "type": "number"
+        },
+        "turnTokens": {
+          "type": "number"
+        },
+        "verb": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "phase",
+        "verb",
+        "toolCount",
+        "turnTokens"
+      ],
+      "type": "object"
+    },
+    "AnswerAskRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "askId": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "answerAsk",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "AnswerConfirmRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "askId": {
+          "type": "string"
+        },
+        "by": {
+          "enum": [
+            "person",
+            "dismiss"
+          ],
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "node": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "op": {
+          "const": "answerConfirm",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "ok"
+      ],
+      "type": "object"
+    },
+    "AnswerOutcome": {
+      "description": "What a y/n or question verb did: applied, stale, or refused in its own words.",
+      "oneOf": [
+        {
+          "additionalProperties": {},
+          "properties": {
+            "ok": {
+              "const": "applied",
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": {},
+          "properties": {
+            "ok": {
+              "const": "stale",
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": {},
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "ok": {
+              "const": "refused",
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "error"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AnswerQuestionRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "askId": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "answerQuestion",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/AskState"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "state"
+      ],
+      "type": "object"
+    },
+    "AnswerSeenRequest": {
+      "additionalProperties": {},
+      "description": "A child's later answer was read on screen: its row stops saying answered.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "node": {
+          "type": "string"
+        },
+        "op": {
+          "const": "answerSeen",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "node"
+      ],
+      "type": "object"
+    },
+    "AskAnswer": {
+      "additionalProperties": {},
+      "properties": {
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "other": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "labels"
+      ],
+      "type": "object"
+    },
+    "AskConfirmRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "enum": [
+            "agent",
+            "skill"
+          ],
+          "type": "string"
+        },
+        "op": {
+          "const": "askConfirm",
+          "type": "string"
+        },
+        "request": {
+          "$ref": "#/$defs/ConfirmPrompt"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "request"
+      ],
+      "type": "object"
+    },
+    "AskData": {
+      "additionalProperties": {},
+      "description": "What waits for the person in a conversation, with the ask's identity.",
+      "properties": {
+        "above": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "body": {
+          "type": "string"
+        },
+        "identity": {
+          "$ref": "#/$defs/AskIdentity"
+        },
+        "kind": {
+          "enum": [
+            "confirm",
+            "question",
+            "user"
+          ],
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "replyBy": {
+          "type": "string"
+        },
+        "request": {
+          "$ref": "#/$defs/PendingConfirm"
+        },
+        "state": {
+          "$ref": "#/$defs/AskState"
+        }
+      },
+      "required": [
+        "kind",
+        "body",
+        "path",
+        "owner"
+      ],
+      "type": "object"
+    },
+    "AskDoneEvent": {
+      "additionalProperties": {},
+      "properties": {
+        "askId": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "type": {
+          "const": "ask-done",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "ok"
+      ],
+      "type": "object"
+    },
+    "AskDraft": {
+      "additionalProperties": {},
+      "description": "One page of the question wizard as the person left it.",
+      "properties": {
+        "caret": {
+          "type": "number"
+        },
+        "cursor": {
+          "type": "number"
+        },
+        "picked": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        },
+        "typing": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cursor",
+        "picked",
+        "typing",
+        "text",
+        "caret"
+      ],
+      "type": "object"
+    },
+    "AskEvent": {
+      "additionalProperties": {},
+      "properties": {
+        "above": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "body": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "identity": {
+          "$ref": "#/$defs/AskIdentity"
+        },
+        "kind": {
+          "enum": [
+            "confirm",
+            "question",
+            "user"
+          ],
+          "type": "string"
+        },
+        "replyBy": {
+          "type": "string"
+        },
+        "type": {
+          "const": "ask",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "kind",
+        "body"
+      ],
+      "type": "object"
+    },
+    "AskIdentity": {
+      "additionalProperties": {},
+      "description": "An ask's identity, presented back by a client that lost its turn.",
+      "properties": {
+        "askId": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "askId",
+        "at"
+      ],
+      "type": "object"
+    },
+    "AskOption": {
+      "additionalProperties": {},
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
+    "AskQuestion": {
+      "additionalProperties": {},
+      "properties": {
+        "header": {
+          "type": "string"
+        },
+        "multiSelect": {
+          "type": "boolean"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/AskOption"
+          },
+          "type": "array"
+        },
+        "question": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "options"
+      ],
+      "type": "object"
+    },
+    "AskState": {
+      "additionalProperties": {},
+      "description": "The question wizard's state, stepped key by key, with the ask's identity.",
+      "properties": {
+        "answers": {
+          "items": {
+            "$ref": "#/$defs/AskAnswer"
+          },
+          "type": "array"
+        },
+        "cancelled": {
+          "type": "boolean"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "drafts": {
+          "items": {
+            "$ref": "#/$defs/AskDraft"
+          },
+          "type": "array"
+        },
+        "identity": {
+          "$ref": "#/$defs/AskIdentity"
+        },
+        "index": {
+          "type": "number"
+        },
+        "questions": {
+          "items": {
+            "$ref": "#/$defs/AskQuestion"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "questions",
+        "index",
+        "drafts",
+        "answers",
+        "done",
+        "cancelled"
+      ],
+      "type": "object"
+    },
+    "AskUserRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "askUser",
+          "type": "string"
+        },
+        "questions": {
+          "items": {
+            "$ref": "#/$defs/AskQuestion"
+          },
+          "type": "array"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "questions"
+      ],
+      "type": "object"
+    },
+    "AttachImageRequest": {
+      "additionalProperties": {},
+      "description": "An image the person attached, by the path they chose; the brain reads the file.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "attachImage",
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "path"
+      ],
+      "type": "object"
+    },
+    "AttachRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "attach",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "AttachedRows": {
+      "additionalProperties": {},
+      "description": "The transcript one conversation already holds.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/RowData"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "BrainEvent": {
+      "description": "What a client hears as the brain works.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/RowsEvent"
+        },
+        {
+          "$ref": "#/$defs/TurnEndEvent"
+        },
+        {
+          "$ref": "#/$defs/AskEvent"
+        },
+        {
+          "$ref": "#/$defs/AskDoneEvent"
+        },
+        {
+          "$ref": "#/$defs/ToastEvent"
+        },
+        {
+          "$ref": "#/$defs/InboxEvent"
+        },
+        {
+          "$ref": "#/$defs/OpenScreenEvent"
+        },
+        {
+          "$ref": "#/$defs/WriteAppliedEvent"
+        },
+        {
+          "$ref": "#/$defs/UpEvent"
+        },
+        {
+          "$ref": "#/$defs/DownEvent"
+        },
+        {
+          "$ref": "#/$defs/RefusedEvent"
+        }
+      ]
+    },
+    "BrainSnapshot": {
+      "additionalProperties": {},
+      "description": "Every conversation the brain runs, as it stands now.",
+      "properties": {
+        "conversations": {
+          "items": {
+            "$ref": "#/$defs/ConversationInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "conversations"
+      ],
+      "type": "object"
+    },
+    "BtwRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "btw",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "CdTarget": {
+      "anyOf": [
+        {
+          "additionalProperties": {},
+          "properties": {
+            "kind": {
+              "const": "default",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": {},
+          "properties": {
+            "kind": {
+              "const": "previous",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": {},
+          "properties": {
+            "dir": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "dir",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "dir"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "Where /cd sends the shell."
+    },
+    "ChildDraw": {
+      "additionalProperties": {},
+      "description": "One live child's screen: its node, its path, its rows and the ask that reaches the person from it.",
+      "properties": {
+        "ask": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskData"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "closeReason": {
+          "enum": [
+            "clear",
+            "park",
+            "exit",
+            "parent"
+          ],
+          "type": "string"
+        },
+        "end": {
+          "$ref": "#/$defs/EndData"
+        },
+        "label": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/RowData"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "node",
+        "label",
+        "path",
+        "rows",
+        "ask"
+      ],
+      "type": "object"
+    },
+    "ChildRow": {
+      "additionalProperties": {},
+      "description": "One child a conversation runs, as the listing and the panel read it.",
+      "properties": {
+        "answered": {
+          "type": "boolean"
+        },
+        "kind": {
+          "enum": [
+            "task",
+            "subagent"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "working",
+            "waiting",
+            "asks",
+            "queued",
+            "delayed",
+            "idle"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "node",
+        "label",
+        "kind",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ChildrenData": {
+      "additionalProperties": {},
+      "description": "The children a conversation runs and the ones that ended, with the ended shells the panel lists.",
+      "properties": {
+        "ended": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "kind": {
+                "enum": [
+                  "task",
+                  "subagent"
+                ],
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "ms": {
+                "type": "number"
+              },
+              "node": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "tokens": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "label",
+              "kind",
+              "outcome"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "endedShells": {
+          "items": {
+            "$ref": "#/$defs/ShellData"
+          },
+          "type": "array"
+        },
+        "running": {
+          "items": {
+            "$ref": "#/$defs/ChildRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "running",
+        "ended"
+      ],
+      "type": "object"
+    },
+    "ChildrenRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "children",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "CloseRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "park",
+            "clear"
+          ],
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "close",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "CompactRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "compact",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ConfirmPrompt": {
+      "additionalProperties": {},
+      "description": "A y/n the chat's own flows open.",
+      "properties": {
+        "hint": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "line",
+        "hint"
+      ],
+      "type": "object"
+    },
+    "ContextData": {
+      "additionalProperties": {},
+      "description": "The context reading /context draws, with the two counts its recall line shows.",
+      "properties": {
+        "reading": {
+          "$ref": "#/$defs/ContextReading"
+        },
+        "recalled": {
+          "type": "number"
+        },
+        "stubbed": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "reading",
+        "stubbed",
+        "recalled"
+      ],
+      "type": "object"
+    },
+    "ContextReading": {
+      "additionalProperties": {},
+      "description": "How full the model's context is, as /context draws it.",
+      "properties": {
+        "measured": {
+          "type": "boolean"
+        },
+        "parts": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "tokens": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "label",
+              "tokens"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "ratio": {
+          "type": "number"
+        },
+        "used": {
+          "type": "number"
+        },
+        "window": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "used",
+        "window",
+        "ratio",
+        "measured",
+        "parts"
+      ],
+      "type": "object"
+    },
+    "ContextRequest": {
+      "additionalProperties": {},
+      "description": "/context: the brain reads how full its next request would be.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "context",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ConversationInfo": {
+      "additionalProperties": {},
+      "description": "One conversation as the read side lists it.",
+      "properties": {
+        "ask": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskData"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "queue": {
+          "items": {
+            "$ref": "#/$defs/QueuedData"
+          },
+          "type": "array"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "snap": {
+          "$ref": "#/$defs/SnapData"
+        },
+        "status": {
+          "enum": [
+            "working",
+            "waiting",
+            "done",
+            "idle"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "tree": {
+          "items": {
+            "$ref": "#/$defs/TreeNodeData"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "status",
+        "tree",
+        "queue",
+        "ask",
+        "snap"
+      ],
+      "type": "object"
+    },
+    "DownEvent": {
+      "additionalProperties": {},
+      "properties": {
+        "type": {
+          "const": "down",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "EndData": {
+      "additionalProperties": {},
+      "description": "How a piece of work ended: the quiet line under an answer.",
+      "properties": {
+        "cached": {
+          "type": "number"
+        },
+        "error": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "turn",
+            "shell",
+            "interactive",
+            "command"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "$ref": "#/$defs/TurnLimit"
+        },
+        "looped": {
+          "type": "number"
+        },
+        "ms": {
+          "type": "number"
+        },
+        "outcome": {
+          "enum": [
+            "answer",
+            "empty",
+            "limit",
+            "stopped",
+            "failed",
+            "done"
+          ],
+          "type": "string"
+        },
+        "stoppedBy": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "outcome",
+        "ms"
+      ],
+      "type": "object"
+    },
+    "EngineRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "engine",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "EngineState": {
+      "additionalProperties": {},
+      "description": "A conversation's plan, prompt history, queue, auto mode and shell cwd.",
+      "properties": {
+        "autoMode": {
+          "enum": [
+            "ask",
+            "reads",
+            "all"
+          ],
+          "type": "string"
+        },
+        "plan": {
+          "items": {
+            "$ref": "#/$defs/TodoItem"
+          },
+          "type": "array"
+        },
+        "prompts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "queue": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "shellCwd": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plan",
+        "prompts",
+        "queue",
+        "autoMode",
+        "shellCwd"
+      ],
+      "type": "object"
+    },
+    "EnqueueRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "enqueue",
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/$defs/WriteOrigin"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "EventPush": {
+      "additionalProperties": {},
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/BrainEvent"
+        },
+        "push": {
+          "const": "event",
+          "type": "string"
+        }
+      },
+      "required": [
+        "push",
+        "event"
+      ],
+      "type": "object"
+    },
+    "EventsRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "events",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "ForgetMemoryRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "facts": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "scope": {
+                "enum": [
+                  "global",
+                  "project"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "scope",
+              "id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "forgetMemory",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "facts"
+      ],
+      "type": "object"
+    },
+    "ForkRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "fork",
+            "btw"
+          ],
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "fork",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "HelloRequest": {
+      "additionalProperties": {},
+      "description": "Is this daemon the flip's brain — one that carries the client's verbs?",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "hello",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "HoldQueueRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "holdQueue",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "InboxEvent": {
+      "additionalProperties": {},
+      "description": "What landed together in a conversation's inbox, or the outcome it declared: its count and the line an alert names.",
+      "properties": {
+        "count": {
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "landing",
+            "outcome",
+            "recovered"
+          ],
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/InboxOutcome"
+        },
+        "type": {
+          "const": "inbox",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "count",
+        "key"
+      ],
+      "type": "object"
+    },
+    "InboxOutcome": {
+      "additionalProperties": {},
+      "description": "What a conversation declared when its outcome notification arrived.",
+      "properties": {
+        "caughtUp": {
+          "type": "boolean"
+        },
+        "recovered": {
+          "type": "boolean"
+        },
+        "status": {
+          "enum": [
+            "done",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "InteractiveAbortRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "interactiveAbort",
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "InteractiveRecord": {
+      "additionalProperties": {},
+      "description": "A terminal's `!!` recording and how the run ended.",
+      "properties": {
+        "argv": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "recording": {
+          "type": "string"
+        },
+        "result": {
+          "additionalProperties": {},
+          "properties": {
+            "code": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "cut": {
+              "type": "number"
+            },
+            "error": {
+              "type": "string"
+            },
+            "ms": {
+              "type": "number"
+            },
+            "pwd": {
+              "type": "string"
+            },
+            "recorded": {
+              "type": "boolean"
+            },
+            "signal": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "recording",
+        "argv",
+        "result"
+      ],
+      "type": "object"
+    },
+    "InteractiveStartRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "interactiveStart",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "line"
+      ],
+      "type": "object"
+    },
+    "JobOutputData": {
+      "additionalProperties": {},
+      "description": "A background shell's output, as its pager draws it.",
+      "properties": {
+        "data": {
+          "additionalProperties": {},
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "cwd",
+            "text"
+          ],
+          "type": "object"
+        },
+        "startedAt": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "data",
+        "startedAt"
+      ],
+      "type": "object"
+    },
+    "JobOutputRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "const": "jobOutput",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "JobsRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "jobs",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "KillJobRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "const": "killJob",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "MaintainRequest": {
+      "additionalProperties": {},
+      "description": "The brain's session housekeeping: prune old sessions and sweep journals where the brain keeps them.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "maintain",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "MarkReadRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "markRead",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "MemoryData": {
+      "additionalProperties": {},
+      "description": "The person's memory as /memory reads it.",
+      "properties": {
+        "global": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "hash": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "outside": {
+                "type": "boolean"
+              },
+              "scope": {
+                "enum": [
+                  "global",
+                  "project"
+                ],
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "scope",
+              "id",
+              "text"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "project": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "hash": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "outside": {
+                "type": "boolean"
+              },
+              "scope": {
+                "enum": [
+                  "global",
+                  "project"
+                ],
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "scope",
+              "id",
+              "text"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "projectLabel": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "global",
+        "project",
+        "projectLabel"
+      ],
+      "type": "object"
+    },
+    "MemoryRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "memory",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "MoveToProjectRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "moveToProject",
+          "type": "string"
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "project"
+      ],
+      "type": "object"
+    },
+    "NewSessionCarry": {
+      "additionalProperties": {},
+      "description": "What a new session carries over from the chat it replaces.",
+      "properties": {
+        "carryFrom": {
+          "type": "string"
+        },
+        "drawnRows": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/RowData"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prompts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "turn": {
+          "type": "number"
+        },
+        "verb": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "NewSessionRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "carry": {
+          "$ref": "#/$defs/NewSessionCarry"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "newSession",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "NoteRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "note",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "OkReply": {
+      "additionalProperties": {},
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        },
+        "applied": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "children": {
+          "$ref": "#/$defs/ChildrenData"
+        },
+        "context": {
+          "$ref": "#/$defs/ContextData"
+        },
+        "conversations": {
+          "items": {
+            "$ref": "#/$defs/ConversationInfo"
+          },
+          "type": "array"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "deferrals": {
+          "type": "number"
+        },
+        "deliveredTo": {
+          "enum": [
+            "run",
+            "queued"
+          ],
+          "type": "string"
+        },
+        "engine": {
+          "$ref": "#/$defs/EngineState"
+        },
+        "flip": {
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "image": {
+          "type": "number"
+        },
+        "jobOutput": {
+          "$ref": "#/$defs/JobOutputData"
+        },
+        "jobs": {
+          "items": {
+            "$ref": "#/$defs/ShellData"
+          },
+          "type": "array"
+        },
+        "live": {
+          "items": {
+            "$ref": "#/$defs/PipelineLiveRow"
+          },
+          "type": "array"
+        },
+        "memory": {
+          "$ref": "#/$defs/MemoryData"
+        },
+        "n": {
+          "type": "number"
+        },
+        "needsRestart": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "node": {
+          "type": "string"
+        },
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "outcome": {
+          "$ref": "#/$defs/AnswerOutcome"
+        },
+        "pruned": {
+          "type": "number"
+        },
+        "recovered": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/AttachedRows"
+          },
+          "type": "array"
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/RunRow"
+          },
+          "type": "array"
+        },
+        "schedules": {
+          "items": {
+            "$ref": "#/$defs/ScheduleRow"
+          },
+          "type": "array"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/SessionRow"
+          },
+          "type": "array"
+        },
+        "shellEnv": {
+          "$ref": "#/$defs/ShellWorld"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/BrainSnapshot"
+        },
+        "state": {
+          "$ref": "#/$defs/AskState"
+        },
+        "swept": {
+          "type": "number"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "texts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "n",
+        "ok"
+      ],
+      "type": "object"
+    },
+    "OpenScreenEvent": {
+      "additionalProperties": {},
+      "description": "The brain asks the client to open a plugin screen.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": {},
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "request": {
+          "type": "string"
+        },
+        "type": {
+          "const": "openScreen",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "request",
+        "plugin",
+        "params"
+      ],
+      "type": "object"
+    },
+    "OpenSessionRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "openSession",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "Outcome": {
+      "additionalProperties": {},
+      "description": "How a session's work ended, as the model's set_outcome declared it.",
+      "properties": {
+        "artifact": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "caughtUp": {
+          "type": "boolean"
+        },
+        "recovered": {
+          "type": "boolean"
+        },
+        "status": {
+          "enum": [
+            "done",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "at"
+      ],
+      "type": "object"
+    },
+    "PendingConfirm": {
+      "additionalProperties": {},
+      "description": "A y/n waiting on a write, as its block draws it, with the ask's identity.",
+      "properties": {
+        "args": {
+          "type": "string"
+        },
+        "at": {
+          "type": "number"
+        },
+        "command": {
+          "type": "string"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "identity": {
+          "$ref": "#/$defs/AskIdentity"
+        },
+        "input": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "whole": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "args",
+        "at"
+      ],
+      "type": "object"
+    },
+    "PersistRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "persist",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "PipelineFact": {
+      "additionalProperties": {},
+      "description": "One fact a source supplies for its pipeline launch.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "text"
+      ],
+      "type": "object"
+    },
+    "PipelineLaunchRequest": {
+      "additionalProperties": {},
+      "description": "A pipeline launch: a headless session the brain drives to its declared outcome.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "pipelineLaunch",
+          "type": "string"
+        },
+        "spec": {
+          "$ref": "#/$defs/PipelineLaunchSpec"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "spec"
+      ],
+      "type": "object"
+    },
+    "PipelineLaunchSpec": {
+      "additionalProperties": {},
+      "description": "A pipeline launch: the agent file, its project, the work key, the source with its seed, and the parameters the door fills.",
+      "properties": {
+        "agentFile": {
+          "type": "string"
+        },
+        "caughtUp": {
+          "type": "boolean"
+        },
+        "dedupeKey": {
+          "type": "string"
+        },
+        "draft": {
+          "type": "string"
+        },
+        "facts": {
+          "items": {
+            "$ref": "#/$defs/PipelineFact"
+          },
+          "type": "array"
+        },
+        "params": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "project": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/PipelineSource"
+        }
+      },
+      "required": [
+        "agentFile",
+        "project",
+        "dedupeKey",
+        "source"
+      ],
+      "type": "object"
+    },
+    "PipelineLiveRow": {
+      "additionalProperties": {},
+      "description": "A pipeline run the daemon drives now, before its ledger row lands.",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "caughtUp": {
+          "type": "boolean"
+        },
+        "dedupeKey": {
+          "type": "string"
+        },
+        "deferrals": {
+          "type": "number"
+        },
+        "driver": {
+          "enum": [
+            "auto",
+            "person"
+          ],
+          "type": "string"
+        },
+        "recovered": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sourceKey": {
+          "type": "string"
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "sourceKey",
+        "dedupeKey",
+        "startedAt"
+      ],
+      "type": "object"
+    },
+    "PipelineRecoverRequest": {
+      "additionalProperties": {},
+      "description": "Resume the pipeline runs a crash left open; the answer names the sessions or the hold-outs.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "pipelineRecover",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "PipelineRunsRequest": {
+      "additionalProperties": {},
+      "description": "The runs ledger: one source's finished runs, or every source's.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "pipelineRuns",
+          "type": "string"
+        },
+        "sourceKey": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "PipelineSource": {
+      "description": "Where a pipeline run came from: the person, a schedule slot, or a plugin event.",
+      "oneOf": [
+        {
+          "additionalProperties": {},
+          "properties": {
+            "kind": {
+              "const": "person",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": {},
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "schedule",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": {},
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "event",
+              "type": "string"
+            },
+            "plugin": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "plugin",
+            "key"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PipelineTriggerRequest": {
+      "additionalProperties": {},
+      "description": "A trigger for a live pipeline chain: a message into its run, never a second run.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "pipelineTrigger",
+          "type": "string"
+        },
+        "spec": {
+          "$ref": "#/$defs/PipelineTriggerSpec"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "spec"
+      ],
+      "type": "object"
+    },
+    "PipelineTriggerSpec": {
+      "additionalProperties": {},
+      "description": "A trigger for a live pipeline chain: the same key and source, with the facts it brings now.",
+      "properties": {
+        "dedupeKey": {
+          "type": "string"
+        },
+        "facts": {
+          "items": {
+            "$ref": "#/$defs/PipelineFact"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/$defs/PipelineSource"
+        }
+      },
+      "required": [
+        "dedupeKey",
+        "source"
+      ],
+      "type": "object"
+    },
+    "PluginNoteRequest": {
+      "additionalProperties": {},
+      "description": "A plugin's news into a conversation; a running turn holds it to its end.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "pluginNote",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "PostRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "post",
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/$defs/WriteOrigin"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "text",
+        "origin"
+      ],
+      "type": "object"
+    },
+    "PushPromptRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "pushPrompt",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "line"
+      ],
+      "type": "object"
+    },
+    "QueuedData": {
+      "additionalProperties": {},
+      "description": "A message the person sent while something ran, whether it was held to the turn end, and whether it names an image.",
+      "properties": {
+        "hold": {
+          "type": "boolean"
+        },
+        "image": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "RecordInteractiveRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "recordInteractive",
+          "type": "string"
+        },
+        "record": {
+          "$ref": "#/$defs/InteractiveRecord"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "record"
+      ],
+      "type": "object"
+    },
+    "RefusedEvent": {
+      "additionalProperties": {},
+      "properties": {
+        "dialect": {
+          "type": "string"
+        },
+        "type": {
+          "const": "refused",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "dialect"
+      ],
+      "type": "object"
+    },
+    "RefusedReply": {
+      "additionalProperties": {},
+      "description": "A refusal, in the failing verb's own words; `stale` marks an ask already settled or gone.",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "ok": {
+          "const": false,
+          "type": "boolean"
+        },
+        "outcome": {
+          "$ref": "#/$defs/AnswerOutcome"
+        },
+        "stale": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "n",
+        "ok",
+        "error"
+      ],
+      "type": "object"
+    },
+    "ReleaseQueueRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "releaseQueue",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ReloadRequest": {
+      "additionalProperties": {},
+      "description": "Re-read config*.json; ai.* applies live, structural keys need a restart.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "reload",
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/$defs/WriteOrigin"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "RemoveRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "remove",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "RenameRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "rename",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "title"
+      ],
+      "type": "object"
+    },
+    "RestoreQueueRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "restoreQueue",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ResumeRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "resume",
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/$defs/WriteOrigin"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "text",
+        "origin"
+      ],
+      "type": "object"
+    },
+    "RetireRequest": {
+      "additionalProperties": {},
+      "description": "The screen leaves a conversation; the brain parks it now or once its work is done.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "retire",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "RowData": {
+      "additionalProperties": {},
+      "description": "One row of a conversation as the wire carries it.",
+      "properties": {
+        "answer": {
+          "type": "string"
+        },
+        "content": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "discardedCallId": {
+          "type": "string"
+        },
+        "dismissed": {
+          "type": "boolean"
+        },
+        "duration": {
+          "type": "number"
+        },
+        "interrupted": {
+          "type": "boolean"
+        },
+        "jobLines": {
+          "type": "number"
+        },
+        "live": {
+          "type": "string"
+        },
+        "liveQuiet": {
+          "type": "boolean"
+        },
+        "midTurn": {
+          "type": "boolean"
+        },
+        "origin": {
+          "$ref": "#/$defs/WriteOrigin"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/TurnPart"
+          },
+          "type": "array"
+        },
+        "reasoning": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "stopped": {
+          "type": "boolean"
+        },
+        "views": {
+          "items": {
+            "$ref": "#/$defs/ViewRecord"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "role"
+      ],
+      "type": "object"
+    },
+    "RowsEvent": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/RowData"
+          },
+          "type": "array"
+        },
+        "type": {
+          "const": "rows",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "RunRow": {
+      "additionalProperties": {},
+      "description": "One finished pipeline run, as the runs ledger keeps it.",
+      "properties": {
+        "caughtUp": {
+          "type": "boolean"
+        },
+        "dedupeKey": {
+          "type": "string"
+        },
+        "deferrals": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "at",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "driver": {
+          "enum": [
+            "auto",
+            "person"
+          ],
+          "type": "string"
+        },
+        "endedAt": {
+          "type": "string"
+        },
+        "handedBack": {
+          "type": "boolean"
+        },
+        "outcomeStatus": {
+          "enum": [
+            "done",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "recovered": {
+          "type": "boolean"
+        },
+        "sourceKey": {
+          "type": "string"
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "verdict": {
+          "enum": [
+            "outcome",
+            "stopped",
+            "cancelled"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "sourceKey",
+        "dedupeKey",
+        "startedAt",
+        "deferrals"
+      ],
+      "type": "object"
+    },
+    "ScheduleAddRequest": {
+      "additionalProperties": {},
+      "description": "Add a schedule and record trust in its agent file.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "scheduleAdd",
+          "type": "string"
+        },
+        "spec": {
+          "$ref": "#/$defs/ScheduleSpec"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "spec"
+      ],
+      "type": "object"
+    },
+    "ScheduleListRequest": {
+      "additionalProperties": {},
+      "description": "The schedules registry, oldest first, with each next planned instant.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "scheduleList",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "ScheduleRemoveRequest": {
+      "additionalProperties": {},
+      "description": "Remove one schedule by its id.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "scheduleRemove",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ScheduleRow": {
+      "additionalProperties": {},
+      "description": "One schedule as the registry holds it, with its parameters and its next planned instant.",
+      "properties": {
+        "agentFile": {
+          "type": "string"
+        },
+        "draftSeed": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "nextAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "params": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "project": {
+          "type": "string"
+        },
+        "tz": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "line",
+        "tz",
+        "agentFile",
+        "project",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "ScheduleSpec": {
+      "additionalProperties": {},
+      "description": "One schedule: a cron-subset line, its zone, its agent file and project, its parameters and whether it fires.",
+      "properties": {
+        "agentFile": {
+          "type": "string"
+        },
+        "draftSeed": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "line": {
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "project": {
+          "type": "string"
+        },
+        "tz": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "line",
+        "tz",
+        "agentFile",
+        "project",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "ScreenItem": {
+      "additionalProperties": {},
+      "description": "One item of what the person's screens show now.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "text"
+      ],
+      "type": "object"
+    },
+    "ScreenOpenedRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "screenOpened",
+          "type": "string"
+        },
+        "request": {
+          "type": "string"
+        },
+        "result": {
+          "$ref": "#/$defs/ScreenOpenedResult"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "request",
+        "result"
+      ],
+      "type": "object"
+    },
+    "ScreenOpenedResult": {
+      "anyOf": [
+        {
+          "additionalProperties": {},
+          "properties": {
+            "deferred": {
+              "type": "boolean"
+            },
+            "ok": {
+              "const": true,
+              "type": "boolean"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": {},
+          "properties": {
+            "refused": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "refused"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "What the client did with an openScreen request, in its own words."
+    },
+    "SendOpts": {
+      "additionalProperties": false,
+      "description": "What a `send` may carry besides its text; the daemon refuses any other key.",
+      "properties": {
+        "fromInbox": {
+          "type": "boolean"
+        },
+        "skill": {
+          "$ref": "#/$defs/SkillSend"
+        },
+        "steered": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "SendRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "send",
+          "type": "string"
+        },
+        "opts": {
+          "$ref": "#/$defs/SendOpts"
+        },
+        "origin": {
+          "$ref": "#/$defs/WriteOrigin"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "SessionRow": {
+      "additionalProperties": {},
+      "description": "One session as the brain lists it for the picker.",
+      "properties": {
+        "bytes": {
+          "type": "number"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lock": {
+          "enum": [
+            "free",
+            "ours",
+            "held",
+            "here"
+          ],
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/Outcome"
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "working",
+            "waiting",
+            "done",
+            "held",
+            "idle"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "turns": {
+          "type": "number"
+        },
+        "unseen": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "project",
+        "status",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "SessionsRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "sessions",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "SetAutoModeRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "ask",
+            "reads",
+            "all"
+          ],
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "setAutoMode",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "mode"
+      ],
+      "type": "object"
+    },
+    "SetCwdRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "setCwd",
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/CdTarget"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "target"
+      ],
+      "type": "object"
+    },
+    "SetDraftRequest": {
+      "additionalProperties": {},
+      "description": "The chat's field as the session keeps it.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "setDraft",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "SetEffortRequest": {
+      "additionalProperties": {},
+      "description": "/effort: one of the model's own levels, or null for its default.",
+      "properties": {
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "setEffort",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "effort"
+      ],
+      "type": "object"
+    },
+    "SetModelRequest": {
+      "additionalProperties": {},
+      "description": "/model: the session's model, or null for the config's own.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "setModel",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "model"
+      ],
+      "type": "object"
+    },
+    "SetQuestionRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "askId": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "setQuestion",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/AskState"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "state"
+      ],
+      "type": "object"
+    },
+    "SetScreenRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ScreenItem"
+          },
+          "type": "array"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "setScreen",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "items"
+      ],
+      "type": "object"
+    },
+    "ShellData": {
+      "additionalProperties": {},
+      "description": "What a background shell adds to its tree node, and one row of the jobs list.",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lines": {
+          "type": "number"
+        },
+        "ms": {
+          "type": "number"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "command",
+        "state",
+        "running",
+        "ms",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "ShellEnvRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "shellEnv",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ShellRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "background": {
+          "type": "boolean"
+        },
+        "cmd": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "shell",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "cmd"
+      ],
+      "type": "object"
+    },
+    "ShellWorld": {
+      "additionalProperties": {},
+      "description": "The directory and environment a terminal's `!!` runs in.",
+      "properties": {
+        "cwd": {
+          "type": "string"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "cwd",
+        "env"
+      ],
+      "type": "object"
+    },
+    "ShowRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "end": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "show",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "SkillSend": {
+      "additionalProperties": {},
+      "description": "A skill's framed body, as `/skill` sends it.",
+      "properties": {
+        "framed": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "path",
+        "hash",
+        "framed"
+      ],
+      "type": "object"
+    },
+    "SnapData": {
+      "additionalProperties": {},
+      "description": "The drawn state of a conversation beyond its transcript and its list fields, and what its screen reads of the session itself.",
+      "properties": {
+        "activity": {
+          "$ref": "#/$defs/Activity"
+        },
+        "autoMode": {
+          "enum": [
+            "ask",
+            "reads",
+            "all"
+          ],
+          "type": "string"
+        },
+        "btwDialog": {
+          "anyOf": [
+            {
+              "additionalProperties": {},
+              "properties": {
+                "answer": {
+                  "type": "string"
+                },
+                "btwId": {
+                  "type": "string"
+                },
+                "duration": {
+                  "type": "number"
+                },
+                "question": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "btwId",
+                "question",
+                "answer",
+                "duration"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "btwPending": {
+          "type": "number"
+        },
+        "busy": {
+          "anyOf": [
+            {
+              "enum": [
+                "turn",
+                "shell",
+                "interactive",
+                "command"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "canStop": {
+          "type": "boolean"
+        },
+        "children": {
+          "items": {
+            "$ref": "#/$defs/ChildDraw"
+          },
+          "type": "array"
+        },
+        "continueOffer": {
+          "type": "boolean"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "effortSet": {
+          "type": "string"
+        },
+        "emptyAnswer": {
+          "type": "boolean"
+        },
+        "images": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "journalHome": {
+          "type": "string"
+        },
+        "lastEnd": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EndData"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "modelSet": {
+          "type": "string"
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "additionalProperties": {},
+              "properties": {
+                "level": {
+                  "const": "error",
+                  "type": "string"
+                },
+                "seq": {
+                  "type": "number"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text",
+                "level",
+                "seq"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pendingConfirm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PendingConfirm"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pendingQuestion": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AskState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "plan": {
+          "items": {
+            "$ref": "#/$defs/TodoItem"
+          },
+          "type": "array"
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "promises": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "prompts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "queued": {
+          "items": {
+            "$ref": "#/$defs/QueuedData"
+          },
+          "type": "array"
+        },
+        "segmentStartedAt": {
+          "type": "number"
+        },
+        "shellCwd": {
+          "type": "string"
+        },
+        "shellStart": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TokenUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "version",
+        "busy",
+        "activity",
+        "pendingConfirm",
+        "pendingQuestion",
+        "queued",
+        "autoMode",
+        "continueOffer",
+        "emptyAnswer"
+      ],
+      "type": "object"
+    },
+    "SnapshotPush": {
+      "additionalProperties": {},
+      "properties": {
+        "push": {
+          "const": "snapshot",
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/BrainSnapshot"
+        }
+      },
+      "required": [
+        "push",
+        "snapshot"
+      ],
+      "type": "object"
+    },
+    "SnapshotRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "snapshot",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "StartChildRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "startChild",
+          "type": "string"
+        },
+        "spec": {
+          "$ref": "#/$defs/StartChildSpec"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "spec"
+      ],
+      "type": "object"
+    },
+    "StartChildSpec": {
+      "additionalProperties": {},
+      "description": "A child the person starts over the wire.",
+      "properties": {
+        "agent": {
+          "additionalProperties": {},
+          "properties": {
+            "hash": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "hash",
+            "source"
+          ],
+          "type": "object"
+        },
+        "autoMode": {
+          "anyOf": [
+            {
+              "enum": [
+                "ask",
+                "reads",
+                "all"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head": {
+          "type": "string"
+        },
+        "journalLine": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "task",
+            "subagent"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "skills": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "hash": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "source",
+              "path",
+              "hash"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "toolGroups": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "writes": {
+          "enum": [
+            "ask",
+            "allow",
+            "deny"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "label",
+        "prompt",
+        "journalLine"
+      ],
+      "type": "object"
+    },
+    "StepParentAskRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "askId": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "node": {
+          "type": "string"
+        },
+        "op": {
+          "const": "stepParentAsk",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/AskState"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "state"
+      ],
+      "type": "object"
+    },
+    "StopChildRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "op": {
+          "const": "stopChild",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "node"
+      ],
+      "type": "object"
+    },
+    "StopRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "stop",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "key"
+      ],
+      "type": "object"
+    },
+    "SubscribeRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "subscribe",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "TakeBackLastRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "takeBackLast",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
+    "TellChildRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "node": {
+          "type": "string"
+        },
+        "op": {
+          "const": "tellChild",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "node",
+        "text"
+      ],
+      "type": "object"
+    },
+    "ToastEvent": {
+      "additionalProperties": {},
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "const": "toast",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "type": "object"
+    },
+    "TodoItem": {
+      "additionalProperties": {},
+      "description": "One item of the assistant's task plan.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "in_progress",
+            "done"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "status"
+      ],
+      "type": "object"
+    },
+    "TokenUsage": {
+      "additionalProperties": {},
+      "description": "What the provider reported for a turn: its prompt and answer tokens, and the cache figures when it reports them.",
+      "properties": {
+        "cacheWriteTokens": {
+          "type": "number"
+        },
+        "cachedTokens": {
+          "type": "number"
+        },
+        "completionTokens": {
+          "type": "number"
+        },
+        "promptTokens": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "promptTokens",
+        "completionTokens"
+      ],
+      "type": "object"
+    },
+    "TreeNodeData": {
+      "additionalProperties": {},
+      "description": "One live descendant of a conversation: a task, a subagent, or a background shell.",
+      "properties": {
+        "answered": {
+          "type": "boolean"
+        },
+        "asks": {
+          "type": "boolean"
+        },
+        "below": {
+          "type": "number"
+        },
+        "depth": {
+          "type": "number"
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "task",
+            "subagent",
+            "shell"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "latest": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "shell": {
+          "$ref": "#/$defs/ShellData"
+        },
+        "startedAt": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "working",
+            "waiting",
+            "asks",
+            "queued",
+            "delayed",
+            "idle"
+          ],
+          "type": "string"
+        },
+        "until": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "kind",
+        "depth",
+        "status",
+        "latest",
+        "startedAt",
+        "until",
+        "below"
+      ],
+      "type": "object"
+    },
+    "TurnEndEvent": {
+      "additionalProperties": {},
+      "properties": {
+        "end": {
+          "$ref": "#/$defs/EndData"
+        },
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "const": "turn-end",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "end"
+      ],
+      "type": "object"
+    },
+    "TurnLimit": {
+      "additionalProperties": {},
+      "properties": {
+        "by": {
+          "const": "tokens",
+          "type": "string"
+        },
+        "lastStep": {
+          "type": "string"
+        },
+        "rounds": {
+          "type": "number"
+        },
+        "turnTokens": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "rounds",
+        "lastStep"
+      ],
+      "type": "object"
+    },
+    "TurnPart": {
+      "additionalProperties": {},
+      "description": "One piece of a turn, in the order it happened.",
+      "properties": {
+        "change": {},
+        "kind": {
+          "enum": [
+            "text",
+            "reasoning",
+            "tools",
+            "change"
+          ],
+          "type": "string"
+        },
+        "runs": {
+          "items": {},
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "UpEvent": {
+      "additionalProperties": {},
+      "properties": {
+        "type": {
+          "const": "up",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "ViewRecord": {
+      "additionalProperties": {},
+      "description": "A block a tool asked the host to draw.",
+      "properties": {
+        "callId": {
+          "type": "string"
+        },
+        "data": {},
+        "kind": {
+          "type": "string"
+        },
+        "phase": {
+          "enum": [
+            "live",
+            "done",
+            "failed",
+            "discarded"
+          ],
+          "type": "string"
+        },
+        "rows": {
+          "type": "number"
+        },
+        "seq": {
+          "type": "number"
+        },
+        "startedAt": {
+          "type": "number"
+        },
+        "turn": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "data",
+        "phase",
+        "startedAt"
+      ],
+      "type": "object"
+    },
+    "WireFrame": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WireRequest"
+        },
+        {
+          "$ref": "#/$defs/WireReply"
+        },
+        {
+          "$ref": "#/$defs/WirePush"
+        }
+      ],
+      "description": "Any frame of the flow-assist socket wire."
+    },
+    "WirePush": {
+      "description": "A frame the daemon pushes without a request.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/SnapshotPush"
+        },
+        {
+          "$ref": "#/$defs/EventPush"
+        }
+      ]
+    },
+    "WireReply": {
+      "description": "The answer to one request: what the verb returned, or a readable refusal.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/OkReply"
+        },
+        {
+          "$ref": "#/$defs/RefusedReply"
+        }
+      ]
+    },
+    "WireRequest": {
+      "description": "One request: a verb and its arguments, matched to its reply by `n`.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/SnapshotRequest"
+        },
+        {
+          "$ref": "#/$defs/AttachRequest"
+        },
+        {
+          "$ref": "#/$defs/SubscribeRequest"
+        },
+        {
+          "$ref": "#/$defs/EventsRequest"
+        },
+        {
+          "$ref": "#/$defs/SendRequest"
+        },
+        {
+          "$ref": "#/$defs/StopRequest"
+        },
+        {
+          "$ref": "#/$defs/AnswerConfirmRequest"
+        },
+        {
+          "$ref": "#/$defs/AnswerAskRequest"
+        },
+        {
+          "$ref": "#/$defs/SetQuestionRequest"
+        },
+        {
+          "$ref": "#/$defs/AnswerQuestionRequest"
+        },
+        {
+          "$ref": "#/$defs/StepParentAskRequest"
+        },
+        {
+          "$ref": "#/$defs/MarkReadRequest"
+        },
+        {
+          "$ref": "#/$defs/SessionsRequest"
+        },
+        {
+          "$ref": "#/$defs/MaintainRequest"
+        },
+        {
+          "$ref": "#/$defs/RenameRequest"
+        },
+        {
+          "$ref": "#/$defs/MoveToProjectRequest"
+        },
+        {
+          "$ref": "#/$defs/RemoveRequest"
+        },
+        {
+          "$ref": "#/$defs/PipelineLaunchRequest"
+        },
+        {
+          "$ref": "#/$defs/PipelineTriggerRequest"
+        },
+        {
+          "$ref": "#/$defs/PipelineRunsRequest"
+        },
+        {
+          "$ref": "#/$defs/PipelineRecoverRequest"
+        },
+        {
+          "$ref": "#/$defs/ScheduleAddRequest"
+        },
+        {
+          "$ref": "#/$defs/ScheduleRemoveRequest"
+        },
+        {
+          "$ref": "#/$defs/ScheduleListRequest"
+        },
+        {
+          "$ref": "#/$defs/NewSessionRequest"
+        },
+        {
+          "$ref": "#/$defs/CloseRequest"
+        },
+        {
+          "$ref": "#/$defs/ForkRequest"
+        },
+        {
+          "$ref": "#/$defs/PersistRequest"
+        },
+        {
+          "$ref": "#/$defs/AskConfirmRequest"
+        },
+        {
+          "$ref": "#/$defs/AskUserRequest"
+        },
+        {
+          "$ref": "#/$defs/EnqueueRequest"
+        },
+        {
+          "$ref": "#/$defs/SetScreenRequest"
+        },
+        {
+          "$ref": "#/$defs/ScreenOpenedRequest"
+        },
+        {
+          "$ref": "#/$defs/ResumeRequest"
+        },
+        {
+          "$ref": "#/$defs/PostRequest"
+        },
+        {
+          "$ref": "#/$defs/EngineRequest"
+        },
+        {
+          "$ref": "#/$defs/ContextRequest"
+        },
+        {
+          "$ref": "#/$defs/SetModelRequest"
+        },
+        {
+          "$ref": "#/$defs/SetEffortRequest"
+        },
+        {
+          "$ref": "#/$defs/SetAutoModeRequest"
+        },
+        {
+          "$ref": "#/$defs/HoldQueueRequest"
+        },
+        {
+          "$ref": "#/$defs/ReleaseQueueRequest"
+        },
+        {
+          "$ref": "#/$defs/PushPromptRequest"
+        },
+        {
+          "$ref": "#/$defs/TakeBackLastRequest"
+        },
+        {
+          "$ref": "#/$defs/RestoreQueueRequest"
+        },
+        {
+          "$ref": "#/$defs/ShellRequest"
+        },
+        {
+          "$ref": "#/$defs/JobsRequest"
+        },
+        {
+          "$ref": "#/$defs/JobOutputRequest"
+        },
+        {
+          "$ref": "#/$defs/KillJobRequest"
+        },
+        {
+          "$ref": "#/$defs/ShellEnvRequest"
+        },
+        {
+          "$ref": "#/$defs/InteractiveStartRequest"
+        },
+        {
+          "$ref": "#/$defs/RecordInteractiveRequest"
+        },
+        {
+          "$ref": "#/$defs/InteractiveAbortRequest"
+        },
+        {
+          "$ref": "#/$defs/OpenSessionRequest"
+        },
+        {
+          "$ref": "#/$defs/ShowRequest"
+        },
+        {
+          "$ref": "#/$defs/CompactRequest"
+        },
+        {
+          "$ref": "#/$defs/BtwRequest"
+        },
+        {
+          "$ref": "#/$defs/SetCwdRequest"
+        },
+        {
+          "$ref": "#/$defs/StartChildRequest"
+        },
+        {
+          "$ref": "#/$defs/ChildrenRequest"
+        },
+        {
+          "$ref": "#/$defs/TellChildRequest"
+        },
+        {
+          "$ref": "#/$defs/StopChildRequest"
+        },
+        {
+          "$ref": "#/$defs/MemoryRequest"
+        },
+        {
+          "$ref": "#/$defs/ForgetMemoryRequest"
+        },
+        {
+          "$ref": "#/$defs/AcceptMemoryRequest"
+        },
+        {
+          "$ref": "#/$defs/NoteRequest"
+        },
+        {
+          "$ref": "#/$defs/PluginNoteRequest"
+        },
+        {
+          "$ref": "#/$defs/RetireRequest"
+        },
+        {
+          "$ref": "#/$defs/AnswerSeenRequest"
+        },
+        {
+          "$ref": "#/$defs/SetDraftRequest"
+        },
+        {
+          "$ref": "#/$defs/AttachImageRequest"
+        },
+        {
+          "$ref": "#/$defs/HelloRequest"
+        },
+        {
+          "$ref": "#/$defs/ReloadRequest"
+        }
+      ]
+    },
+    "WriteAppliedEvent": {
+      "additionalProperties": {},
+      "description": "A chat turn applied at least one write; the client reloads what it shows.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "const": "writeApplied",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "type": "object"
+    },
+    "WriteOrigin": {
+      "description": "Who wrote a message into a living session.",
+      "enum": [
+        "person",
+        "plugin",
+        "model-shell",
+        "pipeline"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "https://flow-assist.dev/wire/v1/schema.json",
+  "$ref": "#/$defs/WireFrame",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "flow-assist wire 1",
+  "version": 1
+}

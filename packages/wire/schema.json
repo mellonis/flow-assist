@@ -711,6 +711,9 @@
         },
         {
           "$ref": "#/$defs/RefusedEvent"
+        },
+        {
+          "$ref": "#/$defs/PluginEventPush"
         }
       ]
     },
@@ -2253,7 +2256,8 @@
             "type": "string"
           },
           "type": "array"
-        }
+        },
+        "value": {}
       },
       "required": [
         "n",
@@ -2699,6 +2703,63 @@
       "required": [
         "dedupeKey",
         "source"
+      ],
+      "type": "object"
+    },
+    "PluginCallRequest": {
+      "additionalProperties": {},
+      "description": "One half of a plugin calls the other: its plugin, its verb and the arguments.",
+      "properties": {
+        "args": {},
+        "call": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "pluginCall",
+          "type": "string"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "plugin",
+        "call"
+      ],
+      "type": "object"
+    },
+    "PluginEventPush": {
+      "additionalProperties": {},
+      "description": "A plugin's event, pushed to its other half.",
+      "properties": {
+        "at": {
+          "type": "number"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "payload": {},
+        "plugin": {
+          "type": "string"
+        },
+        "type": {
+          "const": "pluginEvent",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "plugin",
+        "kind",
+        "at"
       ],
       "type": "object"
     },
@@ -5114,6 +5175,9 @@
         },
         {
           "$ref": "#/$defs/ReloadRequest"
+        },
+        {
+          "$ref": "#/$defs/PluginCallRequest"
         }
       ]
     },

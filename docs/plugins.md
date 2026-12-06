@@ -125,16 +125,112 @@ runs as a client of the machine's one brain (`docs/usage.md`, "The one brain"):
   settings are set from a shell (`flow-assist config set plugins.<name>.<key> <value>`, which
   reads every plugin's exported schema without building it): the screen's `:` line
   cannot check a key of a plugin it never loads, and its refusal names that command.
+- `chatContext` is asked of the **brain half**: before every request to the model the
+  daemon asks its own instance of each plugin, and the items it returns become the block
+  that ends the request — the model's view of the screen. Ask it here for what the model
+  needs to know about the state the brain holds (the drawings, the board, the open
+  document); the TUI asks its own half of the same hook as it draws, only to name the
+  screen in the chat's title and count it in the context meter. A two-half plugin's
+  `chatContext` therefore runs in both processes, and each instance reads the store its
+  own half keeps.
 - `afterWrite` fires on every instance a turn's applied write reaches: the daemon calls
   the brain half's (a brain-only plugin's only one, a two-half plugin's brain-side one),
   and the TUI calls the client half's (the one whose screen shows the document), once per
   turn that applied a write. A two-half plugin's `afterWrite` therefore runs twice, once
   per process, and each call reloads what that process shows.
+- `call` is asked of the brain half alone: the client half's one door to the other half
+  ("One half asking the other: `call`" below).
 - The daemon says what it loaded: the loader's `skipped` reasons are its report, and the
   `:plugins` list shows each one beside the plugin the daemon did not take up.
 
 The manifest's field is additive beside `tools`, `skills` and `agents`: a host that does
 not know it loads the plugin as a whole, which is what a two-half plugin wants.
+
+## One half asking the other: `call`
+
+`call` is the shape's optional handler on the halves bus: a client half's one door to its
+other half — the daemon's `pluginCall` bridge — run by the plugin's own daemon instance,
+with the pair that instance was built from and the caller's words:
+
+```ts
+call?: (api: PluginApi, call: string, args?: unknown) => Promise<unknown> | unknown;
+```
+
+The client half asks with `host.services.brainClient.pluginCall('<name>', call, args)`
+and is answered `{ ok: true, value }` or `{ ok: false, error }`. What the handler returns
+is `value`, on its way out behind the same `redactSecrets` every line the daemon sends
+carries; the call word is the handler's own to route — the host never interprets it — and
+`args` is the shape the two halves agree on, carried as it is.
+
+What a caller is told always says what happened:
+
+- a plugin nothing carries here answers `no plugin «x» is loaded here` (the `x` stands
+  for the plugin's name);
+- a plugin without the hook answers `«x» takes no such calls`;
+- a hook that throws answers `«x» call failed: <message>` — its own message, behind
+  `redactSecrets`, so a token it echoes reaches the other half as `‹secret NAME›`;
+- a daemon that does not carry the verb (an older one) answers
+  `pluginCall is unavailable over the daemon` — the honest line its screen shows.
+
+A hook runs as long as its work takes; a caller that stops waiting is told
+`pluginCall: no answer in time`, and the socket is none the worse for the call. Both ends
+are the optional members older hosts lack (the same rule as `pipelines`): check that
+`host.services.brainClient.pluginCall` is there before a cross-half action, and answer
+one honest line of the plugin's own where it is not.
+
+## One half telling the other: `pluginEvent`
+
+`call` is the ask; the event push is the tell — and the count of who is listening. Where
+a `call` reaches one plugin, an event is fired at EVERY attached app: the plugin's brain
+half pushes it, the daemon fans it out, and each app hands it to the plugin's own client
+half. Three services do this on the brain side and one on the client side; all four are
+additive `host.services` members (`HOST_API` stays), and each is absent where its half is
+not — an older host has none of them, a brain half has no `onPluginEvent` — so check each
+is there before you call, as with `pipelines`:
+
+- `host.services.pushPluginEvent(event)` fires one event at every attached app. `event.kind`
+  is the plugin's own word for what happened — open, never interpreted by the host:
+  `log`/`journal` are the known kinds of a watcher, `changed`/`presence` of a canvas — and
+  `payload` is the plugin's own body, carried loose, however the two halves agree to read
+  it. The host stamps the event: `plugin` becomes the sender's own name, whatever the
+  field says or leaves out, and `at` the instant the push went out; a secret is taken out
+  of the copy that leaves the daemon, as of every line.
+- `host.services.listenerCount()` answers how many apps are listening right now.
+- `host.services.onListenersChange(cb)` calls `cb(count)` when that number MOVES — once
+  per change, never for a count it already had — and returns its own unsubscribe. An
+  engine that polls only while someone watches reads `listenerCount()` when it starts and
+  reconciles on every tell.
+- `host.services.onPluginEvent(cb)` — the client half's — delivers the events ITS OWN
+  daemon half fired, to this app, `cb` getting `{ plugin, kind, payload?, at }` per event
+  and answering with its own unsubscribe. The delivery is per plugin and per app: one
+  plugin never hears another's bus, and every attached app hears its own copy.
+
+The `log` kind is the delivery a person reads: every app that hears a `log`-kind event
+puts a line of it in ITS log — `[<plugin>] <text>`, with `text` read from `payload.text` —
+so a report reaches the log of every TUI that is up. The other kinds are for a screen:
+their `payload` is read by the client half that subscribed. With nobody listening a push
+is dropped in silence — nothing thrown, and never kept for an app that arrives later —
+which is the other half of the listener count: work that happens only for a listener
+never piles up behind one that left.
+
+## State across the halves: one writer
+
+The bus carries words, not memory: the two halves share no file and no store, only the
+socket. A plugin whose state more than one half can touch gives it ONE owner — the half
+that mutates it — and every other half holds a projection it rebuilds from a read and
+the owner's events. `call` asks for the snapshot or sends the person's input as an
+operation, `pluginEvent` tells what moved, and no half writes what it does not own. A
+file the two processes write is not a third way: they race in any order, and the last
+save wins over what the person was shown.
+
+That is the shape a plugin drawing one picture for several windows takes: the brain half
+holds the drawings, a client half renders what a `call` returned and lets a keystroke
+travel as an operation, and the brain half tells every attached app what changed — so
+two windows show one picture and a draw in either reaches the other. Who has a screen
+open is presence the same way: the owner counts the apps that report themselves open,
+and a count is never higher than the reports behind it. On a host without the bus none
+of this is there, and the plugin answers its one honest line instead of writing a shared
+file to make up for it.
 
 ## The builder
 
@@ -417,8 +513,8 @@ for a plugin that has no group.
 ## What a plugin is given: `{ ui, host }`
 
 Every hook of the shape — each `components[slot]` factory, `setup`, `keycaps`,
-`chatContext`, `chatSubject`, `afterWrite`, a screen's `open` and `close` — receives one
-object with two parts:
+`chatContext`, `chatSubject`, `afterWrite`, `call`, a screen's `open` and `close` —
+receives one object with two parts:
 
 - **`ui`** — what React and flowtty ship, passed through unchanged, the same for every
   plugin. Take them from here and import only their types: one React for the host and
@@ -677,6 +773,16 @@ entry: ['notes'],                     // the key that leads in, on the start scr
   Check that the member is there, as with `launch`: the client half and an older host have
   no `trigger`. A `key`/`dedupeKey` is durable and should carry no secret — the dedupe
   registry keeps it in clear by design, so name an occurrence, never a credential.
+- `host.services.pushPluginEvent(event)`, `listenerCount()` and `onListenersChange(cb)`
+  are the plugin-event bus's brain side — fire one event at every attached app, say how
+  many are listening, be told when that number moves ("One half telling the other:
+  `pluginEvent`"). The capability is the **brain half's**; the client half and a host
+  older than these members have none of the three, so check each is there before you use
+  it — an absent service stays absent, never a no-op.
+- `host.services.onPluginEvent(cb)` is the bus's client side: your client half hears the
+  events your own daemon half fired, this app's own copy of them (the same section). It
+  is the **client half's** — absent in the brain half and outside a booted app — so check
+  it is there the same way.
 - The `:` line remembers what was run, for ↑/↓. A command whose argument may be a
   secret — a token, a password, a header — says `history: false` and is never kept:
   `{ name: 'login', usage: 'login <token>', history: false, run: … }`. It is part of

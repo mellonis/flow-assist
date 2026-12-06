@@ -45,6 +45,17 @@ export type PluginPipelineSpec = Omit<PipelineLaunchSpec, 'source' | 'caughtUp'>
 // the occurrence whose live run reads the message. A trigger never starts a run.
 export type PluginTriggerSpec = Omit<PipelineTriggerSpec, 'source'> & { key: string };
 
+// One event a plugin's half fires at its other half (`PluginEventPush` on the wire):
+// `kind` is the plugin's own word for what happened and `payload` its own body. `plugin`
+// names who fired it and is the HOST'S to stamp (`src/server/brain-plugins.ts`): the
+// sender's own name, as a pipeline's source is stamped — whatever a caller writes there,
+// or nothing at all. The daemon stamps the instant (`at`) as it fans the event out.
+export interface PluginEventSpec { plugin?: string; kind: string; payload?: unknown }
+
+// The same event as the daemon's fanout seam takes (`src/server/daemon.ts`): the sender's
+// name stamped in, so the frame the daemon builds always says who fired it.
+export type StampedPluginEvent = PluginEventSpec & { plugin: string };
+
 // The pipeline capability a brain half reads as `host.services.pipelines`:
 // `launch(spec)` answers the session the run lives in or a refusal; `trigger(spec)` answers
 // the delivery to a live run or a refusal — each in its seam's own words. Each member is
@@ -208,6 +219,21 @@ export interface HostServices {
   // plugin's own event source. Bound by the daemon's plugin setup; absent in the client
   // half and on an older host, so a plugin checks each member is there.
   pipelines?: PipelinesService;
+  // The halves bus's daemon side (`src/server/brain-plugins.ts`), for a brain half only:
+  // `pushPluginEvent(event)` pushes one event at every attached app — dropped in silence
+  // when none is listening, never queued — and `listenerCount()` says how many apps listen
+  // now; `onListenersChange(cb)` tells when that number MOVES and returns its own
+  // unsubscribe. Each is an addition beside the other services — `HOST_API` stays — and
+  // absent on the client half and on an older host, so a plugin checks each is there
+  // before it calls (`host.services.pushPluginEvent` and friends).
+  pushPluginEvent?: (event: PluginEventSpec) => void;
+  listenerCount?: () => number;
+  onListenersChange?: (cb: (count: number) => void) => () => void;
+  // The halves bus's client side (`src/runtime/app.tsx`), for a client half only: the
+  // events the daemon pushed under this plugin's own name, per attached app —
+  // `onPluginEvent(cb)` delivers each one as it arrives and returns its own unsubscribe.
+  // Absent in the brain half and outside a booted app, so a plugin checks it is there.
+  onPluginEvent?: (cb: (event: import('../server/protocol.js').PluginEvent) => void) => () => void;
 }
 
 export interface CreateServicesOptions {

@@ -119,8 +119,8 @@ past incident may motivate a rule; keep the rule, drop the incident.
   returned `shape` has optional `commands`, `keys`, `keyActions`, `views`,
   `surface`, `modals`, `configSchema`, `components`,
   `tools`, `services`, `aiTools`, `keycaps`, `entry`, `screens`, `setup`,
-  `chatContext`, `chatSubject` (deprecated), `afterWrite`, `ready`; every hook
-  receives the plugin's pair `{ ui, host }`.
+  `chatContext`, `chatSubject` (deprecated), `afterWrite`, `call`, `ready`;
+  every hook receives the plugin's pair `{ ui, host }`.
 - **What a plugin is given is `{ ui, host }`** (`src/runtime/plugin-api.ts`):
   `ui` is what React and flowtty ship, passed through unchanged (one
   `makePluginUi` for every plugin — a plugin cannot import its own

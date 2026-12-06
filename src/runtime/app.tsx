@@ -15,6 +15,7 @@ import { editorReducer, nextGrapheme, type Backend, type Key } from '@flowtty/co
 import { Fragment, createContext, createElement as h, useContext, useEffect, useRef, useState } from 'react';
 import { HOST_API } from '../version.js';
 import type { PluginApi, PluginHost, PluginUi } from './plugin-api.js';
+import type { PluginEvent } from '../server/protocol.js';
 import { identityToken } from './plugin-identity.js';
 import { makePluginUi } from './plugin-ui.js';
 import { createServices, ownSettingsRefusal } from './services.js';
@@ -490,8 +491,23 @@ export async function renderApp(
   // A brain's toasts reach the person through the App's own channel: the brain raises
   // what it would show a person (a session left waiting, a background shell's end, the
   // mirror's failed park) and this is where a client says it — as a toast, already
-  // redacted at the socket. One event stream, the client's own.
-  clientOf().events((ev) => { if (ev.type === 'toast') services.showMessage(ev.text); });
+  // redacted at the socket. One event stream, the client's own. The halves bus rides it
+  // too: a `pluginEvent` push is told to the plugin's own subscribers (`onPluginEvent`,
+  // bound per plugin below — an event is for its other half) and a `log`-kind line lands
+  // in THIS app's log, so every attached app's log reads it. A subscriber is never fatal.
+  const pluginEventListeners = new Set<(ev: PluginEvent) => void>();
+  clientOf().events((ev) => {
+    if (ev.type === 'toast') { services.showMessage(ev.text); return; }
+    if (ev.type !== 'pluginEvent') return;
+    if (ev.kind === 'log') {
+      const text = (ev.payload as { text?: unknown } | undefined)?.text;
+      logLine(`[${ev.plugin}] ${typeof text === 'string' ? text : JSON.stringify(ev.payload ?? null)}`);
+      redraw();
+    }
+    for (const cb of [...pluginEventListeners]) {
+      try { cb(ev); } catch { /* a subscriber is never fatal */ }
+    }
+  });
   // What the daemon said of its own loader at the last attach (`BrainClient.daemonReport`)
   // reaches the `:plugins` panel through the site's seam; a client that reports nothing —
   // a daemon from before the report — leaves every compare surface silent.
@@ -951,6 +967,16 @@ export async function renderApp(
       pServices.unsetConfig = (key: string, opts?: { session?: boolean }) => {
         const no = scope(key, true);
         return no ? { ok: false, error: no } : unsetConfigValue(config, key, { scope: opts?.session ? 'session' : 'saved', pluginConfigs: pluginConfigs(plugins) });
+      };
+      // The halves bus on this side: the plugin's own half hears the events its daemon
+      // half fired (`onPluginEvent`), as each attached app receives them — the delivery a
+      // projection rebuilds itself from. The host holds it to the plugin's own name, the
+      // way the daemon stamps the send: an event is for its other half, and one plugin
+      // never hears another's bus.
+      pServices.onPluginEvent = (cb: (event: PluginEvent) => void): (() => void) => {
+        const hear = (ev: PluginEvent): void => { if (ev.plugin === name) cb(ev); };
+        pluginEventListeners.add(hear);
+        return () => { pluginEventListeners.delete(hear); };
       };
       // `setup` seeds the plugin's cross-component store BEFORE any component
       // mounts, so hooks reading the store during render don't throw.

@@ -432,9 +432,20 @@ export type BrainEvent =
   // A chat turn applied at least one write: the client reloads what it shows
   // (`afterWrite`). One marker per turn, whatever the turn's write count.
   | { type: 'writeApplied'; id: string }
+  // A plugin's event for its other half (the halves bus): `plugin` names who fired it —
+  // the daemon stamps the sender's own name, whatever a call wrote — `kind` is the
+  // plugin's own word for what happened (a watcher says `log`/`journal`, a canvas says
+  // `changed`/`presence`), `payload` its own body, and `at` the instant the daemon pushed
+  // it. The daemon drops one in silence when no app is listening and never queues it.
+  | { type: 'pluginEvent'; plugin: string; kind: string; payload?: unknown; at: number }
   | { type: 'up' }
   | { type: 'down' }
   | { type: 'refused'; dialect: string };
+
+// One `pluginEvent` push as a client's `events` stream carries it: the event a plugin's
+// brain half fired at this app (`src/server/brain-plugins.ts` sends it,
+// `src/runtime/app.tsx` routes it).
+export type PluginEvent = Extract<BrainEvent, { type: 'pluginEvent' }>;
 
 // ─── the door ───────────────────────────────────────────────────────────────
 
@@ -781,6 +792,12 @@ export interface PipelineRunsReply {
 // from here and never re-reads the registry.
 export type PipelineRecoverOutcome = { ok: true; recovered: string[]; agents?: Record<string, string> } | { refused: string };
 
+// What `pluginCall` answers its caller: what the plugin's `call` hook returned (`value`),
+// or the daemon's own words for a call that did not run — the plugin not loaded here, no
+// such call on it, or one that threw. A client reads it wherever the door answered, the
+// in-process one included, so it lives with the other outcomes rather than on the wire.
+export type PluginCallOutcome = { ok: true; value: unknown } | { ok: false; error: string };
+
 export interface BrainClient {
   // What this client knows of its brain right now. The in-process client is always `up`;
   // a socket client starts `down` and says `up` only when the daemon answers its
@@ -810,6 +827,13 @@ export interface BrainClient {
   // toast the host raised. A subscription hears the rows a conversation holds when it
   // arrives, then each change.
   events(fn: (ev: BrainEvent) => void): () => void;
+  // One half of a plugin calling the other: the plugin's name, its call word and the
+  // arguments, routed into that plugin's own `call` hook (`Plugin.call` in the loader's
+  // shape) in its daemon instance. The outcome is what the hook returned, or the daemon's
+  // honest words for a call that did not run. Optional — a brain with no halves bus
+  // (`LocalBrainClient`, a rig's in-process door) carries no member, and a plugin checks
+  // it is there before it calls, as it checks `pipelines`.
+  pluginCall?(plugin: string, call: string, args?: unknown): Promise<PluginCallOutcome>;
   // The write side: the verbs of a conversation. `send` answers when the turn is
   // ACCEPTED, never when it ends — `true` when the message was taken up, `false` with
   // nothing to send or something already running. The turn's end arrives as an event.
@@ -1107,6 +1131,7 @@ export interface BrainClient {
 // An answer verb's reply carries the ask's fate under `outcome` — `applied`, `stale` or
 // `refused` with its error — while `ok` says whether the verb ran at all and `stale` marks
 // an ask settled by an earlier answer (first submit wins) or gone away.
+
 export interface WireRequest {
   n: number;
   op: string;
@@ -1119,6 +1144,8 @@ export interface WireReply {
   error?: string;
   stale?: true;
   outcome?: AnswerOutcome;
+  // `pluginCall`'s answer: what the call returned.
+  value?: unknown;
   [k: string]: unknown;
 }
 
