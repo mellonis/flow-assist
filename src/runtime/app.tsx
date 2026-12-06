@@ -37,6 +37,7 @@ import {
   runConsumers,
 } from '../loader/registry.js';
 import { BASE_COMMANDS, completeCommand, describeConfigValue, flattenConfigPaths, parseConfigArgs, unquoteValue } from '../config/commands.js';
+import { cellWidth } from '../cells.js';
 import { lineTab, lineViewWithList, listKey, newListState, type ListState, type TabWalk } from '../config/commandline.js';
 import { hostConfigSchema, isDaemonKey } from '../config/schema.js';
 import {
@@ -1642,7 +1643,7 @@ export async function renderApp(
         // not know it, so an `as any` would hide that the footer is never dimmed.
         line
           ? h(Box, { flexDirection: 'column' },
-            shownLine?.list ? renderCompletionList(shownLine.list, lineFieldWidth(region.width)) : null,
+            shownLine?.list ? renderCompletionList(shownLine.list, lineFieldWidth(region.width), 2 + cellWidth(lineInput.slice(0, lineCaret))) : null,
             h(Box, { flexDirection: 'row' },
               // The prompt, the inline offer and the candidate list are the host
               // speaking, not text anyone asked for: a copy of the command line is

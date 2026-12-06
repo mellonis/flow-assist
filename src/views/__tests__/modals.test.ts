@@ -5,7 +5,7 @@ import { TestBackend } from '@flowtty/core/testing';
 import { buildModels, resolveAppTheme } from '../../playback/theme.js';
 import { CHAT_KEYS } from '../../playback/palette-defaults.js';
 import { toggleFold } from '../../assistant/folds.js';
-import { blockRows, chatMarkdownOptions, chatRows, condenseRuns, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelBody, diffPanelFileKeys, diffPanelItems, helpEntries, logTitle, toolSummary, inputVisualRows, mdLines, chatRoom, nextFoldLevel, pagerTitle, pendingChatRows, renderChatModal, renderCommandPanel, renderDiffPanel, renderHelp, renderLogModal, renderReminder, typedLines, type CommandPanelView, type DiffCursor, type RowOpts } from '../modals.js';
+import { blockRows, COMPLETION_MIN_WIDTH, chatMarkdownOptions, chatRows, completionListBox, condenseRuns, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelBody, diffPanelFileKeys, diffPanelItems, helpEntries, logTitle, toolSummary, inputVisualRows, mdLines, chatRoom, nextFoldLevel, pagerTitle, pendingChatRows, renderChatModal, renderCommandPanel, renderCompletionList, renderDiffPanel, renderHelp, renderLogModal, renderReminder, typedLines, type CommandPanelView, type DiffCursor, type RowOpts } from '../modals.js';
 import { renderConsole } from '../../assistant/console-view.js';
 import { changeView, unifiedDiff, CHANGE_DIFF_MAX_BYTES, CHANGE_DRAW_MAX_LINES, fileDiffCounts, type ChangeView } from '../../assistant/diff.js';
 import { diffFileKey, type DiffSection, type FileDiff } from '../../assistant/working-tree.js';
@@ -3657,4 +3657,20 @@ test('a stretch keeps its group id, and stays open, as later parts of the turn a
   const rows = chatRows([later] as never, open);
   const at = rows.findIndex((r) => r.group?.id === id);
   expect(rows.slice(at + 1).some((r) => rowText(r) === '⌁ git_status · ok')).toBe(true);
+});
+
+test('the completion popup anchors at the cursor column', async () => {
+  // The popup starts under the caret and runs to the right edge of its room.
+  expect(completionListBox(40, 10)).toEqual({ left: 10, width: 30 });
+  // A cursor near the right edge slides it left by the least it needs: it never runs
+  // past the edge, and keeps a usable width.
+  expect(completionListBox(40, 100)).toEqual({ left: 40 - COMPLETION_MIN_WIDTH, width: COMPLETION_MIN_WIDTH });
+  // At the line's start it keeps the whole room.
+  expect(completionListBox(40, 0)).toEqual({ left: 0, width: 40 });
+  // The render honours the anchor.
+  const list = { rows: [{ value: 'alpha', detail: '' }, { value: 'beta', detail: '' }], at: 0, total: 2, number: 1, selected: 'alpha', ghost: '', label: '', height: 2, count: '' };
+  const backend = new TestBackend(40, 4);
+  const handle = await render(renderCompletionList(list, 40, 10), backend);
+  expect(backend.lastFrame.split('\n')[0]!.startsWith(`${' '.repeat(10)} alpha`)).toBe(true);
+  handle.unmount();
 });

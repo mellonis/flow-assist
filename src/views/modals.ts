@@ -278,11 +278,26 @@ interface Completion {
   list?: CompletionList | null;
 }
 
+// The least width a completion list keeps when the caret is far to the right: below it
+// the rows are too cut to read.
+export const COMPLETION_MIN_WIDTH = 12;
+
+// Where the completion list sits over a line: at the caret's column, and as wide as the
+// room left of it, so it never runs past the right edge. A caret too far right slides the
+// list left, keeping COMPLETION_MIN_WIDTH.
+export function completionListBox(available: number, anchor = 0): { left: number; width: number } {
+  const width = Math.max(1, available);
+  const left = Math.max(0, Math.min(anchor, width - Math.min(width, COMPLETION_MIN_WIDTH)));
+  return { left, width: width - left };
+}
+
 // The completion list under or over a line (`openList` in src/config/commandline.ts):
 // one row per candidate in view, the selected one inverted, its detail dim after the
-// name; the count line when more exist than rows. Chrome: never copied by a drag.
-export function renderCompletionList(list: CompletionList, width: number) {
-  const nameW = Math.min(Math.max(...list.rows.map((r) => cellWidth(r.value))), Math.max(8, Math.floor(width / 2)));
+// name; the count line when more exist than rows. `anchor` is the caret's column, so the
+// list starts under what is being typed. Chrome: never copied by a drag.
+export function renderCompletionList(list: CompletionList, width: number, anchor = 0) {
+  const box = completionListBox(width, anchor);
+  const nameW = Math.min(Math.max(...list.rows.map((r) => cellWidth(r.value))), Math.max(8, Math.floor(box.width / 2)));
   const rows = list.rows.map((r, i) => {
     const name = cutStep(r.value, nameW);
     const pad = ' '.repeat(Math.max(0, nameW - cellWidth(name)));
@@ -290,7 +305,7 @@ export function renderCompletionList(list: CompletionList, width: number) {
     const text = r.detail ? `${name}${pad}  ${redactSecrets(r.detail)}` : name;
     return h(Text, { key: `r${i}`, wrap: 'truncate', ...(i === list.at ? { inverse: true } : {}) }, ` ${text}`);
   });
-  return h(Box, { flexDirection: 'column', width: '100%', flexShrink: 0, selectable: false },
+  return h(Box, { flexDirection: 'column', width: box.width, marginLeft: box.left, flexShrink: 0, selectable: false },
     rows,
     list.count ? h(Text, { key: 'n', dim: true, wrap: 'truncate' }, ` ${list.count}`) : null);
 }
@@ -2720,6 +2735,10 @@ export function renderChatModal({
   const props = { width, height, fullscreen, error, standing, input, cursor, queued, pendingQuestion, pendingConfirm, askNotice, contextPanel, contextCacheLine, contextRecallLine, todo, promises, pager, watch, picker, panel, completion, diffPanel };
   const base = chatRoom(props);
   const { boxW, boxH, wrap, fieldRows, visible, planList, planShown, planSummary, planPromises, confirmAsk, besides } = base;
+  // The completion list starts under the caret: the gutter plus the field text before it
+  // on the caret's visual row.
+  const caretRow = visible.find((r) => r.caret !== '');
+  const completionAnchor = GUTTER + cellWidth(caretRow?.before ?? '');
   const m = theme?.chat ?? {};
   const tokens = imageNumbers.length ? imageTokenRanges(input, (n) => imageNumbers.includes(n)) : [];
   // The field's own text, a token among it drawn as an attachment. Not dim: in the field
@@ -2941,7 +2960,7 @@ export function renderChatModal({
             // not text to copy, and a drag over it must not pick them up.
             : h(Box, { flexDirection: 'column', width: '100%' },
                 askNotice ? h(Text, { color: m.warn, wrap: 'truncate', selectable: false }, askNotice) : null,
-                completion?.list ? renderCompletionList(completion.list, boxW - 4) : null,
+                completion?.list ? renderCompletionList(completion.list, boxW - 4, completionAnchor) : null,
                 h(Box, { flexDirection: 'column', width: '100%', backgroundColor: m.fieldBg, selectable: false },
                 visible.map((row, i) => {
                   // The prompt marks the field's first line; it dims while an answer is
