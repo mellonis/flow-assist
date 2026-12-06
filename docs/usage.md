@@ -1415,20 +1415,25 @@ closed, and without the chat at all — the place to look when a plugin is broke
   masked and each environment variable it needs marked set or `required — unset`.
 - **r** — restart a plugin in another language: its process is stopped and started
   again, and it rejoins as it does at a start. A plugin that runs inside the app is
-  reloaded by restarting the app.
+  reloaded by restarting the app. A brain-only plugin's instance is the daemon's: the
+  panel names `serve --restart` (a restart ends the work the daemon holds) instead of
+  claiming it is not running.
 - **d** — disable or enable. Disabled, its tools are out of the assistant's next step (a
   step already running is told the tool is gone), and its screens and keys stay until
   you restart the app — the row says `disabled (restart to unload)`. Its link waits in
   `plugins-enabled/.disabled/`: it stays installed, `plugins ls` says `disabled`, and its
   trust is forgotten. Enabled again, it is `not trusted` until you press `y`, which
   trusts it at once while its link leads where it did; then it loads (or, still loaded,
-  gets its tools back).
-- **t** — its tools, the ones that ask before they run marked.
+  gets its tools back). A brain-only plugin's instance the daemon holds stays until the
+  daemon restarts, and the panel says so.
+- **t** — its tools, the ones that ask before they run marked. A brain-only plugin's
+  tools are the daemon's: the panel lists what this process holds and names the rest.
 - **y** — trust it, as `flow-assist plugins trust <name>` would, and it loads. A plugin
   trusted for the first time shows where its link leads, one whose link now leads
   elsewhere shows both places, and each waits for a second `y`. Enabling a plugin never
   trusts it. A plugin restarted or enabled whose link a command moved meanwhile is not
-  loaded, and its row says where it led and where it leads.
+  loaded, and its row says where it led and where it leads. A brain-only plugin is
+  trusted the same way; its load is the daemon's, and the panel says so.
 
 While the chat waits for your answer to a question or a y/n, the list's own keys do
 nothing — a `y` meant for the chat never trusts a plugin; `^]` takes you to the chat and

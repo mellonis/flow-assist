@@ -403,6 +403,97 @@ test('restart of a remote plugin stops it and runs its handshake again', async (
   ui.app.unmount();
 });
 
+// A brain-only plugin's process is the daemon's: the client loader never holds an
+// instance of it (src/loader/build.ts, `role === 'client'`), so a local lookup is null by
+// construction. `r` must name where it really lives — a bare "is not running" reads as a
+// broken plugin, and the person then fights a state that needs no fixing.
+test("restart of a brain-only plugin names the daemon, never 'is not running'", async () => {
+  const d = pluginDirs();
+  jsPlugin(d, 'slothp', { manifest: { brainOnly: true } });
+  const ui = await bootApp(new ScriptedModel(), 200, 36, undefined, {}, { dirs: d, role: 'client' });
+  await openPanel(ui);
+  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the brain-only row');
+  await cursorTo(ui, 'slothp');
+  await ui.press('r');
+  await until(ui, () => flat(ui.backend.lastFrame).includes('slothp lives in the daemon'), 'the daemon named');
+  const f = flat(ui.backend.lastFrame);
+  expect(f).toContain('slothp lives in the daemon — `serve --restart` loads it again — a restart ends the work the daemon holds');
+  expect(f).not.toContain('slothp is not running');
+  ui.app.unmount();
+});
+
+// Enabling a brain-only plugin moves its link; the load is the daemon's, so the panel
+// names that instead of starting a client load that can only be refused.
+test('enabling a brain-only plugin names the daemon, and trusting it starts no client load', async () => {
+  const d = pluginDirs();
+  const slothp = jsPlugin(d, 'slothp', { manifest: { brainOnly: true }, where: 'disabled' });
+  trustRecord(d, { slothp });
+  const ui = await bootApp(new ScriptedModel(), 200, 36, undefined, {}, { dirs: d, trustFile: d.trustFile, role: 'client' });
+  await openPanel(ui);
+  await until(ui, () => rowOf(ui, 'slothp').includes('disabled'), 'the disabled row');
+  await cursorTo(ui, 'slothp');
+  await ui.press('d');
+  await until(ui, () => flat(ui.backend.lastFrame).includes('slothp enabled — not trusted'), 'the enabled, untrusted message');
+  expect(flat(ui.backend.lastFrame)).toContain("slothp enabled — not trusted: y trusts it, then the daemon loads it at its next start");
+  // A disable forgot its trust and keeps where the link led; the same place is trusted
+  // again at once — and its load stays the daemon's.
+  await ui.press('y');
+  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the row names the daemon');
+  expect(flat(ui.backend.lastFrame)).toContain('slothp trusted — the daemon loads it');
+  expect(rowOf(ui, 'slothp')).toContain('v1.2.3 · brain-only — the daemon loads it');
+  expect(ui.plugins.some((p) => p.name === 'slothp')).toBe(false);
+  ui.app.unmount();
+});
+
+// `y` on a brain-only plugin the person already trusts says the trust is there; it is
+// not waiting for a word, and the client holds no instance to reload.
+test("y on a trusted brain-only plugin says it is trusted, never 'not waiting for trust'", async () => {
+  const d = pluginDirs();
+  const slothp = jsPlugin(d, 'slothp', { manifest: { brainOnly: true } });
+  trustRecord(d, { slothp });
+  const ui = await bootApp(new ScriptedModel(), 200, 36, undefined, {}, { dirs: d, trustFile: d.trustFile, role: 'client' });
+  await openPanel(ui);
+  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the brain-only row');
+  await cursorTo(ui, 'slothp');
+  await ui.press('y');
+  await until(ui, () => flat(ui.backend.lastFrame).includes('slothp is trusted'), 'the trust said');
+  expect(flat(ui.backend.lastFrame)).not.toContain('slothp is not waiting for trust');
+  ui.app.unmount();
+});
+
+// A brain-only plugin's tools are the daemon's: this process holds none, and an empty
+// list must say whose they are rather than read as a plugin that brings nothing.
+test("t on a brain-only plugin says its tools are the daemon's", async () => {
+  const d = pluginDirs();
+  jsPlugin(d, 'slothp', { manifest: { brainOnly: true } });
+  const ui = await bootApp(new ScriptedModel(), 200, 36, undefined, {}, { dirs: d, role: 'client' });
+  await openPanel(ui);
+  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the brain-only row');
+  await cursorTo(ui, 'slothp');
+  await ui.press('t');
+  await until(ui, () => ui.backend.lastFrame.includes('Plugins · slothp · tools'), 'the tools panel');
+  expect(flat(ui.backend.lastFrame)).toContain("Its tools are the daemon's");
+  expect(flat(ui.backend.lastFrame)).not.toContain('it is not running');
+  ui.app.unmount();
+});
+
+// Disabling a brain-only plugin takes its link away; the instance the daemon holds goes
+// only when the daemon restarts, and the panel says so instead of a bare "disabled".
+test('disable of a brain-only plugin says the daemon keeps it until it restarts', async () => {
+  const d = pluginDirs();
+  jsPlugin(d, 'slothp', { manifest: { brainOnly: true } });
+  const ui = await bootApp(new ScriptedModel(), 200, 36, undefined, {}, { dirs: d, role: 'client' });
+  await openPanel(ui);
+  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the brain-only row');
+  await cursorTo(ui, 'slothp');
+  await ui.press('d');
+  await until(ui, () => flat(ui.backend.lastFrame).includes('slothp disabled'), 'the disabled message');
+  expect(flat(ui.backend.lastFrame)).toContain('slothp disabled — the daemon keeps it until it restarts');
+  expect(fs.existsSync(path.join(d.enabled, '.disabled', 'slothp'))).toBe(true);
+  expect(fs.existsSync(path.join(d.enabled, 'slothp'))).toBe(false);
+  ui.app.unmount();
+});
+
 test('/plugins in the chat opens the same panel in the chat\'s frame, with the same rows', async () => {
   const d = pluginDirs();
   jsPlugin(d, 'good');
