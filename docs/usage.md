@@ -1493,9 +1493,9 @@ everything says nothing):
 
 - a `:plugins` row speaks for the daemon — `the daemon: NOT loaded (skipped: <why>)`
   beside a plugin it did not take up at its start, with the reason it gave;
-  `brain-only — the daemon has NOT loaded it (skipped: <why>)` for a tools-only plugin;
+  `daemon-only (brain) — the daemon has NOT loaded it (skipped: <why>)` for a tools-only plugin;
   `the daemon: predates it (started 11:43)` beside a plugin that reached the disk after
-  the daemon started, and `brain-only — the daemon predates it (started 11:43)` for its
+  the daemon started, and `daemon-only (brain) — the daemon predates it (started 11:43)` for its
   tools-only kind;
 - the start screen carries the same as one quiet line while anything disagrees —
   ``the daemon started 11:43 — it has not loaded 2 plugins: mcp, notes — to pick them up

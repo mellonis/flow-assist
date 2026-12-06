@@ -47,7 +47,7 @@ export function pluginCompat(manifest: Record<string, unknown> | null, host: Hos
   // A brain-only plugin has no client half, so it has no screens: a flowtty range it
   // declares speaks about screens this host never mounts, and checking it could only
   // reject a plugin the daemon would run fine.
-  if (brainOnlyManifest(manifest)) return { ok: true, note: 'brain-only — no screens, its flowtty range is not checked' };
+  if (brainOnlyManifest(manifest)) return { ok: true, note: 'daemon-only (brain) — no screens, its flowtty range is not checked' };
   const range = manifest.flowtty;
   if (range === undefined) return { ok: true, note: 'declares no flowtty range — loaded unchecked' };
   if (typeof range !== 'string' || !range.trim()) return { ok: false, reason: `incompatible: flowtty ${JSON.stringify(range)} is not a semver range` };

@@ -172,7 +172,7 @@ test("a brain-only plugin's row says the daemon has NOT loaded it, with the load
   });
   await openPanel(ui);
   await until(ui, () => rowOf(ui, 'slothp').includes('NOT loaded'), 'the row says what the daemon did');
-  expect(rowOf(ui, 'slothp')).toContain('brain-only — the daemon has NOT loaded it (skipped: incompatible: built for host API 3)');
+  expect(rowOf(ui, 'slothp')).toContain('daemon-only (brain) — the daemon has NOT loaded it (skipped: incompatible: built for host API 3)');
   ui.app.unmount();
 });
 

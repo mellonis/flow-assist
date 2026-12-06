@@ -53,10 +53,10 @@ test('the flowtty range is checked against the host\'s flowtty — a prerelease 
 // gives it a real API.
 test('a brain-only plugin is never rejected by a flowtty mismatch', () => {
   expect(pluginCompat({ hostApi: 2, flowtty: '>=999.0.0', brainOnly: true }, HOST))
-    .toEqual({ ok: true, note: 'brain-only — no screens, its flowtty range is not checked' });
+    .toEqual({ ok: true, note: 'daemon-only (brain) — no screens, its flowtty range is not checked' });
   // No range at all: the same fact, said the same way.
   expect(pluginCompat({ hostApi: 2, brainOnly: true }, HOST))
-    .toEqual({ ok: true, note: 'brain-only — no screens, its flowtty range is not checked' });
+    .toEqual({ ok: true, note: 'daemon-only (brain) — no screens, its flowtty range is not checked' });
   expect(pluginCompat({ hostApi: 3, flowtty: '>=999.0.0', brainOnly: true }, HOST))
     .toEqual({ ok: false, reason: 'incompatible: built for host API 3, host provides 2' });
 });

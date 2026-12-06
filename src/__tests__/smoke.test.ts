@@ -67,7 +67,7 @@ test('every bundled plugin and both examples declare the host API they are built
     expect(manifest.hostApi, path).toBeDefined();
     if (manifest.brainOnly === true) {
       expect(manifest.flowtty, path).toBeUndefined();
-      expect(pluginCompat(manifest, THIS_HOST), path).toEqual({ ok: true, note: 'brain-only — no screens, its flowtty range is not checked' });
+      expect(pluginCompat(manifest, THIS_HOST), path).toEqual({ ok: true, note: 'daemon-only (brain) — no screens, its flowtty range is not checked' });
     } else {
       expect(typeof manifest.flowtty, path).toBe('string');
       expect(pluginCompat(manifest, THIS_HOST), path).toEqual({ ok: true });
