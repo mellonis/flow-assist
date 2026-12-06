@@ -3667,22 +3667,12 @@ test('the completion popup anchors at the cursor column', async () => {
   expect(completionListBox(40, 100)).toEqual({ left: 40 - COMPLETION_MIN_WIDTH, width: COMPLETION_MIN_WIDTH });
   // At the line's start it keeps the whole room.
   expect(completionListBox(40, 0)).toEqual({ left: 0, width: 40 });
-  // The render honours the anchor, and draws as an overlay: the popup's rows sit at
-  // the caret's column over what is above the input row, and the input row itself
-  // keeps its place.
+  // The render honours the anchor: the rows sit at the caret's column. Where they are
+  // placed over a line is each caller's — the overlay pins are at the e2e level.
   const list = { rows: [{ value: 'alpha', detail: '' }, { value: 'beta', detail: '' }], at: 0, total: 2, number: 1, selected: 'alpha', ghost: '', label: '', height: 2, count: '' };
   const backend = new TestBackend(40, 4);
-  const handle = await render(
-    h(Box, { flexDirection: 'column', width: 40, height: 4 },
-      h(Text, null, 'behind row one'),
-      h(Text, null, 'behind row two'),
-      h(Box, { flexDirection: 'column', width: '100%' },
-        renderCompletionList(list, 40, 10, 'black'),
-        h(Text, null, 'the input row'),
-      ),
-    ), backend);
+  const handle = await render(renderCompletionList(list, 40, 10), backend);
   expect(backend.lastFrame.split('\n')[0]!.startsWith(`${' '.repeat(10)} alpha`)).toBe(true);
-  expect(backend.lastFrame.split('\n')[2]).toBe('the input row');
   handle.unmount();
 });
 

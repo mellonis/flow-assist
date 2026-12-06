@@ -1698,7 +1698,6 @@ export async function renderApp(
         // not know it, so an `as any` would hide that the footer is never dimmed.
         line
           ? h(Box, { flexDirection: 'column' },
-            shownLine?.list ? renderCompletionList(shownLine.list, lineFieldWidth(region.width), 2 + cellWidth(lineInput.slice(0, lineCaret)), base.bg) : null,
             h(Box, { flexDirection: 'row' },
               // The prompt, the inline offer and the candidate list are the host
               // speaking, not text anyone asked for: a copy of the command line is
@@ -1721,6 +1720,16 @@ export async function renderApp(
             ? h(Box, { flexDirection: 'row', selectable: false }, status as never, h(Text, { dim: true, wrap: 'truncate' }, ` · ${bottom}`))
             : h(Text, { dim: true, selectable: false }, bottom),
       ))),
+      // The `:` line's completion list as an overlay the content layer cannot paint
+      // over: the content is this column's `zIndex: 1` layer, and a parent paints its
+      // absolute children after its stack-flow ones whatever their zIndex. The rows hang
+      // just above the line row — `region.height - 2` is its row, the bottom box being
+      // `padding: 1` around one line row — and take no layout height; their ground
+      // covers the rows they land on.
+      line && shownLine?.list
+        ? h(Box, { position: 'absolute', top: region.height - 2 - shownLine.list.height, left: 0, width: region.width, paddingLeft: 1, flexDirection: 'column', selectable: false, ...(base.bg ? { backgroundColor: base.bg } : {}) },
+            renderCompletionList(shownLine.list, lineFieldWidth(region.width), 2 + cellWidth(lineInput.slice(0, lineCaret))))
+        : null,
       h(AreaContext.Provider, { value: panelArea },
         h(Box, panelBox, chatComp ? h(chatComp.Comp as any, { key: chatComp.key }) : null)),
       // The runtime's panel, over the plugin's side — above the chat's window, which the
