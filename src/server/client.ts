@@ -17,7 +17,7 @@ import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -622,6 +622,24 @@ export class SocketBrainClient implements BrainClient {
         refused: (got) => resolve({ ok: 'refused', error: typeof got.error === 'string' ? got.error : 'markRead: the daemon refused the request' }),
         fail: (e) => resolve({ ok: 'refused', error: `markRead: ${e.message}` }),
         lost: () => resolve({ ok: 'refused', error: 'markRead: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+
+  // A client asks what its conversation may load: the skills and agents the model's own
+  // prompt build lists, at the conversation's shell root, each row carrying its standing.
+  // The daemon's answer says the list or a refusal, in its own words.
+  loadedList(id: string): Promise<LoadedOutcome> {
+    return new Promise<LoadedOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'loadedList', id };
+      this.pending.set(n, {
+        body,
+        take: (got) => resolve({ ok: true, list: got.list as LoadedList }),
+        refused: (got) => resolve({ ok: 'refused', error: typeof got.error === 'string' ? got.error : 'loadedList: the daemon refused the request' }),
+        fail: (e) => resolve({ ok: 'refused', error: `loadedList: ${e.message}` }),
+        lost: () => resolve({ ok: 'refused', error: 'loadedList: the request was lost with the connection' }),
       });
       this.push(body);
     });

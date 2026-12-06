@@ -6,6 +6,7 @@
 import { Conversation } from './conversation.js';
 import type { ConfirmPolicy } from './confirm-policy.js';
 import { NO_FILE, journalTo, pushNote, snapshotSession } from './conversation-session.js';
+import { loadedListOf, type LoadedList } from './loaded-list.js';
 import { wholeOrDefault } from './rounds.js';
 import type { CloseReason, ConversationDeps, ConversationKind, ConversationStatus, ChatMsg } from './conversation-types.js';
 import type { ChatMessage } from './agent.js';
@@ -307,6 +308,15 @@ export class ConversationRegistry {
     this.forget(id);
     this.notifyChange();
     return { ok: true };
+  }
+  // What a conversation's model may load: the skills and agents its own prompt build
+  // lists, each row stamped with its standing against the person's trust record. A
+  // session this process does not hold is refused by name; the daemon answers for the
+  // sessions it runs.
+  loadedList(id: string): { ok: true; list: LoadedList } | { ok: 'refused'; error: string } {
+    const c = this.bySession(id);
+    if (!c) return { ok: 'refused', error: `loadedList: no live session ${id}` };
+    return { ok: true, list: loadedListOf(c) };
   }
   // Nothing of its own is left (sessions-journal-spec.md (a host makes its conversations through one
   // registry)), clause by clause:

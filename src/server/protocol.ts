@@ -9,12 +9,17 @@
 // `TurnEnd`, the registry's list and tree): same fields, same names, so a row or an end
 // taken here is the object the chat draws, all of it data. A client that answers a
 // reconnect needs the list and the questions; the transcript rides the event stream.
+import type { LoadedOutcome } from '../assistant/loaded-list.js';
 import type { SessionRow } from '../assistant/sessions.js';
 
 // The session row's shape, as a client draws the brain's list (each field in
 // `sessions.ts`): exported here so a screen reads the type from the wire module it
 // already speaks, never from the session store's runtime module.
 export type { SessionRow } from '../assistant/sessions.js';
+// What a conversation's model may load — the skills and agents its prompt build lists,
+// each row stamped with its standing — defined with the finders
+// (`../assistant/loaded-list.js`), re-exported here for the same reason as the row above.
+export type { LoadedAgent, LoadedAgents, LoadedOutcome, LoadedSkill, LoadedSkills, LoadedList } from '../assistant/loaded-list.js';
 // The provider's usage is the wire's own type (`packages/wire`), re-exported here so the
 // client's modules import their serializable shapes from ONE door and the client's graph
 // stays free of the assistant tree.
@@ -864,6 +869,12 @@ export interface BrainClient {
   // it came) moves to `idle`. The answer, its time and the transcript are untouched — the
   // read mark is only `seenAt` moving past `answeredAt`.
   markRead(id: string): Promise<MarkReadOutcome>;
+  // What the named conversation's model may load: the skills and agents its prompt build
+  // lists, discovered at that conversation's own shell root — so a client's menus promise
+  // the world the model is actually given. Each row carries its standing against the
+  // person's trust record. A conversation the daemon does not run is refused in the
+  // verb's own words.
+  loadedList(id: string): Promise<LoadedOutcome>;
   // The daemon re-reads its settings files: the values under `ai` are laid on the
   // running config (the brain reads them per request), and every other changed key is
   // named in `needsRestart` for the person's own `serve --stop` and `serve`.
