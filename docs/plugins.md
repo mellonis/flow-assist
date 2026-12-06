@@ -552,10 +552,8 @@ entry: ['notes'],                     // the key that leads in, on the start scr
   completes its name and nothing more.
 - **A command can be the chat's too — through `/command`.** `chat: true` makes it
   `/command <name> [args…]` in the chat, the chat's ONE form for a plugin's command;
-  `:name [args]` on the command line stays the host line's own form. There is no flat
-  `/name` for a plugin command (it used to be the chat's door, and being
-  indistinguishable from the chat's own `/notes`-style commands is what made the
-  wrong-prefix bug): typing `/name` for a known plugin command answers
+  `:name [args]` on the command line stays the host line's own form. A flat `/name` is
+  not a plugin's command: typing one for a known plugin command answers
   `plugin commands run as /command <name> — try /command <name> …` and runs nothing.
   The chat's own commands keep their names — `/notes` is the chat's, which is why the
   example's command is `notebook`. `run(ctx, arg)` tells the two apart by `ctx.surface` —
