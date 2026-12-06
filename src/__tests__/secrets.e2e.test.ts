@@ -1,11 +1,11 @@
 // A known secret through the real app: a tool that returns a configured token, and a
 // model that repeats it — the model's next request, the frame, the session file and
 // the journal all hold `‹secret NAME›`, never the value.
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { setActiveSecrets } from '../assistant/secrets.ts';
+import { SECRET_NAME_RE, isSystemVariable, setActiveSecrets } from '../assistant/secrets.ts';
 import type { Make } from '../loader/plugin.ts';
 import { ScriptedModel, bootApp, settleUntil as settleUntilShared } from './helpers/scripted';
 import { listTree, sessionFiles } from './helpers/session-files';
@@ -13,10 +13,28 @@ import { listTree, sessionFiles } from './helpers/session-files';
 const TOKEN = 'eyJhbGciOiJSUzI1NiJ9.e2e-wiki-token-body.signature-part';
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
+// The world these pins stand in: the harness's own `LLM_TOKEN` and the tokens the tests
+// set — full stop. The known set is built from every secret-shaped NAME in the process
+// environment (`buildSecretSet` reads `SECRET_NAME_RE`), and the shell running these
+// tests may carry tokens of its own that grow the list the pins name. Stripped at the
+// file's edge; given back after. (The old truth: this file assumed a world with only
+// its own tokens in it.)
+const foreign: Array<[string, string]> = [];
+beforeEach(() => {
+  for (const k of Object.keys(process.env)) {
+    if (k === 'LLM_TOKEN' || k === 'WIKI_TOKEN' || isSystemVariable(k) || !SECRET_NAME_RE.test(k) || process.env[k] === undefined) continue;
+    foreign.push([k, process.env[k]!]);
+    delete process.env[k];
+  }
+});
 afterEach(() => {
   globalThis.fetch = realFetch;
   delete process.env.WIKI_TOKEN;
   setActiveSecrets(null);
+  while (foreign.length) {
+    const [k, v] = foreign.pop()!;
+    process.env[k] = v;
+  }
 });
 
 const settleUntil = async (ok: () => boolean, n = 200) => settleUntilShared(ok, n);

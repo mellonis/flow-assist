@@ -99,7 +99,13 @@ test('⏎ on a row shows the child\'s conversation with the breadcrumb, not the 
   expect(watching(ui)).toBe(true);
   expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · wata-do-it');
   expect(frameOf(ui)).toContain('❯ WATA do it');
-  expect(frameOf(ui)).not.toContain('/subagent WATA do it');
+  // The where note names the session's own title, and the title carries the command's
+  // text — those words may stand in the NOTE's row and nowhere else. (The old truth:
+  // no row carried them, so `not.toContain` held for the whole frame.) The child's
+  // conversation keeps its own rows: its question stands, the session's row does not.
+  const carrying = frameOf(ui).split('\n').filter((r) => r.includes('/subagent WATA do it'));
+  expect(carrying).toHaveLength(1);
+  expect(carrying[0]).toContain('", last ');
   expect(frameOf(ui)).toMatch(/⚙ \S.*x stop · Esc back/);
   // Neither the field nor the strip is drawn.
   expect(frameOf(ui)).not.toContain('↑↓ history');
