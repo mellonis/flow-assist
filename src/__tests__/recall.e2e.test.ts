@@ -91,7 +91,7 @@ test('an attached image goes in full in its turn and until the context passes th
   // message — with the data read again from the file.
   const recalled = req(model, 4);
   const result = recalled.messages.find((m) => m.role === 'tool')!;
-  expect(result.content).toBe(`OK: [recalled ${id} — shot.png · 1000×750 — sent as an image beside this result, for this turn]`);
+  expect(result.content).toBe(`OK: [recalled ${id} — shot.png · 1000×750 — sent as an image beside this result, for this turn]\n[call id: call_0]`);
   const after = recalled.messages[recalled.messages.indexOf(result) + 1]!;
   expect(after.role).toBe('user');
   expect(after.content).toEqual([{ type: 'text', text: '[image returned by recall — from the app, not a message from the person]' }, { type: 'image_url', image_url: { url: `data:image/png;base64,${b64(file)}` } }]);
@@ -107,7 +107,8 @@ test('an attached image goes in full in its turn and until the context passes th
   expect(JSON.stringify(later)).not.toContain('base64');
   expect(later.messages.filter((m) => m.role === 'tool')).toHaveLength(1);
   expect(later.messages.some((m) => textOf(m.content).includes('[image returned by recall'))).toBe(false);
-  expect(later.messages.find((m) => m.role === 'tool')!.content).toBe(`${result.content}\n[image shot.png · 1000×750 — recall("${id}")]`);
+  const plain = String(result.content).replace('\n[call id: call_0]', '');
+  expect(later.messages.find((m) => m.role === 'tool')!.content).toBe(`${plain}\n[image shot.png · 1000×750 — recall("${id}")]\n[call id: call_0]`);
   ui.app.unmount();
 });
 
@@ -143,7 +144,7 @@ test('the same on the Anthropic wire: the stub replaces the image block, and rec
     type: 'tool_result',
     tool_use_id: 'toolu_0',
     content: [
-      { type: 'text', text: `OK: [recalled ${id} — shot.png · 1000×750 — sent as an image beside this result, for this turn]` },
+      { type: 'text', text: `OK: [recalled ${id} — shot.png · 1000×750 — sent as an image beside this result, for this turn]\n[call id: toolu_0]` },
       { type: 'image', source: { type: 'base64', media_type: 'image/png', data: b64(file) } },
     ],
     cache_control: { type: 'ephemeral' },
@@ -182,7 +183,7 @@ test('a !command output and a large run_command result are stubbed the same way,
   const shellStub = textOf(stubbed.messages[stubbed.messages.indexOf(stubbed.messages.find((m) => m.role === 'user' && /^\[! seq 1 30/.test(textOf(m.content)))!)]!.content);
   expect(shellStub).toMatch(/^\[! seq 1 30 — exit 0 · (?:<1s|\d+s) · 30 lines — recall\("out:[0-9a-f]{8}"\)\]$/);
   const resultStub = textOf(stubbed.messages.find((m) => m.role === 'tool')!.content);
-  expect(resultStub).toMatch(/^\[run_command seq 1 200 — \d+ lines — recall\("res:[0-9a-f]{8}"\)\]$/);
+  expect(resultStub).toMatch(/^\[run_command seq 1 200 — \d+ lines — recall\("res:[0-9a-f]{8}"\)\]\n\[call id: call_0\]$/);
   expect(JSON.stringify(stubbed.messages).split('\n').length).toBeLessThan(20);
   const outId = /recall\("(out:[0-9a-f]{8})"\)/.exec(shellStub)![1]!;
   const resId = /recall\("(res:[0-9a-f]{8})"\)/.exec(resultStub)![1]!;

@@ -31,7 +31,7 @@ const ownQuestionUp = (ui: UI) => { const f = frameOf(ui); return f.includes('1.
 const notice = (label: string) => `a question from «${label}» waits — clear the field to answer it`;
 // The tool results a request carried, without the `OK: ` the loop puts in front of one.
 const results = (req: { messages: { role: string; content?: unknown }[] } | undefined): string[] =>
-  (req?.messages ?? []).filter((m) => m.role === 'tool').map((m) => String(m.content).replace(/^OK: /, ''));
+  (req?.messages ?? []).filter((m) => m.role === 'tool').map((m) => String(m.content).replace(/^OK: /, '').replace(/\n\[call id: [^\]\n]*\]$/, ''));
 const asking = (mark: string, hold: boolean): Turn[] => [
   [...(hold ? [{ hold: true as const }] : []), { tool: 'ask_parent', args: { question: `Q-${mark}?` } }] as Turn,
   [{ text: `${mark} settled` }],

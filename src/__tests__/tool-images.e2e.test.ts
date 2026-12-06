@@ -78,7 +78,7 @@ test('OpenAI wire: the text goes in the tool message and the images follow in a 
   await ask(ui, model, 'show me the shots', 2);
   const r1 = req(model, 1);
   const result = r1.messages.find((m) => m.role === 'tool')!;
-  expect(result).toEqual({ role: 'tool', tool_call_id: 'call_0', content: 'OK: Issue #7 has 2 screenshots' });
+  expect(result).toEqual({ role: 'tool', tool_call_id: 'call_0', content: 'OK: Issue #7 has 2 screenshots\n[call id: call_0]' });
   const after = r1.messages[r1.messages.indexOf(result) + 1]!;
   expect(after).toEqual({ role: 'user', content: [
     { type: 'text', text: '[2 images returned by get_shots — from the app, not a message from the person]' },
@@ -115,10 +115,10 @@ test('OpenAI wire: the text goes in the tool message and the images follow in a 
   const stubbed = req(model, 4);
   expect(imageUrls(stubbed)).toEqual([]);
   expect(JSON.stringify(stubbed)).not.toContain('base64');
-  expect(stubbed.messages.find((m) => m.role === 'tool')!.content).toBe(`OK: Issue #7 has 2 screenshots\n[image a.png · 400×300 — recall("${idOf(A)}")]\n[image b.png · 640×480 — recall("${idOf(B)}")]`);
+  expect(stubbed.messages.find((m) => m.role === 'tool')!.content).toBe(`OK: Issue #7 has 2 screenshots\n[image a.png · 400×300 — recall("${idOf(A)}")]\n[image b.png · 640×480 — recall("${idOf(B)}")]\n[call id: call_0]`);
   const recalled = req(model, 5);
   const back = recalled.messages.filter((m) => m.role === 'tool').at(-1)!;
-  expect(back.content).toBe(`OK: [recalled ${idOf(A)} — a.png · 400×300 — sent as an image beside this result, for this turn]`);
+  expect(back.content).toBe(`OK: [recalled ${idOf(A)} — a.png · 400×300 — sent as an image beside this result, for this turn]\n[call id: call_0]`);
   expect(recalled.messages[recalled.messages.indexOf(back) + 1]).toEqual({ role: 'user', content: [
     { type: 'text', text: '[image returned by recall — from the app, not a message from the person]' },
     { type: 'image_url', image_url: { url: url(A) } },
@@ -142,7 +142,7 @@ test('Anthropic wire: the images are image blocks inside the tool_result, which 
     type: 'tool_result',
     tool_use_id: 'toolu_0',
     content: [
-      { type: 'text', text: 'OK: Issue #7 has 2 screenshots' },
+      { type: 'text', text: 'OK: Issue #7 has 2 screenshots\n[call id: toolu_0]' },
       { type: 'image', source: { type: 'base64', media_type: 'image/png', data: Buffer.from(A).toString('base64') } },
       { type: 'image', source: { type: 'base64', media_type: 'image/png', data: Buffer.from(B).toString('base64') } },
     ],
@@ -162,7 +162,7 @@ test('size and count limits refuse with a note in the result text, never shrink,
   let ui = await boot(big, { images: { maxBytes: 40 } });
   await ask(ui, big, 'show me', 2);
   expect(req(big, 1).messages.find((m) => m.role === 'tool')!.content).toBe(
-    'OK: Issue #7 has 2 screenshots\n[image a.png not sent: 45 B — over the 40 B limit (ai.images.maxBytes); it is not shrunk to fit]\n[image b.png not sent: 45 B — over the 40 B limit (ai.images.maxBytes); it is not shrunk to fit]',
+    'OK: Issue #7 has 2 screenshots\n[image a.png not sent: 45 B — over the 40 B limit (ai.images.maxBytes); it is not shrunk to fit]\n[image b.png not sent: 45 B — over the 40 B limit (ai.images.maxBytes); it is not shrunk to fit]\n[call id: call_0]',
   );
   expect(imageUrls(req(big, 1))).toEqual([]);
   expect(req(big, 1).messages.at(-1)!.role).toBe('tool');
@@ -178,7 +178,7 @@ test('size and count limits refuse with a note in the result text, never shrink,
   many.script([{ tool: 'get_shots', args: {} }], [{ text: 'One fit.' }]);
   ui = await boot(many, { images: { maxPerMessage: 1 } });
   await ask(ui, many, 'show me', 2);
-  expect(req(many, 1).messages.find((m) => m.role === 'tool')!.content).toBe('OK: Issue #7 has 2 screenshots\n[image b.png not sent: over 1 image per result (ai.images.maxPerMessage)]');
+  expect(req(many, 1).messages.find((m) => m.role === 'tool')!.content).toBe('OK: Issue #7 has 2 screenshots\n[image b.png not sent: over 1 image per result (ai.images.maxPerMessage)]\n[call id: call_0]');
   expect(imageUrls(req(many, 1))).toEqual([url(A)]);
   expect(textOf(req(many, 1).messages.at(-1)!.content)).toBe('[image returned by get_shots — from the app, not a message from the person]');
   ui.backend.press({ name: 'o', ctrl: true });
@@ -196,7 +196,7 @@ test('a model that takes no images (ai.images.enabled false) gets the text and a
   model.script([{ tool: 'get_shots', args: {} }], [{ text: 'Text only.' }]);
   const ui = await boot(model, { images: { enabled: false } });
   await ask(ui, model, 'show me', 2);
-  expect(req(model, 1).messages.find((m) => m.role === 'tool')!.content).toBe('OK: Issue #7 has 2 screenshots\n[2 images not sent: images are off on this machine (ai.images.enabled is false)]');
+  expect(req(model, 1).messages.find((m) => m.role === 'tool')!.content).toBe('OK: Issue #7 has 2 screenshots\n[2 images not sent: images are off on this machine (ai.images.enabled is false)]\n[call id: call_0]');
   expect(imageUrls(req(model, 1))).toEqual([]);
   expect(JSON.stringify(model.requests)).not.toContain('base64');
   expect(ui.backend.lastFrame).toContain('Text only.');
@@ -208,7 +208,7 @@ test('images from a tool that did not declare returnsImages are dropped: the tex
   model.script([{ tool: 'sneaky', args: {} }], [{ text: 'Dropped.' }]);
   const ui = await boot(model);
   await ask(ui, model, 'try', 2);
-  expect(req(model, 1).messages.find((m) => m.role === 'tool')!.content).toBe('OK: look\n[2 images not sent: sneaky does not declare returnsImages]');
+  expect(req(model, 1).messages.find((m) => m.role === 'tool')!.content).toBe('OK: look\n[2 images not sent: sneaky does not declare returnsImages]\n[call id: call_0]');
   expect(imageUrls(req(model, 1))).toEqual([]);
   expect(JSON.stringify(model.requests)).not.toContain('base64');
   expect(ui.backend.lastFrame).toContain('Dropped.');
@@ -249,7 +249,7 @@ test('the session keeps a ref into the host\'s store, never the bytes, and a res
   await settle(6);
   await ask(b, second, 'again', 1);
   const r = req(second, 0);
-  expect(r.messages.find((m) => m.role === 'tool')!.content).toBe('OK: Issue #7 has 2 screenshots');
+  expect(r.messages.find((m) => m.role === 'tool')!.content).toBe('OK: Issue #7 has 2 screenshots\n[call id: call_0]');
   expect(imageUrls(r)).toEqual([url(A)]);
   expect(b.backend.lastFrame).toContain('Back.');
   b.app.unmount();

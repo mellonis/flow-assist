@@ -157,6 +157,6 @@ test('a background task starts where its parent conversation\'s shell currently 
   // The parent's own `cd sub` result, and the nested background run's own `cd .` —
   // both land in the same directory, since the background task started AT the
   // parent's current directory, `sub`, not at the app's default (the first root).
-  expect([...cdResults]).toEqual([`OK: now in ${sub}\nno AGENTS.md between here and ${root}`]);
+  expect([...cdResults].map((c) => c.replace(/\n\[call id: [^\]\n]*\]$/, ''))).toEqual([`OK: now in ${sub}\nno AGENTS.md between here and ${root}`]);
   ui.app.unmount();
 });

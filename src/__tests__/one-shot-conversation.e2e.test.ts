@@ -177,7 +177,7 @@ test('D26: the one-shot is not offered background or remind, and a call to one a
   expect(offered).not.toContain('subagent');
   expect(offered).not.toContain('remind');
   expect(offered).toContain('datetime');
-  expect(toolResults(model)).toEqual(['ERROR: Unknown tool: subagent']);
+  expect(toolResults(model)).toEqual(['ERROR: Unknown tool: subagent\n[call id: call_0]']);
   // No task was started: past the hop a task's first request would take, no request
   // the model saw carries the worker prompt.
   await new Promise((res) => setTimeout(res, 50));
@@ -227,7 +227,7 @@ test('K8: the one-shot plans on its own plan — the reminder fires there, and t
   await oneShot(model);
   const datetime = toolResults(model, 2).at(-1)!;
   expect(datetime).toStartWith('OK:');
-  expect(datetime).toEndWith(PLAN_REMINDER);
+  expect(datetime).toContain(`${PLAN_REMINDER}\n[call id: call_0]`);
   expect(await execChatTool('todo', { action: 'list' }, {})).toEqual(before);
 });
 

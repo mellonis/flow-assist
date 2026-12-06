@@ -43,6 +43,6 @@ export function journalReceipts(rows: readonly JournalEvent[]): ReceiptResolver 
     const hit = results.get(asked);
     if (hit) return { ok: true, tool: hit.tool, text: hit.text };
     if (started.has(asked)) return { ok: false, error: `the call "${asked}" has no recorded result yet` };
-    return { ok: false, error: `no recorded tool call "${asked}" — its id is what the call was given` };
+    return { ok: false, error: `no recorded tool call "${asked}" — its id is the \`[call id: …]\` line at the end of that call's result` };
   };
 }
