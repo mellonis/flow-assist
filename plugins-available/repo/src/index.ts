@@ -18,7 +18,8 @@ export function repoRoots(config: unknown): string[] {
 }
 
 // The settings, in the host's zod (handed in as `ctx.z`; an older host gave none).
-function configSchema(z: any) {
+// Exported beside the builder so the host reads it without building the plugin.
+export function configSchema(z: any) {
   if (!z) return undefined;
   return z.object({ roots: z.array(z.string()).optional() }).optional();
 }

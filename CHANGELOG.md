@@ -5,6 +5,14 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **`config set` no longer starts the plugin whose key it validates.** A plugin exports
+  its `configSchema` beside its builder, and the shell reads that metadata instead of
+  loading the plugin: setting `plugins.<name>.<key>` finishes without building the
+  plugin, running its `setup()`, starting a server or process, or leaving a retry timer
+  behind. A plugin that keeps its schema only in the builder's shape leaves its keys
+  unknown to `config set`; a remote plugin's schema still arrives in `hello`, so a key
+  only it declares is not validated by `config set`.
+
 - **A door fills the agent file's parameters.** `pipeline run` and `schedule add` take a
   repeatable `--param <name>=<value>`, and a schedule keeps the values it was added with,
   filling them into every run it starts. The names are checked against the file's own

@@ -21,9 +21,10 @@ the list in the order they are enabled, whichever finished first (the order deci
 keeps a bare tool name and the `chatContext` order). Two modes:
 
 - **Wait** (no `late`): every remote handshake and every plugin's `ready` is awaited.
-  The one-shot prompt and `config set plugins.…` load this way — they read the tools
-  once, have no screen to show sooner, and a remote plugin's `configSchema` is what
-  validates its key.
+  The one-shot prompt loads this way — it reads the tools once and has no screen to
+  show sooner. `config set plugins.…` does not load plugins at all: it reads each
+  plugin's exported `configSchema` as metadata (`readPluginSchemas`,
+  `src/loader/build.ts`) and never builds one.
 - **Late** (`late`, a `LatePlugins` from `src/loader/late.ts`): a remote plugin is not
   awaited — its promise goes to `late.expect` — and a plugin's `ready` to `late.wait`.
   The hub keeps what is still starting (`starting()`) and turns each outcome into an
@@ -72,12 +73,14 @@ process-level state on purpose, unlike a conversation's; one that dies is starte
 by the plugin's retry (below) — and the rules any plugin that spawns something
 long-lived follows:
 
-- **It never keeps the program alive.** The child and its pipes are unref'd, so
-  `config set plugins.…` and a one-shot prompt still exit when their own work is done
-  (`plugins ls` and `config get` load no plugins at all and spawn nothing; a
-  `plugins.*` key does, because a plugin's key is validated by the plugin's schema). A
-  request in flight holds the program through its ref'd timeout timer — without one a
-  one-shot prompt could exit in the middle of a call whose answer was on its way.
+- **It never keeps the program alive.** The child and its pipes are unref'd, so a
+  one-shot prompt still exits when its own work is done. No introspective command
+  starts a plugin: `plugins ls` and `config get` read manifests and settings only, and
+  `config set` imports a plugin's entry to read its exported `configSchema`
+  (`readPluginSchemas`, `src/loader/build.ts`) without calling the builder or
+  `setup()`. A request in flight holds the program
+  through its ref'd timeout timer — without one a one-shot prompt could exit in the
+  middle of a call whose answer was on its way.
 - **It ends with the program.** `process.on('exit')` covers `:quit`, Ctrl+C (twice) in
   the app and a command running out of work; a signal ends a program WITHOUT that event, so
   SIGTERM/SIGHUP/SIGINT are heard too.

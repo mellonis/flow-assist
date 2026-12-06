@@ -44,7 +44,7 @@ import type { PluginRepo } from './loader/repo.js';
 import type { PluginRepo as RepoShape } from './loader/host-group.js';
 import { loadPlugins, loadTrustedPlugin, readPluginSchemas } from './loader/build.js';
 import { createLatePlugins } from './loader/late.js';
-import { assembleToolRegistry, pluginConfigs } from './loader/tools.js';
+import { assembleToolRegistry } from './loader/tools.js';
 import { renderApp } from './runtime/app.js';
 import { redactSecrets, refreshSecrets } from './assistant/secrets.js';
 import { consoleBridge } from './runtime/console-log.js';

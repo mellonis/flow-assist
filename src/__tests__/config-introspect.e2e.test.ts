@@ -2,10 +2,11 @@
 // must know the plugin's schema without starting the plugin — no factory, no setup, no
 // network, no retry timer left behind.
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readPluginSchemas } from '../loader/build';
+import { pluginTrustPath } from '../loader/trust';
 import { saveConfigUnset } from '../config/load';
 import { runConfig } from '../main';
 import { HOST_API } from '../version';
@@ -43,8 +44,10 @@ test('config set of a plugin key reaches its schema without starting the plugin'
   const repo = { enabledPlugins: async () => ['marker'], list: async () => [] } as never;
   const schemas = await readPluginSchemas({ config: {}, repo, enabledDir: enabled });
   expect(schemas.marker).toBeDefined();
-  expect((globalThis as Record<string, unknown>).__introspectBuild).toBe(0);
-  expect((globalThis as Record<string, unknown>).__introspectSetup).toBe(0);
+  expect((globalThis as Record<string, unknown>).__introspectBuild ?? 0).toBe(0);
+  expect((globalThis as Record<string, unknown>).__introspectSetup ?? 0).toBe(0);
+  // Reading a schema is not the first start: it records no trust.
+  expect(existsSync(pluginTrustPath())).toBe(false);
 });
 
 // The MCP plugin schedules its first retry when it is BUILT; a `config set` of one of its
@@ -60,7 +63,7 @@ test('a config set of a plugin key exits without a live retry timer', async () =
   const config = { plugins: { mcp: { servers: { sentry: { url: 'http://127.0.0.1:1', connectTimeoutMs: 40 } } } } };
   const out: string[] = [];
   const err: string[] = [];
-  const retries = new Set<ReturnType<typeof setTimeout>>();
+  const retries = new Set<unknown>();
   const realSet = globalThis.setTimeout;
   // Only the plugin's own retry waits: the client's per-request abort timer is short and
   // cleared by the request that armed it.
@@ -73,7 +76,7 @@ test('a config set of a plugin key exits without a live retry timer', async () =
     await runConfig(['set', 'plugins.mcp.servers.sentry.connectTimeoutMs', '8000'], config, repo, { out: (l) => out.push(l), err: (l) => err.push(l) }, { enabledDir: enabled });
   } finally {
     globalThis.setTimeout = realSet;
-    for (const timer of retries) clearTimeout(timer);
+    for (const timer of retries) clearTimeout(timer as ReturnType<typeof setTimeout>);
   }
   expect(retries.size).toBe(0);
   expect(out).toEqual(['8000']);
