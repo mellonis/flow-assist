@@ -47,6 +47,12 @@ export type Command = {
 // The host's own commands. Every entry DOES something: a command that only set a
 // view state nothing in the host reads would be listed in :help and silent when run.
 // (A plugin that wants navigation commands declares its own.)
+// The host's own commands the CHAT runs (`chat: true` in the App's registry, `renderApp`):
+// a plugin command may not take one of these names, and the model's `## Commands` block
+// seeds its chat claim with them. One list, so the dispatcher and the model cannot
+// disagree about a host name.
+export const HOST_CHAT_COMMANDS: readonly string[] = ['plugins'];
+
 export const BASE_COMMANDS: Command[] = [
   { name: 'clear', aliases: ['clear-cache'], usage: 'clear', minArgs: 0, maxArgs: 0, description: 'Flush the cache' },
   { name: 'quit', aliases: ['q'], usage: 'quit', minArgs: 0, maxArgs: 0, description: 'Quit' },

@@ -35,6 +35,8 @@ import { sanitizeGroupDescription } from '../assistant/tool-loading.js';
 import { cutStep } from '../cells.js';
 import { parseScreenId } from './screen-id.js';
 import { commandClaims } from '../loader/command-claims.js';
+import { CHAT_COMMANDS } from '../assistant/chat-commands.js';
+import { HOST_CHAT_COMMANDS } from '../config/commands.js';
 import { inBackgroundWork, inUnattachedWork, workOwner, type WorkOwner } from './background-work.js';
 
 // One screen as a plugin declares it.
@@ -256,28 +258,37 @@ function screensBlockOf(d: ScreenRuleDeps & { keys: Record<string, string[]> }):
 function commandsBlockOf(d: ScreenRuleDeps): string {
   const { usable } = screenRules(d);
   const lines: string[] = [];
-  // A bare name is claimed once (src/loader/command-claims.ts): the first plugin in load
-  // order keeps `/command <name>` and `:name`; a later claimant is offered only its own
-  // namespaced panel form, and its line says whose the bare name is. The chat's list and
-  // the log's note read the same rule.
-  const claimable = d.plugins.filter((p) => usable(p) && !p.brainOnly).flatMap((p) => (p.commands ?? []).map((c) => ({ plugin: p.name, name: c.name })));
-  const { winners } = commandClaims(claimable);
+  // Two scopes, each its own ground truth (src/loader/command-claims.ts):
+  //   - the command panel's (`:name`, `findIn`) — ALL commands, no seed: the first plugin
+  //     in load order keeps the bare `:name`, a later claimant is `:plugin:name`;
+  //   - the chat's (`/command name`) — the chat commands alone, with the chat's own and
+  //     the host's names seeded, so a plugin's `compact` is not taught as `/command`.
+  // Each line then shows the forms its command REALLY has, from both answers.
+  const claimable = d.plugins
+    .filter((p) => usable(p) && !p.brainOnly)
+    .flatMap((p) => (p.commands ?? []).map((c) => ({ plugin: p.name, name: String(c.name ?? ''), chat: c.chat === true })));
+  const panel = commandClaims(claimable);
+  const chat = commandClaims(claimable.filter((c) => c.chat), [...CHAT_COMMANDS, ...HOST_CHAT_COMMANDS]);
   for (const p of d.plugins) {
     if (!usable(p) || !p.commands?.length) continue;
     for (const c of p.commands) {
       const what = [c.usage ? `\`${c.usage}\`` : '', c.description ?? ''].filter(Boolean).join(' — ');
+      const name = String(c.name ?? '');
       if (p.brainOnly) {
-        lines.push(`- ${p.name}:${c.name} — daemon-only; the person's screen cannot run it${what ? ` (${what})` : ''}`);
+        lines.push(`- ${p.name}:${name} — daemon-only; the person's screen cannot run it${what ? ` (${what})` : ''}`);
         continue;
       }
-      const owner = winners.get(String(c.name ?? '').toLowerCase());
-      if (owner !== p.name) {
-        lines.push(`- ${p.name}:${c.name} — \`:${p.name}:${c.name} [args]\` on the command panel (the bare \`:${c.name}\` is ${owner ?? 'another plugin'}'s)${what ? ` — ${what}` : ''}`);
-        continue;
-      }
-      lines.push(c.chat
-        ? `- ${p.name}:${c.name} — \`/command ${c.name} [args]\` in the chat, \`:${c.name}\` on the command panel${what ? ` — ${what}` : ''}`
-        : `- ${p.name}:${c.name} — \`:${c.name} [args]\` on the command panel${what ? ` — ${what}` : ''}`);
+      const panelOwner = panel.winners.get(name.toLowerCase());
+      const chatOwner = chat.winners.get(name.toLowerCase());
+      const isPanel = panelOwner === p.name;
+      const isChat = c.chat === true && chatOwner === p.name;
+      const bareNote = isPanel ? '' : ` (the bare \`:${name}\` is ${panelOwner ?? 'another plugin'}'s)`;
+      const forms = isChat
+        ? isPanel
+          ? `\`/command ${name} [args]\` in the chat, \`:${name}\` on the command panel`
+          : `\`/command ${name} [args]\` in the chat, \`:${p.name}:${name} [args]\` on the command panel`
+        : `\`:${isPanel ? name : `${p.name}:${name}`} [args]\` on the command panel`;
+      lines.push(`- ${p.name}:${name} — ${forms}${bareNote}${what ? ` — ${what}` : ''}`);
     }
   }
   if (!lines.length) return '';

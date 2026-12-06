@@ -98,6 +98,26 @@ test('the model\'s Command block claims a bare name once and names the clash', (
   expect(block).not.toContain('`/command open [args]` in the chat, `:open` on the command panel — `open <what>` — Beta open');
 });
 
+test('a chat:false first claimant does not hide the chat claimant\'s /command form', () => {
+  // The panel's bare `:open` is alpha's (it declares it first, chat or not); the chat's
+  // `/command open` is beta's (only chat commands claim there). Both truths are taught.
+  const plugins = [
+    { name: 'alpha', commands: [{ name: 'open', usage: 'open <what>', description: 'Alpha open' }] },
+    { name: 'beta', commands: [{ name: 'open', usage: 'open <what>', description: 'Beta open', chat: true }] },
+  ];
+  const block = mk(() => plugins).s.promptBlock();
+  expect(block).toContain('- alpha:open — `:open [args]` on the command panel — `open <what>` — Alpha open');
+  expect(block).toContain('- beta:open — `/command open [args]` in the chat, `:beta:open [args]` on the command panel (the bare `:open` is alpha\'s) — `open <what>` — Beta open');
+});
+
+test('a plugin command named like a chat command is not taught as /command <name>', () => {
+  const plugins = [{ name: 'notes', commands: [{ name: 'compact', usage: 'compact', description: 'Notes compact', chat: true }] }];
+  const block = mk(() => plugins).s.promptBlock();
+  // The chat's own `/compact` keeps the name; the plugin's command runs on the panel.
+  expect(block).toContain('- notes:compact — `:compact [args]` on the command panel — `compact` — Notes compact');
+  expect(block).not.toContain('`/command compact');
+});
+
 test('a plugin with no commands adds no Command block', () => {
   const block = mk(() => [{ name: 'a', screens: { main: { entry: true, open: () => undefined } } }]).s.promptBlock();
   expect(block).toContain('## Screens');

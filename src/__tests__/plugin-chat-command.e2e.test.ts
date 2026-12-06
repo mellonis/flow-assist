@@ -283,13 +283,84 @@ test('two plugins claiming one command name: the first runs it, and the clash is
   runner.app.unmount();
   const help = await bootApp(new ScriptedModel(), 200, 30, pair);
   const said = (help.services as unknown as { log: { read: () => string[] } }).log.read().join('\n');
-  expect(said).toContain('[command] "open" is declared by both alpha and beta — alpha keeps /command open; beta\'s is offered as :beta:open on the command panel');
+  expect(said).toContain('[command] "open" is declared by both alpha and beta — alpha keeps /command open and :open; beta\'s is offered as :beta:open on the command panel');
   await help.press('F');
   await help.type('/command');
   await help.press('return');
   expect(flat(frame(help))).toContain('plugin commands: /command open (Alpha open)');
   expect(flat(frame(help))).not.toContain('Beta open');
   help.app.unmount();
+});
+
+// The panel's claim is over ALL commands; the chat's is over the chat commands alone,
+// seeded with the chat's own names. A chat:false plugin that declares a name first keeps
+// the bare `:` form, and the chat:true plugin that declares it second still runs
+// `/command <name>` — the model must teach both, the log must say the clash.
+const claimPair = (alphaChat: boolean, betaChat: boolean, ran: string[]) => (make: Make) => [
+  make('alpha', { name: 'alpha', commands: [{ name: 'open', chat: alphaChat, usage: 'open', description: 'Alpha open', run: () => { ran.push('alpha'); } }] } as never),
+  make('beta', { name: 'beta', commands: [{ name: 'open', chat: betaChat, usage: 'open', description: 'Beta open', run: () => { ran.push('beta'); } }] } as never),
+];
+
+test('a chat:false first claimant does not hide the chat claimant\'s /command form', async () => {
+  const ran: string[] = [];
+  const ui = await bootApp(new ScriptedModel(), 200, 30, claimPair(false, true, ran));
+  // The chat's route is beta's; the panel's bare form is alpha's; the namespaced form is
+  // beta's — and a namespaced panel form really dispatches.
+  await ui.press('F');
+  await ui.type('/command open');
+  await ui.press('return');
+  expect(ran).toEqual(['beta']);
+  // The `:` line is the host's: the chat lets go of the keys first.
+  await ui.press('escape', 'escape');
+  await ui.type(':open');
+  await ui.press('return');
+  expect(ran).toEqual(['beta', 'alpha']);
+  await ui.type(':beta:open');
+  await ui.press('return');
+  expect(ran).toEqual(['beta', 'alpha', 'beta']);
+  // The clash the model names is in the log.
+  const said = (ui.services as unknown as { log: { read: () => string[] } }).log.read().join('\n');
+  expect(said).toContain('[command] "open" is declared by both alpha and beta — alpha keeps :open; beta\'s is offered as :beta:open on the command panel (the chat runs it as /command open)');
+  ui.app.unmount();
+});
+
+test('a non-chat clash is logged', async () => {
+  const ran: string[] = [];
+  const ui = await bootApp(new ScriptedModel(), 200, 30, claimPair(false, false, ran));
+  const said = (ui.services as unknown as { log: { read: () => string[] } }).log.read().join('\n');
+  expect(said).toContain('[command] "open" is declared by both alpha and beta — alpha keeps :open; beta\'s is offered as :beta:open on the command panel');
+  // Neither is a chat command; `/command open` says so rather than running one.
+  await ui.press('F');
+  await ui.type('/command open');
+  await ui.press('return');
+  expect(flat(frame(ui))).toContain('/command: no plugin command «open»');
+  expect(ran).toEqual([]);
+  ui.app.unmount();
+});
+
+test(':beta:open runs the namespaced command', async () => {
+  // The form the model is taught for a later claimant is real dispatch, not copy.
+  const ran: string[] = [];
+  const ui = await bootApp(new ScriptedModel(), 110, 30, claimPair(true, true, ran));
+  await ui.type(':open');
+  await ui.press('return');
+  await ui.type(':beta:open');
+  await ui.press('return');
+  expect(ran).toEqual(['alpha', 'beta']);
+  ui.app.unmount();
+});
+
+test('a plugin command named like a chat command is not taught as /command <name>', async () => {
+  const ran: string[] = [];
+  const guests = (make: Make) => [make('notes', { name: 'notes', commands: [{ name: 'compact', chat: true, usage: 'compact', description: 'Notes compact', run: () => { ran.push('notes'); } }] } as never)] as never;
+  const ui = await bootApp(new ScriptedModel(), 200, 30, guests);
+  await ui.press('F');
+  await ui.type('/command compact');
+  await ui.press('return');
+  // The chat's `/compact` owns the name; the dispatcher refuses the plugin's.
+  expect(flat(frame(ui))).toContain('/command: no plugin command «compact»');
+  expect(ran).toEqual([]);
+  ui.app.unmount();
 });
 
 // A brain-only plugin's command, on the real client: the plugin's module is NEVER imported

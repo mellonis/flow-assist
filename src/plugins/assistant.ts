@@ -95,52 +95,11 @@ import type { ChildSpec } from '../assistant/conversation-types.js';
 import type { HostServices } from '../runtime/services.js';
 import { daemonOnlyCommandNamed, daemonOnlyCommandRoute } from '../runtime/daemon-commands.js';
 import { commandClaims } from '../loader/command-claims.js';
+import { HOST_CHAT_COMMANDS } from '../config/commands.js';
 import { agentCompletions, agentListing, parseSubagentLine, stopTargetIndex, subagentLabel, subagentListing, tellTargetIndex, uniqueLabel } from '../assistant/subagent-command.js';
-
-// Slash-commands of the chat — a single source for runChatCommand and Tab-completion.
-// `/analyze` is a tracker slash command and is removed.
-// `history: false` would keep a command out of the ↑/↓ history, which is saved with the
-// session — for a command whose argument may carry a secret
-// (src/assistant/prompt-history.ts). None of these takes one: a path, a number, a
-// mode word, a session's name.
-// `values` is what a command's argument may be, and Tab completes it from them
-// (src/config/fieldcomplete.ts). `/resume`'s are the saved sessions, read where the
-// sessions directory is known (`chatCommandDefs` in the chat).
-type ChatCommand = HistoryCommand & ChatCommandDef;
-const CHAT_COMMAND_DEFS: ChatCommand[] = [
-  { name: 'compact', description: 'fold the conversation into a handoff summary' },
-  { name: 'context', description: 'what fills the model\'s context' },
-  { name: 'btw', description: 'ask a side question without entering the conversation' },
-  { name: 'diff', description: 'working-tree changes in a split panel' },
-  { name: 'subagent', description: 'start a subagent from an agent file' },
-  { name: 'sub', description: 'start a subagent from an agent file' },
-  { name: 'agents', description: 'the live and ended subagents and tasks' },
-  { name: 'work', description: 'the subagents and shells running beside the chat' },
-  { name: 'command', description: 'run a plugin\'s command: /command <name> [args…]' },
-  { name: 'skill', description: 'list the skills, or send a turn with one' },
-  { name: 'copy', description: 'copy an answer to the clipboard' },
-  { name: 'image', description: 'attach an image' },
-  { name: 'resume', description: 'continue a saved session' },
-  { name: 'sessions', description: 'pick a saved session' },
-  { name: 'new', description: 'start a new session' },
-  { name: 'fork', description: 'branch the conversation from here' },
-  { name: 'title', description: 'name this session' },
-  { name: 'export', description: 'save the conversation to a file' },
-  { name: 'clear', description: 'clear the conversation' },
-  { name: 'memory', description: 'what the assistant remembers', values: ['project', 'global', 'forget', 'accept'] },
-  { name: 'workspace', description: 'the project\'s workspace and its files' },
-  // `cd`'s own argument is a path, not a fixed set of values — its completion is
-  // special-cased in `chatComplete`, the way shell mode's own path completion is.
-  { name: 'cd', description: 'change the shell\'s directory' },
-  { name: 'auto', description: 'what runs without asking', values: ['reads', 'all', 'off'] },
-  { name: 'notes', description: 'how the steps between tool calls are drawn', values: NOTES_MODES },
-  { name: 'mode', description: 'the chat\'s layout', values: CHAT_MODES },
-  { name: 'model', description: 'the model this conversation runs' },
-  { name: 'effort', description: 'the thinking effort this conversation sends' },
-  { name: 'log', description: 'share the tail of the host log' },
-  { name: 'exit', description: 'close the chat' },
-];
-const CHAT_COMMANDS = CHAT_COMMAND_DEFS.map((c) => c.name);
+// The chat's own commands: one list for the dispatcher, completion, history and the names
+// a plugin command may not take.
+import { CHAT_COMMANDS, CHAT_COMMAND_DEFS } from '../assistant/chat-commands.js';
 
 // `/log [N]`: the person shares the tail of the host log with the model, as their
 // own message. The model has no log tool — what it sees of the log is what the
@@ -1399,7 +1358,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const mine = registryChatCommands().filter((c) => c.name.includes(':'));
             const claims = commandClaims(
               mine.map((c) => ({ plugin: c.name.slice(0, c.name.lastIndexOf(':')), name: c.name.slice(c.name.lastIndexOf(':') + 1) })),
-              [...CHAT_COMMANDS, ...hostChatCommands().map((h) => h.name)],
+              [...CHAT_COMMANDS, ...HOST_CHAT_COMMANDS, ...hostChatCommands().map((h) => h.name)],
             );
             const out: Array<{ name: string; cmd: PluginCommand }> = [];
             for (const c of mine) {

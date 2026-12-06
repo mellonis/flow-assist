@@ -2,9 +2,16 @@
 // the first plugin in load order keeps it, and a later plugin's command of the same name
 // is a clash — said once, and never taught as a form that would run the other plugin.
 //
-// Pure: the claims in, the winners and the clashes out. The chat's list (the assistant
-// plugin), the model's `## Commands` block (src/runtime/screens.ts) and the log's note
-// (`renderApp`) all read this one rule, so they cannot disagree about who owns a name.
+// Pure: the claims in, the winners and the clashes out. It is called once per SCOPE, and
+// each scope has its own ground truth:
+//   - the command panel's (`:` line, `findIn`) — ALL of a plugin's commands, no seed: the
+//     first plugin in registry order keeps the bare `:name`, a later one is `:plugin:name`;
+//   - the chat's (`/command`, the assistant plugin's list) — the chat commands alone, with
+//     the chat's own and the host's names seeded, so `/command compact` never reaches a
+//     plugin.
+// The chat's list (the assistant plugin), the model's `## Commands` block
+// (src/runtime/screens.ts) and the log's note (`renderApp`) call it with those scopes, so
+// they cannot disagree about what a form runs.
 export interface CommandClaim {
   // The plugin the command belongs to (its own name, never namespaced).
   plugin: string;
@@ -36,7 +43,12 @@ export function commandClaims(commands: readonly CommandClaim[], taken: Iterable
   return { winners, clashes };
 }
 
-// What the log says of a clash, in the tools' own shape: who keeps the name, and the form
-// the other plugin's command is still reachable by.
-export const commandClashNote = (c: CommandClash): string =>
-  `[command] "${c.name}" is declared by both ${c.winner} and ${c.loser} — ${c.winner} keeps /command ${c.name}; ${c.loser}'s is offered as :${c.loser}:${c.name} on the command panel`;
+// What the log says of a clash, in the tools' own shape: who keeps the bare name, the
+// forms each still has, and — where the chat's claim went the other way — that it did.
+// `chatWinners` is the chat scope's answer for the same name.
+export const commandClashNote = (c: CommandClash, chatWinners: ReadonlyMap<string, string>): string => {
+  const chatOwner = chatWinners.get(c.name);
+  const keeps = chatOwner === c.winner ? `/command ${c.name} and :${c.name}` : `:${c.name}`;
+  const loserChat = chatOwner === c.loser ? ` (the chat runs it as /command ${c.name})` : '';
+  return `[command] "${c.name}" is declared by both ${c.winner} and ${c.loser} — ${c.winner} keeps ${keeps}; ${c.loser}'s is offered as :${c.loser}:${c.name} on the command panel${loserChat}`;
+};

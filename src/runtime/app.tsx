@@ -36,7 +36,7 @@ import {
   partitionInput,
   runConsumers,
 } from '../loader/registry.js';
-import { BASE_COMMANDS, completeCommand, describeConfigValue, flattenConfigPaths, parseConfigArgs, unquoteValue } from '../config/commands.js';
+import { BASE_COMMANDS, HOST_CHAT_COMMANDS, completeCommand, describeConfigValue, flattenConfigPaths, parseConfigArgs, unquoteValue } from '../config/commands.js';
 import { lineTab, lineViewWithList, listKey, newListState, type ListState, type TabWalk } from '../config/commandline.js';
 import { hostConfigSchema, isDaemonKey } from '../config/schema.js';
 import {
@@ -82,6 +82,7 @@ import { UntrustedPluginError } from '../loader/build.js';
 import { BUILTIN_PLUGINS, createScreens } from './screens.js';
 import { agentPluginsOf } from '../assistant/agent-plugins.js';
 import { commandClaims, commandClashNote } from '../loader/command-claims.js';
+import { CHAT_COMMANDS } from '../assistant/chat-commands.js';
 import type { DaemonOnlyCommand } from '../loader/manifest-commands.js';
 import { daemonOnlyCommandNamed, daemonOnlyCommandRoute } from './daemon-commands.js';
 import { outsideWork } from './background-work.js';
@@ -623,7 +624,7 @@ export async function renderApp(
   };
   // The host's own commands. `plugins` carries its `run`: on the `:` line it opens the
   // runtime's panel, in the chat (`chat: true`) the same panel in the chat's frame.
-  const hostCommands: Command[] = BASE_COMMANDS.map((c) => (c.name === 'plugins'
+  const hostCommands: Command[] = BASE_COMMANDS.map((c) => (HOST_CHAT_COMMANDS.includes(c.name)
     ? { ...c, chat: true, run: (ctx?: unknown) => {
       const c2 = ctx as { surface?: string; openPanel?: (spec: PanelSpec) => void } | undefined;
       if (c2?.surface === 'chat' && typeof c2.openPanel === 'function') c2.openPanel(pluginsPanel.spec());
@@ -631,14 +632,17 @@ export async function renderApp(
     } }
     : c));
   const commandRegistry = buildCommandRegistry(plugins, hostCommands);
-  // A bare command name is claimed once (src/loader/command-claims.ts): of two plugins
-  // claiming one name the first keeps it, and the clash is said in the log — once, as the
-  // tools' own is, not again at every rebuild.
+  // A bare command name is claimed once per scope (src/loader/command-claims.ts): the
+  // panel's over ALL commands, the chat's over the chat commands with the chat's/host's
+  // names seeded. Every clash the model names is said in the log — once, as the tools'
+  // own is, not again at every rebuild — with the chat's answer where it differs.
   const saidCommandClashes = new Set<string>();
   const noteCommandClashes = () => {
-    const claims = commandClaims(plugins.flatMap((p) => (p.commands ?? []).filter((c) => c.chat === true).map((c) => ({ plugin: p.name, name: String(c.name ?? '') }))));
-    for (const clash of claims.clashes) {
-      const line = commandClashNote(clash);
+    const all = plugins.flatMap((p) => (p.commands ?? []).map((c) => ({ plugin: p.name, name: String(c.name ?? ''), chat: c.chat === true })));
+    const panel = commandClaims(all);
+    const chat = commandClaims(all.filter((c) => c.chat), [...CHAT_COMMANDS, ...HOST_CHAT_COMMANDS]);
+    for (const clash of panel.clashes) {
+      const line = commandClashNote(clash, chat.winners);
       if (saidCommandClashes.has(line)) continue;
       saidCommandClashes.add(line);
       logLine(line);
