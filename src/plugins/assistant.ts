@@ -1695,7 +1695,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // remembered folds and notes mode replace those two resets.
           // `diffOf` is the session's own id — every open of another session carries it,
           // take-back or restore, so the diff panel's place follows the session through
-          // either; a chat that stays on its session is not asked (no third argument).
+          // either; a chat that stays on its session leaves `diffOf` out.
           const applySessionView = (s: { draft?: string }, of?: string, rows?: ChatMsg[], diffOf?: string) => {
             restoreView(of, rows);
             if (diffOf !== undefined) restoreDiffView(diffOf);
