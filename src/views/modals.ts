@@ -1128,12 +1128,19 @@ function recordBody(kind: RecordKind, run: ToolRun | undefined, head: ChatRow, i
   const rowsOfBlock = kind === 'thought'
     ? drawn.filter((r) => r.reason === true && r.fold === block)
     : drawn.filter((r) => r.fold === block);
-  // The console's body is EVERY row of the open block: its first row is the command's
-  // first wrapped row, and the record line above is the folded one-line summary, so the
-  // whole command reads instead of its cut head over its own second row. The body
-  // belongs to the record: its rows close it, and the console's marker is the record
-  // line's, never a second one down the gutter.
-  return rowsOfBlock.map((r) => ({ ...r, fold: id, first: false, foldLine: false, consoleMark: undefined }));
+  // The console's body is the open block's rows, from where the record line stops
+  // speaking. The record line above is the folded one-line summary — the command line
+  // too: when it carries the command WHOLE, the block's first wrapped row only repeats
+  // it, so that row goes and the body starts at the output's first row; when the summary
+  // could show only a cut head, the body keeps every wrapped row of the command from its
+  // first, so the whole command reads instead of its cut head over its own second row.
+  // A thought's body is its rows as they stand. The body belongs to the record: its rows
+  // close it, and the console's marker is the record line's, never a second one down
+  // the gutter.
+  const said = String(head.spans?.[0]?.text ?? '');
+  const wrapped = String(rowsOfBlock[0]?.spans?.[0]?.text ?? '');
+  const kept = kind === 'console' && said === wrapped ? rowsOfBlock.slice(1) : rowsOfBlock;
+  return kept.map((r) => ({ ...r, fold: id, first: false, foldLine: false, consoleMark: undefined }));
 }
 
 // Whether a stretch's family has ever latched (the summary's id, its arrival anchor
