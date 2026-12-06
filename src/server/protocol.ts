@@ -792,6 +792,12 @@ export interface PipelineRunsReply {
 // from here and never re-reads the registry.
 export type PipelineRecoverOutcome = { ok: true; recovered: string[]; agents?: Record<string, string> } | { refused: string };
 
+// What `pluginCall` answers its caller: what the plugin's `call` hook returned (`value`),
+// or the daemon's own words for a call that did not run — the plugin not loaded here, no
+// such call on it, or one that threw. A client reads it wherever the door answered, the
+// in-process one included, so it lives with the other outcomes rather than on the wire.
+export type PluginCallOutcome = { ok: true; value: unknown } | { ok: false; error: string };
+
 export interface BrainClient {
   // What this client knows of its brain right now. The in-process client is always `up`;
   // a socket client starts `down` and says `up` only when the daemon answers its
@@ -1125,10 +1131,6 @@ export interface BrainClient {
 // An answer verb's reply carries the ask's fate under `outcome` — `applied`, `stale` or
 // `refused` with its error — while `ok` says whether the verb ran at all and `stale` marks
 // an ask settled by an earlier answer (first submit wins) or gone away.
-// What `pluginCall` answers its caller: what the plugin's `call` hook returned (`value`),
-// or the daemon's own words for a call that did not run — the plugin not loaded here, no
-// such call on it, or one that threw.
-export type PluginCallOutcome = { ok: true; value: unknown } | { ok: false; error: string };
 
 export interface WireRequest {
   n: number;

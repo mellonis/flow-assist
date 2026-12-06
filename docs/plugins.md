@@ -205,6 +205,25 @@ is dropped in silence — nothing thrown, and never kept for an app that arrives
 which is the other half of the listener count: work that happens only for a listener
 never piles up behind one that left.
 
+## State across the halves: one writer
+
+The bus carries words, not memory: the two halves share no file and no store, only the
+socket. A plugin whose state more than one half can touch gives it ONE owner — the half
+that mutates it — and every other half holds a projection it rebuilds from a read and
+the owner's events. `call` asks for the snapshot or sends the person's input as an
+operation, `pluginEvent` tells what moved, and no half writes what it does not own. A
+file the two processes write is not a third way: they race in any order, and the last
+save wins over what the person was shown.
+
+That is the shape a plugin drawing one picture for several windows takes: the brain half
+holds the drawings, a client half renders what a `call` returned and lets a keystroke
+travel as an operation, and the brain half tells every attached app what changed — so
+two windows show one picture and a draw in either reaches the other. Who has a screen
+open is presence the same way: the owner counts the apps that report themselves open,
+and a count is never higher than the reports behind it. On a host without the bus none
+of this is there, and the plugin answers its one honest line instead of writing a shared
+file to make up for it.
+
 ## The builder
 
 The entry default-exports a function that gets `{ renders, config, make, z,
