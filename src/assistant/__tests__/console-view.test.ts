@@ -51,8 +51,8 @@ test('a folded row at a narrow width cuts the command, never the duration and th
   expect(text).toContain('…');
 });
 
-test('the opened block never cuts the command, however long — it wraps across its own rows', () => {
-  const command = Array.from({ length: 2000 }, (_, i) => String(i % 10)).join('');
+test('the opened block wraps a long command across its own rows, whole', () => {
+  const command = Array.from({ length: 200 }, (_, i) => String(i % 10)).join('');
   const rec: ViewRecord = { kind: 'console', data: d({ command, text: '' }), phase: 'done', startedAt: 0 };
   const framed = frameView(rec, { console: renderConsole }, { ...base, width: 80, folded: false }, {});
   const rows = framed.map((l) => l.spans.map((s) => s.text).join(''));
@@ -73,7 +73,7 @@ test('a command long enough to wrap past VIEW_CAPS.commandRows cuts to a dim not
   // is cut to a dim note rather than eating the row budget the output and the
   // outcome need.
   expect(rows.filter((r) => /^x+$/.test(r)).length).toBe(VIEW_CAPS.commandRows);
-  expect(rows.some((r) => /… \d+ more lines? of the command/.test(r))).toBe(true);
+  expect(rows.some((r) => /… \(\+\d+ more rows?\)/.test(r))).toBe(true);
   // The last line the run printed, and the outcome, both survive — as the block's
   // very last row.
   expect(rows).toContain('│ line 200');

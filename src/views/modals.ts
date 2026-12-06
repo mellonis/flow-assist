@@ -307,9 +307,13 @@ export function renderCompletionList(list: CompletionList, width: number, anchor
   const rows = list.rows.map((r, i) => {
     const name = cutStep(r.value, nameW);
     const pad = ' '.repeat(Math.max(0, nameW - cellWidth(name)));
-    // A detail is text from config and agent files: redacted as everything drawn is.
-    const text = r.detail ? `${name}${pad}  ${redactSecrets(r.detail)}` : name;
-    return h(Text, { key: `r${i}`, wrap: 'truncate', ...(i === list.at ? { inverse: true } : {}) }, ` ${text}`);
+    // The name is the row; a detail is what it does, so it steps back in the DIM role
+    // the host gives secondary text, inside the selection's highlight as well. A name and
+    // a detail are text from config and agent files: redacted as everything drawn is.
+    const text = r.detail
+      ? [h(TextSpan, { key: 'n' }, redactSecrets(` ${name}${pad}  `)), h(TextSpan, { key: 'd', dim: true }, redactSecrets(r.detail))]
+      : redactSecrets(` ${name}`);
+    return h(Text, { key: `r${i}`, wrap: 'truncate', ...(i === list.at ? { inverse: true } : {}) }, text);
   });
   return h(Box, { height: 0, width: '100%', flexDirection: 'column', selectable: false },
     h(Box, { width: '100%', flexDirection: 'column', marginTop: -list.height, flexShrink: 0, selectable: false, ...(ground ? { backgroundColor: ground } : {}) },
@@ -1127,13 +1131,12 @@ function recordBody(kind: RecordKind, run: ToolRun | undefined, head: ChatRow, i
   const rowsOfBlock = kind === 'thought'
     ? drawn.filter((r) => r.reason === true && r.fold === block)
     : drawn.filter((r) => r.fold === block);
-  // The console's first row is the block's own line — the record line already says it —
-  // so its body is the output tail under it. A thought's header is not a `reason` row and
-  // is not among its body's rows either.
-  const kept = kind === 'console' ? rowsOfBlock.slice(1) : rowsOfBlock;
-  // The body belongs to the record: its rows close it, and the console's marker is the
-  // record line's, never a second one down the gutter.
-  return kept.map((r) => ({ ...r, fold: id, first: false, foldLine: false, consoleMark: undefined }));
+  // The console's body is EVERY row of the open block: its first row is the command's
+  // first wrapped row, and the record line above is the folded one-line summary, so the
+  // whole command reads instead of its cut head over its own second row. The body
+  // belongs to the record: its rows close it, and the console's marker is the record
+  // line's, never a second one down the gutter.
+  return rowsOfBlock.map((r) => ({ ...r, fold: id, first: false, foldLine: false, consoleMark: undefined }));
 }
 
 // Whether a stretch's family has ever latched (the summary's id, its arrival anchor
@@ -2476,9 +2479,10 @@ export function chatRoom(p: ChatRoomInput) {
   const stripHolds = !(pager || (watch && !confirmAsk && !watch.question));
   const bottomRow = pager ? 1 : watch ? (watch.notice ? 2 : 1) : 1;
   const fieldStrip = stripHolds ? fieldPlace + 1 + bottomRow : bottomRow;
-  // The standing line is cut to the width, never wrapped: it measures as the one row the
-  // strip draws.
-  const besides = [error ? textRows(`⚠ ${error}`, boxW - 4) : 0, standing ? 1 : 0, queued.length ? 1 : 0, fieldStrip]
+  // The error banner wraps: its rows are the rows the frame draws for it (the same
+  // helper), so the room kept and the room used cannot disagree. The standing line is
+  // cut to the width, never wrapped: it measures as the one row the strip draws.
+  const besides = [error ? errorBannerRows(error, boxW - 4).length : 0, standing ? 1 : 0, queued.length ? 1 : 0, fieldStrip]
     .filter((n) => n > 0).reduce((a, n) => a + n + 1, 0);
   const planFull = planBlockRows({ shown: planShown, summary: planSummary, promises: planPromises });
   const hidden = !!(pager || watch || picker || panel || contextPanel || pendingQuestion || pendingConfirm);
@@ -2898,7 +2902,9 @@ export function renderChatModal({
         selectionScope: true,
       },
       chatRow,
-      error ? h(Text, { color: m.danger }, `⚠ ${error}`) : null,
+      // The banner's rows, pre-wrapped and capped by the same helper `chatRoom` measures
+      // with: `wrap: 'none'` keeps the pre-cut rows exactly as reserved.
+      error ? h(Text, { color: m.danger, wrap: 'none' }, errorBannerRows(error, boxW - 4).join('\n')) : null,
       // The lost brain's standing line: the person's wording, quiet, where the field's
       // refusal would stand.
       standing ? h(Text, { dim: true, wrap: 'truncate' }, standing) : null,
@@ -4080,6 +4086,25 @@ function confirmView(c: ConfirmAsk, wrap: number) {
 
 // How many rows a wrapping text takes at `width` columns, as a Text lays it out.
 const textRows = (text: string, width: number) => Math.max(1, wrapText(text, Math.max(1, width), 'wrap').length);
+
+// The most rows the chat's error banner takes before it is cut: room for the
+// daemon-only sentence and its way out, not so many that the conversation loses its
+// room to a wall of text.
+export const ERROR_BANNER_ROWS = 4;
+
+// The error banner's rows: `⚠ ` and the message, word-wrapped to the width, at most
+// ERROR_BANNER_ROWS — past that the last row is cut and ends with `…`. The frame's draw
+// and the room `chatRoom` keeps for it both read this, so the height reserved is the
+// height drawn. Continuation rows are flush with the first (no indent past `⚠ `), which
+// keeps the whole width for the text.
+export function errorBannerRows(error: string, width: number): string[] {
+  const w = Math.max(1, width);
+  const all = wrapText(`⚠ ${error}`, w, 'wrap');
+  if (all.length <= ERROR_BANNER_ROWS) return all;
+  const lines = all.slice(0, ERROR_BANNER_ROWS);
+  lines[ERROR_BANNER_ROWS - 1] = `${cutStep(lines[ERROR_BANNER_ROWS - 1]!, w - 1)}…`;
+  return lines;
+}
 
 // How many rows the chat needs to show a pending question or y/n WHOLE, in a frame
 // `width` columns wide that fills its area (a docked panel): the frame's border and its

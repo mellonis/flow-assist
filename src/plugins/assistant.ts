@@ -93,7 +93,7 @@ import { parseSkillLine, SKILL_DEFAULT_TEXT, skillListing, skillTrustRequest, sk
 import { chatToolGroupOf } from '../loader/tools.js';
 import type { ChildSpec } from '../assistant/conversation-types.js';
 import type { HostServices } from '../runtime/services.js';
-import { daemonOnlyCommandNamed, daemonOnlyCommandRoute } from '../runtime/daemon-commands.js';
+import { DAEMON_ONLY_COMPLETION, daemonOnlyCommandNamed, daemonOnlyCommandRoute } from '../runtime/daemon-commands.js';
 import { commandClaims } from '../loader/command-claims.js';
 import { HOST_CHAT_COMMANDS } from '../config/commands.js';
 import { agentCompletions, agentListing, parseSubagentLine, stopTargetIndex, subagentLabel, subagentListing, tellTargetIndex, uniqueLabel } from '../assistant/subagent-command.js';
@@ -1418,10 +1418,29 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 : c.name === 'command'
                   // The name of a plugin command, then that command's own words — the same
                   // completions the flat form offered, now behind the class's one name.
+                  // The NAME completes from both lists the dispatcher reads: a client's
+                  // own command and a brain-only manifest's declared one, the latter
+                  // labelled with where it lives. One name, one row — a runnable command
+                  // keeps its name and its detail.
                   ? { ...c, complete: (before: string[]) => {
-                    if (!before.length) return pluginChatCommands().map(({ name, cmd }) => ({ value: name, label: cmd.description }));
-                    const hit = pluginChatCommands().find((p) => p.name === before[0]!.toLowerCase());
-                    if (!hit) return [];
+                    if (!before.length) {
+                      const runnable = pluginChatCommands().map(({ name, cmd }) => ({ value: name, label: cmd.description }));
+                      const seen = new Set(runnable.map((r) => r.value.toLowerCase()));
+                      const held: Array<{ value: string; label: string }> = [];
+                      for (const d of daemonOnlyDeclared()) {
+                        for (const one of d.commands) {
+                          const key = one.name.toLowerCase();
+                          if (!key || seen.has(key)) continue;
+                          seen.add(key);
+                          held.push({ value: one.name, label: DAEMON_ONLY_COMPLETION });
+                        }
+                      }
+                      return [...runnable, ...held];
+                    }
+                    // After a name, only a command this screen can run has words to offer:
+                    // a daemon-only one has no `complete` here, and none is faked.
+                    const hit = pluginCommandNamed(before[0]!);
+                    if (!hit?.cmd) return [];
                     const more = before.slice(1);
                     if (hit.cmd.complete) return hit.cmd.complete(more);
                     const values = hit.cmd.values;

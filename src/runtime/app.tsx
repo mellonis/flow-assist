@@ -1184,7 +1184,15 @@ export async function renderApp(
     // exits, `x` clears the cache, `b` opens the browser (no target in a
     // tracker-agnostic host — consumes the key, defers the URL to a tracker).
     // One completer for what is drawn and for what Tab does, so they cannot disagree.
-    const completeLine = (text: string) => completeCommand(text, commandRegistry as never, config, hostConfigSchema);
+    // A daemon-only name completes here too — from the same list the dispatch below
+    // resolves, labelled with the one shared sentence.
+    const completeLine = (text: string) => completeCommand(
+      text,
+      commandRegistry as never,
+      config,
+      hostConfigSchema,
+      (services as unknown as HostServices).daemonOnlyCommands?.() ?? [],
+    );
     // A line recalled from history: the caret after it, and the list marked
     // `fromHistory` (src/config/commandline.ts) — no list and no rest until a content
     // edit clears the mark; the Tab hint stays.

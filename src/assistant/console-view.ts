@@ -10,11 +10,11 @@
 // The command itself is kept WHOLE up to `VIEW_CAPS.command` — it is text someone
 // typed. A folded row that has no room for it is cut with `cutStep`, reserving space
 // for the outcome first, so the duration and how it ended stay on screen even when
-// the command does not fit; the open block never cuts it, wrapping it across its own
-// rows instead (`wrapCells`) — up to `VIEW_CAPS.commandRows`, past which the DISPLAY
-// (never the record, the journal or `/export`) shows a dim `… N more lines of the
-// command` row, so the command's own rows can never grow past the output's tail and
-// the outcome row. Open, it is the (possibly wrapped, possibly cut) command, the last
+// the command does not fit; the open block wraps it across its own rows instead
+// (`wrapCells`) — up to `VIEW_CAPS.commandRows`, past which the DISPLAY (never the
+// record, the journal or `/export`) shows a dim `… (+N more rows)` row, so the
+// command's own rows can never grow past the output's tail and the outcome row. Open,
+// it is the (possibly wrapped, possibly cut) command, the last
 // `ctx.lines` lines of output under a bar a drag never copies, and the same tail. The
 // tail says how it ended in words a person reads without decoding: ✓, ✗ with the code
 // (1 and 127 mean different things), stopped, timed out, or ✗ failed — the tool
@@ -206,11 +206,10 @@ export const renderConsole: ViewRenderer = (raw, ctx) => {
   const max = d.whole ? Math.max(1, all.length) : Math.max(1, ctx.lines);
   const cutN = all.length > max ? all.length - max : 0;
   const bar: ViewSpan = { text: '│ ', chrome: true, dim: true };
-  // The command is kept WHOLE in the RECORD, never cut with an ellipsis: it is
-  // wrapped across its own rows. But those rows are DISPLAY only and share the
-  // block's `VIEW_CAPS.rows` budget with the output and the outcome — so a 16 KiB
-  // command wrapped at a narrow width is itself capped at `VIEW_CAPS.commandRows`,
-  // past which it shows a dim `… N more lines of the command` row instead of
+  // The command is kept WHOLE in the RECORD and wrapped across its own rows. But those
+  // rows are DISPLAY only and share the block's `VIEW_CAPS.rows` budget with the output
+  // and the outcome — so a long command wrapped at a narrow width is itself capped at
+  // `VIEW_CAPS.commandRows`, past which it shows a dim `… (+N more rows)` row instead of
   // growing further; the journal and `/export` still write the command whole. The
   // interactive label rides the command's own last drawn row when there is room for
   // it there and nothing was cut, or gets a row of its own otherwise. A multi-line
@@ -224,7 +223,7 @@ export const renderConsole: ViewRenderer = (raw, ctx) => {
   const markerFits = marker.length > 0 && !cmdCutN && cellWidth(INTERACTIVE_LABEL) <= ctx.width - cellWidth(lastRow);
   const head: ViewLine[] = shownCmdRows.map((line, i): ViewLine =>
     i === shownCmdRows.length - 1 && markerFits ? [{ text: line }, ...marker] : [{ text: line }]);
-  if (cmdCutN) head.push([{ text: `… ${cmdCutN} more line${cmdCutN === 1 ? '' : 's'} of the command`, dim: true }]);
+  if (cmdCutN) head.push([{ text: `… (+${cmdCutN} more row${cmdCutN === 1 ? '' : 's'})`, dim: true }]);
   if (marker.length > 0 && !markerFits) head.push([{ text: INTERACTIVE_LABEL.trimStart(), dim: true }]);
   const body: ViewLine[] = [
     ...(cutN ? [[bar, { text: `… ${cutN} line${cutN === 1 ? '' : 's'} cut${ctx.moreKey ? ` · ${ctx.moreKey} for all` : ''}`, dim: true }]] : []),

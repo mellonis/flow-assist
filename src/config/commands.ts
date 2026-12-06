@@ -11,6 +11,8 @@
 // part of the host command registry; they move to the tracker plugin.
 
 import { hostConfigSchema } from './schema.js';
+import { DAEMON_ONLY_COMPLETION } from '../runtime/daemon-commands.js';
+import type { DaemonOnlyCommand } from '../loader/manifest-commands.js';
 import { cellWidth } from '../cells.js';
 import { shownValue } from './load.js';
 
@@ -442,7 +444,15 @@ export function completeWords(text: string, complete: ArgComplete): CompleteResu
 // `complete`, the word being typed is completed from it (completeWords), else the first
 // argument from its `values` (completeValues). The first command word is still the
 // ordinary completion.
-export function completeCommand(text: string, commands: Command[] = BASE_COMMANDS, config?: unknown, configSchema: any = hostConfigSchema): CompleteResult {
+export function completeCommand(
+  text: string,
+  commands: Command[] = BASE_COMMANDS,
+  config?: unknown,
+  configSchema: any = hostConfigSchema,
+  // A brain-only plugin's declared commands, from the same list the `:` dispatch
+  // resolves (src/runtime/app.tsx): this screen cannot run them, but it can name them.
+  daemonOnly: readonly DaemonOnlyCommand[] = [],
+): CompleteResult {
   const raw = String(text ?? '');
   const m = raw.match(/^(\S*)(?:\s([\s\S]*))?$/);
   const head = m![1];
@@ -480,8 +490,29 @@ export function completeCommand(text: string, commands: Command[] = BASE_COMMAND
     .filter(Boolean)
     .filter(n => n.toLowerCase().startsWith(lower))
     .sort((a: string, b: string) => a.localeCompare(b));
-  const best = matches.find(n => n.toLowerCase() !== lower) ?? matches[0] ?? '';
-  return { head, hasSpace, best, candidates: matches, details: detailsOf(matches, described) };
+  // A daemon-only name is offered BARE (`:srv`, the form the dispatch resolves) after the
+  // registered ones and by the same prefix filter, so a registered row never moves, never
+  // loses the Tab candidate, and an unknown word offers nothing at all; a name the
+  // registry already has keeps its own row. Its detail is the one honest sentence both
+  // completion surfaces share.
+  const known = new Set(matches.map(n => n.toLowerCase()));
+  const held: string[] = [];
+  for (const n of daemonOnly.flatMap(d => d.commands.map(c => c.name)).sort((a, b) => a.localeCompare(b))) {
+    const key = n.toLowerCase();
+    if (!n || known.has(key) || !key.startsWith(lower)) continue;
+    known.add(key);
+    held.push(n);
+  }
+  const best = matches.find(n => n.toLowerCase() !== lower) ?? matches[0] ?? held[0] ?? '';
+  const details = detailsOf(matches, described);
+  const labels: Record<string, string> = {};
+  for (const n of held) {
+    details[n] = DAEMON_ONLY_COMPLETION;
+    labels[n] = DAEMON_ONLY_COMPLETION;
+  }
+  // `labels` rides the inline hint (one candidate, no list); `details` the list row —
+  // both name the same sentence for a name this screen cannot run.
+  return { head, hasSpace, best, candidates: [...matches, ...held], details, ...(held.length ? { labels } : {}) };
 }
 
 // A command reduced to its "help mode": sorted by name, showing usage +
