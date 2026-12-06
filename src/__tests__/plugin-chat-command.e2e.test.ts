@@ -370,7 +370,7 @@ test('a plugin command named like a chat command is not taught as /command <name
 // plugin's own `commandMeta`), and both lists now name it with the truth instead of leaving
 // it out: `/srv` in the chat says it is daemon-only, `:srv` on the line says the same and
 // where the way out is — never a prefix that would do nothing.
-function brainOnlyDirs() {
+function brainOnlyDirs(commands = [{ name: 'srv', usage: 'srv [restart <name>]', description: 'The servers', chat: true }]) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-daemon-command-'));
   const available = path.join(root, 'plugins-available');
   const enabled = path.join(root, 'plugins-enabled');
@@ -380,7 +380,7 @@ function brainOnlyDirs() {
   fs.mkdirSync(dir);
   fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({
     name: 'srv', version: '0.1.0', hostApi: HOST_API, description: 'Servers, elsewhere',
-    commands: [{ name: 'srv', usage: 'srv [restart <name>]', description: 'The servers', chat: true }],
+    commands,
     brainOnly: true,
   }));
   // Its code would say so loudly: the client must run none of it.
@@ -436,5 +436,55 @@ test('/command with no name lists a daemon-only command as the daemon\'s', async
   await ui.press('return');
   await settle();
   expect(flat(frame(ui))).toContain('/command <name> [args…] — no plugin command is loaded here; the daemon holds /command srv — this screen cannot run it');
+  ui.app.unmount();
+});
+
+// The completion of `/command <…>`'s first word asks the SAME two lists the dispatcher
+// reads: the client's own commands and the brain-only manifests. A daemon-only name is
+// offered with the truth in its detail, and Tab takes the name — the argument after it
+// offers nothing, because this screen cannot run the command to have any.
+const DAEMON_LABEL = 'the daemon holds it — this screen cannot run it';
+
+test('/command completes a daemon-only plugin\'s command name', async () => {
+  const dirs = brainOnlyDirs();
+  const ui = await bootApp(new ScriptedModel(), 640, 30, undefined, {}, { dirs, role: 'client' });
+  await ui.press('F');
+  await ui.type('/command sr');
+  // The one candidate is inline: its honest detail says where the command lives.
+  expect(flat(frame(ui))).toContain(DAEMON_LABEL);
+  await ui.press('tab');
+  expect(frame(ui)).toContain('/command srv');
+  ui.app.unmount();
+});
+
+test('/command completes runnable and daemon-only names from one list', async () => {
+  // A runnable `srv` (the guest) and a brain-only plugin declaring `srv` and `sync`:
+  // the runnable name wins its own row and its own detail, and `sync` is the daemon's.
+  const dirs = brainOnlyDirs([
+    { name: 'srv', usage: 'srv [restart <name>]', description: 'The servers', chat: true },
+    { name: 'sync', usage: 'sync', description: 'Sync the servers', chat: true },
+  ]);
+  const ui = await bootApp(new ScriptedModel(), 640, 30, guest({ ran: [] }), {}, { dirs, role: 'client' });
+  await ui.press('F');
+  await ui.type('/command s');
+  const drawn = flat(frame(ui));
+  expect(drawn).toMatch(/srv +The servers/);
+  expect(drawn).toMatch(/sync +the daemon holds it — this screen cannot run it/);
+  // One `srv`, the runnable one: the daemon's same name is not a second row.
+  expect(drawn).not.toMatch(/srv +the daemon holds it/);
+  await ui.press('tab');
+  expect(frame(ui)).toContain('/command srv');
+  ui.app.unmount();
+});
+
+test('/command offers no argument after a daemon-only name — this screen cannot run it', async () => {
+  const dirs = brainOnlyDirs();
+  const ui = await bootApp(new ScriptedModel(), 640, 30, undefined, {}, { dirs, role: 'client' });
+  await ui.press('F');
+  // The manifest's `usage` names `restart`, but no `complete` lives on this side.
+  await ui.type('/command srv re');
+  expect(frame(ui)).toContain('/command srv re');
+  expect(flat(frame(ui))).not.toContain('restart');
+  expect(flat(frame(ui))).not.toContain(DAEMON_LABEL);
   ui.app.unmount();
 });
