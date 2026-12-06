@@ -37,6 +37,7 @@ import { collectContext, type ContextItem } from '../assistant/screen-context.js
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
+import { agentPluginsOf } from '../assistant/agent-plugins.js';
 import { setupBrainPlugins } from './brain-plugins.js';
 import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
 import { createServices, type StampedPluginEvent } from '../runtime/services.js';
@@ -207,6 +208,17 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // host side is the base services' own no-ops — nothing here draws.
     let hub: LocalBrainClient | null = null;
     const daemonServices = servicesForBrain(services as unknown as Record<string, unknown>, (text) => hub?.toast(text));
+    // The plugins that may offer agent files to the MODEL (skills and agents, listed in
+    // every prompt build): the brain reads them from the services this process holds. The
+    // App binds its own view of the same service (src/runtime/app.tsx) — here the loader
+    // has already done the filtering: `loadPlugins` hands only trusted, finished plugins,
+    // one it skipped is absent, so no untrusted list is left to run and the client's own
+    // disables stay its runtime choice (the same rule the remote screens door speaks).
+    (daemonServices as Record<string, unknown>).agentPlugins = () => agentPluginsOf(plugins, {
+      builtins: BUILTIN_PLUGINS,
+      disabled: new Set(),
+      untrusted: [],
+    });
     // A settings file changed outside the host is asked about in the chat before it is
     // applied: the daemon is the process that owns the file and the turns, so the guard
     // is armed here (`serve` starts it from `main`).
