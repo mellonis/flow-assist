@@ -72,11 +72,14 @@ test('the model\'s Command block names a plugin command\'s real form, and gives 
   });
   const block = s.promptBlock();
   expect(block).toContain('## Commands');
-  expect(block).toContain('- tracker:open — typed `:open` on the command line, `/open` in the chat — `open <what>` — open a board or card');
-  // A command the chat does not run has the `:` line's form only.
-  expect(block).toContain('- notes:note — typed `:note` on the command line — `note <text>` — save a note');
+  // The chat's one form for a plugin command is the `/command` class; the panel's `:name`
+  // is named beside it, never offered as a chat command.
+  expect(block).toContain('- tracker:open — `/command open [args]` in the chat, `:open` on the command panel — `open <what>` — open a board or card');
+  // A command the chat does not run has the panel's form only.
+  expect(block).toContain('- notes:note — `:note [args]` on the command panel — `note <text>` — save a note');
   expect(block).toContain("- mcp:mcp — daemon-only; the person's screen cannot run it (`mcp [restart <name>]` — MCP servers)");
-  // No form the screen cannot run, and nothing of a disabled plugin.
+  // No flat `/name` and no form the screen cannot run.
+  expect(block).not.toContain('`/open`');
   expect(block).not.toContain('`:mcp`');
   expect(block).not.toContain('`/mcp`');
   expect(block).not.toContain('hidden');

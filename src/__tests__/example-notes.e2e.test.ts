@@ -119,12 +119,12 @@ test('a notebook that cannot count answers: the line is RETURNED, and the `:` li
   ui.app.unmount();
 });
 
-test('/notebook counts them in the chat, as a note the model is never sent', async () => {
+test('/command notebook counts them in the chat, as a note the model is never sent', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'Hi.' }]);
   const { ui } = await boot(model);
   await ui.press('F');
-  await ui.type('/notebook');
+  await ui.type('/command notebook');
   await ui.press('return');
   await settle(10);
   expect(ui.backend.lastFrame).toContain('[notes] 1 note in notes.md');

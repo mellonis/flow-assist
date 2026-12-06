@@ -193,10 +193,10 @@ test('a server that answers 401 is not tried again: the reason names the token',
   }
 });
 
-// `/mcp` through the real chat: the panel lists the server, `d` turns it off — saved in
-// config.local.json, its tools gone from the next request — and `:mcp` says the same in a
-// line.
-test('/mcp lists the servers in a panel; d disables one at once, saved, and its tools leave the next request', async () => {
+// `/command mcp` through the real chat: the panel lists the server, `d` turns it off —
+// saved in config.local.json, its tools gone from the next request — and `:mcp` says the
+// same in a line.
+test('/command mcp lists the servers in a panel; d disables one at once, saved, and its tools leave the next request', async () => {
   const { default: buildMcpPlugin } = await import('../../plugins-available/mcp/src/index.ts');
   const { refreshToolRegistry } = await import('../loader/tools');
   const { hostStateDir } = await import('../config/load');
@@ -213,7 +213,7 @@ test('/mcp lists the servers in a panel; d disables one at once, saved, and its 
   await app.press('return');
   expect(app.backend.lastFrame).toContain('mcp: webstorm (http) connected · 2 tools');
   await app.press('F');
-  await app.type('/mcp');
+  await app.type('/command mcp');
   await app.press('return');
   expect(app.backend.lastFrame).toContain('MCP servers · 1');
   expect(app.backend.lastFrame).toContain('http · connected · 2 tools');

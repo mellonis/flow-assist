@@ -89,9 +89,9 @@ test('ui_open opens a plugin\'s entry screen, and the system prompt lists its sc
   const sys = systemOf(model, 0);
   expect(sys).toContain('## Screens');
   expect(sys).toContain('- tutor — lessons, one lesson · key H · open with ui_open("tutor"), open_lesson');
-  // The plugin's command is in the model's own list, in the form it is really typed.
+  // The plugin's command is in the model's own list, in the chat's one form.
   expect(sys).toContain('## Commands');
-  expect(sys).toContain('- tutor:lessons — typed `:lessons` on the command line, `/lessons` in the chat — `lessons [next]` — the Haskell lessons');
+  expect(sys).toContain('- tutor:lessons — `/command lessons [args]` in the chat, `:lessons` on the command panel — `lessons [next]` — the Haskell lessons');
   ui.app.unmount();
 });
 

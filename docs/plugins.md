@@ -502,7 +502,7 @@ cannot pass a confirmation, so `host.chatLLM` declines every write for it.
 ```ts
 commands: [{
   name: 'notebook', usage: 'notebook', description: 'Count the notes in the notebook',
-  chat: true,                         // `/notebook` in the chat too (below)
+  chat: true,                         // `/command notebook` in the chat too (below)
   run: (ctx) => (ctx.surface === 'chat' ? ctx.say?.(`${count()} notes`) : ctx.showMessage?.(`${count()} notes`)),
 }],
 keys: { notes: 'N' },                 // an action and its default binding
@@ -550,14 +550,19 @@ entry: ['notes'],                     // the key that leads in, on the start scr
   `complete: (w) => w.length === 0 ? ['restart', 'tools'] : w.length === 1 ? servers() : []`
   completes `restart <server>` in both places. Optional: a command without either
   completes its name and nothing more.
-- **A command can be the chat's too.** `chat: true` makes it `/name` in the chat as well
-  as `:name` on the command line. The chat's own commands keep their names — `/notes`
-  is the chat's, which is why the example's command is `notebook`. `run(ctx,
-  arg)` tells the two apart by `ctx.surface` — `'line'` or `'chat'`. On the `:` line
-  `ctx.showMessage(text)` is the one-line toast; in the chat `ctx.say(text)` puts a note
-  in the conversation — shown to the person, never sent to the model —
-  `ctx.error(text)` is the chat's error line, and a thrown error (or a rejected promise)
-  lands there too.
+- **A command can be the chat's too — through `/command`.** `chat: true` makes it
+  `/command <name> [args…]` in the chat, the chat's ONE form for a plugin's command;
+  `:name [args]` on the command line stays the host line's own form. There is no flat
+  `/name` for a plugin command (it used to be the chat's door, and being
+  indistinguishable from the chat's own `/notes`-style commands is what made the
+  wrong-prefix bug): typing `/name` for a known plugin command answers
+  `plugin commands run as /command <name> — try /command <name> …` and runs nothing.
+  The chat's own commands keep their names — `/notes` is the chat's, which is why the
+  example's command is `notebook`. `run(ctx, arg)` tells the two apart by `ctx.surface` —
+  `'line'` or `'chat'`. On the `:` line `ctx.showMessage(text)` is the one-line toast; in
+  the chat `ctx.say(text)` puts a note in the conversation — shown to the person, never
+  sent to the model — `ctx.error(text)` is the chat's error line, and a thrown error (or
+  a rejected promise) lands there too.
 - **In the chat a command may open a panel** in the conversation's place, as the
   session picker is drawn — a list with a cursor and keys of the plugin's own:
 
@@ -873,7 +878,7 @@ make('tutor', {
   dropped when it is left. That is about the turn and what its tools start: your
   component's renders and effects are never a session's work, whatever streams
   meanwhile, so a screen opened from an effect opens as if the person asked. Only a loaded plugin's screens open, and only while the person trusts it and has not disabled it; the host's
-  own panels — `:plugins`, `/mcp`, the session picker, the settings, the help, the log —
+  own panels — `:plugins`, the session picker, the settings, the help, the log —
   never do. A screen that opens while the chat covers the plugin's side (a window, the
   whole terminal) is said to be behind the chat.
 - **`ui_open(plugin)` is the model's.** A core tool — a read, no y/n — that opens a

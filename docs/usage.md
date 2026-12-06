@@ -1370,14 +1370,25 @@ a value you type at a prompt that shows it back — is part of the recording: it
 to the assistant and is saved with the session (a password prompt echoes nothing).
 Like `!`, it is refused while an answer is coming.
 
+## A plugin's commands: `/command`
+
+`/command <name> [args…]` in the chat is the one chat form of a plugin's command — a
+command the plugin marks for the chat (`chat: true`), e.g. `/command mcp restart sentry`.
+The command line's own `:name [args]` is unchanged and is what a plugin's command panel
+runs. A flat `/name` is not a command: typing one a plugin knows answers `plugin commands
+run as /command <name> — try /command <name> …` and runs nothing, so the chat's own
+commands (`/notes`, `/compact`) and a plugin's can never be mistaken for one another.
+`/command` alone lists the plugin commands there are; one the daemon holds — a brain-only
+plugin's — is named as such and cannot be run from here.
+
 ## MCP servers: the daemon's
 
 The `mcp` plugin is daemon-only (`"brainOnly": true` in its manifest): the TUI never loads
-it, so its servers, its tools and the command that manages them are the daemon's. In the
-chat and on the `:` line the command is named as a daemon-only plugin's command and both
-say this screen cannot run it — never a form like `/mcp` or `:mcp` that would only come
-back `unknown command`. That is the contract, not a fault: the command's `run` closes over
-the server manager the daemon holds, and the daemon has no command surface of its own.
+it, so its servers, its tools and the command that manages them are the daemon's. The
+chat's `/command mcp` and the `:` line's `:mcp` both name it as a daemon-only plugin's
+command and say this screen cannot run it — never a form that would only come back
+`unknown command`. That is the contract, not a fault: the command's `run` closes over the
+server manager the daemon holds, and the daemon has no command surface of its own.
 
 What you set from here is the disk: `flow-assist config set plugins.mcp.servers.<name>
 …` (`enabled`, a `url` or a `command`, `headers`, `env`), then `flow-assist serve

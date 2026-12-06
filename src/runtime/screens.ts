@@ -247,9 +247,11 @@ function screensBlockOf(d: ScreenRuleDeps & { keys: Record<string, string[]> }):
 }
 
 // `## Commands` — a plugin's command METADATA and the form each is typed in, never its
-// code. A brain-only plugin's `run` closes over what the DAEMON holds and no screen of the
-// person's can call it, so its line names that and gives NO typed form: a made-up one
-// (`/mcp`) is exactly what the model used to recommend, and the person then typed it.
+// code. The chat's door to a plugin command is ONE named class, `/command <name> [args…]`
+// (the flat `/name` is not a command — it reads as the chat's own); the command panel's
+// `:name` is the host line's own form and is named beside it. A brain-only plugin's `run`
+// closes over what the DAEMON holds and no screen of the person's can call it, so its line
+// names that and gives NO typed form.
 function commandsBlockOf(d: ScreenRuleDeps): string {
   const { usable } = screenRules(d);
   const lines: string[] = [];
@@ -259,7 +261,9 @@ function commandsBlockOf(d: ScreenRuleDeps): string {
       const what = [c.usage ? `\`${c.usage}\`` : '', c.description ?? ''].filter(Boolean).join(' — ');
       lines.push(p.brainOnly
         ? `- ${p.name}:${c.name} — daemon-only; the person's screen cannot run it${what ? ` (${what})` : ''}`
-        : `- ${p.name}:${c.name} — typed \`:${c.name}\` on the command line${c.chat ? `, \`/${c.name}\` in the chat` : ''}${what ? ` — ${what}` : ''}`);
+        : c.chat
+          ? `- ${p.name}:${c.name} — \`/command ${c.name} [args]\` in the chat, \`:${c.name}\` on the command panel${what ? ` — ${what}` : ''}`
+          : `- ${p.name}:${c.name} — \`:${c.name} [args]\` on the command panel${what ? ` — ${what}` : ''}`);
     }
   }
   if (!lines.length) return '';
@@ -268,7 +272,7 @@ function commandsBlockOf(d: ScreenRuleDeps): string {
   if (kept.length < lines.length) kept.push(`- +${lines.length - kept.length} more commands`);
   return [
     '## Commands',
-    'The person\'s own commands — they type them; you never run one, and never present one as a step you took. Name one only in the form written here. The chat\'s own `/…` commands are not listed; never invent one.',
+    'The person\'s own commands — they type them; you never run one, and never present one as a step you took. Name one only in the form written here. A plugin command in the chat is `/command <name> [args…]`, never `/<name>`; the chat\'s own `/…` commands are not listed, so never invent one.',
     ...kept,
   ].join('\n');
 }

@@ -36,35 +36,38 @@ makes to a server that dropped meanwhile is answered `<name> is not connected �
 retrying in N s`.
 
 A 401 or a 403 is not tried again: that is the token, not the network, and trying again
-would only be refused again. The reason says so; fix the token, then `/mcp restart
-<name>`.
+would only be refused again. The reason says so; fix the token, then restart it (the
+command is `:mcp restart <name>` on the command line, `/command mcp restart <name>` in a
+host where the plugin loads on the person's side).
 
-## `/mcp` — the servers, from the chat
+## The `mcp` command — the servers
 
 **In the shipped host this plugin is daemon-only** (`"brainOnly": true`), and its command
-is the daemon's alone: the chat and the `:` line name it as a daemon-only plugin's command
-and say the screen cannot run it (`docs/usage.md`, "MCP servers"). What follows is the
-command's own contract — its behaviour wherever it is run, and its reference.
+is the daemon's alone: the chat's `/command mcp` and the `:` line's `:mcp` both name it as
+a daemon-only plugin's command and say the screen cannot run it (`docs/usage.md`, "MCP
+servers"). What follows is the command's own contract — its behaviour wherever it is run,
+and its reference.
 
-`/mcp` in the chat lists the servers in the conversation's place — each one's name,
+In a host that loads the plugin on the person's side, the chat runs it as
+`/command mcp …` — the servers in the conversation's place, each one's name,
 transport (`http` or `stdio`), state (`connected · 23 tools`, `failed — HTTP 502 ·
 retrying in 12 s`, `disabled`) and how many of its tools run without asking — with keys:
 `d` disables or enables the one under the cursor, `r` restarts it, `t` lists its tools,
 Esc closes. `:mcp` on the command line says the same in one line (each server in the
 log too).
 
-    /mcp disable <name> [--session]   off at once — its tools gone, a command's process stopped
-    /mcp enable <name> [--session]    on again, connected now
-    /mcp restart <name>               try now; the backoff starts over
-    /mcp add <name> <url>             a new HTTP server
-    /mcp add <name> <command> [args…] a new server started as a command (split on spaces, no shell)
-    /mcp remove <name>                out of config.local.json and this run
-    /mcp tools <name>                 its tools, the read-only ones marked
+    /command mcp disable <name> [--session]    off at once — its tools gone, a command's process stopped
+    /command mcp enable <name> [--session]     on again, connected now
+    /command mcp restart <name>                try now; the backoff starts over
+    /command mcp add <name> <url>              a new HTTP server
+    /command mcp add <name> <command> [args…]  a new server started as a command (split on spaces, no shell)
+    /command mcp remove <name>                 out of config.local.json and this run
+    /command mcp tools <name>                  its tools, the read-only ones marked
 
 `disable`, `enable`, `add` and `remove` write `config.local.json` as `config set`
 does (`plugins.mcp.servers.<name>.enabled`, the server's whole entry); `--session`
 keeps the change for this run only. A server set in `config.json` is removed there, by
-hand — `/mcp disable` turns it off meanwhile. A call the assistant makes to a server's
+hand — `:mcp disable` turns it off meanwhile. A call the assistant makes to a server's
 tool after it went — from a step it began before — is told why: disabled, not connected
 and when it is tried next, or removed by you. `headers` and `env` are never taken
 from the chat: they hold tokens, and what is typed in the chat is kept in its history
@@ -85,7 +88,7 @@ A server is reached one of two ways, and exactly one: `url` or `command`.
 | `env` | environment for the server's process, on top of the assistant's own; `${VAR}` is taken from the environment here too |
 | `trusted` | `true` — you believe THIS SERVER's own read-only claims: a tool with `readOnlyHint: true` runs without asking |
 | `readOnly` | YOUR OWN list of this server's tools you have checked and call read-only, by the name the server gives them — each runs without asking. It needs no `trusted`, and it is the only thing that helps a server which makes no claims at all |
-| `enabled` | `false` — keep the entry, do not connect (`/mcp disable <name>` sets it) |
+| `enabled` | `false` — keep the entry, do not connect (`:mcp disable <name>` sets it) |
 | `connectTimeoutMs` | the handshake and the tool list, default 1500 — how long a first attempt may take before the server counts as not there (the app does not wait for it; a one-shot prompt does, at most this much) |
 | `timeoutMs` | a tool call, default 60000 |
 

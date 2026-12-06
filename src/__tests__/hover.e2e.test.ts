@@ -246,7 +246,7 @@ test('a command panel\'s rows: the one under the pointer is underlined, and a cl
   } as never)] as never[];
   const ui = await bootApp(new ScriptedModel(), 110, 30, guest);
   await ui.press('F');
-  await ui.type('/srv');
+  await ui.type('/command srv');
   await ui.press('return');
   await settle(4);
   expect(ui.backend.lastFrame).toContain('Servers');
