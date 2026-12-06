@@ -177,7 +177,10 @@ line by itself while a candidate is left to complete — one is a row of its own
 what matched — one row per candidate: its name, and what it is when that is known — a
 command's description, a config key's value (or its default) and meaning, an agent's
 description with `recorded`, `unrecorded` or `changed since recorded`, a skill's
-description, a session's title. A directory ends in `/`. A long detail is cut to the
+description, a session's title. A directory ends in `/`. A path's row and the hint
+beside the line name the segment being chosen — the candidate's last segment, with the
+`/` a directory keeps — and ⇥ inserts the candidate whole, the full path. A long detail
+is cut to the
 width, and a value at a secret-looking key (a token, a key, a header) is shown masked,
 as the config-change lines show it.
 

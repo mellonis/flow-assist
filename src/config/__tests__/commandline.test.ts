@@ -112,7 +112,7 @@ test('one candidate left to complete opens the list; a held one or none does not
   // is — while the rest of the word stays the line's ghost.
   const one = openList('he', newListState(), complete);
   expect(one).toMatchObject({ selected: 'help', ghost: 'lp', height: 1, count: '' });
-  expect(one!.rows).toEqual([{ value: 'help', detail: 'List the commands' }]);
+  expect(one!.rows).toEqual([{ value: 'help', name: 'help', detail: 'List the commands' }]);
   // A line that already holds its only candidate has nothing to choose and nothing to
   // complete: the list would only show the line itself.
   expect(openList('help', newListState(), complete)).toBeNull();
@@ -245,7 +245,7 @@ test('the completion popup shrinks with fewer variants', () => {
 test('a row carries its detail, or its label when it has no detail', () => {
   const c = (text: string): CompleteResult => ({ head: text, hasSpace: true, best: 'a', candidates: ['a', 'b', 'c'], details: { a: 'detail a' }, labels: { b: 'label b' } });
   expect(openList('x', newListState(), c)!.rows).toEqual([
-    { value: 'a', detail: 'detail a' }, { value: 'b', detail: 'label b' }, { value: 'c', detail: '' },
+    { value: 'a', name: 'a', detail: 'detail a' }, { value: 'b', name: 'b', detail: 'label b' }, { value: 'c', name: 'c', detail: '' },
   ]);
 });
 
@@ -260,7 +260,7 @@ test('with a list open the line is drawn with the selected rest and the label, n
   // rest there.
   const one = lineViewWithList('he', 2, null, newListState(), (t) => completeCommand(t, BASE_COMMANDS, {}));
   expect(one.view).toEqual({ caret: 2, ghost: 'lp', label: '', others: [] });
-  expect(one.list).toMatchObject({ rows: [{ value: 'help', detail: 'List the commands' }], selected: 'help', ghost: 'lp', height: 1 });
+  expect(one.list).toMatchObject({ rows: [{ value: 'help', name: 'help', detail: 'List the commands' }], selected: 'help', ghost: 'lp', height: 1 });
 });
 
 test('the list and its ghost hold only while the caret is at the end of the line', () => {
@@ -305,6 +305,24 @@ test('a recalled line offers no list and no rest, but keeps the Tab hint', () =>
   const edited = lineViewWithList('item0', 5, null, st, two);
   expect(edited.list?.total).toBe(2);
   expect(edited.view.ghost).toBe('0');
+});
+
+test('the hint names a candidate as its row does, and a completer that names none keeps its full text', () => {
+  // The `names` map is one source of display truth: the row and the hint read it — the
+  // hint shows the row's name with the candidate's label after it. A completer that
+  // names none (its candidates may come from several directories) keeps the value whole.
+  const c = (text: string): CompleteResult => ({
+    head: text.split(' ').at(-1)!, hasSpace: true, best: '../../ports/dpa/',
+    candidates: ['../../ports/dpa/', '../../ports/fe/'],
+    names: { '../../ports/dpa/': 'dpa/', '../../ports/fe/': 'fe/' },
+    labels: { '../../ports/fe/': 'the fe tree' },
+  });
+  expect(lineView('x ../..', 8, null, c).others).toEqual(['fe/ the fe tree']);
+  const unnamed = (text: string): CompleteResult => {
+    const r = c(text);
+    return { head: r.head, hasSpace: r.hasSpace, best: r.best, candidates: r.candidates, labels: r.labels };
+  };
+  expect(lineView('x ../..', 8, null, unnamed).others).toEqual(['../../ports/fe/ the fe tree']);
 });
 
 test('a draw or a key runs the completer once for the line', () => {

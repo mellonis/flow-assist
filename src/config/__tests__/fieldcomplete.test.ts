@@ -155,19 +155,64 @@ test('a slash command is offered with its description; an argument value with it
   const { openList, newListState } = await import('../commandline');
   const described = [{ name: 'compact', description: 'fold it' }, { name: 'copy' }, ...defs.slice(3)];
   const rowsOf = (text: string) => openList(text, newListState(), (t) => completeSlash(t, described))!.rows;
-  expect(rowsOf('/co')).toEqual([{ value: 'compact', detail: 'fold it' }, { value: 'copy', detail: '' }]);
+  expect(rowsOf('/co')).toEqual([{ value: 'compact', name: 'compact', detail: 'fold it' }, { value: 'copy', name: 'copy', detail: '' }]);
   // `/resume`'s sessions carry their titles; an agent its description and mark.
-  expect(rowsOf('/resume ')).toEqual([{ value: '1', detail: 'hello there' }, { value: '2', detail: 'fix the tests' }]);
+  expect(rowsOf('/resume ')).toEqual([{ value: '1', name: '1', detail: 'hello there' }, { value: '2', name: '2', detail: 'fix the tests' }]);
   const agents = [{ name: 'subagent', complete: () => [{ value: '@a', label: 'does a · recorded' }, { value: '@b', label: 'does b · changed since recorded' }] }];
   expect(openList('/subagent @', newListState(), (t) => completeSlash(t, agents))!.rows).toEqual([
-    { value: '@a', detail: 'does a · recorded' }, { value: '@b', detail: 'does b · changed since recorded' },
+    { value: '@a', name: '@a', detail: 'does a · recorded' }, { value: '@b', name: '@b', detail: 'does b · changed since recorded' },
   ]);
 });
 
 test('a path is offered by name alone, a directory ending in a slash', async () => {
   const { openList, newListState } = await import('../commandline');
   const list = openList('ls s', newListState(), (t) => completePath(t, deps))!;
-  expect(list.rows).toEqual([{ value: 'sandbox/', detail: '' }, { value: 'snake-project/', detail: '' }]);
+  expect(list.rows).toEqual([{ value: 'sandbox/', name: 'sandbox/', detail: '' }, { value: 'snake-project/', name: 'snake-project/', detail: '' }]);
+});
+
+test('a path row names the segment being chosen; the value stays the full path', async () => {
+  const { openList, newListState } = await import('../commandline');
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-rows-')));
+  for (const d of ['ports/dpa', 'ports/frontend-packages']) fs.mkdirSync(path.join(root, d), { recursive: true });
+  fs.writeFileSync(path.join(root, 'ports', 'README.md'), '');
+  const walk = path.join(root, 'work', 'deep');
+  fs.mkdirSync(walk, { recursive: true });
+  const real: PathDeps = { cwd: walk, roots: [], home: root, list: listDirectory, real: realOf };
+  const rowsOf = (text: string, deps: PathDeps = real) => openList(text, newListState(), (t) => completePath(t, deps))!.rows;
+  // A `/cd ../../ports/` listing: every row repeats none of the stem before it — it
+  // names only the segment being chosen — and its value is the full path.
+  expect(rowsOf('cd ../../ports/')).toEqual([
+    { value: '../../ports/README.md', name: 'README.md', detail: '' },
+    { value: '../../ports/dpa/', name: 'dpa/', detail: '' },
+    { value: '../../ports/frontend-packages/', name: 'frontend-packages/', detail: '' },
+  ]);
+  // A take inserts the value whole — the display name never reaches the line.
+  expect(lineTab('cd ../../ports/d', null, (t) => completePath(t, real)).input).toBe('cd ../../ports/dpa/');
+  // One candidate left is one row of the panel, naming its segment like any row.
+  expect(rowsOf('cat ../../ports/R')).toEqual([{ value: '../../ports/README.md', name: 'README.md', detail: '' }]);
+  // And a candidate the word names with no directory before it names itself: the row's
+  // display name equals its value.
+  expect(rowsOf('cat R', { ...real, cwd: path.join(root, 'ports') })).toEqual([{ value: 'README.md', name: 'README.md', detail: '' }]);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('the hint beside the line names the segments too — walking, and after Esc', async () => {
+  const { openList, newListState, listKey, lineViewWithList } = await import('../commandline');
+  const complete = (t: string) => completePath(t, deps);
+  // `ls /w/` lists four entries under the stem `/w/`; the hint names their segments.
+  expect(lineView('ls /w/', 6, null, complete).others).toEqual(['a\\ b.txt', 'sandbox/', 'snake-project/']);
+  // A walk keeps the hint on the candidates left, named the same way.
+  const first = lineTab('ls /w/', null, complete);
+  expect(first.input).toBe('ls /w/README.md');
+  expect(lineView(first.input, first.input.length, first.walk, complete).others).toEqual(['a\\ b.txt', 'sandbox/', 'snake-project/']);
+  // Esc closes the rows and keeps the hint — a Tab that rewrites the line is never
+  // silent — still naming the segments.
+  const st = newListState();
+  expect(openList('ls /w/', st, complete)).not.toBeNull();
+  listKey('ls /w/', st, { name: 'escape' }, complete);
+  const shut = lineViewWithList('ls /w/', 6, null, st, complete);
+  expect(shut.list).toBeNull();
+  expect(shut.view.others).toEqual(['a\\ b.txt', 'sandbox/', 'snake-project/']);
 });
 
 test('a fully-typed argument holds its only value: no list, while one left to complete is one row', async () => {

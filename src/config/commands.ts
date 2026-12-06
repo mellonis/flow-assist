@@ -378,6 +378,14 @@ export type CompleteResult = {
   hasSpace: boolean;
   best: string;
   candidates: string[];
+  // What the list row and the tab-walk hint NAME for a candidate, by candidate — absent
+  // when both name its value. A path names its last segment (the segment being chosen):
+  // its candidates are one directory's entries, and a directory holds no two entries of
+  // one name, so the short name is never ambiguous while `value` stays the full path for
+  // a take to insert. A completer whose candidates can come from several directories
+  // leaves this absent — there a short name could name two candidates — and its rows
+  // and hint name their value whole.
+  names?: Record<string, string>;
   // A word said beside a candidate (a session's title beside its number), by
   // candidate; absent when no candidate has one.
   labels?: Record<string, string>;

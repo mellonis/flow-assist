@@ -3,7 +3,9 @@
 // way a shell completes one. Both answer in `CompleteResult`, so the field draws and
 // takes them through the `:` line's own functions (./commandline.ts): the untyped rest
 // after the caret, and the candidates that match as the list over the line — a lone
-// one left to complete is a row of its own.
+// one left to complete is a row of its own. A path's row and the tab-walk hint name
+// its last segment (the segment being chosen); the value is the full path, what a take
+// inserts.
 //
 // Pure: the directory listing and the real-path check are injected (`PathDeps`), so
 // the tests use a tree of their own and the chat hands in the filesystem.
@@ -96,15 +98,25 @@ export function completePath(text: string, deps: PathDeps): CompleteResult {
   if (!allowed(deps.real(absDir), deps.roots)) return NONE(word);
   const entries = deps.list(absDir);
   if (!entries) return NONE(word);
+  // A row names the segment being chosen — the entry's own name with the `/` a
+  // directory keeps — while the value is the full path under the typed word, what a
+  // take inserts (`CompleteResult.names` holds why that name is never ambiguous, and
+  // who leaves the map off).
+  const names: Record<string, string> = {};
   const candidates = entries
     .filter((e) => e.name.startsWith(base) && (base.startsWith('.') || !e.name.startsWith('.')))
     .filter((e) => !deps.dirsOnly || e.dir)
     .filter((e) => !e.link || allowed(deps.real(path.join(absDir, e.name)), deps.roots))
     // Plain code-unit order, as `ls` sorts in the C locale — the same on every machine.
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-    .map((e) => `${dirPart}${escapeName(e.name)}${e.dir ? '/' : ''}`);
+    .map((e) => {
+      const name = `${escapeName(e.name)}${e.dir ? '/' : ''}`;
+      const value = `${dirPart}${name}`;
+      names[value] = name;
+      return value;
+    });
   const best = candidates.find((c) => c !== word) ?? candidates[0] ?? '';
-  return { head: word, hasSpace: true, best, candidates };
+  return { head: word, hasSpace: true, best, candidates, names };
 }
 
 // The filesystem's listing for `PathDeps.list`: a link counts as a directory when

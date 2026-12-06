@@ -35,8 +35,8 @@ export interface LineView {
   // What the offered candidate's label says (a session's title beside its number);
   // '' when it has none.
   label: string;
-  // The other candidates, named beside it — each with its label after it, when it
-  // has one.
+  // The other candidates, named as their rows are (a path's by its segment) — each
+  // with its label after it, when it has one.
   others: string[];
 }
 
@@ -48,7 +48,8 @@ const stemOf = (input: string, head: string) => input.slice(0, input.length - he
 
 const walking = (input: string, walk: TabWalk | null): walk is TabWalk => !!walk && walk.shown === input;
 
-const named = (c: string, labels: Record<string, string> | undefined) => (labels?.[c] ? `${c} ${labels[c]}` : c);
+const named = (c: string, labels: Record<string, string> | undefined, names: Record<string, string> | undefined) =>
+  (labels?.[c] ? `${names?.[c] ?? c} ${labels[c]}` : names?.[c] ?? c);
 
 // A caret past either end of the line is the line's own end: the views are total
 // whatever the line's text did to the caret.
@@ -64,13 +65,13 @@ export function lineView(input: string, caret: number, walk: TabWalk | null, com
     const all = comp.candidates;
     if (all.length > 1) {
       const pick = walk.idx % all.length;
-      return { caret: at, ghost: '', label: comp.labels?.[all[pick]!] ?? '', others: all.filter((_, i) => i !== pick).map((c) => named(c, comp.labels)) };
+      return { caret: at, ghost: '', label: comp.labels?.[all[pick]!] ?? '', others: all.filter((_, i) => i !== pick).map((c) => named(c, comp.labels, comp.names)) };
     }
   }
   const comp = complete(input);
   const fits = comp.best && comp.best.toLowerCase().startsWith(comp.head.toLowerCase()) && input.endsWith(comp.head);
   const ghost = fits && at === input.length ? comp.best.slice(comp.head.length) : '';
-  return { caret: at, ghost, label: fits ? comp.labels?.[comp.best] ?? '' : '', others: comp.candidates.filter((c) => c !== comp.best).map((c) => named(c, comp.labels)) };
+  return { caret: at, ghost, label: fits ? comp.labels?.[comp.best] ?? '' : '', others: comp.candidates.filter((c) => c !== comp.best).map((c) => named(c, comp.labels, comp.names)) };
 }
 
 export function lineTab(input: string, walk: TabWalk | null, complete: Complete): { input: string; walk: TabWalk | null } {
@@ -108,7 +109,9 @@ export const LIST_ROWS = 8;
 export interface ListState { text: string; sel: number; moved: boolean; closed: boolean; fromHistory: boolean }
 export const newListState = (): ListState => ({ text: '', sel: -1, moved: false, closed: false, fromHistory: false });
 
-export interface ListRow { value: string; detail: string }
+// `value` is the full candidate — what a take inserts; `name` is what the row SHOWS: a
+// path row names its last segment (the segment being chosen), every other row its value.
+export interface ListRow { value: string; name: string; detail: string }
 export interface CompletionList {
   // The rows in view, at most `LIST_ROWS`, scrolled around the selection.
   rows: ListRow[];
@@ -134,7 +137,9 @@ export interface CompletionList {
 // already holds its own only one, a line the completion does not end, one closed by
 // Esc, or one recalled from history. Reading
 // it syncs `state` to the line — a changed line forgets the selection and the Esc — so it
-// is safe to call from both the drawing and the keys.
+// is safe to call from both the drawing and the keys. Each row names its candidate as
+// the completer names it: a path row names its last segment, and its value stays the
+// full path a take inserts.
 export function openList(input: string, state: ListState, complete: Complete): CompletionList | null {
   if (state.text !== input) { state.text = input; state.sel = -1; state.moved = false; state.closed = false; }
   const shut = () => { state.moved = false; return null; };
@@ -153,7 +158,7 @@ export function openList(input: string, state: ListState, complete: Complete): C
   const fits = selected.toLowerCase().startsWith(comp.head.toLowerCase());
   const more = all.length > LIST_ROWS;
   return {
-    rows: shown.map((value) => ({ value, detail: comp.details?.[value] ?? comp.labels?.[value] ?? '' })),
+    rows: shown.map((value) => ({ value, name: comp.names?.[value] ?? value, detail: comp.details?.[value] ?? comp.labels?.[value] ?? '' })),
     at: state.sel - start,
     total: all.length,
     number: state.sel + 1,
