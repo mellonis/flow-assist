@@ -5,6 +5,29 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **A fresh run's chat starts clean.** The first chat of every run is a new session —
+  nothing is quietly continued behind your back. The sessions before it stay on the
+  list and are picked deliberately: `/resume`, or the `/sessions` picker (or `^s`),
+  each row saying what the session was doing and when it last moved. A start also says
+  what waits — how many of this project's sessions there are, or where another
+  project's are. The `sessions.resume` setting is gone: a value of it left in a
+  settings file does nothing.
+
+- **The chat says where it is.** Every open — a fresh one and a switch alike — draws
+  one quiet note line at the top of the conversation: the project's directory, the
+  shell's directory when the work moved elsewhere, and, back in a session, its title
+  and when it last moved. The line is shown to you and is never sent anywhere.
+
+- **The model is told where its instructions came from.** The project instructions a
+  request carries now open with their own frame: the shell's working directory and the
+  `AGENTS.md` files absorbed, in read order — so the assistant states its composition
+  instead of guessing at its past.
+
+- **The diff panel belongs to its session.** The working-tree panel keeps its place —
+  the cursor, the folded files, the review marks — with the session it was made in and
+  brings it back when that session returns; none of it leaks into another session.
+  Opening `/diff` after a switch reads the session's own working directory at once.
+
 - **A path's completion rows name the segment being chosen.** A row of the completion
   panel over a path — the word being typed in `!` mode, `/cd`'s argument — names the
   entry of the directory being listed (`dpa/`, `frontend-packages/`, `README.md`) and
