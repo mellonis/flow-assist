@@ -134,9 +134,10 @@ test('completion is inline and the screen does not jump while typing', async () 
   // up, and the typed line keeps its own: the panel moves nothing.
   expect(lineY()).toBe(y0);
   expect(rowsOf().findIndex((r) => r.includes('╭──╮'))).toBe(logoY0);
-  // Tab takes it.
+  // Tab takes it: the line holds its only candidate now, and the panel goes.
   await ui.press('tab');
   expect(rowsOf()[lineY()]).toContain(': help');
+  expect(ui.backend.lastFrame).not.toContain('List the commands');
   await ui.press('return');
   await settle();
   expect(ui.backend.lastFrame).toMatch(/help|commands/i);

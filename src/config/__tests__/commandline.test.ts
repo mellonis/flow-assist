@@ -107,20 +107,29 @@ const many = (count: number) => (text: string): CompleteResult => {
   return { head, hasSpace: true, best: candidates.find((c) => c !== head) ?? candidates[0] ?? '', candidates, details: { item01: 'the second' } };
 };
 
-test('the list opens at one candidate and not at none', () => {
+test('one candidate left to complete opens the list; a held one or none does not', () => {
   // The one candidate that matches is a row of its own — what matched and what it
   // is — while the rest of the word stays the line's ghost.
   const one = openList('he', newListState(), complete);
   expect(one).toMatchObject({ selected: 'help', ghost: 'lp', height: 1, count: '' });
   expect(one!.rows).toEqual([{ value: 'help', detail: 'List the commands' }]);
-  // The word typed in full keeps its row too — nothing is left to ghost — while it
-  // still matches.
-  expect(openList('help', newListState(), complete)).toMatchObject({ selected: 'help', ghost: '', height: 1 });
-  // A walk that narrows the candidates keeps opening the rows that remain.
+  // A line that already holds its only candidate has nothing to choose and nothing to
+  // complete: the list would only show the line itself.
+  expect(openList('help', newListState(), complete)).toBeNull();
+  // Several candidates leave something to walk — the line's own word among them keeps
+  // the list open.
+  const both = (text: string): CompleteResult => {
+    const head = text.split(' ').at(-1)!;
+    return { head, hasSpace: true, best: ['he', 'help'].find((c) => c !== head) ?? 'he', candidates: ['he', 'help'] };
+  };
+  expect(openList('x he', newListState(), both)).toMatchObject({ total: 2, selected: 'help' });
+  expect(openList('x help', newListState(), both)).toMatchObject({ total: 2, selected: 'he' });
+  // A walk that narrows the candidates opens the rows that remain, and the word typed
+  // in full takes the list away with its last one.
   const c = many(12);
   expect(openList('x item0', newListState(), c)?.total).toBe(10);
   expect(openList('x item1', newListState(), c)?.total).toBe(2);
-  expect(openList('x item11', newListState(), c)).toMatchObject({ total: 1, number: 1, selected: 'item11', ghost: '', height: 1, count: '' });
+  expect(openList('x item11', newListState(), c)).toBeNull();
   // No candidate left is no list.
   expect(openList('x zzz', newListState(), c)).toBeNull();
   // An empty line offers nothing.
@@ -217,12 +226,11 @@ test('the completion popup shrinks with fewer variants', () => {
   expect(openList('x item', st, c)!.height).toBe(LIST_ROWS + 1);
   // Two candidates left: the popup hugs them, with no rows of air under the input.
   expect(openList('x item1', st, c)!.height).toBe(2);
-  // One candidate left: the one row it needs.
-  expect(openList('x item11', st, c)!.height).toBe(1);
   // Growing again still works.
   expect(openList('x item', st, c)!.height).toBe(LIST_ROWS + 1);
-  // A line with no candidate left closes it; reopening takes the count it has then.
-  expect(openList('x zzz', st, c)).toBeNull();
+  // The word typed in full has nothing left to offer — no list — and reopening takes
+  // the count the candidates have then.
+  expect(openList('x item11', st, c)).toBeNull();
   expect(openList('x item1', st, c)!.height).toBe(2);
 });
 

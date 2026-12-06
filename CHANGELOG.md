@@ -5,10 +5,11 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
-- **The completion panel lists its one candidate too.** With one match — in the chat's
-  field and on the `:` line alike — the panel opens its one row and shows what matched
-  and its description where it used to stay hidden behind the inline rest; ⇥ takes it,
-  and the row goes when no candidate is left. The panel floats over the rows above the
+- **The completion panel lists its one candidate too.** With one match left to
+  complete — in the chat's field and on the `:` line alike — the panel opens its one row
+  and shows what matched and its description where it used to stay hidden behind the
+  inline rest; ⇥ takes it, and the row goes when no candidate is left or the line holds
+  its only one whole. The panel floats over the rows above the
   input row and moves none of them: what it covers comes back exactly where it was.
 
 - **`config set` no longer starts the plugin whose key it validates.** A plugin exports

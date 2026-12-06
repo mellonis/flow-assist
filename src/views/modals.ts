@@ -274,7 +274,7 @@ interface Completion {
   ghost: string;
   label?: string;
   others: string[];
-  // The candidates as a list over the field, whenever one or more match.
+  // The candidates as a list over the field, while one is left to complete.
   list?: CompletionList | null;
 }
 

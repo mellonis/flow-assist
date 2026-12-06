@@ -173,8 +173,8 @@ The field and the `:` line complete what you type: a `/command` and its argument
 `:command`, a `config` key and its value, an `@agent` after `/subagent`, a skill after
 `/skill`, and in shell mode and after `/cd` a path. The part of the offered word not
 typed yet is drawn dim after the caret and ⇥ takes it. A list opens over the
-line by itself for the candidates that match — one is a row of its own, naming what
-matched — one row per candidate: its name, and what it is when that is known — a
+line by itself while a candidate is left to complete — one is a row of its own, naming
+what matched — one row per candidate: its name, and what it is when that is known — a
 command's description, a config key's value (or its default) and meaning, an agent's
 description with `recorded`, `unrecorded` or `changed since recorded`, a skill's
 description, a session's title. A directory ends in `/`. A long detail is cut to the
@@ -191,7 +191,8 @@ as the config-change lines show it.
 The list never grows past eight rows; more are scrolled around the selection, with the
 selected candidate's place in the count (`3/41`). It is drawn over the rows above the
 line and moves none of them: what it covers comes back exactly where it was. It closes
-when none is left. When the
+when none is left, and when the line holds its only match whole — nothing left to
+choose. When the
 selected candidate is what the line already holds, ⏎ closes the
 list and the next ⏎ sends or runs the line. While an answer or a `!command` runs, Esc
 stops it on the first press and closes the list too. With the list closed, ↑ and ↓ do what they do

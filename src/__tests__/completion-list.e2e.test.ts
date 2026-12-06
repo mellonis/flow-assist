@@ -1,6 +1,6 @@
-// The completion list: with one candidate or more a list opens over the chat's field
-// and over the `:` line. ↑/↓ move, Tab and Enter take (Enter never sends or runs while
-// it is open), Esc closes it until the text changes. The pure parts are in
+// The completion list: with a candidate left to complete a list opens over the chat's
+// field and over the `:` line. ↑/↓ move, Tab and Enter take (Enter never sends or runs
+// while it is open), Esc closes it until the text changes. The pure parts are in
 // src/config/__tests__/commandline.test.ts.
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
@@ -97,8 +97,8 @@ test('after an arrow moved the selection Enter takes it and does not run; the ne
   expect(ui.backend.lastFrame).not.toContain('Unknown');
   expect(model.requests).toHaveLength(0);
   expect(ui.backend.lastFrame).not.toContain('what the assistant remembers');
-  // The take changed the line, so the selection is untouched again: Enter is the
-  // field's own, runs the command, and the field empties.
+  // The line holds the taken word whole — its only candidate, so no list — and Enter
+  // runs the command, and the field empties.
   await ui.press('return');
   await settle(4);
   expect(fieldRow(ui)).not.toContain('/mode');

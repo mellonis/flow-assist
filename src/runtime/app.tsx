@@ -1212,8 +1212,8 @@ export async function renderApp(
       // only — with the box open they must type into `:back`/`:quit` instead of
       // firing quit/clearCache/openBrowser (a real runtime defect).
       if (cmdline.current.open) {
-        // The completion list over the line, for the candidates that match — a lone
-        // one included: ↑/↓ and ⇧⇥ move its
+        // The completion list over the line, while candidates are left to complete —
+        // a lone one included: ↑/↓ and ⇧⇥ move its
         // selection, ⇥ and ⏎ take it (⏎ never runs the line then), Esc closes the list
         // and keeps the text. It belongs to the line's last word, so it holds keys only
         // while the caret is at the end — as the chat's field. Ahead of the keys below,
@@ -1594,8 +1594,8 @@ export async function renderApp(
     const status = chat && !chat.open && (dock ? dock.side === 'right' : true) && !armed && !toast.message ? chat.statusRow : null;
     const bottom = armed || toast.message || hints;
     // The command line completes inline: the untyped rest of the
-    // suggestion after the caret. The candidates that match — a lone one included —
-    // sit over the line in a list as tall as the candidates in view.
+    // suggestion after the caret. The candidates left to complete — a lone one
+    // included — sit over the line in a list as tall as the candidates in view.
     const shownLine = cmdline.current.open ? lineViewWithList(cmdline.current.input, cmdline.current.caret, cmdline.current.walk, cmdline.current.list, completeLine) : null;
     const line = shownLine?.view ?? null;
     // The line as drawn: the text before the caret, the caret cell — the whole cluster
