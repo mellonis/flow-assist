@@ -32,3 +32,4 @@ plugins-enabled/
 !/plugins-available/repo/
 !/plugins-available/mcp/
 !/plugins-available/canvas/
+!/plugins-available/ops/

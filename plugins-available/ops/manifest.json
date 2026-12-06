@@ -1,0 +1,9 @@
+{
+  "name": "ops",
+  "version": "0.1.0",
+  "hostApi": 4,
+  "description": "Author's tools: a new plugin's skeleton, and the rules a plugin breaks first",
+  "tools": ["ops"],
+  "skills": ["skills/plugin-create", "skills/plugin-migrate"],
+  "brainOnly": true
+}
