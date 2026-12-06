@@ -130,6 +130,11 @@ test('a session restored from disk still resolves the id, to the whole result', 
   );
   const b = await boot(model, root, { sessions: { dir } });
   await settle(6);
+  // The old truth: the restart's first chat WAS the saved session, disk-restored or
+  // not. Now `/resume 1` picks it up — and it still resolves the id, to the whole result.
+  await b.type('/resume 1');
+  await b.press('return');
+  await settle(6);
   await b.type('how long is it?');
   await b.press('return');
   await settleUntil(() => b.backend.lastFrame.includes('Confirm write: run_command'));

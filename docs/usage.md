@@ -9,14 +9,14 @@ variable is on [config.md](config.md).
 
 ### A session belongs to a project
 
-The chat is saved as you go and continued on the next start, so a restart or an update
+The chat is saved as you go: every session stays on the list, so a restart or an update
 loses nothing. A session belongs to the project it started in — the git repository
 holding the shell's directory at its first message, when that repository lies inside
 your `shell.roots` entry (so a root that is a whole workspace keeps each of its
 repositories a project of its own); the root itself when there is no repository between
-it and the directory; outside every root, the nearest repository — and a start continues
-that project's newest session; in a project with none yet a new session starts, and a
-note says where the others are.
+it and the directory; outside every root, the nearest repository. Each start opens a NEW
+session — nothing is resumed silently; `/resume` and the session picker reach the ones
+before it, and in a project with none yet a note says where the others are.
 
 ### The session picker
 
@@ -62,23 +62,23 @@ from here, and your own open session refuses a move too — switch away from it 
 ### Naming, `/new`, `/fork`, `/clear` and `/resume`
 
 A session is named by the first line you wrote; `/title <text>` renames it. `/new`
-starts a fresh session and keeps the current one as it is — a restart before you say
-anything continues it. If an answer is still coming, the session you leave goes on
+starts a fresh session and keeps the current one as it is — it stays open on the picker's
+list. If an answer is still coming, the session you leave goes on
 working: the picker shows it (`here · working`), and Esc does not reach it from another
 session. A session you leave with a subagent you started still in it stays open in this
 process too, so coming back finds the subagent where it was; it is put away when the last
 subagent ends.
 `/clear` also starts a fresh session, but it stops an answer that is still coming and
-the session's background tasks, and marks the old session closed, so a restart starts
-empty. `/resume` lists the current
+the session's background tasks, and marks the old session closed — `/resume` still opens
+it. `/resume` lists the current
 project's saved sessions (the top level's when there is no project) and `/resume <n>`
 opens one; the others are a Tab away in `/sessions`.
 
 `/fork` branches the conversation from here: what is said and sent so far is copied
 into a session of its own — `… (fork)` in its title, `Forked from "…"` as its newest
 row — and you are switched to it, while the session you left goes on as it was (an
-answer still coming keeps coming there). The branch is a saved session of its own, and
-a restart continues it like any other; what comes after the fork stays with the session
+answer still coming keeps coming there). The branch is a saved session of its own, on
+the picker's list like any other; what comes after the fork stays with the session
 left behind and is not in the branch. Mid-turn is allowed. A `/btw` fork does the same
 at a side question, but its session takes the question as its title — not `… (fork)`
 (A side question: `/btw`).
@@ -91,11 +91,11 @@ branch declares one itself (`How the work ends: the outcome`).
 
 Sessions live in `sessions/` in the config directory, under a mirror of their project's
 path (`sessions/Users/me/app/<id>.json`; a session with no project, and one saved by an
-older version, at the top level), readable by you only (`sessions.resume: false` starts
-every run empty; `sessions.keep` — how many are kept per project, 50 by default;
-`sessions.maxRunning` — how many conversations of the process may work at once, your own
-turn included, 4 by default, so a turn's background tasks run three at a time). What a
-restart restores is bounded — the last 400 messages of the conversation, fewer of the
+older version, at the top level), readable by you only. Every run opens an empty chat of
+its own. `sessions.keep` says how many sessions are kept per project (50 by default);
+`sessions.maxRunning` says how many conversations of the process may work at once, your
+own turn included (4 by default, so a turn's background tasks run three at a time). What `/resume`
+brings back is bounded — the last 400 messages of the conversation, fewer of the
 commands' output blocks — but each session also keeps a journal beside it,
 `<id>.log.jsonl`: everything as it happened — every tool call with
 its whole arguments and result and the y/n you gave it, a background task's calls under
@@ -1078,7 +1078,7 @@ thing you send runs on it: a turn already under way keeps the model it started w
 a switch never lands in the middle of an answer.
 
 The choice is the session's. It is saved with the session — and comes back with
-`/resume`, from the sessions picker and when a restart continues the conversation — and
+`/resume` and from the sessions picker — and
 it is never written to your config. A session that chose its own model stays on it
 whatever `ai.model` says later; `/model default` leaves it with no model of its own, and
 it follows `ai.model` again. A new session (`/clear`, `/new`) starts on `ai.model` too — a

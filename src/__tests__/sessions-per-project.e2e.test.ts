@@ -1,7 +1,7 @@
 // Sessions per project: a session's files live under a mirror of the project it started
-// in; a start continues the current project's newest; the picker opens on the current
-// project and shows every session on Tab. A flat file from an older host loads where
-// it is and stays there.
+// in; a fresh run's first chat is a clean session and the old ones are reached through
+// /resume and the picker, which open on the current project and show every session on
+// Tab. A flat file from an older host loads where it is and stays there.
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -77,7 +77,7 @@ test('a flat file from an older host still loads — as a session with no projec
   t.ui.app.unmount();
 });
 
-test("a start continues the current project's newest session, never another project's; with none of its own it starts a new one and says where the others are", async () => {
+test("a fresh run's first chat is a clean session — the current project's old ones are reached through /resume, never another project's", async () => {
   const dir = tmp('fa-proj-sessions-');
   const app = tmp('fa-proj-app-');
   const other = tmp('fa-proj-other-');
@@ -85,8 +85,16 @@ test("a start continues the current project's newest session, never another proj
   saveSession(projectHome(dir, other), session('the other question', '2026-09-22T09:00:00.000Z', other));
   const t = await boot(dir, [app, other]);
   await t.ui.press('F');
-  expect(t.ui.backend.lastFrame).toContain('the app question');
+  // The first chat starts a NEW session: nothing is silently resumed.
+  expect(t.ui.backend.lastFrame).not.toContain('the app question');
+  // Continuation is never lost: /resume numbers the current project's sessions and
+  // opens one — this project's, never another project's.
+  await t.ask('/resume');
+  expect(t.ui.backend.lastFrame).toContain('1. the app question');
   expect(t.ui.backend.lastFrame).not.toContain('the other question');
+  await t.ask('/resume 1');
+  await settle(6);
+  expect(t.ui.backend.lastFrame).toContain('the app question');
   t.ui.app.unmount();
   const fresh = tmp('fa-proj-fresh-');
   const u = await boot(dir, [fresh]);
@@ -98,6 +106,49 @@ test("a start continues the current project's newest session, never another proj
   await u.ask('/resume');
   expect(u.ui.backend.lastFrame).toContain('No saved sessions in this project yet');
   u.ui.app.unmount();
+});
+
+test("the chat says where it is on every switch — the project, the shell's directory, the session's title and last time", async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'w-')));
+  const app = path.join(dir, 'app');
+  const deep = path.join(app, 'd');
+  fs.mkdirSync(deep, { recursive: true });
+  const sessions = path.join(dir, 'sessions');
+  fs.mkdirSync(sessions);
+  saveSession(projectHome(sessions, app), { ...session('the deep question', '2026-09-20T09:00:00.000Z', app), shellCwd: deep });
+  const model = new ScriptedModel();
+  const ui = await bootApp(model, 200, 30, undefined, { sessions: { dir: sessions }, shell: { roots: [app] } }, { startDir: app });
+  await settle(6);
+  await ui.press('F');
+  await ui.type('/resume 1');
+  await ui.press('return');
+  await settle(6);
+  const note = ui.backend.lastFrame.split('\n').find((r) => r.includes(`in ${app}`))!;
+  expect(note).toContain(`shell ${deep}`);
+  expect(note).toContain('"the deep question", last 2026-09-20 09:00');
+  ui.app.unmount();
+});
+
+test("/resume moves the shell's directory to the session's own, and ! commands run there", async () => {
+  const dir = tmp('fa-proj-sessions-');
+  const app = tmp('fa-proj-app-');
+  const deep = path.join(app, 'deep');
+  fs.mkdirSync(deep, { recursive: true });
+  // A session of this project whose work was left in a subdirectory: its shellCwd.
+  saveSession(projectHome(dir, app), { ...session('the deep question', '2026-09-20T09:00:00.000Z', app), shellCwd: deep });
+  const t = await boot(dir, [app]);
+  await t.ui.press('F');
+  await t.ask('/resume 1');
+  await settle(6);
+  // The switch moves the shell: a `!` command runs where the session's work was.
+  await t.ui.type('!pwd');
+  await t.ui.press('return');
+  await settle(6);
+  const frame = t.ui.backend.lastFrame!;
+  expect(frame).toContain('the deep question');
+  // The command's block says where it ran — the session's own directory.
+  expect(frame).toContain(deep);
+  t.ui.app.unmount();
 });
 
 test('/resume numbers only the current project\'s sessions', async () => {

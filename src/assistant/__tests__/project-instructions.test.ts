@@ -136,6 +136,18 @@ test('a large file on disk is cut, and the block says so', () => {
   }
 });
 
+test("the block opens with its frame line: the shell's working directory and the files it absorbed, in read order", () => {
+  const root = tmp();
+  write(path.join(root, 'AGENTS.md'), '# Root\nroot rules');
+  write(path.join(root, 'app', 'AGENTS.md'), 'app rules');
+  const block = instructionsBlock(findInstructions({ shell: { roots: [root] } }, path.join(root, 'app')));
+  const frame = block.split('\n')[1];
+  // The frame line is host voice, facts only: where the shell is, and what was absorbed
+  // — the files in the order they were read. The repository's words come after it.
+  expect(frame).toBe(`The shell's working directory is ${path.join(root, 'app')}. These files were absorbed, in read order: ${path.join(root, 'AGENTS.md')}, ${path.join(root, 'app', 'AGENTS.md')}.`);
+  expect(block.indexOf(frame!)).toBeLessThan(block.indexOf('```markdown'));
+});
+
 test('the block: a section of its own, each file under its path; empty with no files', () => {
   const root = tmp();
   write(path.join(root, 'AGENTS.md'), '# Root\nroot rules');
@@ -174,15 +186,20 @@ test('a file that links to one already found is sent once', () => {
   expect(findInstructions({ shell: { roots: [root] } }, path.join(root, 'sub')).files.map((f) => f.path)).toEqual([path.join(root, 'AGENTS.md')]);
 });
 
-test('the block does not name the directory: moving inside a project keeps it byte for byte', () => {
+test("the frame line names the shell's working directory: a move inside a project moves it and keeps the absorbed files", () => {
   const root = tmp();
   write(path.join(root, 'app', 'AGENTS.md'), 'app rules');
   fs.mkdirSync(path.join(root, 'app', 'src', 'deep'), { recursive: true });
   const cfg = { shell: { roots: [root] } };
   const at = (d: string) => instructionsBlock(findInstructions(cfg, d));
-  expect(at(path.join(root, 'app', 'src'))).toBe(at(path.join(root, 'app')));
-  expect(at(path.join(root, 'app', 'src', 'deep'))).toBe(at(path.join(root, 'app')));
-  expect(at(path.join(root, 'app', 'src'))).not.toContain(path.join(root, 'app', 'src'));
+  // The composition the block names follows the shell: the frame line changes with the
+  // directory, and what it absorbed does not.
+  expect(at(path.join(root, 'app', 'src'))).not.toBe(at(path.join(root, 'app')));
+  expect(at(path.join(root, 'app', 'src'))).toContain(`The shell's working directory is ${path.join(root, 'app', 'src')}. These files were absorbed, in read order: ${path.join(root, 'app', 'AGENTS.md')}.`);
+  expect(at(path.join(root, 'app', 'src', 'deep'))).toContain(`The shell's working directory is ${path.join(root, 'app', 'src', 'deep')}. These files were absorbed, in read order: ${path.join(root, 'app', 'AGENTS.md')}.`);
+  // No churn otherwise: one directory, one string — the caller's cache holds between
+  // the shell's moves.
+  expect(at(path.join(root, 'app', 'src'))).toBe(at(path.join(root, 'app', 'src')));
 });
 
 test('each file is quoted in a fence longer than any it holds, under a sentence saying whose words they are', () => {

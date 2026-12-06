@@ -1,5 +1,6 @@
-// A restart continues the conversation: what the MODEL is sent, not only what the
-// screen shows — a restored screen over an empty history looks right and is the bug.
+// After a restart a conversation is reached through /resume: what the MODEL is sent,
+// not only what the screen shows — a restored screen over an empty history looks right
+// and is the bug.
 import { afterEach, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -36,7 +37,7 @@ async function talk(dir: string, question: string, answer: string) {
   return { ui, model };
 }
 
-test('after a restart the chat is back — on screen and in what the model is sent', async () => {
+test('after a restart the chat starts clean; /resume brings the conversation back — on screen and in what the model is sent', async () => {
   const dir = dirOf();
   const first = await talk(dir, 'как тренд по ABC-341?', 'Тренд — вверх, +4% за неделю.');
   await first.ui.type('а на след');
@@ -48,6 +49,11 @@ test('after a restart the chat is back — on screen and in what the model is se
   const ui = await bootApp(model, 100, 28, undefined, { sessions: { dir } });
   await settle(6);
   await ui.press('F');
+  // The first chat of a fresh run is a clean session — nothing is silently resumed.
+  expect(ui.backend.lastFrame).not.toContain('как тренд по ABC-341?');
+  await ui.type('/resume 1');
+  await ui.press('return');
+  await settle(6);
   const frame = ui.backend.lastFrame;
   expect(frame).toContain('как тренд по ABC-341?');
   expect(frame).toContain('Тренд — вверх, +4% за неделю.');
@@ -114,7 +120,7 @@ test('a broken session file does not stop the app from starting', async () => {
 
 // ─── two processes on one session ─────────────────────────────────────────────
 
-test('a second process avoids a session the first still holds — starts a new one and says so; the first is untouched', async () => {
+test('a second process starts its own clean session beside one the first still holds — the held one is untouched', async () => {
   const dir = dirOf();
   const first = await talk(dir, 'первый вопрос', 'первый ответ');
   await first.ui.press('escape', 'escape'); // closed — written and locked, at once; the process stays alive
@@ -131,10 +137,20 @@ test('a second process avoids a session the first still holds — starts a new o
   await settle(6);
   await ui2.press('F');
   const frame = ui2.backend.lastFrame!;
-  expect(frame).not.toContain('первый ответ'); // the held conversation itself was not continued
-  expect(frame).toContain('Session "первый вопрос" is open in another flow-assist process'); // wraps before "started a new one."
-  expect(frame).toContain('started a new');
-  expect(flat(frame)).toContain(flat(`(lock: ${path.join(dir, lockName)})`)); // names the lock a person can go clear
+  expect(frame).not.toContain('первый ответ'); // the held conversation itself is not resumed
+  // /resume reaches it — and refuses in its own words, naming the lock a person can go
+  // and clear. The chat stays on its own session.
+  await ui2.type('/resume');
+  await ui2.press('return');
+  await settle(4);
+  expect(ui2.backend.lastFrame).toMatch(/1\.\s*первый вопрос/);
+  await ui2.type('/resume 1');
+  await ui2.press('return');
+  await settle(4);
+  const refused = ui2.backend.lastFrame!;
+  expect(refused).toContain('Session "первый вопрос" is open in another flow-assist process');
+  expect(flat(refused)).toContain(flat(`(lock: ${path.join(dir, lockName)})`));
+  expect(refused).not.toContain('первый ответ');
 
   await ui2.type('второй вопрос');
   await ui2.press('return');
@@ -186,7 +202,7 @@ test('/resume of a session another live instance holds refuses with a note and s
   first.ui.app.unmount();
 });
 
-test('a stale lock — its process gone — is taken over on start; the app continues that session', async () => {
+test('a stale lock — its process gone — is taken over when /resume opens the session', async () => {
   const dir = dirOf();
   const id = newSessionId();
   const s: Session = {
@@ -204,6 +220,10 @@ test('a stale lock — its process gone — is taken over on start; the app cont
   const ui = await bootApp(model, 100, 28, undefined, { sessions: { dir } });
   await settle(6);
   await ui.press('F');
+  expect(ui.backend.lastFrame).not.toContain('stale-owner question'); // a clean first chat
+  await ui.type('/resume 1');
+  await ui.press('return');
+  await settle(6);
   const frame = ui.backend.lastFrame!;
   expect(frame).toContain('stale-owner question');
   expect(frame).not.toContain('is open in another flow-assist process');
@@ -301,7 +321,11 @@ test('a legacy session (no rev field) changed elsewhere by another legacy writer
   model.script([{ text: 'continued' }]);
   const ui = await bootApp(model, 100, 28, undefined, { sessions: { dir } });
   await settle(6);
-  await ui.press('F'); // continues the legacy session — nothing has a lock on it yet
+  await ui.press('F');
+  expect(ui.backend.lastFrame).not.toContain('legacy q'); // a clean first chat
+  await ui.type('/resume 1');
+  await ui.press('return');
+  await settle(6); // the legacy session opens — nothing has a lock on it yet
 
   await new Promise((r) => setTimeout(r, 5));
   // Still no `rev` — another writer just as old as the first — but different content.
@@ -394,6 +418,9 @@ test('an un-renamed session keeps the title of its first save — through later 
   const ui = await bootApp(model, 100, 28, undefined, { sessions: { dir } });
   await settle(6);
   await ui.press('F');
+  await ui.type('/resume 1'); // the saved session — the one the title belongs to
+  await ui.press('return');
+  await settle(6);
   await ui.type('ещё вопрос');
   await ui.press('return');
   await settle(20);
@@ -465,7 +492,7 @@ test('/new starts a fresh session: the model is sent nothing of the old one, whi
   first.ui.app.unmount();
 });
 
-test('after /new with nothing said, a restart continues the session before it', async () => {
+test('after /new with nothing said, a restart starts clean and /resume reaches the session before it', async () => {
   const dir = dirOf();
   const first = await talk(dir, 'старый вопрос', 'старый ответ');
   await first.ui.type('/new');
@@ -478,6 +505,11 @@ test('after /new with nothing said, a restart continues the session before it', 
   const ui = await bootApp(model, 100, 28, undefined, { sessions: { dir } });
   await settle(6);
   await ui.press('F');
+  expect(ui.backend.lastFrame).not.toContain('старый ответ'); // a clean first chat
+  // Continuation is never lost: /new left the old one open, and /resume brings it.
+  await ui.type('/resume 1');
+  await ui.press('return');
+  await settle(6);
   expect(ui.backend.lastFrame).toContain('старый ответ');
   ui.app.unmount();
 });
@@ -514,6 +546,9 @@ test('a history longer than the cap is cut at a whole turn: after a restart the 
     const again = await bootApp(next, 100, 28, undefined, { sessions: { dir }, ai });
     await settle(6);
     await again.press('F');
+    await again.type('/resume 1');
+    await again.press('return');
+    await settle(6);
     await again.type('дальше');
     await again.press('return');
     await settle(20);

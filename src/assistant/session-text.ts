@@ -1,7 +1,7 @@
 // What a session is called and when it last moved, as pure functions over its data:
 // the title from the first thing the person said, and the time the list shows. A module
 // of its own so a screen that draws a session never imports the session store.
-import { runMark } from './shell.js';
+import { runMark, tildePath } from './shell.js';
 import type { ViewRecord } from './views.js';
 
 // A title is ONE line: the first non-empty line of what it is made from, runs of
@@ -30,4 +30,21 @@ export function sessionWhen(iso: string, now = new Date()): string {
   if (Number.isNaN(d.getTime())) return '?';
   const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   return d.toDateString() === now.toDateString() ? hm : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${hm}`;
+}
+
+// The chat's "where it is" line (one honest note row at the top of what is drawn): the
+// project the session sits in, the shell's directory — named apart only when it is a
+// different one, so a fresh run that agrees with itself says it once — and, for a
+// session the person is back in, its title and when it last moved. Facts only, the
+// paths as the person reads them (`~`); the caller redacts what is drawn.
+export function whereNote(project: string | null, shell: string | null, title = '', when = ''): string {
+  const p = project ? tildePath(project) : '';
+  const s = shell ? tildePath(shell) : '';
+  const moved = !!project && !!shell && project !== shell;
+  const place = p || s ? `in ${p || s}` : '';
+  const shellPart = moved ? `shell ${s}` : '';
+  const sessionPart = title
+    ? `"${title}"${when ? `, last ${when}` : ''}`
+    : when ? `last ${when}` : '';
+  return [place, shellPart, sessionPart].filter(Boolean).join(' · ');
 }

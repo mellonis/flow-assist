@@ -2,8 +2,8 @@
 // working session is a long series of confirmations, and there are stretches — a batch
 // of edits, a clean-up — where the person wants to stop confirming for a while.
 //
-// It belongs to a CONVERSATION and is saved with its session: a restart that continues
-// the session, `/resume` and the session picker bring it back, and say so in a note
+// It belongs to a CONVERSATION and is saved with its session: `/resume` and the session
+// picker bring it back, and say so in a note
 // (`autoRestored`), since a mode that survives is a standing permission the person may
 // not remember granting. `/clear` and `/new` start a new session, which asks. A
 // subagent's or a task's mode has no state file to be saved in.

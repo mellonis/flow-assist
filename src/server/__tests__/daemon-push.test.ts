@@ -3,9 +3,10 @@
 // (R17). The push goes through the same `redactDeep` choke point as every event.
 import { afterEach, expect, test } from 'bun:test';
 import { refreshSecrets, setSecretsEnv } from '../../assistant/secrets.ts';
+import { restoreSecretsEnv } from '../../__tests__/helpers/scripted.ts';
 import { screenPush } from '../daemon.ts';
 
-afterEach(() => { setSecretsEnv(null); refreshSecrets(undefined); });
+afterEach(() => { restoreSecretsEnv(); refreshSecrets(undefined); });
 
 test('an openScreen push reaches the client with its secret params redacted', () => {
   const secret = 'sk-screen-push-secret-1234';

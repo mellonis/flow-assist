@@ -83,6 +83,15 @@ test('the history — commands included — is saved with the session and back a
   const ui = await bootApp(new ScriptedModel(), 110, 30, undefined, { sessions: { dir }, shell: { roots: [root] } });
   await settle(6);
   await ui.press('F');
+  // The old truth: the restart's first chat WAS the saved session — its history stood
+  // under ↑ at once, and the walk below began at the newest of its three lines. Now
+  // `/resume 1` picks it up and the same history comes with it — and commands included
+  // keeps its own word: the pickup's line is in the walk too, one ↑ ahead of the rest.
+  await ui.type('/resume 1');
+  await ui.press('return');
+  await settle(6);
+  await ui.press('up');
+  expect(ui.backend.lastFrame).toContain('❯ /resume 1');
   await ui.press('up');
   expect(ui.backend.lastFrame).toContain('! echo saved');
   await ui.press('up');

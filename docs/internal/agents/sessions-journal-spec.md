@@ -329,17 +329,16 @@
   port left (`keptDraft`), so a conversation kept loaded without a view never saves a
   stale drawn list or an empty draft. The list half is `currentRows()`, which the
   project instructions' "said once" check reads too. A
-  write is temp file + rename; a file that does not parse is skipped. On start the
-  newest session of the project the shell starts in is continued (`pickToContinue`)
-  unless `/clear` closed it; another project's is NEVER continued in its place — a
-  project with none starts a new session, and when other sessions exist a start-up
-  message says where they are (`No session in this project yet — ^s, then ⇥ for all`)
-  (`sessions.resume: false` turns this off); `/clear` starts a new one and keeps the old
-  on `/resume` (`/resume` numbers only the current project's sessions, the top level's
-  when there is no project — `projectSessions`, as the start; `/resume <n>` opens one;
-  the others are reached through the picker's Tab).
-  `/new` starts a new one the same way and leaves the old one OPEN (not closed), so a
-  restart before anything is said in the new one continues the old. Both give the chat
+  write is temp file + rename; a file that does not parse is skipped. A fresh run's
+  first chat starts a NEW session and never resumes one silently — continuation is
+  explicit: `/resume` and the picker (`/resume` numbers only the current project's
+  sessions, the top level's when there is no project — `projectSessions`;
+  `/resume <n>` opens one; the others are reached through the picker's Tab). `/clear`
+  starts a new one and keeps the old on `/resume`, and when other sessions exist and
+  this project has none a start-up message says where they are
+  (`No session in this project yet — ^s, then ⇥ for all`).
+  `/new` starts a new one the same way and leaves the old one OPEN (not closed) — on the
+  picker's list, its own lock in its own project. Both give the chat
   a fresh `Conversation` (`renew` in `src/plugins/assistant.ts`): everything this file
   says `/clear` resets — the plan, the loaded tools, the recall state, the images'
   numbering, the auto mode, the notes mode, the folds, the live views, the shell's

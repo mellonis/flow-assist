@@ -205,6 +205,11 @@ test('the session keeps a path and a hash, never the bytes; a restart sends the 
   const second = new ScriptedModel();
   second.script([{ text: 'Still seen.' }]);
   const b = await boot(second, { sessions: { dir } });
+  // The old truth: the restart's first chat WAS the saved session, back by itself. Now
+  // `/resume 1` picks it up — the image it kept is sent again from there.
+  await b.type('/resume 1');
+  await b.press('return');
+  await settle(6);
   await b.type('and now?');
   await b.press('return');
   await settleUntil(() => second.requests.length === 1);
@@ -224,6 +229,9 @@ test('the session keeps a path and a hash, never the bytes; a restart sends the 
   const third = new ScriptedModel();
   third.script([{ text: 'Gone.' }]);
   const c = await boot(third, { sessions: { dir } });
+  await c.type('/resume 1');
+  await c.press('return');
+  await settle(6);
   await c.type('still there?');
   await c.press('return');
   await settleUntil(() => third.requests.length === 1);

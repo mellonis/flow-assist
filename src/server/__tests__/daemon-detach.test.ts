@@ -18,6 +18,7 @@ import {
 } from '../daemon';
 import { runServeDetach } from '../../main';
 import { refreshSecrets, setSecretsEnv } from '../../assistant/secrets';
+import { restoreSecretsEnv } from '../../__tests__/helpers/scripted';
 
 const dirs: string[] = [];
 const children: ChildProcess[] = [];
@@ -221,7 +222,7 @@ test('a deadline failure redacts its words and never quotes the log', async () =
     expect(outcome.log).toBe(serveLog(dir));
     expect(process.exitCode).toBe(before);
   } finally {
-    setSecretsEnv(null);
+    restoreSecretsEnv();
     refreshSecrets(undefined);
     process.exitCode = before ?? 0;
   }
@@ -320,7 +321,7 @@ test('serve --detach says its outcome on the right stream and exit code', async 
       expect(announced.out).toEqual(['flow-assist serve: listening on /state/‹secret DETACH_DISPATCH_TOKEN›/flow-assist.sock (pid 42)']);
       expect(announced.err).toEqual([]);
     } finally {
-      setSecretsEnv(null);
+      restoreSecretsEnv();
       refreshSecrets(undefined);
     }
   } finally {

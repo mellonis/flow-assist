@@ -1,7 +1,12 @@
 // The start screen, and whose screen it is.
 import { afterEach, expect, test } from 'bun:test';
-import { ScriptedModel, bootApp, settle } from './helpers/scripted';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ScriptedModel, bootApp, restoreSecretsEnv, settle, settleUntil } from './helpers/scripted';
 import { LOGO } from '../views/home';
+import { refreshSecrets, setSecretsEnv } from '../assistant/secrets';
+import { SESSION_VERSION, newSessionId, projectHome, saveSession, type Session } from '../assistant/sessions';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -73,6 +78,72 @@ test('the chat opens over the start screen, and the start screen steps back', as
   expect(ui.backend.lastFrame).toContain('ƒ Flow Assist');
   await ui.press('escape', 'escape');
   expect(ui.backend.lastFrame).toContain('talk to the assistant');
+  ui.app.unmount();
+});
+
+test('the chat says where it is — one honest note line at the top, said once where project and shell agree', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-where-')));
+  const ui = await bootApp(new ScriptedModel(), 100, 26, undefined, { shell: { roots: [root] } }, { startDir: root });
+  await ui.press('F');
+  await settle(4);
+  const note = ui.backend.lastFrame.split('\n').find((r) => r.includes(`in ${root}`));
+  expect(note).toBeDefined();
+  // A fresh run: the project and the shell's directory are one place — said once.
+  expect(note!).not.toContain('shell');
+  ui.app.unmount();
+});
+
+test('the fresh chat says how many of this project\'s sessions wait — /resume to pick one', async () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-hint-')));
+  const sessions = path.join(base, 'sessions');
+  fs.mkdirSync(sessions);
+  const saved = (title: string, at: string): Session => ({
+    version: SESSION_VERSION, id: newSessionId(), title, createdAt: at, updatedAt: at,
+    messages: [{ role: 'user', content: title }, { role: 'assistant', content: `${title} — answer` }],
+    api: [{ role: 'user', content: title }, { role: 'assistant', content: `${title} — answer` }],
+    summary: '', plan: [], usage: null, prompts: [], draft: '', project: base, shellCwd: base,
+  });
+  saveSession(projectHome(sessions, base), saved('an older question', '2026-09-20T09:00:00.000Z'));
+  saveSession(projectHome(sessions, base), saved('another old question', '2026-09-21T09:00:00.000Z'));
+  const ui = await bootApp(new ScriptedModel(), 100, 26, undefined, { sessions: { dir: sessions }, shell: { roots: [base] } }, { startDir: base });
+  await settleUntil(() => ui.backend.lastFrame.includes('2 sessions — /resume to pick one'), 4000);
+  ui.app.unmount();
+});
+
+test('the where line is redacted like everything shown', async () => {
+  const secret = 'vAlue-Secret-2841';
+  setSecretsEnv(() => ({ LLM_TOKEN: secret }));
+  refreshSecrets({});
+  try {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-where-')));
+    const root = path.join(base, secret);
+    fs.mkdirSync(root);
+    const ui = await bootApp(new ScriptedModel(), 100, 26, undefined, { shell: { roots: [root] } }, { startDir: root });
+    await ui.press('F');
+    await settle(4);
+    const note = ui.backend.lastFrame.split('\n').find((r) => r.trimStart().startsWith('│ in '))!;
+    expect(note).toContain('‹secret LLM_TOKEN›');
+    expect(note).not.toContain(secret);
+    ui.app.unmount();
+  } finally {
+    restoreSecretsEnv();
+    refreshSecrets(undefined);
+  }
+});
+
+test('hiding and showing the chat again is the same conversation — the collapse makes no new session', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'Here is the answer.' }]);
+  const ui = await bootApp(model, 100, 26);
+  await ui.press('F');
+  await ui.type('a question worth keeping');
+  await ui.press('return');
+  await settle(20);
+  await ui.press('escape', 'escape'); // hidden — the panel collapse, the start screen back
+  expect(ui.backend.lastFrame).toContain('talk to the assistant');
+  await ui.press('F'); // shown again: the same conversation comes back, rows and all
+  expect(ui.backend.lastFrame).toContain('a question worth keeping');
+  expect(ui.backend.lastFrame).toContain('Here is the answer.');
   ui.app.unmount();
 });
 

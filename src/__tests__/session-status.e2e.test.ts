@@ -54,10 +54,10 @@ test('an answer that lands while the chat is closed is done in the picker until 
   const file = saved(dir, 'the unseen question');
   expect(file.answeredAt > (file.seenAt ?? '')).toBe(true);
 
-  // Another start that does not continue it: the picker says it is done.
+  // Another start — clean, nothing resumed: the picker says it is done.
   const second = new ScriptedModel();
   second.script([{ text: 'fine' }]);
-  const b = await bootApp(second, 100, 28, undefined, { sessions: { dir, resume: false } });
+  const b = await bootApp(second, 100, 28, undefined, { sessions: { dir } });
   await settle(6);
   await b.press('F');
   b.backend.press({ name: 's', ctrl: true });
@@ -71,7 +71,7 @@ test('an answer that lands while the chat is closed is done in the picker until 
   b.app.unmount();
   const seen = saved(dir, 'the unseen question');
   expect(seen.seenAt >= seen.answeredAt).toBe(true);
-  const c = await bootApp(new ScriptedModel(), 100, 28, undefined, { sessions: { dir, resume: false } });
+  const c = await bootApp(new ScriptedModel(), 100, 28, undefined, { sessions: { dir } });
   await settle(6);
   await c.press('F');
   c.backend.press({ name: 's', ctrl: true });

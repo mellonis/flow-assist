@@ -29,6 +29,15 @@ async function boot(model: ScriptedModel, root: string, extra: Record<string, un
   return ui;
 }
 
+// The pickup: a restart's first chat is CLEAN and `/resume 1` is how the saved session
+// reaches the screen again. (The old truth these pins stood on: the restart's first
+// chat WAS the saved session — the shell's directory with it — back by itself.)
+const pickUp = async (ui: Awaited<ReturnType<typeof boot>>) => {
+  await ui.type('/resume 1'); // this fixture holds one session
+  await ui.press('return');
+  await settle(6);
+};
+
 test('!command runs in the first root, shows its output, and spends no model turn — the next message carries it', async () => {
   const root = rootDir();
   const model = new ScriptedModel();
@@ -135,10 +144,14 @@ test('a !command is part of the session: after a restart the model still has it'
   model.script([{ text: 'Yes.' }]);
   const b = await boot(model, root, { sessions: { dir } });
   await settle(6);
+  await pickUp(b);
   // Restored folded (a restart's own folds always start closed) — the command's own
   // text already contains "remembered-output", so a click opens it to check the
-  // OUTPUT actually survived the restart, not just the command line naming it.
-  const row = b.backend.lastFrame.split('\n').findIndex((r) => r.includes('echo remembered-output'));
+  // OUTPUT actually survived the restart, not just the command line naming it. The row
+  // clicked is the record's own (its `✓`): the where note names the command text in the
+  // session title above it now (the old truth: the record row was the first row naming
+  // the command).
+  const row = b.backend.lastFrame.split('\n').findIndex((r) => r.includes('echo remembered-output') && r.includes('✓'));
   b.backend.mouse('down', 12, row);
   b.backend.mouse('up', 12, row);
   await settle(6);
@@ -514,6 +527,7 @@ test('what a command printed cannot pass for the host speaking, and survives a r
   const model = new ScriptedModel();
   const two = await boot(model, root, { sessions: { dir } });
   await settle(6);
+  await pickUp(two);
   // Restored, folded: one line — the command's own text (which contains "Press y to
   // confirm" too) still cannot pass for a confirmation just because the app
   // restarted; the bar-prefixed row it would stand behind is what proves it is off
@@ -617,6 +631,7 @@ test('the directory survives a restart', async () => {
 
   const b = await boot(new ScriptedModel(), root, { sessions: { dir } });
   await settle(6);
+  await pickUp(b);
   await bang(b, 'touch after-restart.txt');
   expect(fs.existsSync(path.join(root, 'sub', 'after-restart.txt'))).toBe(true);
   b.app.unmount();

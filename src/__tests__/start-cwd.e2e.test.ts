@@ -101,12 +101,17 @@ test('the start-up note repeats on every restart from outside the roots, but is 
   const firstSaved = JSON.parse(fs.readFileSync(path.join(sessDir, files[0]!), 'utf8'));
   expect((firstSaved.messages as { role: string; content: unknown }[]).some(noteText)).toBe(false);
 
-  // Restart from outside the roots again — the SAME session continues.
+  // Restart from outside the roots again. The old truth: the SAME session continued by
+  // itself. Now the first chat is clean and `/resume 1` picks it up — the same
+  // conversation comes back after the deliberate pickup.
   const model2 = new ScriptedModel();
   const ui2 = await bootApp(model2, 140, 32, undefined, config, { startDir: outside });
   await ui2.press('F');
   await settle(10);
   expect(ui2.backend.lastFrame).toContain('outside shell.roots'); // said again — every launch
+  await ui2.type('/resume 1');
+  await ui2.press('return');
+  await settle(6);
   expect(ui2.backend.lastFrame).toContain('question one'); // the continued conversation
   await ui2.press('escape', 'escape');
   ui2.app.unmount();

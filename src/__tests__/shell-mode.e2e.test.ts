@@ -50,22 +50,31 @@ test('`!` on an empty field enters shell mode — `! ` in the shell colour, no `
   expect(frame).toContain('! echo hi');
   expect(frame).toContain('✓');
   // The command's own text already contains "hi" — a click opens the block to
-  // check the OUTPUT actually printed, not just the command naming it.
-  const row = ui.backend.lastFrame.split('\n').findIndex((r) => r.includes('echo hi'));
+  // check the OUTPUT actually printed, not just the command naming it. The row
+  // clicked is the record's own (`! echo hi ·`): the where note names the command text
+  // in the session title above it now (the old truth: the record row was the first row
+  // naming the command, and `findIndex` on "echo hi" reached it).
+  const row = ui.backend.lastFrame.split('\n').findIndex((r) => r.includes('! echo hi ·'));
   ui.backend.mouse('down', 12, row);
   ui.backend.mouse('up', 12, row);
   await settle(6);
   expect(ui.backend.lastFrame).toContain('│ hi');
   expect(model.requests).toHaveLength(0); // no turn spent — same as the legacy `!command`
   // The result's `! ` gutter marker shares the shell-mode prompt's colour only while
-  // it runs; once it exits 0 it turns the `ok` colour.
-  expect(styleAt(ui.backend, '! echo hi').fg).toBe(hostColour('dark', 'chat', 'ok'));
+  // it runs; once it exits 0 it turns the `ok` colour. The cell is read on the record's
+  // row — `│ ! echo hi`, the bar of the block it is in — since the where note carries
+  // the title's `! echo hi` above it now (the old truth: `! echo hi` first matched the
+  // record row, the only row naming the command).
+  expect(styleAt(ui.backend, '│ ! echo hi', 2).fg).toBe(hostColour('dark', 'chat', 'ok'));
 
   // Back to the normal prompt: one command per `!`. The command's own block keeps
   // its `! ` mark for good — the only one left is that one, not a stray second copy
   // of the mode's own prompt.
   expect(ui.backend.lastFrame).toContain('❯ ');
-  const bangRows = ui.backend.lastFrame.split('\n').filter((r) => r.includes('! '));
+  // The where note names the session's title — its `! echo hi` sits in the title's
+  // quotes and is not a row of the conversation (the old truth: no other row carried
+  // `! ` at all). The conversation's own rows: the mark there is the record's one.
+  const bangRows = ui.backend.lastFrame.split('\n').filter((r) => r.includes('! ') && !r.includes('", last '));
   expect(bangRows).toHaveLength(1);
   expect(bangRows[0]).toContain('! echo hi');
   ui.app.unmount();
