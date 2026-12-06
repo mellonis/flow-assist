@@ -2,8 +2,8 @@
 // INLINE: the part of the suggestion not typed yet is drawn right after the caret, and
 // Tab takes it. With two or more a LIST opens beside the line (`openList`): ↑/↓ move
 // the selection, Tab and Enter take it, Esc closes it until the text changes, and the
-// inline rest shows the selected candidate. The list keeps one height while it is open,
-// so typing does not move the screen by a row at a time. While the list is closed (Esc)
+// inline rest shows the selected candidate. The list is as tall as the candidates in
+// view, so it grows and shrinks with them. While the list is closed (Esc)
 // Tab still takes the offer and walks the other candidates, one per press. A line
 // recalled from ↑/↓ history is not one being typed: it opens no list and shows no rest
 // until a content edit — a typed character or a paste — clears the mark beside its
@@ -101,12 +101,11 @@ export const LIST_ROWS = 8;
 // A line's list in progress. `text` is the line the state was last read against: when
 // the line is anything else the selection and the Esc are void. `sel` indexes the
 // candidates (-1: the completer's best), `moved` whether an arrow moved it since the
-// list opened or the text changed, `closed` is Esc, and `height` the rows the list has
-// needed since it opened, so it never shrinks while it is open. `fromHistory` is a line
-// the person recalled with ↑/↓ — not one being typed — which opens no list and shows no
+// list opened or the text changed, `closed` is Esc, and `fromHistory` is a line the
+// person recalled with ↑/↓ — not one being typed — which opens no list and shows no
 // rest until a content edit clears the mark.
-export interface ListState { text: string; sel: number; moved: boolean; closed: boolean; height: number; fromHistory: boolean }
-export const newListState = (): ListState => ({ text: '', sel: -1, moved: false, closed: false, height: 0, fromHistory: false });
+export interface ListState { text: string; sel: number; moved: boolean; closed: boolean; fromHistory: boolean }
+export const newListState = (): ListState => ({ text: '', sel: -1, moved: false, closed: false, fromHistory: false });
 
 export interface ListRow { value: string; detail: string }
 export interface CompletionList {
@@ -123,8 +122,8 @@ export interface CompletionList {
   ghost: string;
   // What the selected candidate's label says, drawn beside the inline rest ('' when none).
   label: string;
-  // The lines the list takes — the rows, the count line when there are more candidates
-  // than rows, and blank lines up to the height it has had while open.
+  // The lines the list takes — the rows in view and the count line when there are more
+  // candidates than rows.
   height: number;
   // `3/41` when more candidates exist than rows are shown.
   count: string;
@@ -132,11 +131,11 @@ export interface CompletionList {
 
 // The list for `input`, or null when none is open: fewer than two candidates, a line
 // the completion does not end, one closed by Esc, or one recalled from history. Reading
-// it syncs `state` to the line — a changed line forgets the selection and the Esc — and
-// keeps `height`, so it is safe to call from both the drawing and the keys.
+// it syncs `state` to the line — a changed line forgets the selection and the Esc — so it
+// is safe to call from both the drawing and the keys.
 export function openList(input: string, state: ListState, complete: Complete): CompletionList | null {
   if (state.text !== input) { state.text = input; state.sel = -1; state.moved = false; state.closed = false; }
-  const shut = () => { state.height = 0; state.moved = false; return null; };
+  const shut = () => { state.moved = false; return null; };
   if (state.closed || state.fromHistory || !input.trim()) return shut();
   const comp = complete(input);
   const all = comp.candidates;
@@ -147,7 +146,6 @@ export function openList(input: string, state: ListState, complete: Complete): C
   const selected = all[state.sel]!;
   const fits = selected.toLowerCase().startsWith(comp.head.toLowerCase());
   const more = all.length > LIST_ROWS;
-  state.height = Math.max(state.height, shown.length + (more ? 1 : 0));
   return {
     rows: shown.map((value) => ({ value, detail: comp.details?.[value] ?? comp.labels?.[value] ?? '' })),
     at: state.sel - start,
@@ -156,7 +154,7 @@ export function openList(input: string, state: ListState, complete: Complete): C
     selected,
     ghost: fits ? selected.slice(comp.head.length) : '',
     label: comp.labels?.[selected] ?? '',
-    height: state.height,
+    height: shown.length + (more ? 1 : 0),
     count: more ? `${state.sel + 1}/${all.length}` : '',
   };
 }

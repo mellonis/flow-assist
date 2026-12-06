@@ -163,16 +163,21 @@ test('with the list closed ↑ keeps its jobs in the field: recalling the last m
   ui.app.unmount();
 });
 
-test('the list keeps its place while typing narrows it, and a count says where the selection is in a long one', async () => {
+test('the completion list hugs the candidates in view, and a count says where the selection is in a long one', async () => {
   const ui = await bootApp(new ScriptedModel(), 100, 30);
   await ui.press('F');
   await ui.type('/c');
+  const field = rows(ui).findLastIndex((r) => r.includes('❯ '));
   const top = rowOf(ui, /compact +fold/);
   expect(top).toBeGreaterThan(0);
   const before = rows(ui).length;
   await ui.type('o');
-  // Three candidates left of four: the list still takes its four rows, so the first stays put.
-  expect(rowOf(ui, /compact +fold/)).toBe(top);
+  // Three candidates left: the list drops the rows it no longer needs and sits lower,
+  // its last row still hugging the field. The screen itself keeps its height.
+  const after = rowOf(ui, /compact +fold/);
+  expect(after).toBeGreaterThan(top);
+  expect(field - after).toBe(3);
+  expect(rowOf(ui, /copy +copy an answer/)).toBe(field - 1);
   expect(rows(ui)).toHaveLength(before);
   ui.app.unmount();
 
@@ -202,6 +207,36 @@ test('the list keeps its place while typing narrows it, and a count says where t
   expect(countOf(big)).toEqual([1, total]); // and the count follows the selection back
   expect(big.backend.lastFrame).toMatch(/compact +fold/);
   big.app.unmount();
+});
+
+// The popup hangs off the caret: its left edge is the prompt's own column plus the
+// gutter and what is typed. A pin that reads only the popup's rows cannot see that
+// column — a list drawn at the line's start passes every one of them — so this reads
+// the frame's columns against the line the list belongs to.
+test('the completion list starts at the caret column, in the field and on the `:` line', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 28);
+  await ui.press('F');
+  await ui.type('/co');
+  const lines = rows(ui);
+  const field = lines.findLastIndex((r) => r.includes('❯ '));
+  const prompt = lines[field]!.indexOf('❯');
+  expect(prompt).toBeGreaterThan(0);
+  // `❯ ` (the gutter) and `/co`, then the row's own leading space: three candidates,
+  // so their rows sit on the three rows just above the field.
+  expect(lines[field - 3]!.indexOf('compact')).toBe(prompt + 2 + '/co'.length + 1);
+  expect(lines[field - 2]!.indexOf('context')).toBe(prompt + 2 + '/co'.length + 1);
+  ui.app.unmount();
+
+  const cmd = await bootApp(new ScriptedModel(), 100, 28);
+  await cmd.press(':');
+  await cmd.type('p');
+  const cmdLines = rows(cmd);
+  const line = cmdLines.findLastIndex((r) => /^\s*:(\s|$)/.test(r));
+  const colon = cmdLines[line]!.indexOf(':');
+  // `: ` and the typed `p`, then the row's own leading space: perf and plugins.
+  expect(cmdLines[line - 2]!.indexOf('perf')).toBe(colon + 2 + 1 + 1);
+  expect(cmdLines[line - 1]!.indexOf('plugins')).toBe(colon + 2 + 1 + 1);
+  cmd.app.unmount();
 });
 
 test('a row is cut to the width, its detail first', async () => {

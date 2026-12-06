@@ -37,6 +37,7 @@ import {
   runConsumers,
 } from '../loader/registry.js';
 import { BASE_COMMAND_NAMES, BASE_COMMANDS, HOST_CHAT_COMMANDS, completeCommand, describeConfigValue, flattenConfigPaths, parseConfigArgs, unquoteValue } from '../config/commands.js';
+import { cellWidth } from '../cells.js';
 import { lineTab, lineViewWithList, listKey, newListState, type ListState, type TabWalk } from '../config/commandline.js';
 import { hostConfigSchema, isDaemonKey } from '../config/schema.js';
 import {
@@ -1592,8 +1593,8 @@ export async function renderApp(
     const status = chat && !chat.open && (dock ? dock.side === 'right' : true) && !armed && !toast.message ? chat.statusRow : null;
     const bottom = armed || toast.message || hints;
     // The command line completes inline with one candidate: the untyped rest of the
-    // suggestion after the caret. With two or more, a list sits over the line; it keeps
-    // its height while it is open, so typing does not move the screen by a row at a time.
+    // suggestion after the caret. With two or more, a list sits over the line and is as
+    // tall as the candidates in view.
     const shownLine = cmdline.current.open ? lineViewWithList(cmdline.current.input, cmdline.current.caret, cmdline.current.walk, cmdline.current.list, completeLine) : null;
     const line = shownLine?.view ?? null;
     // The line as drawn: the text before the caret, the caret cell — the whole cluster
@@ -1688,7 +1689,7 @@ export async function renderApp(
         // not know it, so an `as any` would hide that the footer is never dimmed.
         line
           ? h(Box, { flexDirection: 'column' },
-            shownLine?.list ? renderCompletionList(shownLine.list, lineFieldWidth(region.width)) : null,
+            shownLine?.list ? renderCompletionList(shownLine.list, lineFieldWidth(region.width), 2 + cellWidth(lineInput.slice(0, lineCaret))) : null,
             h(Box, { flexDirection: 'row' },
               // The prompt, the inline offer and the candidate list are the host
               // speaking, not text anyone asked for: a copy of the command line is
