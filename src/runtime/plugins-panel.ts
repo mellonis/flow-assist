@@ -9,7 +9,8 @@
 //   ⏎  details — what it is, the ranges it declares, why it was skipped, where its link
 //      leads, its settings
 //   r  restart — a remote plugin's process stopped and started again, through the same
-//      path a plugin that joins after the first frame takes
+//      path a plugin that joins after the first frame takes; a brain-only plugin lives in
+//      the daemon, so the panel names `serve --restart` rather than claim a local instance
 //   d  disable / enable — its link moved to `plugins-enabled/.disabled/` and back; a
 //      disable forgets the trust, and enabling never gives it back
 //   t  tools — its tools, the ones that ask first marked
@@ -31,7 +32,7 @@
 import type { Plugin } from '../loader/plugin.js';
 import type { PluginRepo, RepoEntry } from '../loader/repo.js';
 import type { DaemonReport } from '../server/protocol.js';
-import { daemonRow, expectedPlugins, staleNames, type ExpectedPlugin } from './daemon-compare.js';
+import { daemonRow, expectedPlugins, restartCost, staleNames, type ExpectedPlugin } from './daemon-compare.js';
 import { DISABLED_DIR, isTrustedNow, pluginTrustOf, shownName, trustPlugin, untrustedOf as untrustedFrom, untrustedText, type PluginTrustState, type TrustOptions, type Untrusted } from '../loader/trust.js';
 import { readPluginManifest } from '../loader/compat.js';
 import { isRemotePlugin } from '../remote/index.js';
@@ -117,6 +118,10 @@ export function createPluginsPanel(host: PluginsHost) {
   const loaded = (name: string) => plugins.find((p) => p.name === name);
   const untrustedOf = (name: string) => site.untrusted.find((u) => u.name === name);
   const isBuiltin = (name: string) => host.builtins.includes(name);
+  // A plugin with no client half is the daemon's alone: this process never holds it, so
+  // every action that would act on a local instance asks this first. The same snapshot
+  // `state()` reads, so the row and the actions speak of one fact, never two.
+  const brainOnly = (name: string) => snap.entries.get(name)?.brainOnly === true;
 
   // What the daemon is asked to have loaded: the entries the person enabled (a plugin
   // turned off is not the daemon's to run), as `expectedPlugins` narrows them to the
@@ -203,7 +208,9 @@ export function createPluginsPanel(host: PluginsHost) {
       return `${nm} disabled — its tools are out from the next step; its screens and keys go at a restart`;
     }
     await refresh();
-    return `${nm} disabled`;
+    // Its link is gone from the disk, but an instance the daemon holds runs until the
+    // daemon restarts: saying a bare "disabled" would claim more than this process did.
+    return brainOnly(name) ? `${nm} disabled — the daemon keeps it until it restarts` : `${nm} disabled`;
   };
 
   // Enabling never trusts: a disable forgot the trust, and a plugin not trusted before
@@ -217,22 +224,32 @@ export function createPluginsPanel(host: PluginsHost) {
     // Disabled in this run and still loaded: its tools stay out until it is trusted.
     host.disabledNow.delete(name);
     const state = pluginTrustOf(site.enabledDir, name, site.trust);
+    // A brain-only plugin's load is the daemon's, and this process starts none.
+    const brainSide = brainOnly(name) && !loaded(name);
     if (isTrustedNow(state)) {
       if (loaded(name)) host.withhold(name, false);
-      else { site.skipped.delete(name); await host.join(name); }
+      else if (!brainSide) { site.skipped.delete(name); await host.join(name); }
       await refresh();
-      return `${nm} enabled`;
+      return brainSide ? `${nm} enabled — the daemon loads it at its next start` : `${nm} enabled`;
     }
     const u = untrustedFrom(state);
     const at = site.untrusted.findIndex((x) => x.name === name);
     if (at >= 0) site.untrusted.splice(at, 1, u); else site.untrusted.push(u);
     await refresh();
-    return `${nm} enabled — not trusted: y trusts it, then it ${loaded(name) ? 'gets its tools back' : 'loads'}`;
+    return brainSide
+      ? `${nm} enabled — not trusted: y trusts it, then the daemon loads it at its next start`
+      : `${nm} enabled — not trusted: y trusts it, then it ${loaded(name) ? 'gets its tools back' : 'loads'}`;
   };
 
   const restart = async (name: string): Promise<string> => {
     const nm = shownName(name);
     const p = loaded(name);
+    // A brain-only plugin lives in the daemon: no stop or start of it is this process's
+    // to do, and its absence here is the design, not a dead plugin.
+    if (!p && brainOnly(name)) {
+      if (snap.disabled.includes(name)) return `⚠ ${nm} is disabled — d enables it`;
+      return `⚠ ${nm} lives in the daemon — \`serve --restart\` loads it again${restartCost}`;
+    }
     if (!p) return `⚠ ${nm} is not running`;
     if (!isRemotePlugin(p)) return `⚠ ${nm} runs inside the app — restart the app to load it again`;
     if (!site.load) return '⚠ the plugins directory is not known here';
@@ -253,7 +270,14 @@ export function createPluginsPanel(host: PluginsHost) {
   const trust = (name: string, shown?: string): string | PanelSpec => {
     const nm = shownName(name);
     if (!site.enabledDir) return '⚠ the plugins directory is not known here';
-    if (!untrustedOf(name)) return loaded(name) ? `${nm} is trusted` : `⚠ ${nm} is not waiting for trust`;
+    if (!untrustedOf(name)) {
+      if (loaded(name)) return `${nm} is trusted`;
+      // A brain-only plugin the record already trusts waits for no word: the daemon
+      // holds it, and this process starts no half of it.
+      const t = snap.trust.get(name);
+      if (brainOnly(name) && t && isTrustedNow(t)) return `${nm} is trusted`;
+      return `⚠ ${nm} is not waiting for trust`;
+    }
     const state = pluginTrustOf(site.enabledDir, name, site.trust);
     if (!state.target) return `⚠ ${nm} is not enabled, or its link leads nowhere — d enables it`;
     const was = state.recorded ?? state.forgotten;
@@ -278,6 +302,12 @@ export function createPluginsPanel(host: PluginsHost) {
       void refresh();
       return `${nm} trusted — its tools are back`;
     }
+    // Its load is the daemon's: the word is recorded and the daemon takes it up when it
+    // starts the plugin — no client load is attempted for a plugin with no client half.
+    if (brainOnly(name)) {
+      void refresh();
+      return `${nm} trusted — the daemon loads it`;
+    }
     if (!host.starting().includes(name)) {
       site.skipped.delete(name);
       void host.join(name).then(refresh);
@@ -290,7 +320,9 @@ export function createPluginsPanel(host: PluginsHost) {
   // ── the panels ──────────────────────────────────────────────────────────────
   const toolsPanel = (name: string): PanelSpec => ({
     title: `Plugins · ${shownName(name)} · tools`,
-    empty: 'No tools — it is not running, or brings none.',
+    // A brain-only plugin's tools are the daemon's; this process holds none of them, and
+    // the empty line says whose they are rather than read as a plugin that brings nothing.
+    empty: brainOnly(name) && !loaded(name) ? "Its tools are the daemon's — this panel lists the ones this process holds." : 'No tools — it is not running, or brings none.',
     rows: () => {
       const p = loaded(name);
       if (!p) return [];

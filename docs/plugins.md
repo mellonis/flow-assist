@@ -115,7 +115,9 @@ runs as a client of the machine's one brain (`docs/usage.md`, "The one brain"):
   `setup()` calls says `"brainOnly": true` the same way and is loaded brain-side only.
   The `:plugins` panel honours the declaration wherever it loads a plugin, and such a
   plugin's row in the list says `brain-only — the daemon loads it` — its not being loaded
-  in the TUI is the design, not a failure. Its settings
+  in the TUI is the design, not a failure. The panel's actions act on the disk and on the
+  trust record: a restart or a load of a brain-only plugin is the daemon's (`serve
+  --restart`), and the panel names that rather than acting locally. Its settings
   are set from a shell (`flow-assist config set plugins.<name>.<key> <value>`, which
   reads every plugin's schema): the screen's `:` line cannot check a key of a plugin it
   never loads, and its refusal names that command.
