@@ -1669,18 +1669,17 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The `/diff` panel's own place, per session (`src/assistant/view-memory.ts`):
           // the cursor, the folds and the review marks belong to the conversation on
           // screen and reach no other — remembered when a session is left and applied
-          // when one comes on screen. `null` leaves the panel as it is (the chat stays
-          // on its session); a session this chat has not seen gets the fresh default,
-          // its cursor on the first row the first walk draws.
+          // when one comes on screen. `restoreDiffView` reads one session's own entry
+          // (a session this chat has not seen holds none, and gets the fresh default —
+          // its cursor on the first row the first walk draws); `resetDiffView` is the
+          // fresh default itself, for a conversation that starts new.
           const diffViewState = (): DiffViewState => ({
             cursor: diffCursorRef.current,
             folded: [...diffCollapsedRef.current],
             reviewed: [...diffReviewedRef.current],
             single: diffSingleRef.current,
           });
-          const restoreDiffView = (of: string | null) => {
-            if (of === null) return;
-            const d = (of ? viewMemory.current.get(of)?.diff : undefined) ?? emptyDiffView();
+          const applyDiffView = (d: DiffViewState) => {
             diffCursorRef.current = d.cursor; setDiffCursor(d.cursor);
             const folded = new Set(d.folded); diffCollapsedRef.current = folded; setDiffCollapsed(folded);
             const reviewed = new Set(d.reviewed); diffReviewedRef.current = reviewed; setDiffReviewed(reviewed);
@@ -1689,14 +1688,17 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // its row comes under the eye however the panel was left.
             setDiffScrollNonce((n: number) => n + 1);
           };
+          const restoreDiffView = (of: string) => { applyDiffView(viewMemory.current.get(of)?.diff ?? emptyDiffView()); };
+          const resetDiffView = () => { applyDiffView(emptyDiffView()); };
           // The chat's half of opening a saved session.
           // `of` is the conversation taken back, when it is one the chat left: its
           // remembered folds and notes mode replace those two resets.
-          // `diffOf` is the session's own id — every open carries it, take-back or
-          // restore, so the diff panel's place follows the session through either.
-          const applySessionView = (s: { draft?: string }, of?: string, rows?: ChatMsg[], diffOf: string | null = null) => {
+          // `diffOf` is the session's own id — every open of another session carries it,
+          // take-back or restore, so the diff panel's place follows the session through
+          // either; a chat that stays on its session is not asked (no third argument).
+          const applySessionView = (s: { draft?: string }, of?: string, rows?: ChatMsg[], diffOf?: string) => {
             restoreView(of, rows);
-            restoreDiffView(diffOf);
+            if (diffOf !== undefined) restoreDiffView(diffOf);
             dropPanel();
             histAt.current = null;
             setBangLevel(0); // the level is never saved — a restored draft is plain text
@@ -2663,7 +2665,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             restoreView();
             // A fresh conversation opens the panel as its own: no cursor, no folds, no
             // marks of the session left.
-            restoreDiffView('');
+            resetDiffView();
             dropPanel();
             closeDiff();
             disarmEsc();
