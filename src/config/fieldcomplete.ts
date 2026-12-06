@@ -3,8 +3,9 @@
 // way a shell completes one. Both answer in `CompleteResult`, so the field draws and
 // takes them through the `:` line's own functions (./commandline.ts): the untyped rest
 // after the caret, and the candidates that match as the list over the line — a lone
-// one left to complete is a row of its own. A path's row names its last segment (the
-// segment being chosen); the value is the full path, what a take inserts.
+// one left to complete is a row of its own. A path's row and the tab-walk hint name
+// its last segment (the segment being chosen); the value is the full path, what a take
+// inserts.
 //
 // Pure: the directory listing and the real-path check are injected (`PathDeps`), so
 // the tests use a tree of their own and the chat hands in the filesystem.

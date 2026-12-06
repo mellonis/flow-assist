@@ -196,6 +196,25 @@ test('a path row names the segment being chosen; the value stays the full path',
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('the hint beside the line names the segments too — walking, and after Esc', async () => {
+  const { openList, newListState, listKey, lineViewWithList } = await import('../commandline');
+  const complete = (t: string) => completePath(t, deps);
+  // `ls /w/` lists four entries under the stem `/w/`; the hint names their segments.
+  expect(lineView('ls /w/', 6, null, complete).others).toEqual(['a\\ b.txt', 'sandbox/', 'snake-project/']);
+  // A walk keeps the hint on the candidates left, named the same way.
+  const first = lineTab('ls /w/', null, complete);
+  expect(first.input).toBe('ls /w/README.md');
+  expect(lineView(first.input, first.input.length, first.walk, complete).others).toEqual(['a\\ b.txt', 'sandbox/', 'snake-project/']);
+  // Esc closes the rows and keeps the hint — a Tab that rewrites the line is never
+  // silent — still naming the segments.
+  const st = newListState();
+  expect(openList('ls /w/', st, complete)).not.toBeNull();
+  listKey('ls /w/', st, { name: 'escape' }, complete);
+  const shut = lineViewWithList('ls /w/', 6, null, st, complete);
+  expect(shut.list).toBeNull();
+  expect(shut.view.others).toEqual(['a\\ b.txt', 'sandbox/', 'snake-project/']);
+});
+
 test('a fully-typed argument holds its only value: no list, while one left to complete is one row', async () => {
   const { openList, newListState } = await import('../commandline');
   // `/notes step` holds its only value — nothing to choose — while `/notes o` has one

@@ -35,8 +35,8 @@ export interface LineView {
   // What the offered candidate's label says (a session's title beside its number);
   // '' when it has none.
   label: string;
-  // The other candidates, named beside it — each with its label after it, when it
-  // has one.
+  // The other candidates, named as their rows are (a path's by its segment) — each
+  // with its label after it, when it has one.
   others: string[];
 }
 
@@ -48,7 +48,8 @@ const stemOf = (input: string, head: string) => input.slice(0, input.length - he
 
 const walking = (input: string, walk: TabWalk | null): walk is TabWalk => !!walk && walk.shown === input;
 
-const named = (c: string, labels: Record<string, string> | undefined) => (labels?.[c] ? `${c} ${labels[c]}` : c);
+const named = (c: string, labels: Record<string, string> | undefined, names: Record<string, string> | undefined) =>
+  (labels?.[c] ? `${names?.[c] ?? c} ${labels[c]}` : names?.[c] ?? c);
 
 // A caret past either end of the line is the line's own end: the views are total
 // whatever the line's text did to the caret.
@@ -64,13 +65,13 @@ export function lineView(input: string, caret: number, walk: TabWalk | null, com
     const all = comp.candidates;
     if (all.length > 1) {
       const pick = walk.idx % all.length;
-      return { caret: at, ghost: '', label: comp.labels?.[all[pick]!] ?? '', others: all.filter((_, i) => i !== pick).map((c) => named(c, comp.labels)) };
+      return { caret: at, ghost: '', label: comp.labels?.[all[pick]!] ?? '', others: all.filter((_, i) => i !== pick).map((c) => named(c, comp.labels, comp.names)) };
     }
   }
   const comp = complete(input);
   const fits = comp.best && comp.best.toLowerCase().startsWith(comp.head.toLowerCase()) && input.endsWith(comp.head);
   const ghost = fits && at === input.length ? comp.best.slice(comp.head.length) : '';
-  return { caret: at, ghost, label: fits ? comp.labels?.[comp.best] ?? '' : '', others: comp.candidates.filter((c) => c !== comp.best).map((c) => named(c, comp.labels)) };
+  return { caret: at, ghost, label: fits ? comp.labels?.[comp.best] ?? '' : '', others: comp.candidates.filter((c) => c !== comp.best).map((c) => named(c, comp.labels, comp.names)) };
 }
 
 export function lineTab(input: string, walk: TabWalk | null, complete: Complete): { input: string; walk: TabWalk | null } {

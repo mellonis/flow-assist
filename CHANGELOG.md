@@ -8,8 +8,8 @@ What each version of flow-assist brought, newest first. The version is the one i
 - **A path's completion rows name the segment being chosen.** A row of the completion
   panel over a path — the word being typed in `!` mode, `/cd`'s argument — names the
   entry of the directory being listed (`dpa/`, `frontend-packages/`, `README.md`) and
-  repeats none of the stem already typed; ⇥ and ⏎ still insert the candidate whole, the
-  full path.
+  repeats none of the stem already typed; the hint beside the line names them the same
+  way. ⇥ and ⏎ still insert the candidate whole, the full path.
 
 - **The completion panel lists its one candidate too.** With one match left to
   complete — in the chat's field and on the `:` line alike — the panel opens its one row

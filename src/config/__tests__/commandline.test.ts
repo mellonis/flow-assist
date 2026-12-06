@@ -307,6 +307,24 @@ test('a recalled line offers no list and no rest, but keeps the Tab hint', () =>
   expect(edited.view.ghost).toBe('0');
 });
 
+test('the hint names a candidate as its row does, and a completer that names none keeps its full text', () => {
+  // The `names` map is one source of display truth: the row and the hint read it — the
+  // hint shows the row's name with the candidate's label after it. A completer that
+  // names none (its candidates may come from several directories) keeps the value whole.
+  const c = (text: string): CompleteResult => ({
+    head: text.split(' ').at(-1)!, hasSpace: true, best: '../../ports/dpa/',
+    candidates: ['../../ports/dpa/', '../../ports/fe/'],
+    names: { '../../ports/dpa/': 'dpa/', '../../ports/fe/': 'fe/' },
+    labels: { '../../ports/fe/': 'the fe tree' },
+  });
+  expect(lineView('x ../..', 8, null, c).others).toEqual(['fe/ the fe tree']);
+  const unnamed = (text: string): CompleteResult => {
+    const r = c(text);
+    return { head: r.head, hasSpace: r.hasSpace, best: r.best, candidates: r.candidates, labels: r.labels };
+  };
+  expect(lineView('x ../..', 8, null, unnamed).others).toEqual(['../../ports/fe/ the fe tree']);
+});
+
 test('a draw or a key runs the completer once for the line', () => {
   let calls = 0;
   const counted = (text: string): CompleteResult => { calls++; return many(1)(text); };
