@@ -89,15 +89,15 @@ branch declares one itself (`How the work ends: the outcome`).
 
 ### Where sessions live, the journal and `/export`
 
-Sessions live in `sessions/` in the
-config directory, under a mirror of their project's path
-(`sessions/Users/me/app/<id>.json`; a session with no project, and one saved by an older
-version, at the top level), readable by you only (`sessions.resume: false` starts every
-run empty; `sessions.keep` — how many are kept per project, 50 by default;
-`sessions.maxRunning` — how many conversations of the process may work at once, your
-own turn included, 4 by default, so a turn's background tasks run three at a time).
-What a restart restores is bounded — the last 400 messages of the conversation, fewer of the commands' output blocks — but each session also keeps a
-journal beside it, `<id>.log.jsonl`: everything as it happened — every tool call with
+Sessions live in `sessions/` in the config directory, under a mirror of their project's
+path (`sessions/Users/me/app/<id>.json`; a session with no project, and one saved by an
+older version, at the top level), readable by you only (`sessions.resume: false` starts
+every run empty; `sessions.keep` — how many are kept per project, 50 by default;
+`sessions.maxRunning` — how many conversations of the process may work at once, your own
+turn included, 4 by default, so a turn's background tasks run three at a time). What a
+restart restores is bounded — the last 400 messages of the conversation, fewer of the
+commands' output blocks — but each session also keeps a journal beside it,
+`<id>.log.jsonl`: everything as it happened — every tool call with
 its whole arguments and result and the y/n you gave it, a background task's calls under
 its name, every `!command` with its whole output (up to 8 MiB), every `/compact` summary
 — written line by line so a crash loses nothing, and never trimmed. It lives exactly as
