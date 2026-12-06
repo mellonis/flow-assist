@@ -17,7 +17,7 @@ import { ownSettingsRefusal } from '../runtime/services.js';
 import { redactSecrets } from '../assistant/secrets.js';
 import type { Plugin } from '../loader/plugin.js';
 import type { PluginApi, PluginHost, PluginUi } from '../runtime/plugin-api.js';
-import type { PipelinesService, PluginPipelineSpec, PluginTriggerSpec } from '../runtime/services.js';
+import type { PipelinesService, PluginEventSpec, PluginPipelineSpec, PluginTriggerSpec } from '../runtime/services.js';
 import type { PipelineLaunchOutcome, PipelineLaunchSpec, PipelineTriggerOutcome, PipelineTriggerSpec } from './protocol.js';
 import type { ScreenResult } from '../runtime/screens.js';
 
@@ -32,6 +32,15 @@ export interface BrainPluginInput {
   // source. Absent leaves that member off the surface entirely, as an older host has it.
   launchPipeline?: (spec: PipelineLaunchSpec) => Promise<PipelineLaunchOutcome>;
   triggerPipeline?: (spec: PipelineTriggerSpec) => Promise<PipelineTriggerOutcome>;
+  // The daemon's plugin-event bus, when the host has one: `pushPluginEvent` fans one
+  // event at every attached app (dropped in silence when none is listening), told with
+  // the sender's identity and the instant the daemon stamps; `listenerCount` and
+  // `onListenersChange` say how many apps listen now and when that number moves — what a
+  // daemon-side engine gates its work on. Absent leaves each service off the plugin's
+  // surface entirely, as an older host has it.
+  pushPluginEvent?: (event: PluginEventSpec) => void;
+  listenerCount?: () => number;
+  onListenersChange?: (cb: (count: number) => void) => () => void;
 }
 
 // The spec the daemon's seam takes from a plugin: the source is the plugin's own event,
@@ -113,6 +122,19 @@ export function brainPluginApi(plugin: Plugin, opts: BrainPluginInput): PluginAp
     };
   }
   if (pipelines.launch || pipelines.trigger) pServices.pipelines = pipelines;
+  // The daemon's plugin-event bus: one event goes to every attached app — each app's
+  // plugin-own subscribers there and, for a `log` kind, its log. The host holds every
+  // event to THIS plugin's identity, the way it stamps a pipeline's source
+  // (`pipelineLaunchSpec` above): whatever a call writes in its `plugin` field, the
+  // event names who fired it. The count and its watch are what an engine gates on —
+  // "watch only while someone is listening". Absent on a host without the bus: each key
+  // is left off entirely, so a plugin checks before it calls.
+  if (opts.pushPluginEvent) {
+    const push = opts.pushPluginEvent;
+    pServices.pushPluginEvent = (event: PluginEventSpec) => push({ ...event, plugin: plugin.name });
+  }
+  if (opts.listenerCount) pServices.listenerCount = opts.listenerCount;
+  if (opts.onListenersChange) pServices.onListenersChange = opts.onListenersChange;
   const host = {
     hostApi: HOST_API,
     config: opts.config,

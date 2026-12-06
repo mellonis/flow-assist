@@ -432,9 +432,20 @@ export type BrainEvent =
   // A chat turn applied at least one write: the client reloads what it shows
   // (`afterWrite`). One marker per turn, whatever the turn's write count.
   | { type: 'writeApplied'; id: string }
+  // A plugin's event for its other half (the halves bus): `plugin` names who fired it —
+  // the daemon stamps the sender's own name, whatever a call wrote — `kind` is the
+  // plugin's own word for what happened (a watcher says `log`/`journal`, a canvas says
+  // `changed`/`presence`), `payload` its own body, and `at` the instant the daemon pushed
+  // it. The daemon drops one in silence when no app is listening and never queues it.
+  | { type: 'pluginEvent'; plugin: string; kind: string; payload?: unknown; at: number }
   | { type: 'up' }
   | { type: 'down' }
   | { type: 'refused'; dialect: string };
+
+// One `pluginEvent` push as a client's `events` stream carries it: the event a plugin's
+// brain half fired at this app (`src/server/brain-plugins.ts` sends it,
+// `src/runtime/app.tsx` routes it).
+export type PluginEvent = Extract<BrainEvent, { type: 'pluginEvent' }>;
 
 // ─── the door ───────────────────────────────────────────────────────────────
 

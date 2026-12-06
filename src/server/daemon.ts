@@ -38,7 +38,7 @@ import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
 import { setupBrainPlugins } from './brain-plugins.js';
 import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
-import { createServices } from '../runtime/services.js';
+import { createServices, type PluginEventSpec } from '../runtime/services.js';
 import { BUILTIN_PLUGINS, createRemoteScreens, type ScreenResult } from '../runtime/screens.js';
 import { createScreenBroker, skippedCoach, type DaemonSkips } from './screen-broker.js';
 import { binaryChangedSince, buildLoadReport } from './load-report.js';
@@ -239,6 +239,53 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // a plugin's launch or trigger is refused by name.
     let stopping = false;
     const stopped = (): { refused: string } => ({ refused: 'the daemon is stopping' });
+    // The peers this daemon writes to, and the one fanout every push goes out through: a
+    // frame goes to the peers that asked for its kind. Declared before the plugins' brain
+    // setup below, so a plugin's `setup` can fire an event or count its listeners.
+    const peers = new Set<Peer>();
+    const broadcast = (frame: WirePush): void => {
+      const line = JSON.stringify(frame);
+      for (const peer of peers) if (frame.push === 'snapshot' ? peer.wants.snapshot : peer.wants.events) peer.send(line);
+    };
+    // The plugin-event bus (docs/plugins.md, "Where the halves run"): a plugin's brain
+    // half fires one event and every attached app hears it — pushed as a `pluginEvent`
+    // frame with the instant of the push stamped on it and a secret taken out first
+    // (R17), and dropped in silence when nobody is listening: there is nowhere to put it,
+    // and a client that arrives later hears nothing of it (a push is never queued). The
+    // listener count is the number of peers that asked for `events` — the same count the
+    // screen broker answers its `clients()` with — and the watches are told only when
+    // that number MOVES, whatever the connections behind it do.
+    const listeningCount = (): number => {
+      let n = 0;
+      for (const peer of peers) if (peer.wants.events) n += 1;
+      return n;
+    };
+    const listenerWatchers = new Set<(count: number) => void>();
+    let listeners = 0;
+    const listenersMoved = (): void => {
+      const n = listeningCount();
+      if (n === listeners) return;
+      listeners = n;
+      for (const cb of [...listenerWatchers]) {
+        try { cb(n); } catch { /* a watcher is never fatal */ }
+      }
+    };
+    const pushPluginEvent = (event: PluginEventSpec): void => {
+      broadcast({
+        push: 'event',
+        event: redactDeep({
+          type: 'pluginEvent',
+          plugin: event.plugin,
+          kind: event.kind,
+          ...(event.payload !== undefined ? { payload: event.payload } : {}),
+          at: Date.now(),
+        }),
+      });
+    };
+    const onListenersChange = (cb: (count: number) => void): (() => void) => {
+      listenerWatchers.add(cb);
+      return () => { listenerWatchers.delete(cb); };
+    };
     // The brain half's `setup()` runs HERE, before a turn: a brain-only plugin's only
     // setup, and a two-half plugin's second one (`docs/plugins.md`). The pair is the
     // daemon's own — services, config, keys, identity, no UI — and is kept for the hooks
@@ -251,9 +298,10 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       plugins,
       launchPipeline: (spec) => (stopping ? Promise.resolve(stopped()) : hub!.pipelineLaunch(spec)),
       triggerPipeline: (spec) => (stopping ? Promise.resolve(stopped()) : hub!.pipelineTrigger(spec)),
+      pushPluginEvent,
+      listenerCount: listeningCount,
+      onListenersChange,
     });
-
-    const peers = new Set<Peer>();
     // The daemon's schedule interval (and the start's own catch-up tick), cleared by the
     // one way out.
     let scheduleTimer: ReturnType<typeof setInterval> | null = null;
@@ -297,10 +345,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       const drawn = peer.shown;
       peer.shown = null;
       if (drawn && !shownElsewhere(peers, drawn)) void hub!.screenLeft(drawn);
-    };
-    const broadcast = (frame: WirePush): void => {
-      const line = JSON.stringify(frame);
-      for (const peer of peers) if (frame.push === 'snapshot' ? peer.wants.snapshot : peer.wants.events) peer.send(line);
+      // The peer is gone and its want of `events` with it (the count moved under
+      // `peers`): the watches hear the fall, whoever is still listening.
+      listenersMoved();
     };
     // Every channel the socket carries leaves this process: a secret is taken out before
     // it is written, `rows`, `turn-end` and `toast` alike (R17).
@@ -314,11 +361,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // facts — handed to the brain on the host's own seam beside `screenOf`
     // (src/assistant/brain.ts), never as a key on the services every tool's ctx carries.
     const screenBroker = createScreenBroker({
-      clients: () => {
-        let listening = 0;
-        for (const peer of peers) if (peer.wants.events) listening += 1;
-        return listening;
-      },
+      clients: listeningCount,
       idOf: (owner) => {
         let c = owner as unknown as Conversation;
         while (c.parent) c = c.parent;
@@ -753,6 +796,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             peer.wants.events = true;
             answer(peer, n);
             for (const ev of backlog()) peer.send(JSON.stringify({ push: 'event', event: ev } satisfies WirePush));
+            // This peer is a listener now — the count moves and the daemon-side watches
+            // hear it, after the replay so the push and the backlog arrive in order.
+            listenersMoved();
             return;
           case 'send': {
             if (!id) { refuse(peer, n, 'send: an id is required'); return; }
