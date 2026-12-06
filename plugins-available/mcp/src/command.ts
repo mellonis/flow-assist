@@ -35,6 +35,28 @@ export const SUBCOMMANDS = ['disable', 'enable', 'restart', 'add', 'remove', 'to
 const NAMED = new Set(['disable', 'enable', 'restart', 'remove', 'tools']);
 const NAME = /^[A-Za-z0-9_-]+$/;
 
+// The command's METADATA, declared here once and read two ways: `mcpCommand` spreads it
+// into the command the loader registers, and the generator that writes `manifest.json`
+// reads it without calling the builder (scripts/gen-plugin-manifests.ts). The client never
+// imports this plugin (it is brain-only), so its manifest is how the person's and the
+// model's command lists learn that `mcp` exists at all.
+export type CommandMeta = {
+  name: string;
+  usage: string;
+  description: string;
+  chat?: boolean;
+};
+
+export const MCP_COMMAND_META: CommandMeta = {
+  name: 'mcp',
+  usage: 'mcp [disable|enable|restart|add|remove|tools|help] …',
+  description: 'MCP servers: list, disable/enable, restart, add, remove, tools',
+  chat: true,
+};
+
+// What the manifest's `commands` is generated from — a list, as a plugin may have several.
+export const commandMeta: CommandMeta[] = [MCP_COMMAND_META];
+
 export const MCP_HELP = [
   '/mcp — the servers; in the chat a list with keys',
   '/mcp disable|enable <name> [--session] — off or on at once, saved (--session: this run only)',
@@ -196,10 +218,7 @@ export function mcpCommand(manager: ServerManager, deps: { services: () => Servi
   };
 
   return {
-    name: 'mcp',
-    usage: 'mcp [disable|enable|restart|add|remove|tools|help] …',
-    description: 'MCP servers: list, disable/enable, restart, add, remove, tools',
-    chat: true,
+    ...MCP_COMMAND_META,
     minArgs: 0,
     maxArgs: -1,
     complete,

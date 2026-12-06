@@ -369,4 +369,8 @@ export function buildMcpPlugin({ make, config, z, toolsChanged, retry, timers }:
   return built;
 }
 
+// The metadata the manifest's `commands` is generated from (scripts/gen-plugin-manifests.ts).
+// It is a plain constant: importing this module starts nothing — no server, no manager.
+export { commandMeta } from './command.ts';
+
 export default buildMcpPlugin;
