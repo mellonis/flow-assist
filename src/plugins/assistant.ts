@@ -1466,17 +1466,18 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // the host's, not a plugin's, and `/command` is the plugin class alone.
             ...hostChatCommands().map(({ name, cmd }) => ({ name, values: cmd.values, complete: cmd.complete, description: cmd.description })),
           ];
-          // What the ↑/↓ history asks of a command: the chat's own, the host's, and a
-          // plugin's as it declares (`history: false` for one whose argument may be a
-          // secret). A plugin command typed through `/command <name>` answers with the
-          // named command's own word — the opt-out reaches the class, not only the flat
-          // form it replaced.
+          // What the ↑/↓ history asks of a command, by name: the chat's own, the host's, and
+          // — for a `/command <name>` line — the NAMED plugin command's own word. One entry
+          // per name, the named command's last, so its `history: false` (a secret-bearing
+          // argument) wins over `/command`'s own entry in `CHAT_COMMAND_DEFS`.
           const historyCommands = (line = '') => {
-            const out: HistoryCommand[] = [...CHAT_COMMAND_DEFS, ...hostChatCommands().map(({ name, cmd }) => ({ name, history: cmd.history }))];
+            const byName = new Map<string, HistoryCommand>();
+            for (const c of CHAT_COMMAND_DEFS) byName.set(c.name, c);
+            for (const { name, cmd } of hostChatCommands()) byName.set(name, { name, history: cmd.history });
             const named = /^\/command\s+(\S+)/i.exec(line)?.[1];
             const hit = named ? pluginChatCommands().find((p) => p.name === named.toLowerCase()) : undefined;
-            if (hit) out.push({ name: 'command', history: hit.cmd.history });
-            return out;
+            if (hit) byName.set('command', { name: 'command', history: hit.cmd.history });
+            return [...byName.values()];
           };
           // What the field completes, from its text alone: in shell mode the word being
           // typed as a path under the shell's directory (nothing outside the roots by
