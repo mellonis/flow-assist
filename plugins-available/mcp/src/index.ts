@@ -224,8 +224,10 @@ export async function connectServers(
 }
 
 // The settings, in the host's zod (handed in as `ctx.z`): `config set` validates a
-// server's keys with it, and the model's config tool can describe them.
-function configSchema(z: any) {
+// server's keys with it, and the model's config tool can describe them. Exported beside
+// the builder so the host reads it without building the plugin (`config set` must not
+// start a server).
+export function configSchema(z: any) {
   if (!z) return undefined;
   // The refinement keeps the object's shape reachable (zod 4 adds a check, it does not
   // wrap), which is how `config set plugins.mcp.servers.<name>.command …` finds its key.

@@ -14,15 +14,19 @@ type Ctx = {
   reportView?: (kind: string, data: unknown) => void;
 };
 
+// The settings, in the host's zod — exported beside the builder so `config set` can
+// read them without building the plugin. `file` is a path, so it carries no mark
+// (`modelMaySet`): the model reads the key and never changes it.
+export const configSchema = (z: any) => z.object({ file: z.string().optional() }).optional();
+
 export default function buildNotesPlugin({ config, make, z }: any) {
   const file = (): string => config?.plugins?.notes?.file ?? path.join(process.cwd(), 'notes.md');
   const read = (): string => (fs.existsSync(file()) ? fs.readFileSync(file(), 'utf8') : '');
 
   return make('notes', {
     name: 'notes',
-    // Validated by the host for `config set plugins.notes.<key>`. `file` is a path, so
-    // it carries no mark (`modelMaySet`): the model reads the key and never changes it.
-    configSchema: z.object({ file: z.string().optional() }).optional(),
+    // Validated by the host for `config set plugins.notes.<key>`.
+    configSchema: configSchema(z),
 
     // A tool group: what the model may call. A tool marked `write` makes the chat
     // pause for the person's y/n before it runs.

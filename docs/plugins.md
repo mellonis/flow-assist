@@ -119,8 +119,8 @@ runs as a client of the machine's one brain (`docs/usage.md`, "The one brain"):
   trust record: a restart or a load of a brain-only plugin is the daemon's (`serve
   --restart`), and the panel names that rather than acting locally. Its settings
   are set from a shell (`flow-assist config set plugins.<name>.<key> <value>`, which
-  reads every plugin's schema): the screen's `:` line cannot check a key of a plugin it
-  never loads, and its refusal names that command.
+  reads every plugin's exported schema without building it): the screen's `:` line
+  cannot check a key of a plugin it never loads, and its refusal names that command.
 - `afterWrite` fires on every instance a turn's applied write reaches: the daemon calls
   the brain half's (a brain-only plugin's only one, a two-half plugin's brain-side one),
   and the TUI calls the client half's (the one whose screen shows the document), once per
@@ -135,19 +135,30 @@ not know it loads the plugin as a whole, which is what a two-half plugin wants.
 ## The builder
 
 The entry default-exports a function that gets `{ renders, config, make, z,
-modelMaySet, modelMaySave, appliesOnRestart, toolsChanged }` and returns `make(name, shape)`:
+modelMaySet, modelMaySave, appliesOnRestart, toolsChanged }` and returns `make(name, shape)`,
+and exports `configSchema` beside it as metadata:
 
 ```ts
+export const configSchema = (z) => z.object({ file: z.string().optional() }).optional();
+
 export default function buildNotesPlugin({ config, make, z, modelMaySet, modelMaySave, appliesOnRestart }) {
   return make('notes', {
     name: 'notes',
-    configSchema: z.object({ file: z.string().optional() }).optional(),
+    configSchema: configSchema(z),
     tools: [/* … */],
     commands: [/* … */],
   });
 }
 ```
 
+- The `configSchema` export is a schema, or a function of the host's `z` that returns
+  one. The shell's `config set` reads it WITHOUT building the plugin: the host imports
+  the entry, reads the export (calling it with its zod if it is a function), and
+  validates the key against it. Setting a key therefore never starts a plugin — no
+  factory call, no `setup()`, no server or process, no timer. The builder's
+  `configSchema` is the same schema for the running app and may carry the marks below;
+  the metadata copy is read only for validation. A plugin that declares a schema only
+  in its shape leaves its keys unknown to the shell.
 - `config` is the whole config; the plugin's own part is `config.plugins.<name>`,
   set by the person with `config set plugins.notes.file ~/notes.md`. A plugin may
   read a host key from it as a default for one of its own — the bundled `repo` takes
@@ -185,11 +196,13 @@ export default function buildNotesPlugin({ config, make, z, modelMaySet, modelMa
   short. **A plugin that waits on someone** — a server it connects to, a process it
   starts — returns at once and says so with `ready`, a promise on the plugin object
   that settles once it is done waiting (either way): the start screen names the plugin
-  as starting until then (`starting: mcp…`), the one-shot prompt and `flow-assist
-  config set plugins.…` wait for it before they read the tools, and its tools join
-  through `toolsChanged` (below) as they come. The `mcp` plugin does this: `ready` is
-  every server's first attempt. Bound the wait yourself. A host older than this
-  ignores `ready` and uses the plugin as its builder returned it.
+  as starting until then (`starting: mcp…`), the one-shot prompt waits for it before it
+  reads the tools, and its tools join through `toolsChanged` (below) as they come.
+  `config set` is not that kind of reader: it validates a key against the plugin's
+  exported `configSchema` without building the plugin, so it never starts the plugin and
+  never waits for `ready`. The `mcp` plugin does this: `ready` is every server's first
+  attempt. Bound the wait yourself. A host older than this ignores `ready` and uses the
+  plugin as its builder returned it.
 
   ```ts
   const plugin = make('late', { tools: [] });
@@ -975,12 +988,15 @@ direction. The host makes these requests:
 `hello` times out at 10 s; a plugin that answers late, with a `hostApi` the host does
 not carry, or whose registration is malformed (its own name, keys, tools or
 `configSchema` do not match the shape the host expects) is refused and the process is
-stopped like any other refused handshake. The app does not wait for the handshake to
+stopped like any other refused handshake. A remote plugin's `configSchema` arrives in
+`hello`, so it exists only once the process answers: the shell's `config set` never
+starts a remote plugin to ask, and a key only a remote plugin declares is unknown
+there. The app does not wait for the handshake to
 draw: until it completes the start screen says `starting: <name>…`, and the plugin —
 its screens, keys, commands and tools — joins the running app when `hello` is answered
 (a message already on its way gets its tools from its next step); a refused one is a
-`[plugins] skip <name>: …` line in the log, as at any start. The one-shot prompt and
-`flow-assist config set plugins.…` wait for it. `shutdown` waits for an update already in
+`[plugins] skip <name>: …` line in the log, as at any start. The one-shot prompt waits
+for it. `shutdown` waits for an update already in
 flight up to 1 000 ms before closing the connection; a plugin over stdio also ends on
 its own once its stdin closes, which is what happens when the host that spawned it is
 gone.

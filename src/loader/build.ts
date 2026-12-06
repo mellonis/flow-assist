@@ -339,4 +339,49 @@ export async function loadPlugins({
   return plugins;
 }
 
+// The settings schemas of the plugins this host would load, for a `config set` that must
+// validate a plugin's key. An introspective path reads METADATA, never a lifecycle: a
+// built-in is the host's own code; an enabled plugin exports its `configSchema` (a schema,
+// or a function of the host's `z`) beside its builder, and the loader imports the module
+// and reads that export. The builder is not called, `setup` is not run, no process or
+// server is started — a remote plugin has no module to read here and contributes nothing.
+export type ReadSchemasOptions = {
+  config: Record<string, unknown>;
+  repo: PluginRepo;
+  enabledDir?: string;
+  trust?: TrustOptions;
+};
+export async function readPluginSchemas({ config, repo, enabledDir, trust }: ReadSchemasOptions): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = {};
+  const add = (name: string, schema: unknown) => { if (schema != null) out[name] = schema; };
+
+  // The built-ins are the host's own code: building one reads no plugin and starts
+  // nothing outside the host.
+  for (const build of BUILTINS) {
+    try {
+      const plugin = build({ renders: {}, config, make: makeFactory(), z, ...EXTRAS });
+      add(plugin.name, plugin.configSchema);
+    } catch { /* a built-in that cannot build has no schema; the app says it */ }
+  }
+
+  if (!enabledDir) return out;
+  let listed: string[];
+  try { listed = await repo.enabledPlugins(); } catch { return out; }
+  // The same gate the loader holds — a plugin the person has not trusted is not read —
+  // but read-only: an introspective command never records a first start.
+  const check = checkPluginTrust(enabledDir, listed, { ...(trust ?? {}), readOnly: true });
+  for (const name of check.trusted) {
+    const dir = check.at[name] ?? join(enabledDir, name);
+    const manifest = readPluginManifest(dir);
+    if (!pluginCompat(manifest, THIS_HOST).ok || isRemoteManifest(manifest)) continue;
+    try {
+      const entry = resolvePluginEntry(dir);
+      const mod = (await import(pathToFileURL(entry).href)) as { configSchema?: unknown };
+      const raw = mod.configSchema;
+      add(name, typeof raw === 'function' ? await (raw as (hostZ: typeof z) => unknown)(z) : raw);
+    } catch { /* a module that cannot be read contributes no schema */ }
+  }
+  return out;
+}
+
 export default loadPlugins;
