@@ -488,3 +488,84 @@ test('/command offers no argument after a daemon-only name — this screen canno
   expect(flat(frame(ui))).not.toContain(DAEMON_LABEL);
   ui.app.unmount();
 });
+
+// The error banner: the chat frame's `⚠ …` row above the field. The person reads an
+// instruction there, so the row wraps to the frame's width instead of being cut at the
+// right edge; the room the layout keeps for it is the rows it draws. The daemon-only
+// sentence is the live case: on a narrow screen its tail (`serve --restart` and what it
+// costs) used to fall off the edge.
+const DAEMON_ERROR = "srv is a daemon-only plugin's command — this screen cannot run it; `serve --restart` reloads it — a restart ends the work the daemon holds";
+
+// The banner's rows as the frame draws them: from the `⚠` row down while the frame's
+// inner text is non-empty (the layout leaves one empty row under it).
+function bannerFrame(ui: Ui) {
+  const all = frame(ui).split('\n');
+  const inner = (r: string) => r.replace(/^\s*│/, '').replace(/│\s*$/, '');
+  const at = all.findIndex((r) => r.includes('⚠'));
+  let n = 0;
+  while (at >= 0 && at + n < all.length && inner(all[at + n]!).trim()) n++;
+  return { at, n, all };
+}
+
+// A guest whose command says an error of the test's choosing, the way a plugin does
+// (`ctx.error`), so the field is left empty for what comes next.
+const errorGuest = (message: string) => (make: Make) => [make('boom', {
+  name: 'boom',
+  commands: [{ name: 'boom', usage: 'boom', description: 'Says an error', chat: true, run: (ctx: any) => { ctx.error(message); } }],
+} as never)];
+
+test('the error line wraps to the width, its tail visible', async () => {
+  const dirs = brainOnlyDirs();
+  const ui = await bootApp(new ScriptedModel(), 90, 30, undefined, {}, { dirs, role: 'client' });
+  await ui.press('F');
+  await ui.type('/command srv restart sentry');
+  await ui.press('return');
+  await settle();
+  const drawn = flat(frame(ui));
+  // Both halves of the sentence: what it is, and the way out it closes with.
+  expect(drawn).toContain("srv is a daemon-only plugin's command — this screen cannot run it");
+  expect(drawn).toContain('a restart ends the work the daemon holds');
+  // Two rows of text in the frame's 82-cell inner width, and not one more.
+  const { at, n, all } = bannerFrame(ui);
+  expect(n).toBe(2);
+  expect(all[at]).toContain('⚠ srv');
+  expect(all[at]!).not.toContain('a restart ends the work the daemon holds');
+  ui.app.unmount();
+});
+
+test('the error line caps at four rows', async () => {
+  const tail = 'THE-TAIL-NOBODY-CAN-READ';
+  const ui = await bootApp(new ScriptedModel(), 90, 30, errorGuest(`a long failure — ${'x'.repeat(400)} — ${tail}`));
+  await ui.press('F');
+  await ui.type('/command boom');
+  await ui.press('return');
+  await settle();
+  const { at, n, all } = bannerFrame(ui);
+  expect(n).toBe(4);
+  // The last row says there is more, and the text past the cap is not drawn.
+  expect(all[at + 3]!.replace(/│\s*$/, '').trimEnd().endsWith('…')).toBe(true);
+  expect(flat(frame(ui))).not.toContain(tail);
+  // Nothing spilled: the field's hint row is still inside the frame.
+  expect(all.filter((r) => r.includes('↑↓ history')).length).toBe(1);
+  ui.app.unmount();
+});
+
+test('the wrapped banner leaves the field and the completion list their rows', async () => {
+  // The error above, the completion list over the field, the field itself: three blocks
+  // in one column, in that order, each with the rows it needs.
+  const ui = await bootApp(new ScriptedModel(), 90, 30, errorGuest(DAEMON_ERROR));
+  await ui.press('F');
+  await ui.type('/command boom');
+  await ui.press('return');
+  await settle();
+  await ui.type('/co');
+  const all = frame(ui).split('\n');
+  const bannerAt = all.findIndex((r) => r.includes('⚠'));
+  const listAt = all.findIndex((r) => /compact +fold the conversation/.test(r));
+  const fieldAt = all.findIndex((r) => r.includes('❯ /co'));
+  expect(bannerAt).toBeGreaterThanOrEqual(0);
+  expect(listAt).toBeGreaterThan(bannerAt);
+  expect(fieldAt).toBeGreaterThan(listAt);
+  expect(all.filter((r) => r.includes('↑↓ history')).length).toBe(1);
+  ui.app.unmount();
+});
