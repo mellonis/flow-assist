@@ -152,9 +152,22 @@ test('the details say flowtty is n/a for a daemon-only plugin', async () => {
   expect(flat(ui.backend.lastFrame)).toContain('flowtty n/a — daemon-only, no screens');
   expect(flat(ui.backend.lastFrame)).not.toContain(FLOWTTY_VERSION);
   ui.app.unmount();
+
+  // The same n/a line for a daemon-only plugin whose manifest declares no range at all
+  // (`undefined` drops the key in JSON): nothing checks the range either way.
+  const bare = pluginDirs();
+  jsPlugin(bare, 'slothp', { manifest: { brainOnly: true, flowtty: undefined } });
+  const ui2 = await bootApp(new ScriptedModel(), 160, 36, undefined, {}, { dirs: bare, role: 'client' });
+  await openPanel(ui2);
+  await cursorTo(ui2, 'slothp');
+  await ui2.press('return');
+  await until(ui2, () => ui2.backend.lastFrame.includes('Plugins · slothp'), 'the details');
+  expect(flat(ui2.backend.lastFrame)).toContain('flowtty n/a — daemon-only, no screens');
+  expect(flat(ui2.backend.lastFrame)).not.toContain('flowtty not declared');
+  ui2.app.unmount();
 });
 
-// …and a plugin with screens keeps the row as it reads today: its range, verbatim.
+// …and a plugin with screens shows the row's range, verbatim.
 test("the details show a client plugin's flowtty range verbatim", async () => {
   const d = pluginDirs();
   jsPlugin(d, 'good');
