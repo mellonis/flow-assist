@@ -17,19 +17,72 @@
 // hand edit of a manifest's `commands` fails the pin.
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { THIS_HOST, pluginCompat, readPluginManifest } from '../src/loader/compat.js';
+import { isRemoteManifest } from '../src/remote/transport.js';
+import { isTrustedNow, pluginTrustOf, type TrustOptions } from '../src/loader/trust.js';
 import type { DeclaredCommand } from '../src/loader/manifest-commands.js';
 
 /** The directory the in-tree plugins live in. */
 export const PLUGINS_DIR = fileURLToPath(new URL('../plugins-available/', import.meta.url));
 
-/** Plugin names in `plugins-available/`, by the directories that carry a manifest. */
-export function pluginDirs(): string[] {
-  return fs.readdirSync(PLUGINS_DIR, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
-    .filter((d) => fs.existsSync(path.join(PLUGINS_DIR, d.name, 'manifest.json')))
-    .map((d) => d.name)
-    .sort();
+/** A plugin the walk may import: its name and the directory its manifest is in. */
+export interface PluginDir { name: string; dir: string }
+
+export interface DiscoverOptions {
+  // The enabled dir and trust record, where the caller has them: a plugin the person has
+  // not trusted is not imported. Absent — a maintainer's build walk over the repository's
+  // own plugins, whose files are the repository's.
+  enabledDir?: string;
+  trust?: TrustOptions;
+  // Only a directory the REPOSITORY ships — a path in its git index. The pin under
+  // `bun test` walks this way: a plugin dropped into `plugins-available/` by hand is a
+  // module this suite must never execute. Not a git checkout (`git` gone, an archive):
+  // nothing is a bundled plugin, so the pin passes trivially rather than run stranger code.
+  bundledOnly?: boolean;
+}
+
+export interface Discovered {
+  plugins: PluginDir[];
+  // Every directory left alone, with the reason — said where the walk runs (the pin or the
+  // script's own output), never silently.
+  skipped: Array<{ name: string; why: string }>;
+}
+
+// Whether `dir` is a path the repository ships, by its git index. A directory that is not
+// tracked (a hand-dropped plugin) or a checkout with no `.git` (an archive) answers false.
+function isBundled(dir: string): boolean {
+  const root = path.dirname(dir);
+  const rel = path.relative(root, dir);
+  const r = spawnSync('git', ['-C', root, 'ls-files', '--error-unmatch', '--', `${rel}/manifest.json`], { encoding: 'utf8' });
+  return r.status === 0 && !!r.stdout.trim();
+}
+
+// The directories a walk may import, by the same gates the loader holds before it imports
+// a plugin (src/loader/build.ts): a manifest that parses, not a plugin in another language
+// (its commands are hand-written), compatible with this host, trusted where the caller has
+// a trust record, and — under `bundledOnly` — a path the repository ships. A directory
+// without a manifest is not a plugin and is not listed.
+export function discoverPlugins(root: string = PLUGINS_DIR, options: DiscoverOptions = {}): Discovered {
+  const out: Discovered = { plugins: [], skipped: [] };
+  const names = fs.existsSync(root)
+    ? fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith('.')).map((d) => d.name).sort()
+    : [];
+  for (const name of names) {
+    const dir = path.join(root, name);
+    if (!fs.existsSync(path.join(dir, 'manifest.json'))) continue;
+    const skip = (why: string) => out.skipped.push({ name, why });
+    const manifest = readPluginManifest(dir);
+    if (manifest === null) { skip('manifest.json is not valid JSON'); continue; }
+    if (isRemoteManifest(manifest)) { skip('a plugin in another language — its manifest is hand-written'); continue; }
+    const compat = pluginCompat(manifest, THIS_HOST);
+    if (!compat.ok) { skip(compat.reason); continue; }
+    if (options.bundledOnly && !isBundled(dir)) { skip('not in the repository — its module is not imported'); continue; }
+    if (options.enabledDir && !isTrustedNow(pluginTrustOf(options.enabledDir, name, options.trust))) { skip('not trusted — its module is not imported'); continue; }
+    out.plugins.push({ name, dir });
+  }
+  return out;
 }
 
 // A plugin dir's entry FILE — the same rule the loader uses (package.json's `main`, then
@@ -120,8 +173,7 @@ export function renderManifest(manifest: Record<string, unknown>, commands: read
 /** Writes every plugin's manifest commands; answers the paths whose text changed. */
 export async function writePluginManifests(): Promise<string[]> {
   const changed: string[] = [];
-  for (const name of pluginDirs()) {
-    const dir = path.join(PLUGINS_DIR, name);
+  for (const { dir } of discoverPlugins().plugins) {
     const file = path.join(dir, 'manifest.json');
     const manifest = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
     const text = renderManifest(manifest, await renderPluginCommands(dir));
