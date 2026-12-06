@@ -301,9 +301,13 @@ export function renderCompletionList(list: CompletionList, width: number, anchor
   const rows = list.rows.map((r, i) => {
     const name = cutStep(r.value, nameW);
     const pad = ' '.repeat(Math.max(0, nameW - cellWidth(name)));
-    // A detail is text from config and agent files: redacted as everything drawn is.
-    const text = r.detail ? `${name}${pad}  ${redactSecrets(r.detail)}` : name;
-    return h(Text, { key: `r${i}`, wrap: 'truncate', ...(i === list.at ? { inverse: true } : {}) }, ` ${text}`);
+    // The name is the row; a detail is what it does, so it steps back in the DIM role
+    // the host gives secondary text, inside the selection's highlight as well. A detail
+    // is text from config and agent files: redacted as everything drawn is.
+    const text = r.detail
+      ? [h(TextSpan, { key: 'n' }, ` ${name}${pad}  `), h(TextSpan, { key: 'd', dim: true }, redactSecrets(r.detail))]
+      : ` ${name}`;
+    return h(Text, { key: `r${i}`, wrap: 'truncate', ...(i === list.at ? { inverse: true } : {}) }, text);
   });
   return h(Box, { flexDirection: 'column', width: box.width, marginLeft: box.left, flexShrink: 0, selectable: false },
     rows,
