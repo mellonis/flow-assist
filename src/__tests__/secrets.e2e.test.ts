@@ -130,7 +130,10 @@ test('what a plugin says in the chat — a note, a command\'s line, a panel, a t
   const ui = await bootApp(new ScriptedModel(), 160, 34, (make) => [guest(make)]);
   await ui.press('F');
   await settleUntil(() => ui.backend.lastFrame.includes('note ‹secret'));
-  await ui.type('/leak');
+  // The chat runs a plugin command through `/command <name>` — the one door there is,
+  // a flat `/name` answering the refusal (pinned in plugin-chat-command.e2e). Through
+  // the door the command runs exactly as it did flat.
+  await ui.type('/command leak');
   await ui.press('return');
   await settleUntil(() => ui.backend.lastFrame.includes('row ‹secret'));
   const frame = ui.backend.lastFrame;
