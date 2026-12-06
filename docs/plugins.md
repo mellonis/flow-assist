@@ -561,14 +561,15 @@ entry: ['notes'],                     // the key that leads in, on the start scr
   the chat `ctx.say(text)` puts a note in the conversation — shown to the person, never
   sent to the model — `ctx.error(text)` is the chat's error line, and a thrown error (or
   a rejected promise) lands there too.
-- **A command name is claimed once.** On the command panel the first plugin in load
-  order keeps the bare `:name`; a later plugin declaring the same name is reached as
-  `:plugin:name` (an exact match, `src/loader/registry.ts`). In the chat only the
-  commands marked `chat: true` claim, after the chat's own names and the host's — a
-  plugin's `compact` is a command-panel command, never `/command compact`. When two
-  plugins claim one name the clash is said in the log — `[command] "open" is declared by
-  both a and b — a keeps :open; b's is offered as :b:open on the command panel` — and
-  the model is taught only the forms each command really has.
+- **A command name is claimed once.** On the command panel the bare `:name` is the
+  host's where one of its own commands holds it (`:help`, `:clear`, `:config` …); among
+  plugins, the first in load order keeps it and a later plugin declaring the same name is
+  reached as `:plugin:name` (an exact match, `src/loader/registry.ts`). In the chat only
+  the commands marked `chat: true` claim, after the chat's own names and the host's — a
+  plugin's `compact` is a command-panel command, never `/command compact`. Every clash is
+  said in the log — `[command] "open" is declared by both a and b — a keeps :open; b's is
+  offered as :b:open on the command panel` — and the model is taught only the forms each
+  command really has.
 - **In the chat a command may open a panel** in the conversation's place, as the
   session picker is drawn — a list with a cursor and keys of the plugin's own:
 

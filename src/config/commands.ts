@@ -53,6 +53,7 @@ export type Command = {
 // disagree about a host name.
 export const HOST_CHAT_COMMANDS: readonly string[] = ['plugins'];
 
+
 export const BASE_COMMANDS: Command[] = [
   { name: 'clear', aliases: ['clear-cache'], usage: 'clear', minArgs: 0, maxArgs: 0, description: 'Flush the cache' },
   { name: 'quit', aliases: ['q'], usage: 'quit', minArgs: 0, maxArgs: 0, description: 'Quit' },
@@ -63,6 +64,12 @@ export const BASE_COMMANDS: Command[] = [
   { name: 'plugins', aliases: [], usage: 'plugins', minArgs: 0, maxArgs: 0, description: 'The plugins: their state, details and tools; restart, disable or enable, trust' },
   { name: 'help', aliases: ['?'], usage: 'help', minArgs: 0, maxArgs: 0, description: 'List the commands' },
 ];
+
+// Every name and alias a BASE command answers to on the `:` line (`findIn`'s exact pass
+// matches both): the command panel's bare name is the host's where one of these holds it,
+// and the model's `## Commands` block seeds its panel claim with them. Derived from
+// `BASE_COMMANDS` above, so it cannot drift from what the dispatch actually matches.
+export const BASE_COMMAND_NAMES: readonly string[] = BASE_COMMANDS.flatMap((c) => [c.name, ...(c.aliases ?? [])]);
 
 // The words after `config`, read the same way on the `:` line and in the CLI:
 // `get <key>`, `set [--session] <key> <value…>`, `unset [--session] <key>`. `value` is the rest

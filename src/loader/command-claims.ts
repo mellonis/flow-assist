@@ -49,6 +49,10 @@ export function commandClaims(commands: readonly CommandClaim[], taken: Iterable
 export const commandClashNote = (c: CommandClash, chatWinners: ReadonlyMap<string, string>): string => {
   const chatOwner = chatWinners.get(c.name);
   const keeps = chatOwner === c.winner ? `/command ${c.name} and :${c.name}` : `:${c.name}`;
-  const loserChat = chatOwner === c.loser ? ` (the chat runs it as /command ${c.name})` : '';
-  return `[command] "${c.name}" is declared by both ${c.winner} and ${c.loser} — ${c.winner} keeps ${keeps}; ${c.loser}'s is offered as :${c.loser}:${c.name} on the command panel${loserChat}`;
+  const chatNote = chatOwner === c.loser
+    ? ` (the chat runs it as /command ${c.name})`
+    : chatOwner === ''
+      ? ` (the chat's \`/${c.name}\` is its own command)`
+      : '';
+  return `[command] "${c.name}" is declared by both ${c.winner} and ${c.loser} — ${c.winner} keeps ${keeps}; ${c.loser}'s is offered as :${c.loser}:${c.name} on the command panel${chatNote}`;
 };

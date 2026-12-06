@@ -114,8 +114,23 @@ test('a plugin command named like a chat command is not taught as /command <name
   const plugins = [{ name: 'notes', commands: [{ name: 'compact', usage: 'compact', description: 'Notes compact', chat: true }] }];
   const block = mk(() => plugins).s.promptBlock();
   // The chat's own `/compact` keeps the name; the plugin's command runs on the panel.
-  expect(block).toContain('- notes:compact — `:compact [args]` on the command panel — `compact` — Notes compact');
+  expect(block).toContain("- notes:compact — `:compact [args]` on the command panel (the chat's `/compact` is its own command) — `compact` — Notes compact");
   expect(block).not.toContain('`/command compact');
+});
+
+test('a plugin command named like a host base command keeps the host\'s name', () => {
+  // `:help`, `:clear` … are the host's own (findIn prefers an exact base match):
+  // the model is taught the plugin\'s namespaced form, never the bare one as the
+  // plugin\'s — and the note says whose the bare name is.
+  const plugins = [
+    { name: 'notes', commands: [{ name: 'help', usage: 'help', description: 'Notes help', chat: true }] },
+    { name: 'jot', commands: [{ name: 'clear', usage: 'clear', description: 'Jot clear' }] },
+  ];
+  const block = mk(() => plugins).s.promptBlock();
+  expect(block).toContain("- notes:help — `/command help [args]` in the chat, `:notes:help [args]` on the command panel (the bare `:help` is the host's) — `help` — Notes help");
+  expect(block).toContain("- jot:clear — `:jot:clear [args]` on the command panel (the bare `:clear` is the host's) — `clear` — Jot clear");
+  expect(block).not.toContain('`:help [args]`');
+  expect(block).not.toContain('`:clear [args]`');
 });
 
 test('a plugin with no commands adds no Command block', () => {

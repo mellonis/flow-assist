@@ -36,7 +36,7 @@ import {
   partitionInput,
   runConsumers,
 } from '../loader/registry.js';
-import { BASE_COMMANDS, HOST_CHAT_COMMANDS, completeCommand, describeConfigValue, flattenConfigPaths, parseConfigArgs, unquoteValue } from '../config/commands.js';
+import { BASE_COMMAND_NAMES, BASE_COMMANDS, HOST_CHAT_COMMANDS, completeCommand, describeConfigValue, flattenConfigPaths, parseConfigArgs, unquoteValue } from '../config/commands.js';
 import { lineTab, lineViewWithList, listKey, newListState, type ListState, type TabWalk } from '../config/commandline.js';
 import { hostConfigSchema, isDaemonKey } from '../config/schema.js';
 import {
@@ -639,7 +639,7 @@ export async function renderApp(
   const saidCommandClashes = new Set<string>();
   const noteCommandClashes = () => {
     const all = plugins.flatMap((p) => (p.commands ?? []).map((c) => ({ plugin: p.name, name: String(c.name ?? ''), chat: c.chat === true })));
-    const panel = commandClaims(all);
+    const panel = commandClaims(all, BASE_COMMAND_NAMES);
     const chat = commandClaims(all.filter((c) => c.chat), [...CHAT_COMMANDS, ...HOST_CHAT_COMMANDS]);
     for (const clash of panel.clashes) {
       const line = commandClashNote(clash, chat.winners);

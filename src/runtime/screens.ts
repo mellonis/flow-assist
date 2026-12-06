@@ -36,7 +36,7 @@ import { cutStep } from '../cells.js';
 import { parseScreenId } from './screen-id.js';
 import { commandClaims } from '../loader/command-claims.js';
 import { CHAT_COMMANDS } from '../assistant/chat-commands.js';
-import { HOST_CHAT_COMMANDS } from '../config/commands.js';
+import { BASE_COMMAND_NAMES, HOST_CHAT_COMMANDS } from '../config/commands.js';
 import { inBackgroundWork, inUnattachedWork, workOwner, type WorkOwner } from './background-work.js';
 
 // One screen as a plugin declares it.
@@ -267,8 +267,14 @@ function commandsBlockOf(d: ScreenRuleDeps): string {
   const claimable = d.plugins
     .filter((p) => usable(p) && !p.brainOnly)
     .flatMap((p) => (p.commands ?? []).map((c) => ({ plugin: p.name, name: String(c.name ?? ''), chat: c.chat === true })));
-  const panel = commandClaims(claimable);
+  // The panel seed is the BASE commands' names and aliases (src/config/commands.ts,
+  // `BASE_COMMAND_NAMES`): `findIn` matches them exactly first, so `:help` is the host's
+  // help whatever a plugin calls its own command.
+  const panel = commandClaims(claimable, BASE_COMMAND_NAMES);
   const chat = commandClaims(claimable.filter((c) => c.chat), [...CHAT_COMMANDS, ...HOST_CHAT_COMMANDS]);
+  // Whose a name a plugin did not claim is: another plugin's, or the host's own (the seed
+  // claims it as `''`).
+  const ownerPhrase = (owner: string | undefined): string => (owner ? `${owner}'s` : "the host's");
   for (const p of d.plugins) {
     if (!usable(p) || !p.commands?.length) continue;
     for (const c of p.commands) {
@@ -282,13 +288,15 @@ function commandsBlockOf(d: ScreenRuleDeps): string {
       const chatOwner = chat.winners.get(name.toLowerCase());
       const isPanel = panelOwner === p.name;
       const isChat = c.chat === true && chatOwner === p.name;
-      const bareNote = isPanel ? '' : ` (the bare \`:${name}\` is ${panelOwner ?? 'another plugin'}'s)`;
+      const notes: string[] = [];
+      if (!isPanel) notes.push(`the bare \`:${name}\` is ${ownerPhrase(panelOwner)}`);
+      if (c.chat === true && chatOwner === '') notes.push(`the chat's \`/${name}\` is its own command`);
       const forms = isChat
         ? isPanel
           ? `\`/command ${name} [args]\` in the chat, \`:${name}\` on the command panel`
           : `\`/command ${name} [args]\` in the chat, \`:${p.name}:${name} [args]\` on the command panel`
         : `\`:${isPanel ? name : `${p.name}:${name}`} [args]\` on the command panel`;
-      lines.push(`- ${p.name}:${name} — ${forms}${bareNote}${what ? ` — ${what}` : ''}`);
+      lines.push(`- ${p.name}:${name} — ${forms}${notes.length ? ` (${notes.join('; ')})` : ''}${what ? ` — ${what}` : ''}`);
     }
   }
   if (!lines.length) return '';
