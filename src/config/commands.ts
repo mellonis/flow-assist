@@ -491,14 +491,15 @@ export function completeCommand(
     .filter(n => n.toLowerCase().startsWith(lower))
     .sort((a: string, b: string) => a.localeCompare(b));
   // A daemon-only name is offered BARE (`:srv`, the form the dispatch resolves) after the
-  // registered ones, so a registered row never moves and never loses the Tab candidate;
-  // a name the registry already has keeps its own row. Its detail is the one honest
-  // sentence both completion surfaces share.
+  // registered ones and by the same prefix filter, so a registered row never moves, never
+  // loses the Tab candidate, and an unknown word offers nothing at all; a name the
+  // registry already has keeps its own row. Its detail is the one honest sentence both
+  // completion surfaces share.
   const known = new Set(matches.map(n => n.toLowerCase()));
   const held: string[] = [];
   for (const n of daemonOnly.flatMap(d => d.commands.map(c => c.name)).sort((a, b) => a.localeCompare(b))) {
     const key = n.toLowerCase();
-    if (!n || known.has(key)) continue;
+    if (!n || known.has(key) || !key.startsWith(lower)) continue;
     known.add(key);
     held.push(n);
   }
