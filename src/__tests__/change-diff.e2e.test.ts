@@ -180,7 +180,7 @@ test('a confirmed edit that fails is an error, not a change made', async () => {
   ui.app.unmount();
 });
 
-test('after a restart the diff is still in the chat, and still not in what the model is sent', async () => {
+test('after a restart /resume brings the diff back into the chat, still not into what the model is sent', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-diff-sess-'));
   const first = new ScriptedModel();
   first.script(
@@ -200,6 +200,9 @@ test('after a restart the diff is still in the chat, and still not in what the m
   const model = new ScriptedModel();
   model.script([{ text: 'Fine.' }]);
   const two = await boot(model, { dir }, one.root);
+  await two.ui.type('/resume 1');
+  await two.ui.press('return');
+  await settle(6);
   const shown = screen(two.ui.backend.lastFrame);
   expect(shown).toContain('✎ clone/app.ts · +1 −1');
   expect(shown).toContain('+const b = 42;');

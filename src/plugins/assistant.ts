@@ -22,7 +22,7 @@ import { copyTarget, copyToClipboard } from '../assistant/copy.js';
 import { cdChatTarget, realOf, shellAutoRun, shellLimits, shellRoots, startNote, tildePath } from '../assistant/shell.js';
 import { runTerminalInteractive, type InteractiveDeps } from '../assistant/interactive.js';
 import { cutTitle, sessionTitle, sessionWhen } from '../assistant/session-text.js';
-import { pickToContinue, projectSessions } from '../assistant/session-choice.js';
+import { projectSessions } from '../assistant/session-choice.js';
 import { journalPath, lockPath, subJournalPath } from '../assistant/session-paths.js';
 import { exportMarkdown, readJournal, rowOf, type JournalEvent } from '../assistant/journal.js';
 import { liveRows as livePickerRows, pickerKey, pickerReload, pickerStart, type PickerAction, type PickerState } from '../assistant/session-picker.js';
@@ -1482,54 +1482,29 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             if (cd && cd[1] !== undefined) return pathDeps ? completePath(cd[1], { ...pathDeps, dirsOnly: true }) : noPaths;
             return completeSlash(text, chatCommandDefs);
           };
-          const sessConf = (host.config.sessions ?? {}) as { resume?: unknown; keep?: unknown; journalDays?: unknown };
-          // Sessions are pruned once a launch, and a fresh start continues the newest one
-          // the brain's own open takes back — the screen adopts the id it answers with.
+          // Sessions are pruned once a launch, and a fresh run's first chat is a NEW
+          // session — an earlier one is never resumed silently. Continuation is one key
+          // away: the picker, `/resume` and `/sessions` reach the old sessions, their
+          // rows carrying status and last-time.
           const startedRef = ui.useRef(false);
           function continueOnStart(): void {
             if (startedRef.current) return;
             startedRef.current = true;
             // The records are the brain's: it prunes the old sessions and sweeps journals
             // in its own process, on the occasion a launch prunes (src/server/local.ts,
-            // `maintain`). A read-only session root is not fatal. Pruning keeps the newest
-            // sessions, so the one a start continues is not the one it removes.
+            // `maintain`). A read-only session root is not fatal. The chat starts a new
+            // session whatever the list says.
             void client.maintain().catch(() => { /* not fatal */ });
-            if (sessConf.resume === false || drawnRef.current.length) return;
-            // The newest session of the project the shell starts in — of all of them
-            // when that project has none — read from the BRAIN's list.
-            const here = client.draw(convId()).project ?? null;
+            if (drawnRef.current.length) return;
+            // Sessions of other projects, and none here: say where the others are — one
+            // key and Tab away. This project's own are the picker's rows to speak for.
             void client.sessions().then((all) => {
-              const last = pickToContinue(all, here);
-              if (!last) {
-                // Nothing here: a new session. Sessions of other projects are one key and
-                // Tab away, and the note says so.
-                if (!projectSessions(all, here).length && all.length) {
-                  const key = firstGlyph(host.keys.sessions ?? []);
-                  (host.services as Record<string, any>).showMessage?.(`No session in this project yet — ${key ? `${key}, then ` : '/sessions, then '}${keyGlyph('tab')} for all`);
-                  host.notify();
-                }
-                return;
-              }
-              // The brain opens the file (or takes back a live session) under its own lock;
-              // a session another process holds is the brain's refusal, said in the chat.
-              // The fresh session the mount made is retired once another takes the screen:
-              // an empty conversation nobody draws is not left live on the brain.
-              const born = convId();
-              const seq = ++switchSeq.current;
-              void client.openSession(last.id).then((fate) => {
-                if (switchSeq.current !== seq) return;
-                if ('refused' in fate) {
-                  void target().note(`Session "${last.title || last.id}" is open in another flow-assist process — started a new one. (lock: ${lockPath(last.dir, last.id)})`);
-                  host.notify();
-                  return;
-                }
-                adopt(last.id);
-                if (born && born !== last.id) void client.retire(born).catch(() => { /* still at work: the brain keeps it */ });
-                applySessionView({ draft: fate.draft ?? '' });
-                (host.services as Record<string, any>).showMessage?.(`Continued «${last.title || 'the last session'}» — /new starts a new one, /sessions lists them all`);
-                host.notify();
-              }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
-            }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
+              const here = client.draw(convId()).project ?? null;
+              if (projectSessions(all, here).length || !all.length) return;
+              const key = firstGlyph(host.keys.sessions ?? []);
+              (host.services as Record<string, any>).showMessage?.(`No session in this project yet — ${key ? `${key}, then ` : '/sessions, then '}${keyGlyph('tab')} for all`);
+              host.notify();
+            }, () => { /* a read; the next opening of the picker says it */ });
           }
           // Exit «arming» by Esc: 0 — not armed; else ms when the first Esc was pressed.
           // A second Esc within the window closes the chat; any other key disarms.

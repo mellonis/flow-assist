@@ -476,12 +476,14 @@ test('an answered question is saved with the session and drawn again when it is 
   await new Promise((r) => setTimeout(r, 400)); // the save is 250 ms after the turn
   ui.app.unmount();
 
-  // A restart continues the session: what the person answered is still there.
+  // /resume brings the session back: what the person answered is still there.
   const next = new ScriptedModel();
   next.script([{ text: 'Ready.' }]);
   const ui2 = await bootApp(next, 110, 30, undefined, { sessions: { dir } });
   await settleUi(10);
   await ui2.press('F');
+  await ui2.type('/resume 1');
+  await ui2.press('return');
   await settleUi(10);
   expect(ui2.backend.lastFrame).toContain('? Branch — Which branch?');
   expect(ui2.backend.lastFrame).toContain('→ master');

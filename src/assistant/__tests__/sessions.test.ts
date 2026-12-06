@@ -8,7 +8,7 @@ import {
   KEEP_MESSAGES, KEEP_VIEWS, SEARCH_TEXT_MAX, SESSION_VERSION, TITLE_MAX, acquireLock, closeSession, cutTitle, journalPath, subJournalPath, listSessions, loadSession,
   lockPath, lockState, makeLockToken, moveSessionToProject, newSessionId, normalizeViews, pruneSessions, releaseLock, sweepJournals, removeSession, renameSession,
   deleteSession, saveSession, searchText, sessionFingerprint, sessionFingerprintsEqual, sessionRev, sessionRows, sessionTitle,
-  dropEmptyDirs, pickToContinue, projectHome, projectOf, sessionToContinue, sessionsDir, trimHistory, trimScreen, unseenAnswer, type Session,
+  dropEmptyDirs, projectHome, projectOf, projectSessions, sessionsDir, trimHistory, trimScreen, unseenAnswer, type Session,
 } from '../sessions.ts';
 
 const tmp = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sess-')), 'sessions');
@@ -111,16 +111,14 @@ test('the model\'s history is cut at a whole turn — never between a call and i
   expect(trimHistory(turn(0, 2))).toEqual(turn(0, 2));
 });
 
-test('the list is newest first and skips a file that does not parse; a start continues the newest unless it was cleared', () => {
+test('the list is newest first and skips a file that does not parse', () => {
   const dir = tmp();
   const older = session({ id: '2026-09-20T09-00-00-aaaa', updatedAt: '2026-09-20T09:00:00.000Z' });
   const newer = session({ id: '2026-09-21T09-00-00-bbbb', updatedAt: '2026-09-21T09:00:00.000Z' });
   saveSession(dir, older); saveSession(dir, newer);
   fs.writeFileSync(path.join(dir, '2026-09-21T11-00-00-cccc.json'), '{"version":1,"id":');
   expect(listSessions(dir).map((s) => s.id)).toEqual([newer.id, older.id]);
-  expect(sessionToContinue(dir)!.id).toBe(newer.id);
   closeSession(dir, newer.id);
-  expect(sessionToContinue(dir)).toBeNull();
   expect(listSessions(dir)[0]).toMatchObject({ id: newer.id, closed: true });
 });
 
@@ -681,7 +679,7 @@ test('a session saved under its project is listed from the root with its directo
   expect(fs.existsSync(path.join(root, `${legacy.id}.json`))).toBe(true); // read where it is, never moved
 });
 
-test('a start continues the newest session of the current project and never another project\'s', () => {
+test("/resume numbers the newest session of the current project and never another project's", () => {
   const root = tmp();
   const a = (id: string, at: string, project: string | null) => {
     const s = session({ id, updatedAt: at, project });
@@ -691,13 +689,14 @@ test('a start continues the newest session of the current project and never anot
   const appOld = a('2026-09-20T09-00-00-aaaa', '2026-09-20T09:00:00.000Z', '/p/app');
   const other = a('2026-09-22T09-00-00-bbbb', '2026-09-22T09:00:00.000Z', '/p/other');
   const loose = a('2026-09-23T09-00-00-cccc', '2026-09-23T09:00:00.000Z', null);
-  expect(sessionToContinue(root, '/p/app')!.id).toBe(appOld.id);
-  expect(sessionToContinue(root, '/p/other')!.id).toBe(other.id);
-  expect(sessionToContinue(root, '/p/none')).toBeNull(); // nothing of its own: a new session
-  expect(pickToContinue(listSessions(root), null)!.id).toBe(loose.id); // no project is a project of its own
-  // The project's newest was cleared: nothing is continued.
+  const ids = (project: string | null) => projectSessions(listSessions(root), project).map((s) => s.id);
+  expect(ids('/p/app')).toEqual([appOld.id]);
+  expect(ids('/p/other')).toEqual([other.id]);
+  expect(ids('/p/none')).toEqual([]); // nothing of its own: /resume lists none
+  expect(ids(null)).toEqual([loose.id]); // no project is a project of its own
+  // A cleared session keeps its row — the picker's status speaks for it.
   closeSession(projectHome(root, '/p/app'), appOld.id);
-  expect(sessionToContinue(root, '/p/app')).toBeNull();
+  expect(ids('/p/app')).toEqual([appOld.id]);
 });
 
 test('a prune or a delete removes a mirror directory it leaves empty, never the sessions directory itself', () => {

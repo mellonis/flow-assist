@@ -61,13 +61,12 @@ import { OUTCOME_AT, outcomeInput } from './outcome.js';
 import type { PromiseItem } from './plan.js';
 import { KEEP_VIEWS } from './view-memory.js';
 import { cutTitle, sessionTitle } from './session-text.js';
-import { pickToContinue } from './session-choice.js';
 import { JOURNAL_EXT, SESSION_ID as ID, journalPath, lockPath, subJournalPath } from './session-paths.js';
 import type { RecordedVerdict } from './reviews.js';
 
 export { KEEP_VIEWS } from './view-memory.js';
 export { cutTitle, TITLE_MAX, sessionTitle, sessionWhen } from './session-text.js';
-export { pickToContinue, projectSessions } from './session-choice.js';
+export { projectSessions } from './session-choice.js';
 export { journalPath, subJournalPath, lockPath } from './session-paths.js';
 
 export const SESSION_VERSION = 1;
@@ -117,7 +116,7 @@ export interface Session {
   imageSeq?: number;                   // the last N given out — numbering goes on from it
   recall?: { stubbed: string[]; turns: number }; // the bulky items sent as stubs (by id) and the turns since the last batch (./recall.ts)
   autoMode?: 'reads' | 'all';          // the auto mode the session was left in (./auto.ts); absent — `ask`
-  closed?: boolean;                    // left with /clear — listed, never continued on start
+  closed?: boolean;                    // left with /clear — its row stays listed
   project?: string | null;             // the project it started in (`projectOf`), decided once; absent — none
   answeredAt?: string;                 // when an answer or a background result last came; absent — none yet
   seenAt?: string;                     // when a chat last showed its end (`unseenAnswer`)
@@ -588,11 +587,6 @@ export function closeSession(dir: string, id: string): void {
   const s = loadSession(dir, id);
   if (s) saveSession(dir, { ...s, closed: true });
   removeStateFile(dir, id);
-}
-
-export function sessionToContinue(root: string, project: string | null = null): Session | null {
-  const last = pickToContinue(listSessions(root), project);
-  return last ? loadSession(last.dir, last.id) : null;
 }
 
 // A session's `.sub` directory, with everything in it. The path is the validated id and

@@ -60,7 +60,6 @@ export function isDaemonKey(key: string): boolean {
 const MOUSE = { reason: 'whether the app takes the mouse or leaves it to the terminal — undone with one command' };
 const HOVER = { reason: 'whether what a click acts on is underlined under the pointer — a look, undone with one command' };
 const VERBS = { reason: 'the words on the status line while the model works — a look, undone with one command' };
-const RESUME = { reason: 'whether the chat continues the latest conversation on start — nothing is lost either way' };
 
 export const hostConfigSchema = z.object({
   cache: z.object({ enabled: z.boolean() }).optional(),
@@ -210,13 +209,12 @@ export const hostConfigSchema = z.object({
   // The developer's editorial call over their own documentation: no mark for the
   // model, read live on every read of the chain.
   project: z.object({ instructionsCap: z.number().int().nonnegative() }).partial().optional(),
-  // Chat sessions on disk (src/assistant/sessions.ts): where, whether the app
-  // continues the latest one on start, how many are kept, and for how many days a
-  // session's journal may outlast its last write (0 — as long as the session).
-  // Read when the chat starts.
+  // Chat sessions on disk (src/assistant/sessions.ts): where, how many are kept, and for
+  // how many days a session's journal may outlast its last write (0 — as long as the
+  // session). Read when the chat starts. A fresh run's first chat is a new session:
+  // earlier ones are reached through /resume and the picker.
   sessions: z.object({
     dir: z.string(),
-    resume: z.boolean().register(modelMaySet, RESUME).register(modelMaySave, RESUME),
     keep: z.number().int().positive(),
     journalDays: z.number().int().nonnegative(),
     // How many conversations of this process may work at once, the chat's own turn

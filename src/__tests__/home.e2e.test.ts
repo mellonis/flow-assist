@@ -76,6 +76,22 @@ test('the chat opens over the start screen, and the start screen steps back', as
   ui.app.unmount();
 });
 
+test('hiding and showing the chat again is the same conversation — the collapse makes no new session', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'Here is the answer.' }]);
+  const ui = await bootApp(model, 100, 26);
+  await ui.press('F');
+  await ui.type('a question worth keeping');
+  await ui.press('return');
+  await settle(20);
+  await ui.press('escape', 'escape'); // hidden — the panel collapse, the start screen back
+  expect(ui.backend.lastFrame).toContain('talk to the assistant');
+  await ui.press('F'); // shown again: the same conversation comes back, rows and all
+  expect(ui.backend.lastFrame).toContain('a question worth keeping');
+  expect(ui.backend.lastFrame).toContain('Here is the answer.');
+  ui.app.unmount();
+});
+
 test('a remapped key is the key the start screen names', async () => {
   // bootApp has no config hook for keys; the rule is held by the unit below instead.
   const { renderHome } = await import('../views/home');
