@@ -133,6 +133,25 @@ test('Tab completes a path in shell mode: a unique match whole, a directory with
   fs.rmSync(elsewhere, { recursive: true, force: true });
 }, 20_000);
 
+test('a path\'s rows name the segment being chosen; Tab still inserts the full path', async () => {
+  const root = rootDir();
+  for (const d of ['ports/dpa', 'ports/frontend-packages']) fs.mkdirSync(path.join(root, d), { recursive: true });
+  const ui = await bootApp(new ScriptedModel(), root.length + 80, 32, undefined, { shell: { roots: [root] } });
+  await ui.press('F');
+  await ui.type('/cd ports/');
+  // The panel names each row by the segment being chosen — no row repeats the typed
+  // stem, and the line keeps it. Rows as the chat's box carries them: inside its frame.
+  const inside = rows(ui).map((r) => r.split('│')[1] ?? r).map((r) => r.trim());
+  expect(fieldRow(ui)).toContain('/cd ports/');
+  expect(inside).toContain('dpa/');
+  expect(inside).toContain('frontend-packages/');
+  expect(inside).not.toContain('ports/dpa/');
+  // Tab inserts the candidate whole: the line reads the full path afterwards.
+  await ui.press('tab');
+  expect(fieldRow(ui)).toContain('/cd ports/dpa/');
+  ui.app.unmount();
+}, 20_000);
+
 test('/cd completes to directories only, moves the shell like !cd, and /cd - goes back', async () => {
   const root = rootDir();
   fs.mkdirSync(path.join(root, 'sub'));

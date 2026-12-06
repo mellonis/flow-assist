@@ -112,7 +112,7 @@ test('one candidate left to complete opens the list; a held one or none does not
   // is — while the rest of the word stays the line's ghost.
   const one = openList('he', newListState(), complete);
   expect(one).toMatchObject({ selected: 'help', ghost: 'lp', height: 1, count: '' });
-  expect(one!.rows).toEqual([{ value: 'help', detail: 'List the commands' }]);
+  expect(one!.rows).toEqual([{ value: 'help', name: 'help', detail: 'List the commands' }]);
   // A line that already holds its only candidate has nothing to choose and nothing to
   // complete: the list would only show the line itself.
   expect(openList('help', newListState(), complete)).toBeNull();
@@ -245,7 +245,7 @@ test('the completion popup shrinks with fewer variants', () => {
 test('a row carries its detail, or its label when it has no detail', () => {
   const c = (text: string): CompleteResult => ({ head: text, hasSpace: true, best: 'a', candidates: ['a', 'b', 'c'], details: { a: 'detail a' }, labels: { b: 'label b' } });
   expect(openList('x', newListState(), c)!.rows).toEqual([
-    { value: 'a', detail: 'detail a' }, { value: 'b', detail: 'label b' }, { value: 'c', detail: '' },
+    { value: 'a', name: 'a', detail: 'detail a' }, { value: 'b', name: 'b', detail: 'label b' }, { value: 'c', name: 'c', detail: '' },
   ]);
 });
 
@@ -260,7 +260,7 @@ test('with a list open the line is drawn with the selected rest and the label, n
   // rest there.
   const one = lineViewWithList('he', 2, null, newListState(), (t) => completeCommand(t, BASE_COMMANDS, {}));
   expect(one.view).toEqual({ caret: 2, ghost: 'lp', label: '', others: [] });
-  expect(one.list).toMatchObject({ rows: [{ value: 'help', detail: 'List the commands' }], selected: 'help', ghost: 'lp', height: 1 });
+  expect(one.list).toMatchObject({ rows: [{ value: 'help', name: 'help', detail: 'List the commands' }], selected: 'help', ghost: 'lp', height: 1 });
 });
 
 test('the list and its ghost hold only while the caret is at the end of the line', () => {

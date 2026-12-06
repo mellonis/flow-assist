@@ -292,9 +292,11 @@ export function completionListBox(available: number, anchor = 0): { left: number
 }
 
 // The completion list under or over a line (`openList` in src/config/commandline.ts):
-// one row per candidate in view, the selected one inverted, its detail dim after the
-// name; the count line when more exist than rows. `anchor` is the caret's column, so the
-// list starts under what is being typed. Chrome: never copied by a drag.
+// one row per candidate in view — the row's NAME as the row: a path row names its last
+// segment (the segment being chosen), its value full and never drawn — the selected one
+// inverted, its detail dim after the name; the count line when more exist than rows.
+// `anchor` is the caret's column, so the list starts under what is being typed. Chrome:
+// never copied by a drag.
 //
 // The rows alone: each caller places them over what is above the input row and paints
 // their ground (`src/views/modals.ts`'s chat field pulls them up out of a zero-row box,
@@ -302,9 +304,9 @@ export function completionListBox(available: number, anchor = 0): { left: number
 // paints over). Rendered alone they are plain rows of the caller's column.
 export function renderCompletionList(list: CompletionList, width: number, anchor = 0) {
   const box = completionListBox(width, anchor);
-  const nameW = Math.min(Math.max(...list.rows.map((r) => cellWidth(r.value))), Math.max(8, Math.floor(box.width / 2)));
+  const nameW = Math.min(Math.max(...list.rows.map((r) => cellWidth(r.name))), Math.max(8, Math.floor(box.width / 2)));
   const rows = list.rows.map((r, i) => {
-    const name = cutStep(r.value, nameW);
+    const name = cutStep(r.name, nameW);
     const pad = ' '.repeat(Math.max(0, nameW - cellWidth(name)));
     // The name is the row; a detail is what it does, so it steps back in the DIM role
     // the host gives secondary text, inside the selection's highlight as well. A name and

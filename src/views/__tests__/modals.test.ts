@@ -3669,7 +3669,7 @@ test('the completion popup anchors at the cursor column', async () => {
   expect(completionListBox(40, 0)).toEqual({ left: 0, width: 40 });
   // The render honours the anchor: the rows sit at the caret's column. Where they are
   // placed over a line is each caller's — the overlay pins are at the e2e level.
-  const list = { rows: [{ value: 'alpha', detail: '' }, { value: 'beta', detail: '' }], at: 0, total: 2, number: 1, selected: 'alpha', ghost: '', label: '', height: 2, count: '' };
+  const list = { rows: [{ value: 'alpha', name: 'alpha', detail: '' }, { value: 'beta', name: 'beta', detail: '' }], at: 0, total: 2, number: 1, selected: 'alpha', ghost: '', label: '', height: 2, count: '' };
   const backend = new TestBackend(40, 4);
   const handle = await render(renderCompletionList(list, 40, 10), backend);
   expect(backend.lastFrame.split('\n')[0]!.startsWith(`${' '.repeat(10)} alpha`)).toBe(true);
@@ -3680,7 +3680,7 @@ test('the completion popup draws the name as the row and the description dim —
   // The name is what the person is choosing; the description is what it does. The row
   // keeps its highlight; only the description steps back.
   const list = {
-    rows: [{ value: 'srv', detail: 'The servers' }, { value: 'sync', detail: 'Sync the servers' }],
+    rows: [{ value: 'srv', name: 'srv', detail: 'The servers' }, { value: 'sync', name: 'sync', detail: 'Sync the servers' }],
     at: 0, total: 2, number: 1, selected: 'srv', ghost: '', label: '', height: 2, count: '',
   };
   const backend = new TestBackend(40, 4);
@@ -3702,5 +3702,27 @@ test('the completion popup draws the name as the row and the description dim —
   expect(at(1, 'sync').inverse).toBeFalsy();
   expect(at(1, 'sync').dim).toBeFalsy();
   expect(at(1, 'Sync the servers').dim).toBe(true);
+  handle.unmount();
+});
+
+test('a path row draws its display name — the segment being chosen — and pads to the display names', async () => {
+  // A path row names the segment being chosen; the full value is what a take inserts
+  // and is never drawn. The name column is as wide as the display names, not the values.
+  const list = {
+    rows: [
+      { value: '../../ports/dpa/', name: 'dpa/', detail: 'the dpa tree' },
+      { value: '../../ports/fe/', name: 'fe/', detail: 'the fe tree' },
+    ],
+    at: 0, total: 2, number: 1, selected: '../../ports/dpa/', ghost: 'pa/', label: '', height: 2, count: '',
+  };
+  const backend = new TestBackend(40, 4);
+  const handle = await render(renderCompletionList(list, 40, 0), backend);
+  const lines = backend.lastFrame.split('\n');
+  expect(lines[0]).toContain('dpa/');
+  expect(lines.join('\n')).not.toContain('ports/');
+  // Both details start after the widest display name (`dpa/`, four cells) — not after
+  // the longest value.
+  expect(lines[0]!.indexOf('the dpa tree')).toBe(7);
+  expect(lines[1]!.indexOf('the fe tree')).toBe(7);
   handle.unmount();
 });

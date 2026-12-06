@@ -108,7 +108,9 @@ export const LIST_ROWS = 8;
 export interface ListState { text: string; sel: number; moved: boolean; closed: boolean; fromHistory: boolean }
 export const newListState = (): ListState => ({ text: '', sel: -1, moved: false, closed: false, fromHistory: false });
 
-export interface ListRow { value: string; detail: string }
+// `value` is the full candidate — what a take inserts; `name` is what the row SHOWS: a
+// path row names its last segment (the segment being chosen), every other row its value.
+export interface ListRow { value: string; name: string; detail: string }
 export interface CompletionList {
   // The rows in view, at most `LIST_ROWS`, scrolled around the selection.
   rows: ListRow[];
@@ -134,7 +136,9 @@ export interface CompletionList {
 // already holds its own only one, a line the completion does not end, one closed by
 // Esc, or one recalled from history. Reading
 // it syncs `state` to the line — a changed line forgets the selection and the Esc — so it
-// is safe to call from both the drawing and the keys.
+// is safe to call from both the drawing and the keys. Each row names its candidate as
+// the completer names it: a path row names its last segment, and its value stays the
+// full path a take inserts.
 export function openList(input: string, state: ListState, complete: Complete): CompletionList | null {
   if (state.text !== input) { state.text = input; state.sel = -1; state.moved = false; state.closed = false; }
   const shut = () => { state.moved = false; return null; };
@@ -153,7 +157,7 @@ export function openList(input: string, state: ListState, complete: Complete): C
   const fits = selected.toLowerCase().startsWith(comp.head.toLowerCase());
   const more = all.length > LIST_ROWS;
   return {
-    rows: shown.map((value) => ({ value, detail: comp.details?.[value] ?? comp.labels?.[value] ?? '' })),
+    rows: shown.map((value) => ({ value, name: comp.names?.[value] ?? value, detail: comp.details?.[value] ?? comp.labels?.[value] ?? '' })),
     at: state.sel - start,
     total: all.length,
     number: state.sel + 1,
