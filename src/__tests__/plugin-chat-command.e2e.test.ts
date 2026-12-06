@@ -453,7 +453,12 @@ test('/command completes a daemon-only plugin\'s command name', async () => {
   // The one candidate is inline: its honest detail says where the command lives.
   expect(flat(frame(ui))).toContain(DAEMON_LABEL);
   await ui.press('tab');
-  expect(frame(ui)).toContain('/command srv');
+  // Tab took the name into the field: ⏎ dispatches it, and the daemon-only route
+  // answers. The field drawing the ghost before Tab is not evidence of that.
+  await ui.press('return');
+  await settle();
+  expect(flat(frame(ui))).toContain("srv is a daemon-only plugin's command — this screen cannot run it");
+  expect(flat(frame(ui))).toContain('`serve --restart` reloads it');
   ui.app.unmount();
 });
 
@@ -464,7 +469,8 @@ test('/command completes runnable and daemon-only names from one list', async ()
     { name: 'srv', usage: 'srv [restart <name>]', description: 'The servers', chat: true },
     { name: 'sync', usage: 'sync', description: 'Sync the servers', chat: true },
   ]);
-  const ui = await bootApp(new ScriptedModel(), 640, 30, guest({ ran: [] }), {}, { dirs, role: 'client' });
+  const state = { ran: [] as string[] };
+  const ui = await bootApp(new ScriptedModel(), 640, 30, guest(state), {}, { dirs, role: 'client' });
   await ui.press('F');
   await ui.type('/command s');
   const drawn = flat(frame(ui));
@@ -473,7 +479,12 @@ test('/command completes runnable and daemon-only names from one list', async ()
   // One `srv`, the runnable one: the daemon's same name is not a second row.
   expect(drawn).not.toMatch(/srv +the daemon holds it/);
   await ui.press('tab');
-  expect(frame(ui)).toContain('/command srv');
+  // Tab took the selected name into the field: ⏎ runs that command, panel and all —
+  // what the field shows after Tab is not evidence, the run is.
+  await ui.press('return');
+  await settle();
+  expect(state.ran).toEqual(['chat:']);
+  expect(frame(ui)).toContain('Servers');
   ui.app.unmount();
 });
 
