@@ -240,7 +240,7 @@ test("the wire source describes today's frames 1:1: every op name and frame key 
   expect(opNamesOf(WireRequest)).toEqual(Object.keys(requests).filter((k) => !k.includes('/')).sort());
 });
 
-test('a pluginCall round trip and a pluginEvent push parse, and the artifact grows without a breaking change', () => {
+test('a pluginCall round trip and a pluginEvent push parse on the wire', () => {
   // The two halves of a plugin ride the same wire: `pluginCall` names the plugin, the
   // verb it offers and the arguments it carries (each plugin spells its own); its answer
   // is the call's return in `value`.
@@ -258,11 +258,6 @@ test('a pluginCall round trip and a pluginEvent push parse, and the artifact gro
   expect(parsedPush.success).toBe(true);
   if (parsedPush.success) expect(parsedPush.data as unknown).toEqual(pushed);
   expect(WirePush.safeParse({ push: 'event', event: { type: 'pluginEvent', plugin: 'canvas', kind: 'presence', at: 1700000000000 } }).success).toBe(true);
-  // The schema.json pin's shape: what the source renders beside the checked-in artifact
-  // is no breaking change — the verb, the reply's `value` and the event grow the dialect
-  // additively, so its number stays 1.
-  const checkedIn = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8'));
-  expect(breakingDiff(checkedIn, JSON.parse(renderSchema()))).toEqual([]);
 });
 
 test('an inbox event keeps the landing shape and grows its notification kinds additively', () => {
@@ -393,6 +388,20 @@ test('the checked-in schema.json is what gen produces from the source', () => {
   expect(checkedIn).toBe(generated);
   const document = JSON.parse(generated) as { version?: unknown };
   expect(document.version).toBe(WIRE_V);
+});
+
+test('the wire-1 baseline gates the artifact to additive-only growth', () => {
+  // The dialect-1 freeze point — the artifact before the plugin wire grew; re-frozen deliberately at a dialect bump.
+  const baseline = JSON.parse(readFileSync(new URL('./wire-1-baseline.json', import.meta.url), 'utf8'));
+  const checkedIn = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8'));
+  // Within one dialect number the checked-in schema only grows, so a consumer pinned to
+  // the frozen baseline never breaks.
+  expect(breakingDiff(baseline, checkedIn)).toEqual([]);
+  // Control: the gate detects breakage by construction — the bus's `value` made required
+  // is a breaking change it must report.
+  const tampered = structuredClone(checkedIn) as { $defs: { OkReply: { required: string[] } } };
+  tampered.$defs.OkReply.required.push('value');
+  expect(breakingDiff(baseline, tampered).length).toBeGreaterThan(0);
 });
 
 test("the package version's major matches the wire dialect", () => {
