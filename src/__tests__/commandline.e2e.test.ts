@@ -126,17 +126,44 @@ test('completion is inline and the screen does not jump while typing', async () 
   const y0 = lineY();
   const logoY0 = rowsOf().findIndex((r) => r.includes('╭──╮'));
   await ui.type('he');
-  // The rest of `help` is ON the line; no second row of candidates appeared…
+  // With one candidate the panel opens its one row over the line — `help`, and what it
+  // does — and the rest of `help` is ON the line, the caret on the `lp` under it.
   expect(rowsOf()[lineY()]).toContain(': help');
-  // …so neither the line nor anything above it moved.
+  expect(ui.backend.lastFrame).toMatch(/help +List the commands/);
+  // The panel floats OVER the rows above the line — they keep their rows while it is
+  // up, and the typed line keeps its own: the panel moves nothing.
   expect(lineY()).toBe(y0);
   expect(rowsOf().findIndex((r) => r.includes('╭──╮'))).toBe(logoY0);
-  // Tab takes it.
+  // Tab takes it: the line holds its only candidate now, and the panel goes.
   await ui.press('tab');
   expect(rowsOf()[lineY()]).toContain(': help');
+  expect(ui.backend.lastFrame).not.toContain('List the commands');
   await ui.press('return');
   await settle();
   expect(ui.backend.lastFrame).toMatch(/help|commands/i);
+  ui.app.unmount();
+});
+
+test('a multi-row panel moves nothing above the line either', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 24);
+  const rowsOf = () => ui.backend.lastFrame.split('\n');
+  await ui.press(':');
+  const lineY = () => rowsOf().findLastIndex((r) => /^\s*:(\s|$)/.test(r));
+  const y0 = lineY();
+  const logoY0 = rowsOf().findIndex((r) => r.includes('╭──╮'));
+  // `c` has four candidates: the rows over the line take the rows of nothing above it.
+  await ui.type('c');
+  expect(ui.backend.lastFrame).toMatch(/cache +Turn the cache/);
+  expect(lineY()).toBe(y0);
+  expect(rowsOf().findIndex((r) => r.includes('╭──╮'))).toBe(logoY0);
+  // Narrowing and growing the panel moves nothing either — and when it goes, the
+  // rows behind it are exactly where they were.
+  await ui.type('ac');
+  expect(ui.backend.lastFrame).toMatch(/cache +Turn the cache/);
+  expect(rowsOf().findIndex((r) => r.includes('╭──╮'))).toBe(logoY0);
+  await ui.press('backspace', 'backspace', 'backspace');
+  expect(ui.backend.lastFrame).not.toContain('Turn the cache');
+  expect(rowsOf().findIndex((r) => r.includes('╭──╮'))).toBe(logoY0);
   ui.app.unmount();
 });
 
@@ -216,4 +243,62 @@ test('`:` opens a closed line, and does nothing on an empty open one', async () 
   await ui.press('return');
   expect(got).toEqual(['repo:git_status']);
   ui.app.unmount();
+});
+
+// A plugin's screen fills its side with rows of its own and the panel lands on them: it
+// must COVER them — the panel's rows read as what they read over a blank region, whole
+// row for whole row, no glyph of the surface in them — and move nothing: the rows above
+// keep their rows, and closing the panel brings the surface's rows back exactly. The
+// panel's own rows are captured over a blank region first, where nothing is behind them.
+test('the panel over a plugin screen covers its rows and moves nothing', async () => {
+  const surface = (make: any) => [make('boards', {
+    name: 'boards',
+    keycaps: () => ['b board'],
+    components: {
+      view: ({ ui }: any) => function View() {
+        return ui.h(ui.Box, { flexDirection: 'column', width: '100%' },
+          // Eighteen rows: the surface fills its side to its bottom row, so the rows
+          // the panel lands on are its own.
+          ...Array.from({ length: 18 }, (_, i) => ui.h(ui.Text, { key: i }, `SURFACE row ${String(i).padStart(2, '0')}`)));
+      },
+    },
+  })];
+  const rowsOf = (ui: { backend: { lastFrame: string } }) => ui.backend.lastFrame.split('\n');
+  const lineY = (rs: string[]) => rs.findLastIndex((r) => /^\s*:(\s|$)/.test(r));
+
+  for (const typed of ['he', 'c']) {
+    // The panel's rows over a blank region: the run of rows standing on the line's row.
+    const blank = await bootApp(new ScriptedModel(), 100, 24);
+    await blank.press(':');
+    await blank.type(typed);
+    const empty = rowsOf(blank);
+    let h = 0;
+    while (h < 9 && empty[lineY(empty) - 1 - h]?.trim()) h++;
+    const clean = empty.slice(lineY(empty) - h, lineY(empty));
+    blank.app.unmount();
+
+    const ui = await bootApp(new ScriptedModel(), 100, 24, surface);
+    await ui.press(':');
+    const before = rowsOf(ui);
+    const line = lineY(before);
+    const under = before.slice(line - h, line);
+    const above = before.slice(0, line - h);
+    // The covered rows are the surface's own — down to the bottom box's pad row just
+    // above the line, where nothing draws. The rows above it carry the surface's glyphs.
+    if (h > 1) expect(under.slice(0, -1).join('\n')).toContain('SURFACE');
+    await ui.type(typed);
+    const up = rowsOf(ui);
+    // (1) the covered rows read as the panel's own rows — the surface's glyphs are gone
+    // from them, whole row for whole row.
+    expect(up.slice(lineY(up) - h, lineY(up))).toEqual(clean);
+    expect(up.slice(lineY(up) - h, lineY(up)).join('\n')).not.toContain('SURFACE');
+    // (2) every row above keeps its row.
+    expect(up.slice(0, lineY(up) - h)).toEqual(above);
+    // (3) closing the panel brings the surface's rows back exactly.
+    await ui.press('escape');
+    const back = rowsOf(ui);
+    expect(back.slice(lineY(back) - h, lineY(back))).toEqual(under);
+    expect(back.slice(0, lineY(back) - h)).toEqual(above);
+    ui.app.unmount();
+  }
 });

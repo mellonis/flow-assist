@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createElement as h } from 'react';
-import { render, stringWidth } from '@flowtty/react';
+import { render, stringWidth, Box, Text } from '@flowtty/react';
 import { TestBackend } from '@flowtty/core/testing';
 import { buildModels, resolveAppTheme } from '../../playback/theme.js';
 import { CHAT_KEYS } from '../../playback/palette-defaults.js';
@@ -3667,7 +3667,8 @@ test('the completion popup anchors at the cursor column', async () => {
   expect(completionListBox(40, 100)).toEqual({ left: 40 - COMPLETION_MIN_WIDTH, width: COMPLETION_MIN_WIDTH });
   // At the line's start it keeps the whole room.
   expect(completionListBox(40, 0)).toEqual({ left: 0, width: 40 });
-  // The render honours the anchor.
+  // The render honours the anchor: the rows sit at the caret's column. Where they are
+  // placed over a line is each caller's — the overlay pins are at the e2e level.
   const list = { rows: [{ value: 'alpha', detail: '' }, { value: 'beta', detail: '' }], at: 0, total: 2, number: 1, selected: 'alpha', ghost: '', label: '', height: 2, count: '' };
   const backend = new TestBackend(40, 4);
   const handle = await render(renderCompletionList(list, 40, 10), backend);

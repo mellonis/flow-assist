@@ -107,14 +107,41 @@ const many = (count: number) => (text: string): CompleteResult => {
   return { head, hasSpace: true, best: candidates.find((c) => c !== head) ?? candidates[0] ?? '', candidates, details: { item01: 'the second' } };
 };
 
-test('the list opens at two candidates and not at one or none', () => {
+test('one candidate left to complete opens the list; a held one or none does not', () => {
+  // The one candidate that matches is a row of its own — what matched and what it
+  // is — while the rest of the word stays the line's ghost.
+  const one = openList('he', newListState(), complete);
+  expect(one).toMatchObject({ selected: 'help', ghost: 'lp', height: 1, count: '' });
+  expect(one!.rows).toEqual([{ value: 'help', detail: 'List the commands' }]);
+  // A line that already holds its only candidate has nothing to choose and nothing to
+  // complete: the list would only show the line itself.
+  expect(openList('help', newListState(), complete)).toBeNull();
+  // Several candidates leave something to walk — the line's own word among them keeps
+  // the list open.
+  const both = (text: string): CompleteResult => {
+    const head = text.split(' ').at(-1)!;
+    return { head, hasSpace: true, best: ['he', 'help'].find((c) => c !== head) ?? 'he', candidates: ['he', 'help'] };
+  };
+  expect(openList('x he', newListState(), both)).toMatchObject({ total: 2, selected: 'help' });
+  expect(openList('x help', newListState(), both)).toMatchObject({ total: 2, selected: 'he' });
+  // A walk that narrows the candidates opens the rows that remain, and the word typed
+  // in full takes the list away with its last one.
   const c = many(12);
   expect(openList('x item0', newListState(), c)?.total).toBe(10);
   expect(openList('x item1', newListState(), c)?.total).toBe(2);
   expect(openList('x item11', newListState(), c)).toBeNull();
+  // No candidate left is no list.
   expect(openList('x zzz', newListState(), c)).toBeNull();
   // An empty line offers nothing.
   expect(openList('', newListState(), c)).toBeNull();
+});
+
+test('a `config get` key typed in full is listless, its prefix one row', () => {
+  const at = (text: string) => openList(text, newListState(), (t) => completeCommand(t, BASE_COMMANDS, { cache: { enabled: true } }));
+  // The line holds its only candidate whole — nothing to choose and nothing to
+  // complete — while the key left to type is one row.
+  expect(at('config get cache.enabled')).toBeNull();
+  expect(at('config get cache.enab')).toMatchObject({ total: 1, selected: 'cache.enabled', height: 1 });
 });
 
 test('up and down move the selection and wrap; the inline rest follows it', () => {
@@ -209,7 +236,8 @@ test('the completion popup shrinks with fewer variants', () => {
   expect(openList('x item1', st, c)!.height).toBe(2);
   // Growing again still works.
   expect(openList('x item', st, c)!.height).toBe(LIST_ROWS + 1);
-  // Closing forgets it; reopening takes the count it has then.
+  // The word typed in full has nothing left to offer — no list — and reopening takes
+  // the count the candidates have then.
   expect(openList('x item11', st, c)).toBeNull();
   expect(openList('x item1', st, c)!.height).toBe(2);
 });
@@ -228,9 +256,11 @@ test('with a list open the line is drawn with the selected rest and the label, n
   const { view, list } = lineViewWithList('a', 1, null, st, c);
   expect(view).toEqual({ caret: 1, ghost: 'c', label: 'second', others: [] });
   expect(list?.selected).toBe('ac');
-  // With one candidate it is the inline view.
-  const one = lineViewWithList('help', 4, null, newListState(), (t) => completeCommand(t, BASE_COMMANDS, {}));
-  expect(one.list).toBeNull();
+  // With one candidate the row is in the list too, and the line carries the selected
+  // rest there.
+  const one = lineViewWithList('he', 2, null, newListState(), (t) => completeCommand(t, BASE_COMMANDS, {}));
+  expect(one.view).toEqual({ caret: 2, ghost: 'lp', label: '', others: [] });
+  expect(one.list).toMatchObject({ rows: [{ value: 'help', detail: 'List the commands' }], selected: 'help', ghost: 'lp', height: 1 });
 });
 
 test('the list and its ghost hold only while the caret is at the end of the line', () => {

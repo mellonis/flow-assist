@@ -1,9 +1,10 @@
-// The command line's completion, as the chat's field does it. With one candidate it is
-// INLINE: the part of the suggestion not typed yet is drawn right after the caret, and
-// Tab takes it. With two or more a LIST opens beside the line (`openList`): ↑/↓ move
-// the selection, Tab and Enter take it, Esc closes it until the text changes, and the
-// inline rest shows the selected candidate. The list is as tall as the candidates in
-// view, so it grows and shrinks with them. While the list is closed (Esc)
+// The command line's completion, as the chat's field does it. The part of the
+// suggestion not typed yet is INLINE: drawn right after the caret, and Tab takes it.
+// A LIST opens beside the line (`openList`) while the completion has a candidate the
+// line does not hold in full — a lone one is a row that says what matched and what it
+// is: ↑/↓ move the selection, Tab and Enter take it, Esc closes it until the text
+// changes, and the inline rest shows the selected candidate. The list is as tall as
+// the candidates in view, so it grows and shrinks with them. While the list is closed (Esc)
 // Tab still takes the offer and walks the other candidates, one per press. A line
 // recalled from ↑/↓ history is not one being typed: it opens no list and shows no rest
 // until a content edit — a typed character or a paste — clears the mark beside its
@@ -129,8 +130,9 @@ export interface CompletionList {
   count: string;
 }
 
-// The list for `input`, or null when none is open: fewer than two candidates, a line
-// the completion does not end, one closed by Esc, or one recalled from history. Reading
+// The list for `input`, or null when none is open: no candidate to list or the line
+// already holds its own only one, a line the completion does not end, one closed by
+// Esc, or one recalled from history. Reading
 // it syncs `state` to the line — a changed line forgets the selection and the Esc — so it
 // is safe to call from both the drawing and the keys.
 export function openList(input: string, state: ListState, complete: Complete): CompletionList | null {
@@ -139,7 +141,11 @@ export function openList(input: string, state: ListState, complete: Complete): C
   if (state.closed || state.fromHistory || !input.trim()) return shut();
   const comp = complete(input);
   const all = comp.candidates;
-  if (all.length < 2 || !input.endsWith(comp.head)) return shut();
+  if (!all.length || !input.endsWith(comp.head)) return shut();
+  // A line that already holds its only candidate has nothing to choose and nothing to
+  // complete — the list would only show the line itself. Several candidates leave
+  // something to walk, the line's own word among them.
+  if (all.length === 1 && all[0]!.toLowerCase() === comp.head.toLowerCase()) return shut();
   if (state.sel < 0 || state.sel >= all.length) state.sel = Math.max(0, all.indexOf(comp.best));
   const start = Math.max(0, Math.min(all.length - LIST_ROWS, state.sel - Math.floor(LIST_ROWS / 2)));
   const shown = all.slice(start, start + LIST_ROWS);

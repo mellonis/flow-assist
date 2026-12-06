@@ -274,7 +274,7 @@ interface Completion {
   ghost: string;
   label?: string;
   others: string[];
-  // The candidates as a list over the field, when two or more match.
+  // The candidates as a list over the field, while one is left to complete.
   list?: CompletionList | null;
 }
 
@@ -295,6 +295,11 @@ export function completionListBox(available: number, anchor = 0): { left: number
 // one row per candidate in view, the selected one inverted, its detail dim after the
 // name; the count line when more exist than rows. `anchor` is the caret's column, so the
 // list starts under what is being typed. Chrome: never copied by a drag.
+//
+// The rows alone: each caller places them over what is above the input row and paints
+// their ground (`src/views/modals.ts`'s chat field pulls them up out of a zero-row box,
+// `src/runtime/app.tsx`'s `:` line hangs them in the absolute pass that no content layer
+// paints over). Rendered alone they are plain rows of the caller's column.
 export function renderCompletionList(list: CompletionList, width: number, anchor = 0) {
   const box = completionListBox(width, anchor);
   const nameW = Math.min(Math.max(...list.rows.map((r) => cellWidth(r.value))), Math.max(8, Math.floor(box.width / 2)));
@@ -2966,7 +2971,14 @@ export function renderChatModal({
             // not text to copy, and a drag over it must not pick them up.
             : h(Box, { flexDirection: 'column', width: '100%' },
                 askNotice ? h(Text, { color: m.warn, wrap: 'truncate', selectable: false }, askNotice) : null,
-                completion?.list ? renderCompletionList(completion.list, boxW - 4, completionAnchor) : null,
+                // The list over the field: its rows sit in a zero-row box pulled up out
+                // of it, so their bottom row lands just above the field and nothing
+                // beside it moves — and its ground covers what they land on.
+                completion?.list
+                  ? h(Box, { height: 0, width: '100%', flexDirection: 'column', selectable: false },
+                      h(Box, { marginTop: -completion.list.height, width: '100%', flexDirection: 'column', flexShrink: 0, selectable: false, ...(m.bg ? { backgroundColor: m.bg } : {}) },
+                        renderCompletionList(completion.list, boxW - 4, completionAnchor)))
+                  : null,
                 h(Box, { flexDirection: 'column', width: '100%', backgroundColor: m.fieldBg, selectable: false },
                 visible.map((row, i) => {
                   // The prompt marks the field's first line; it dims while an answer is

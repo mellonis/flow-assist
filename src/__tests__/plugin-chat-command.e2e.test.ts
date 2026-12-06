@@ -591,21 +591,35 @@ test('the error line caps at four rows', async () => {
 });
 
 test('the wrapped banner leaves the field and the completion list their rows', async () => {
-  // The error above, the completion list over the field, the field itself: three blocks
-  // in one column, in that order, each with the rows it needs.
+  // The error above, the completion list over the field, the field itself: each with the
+  // rows it needs. The list is an overlay: while it is up it covers the rows above the
+  // field — the banner's included — and they come back exactly where they were when it
+  // goes.
   const ui = await bootApp(new ScriptedModel(), 90, 30, errorGuest(DAEMON_ERROR));
   await ui.press('F');
   await ui.type('/command boom');
   await ui.press('return');
   await settle();
+  const before = frame(ui).split('\n');
+  const bannerAt = before.findIndex((r) => r.includes('⚠'));
+  const fieldAt0 = before.findIndex((r) => r.includes('❯ '));
+  expect(bannerAt).toBeGreaterThanOrEqual(0);
+  expect(fieldAt0).toBeGreaterThan(bannerAt);
   await ui.type('/co');
   const all = frame(ui).split('\n');
-  const bannerAt = all.findIndex((r) => r.includes('⚠'));
   const listAt = all.findIndex((r) => /compact +fold the conversation/.test(r));
   const fieldAt = all.findIndex((r) => r.includes('❯ /co'));
-  expect(bannerAt).toBeGreaterThanOrEqual(0);
-  expect(listAt).toBeGreaterThan(bannerAt);
-  expect(fieldAt).toBeGreaterThan(listAt);
+  // The list's rows hug the field and the field keeps its row — the banner covered
+  // behind them.
+  expect(listAt).toBeGreaterThan(0);
+  expect(fieldAt).toBe(fieldAt0);
+  expect(fieldAt - listAt).toBeGreaterThan(1);
+  // The banner's rows are covered while the list is up.
+  expect(all.filter((r) => r.includes('⚠')).length).toBe(0);
   expect(all.filter((r) => r.includes('↑↓ history')).length).toBe(1);
+  await ui.press('escape');
+  const back = frame(ui).split('\n');
+  expect(back.findIndex((r) => r.includes('⚠'))).toBe(bannerAt);
+  expect(back[fieldAt0]).toContain('❯ /co');
   ui.app.unmount();
 });

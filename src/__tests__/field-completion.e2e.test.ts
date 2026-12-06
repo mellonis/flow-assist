@@ -104,6 +104,8 @@ test('Tab completes a path in shell mode: a unique match whole, a directory with
   expect(field()).not.toContain('.hidden');
   await ui.type('.');
   expect(field()).toContain('! ls .hidden/');
+  // The one offered row opens the list, so its Esc closes the list first.
+  await ui.press('escape');
   await leaveShell(ui);
 
   // A link out of the roots is not offered, nor is the parent directory.
@@ -204,7 +206,8 @@ test('/notes and /mode complete their argument: `/notes ` offers step, `/notes o
   expect(ui.backend.lastFrame).toContain('open');
   await ui.press('tab');
   expect(field()).toContain('❯ /notes step');
-  // The list is gone with the unique candidate; ⏎ runs the line.
+  // The line holds the taken word whole — its only candidate, so no list — and ⏎
+  // runs the line.
   await ui.press('return');
   // The command ran with the completed word: no error, the mode said.
   expect(ui.backend.lastFrame).not.toContain('⚠');
@@ -215,6 +218,7 @@ test('/notes and /mode complete their argument: `/notes ` offers step, `/notes o
   await ui.press('tab');
   expect(field()).toContain('❯ /notes open');
   expect(field()).not.toContain('⇥');
+  // The held word takes the list away; the one Esc clears the field.
   await ui.press('escape');
 
   await ui.type('/mode ');
@@ -256,7 +260,7 @@ test('/resume completes to the saved sessions, their titles said beside the numb
   // The selected row is the one offered inline, its title following the caret cell.
   expect(field()).toMatch(/❯ \/resume 2 {1,2}hello there/);
   await ui.press('tab');
-  // Taken: the field holds the whole word, and a single session left means no list.
+  // Taken: the field holds the whole word — its only candidate, so it is listless.
   expect(field()).toMatch(/❯ \/resume 2/);
   await ui.press('return');
   await settle(4);

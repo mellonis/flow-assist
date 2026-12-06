@@ -169,3 +169,14 @@ test('a path is offered by name alone, a directory ending in a slash', async () 
   const list = openList('ls s', newListState(), (t) => completePath(t, deps))!;
   expect(list.rows).toEqual([{ value: 'sandbox/', detail: '' }, { value: 'snake-project/', detail: '' }]);
 });
+
+test('a fully-typed argument holds its only value: no list, while one left to complete is one row', async () => {
+  const { openList, newListState } = await import('../commandline');
+  // `/notes step` holds its only value — nothing to choose — while `/notes o` has one
+  // left to complete and offers it as a row.
+  expect(openList('/notes step', newListState(), (t) => completeSlash(t, defs))).toBeNull();
+  expect(openList('/notes o', newListState(), (t) => completeSlash(t, defs))).toMatchObject({ total: 1, selected: 'open', ghost: 'pen' });
+  // The same at a path: the name the line already holds in full is no list.
+  expect(openList('cat README.md', newListState(), (t) => completePath(t, deps))).toBeNull();
+  expect(openList('cat RE', newListState(), (t) => completePath(t, deps))).toMatchObject({ total: 1, selected: 'README.md' });
+});
