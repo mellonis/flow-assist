@@ -398,11 +398,14 @@ export class SocketBrainClient implements BrainClient {
   }
 
   private buildDraw(id: string): ConvDraw {
-    const info = this.snap.conversations.find((c) => c.id === id);
+    // A session born in-process answers to its process key until it is first saved and to
+    // its session id after; the brain resolves both names as one conversation, so a draw
+    // asked by either is that conversation — its rows live under the entry's canonical id.
+    const info = this.snap.conversations.find((c) => c.id === id || c.sessionId === id);
     const next: ConvDraw = info
       // The draw reads the list's own `sessionId`/`title` (one source per name) and
       // treats an absent `canStop` — a frame from before it — as "nothing to stop".
-      ? { id, ...info.snap, canStop: info.snap.canStop ?? false, ...(info.sessionId ? { sessionId: info.sessionId } : {}), title: info.title, messages: this.rowsById.get(id) ?? NO_ROWS, ask: info.ask, tree: info.tree, status: info.status }
+      ? { id, ...info.snap, canStop: info.snap.canStop ?? false, ...(info.sessionId ? { sessionId: info.sessionId } : {}), title: info.title, messages: this.rowsById.get(info.id) ?? NO_ROWS, ask: info.ask, tree: info.tree, status: info.status }
       : emptyDraw(id);
     const prev = this.draws.get(id);
     const kept = prev && sameDraw(prev, next) ? prev : next;

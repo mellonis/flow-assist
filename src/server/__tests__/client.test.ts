@@ -606,6 +606,26 @@ test('a snapshot push carries what the screen reads: the name, the model, the us
   expect(client.draw('desk').children![0]!.rows).toHaveLength(2);
 });
 
+// A session born in-process is pinned to its process key at birth and carries its session id
+// only once it is first saved; the picker and the live take-back ask by that id. The brain
+// resolves both names as one conversation, so a draw asked by either carries the rows its pin
+// received — never an empty draw because the row cache is keyed by the other name.
+test('a draw asked by a session id carries the rows its pin received', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+  const rows = [
+    { role: 'user', content: 'before the fork' },
+    { role: 'assistant', content: 'the answer that stayed' },
+  ];
+  conns[0]!.say({ push: 'snapshot', snapshot: { conversations: [{ id: 'c5', sessionId: 'S', title: 'a session', status: 'idle', tree: [], queue: [], ask: null, snap: C.snap }] } });
+  conns[0]!.say({ push: 'event', event: { type: 'rows', id: 'c5', rows } });
+
+  expect(client.draw('c5').messages).toHaveLength(2);
+  expect(client.draw('S').messages).toEqual(client.draw('c5').messages);
+});
+
 test('the context read refuses an answer that carries no reading', async () => {
   const { conns, connect } = wire();
   const client = new SocketBrainClient('sock', connect);
