@@ -1123,13 +1123,12 @@ function recordBody(kind: RecordKind, run: ToolRun | undefined, head: ChatRow, i
   const rowsOfBlock = kind === 'thought'
     ? drawn.filter((r) => r.reason === true && r.fold === block)
     : drawn.filter((r) => r.fold === block);
-  // The console's first row is the block's own line — the record line already says it —
-  // so its body is the output tail under it. A thought's header is not a `reason` row and
-  // is not among its body's rows either.
-  const kept = kind === 'console' ? rowsOfBlock.slice(1) : rowsOfBlock;
-  // The body belongs to the record: its rows close it, and the console's marker is the
-  // record line's, never a second one down the gutter.
-  return kept.map((r) => ({ ...r, fold: id, first: false, foldLine: false, consoleMark: undefined }));
+  // The console's body is EVERY row of the open block: its first row is the command's
+  // first wrapped row, and the record line above is the folded one-line summary, so the
+  // whole command reads instead of its cut head over its own second row. The body
+  // belongs to the record: its rows close it, and the console's marker is the record
+  // line's, never a second one down the gutter.
+  return rowsOfBlock.map((r) => ({ ...r, fold: id, first: false, foldLine: false, consoleMark: undefined }));
 }
 
 // Whether a stretch's family has ever latched (the summary's id, its arrival anchor
