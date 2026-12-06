@@ -188,3 +188,31 @@ test('a secret-looking key\'s detail is masked, whatever its value', () => {
   expect(d['plugins.x.token']).toBe('‹masked›');
   expect(d['plugins.x.name']).toBe('"n"');
 });
+
+// A daemon-only name is offered by the prefix the person typed, as every other name is:
+// an unknown word never lists a command it has nothing to do with, and Tab never rewrites
+// the line into one.
+const held = [{ plugin: 'srv', commands: [{ name: 'srv' }, { name: 'sync' }] }];
+const complete = (text: string) => completeCommand(text, BASE_COMMANDS, undefined, undefined, held);
+
+test('a non-matching prefix offers no daemon-only name', async () => {
+  const { lineTab, lineView } = await import('../commandline');
+  // Unknown words: no candidate, no Tab target.
+  expect(complete('zz')).toMatchObject({ best: '', candidates: [] });
+  expect(complete('z')).toMatchObject({ best: '', candidates: [] });
+  // Tab writes the line back as typed — no unrelated name in its place.
+  expect(lineTab('zz', null, complete)).toEqual({ input: 'zz', walk: null });
+  // The candidate list beside the line (`others`) is empty just the same.
+  expect(lineView('zz', 2, null, complete).others).toEqual([]);
+});
+
+test('a prefix narrows daemon-only names', async () => {
+  const { lineView } = await import('../commandline');
+  // `sr` is `srv` alone: `sync` is not a candidate and not among the others Tab walks.
+  expect(complete('sr')).toMatchObject({ best: 'srv', candidates: ['srv'] });
+  expect(lineView('sr', 2, null, complete).others).toEqual([]);
+  // `sy` is `sync` alone.
+  expect(complete('sy')).toMatchObject({ best: 'sync', candidates: ['sync'] });
+  // A prefix both names share offers both.
+  expect(complete('s').candidates).toEqual(['srv', 'sync']);
+});

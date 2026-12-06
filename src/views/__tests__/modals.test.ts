@@ -3674,3 +3674,32 @@ test('the completion popup anchors at the cursor column', async () => {
   expect(backend.lastFrame.split('\n')[0]!.startsWith(`${' '.repeat(10)} alpha`)).toBe(true);
   handle.unmount();
 });
+
+test('the completion popup draws the name as the row and the description dim — on the selected row too', async () => {
+  // The name is what the person is choosing; the description is what it does. The row
+  // keeps its highlight; only the description steps back.
+  const list = {
+    rows: [{ value: 'srv', detail: 'The servers' }, { value: 'sync', detail: 'Sync the servers' }],
+    at: 0, total: 2, number: 1, selected: 'srv', ghost: '', label: '', height: 2, count: '',
+  };
+  const backend = new TestBackend(40, 4);
+  const handle = await render(renderCompletionList(list, 40, 0), backend);
+  const lines = backend.lastFrame.split('\n');
+  const at = (y: number, text: string) => {
+    const x = lines[y]!.indexOf(text);
+    expect(x).toBeGreaterThanOrEqual(0);
+    return backend.lastBuffer!.get(x, y).style as { dim?: boolean; inverse?: boolean };
+  };
+  // The selected row (srv): highlighted whole, its name primary, its detail quiet.
+  const srvName = at(0, 'srv');
+  const srvDetail = at(0, 'The servers');
+  expect(srvName.inverse).toBe(true);
+  expect(srvDetail.inverse).toBe(true);
+  expect(srvName.dim).toBeFalsy();
+  expect(srvDetail.dim).toBe(true);
+  // The other row (sync): same rule, no highlight.
+  expect(at(1, 'sync').inverse).toBeFalsy();
+  expect(at(1, 'sync').dim).toBeFalsy();
+  expect(at(1, 'Sync the servers').dim).toBe(true);
+  handle.unmount();
+});
