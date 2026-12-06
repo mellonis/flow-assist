@@ -163,16 +163,21 @@ test('with the list closed ↑ keeps its jobs in the field: recalling the last m
   ui.app.unmount();
 });
 
-test('the list keeps its place while typing narrows it, and a count says where the selection is in a long one', async () => {
+test('the completion list hugs the candidates in view, and a count says where the selection is in a long one', async () => {
   const ui = await bootApp(new ScriptedModel(), 100, 30);
   await ui.press('F');
   await ui.type('/c');
+  const field = rows(ui).findLastIndex((r) => r.includes('❯ '));
   const top = rowOf(ui, /compact +fold/);
   expect(top).toBeGreaterThan(0);
   const before = rows(ui).length;
   await ui.type('o');
-  // Three candidates left of four: the list still takes its four rows, so the first stays put.
-  expect(rowOf(ui, /compact +fold/)).toBe(top);
+  // Three candidates left: the list drops the rows it no longer needs and sits lower,
+  // its last row still hugging the field. The screen itself keeps its height.
+  const after = rowOf(ui, /compact +fold/);
+  expect(after).toBeGreaterThan(top);
+  expect(field - after).toBe(3);
+  expect(rowOf(ui, /copy +copy an answer/)).toBe(field - 1);
   expect(rows(ui)).toHaveLength(before);
   ui.app.unmount();
 

@@ -1546,8 +1546,8 @@ export async function renderApp(
     const status = chat && !chat.open && (dock ? dock.side === 'right' : true) && !armed && !toast.message ? chat.statusRow : null;
     const bottom = armed || toast.message || hints;
     // The command line completes inline with one candidate: the untyped rest of the
-    // suggestion after the caret. With two or more, a list sits over the line; it keeps
-    // its height while it is open, so typing does not move the screen by a row at a time.
+    // suggestion after the caret. With two or more, a list sits over the line and is as
+    // tall as the candidates in view.
     const shownLine = cmdline.current.open ? lineViewWithList(cmdline.current.input, cmdline.current.caret, cmdline.current.walk, cmdline.current.list, completeLine) : null;
     const line = shownLine?.view ?? null;
     // The line as drawn: the text before the caret, the caret cell — the whole cluster

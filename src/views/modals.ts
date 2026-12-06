@@ -280,8 +280,7 @@ interface Completion {
 
 // The completion list under or over a line (`openList` in src/config/commandline.ts):
 // one row per candidate in view, the selected one inverted, its detail dim after the
-// name; the count line when more exist than rows; blank rows up to the list's height
-// so it keeps its place while the candidates narrow. Chrome: never copied by a drag.
+// name; the count line when more exist than rows. Chrome: never copied by a drag.
 export function renderCompletionList(list: CompletionList, width: number) {
   const nameW = Math.min(Math.max(...list.rows.map((r) => cellWidth(r.value))), Math.max(8, Math.floor(width / 2)));
   const rows = list.rows.map((r, i) => {
@@ -291,10 +290,8 @@ export function renderCompletionList(list: CompletionList, width: number) {
     const text = r.detail ? `${name}${pad}  ${redactSecrets(r.detail)}` : name;
     return h(Text, { key: `r${i}`, wrap: 'truncate', ...(i === list.at ? { inverse: true } : {}) }, ` ${text}`);
   });
-  const blanks = Math.max(0, list.height - rows.length - (list.count ? 1 : 0));
   return h(Box, { flexDirection: 'column', width: '100%', flexShrink: 0, selectable: false },
     rows,
-    Array.from({ length: blanks }, (_, i) => h(Text, { key: `b${i}` }, '')),
     list.count ? h(Text, { key: 'n', dim: true, wrap: 'truncate' }, ` ${list.count}`) : null);
 }
 

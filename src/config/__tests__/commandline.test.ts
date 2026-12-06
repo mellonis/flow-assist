@@ -200,14 +200,17 @@ test('more candidates than rows scroll around the selection and say where it is'
   expect(openList('x item', newListState(), many(5))!.count).toBe('');
 });
 
-test('the list keeps its height while it is open and narrowing, and forgets it when it closes', () => {
+test('the completion popup shrinks with fewer variants', () => {
   const c = many(12);
   const st = newListState();
+  // Twelve candidates: the eight rows in view and the count line.
   expect(openList('x item', st, c)!.height).toBe(LIST_ROWS + 1);
-  // Two candidates left: the list still takes its nine lines.
-  expect(openList('x item1', st, c)!.height).toBe(LIST_ROWS + 1);
+  // Two candidates left: the popup hugs them, with no rows of air under the input.
+  expect(openList('x item1', st, c)!.height).toBe(2);
+  // Growing again still works.
+  expect(openList('x item', st, c)!.height).toBe(LIST_ROWS + 1);
+  // Closing forgets it; reopening takes the count it has then.
   expect(openList('x item11', st, c)).toBeNull();
-  expect(st.height).toBe(0);
   expect(openList('x item1', st, c)!.height).toBe(2);
 });
 

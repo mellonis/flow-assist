@@ -5007,7 +5007,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // and the view takes the others from where the walk started (`tabRef`). Only
           // with the caret at the end of a one-line field, where the offer can be drawn.
           const shown = !input.includes('\n') && cursor >= input.length ? lineViewWithList(input, cursor, tabRef.current, listRef.current, chatComplete) : null;
-          if (!shown) listRef.current.height = 0;
           const completion = shown ? { ...shown.view, list: shown.list } : null;
           // The watched child as the chat draws it: its own rows and folds, never the session's.
           const watchedNode = watching ? snap.tree.find((n) => n.key === watching.node) : undefined;
