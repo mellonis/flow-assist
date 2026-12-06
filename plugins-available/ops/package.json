@@ -1,0 +1,8 @@
+{
+  "name": "@flow-assist/plugin-ops",
+  "version": "0.1.0",
+  "description": "flow-assist's own authoring help: writes a new plugin's skeleton, loads as the `plugin-create` and `plugin-migrate` skills",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts"
+}

@@ -303,6 +303,11 @@ test('the session keeps the content and the stubbed set: after a restart the stu
   second.usage = under;
   second.script([{ tool: 'recall', args: { id } }], [{ text: 'Back.' }]);
   const b = await boot(second, { sessions: { dir } });
+  // The old truth: the restart's first chat WAS the saved session, back by itself. Now
+  // `/resume 1` picks it up — the content and the stubbed set come with it.
+  await b.type('/resume 1');
+  await b.press('return');
+  await settle(6);
   await ask(b, second, 'again', 2);
   expect(imageUrls(req(second, 0))).toEqual([]);
   expect(textOf(req(second, 0).messages.find((m) => m.role === 'user')!.content)).toBe(`[Image #1] first\n[image shot.png · 1000×750 — recall("${id}")]`);

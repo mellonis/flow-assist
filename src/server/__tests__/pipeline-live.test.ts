@@ -9,6 +9,7 @@ import { ScriptedModel } from '../../__tests__/helpers/scripted.ts';
 import { createBrain, type Brain } from '../../assistant/brain.ts';
 import { readRuns } from '../../assistant/runs-ledger.ts';
 import { activeSecrets, refreshSecrets, setActiveSecrets, setSecretsEnv } from '../../assistant/secrets.ts';
+import { restoreSecretsEnv } from '../../__tests__/helpers/scripted.ts';
 import { hostStateDir } from '../../config/load.ts';
 import { runsReply } from '../daemon.ts';
 import { LocalBrainClient } from '../local.ts';
@@ -180,7 +181,7 @@ test("a live run's stamps ride its row", async () => {
       title: 'night work on ‹secret LIVE_ROW_TOKEN›',
     });
   } finally {
-    setSecretsEnv(null);
+    restoreSecretsEnv();
     setActiveSecrets(before);
   }
 });

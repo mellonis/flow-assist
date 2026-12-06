@@ -459,6 +459,16 @@ The services stay on `host.services` and are read when they are called
 so a copy taken once is stale. The two parts are built once, so a component factory
 runs once and its component is mounted for the app's life.
 
+**Never spread `host.services`.** A tool's `ctx` is built from `host.services` as it
+is — its members (`chatLLM`, `config`, `showMessage`, `pushLog`, …) are the services,
+not copies. When you hand services along yourself — a helper of yours that runs a
+tool's `exec`, a closure — pass `host.services` itself or read members off it at call
+time. `{ ...host.services }` copies own properties only, and the host keeps its
+services on the prototype, so a spread silently hands over an object without
+`chatLLM`, `config`, `showMessage` or `pushLog`. Your own services are declared in
+`services` and read through `host.services` the same way: the host wins on every key
+it owns.
+
 `host.services.memory` is what the assistant remembers for every project, as one list:
 `load()` gives `{ id, text, scope, label, ts }` entries (`scope` is `global`, or the name
 of the plugin a fact was kept for; `label` its type), and `save(list)` writes the list
@@ -680,6 +690,12 @@ entry: ['notes'],                     // the key that leads in, on the start scr
   redraws on every key. A hook that throws, or answers anything but hint strings
   naming keys the host binds, gives nothing that draw and takes no screen down with
   it (said once in the log, `[<plugin>] keycaps failed: …`).
+- **What the footer reads from you must be written before it reads.** The footer draws
+  BEFORE your component re-renders: a hint that reads `host.store.<plugin>` (the
+  `keycaps` hook reads it when it answers) sees the store as it stands in the setter,
+  not as it will be in the render that follows. So a state change the footer should
+  show is written to `host.store` in the setter itself, synchronously — a write left
+  for the render body or an effect is one draw late.
 
 ## Screens
 

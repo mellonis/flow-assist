@@ -96,6 +96,12 @@ test('the label stays the last row after a restart', async () => {
   const again = await bootApp(new ScriptedModel(), 100, 30, undefined, { sessions: { dir } });
   await settle(6);
   await again.press('F');
+  // The old truth: the restart's first chat WAS the saved session, back by itself. Now
+  // it is picked up deliberately — `/resume 1` (the only session here) — and the label
+  // is the last row again from there.
+  await again.type('/resume 1');
+  await again.press('return');
+  await settle(6);
   // Restored folded: the stretch is one line, and the block is its record — one press
   // of the details key down, still above the label.
   again.backend.press({ name: 'o', ctrl: true });

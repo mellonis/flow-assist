@@ -61,6 +61,15 @@ const editor = (make: Make) => [make('clone', {
   }],
 } as never)] as never;
 
+// The pickup: a restart's first chat is CLEAN and `/resume 1` is how the saved session
+// reaches the screen again. (The old truth these pins stood on: the restart's first
+// chat WAS the saved session, its turn in the order it happened, back by itself.)
+const pickUp = async (ui: Ui) => {
+  await ui.type('/resume 1'); // this fixture holds one session
+  await ui.press('return');
+  await settle(6);
+};
+
 async function ask(model: ScriptedModel, turns: Turn[], extra: Record<string, unknown> = {}, size: [number, number] = [100, 50]): Promise<Ui> {
   model.script(...turns);
   const ui = await bootApp(model, size[0], size[1], editor, extra);
@@ -522,6 +531,7 @@ test('a restart keeps the turn in the order it happened', async () => {
   const two = await bootApp(model, 100, 50, editor, { sessions: { dir }, plugins: { assistant: { notes: 'open' } } });
   await two.press('F');
   await settle(6);
+  await pickUp(two);
   const ys = before.map((s) => rowOf(two, s));
   for (const y of ys) expect(y).toBeGreaterThan(-1);
   expect([...ys].sort((a, b) => a - b)).toEqual(ys);
@@ -567,6 +577,7 @@ test('a session saved before the time order still renders — and a malformed me
   const ui = await bootApp(model, 100, 40, undefined, { sessions: { dir } });
   await ui.press('F');
   await settle(6);
+  await pickUp(ui);
   // Converted to parts in the old order: the text, then the changes; the step line,
   // the `Next:` and the change that was not one are gone.
   const text = rowOf(ui, 'I looked at the old file.');

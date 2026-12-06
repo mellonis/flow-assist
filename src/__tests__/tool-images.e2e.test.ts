@@ -242,6 +242,11 @@ test('the session keeps a ref into the host\'s store, never the bytes, and a res
   second.usage = under;
   second.script([{ text: 'Back.' }]);
   const b = await boot(second, {}, { sessions: { dir } });
+  // The old truth: the restart's first chat WAS the saved session, back by itself. Now
+  // `/resume 1` picks it up — the ref it kept comes with it.
+  await b.type('/resume 1');
+  await b.press('return');
+  await settle(6);
   await ask(b, second, 'again', 1);
   const r = req(second, 0);
   expect(r.messages.find((m) => m.role === 'tool')!.content).toBe('OK: Issue #7 has 2 screenshots');

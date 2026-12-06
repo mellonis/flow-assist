@@ -107,6 +107,12 @@ test('/export of a session with no journal renders it from its saved state and s
   const ui = await bootApp(new ScriptedModel(), 100, 28, undefined, { sessions: { dir }, shell: { roots: [root] } });
   await settle(6);
   await ui.press('F');
+  // The old truth: the restart's first chat WAS the saved session, so /export rendered
+  // it at once. Now `/resume 1` picks it up and /export renders the same state — the
+  // beginning may be missing (the journal was cut).
+  await ui.type('/resume 1');
+  await ui.press('return');
+  await settle(6);
   await ask(ui, '/export old.md', 6);
   const md = fs.readFileSync(path.join(root, 'old.md'), 'utf8');
   expect(md).toContain('beginning may be missing');

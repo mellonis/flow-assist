@@ -2492,13 +2492,16 @@ export function chatRoom(p: ChatRoomInput) {
   // The error banner wraps: its rows are the rows the frame draws for it (the same
   // helper), so the room kept and the room used cannot disagree. The standing line is
   // cut to the width, never wrapped: it measures as the one row the strip draws. The
-  // where line is drawn inside the conversation's own column (chatColumn), so it is not
-  // among the rows apart from it: the transcript gives it its first row.
+  // where line is drawn inside the conversation's own column (chatColumn), at its top,
+  // so it is not among the rows apart from it — the transcript gives it its first row —
+  // and it is not in the strip (`stripRows` below reads past it). But the plan may not
+  // count on the row it takes: the conversation keeps a row of its OWN below it, so the
+  // line's row joins the room the plan is measured against.
   const besides = [error ? errorBannerRows(error, boxW - 4).length : 0, standing ? 1 : 0, queued.length ? 1 : 0, fieldStrip]
     .filter((n) => n > 0).reduce((a, n) => a + n + 1, 0);
   const planFull = planBlockRows({ shown: planShown, summary: planSummary, promises: planPromises });
   const hidden = !!(pager || watch || picker || panel || contextPanel || pendingQuestion || pendingConfirm);
-  const planShape = planFit(boxH - 3, besides, planFull);
+  const planShape = planFit(boxH - 3, besides + (where ? 1 : 0), planFull);
   // `/diff`'s split. The rows it may use are the content less the strip that stays full
   // width below it — the error, the hint row, the queue line and the field's place (each
   // with its gap), and the plan as it is drawn — less the one gap the split's own row

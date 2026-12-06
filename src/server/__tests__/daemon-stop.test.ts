@@ -11,6 +11,7 @@ import path from 'node:path';
 import { DAEMON_SOCKET, processName, stopDaemon } from '../daemon';
 import { main, parseServeArgs, runServeRestart, runServeStop } from '../../main';
 import { refreshSecrets, setSecretsEnv } from '../../assistant/secrets';
+import { restoreSecretsEnv } from '../../__tests__/helpers/scripted';
 
 const dirs: string[] = [];
 const children: ChildProcess[] = [];
@@ -292,7 +293,7 @@ test('a failed stop says its words on stderr, redacted', async () => {
     expect(failed.err).toEqual(['the stop failed: ‹secret STOP_TEST_TOKEN›']);
     expect(process.exitCode).toBe(1);
   } finally {
-    setSecretsEnv(null);
+    restoreSecretsEnv();
     refreshSecrets(undefined);
     process.exitCode = before ?? 0;
   }

@@ -1,0 +1,8 @@
+{
+  "name": "___NAME___",
+  "version": "0.1.0",
+  "hostApi": ___HOST_API___,
+  "flowtty": "___FLOWTTY___",
+  "description": "___DESCRIPTION___",
+  "tools": ["___NAME___"]
+}
