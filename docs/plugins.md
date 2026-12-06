@@ -130,11 +130,45 @@ runs as a client of the machine's one brain (`docs/usage.md`, "The one brain"):
   and the TUI calls the client half's (the one whose screen shows the document), once per
   turn that applied a write. A two-half plugin's `afterWrite` therefore runs twice, once
   per process, and each call reloads what that process shows.
+- `call` is asked of the brain half alone: the client half's one door to the other half
+  ("One half asking the other: `call`" below).
 - The daemon says what it loaded: the loader's `skipped` reasons are its report, and the
   `:plugins` list shows each one beside the plugin the daemon did not take up.
 
 The manifest's field is additive beside `tools`, `skills` and `agents`: a host that does
 not know it loads the plugin as a whole, which is what a two-half plugin wants.
+
+## One half asking the other: `call`
+
+`call` is the shape's optional handler on the halves bus: a client half's one door to its
+other half — the daemon's `pluginCall` bridge — run by the plugin's own daemon instance,
+with the pair that instance was built from and the caller's words:
+
+```ts
+call?: (api: PluginApi, call: string, args?: unknown) => Promise<unknown> | unknown;
+```
+
+The client half asks with `host.services.brainClient.pluginCall('<name>', call, args)`
+and is answered `{ ok: true, value }` or `{ ok: false, error }`. What the handler returns
+is `value`, on its way out behind the same `redactSecrets` every line the daemon sends
+carries; the call word is the handler's own to route — the host never interprets it — and
+`args` is the shape the two halves agree on, carried as it is.
+
+What a caller is told always says what happened:
+
+- a plugin nothing carries here answers `no plugin «x» is loaded here` (the `x` stands
+  for the plugin's name);
+- a plugin without the hook answers `«x» takes no such calls`;
+- a hook that throws answers `«x» call failed: <message>` — its own message, behind
+  `redactSecrets`, so a token it echoes reaches the other half as `‹secret NAME›`;
+- a daemon that does not carry the verb (an older one) answers
+  `pluginCall is unavailable over the daemon` — the honest line its screen shows.
+
+A hook runs as long as its work takes; a caller that stops waiting is told
+`pluginCall: no answer in time`, and the socket is none the worse for the call. Both ends
+are the optional members older hosts lack (the same rule as `pipelines`): check that
+`host.services.brainClient.pluginCall` is there before a cross-half action, and answer
+one honest line of the plugin's own where it is not.
 
 ## The builder
 
@@ -417,8 +451,8 @@ for a plugin that has no group.
 ## What a plugin is given: `{ ui, host }`
 
 Every hook of the shape — each `components[slot]` factory, `setup`, `keycaps`,
-`chatContext`, `chatSubject`, `afterWrite`, a screen's `open` and `close` — receives one
-object with two parts:
+`chatContext`, `chatSubject`, `afterWrite`, `call`, a screen's `open` and `close` —
+receives one object with two parts:
 
 - **`ui`** — what React and flowtty ship, passed through unchanged, the same for every
   plugin. Take them from here and import only their types: one React for the host and
