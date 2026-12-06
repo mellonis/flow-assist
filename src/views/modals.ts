@@ -278,8 +278,8 @@ interface Completion {
   list?: CompletionList | null;
 }
 
-// The least width a completion list keeps when the caret is far to the right: below it
-// the rows are too cut to read.
+// The least width a completion list keeps when the caret is far to the right. A taste
+// constant, not a measure: past it a name and a few cells of detail still read.
 export const COMPLETION_MIN_WIDTH = 12;
 
 // Where the completion list sits over a line: at the caret's column, and as wide as the
