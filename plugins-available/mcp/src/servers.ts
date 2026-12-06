@@ -76,7 +76,7 @@ type Entry = ServerView & {
   timer?: unknown;
   client?: McpClient;
   group?: Group;
-  // `/mcp remove` took it out of the run: a call from a turn that saw its tools is told
+  // `/command mcp remove` took it out of the run: a call from a turn that saw its tools is told
   // so, never that it came back.
   removed?: true;
 };
@@ -102,7 +102,7 @@ const expand = (s: string, env: Record<string, string | undefined>) => s.replace
 
 // The reason a 401/403 is given: the server refused the credentials, so trying again
 // would only be refused again.
-export const authReason = (status: number) => `HTTP ${status} — the server refuses the token (headers), not tried again; fix it, then /mcp restart`;
+export const authReason = (status: number) => `HTTP ${status} — the server refuses the token (headers), not tried again; fix it, then /command mcp restart`;
 
 const isAuth = (e: unknown) => e instanceof McpError && (e.status === 401 || e.status === 403);
 // A call that says the connection is gone, rather than that the call failed: the line

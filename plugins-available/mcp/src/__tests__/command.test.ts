@@ -75,12 +75,12 @@ describe('what /mcp says', () => {
     expect(plugin.description).toBe('MCP — 1 of 1 servers connected');
   });
 
-  test(':mcp help says every line — in the chat, as a note', async () => {
+  test('/command mcp help says every line — in the chat, as a note', async () => {
     const b = await boot({});
     const opened: string[] = [];
     b.cmd.run({ ...b.line, openChat: () => opened.push('open') }, 'help');
     expect(opened).toEqual(['open']);
-    expect(b.notes.at(-1)).toContain('/mcp tools <name>');
+    expect(b.notes.at(-1)).toContain('/command mcp tools <name>');
     expect(b.notes.at(-1)).toContain('headers and env are never taken here');
   });
 });
