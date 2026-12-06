@@ -75,7 +75,7 @@ export default function build({ make }: any) { return make('sloth', { name: 'slo
   const repo = createPluginRepo({ availableDir: m.availableDir, enabledDir: m.enabledDir, projectRoot: m.root });
   await loadPlugins({ config: {}, repo, renders: {}, enabledDir: m.enabledDir, trust: m.trust, role: 'client' });
   await expect(loadTrustedPlugin('sloth', { config: {}, enabledDir: m.enabledDir, renders: {}, trust: m.trust, role: 'client' }))
-    .rejects.toThrow('brain-only — the daemon loads it');
+    .rejects.toThrow('daemon-only (brain) — the daemon loads it');
   expect(fs.existsSync(mark)).toBe(false);
   // The brain's panel path loads it.
   expect((await loadTrustedPlugin('sloth', { config: {}, enabledDir: m.enabledDir, renders: {}, trust: m.trust })).name).toBe('sloth');

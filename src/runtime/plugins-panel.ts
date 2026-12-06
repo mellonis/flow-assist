@@ -189,8 +189,10 @@ export function createPluginsPanel(host: PluginsHost) {
     // A plugin with no client half is the daemon's alone: the TUI never loads it, so an
     // empty row here is the design, not a failure (docs/plugins.md, "Where the halves
     // run"). The words name who DOES load it — a bare "not loaded" reads like a broken
-    // plugin, and the person then fights a state that needs no fixing.
-    if (snap.entries.get(name)?.brainOnly) return { text: 'brain-only — the daemon loads it' };
+    // plugin, and the person then fights a state that needs no fixing. The label leads
+    // with the daemon: `brain` alone (the manifest's `brainOnly`) is contract jargon and
+    // names the process to nobody meeting this row cold.
+    if (snap.entries.get(name)?.brainOnly) return { text: 'daemon-only (brain) — the daemon loads it' };
     return { text: 'not loaded' };
   };
 

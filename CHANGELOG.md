@@ -166,7 +166,7 @@ What each version of flow-assist brought, newest first. The version is the one i
   `host.services.brainClient`, and a tools-only plugin declares `"brainOnly": true` so
   the screen never imports it (docs/plugins.md, "Where the halves run"). The loader
   refuses a manifest that does not name 4.
-- **A `brainOnly` plugin's `:plugins` row** says `brain-only — the daemon loads it`. It
+- **A `brainOnly` plugin's `:plugins` row** says `daemon-only (brain) — the daemon loads it`. It
   used to fall through to the bare `not loaded`, which read like a broken plugin when the
   daemon was running its tools all along (docs/plugins.md, "Where the halves run").
 

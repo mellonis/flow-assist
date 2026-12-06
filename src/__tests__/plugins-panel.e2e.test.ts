@@ -131,8 +131,8 @@ test("a brain-only plugin's row says the daemon loads it, not 'not loaded'", asy
   // Booted as the TUI boots: the client half, which a brain-only plugin is not part of.
   const ui = await bootApp(new ScriptedModel(), 160, 36, undefined, {}, { dirs: d, role: 'client' });
   await openPanel(ui);
-  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the row says who loads it');
-  expect(rowOf(ui, 'slothp')).toContain('brain-only — the daemon loads it');
+  await until(ui, () => rowOf(ui, 'slothp').includes('daemon-only'), 'the row says who loads it');
+  expect(rowOf(ui, 'slothp')).toContain('daemon-only (brain) — the daemon loads it');
   ui.app.unmount();
 });
 
@@ -187,8 +187,8 @@ test("a brain-only plugin the daemon's report carries keeps the calm row", async
     brainClient: daemonReports({ startedAt: new Date().toISOString(), loaded: ['slothp'], skipped: [] }),
   });
   await openPanel(ui);
-  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the row says who loads it');
-  expect(rowOf(ui, 'slothp')).toContain('v1.2.3 · brain-only — the daemon loads it');
+  await until(ui, () => rowOf(ui, 'slothp').includes('daemon-only'), 'the row says who loads it');
+  expect(rowOf(ui, 'slothp')).toContain('v1.2.3 · daemon-only (brain) — the daemon loads it');
   ui.app.unmount();
 });
 
@@ -412,7 +412,7 @@ test("restart of a brain-only plugin names the daemon, never 'is not running'", 
   jsPlugin(d, 'slothp', { manifest: { brainOnly: true } });
   const ui = await bootApp(new ScriptedModel(), 200, 36, undefined, {}, { dirs: d, role: 'client' });
   await openPanel(ui);
-  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the brain-only row');
+  await until(ui, () => rowOf(ui, 'slothp').includes('daemon-only'), 'the brain-only row');
   await cursorTo(ui, 'slothp');
   await ui.press('r');
   await until(ui, () => flat(ui.backend.lastFrame).includes('slothp lives in the daemon'), 'the daemon named');
@@ -438,9 +438,9 @@ test('enabling a brain-only plugin names the daemon, and trusting it starts no c
   // A disable forgot its trust and keeps where the link led; the same place is trusted
   // again at once — and its load stays the daemon's.
   await ui.press('y');
-  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the row names the daemon');
+  await until(ui, () => rowOf(ui, 'slothp').includes('daemon-only'), 'the row names the daemon');
   expect(flat(ui.backend.lastFrame)).toContain('slothp trusted — the daemon loads it');
-  expect(rowOf(ui, 'slothp')).toContain('v1.2.3 · brain-only — the daemon loads it');
+  expect(rowOf(ui, 'slothp')).toContain('v1.2.3 · daemon-only (brain) — the daemon loads it');
   expect(ui.plugins.some((p) => p.name === 'slothp')).toBe(false);
   ui.app.unmount();
 });
@@ -453,7 +453,7 @@ test("y on a trusted brain-only plugin says it is trusted, never 'not waiting fo
   trustRecord(d, { slothp });
   const ui = await bootApp(new ScriptedModel(), 200, 36, undefined, {}, { dirs: d, trustFile: d.trustFile, role: 'client' });
   await openPanel(ui);
-  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the brain-only row');
+  await until(ui, () => rowOf(ui, 'slothp').includes('daemon-only'), 'the brain-only row');
   await cursorTo(ui, 'slothp');
   await ui.press('y');
   await until(ui, () => flat(ui.backend.lastFrame).includes('slothp is trusted'), 'the trust said');
@@ -468,7 +468,7 @@ test("t on a brain-only plugin says its tools are the daemon's", async () => {
   jsPlugin(d, 'slothp', { manifest: { brainOnly: true } });
   const ui = await bootApp(new ScriptedModel(), 200, 36, undefined, {}, { dirs: d, role: 'client' });
   await openPanel(ui);
-  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the brain-only row');
+  await until(ui, () => rowOf(ui, 'slothp').includes('daemon-only'), 'the brain-only row');
   await cursorTo(ui, 'slothp');
   await ui.press('t');
   await until(ui, () => ui.backend.lastFrame.includes('Plugins · slothp · tools'), 'the tools panel');
@@ -479,15 +479,15 @@ test("t on a brain-only plugin says its tools are the daemon's", async () => {
 
 // A brain-only plugin's manifest is readable without loading the plugin, and its `tools`
 // declaration names the tool groups the daemon will register. The row says what the
-// manifest declares — a bare "brain-only — the daemon loads it" reads as a plugin that
+// manifest declares — a bare "daemon-only (brain) — the daemon loads it" reads as a plugin that
 // brings nothing, which the manifest contradicts.
 test('a brain-only row shows its manifest-declared tools', async () => {
   const d = pluginDirs();
   jsPlugin(d, 'slothp', { manifest: { brainOnly: true, tools: ['gitlab'] } });
   const ui = await bootApp(new ScriptedModel(), 200, 36, undefined, {}, { dirs: d, role: 'client' });
   await openPanel(ui);
-  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the brain-only row');
-  expect(rowOf(ui, 'slothp')).toContain('brain-only — the daemon loads it · 1 group: gitlab');
+  await until(ui, () => rowOf(ui, 'slothp').includes('daemon-only'), 'the brain-only row');
+  expect(rowOf(ui, 'slothp')).toContain('daemon-only (brain) — the daemon loads it · 1 group: gitlab');
   ui.app.unmount();
 });
 
@@ -498,7 +498,7 @@ test("the tools panel names a brain-only plugin's declared tools", async () => {
   jsPlugin(d, 'slothp', { manifest: { brainOnly: true, tools: ['gitlab'] } });
   const ui = await bootApp(new ScriptedModel(), 200, 36, undefined, {}, { dirs: d, role: 'client' });
   await openPanel(ui);
-  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the brain-only row');
+  await until(ui, () => rowOf(ui, 'slothp').includes('daemon-only'), 'the brain-only row');
   await cursorTo(ui, 'slothp');
   await ui.press('t');
   await until(ui, () => ui.backend.lastFrame.includes('Plugins · slothp · tools'), 'the tools panel');
@@ -513,8 +513,8 @@ test('a brain-only plugin that declares no tools keeps the bare row and says so 
   jsPlugin(d, 'slothp', { manifest: { brainOnly: true } });
   const ui = await bootApp(new ScriptedModel(), 200, 36, undefined, {}, { dirs: d, role: 'client' });
   await openPanel(ui);
-  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the brain-only row');
-  expect(rowOf(ui, 'slothp')).toContain('v1.2.3 · brain-only — the daemon loads it');
+  await until(ui, () => rowOf(ui, 'slothp').includes('daemon-only'), 'the brain-only row');
+  expect(rowOf(ui, 'slothp')).toContain('v1.2.3 · daemon-only (brain) — the daemon loads it');
   expect(rowOf(ui, 'slothp')).not.toContain('group');
   await cursorTo(ui, 'slothp');
   await ui.press('t');
@@ -530,7 +530,7 @@ test('disable of a brain-only plugin says the daemon keeps it until it restarts'
   jsPlugin(d, 'slothp', { manifest: { brainOnly: true } });
   const ui = await bootApp(new ScriptedModel(), 200, 36, undefined, {}, { dirs: d, role: 'client' });
   await openPanel(ui);
-  await until(ui, () => rowOf(ui, 'slothp').includes('brain-only'), 'the brain-only row');
+  await until(ui, () => rowOf(ui, 'slothp').includes('daemon-only'), 'the brain-only row');
   await cursorTo(ui, 'slothp');
   await ui.press('d');
   await until(ui, () => flat(ui.backend.lastFrame).includes('slothp disabled'), 'the disabled message');

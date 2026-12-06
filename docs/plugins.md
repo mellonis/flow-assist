@@ -114,7 +114,7 @@ runs as a client of the machine's one brain (`docs/usage.md`, "The one brain"):
   `setup()` stay in the daemon. A plugin with both halves that cannot tolerate two
   `setup()` calls says `"brainOnly": true` the same way and is loaded brain-side only.
   The `:plugins` panel honours the declaration wherever it loads a plugin, and such a
-  plugin's row in the list says `brain-only — the daemon loads it` — its not being loaded
+  plugin's row in the list says `daemon-only (brain) — the daemon loads it` — its not being loaded
   in the TUI is the design, not a failure — followed by the tool groups its manifest
   declares (`· 1 group: gitlab`), and `t` names the same. The panel's actions act on the
   disk and on the trust record: a restart or a load of a brain-only plugin is the
