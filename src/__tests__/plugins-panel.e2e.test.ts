@@ -136,6 +136,38 @@ test("a brain-only plugin's row says the daemon loads it, not 'not loaded'", asy
   ui.app.unmount();
 });
 
+// The details' `flowtty` row means NOTHING for a daemon-only plugin: it has no screens,
+// so its range is not checked (src/loader/compat.ts). Read as a requirement it sends the
+// person hunting a flowtty a daemon-only plugin never needed — the row says so instead,
+// whether its manifest declares a range or not.
+test('the details say flowtty is n/a for a daemon-only plugin', async () => {
+  const d = pluginDirs();
+  // brainOnly WITH a flowtty range in its manifest: the row must say n/a, not the range.
+  jsPlugin(d, 'slothp', { manifest: { brainOnly: true, flowtty: FLOWTTY_VERSION } });
+  const ui = await bootApp(new ScriptedModel(), 160, 36, undefined, {}, { dirs: d, role: 'client' });
+  await openPanel(ui);
+  await cursorTo(ui, 'slothp');
+  await ui.press('return');
+  await until(ui, () => ui.backend.lastFrame.includes('Plugins · slothp'), 'the details');
+  expect(flat(ui.backend.lastFrame)).toContain('flowtty n/a — daemon-only, no screens');
+  expect(flat(ui.backend.lastFrame)).not.toContain(FLOWTTY_VERSION);
+  ui.app.unmount();
+});
+
+// …and a plugin with screens keeps the row as it reads today: its range, verbatim.
+test("the details show a client plugin's flowtty range verbatim", async () => {
+  const d = pluginDirs();
+  jsPlugin(d, 'good');
+  const ui = await bootApp(new ScriptedModel(), 160, 36, undefined, {}, { dirs: d, role: 'client' });
+  await openPanel(ui);
+  await cursorTo(ui, 'good');
+  await ui.press('return');
+  await until(ui, () => ui.backend.lastFrame.includes('Plugins · good'), 'the details');
+  expect(flat(ui.backend.lastFrame)).toContain(`flowtty ${FLOWTTY_VERSION}`);
+  expect(flat(ui.backend.lastFrame)).not.toContain('n/a — daemon-only');
+  ui.app.unmount();
+});
+
 // A test-only client whose `attach` answers with a daemon report of its own — the report
 // the rows compare the disk against (src/runtime/daemon-compare.ts). The kept report
 // follows the attach answer exactly: one connection generation's words, as the socket
