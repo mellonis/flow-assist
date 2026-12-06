@@ -21,8 +21,8 @@ import { redactDeep, redactSecrets } from '../assistant/secrets.js';
 import { copyTarget, copyToClipboard } from '../assistant/copy.js';
 import { cdChatTarget, realOf, shellAutoRun, shellLimits, shellRoots, startNote, tildePath } from '../assistant/shell.js';
 import { runTerminalInteractive, type InteractiveDeps } from '../assistant/interactive.js';
-import { cutTitle, sessionTitle, sessionWhen } from '../assistant/session-text.js';
-import { pickToContinue, projectSessions } from '../assistant/session-choice.js';
+import { cutTitle, sessionTitle, sessionWhen, whereNote } from '../assistant/session-text.js';
+import { projectSessions } from '../assistant/session-choice.js';
 import { journalPath, lockPath, subJournalPath } from '../assistant/session-paths.js';
 import { exportMarkdown, readJournal, rowOf, type JournalEvent } from '../assistant/journal.js';
 import { liveRows as livePickerRows, pickerKey, pickerReload, pickerStart, type PickerAction, type PickerState } from '../assistant/session-picker.js';
@@ -41,7 +41,7 @@ import { endedWord, watchPath, watchState } from '../assistant/watch.js';
 import { agentsPanelRows, stopQuestion } from '../assistant/agent-tree.js';
 import { anchorRow, askFieldWidth, blockRows, chatFieldWidth, chatRoom, chatRows, chatSplitWrap, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, renderBtwDialog, renderDiffFull, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
 import { CHAT_MODES, PLUGIN_MIN_ROWS, chatModeOf, inRect, type ChatMode, type PanelLayout, type Rect } from '../runtime/panel-layout.js';
-import { KEEP_VIEWS, recalledFolds, rememberView, type ViewMemory } from '../assistant/view-memory.js';
+import { KEEP_VIEWS, emptyDiffView, recalledFolds, rememberView, type DiffViewState, type ViewMemory } from '../assistant/view-memory.js';
 import { allFolded, isClicked, isOpen, openInFull, toggleFold, type FoldState } from '../assistant/folds.js';
 import { groupOpen, toggleGroup } from '../assistant/view-groups.js';
 import { bindingGlyph, canonicalBinding, firstGlyph, isKey, isMouseButton, isMouseKey, keyGlyph } from '../playback/keys.js';
@@ -536,7 +536,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               if (!live || switchSeq.current !== seq) { fresh.dispose(); return; }
               convRef.current = fresh;
               setScreenEpoch((n) => n + 1);
-              continueOnStart();
+              startNotes();
             }, (e) => {
               if (!live) return;
               setError(redactSecrets((e as Error).message));
@@ -1173,8 +1173,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             });
           };
           // ── The auto mode (src/assistant/auto.ts) — how much of a turn runs without
-          // the y/n. This conversation's and nothing else's: it rides the session file,
-          // so a restart continues it, and `/clear` and `/new` start a fresh one on
+          // the y/n. This conversation's and nothing else's: it rides the session file
+          // and comes back with `/resume`, and `/clear` and `/new` start a fresh one on
           // `ask`. It is the brain conversation's one value — the confirmation closure
           // reads it when it runs — and the render draws it from the read side.
           // ── The steps (src/assistant/step.ts) — how the text the model writes between
@@ -1326,10 +1326,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           };
 
           // ── Sessions (src/assistant/sessions.ts) ───────────────────────────────
-          // The conversation is written to disk after every change, so a restart
-          // continues it. A session gets its id — and its ownership lock — when it
-          // first has something to keep; `/clear` starts a new one and leaves the old
-          // for `/resume`.
+          // The conversation is written to disk after every change, so nothing is lost
+          // and `/resume` picks it up later. A session gets its id — and its ownership
+          // lock — when it first has something to keep; `/clear` starts a new one and
+          // leaves the old for `/resume`.
           // What `/resume` numbers: the current project's sessions, newest first — the
           // top level's when there is no project — as the BRAIN lists them
           // (`client.sessions`, the same read the picker draws and the badge counts). The
@@ -1482,54 +1482,37 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             if (cd && cd[1] !== undefined) return pathDeps ? completePath(cd[1], { ...pathDeps, dirsOnly: true }) : noPaths;
             return completeSlash(text, chatCommandDefs);
           };
-          const sessConf = (host.config.sessions ?? {}) as { resume?: unknown; keep?: unknown; journalDays?: unknown };
-          // Sessions are pruned once a launch, and a fresh start continues the newest one
-          // the brain's own open takes back — the screen adopts the id it answers with.
+          // Sessions are pruned once a launch, and a fresh run's first chat is a NEW
+          // session — an earlier one is never resumed silently. Continuation is one key
+          // away: the picker, `/resume` and `/sessions` reach the old sessions, their
+          // rows carrying status and last-time. What waits is said once, at the start:
+          // this project's own count, or where another project's sessions are.
           const startedRef = ui.useRef(false);
-          function continueOnStart(): void {
+          function startNotes(): void {
             if (startedRef.current) return;
             startedRef.current = true;
             // The records are the brain's: it prunes the old sessions and sweeps journals
             // in its own process, on the occasion a launch prunes (src/server/local.ts,
-            // `maintain`). A read-only session root is not fatal. Pruning keeps the newest
-            // sessions, so the one a start continues is not the one it removes.
+            // `maintain`). A read-only session root is not fatal. The chat starts a new
+            // session whatever the list says.
             void client.maintain().catch(() => { /* not fatal */ });
-            if (sessConf.resume === false || drawnRef.current.length) return;
-            // The newest session of the project the shell starts in — of all of them
-            // when that project has none — read from the BRAIN's list.
-            const here = client.draw(convId()).project ?? null;
+            if (drawnRef.current.length) return;
             void client.sessions().then((all) => {
-              const last = pickToContinue(all, here);
-              if (!last) {
-                // Nothing here: a new session. Sessions of other projects are one key and
-                // Tab away, and the note says so.
-                if (!projectSessions(all, here).length && all.length) {
-                  const key = firstGlyph(host.keys.sessions ?? []);
-                  (host.services as Record<string, any>).showMessage?.(`No session in this project yet — ${key ? `${key}, then ` : '/sessions, then '}${keyGlyph('tab')} for all`);
-                  host.notify();
-                }
-                return;
+              const here = client.draw(convId()).project ?? null;
+              const mine = projectSessions(all, here);
+              if (mine.length) {
+                // This project's own sessions: how many wait, and the command that lists
+                // them.
+                const n = mine.length;
+                (host.services as Record<string, any>).showMessage?.(`${n} session${n === 1 ? '' : 's'} — /resume to pick one`);
+              } else if (all.length) {
+                // Sessions of other projects, and none here: say where the others are —
+                // one key and Tab away.
+                const key = firstGlyph(host.keys.sessions ?? []);
+                (host.services as Record<string, any>).showMessage?.(`No session in this project yet — ${key ? `${key}, then ` : '/sessions, then '}${keyGlyph('tab')} for all`);
               }
-              // The brain opens the file (or takes back a live session) under its own lock;
-              // a session another process holds is the brain's refusal, said in the chat.
-              // The fresh session the mount made is retired once another takes the screen:
-              // an empty conversation nobody draws is not left live on the brain.
-              const born = convId();
-              const seq = ++switchSeq.current;
-              void client.openSession(last.id).then((fate) => {
-                if (switchSeq.current !== seq) return;
-                if ('refused' in fate) {
-                  void target().note(`Session "${last.title || last.id}" is open in another flow-assist process — started a new one. (lock: ${lockPath(last.dir, last.id)})`);
-                  host.notify();
-                  return;
-                }
-                adopt(last.id);
-                if (born && born !== last.id) void client.retire(born).catch(() => { /* still at work: the brain keeps it */ });
-                applySessionView({ draft: fate.draft ?? '' });
-                (host.services as Record<string, any>).showMessage?.(`Continued «${last.title || 'the last session'}» — /new starts a new one, /sessions lists them all`);
-                host.notify();
-              }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
-            }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
+              host.notify();
+            }, () => { /* a read; the next opening of the picker says it */ });
           }
           // Exit «arming» by Esc: 0 — not armed; else ms when the first Esc was pressed.
           // A second Esc within the window closes the chat; any other key disarms.
@@ -1683,11 +1666,39 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             }
             setPager(null);
           };
+          // The `/diff` panel's own place, per session (`src/assistant/view-memory.ts`):
+          // the cursor, the folds and the review marks belong to the conversation on
+          // screen and reach no other — remembered when a session is left and applied
+          // when one comes on screen. `restoreDiffView` reads one session's own entry
+          // (a session this chat has not seen holds none, and gets the fresh default —
+          // its cursor on the first row the first walk draws); `resetDiffView` is the
+          // fresh default itself, for a conversation that starts new.
+          const diffViewState = (): DiffViewState => ({
+            cursor: diffCursorRef.current,
+            folded: [...diffCollapsedRef.current],
+            reviewed: [...diffReviewedRef.current],
+            single: diffSingleRef.current,
+          });
+          const applyDiffView = (d: DiffViewState) => {
+            diffCursorRef.current = d.cursor; setDiffCursor(d.cursor);
+            const folded = new Set(d.folded); diffCollapsedRef.current = folded; setDiffCollapsed(folded);
+            const reviewed = new Set(d.reviewed); diffReviewedRef.current = reviewed; setDiffReviewed(reviewed);
+            diffSingleRef.current = d.single; setDiffSingle(d.single);
+            // The move counter tells the scroll-into-view carry that the cursor RESTORED:
+            // its row comes under the eye however the panel was left.
+            setDiffScrollNonce((n: number) => n + 1);
+          };
+          const restoreDiffView = (of: string) => { applyDiffView(viewMemory.current.get(of)?.diff ?? emptyDiffView()); };
+          const resetDiffView = () => { applyDiffView(emptyDiffView()); };
           // The chat's half of opening a saved session.
           // `of` is the conversation taken back, when it is one the chat left: its
           // remembered folds and notes mode replace those two resets.
-          const applySessionView = (s: { draft?: string }, of?: string, rows?: ChatMsg[]) => {
+          // `diffOf` is the session's own id — every open of another session carries it,
+          // take-back or restore, so the diff panel's place follows the session through
+          // either; a chat that stays on its session leaves `diffOf` out.
+          const applySessionView = (s: { draft?: string }, of?: string, rows?: ChatMsg[], diffOf?: string) => {
             restoreView(of, rows);
+            if (diffOf !== undefined) restoreDiffView(diffOf);
             dropPanel();
             histAt.current = null;
             setBangLevel(0); // the level is never saved — a restored draft is plain text
@@ -2377,8 +2388,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 adopt(id);
                 // A session the brain still held live is taken back as it was left: its
                 // folds, notes mode, place and caret, and the draft the brain kept (a
-                // failed turn's queue comes back ahead of it while it is away).
-                applySessionView({ draft: fate.draft ?? '' }, fate.takenBack ? id : undefined, fate.takenBack ? (convRef.current?.snapshot.messages as ChatMsg[]) : undefined);
+                // failed turn's queue comes back ahead of it while it is away). The diff
+                // panel's place is the session's own whether it was held live or read
+                // back from its file.
+                applySessionView({ draft: fate.draft ?? '' }, fate.takenBack ? id : undefined, fate.takenBack ? (convRef.current?.snapshot.messages as ChatMsg[]) : undefined, id);
                 // The `/resume <n>` that led here is ↑'s, in the session it resumed.
                 if (remember) void client.pushPrompt(id, remember);
                 (host.services as Record<string, any>).showMessage?.(`Resumed «${title || 'session'}»`);
@@ -2568,8 +2581,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             setElapsedMs(0);
             memoryShownRef.current = null;
             if (contextOpenRef.current) setContextOpen(false);
+            // The diff panel is the session on screen's too: its place is remembered
+            // before the panel goes with the conversation it showed.
+            const diffWas = diffViewState();
             closeDiff();
-            viewMemory.current.set(snap.sessionId ?? prev, rememberView(foldsRef.current, notesRef.current, viewportRef.current && !viewportRef.current.atEnd ? rowAnchor(drawn(), rowOpts(foldsRef.current), viewportRef.current.scrollTop) : null, draftCaret()));
+            viewMemory.current.set(snap.sessionId ?? prev, rememberView(foldsRef.current, notesRef.current, viewportRef.current && !viewportRef.current.atEnd ? rowAnchor(drawn(), rowOpts(foldsRef.current), viewportRef.current.scrollTop) : null, draftCaret(), diffWas));
             while (viewMemory.current.size > KEEP_VIEWS) viewMemory.current.delete(viewMemory.current.keys().next().value!);
             void client.setDraft(prev, fieldDraft());
             // A session left at rest is parked — written and its lock released. One with a
@@ -2647,14 +2663,17 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             setError(null);
             setElapsedMs(0);
             restoreView();
+            // A fresh conversation opens the panel as its own: no cursor, no folds, no
+            // marks of the session left.
+            resetDiffView();
             dropPanel();
             closeDiff();
             disarmEsc();
             host.notify();
           };
           // `/new`: a fresh session, the one being left written and kept as it is — not
-          // closed (what `/clear` does), so a restart with nothing said since continues
-          // it. A turn or a `!command` still running goes on in the session left.
+          // closed (what `/clear` does), on the picker's list for `/resume`. A turn or a
+          // `!command` still running goes on in the session left.
           const startNew = (): boolean => askLeave(convId(), () => {
             const prev = convRef.current;
             if (!prev) return false;
@@ -5129,6 +5148,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // `conv.drawnRows` and everything a save or the journal keeps stay the
           // conversation's own rows.
           const chatFate = fateOn(convId(), snap.pendingQuestion?.identity?.askId ?? snap.pendingConfirm?.identity?.askId ?? offeredAskId(childAskNow()));
+          // The note line the chat opens each time on: where the session sits — the
+          // project, the shell's directory, and — for a session the person is back in —
+          // its title and when it last worked (assistant/session-text.ts). The row the
+          // brain's list carries is the source of the title and the time; a session
+          // nothing saved yet has neither and says just the place. Redacted like every
+          // line the chat draws from something outside.
+          const whereRow = badgeRowsRef.current.find((r) => r.id === (snap.sessionId ?? convId())) ?? null;
+          const where = redactSecrets(whereNote(snap.project ?? cwdNow() ?? null, cwdNow() ?? null, whereRow?.title ?? '', whereRow ? sessionWhen(whereRow.updatedAt) : ''));
           const chatProps: Record<string, unknown> = {
             width, height, theme: host.config.theme, messages: chatFate ? [...messages, { role: 'note', content: chatFate }] : messages, input, streaming, error, standing, toolLabel, phase, verb, cursor, escArmed,
             // An armed Ctrl+C / Ctrl+D / Ctrl+Z (the App's, `^c again to exit`) — drawn
@@ -5153,6 +5180,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // Where `!` / `!!` will run, for the hint row in shell mode — the brain's
             // shell directory, read from its engine state.
             shellCwd: bangLevel && cwdNow() !== undefined ? tildePath(cwdNow()!) : '',
+            // The "where it is" note line at the top of what is drawn.
+            where,
             // How much runs without a y/n — said on the hint line, so the mode is never
             // a hidden state, while an answer is coming as much as between turns.
             // `autoRun` (the person's `shell.autoRun`, read per draw) changes what `all`

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ScriptedModel, bootApp, settle, settleUntil as settleUntilShared } from './helpers/scripted';
+import { SESSION_VERSION, newSessionId, projectHome, saveSession, type Session } from '../assistant/sessions.js';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -1488,5 +1489,119 @@ test('every key the hint row advertises acts', async () => {
   expect(ui.backend.lastFrame).not.toContain('diff ·');
   expect(ui.backend.lastFrame).toContain('⏎ send');
   expect(ui.backend.lastFrame).toContain('Flow Assist');
+  ui.app.unmount();
+}, 25_000);
+
+// ─── /diff follows the session's workdir ─────────────────────────────────────
+// The panel's root is the one the shell's directory infers: a fresh chat diffs the
+// default project's root with nothing carried from before, an explicit switch moves the
+// workdir to the session's own and the panel follows the new root at once, and the
+// panel's own place — the cursor, the folds, the review marks — belongs to its session
+// and reaches no other.
+const scratchWith = (marker: string) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-diff-scope-')));
+  git(root, 'init', '-q', '-b', 'main');
+  git(root, 'config', 'user.name', 'Test');
+  git(root, 'config', 'user.email', 'test@example.com');
+  git(root, 'config', 'commit.gpgsign', 'false');
+  fs.writeFileSync(path.join(root, 'notes.txt'), 'one\ntwo\n');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-qm', 'init');
+  fs.writeFileSync(path.join(root, 'notes.txt'), `one\n${marker}\n`);
+  return root;
+};
+const savedSession = (title: string, project: string | null, shellCwd: string | null, updatedAt: string): Session => {
+  const id = newSessionId();
+  return {
+    version: SESSION_VERSION, id, title, createdAt: updatedAt, updatedAt,
+    messages: [{ role: 'user', content: title }, { role: 'assistant', content: `${title} — answer` }],
+    api: [{ role: 'user', content: title }, { role: 'assistant', content: `${title} — answer` }],
+    summary: '', plan: [], usage: null, prompts: [], draft: '', project, shellCwd,
+  };
+};
+
+test('a fresh clean chat diffs the default project root — nothing carried from before', async () => {
+  const here = scratchWith('local-mark-aa');
+  const there = scratchWith('other-mark-bb');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-diff-sess-'));
+  // An older session whose shell sat in ANOTHER project's root.
+  saveSession(projectHome(dir, there), savedSession('the old session', there, there, '2026-09-20T09:00:00.000Z'));
+  const ui = await bootApp(new ScriptedModel(), 160, 40, undefined, { sessions: { dir }, shell: { roots: [here, there] } }, { startDir: here });
+  await openDiff(ui, 'diff · 1 file');
+  expect(ui.backend.lastFrame).toContain('+local-mark-aa');
+  expect(ui.backend.lastFrame).not.toContain('other-mark-bb');
+  ui.app.unmount();
+}, 15_000);
+
+test('after /resume moves the workdir, /diff re-diffs the new root at once — the cursor reset with its session', async () => {
+  const here = scratchWith('local-mark-aa');
+  const there = scratchWith('other-mark-bb');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-diff-sess-'));
+  // A session of this project whose work was left in the other root.
+  saveSession(projectHome(dir, here), savedSession('the deep session', here, there, '2026-09-20T09:00:00.000Z'));
+  const ui = await bootApp(new ScriptedModel(), 160, 40, undefined, { sessions: { dir }, shell: { roots: [here, there] } }, { startDir: here });
+  await openDiff(ui, 'diff · 1 file');
+  expect(ui.backend.lastFrame).toContain('+local-mark-aa');
+  // The switch moves the workdir; the panel goes with the conversation it showed and
+  // the next /diff walks the NEW root at once.
+  await ui.type('/resume 1');
+  await ui.press('return');
+  await settle(6);
+  await ui.type('/diff');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('+other-mark-bb'), 8000);
+  expect(ui.backend.lastFrame).toContain('diff · 1 file');
+  expect(ui.backend.lastFrame).not.toContain('local-mark-aa');
+  // A session that never had a panel of its own rests its cursor on the first row.
+  expect(litInPanel(ui)).toContain('notes.txt');
+  ui.app.unmount();
+}, 15_000);
+
+test("switching sessions keeps the panel's state with its own — the marks and folds reach no other", async () => {
+  const root = scratchPair();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-diff-sess-'));
+  saveSession(projectHome(dir, root), savedSession('the first session', root, root, '2026-09-20T09:00:00.000Z'));
+  saveSession(projectHome(dir, root), savedSession('the second session', root, root, '2026-09-21T09:00:00.000Z'));
+  const ui = await bootApp(new ScriptedModel(), 160, 40, undefined, { sessions: { dir }, shell: { roots: [root] } }, { startDir: root });
+  await ui.press('F');
+  // /resume lists the sessions by number, and a switch re-stamps the session it leaves:
+  // the numbers are read off the list each time, never remembered.
+  const resumeNum = async (title: string) => {
+    await ui.type('/resume');
+    await ui.press('return');
+    await settle(4);
+    const m = ui.backend.lastFrame.match(new RegExp(`(\\d+)\\. ${title}`));
+    expect(m).toBeTruthy();
+    return m![1]!;
+  };
+  await ui.type(`/resume ${await resumeNum('the first session')}`);
+  await ui.press('return');
+  await settle(6);
+  await ui.type('/diff');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('diff · 2 files'));
+  // The first session's panel: a.txt reviewed — marked and folded, the cursor stepped on.
+  await ui.press('m');
+  await settle(4);
+  expect(rowWith(ui, 'a.txt')).toContain('▸ ✓ M a.txt');
+  // A switch with the panel open: the panel goes with the conversation it showed.
+  await ui.type(`/resume ${await resumeNum('the second session')}`);
+  await ui.press('return');
+  await settle(6);
+  expect(ui.backend.lastFrame).not.toContain('diff ·');
+  await ui.type('/diff');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('diff · 2 files'));
+  // The second session's panel is its own: no mark, no fold, nothing carried across.
+  expect(ui.backend.lastFrame).toContain('+alpha-change');
+  expect(rowWith(ui, 'a.txt')).not.toContain('✓');
+  // …and the first session's state is its own again when it comes back: its mark with it.
+  await ui.type(`/resume ${await resumeNum('the first session')}`);
+  await ui.press('return');
+  await settle(6);
+  await ui.type('/diff');
+  await ui.press('return');
+  await settleUntil(() => rowWith(ui, 'a.txt').includes('▸ ✓ M a.txt'), 8000);
+  expect(ui.backend.lastFrame).not.toContain('+alpha-change');
   ui.app.unmount();
 }, 25_000);

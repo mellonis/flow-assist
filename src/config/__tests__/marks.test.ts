@@ -52,7 +52,7 @@ test('the leash: ai, shell, web, the legacy fs roots, a plugin\'s roots — and 
   for (const key of ['ai', 'ai.disabledTools', 'ai.baseUrl', 'ai.tokenEnv', 'shell.roots', 'shell.autoRun', 'shell.maxBackground', 'shell.jobChars', 'shell', 'agents.maxAuto', 'web.allowlist', 'fs.roots', 'plugins.repo.roots', 'plugins.repo.roots.0', 'plugins.repo', 'plugins']) {
     expect({ key, leash: isLeashKey(key) }).toEqual({ key, leash: true });
   }
-  for (const key of ['ui.verbs', 'ui.mouse', 'sessions.resume', 'plugins.assistant.mode', 'plugins.repo.rootsNote']) {
+  for (const key of ['ui.verbs', 'ui.mouse', 'sessions.keep', 'plugins.assistant.mode', 'plugins.repo.rootsNote']) {
     expect({ key, leash: isLeashKey(key) }).toEqual({ key, leash: false });
   }
 });
@@ -79,7 +79,7 @@ test('the host\'s own marks: what the model may set, save, and what waits for a 
   };
   expect(marks('ui.verbs')).toEqual({ set: true, save: true, restart: false });
   expect(marks('ui.mouse')).toEqual({ set: true, save: true, restart: true });
-  expect(marks('sessions.resume')).toEqual({ set: true, save: true, restart: true });
+  expect(marks('sessions.keep')).toEqual({ set: false, save: false, restart: true });
   expect(marks('plugins.assistant.mode')).toEqual({ set: true, save: true, restart: true });
   expect(marks('plugins.assistant.panel.side')).toEqual({ set: true, save: true, restart: false });
   expect(marks('plugins.keycaps.enabled')).toEqual({ set: true, save: true, restart: true });

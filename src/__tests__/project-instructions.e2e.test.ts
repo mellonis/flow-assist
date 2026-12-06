@@ -40,6 +40,9 @@ test('cd into a project: the next request carries its AGENTS.md, the chat says s
   // The second — the next round of the same turn — carries it, the file under its path.
   const sys = systemOf(model, 1);
   expect(sys).toContain('## Project instructions');
+  // The block names its composition to the model: the shell's working directory and
+  // the files it absorbed, in read order — host voice, facts before the words.
+  expect(sys).toContain(`The shell's working directory is ${proj}. These files were absorbed, in read order: ${path.join(proj, 'AGENTS.md')}.`);
   expect(sys).toContain(`### ${path.join(proj, 'AGENTS.md')}\n\`\`\`markdown\n# Proj\nPROJECT RULE 42: tests before commits.\n\`\`\``);
   // After the memory's place, before nothing it should follow: the base comes first.
   expect(sys.indexOf('## Project instructions')).toBeGreaterThan(sys.indexOf('Always respond in'));
@@ -131,6 +134,8 @@ test('a restored session is back in its project: the section is sent, and the no
     model.script([{ text: 'Yes.' }]);
     const b = await bootApp(model, 160, 32, undefined, cfg);
     await b.press('F');
+    await b.type('/resume 1');
+    await b.press('return');
     await settle(6);
     expect(b.backend.lastFrame.split('Project instructions:').length - 1).toBe(1);
     await b.type(`still there ${i}?`);
@@ -178,6 +183,8 @@ test('a restored session reads its directory anew: a file written since it was s
   fs.writeFileSync(path.join(proj, 'AGENTS.md'), 'WRITTEN LATER');
   const b = await bootApp(new ScriptedModel(), 160, 32, undefined, cfg);
   await b.press('F');
+  await b.type('/resume 1'); // the restored session brings its shell's directory back
+  await b.press('return');
   await settleUntil(() => b.backend.lastFrame.includes('Project instructions:'));
   expect(b.backend.lastFrame).toContain(`Project instructions: ${shown(path.join(proj, 'AGENTS.md'))}`);
   b.app.unmount();

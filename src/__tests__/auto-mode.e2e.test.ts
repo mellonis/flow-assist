@@ -285,7 +285,7 @@ test('/new starts in ask and says nothing about a mode', async () => {
   ui.app.unmount();
 });
 
-test('a restart that continues the session brings the mode back and says so', async () => {
+test("a /resume brings the session's mode back and says so", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-auto-'));
   const model = new ScriptedModel();
   model.script([{ text: 'first answer' }]);
@@ -308,6 +308,9 @@ test('a restart that continues the session brings the mode back and says so', as
   const back = await bootApp(again, 110, 30, (make) => [notebook(make)], { sessions: { dir }, shell: { autoRun: true } });
   await settle(6);
   await back.press('F');
+  await back.type('/resume 1');
+  await back.press('return');
+  await settle(6);
   expect(back.backend.lastFrame).toContain('first question'); // the conversation did come back
   expect(shownMode(back.backend.lastFrame)).toBe('writes + commands'); // and so did the mode
   expect(back.backend.lastFrame).toContain('auto: writes + commands — restored with this session');

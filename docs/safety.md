@@ -31,8 +31,8 @@ open over it.
 Shift+Tab — or `/auto reads|all|off` — says how much you want to confirm while you
 work: `auto: reads` leaves every write asking, `auto: writes` lets writes run without
 the y/n, and the chat's hint line says which is on for as long as it is. It belongs to
-the conversation you are in and is saved with its session: a restart that continues the
-session, `/resume` and the session picker bring it back, and a note in the conversation
+the conversation you are in and is saved with its session: `/resume` and the session
+picker bring it back, and a note in the conversation
 says so (`auto: writes — restored with this session`, with `writes + commands` when
 `shell.autoRun` is on). A session saved by an older version, or in `ask`, opens asking
 and says nothing. `/clear`, `/new` and a new task start asking. Two things always ask,
@@ -226,7 +226,7 @@ nothing the app does in that process updates either record.
 
 The assistant may change nothing that decides what it can reach — its model, token, tools, the shell's and the web's reach, a plugin's roots. A few
 keys that could hurt nobody are marked as its to change (`ui.verbs`, `ui.mouse`, `ui.hover`,
-`sessions.resume`, where the chat opens and which side its panel docks on, the
+where the chat opens and which side its panel docks on, the
 keycaps panel): asked, it changes one with `config_set` — for this run, or saved when
 the key allows — and you confirm the same `config set` line you would have typed.
 Asked about any other key, it gives you the command to run.

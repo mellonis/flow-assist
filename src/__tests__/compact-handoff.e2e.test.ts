@@ -145,6 +145,9 @@ test('a saved summary with tool-call markup in it is read without the markup', a
   const ui = await bootApp(model, 110, 30, undefined, { sessions: { dir } });
   await settle(6);
   await ui.press('F');
+  await ui.type('/resume 1');
+  await ui.press('return');
+  await settle(6);
   await ask(ui, 'next');
   expect(system(model, 0)).toContain('OLD-SUMMARY');
   expect(system(model, 0)).not.toContain('tool_call');
@@ -210,12 +213,15 @@ test('an open promise survives the fold', async () => {
   expect(saved.promises).toEqual(promise);
   ui.app.unmount();
 
-  // A restart reopens the session: the block still lists the promise beside the handoff.
+  // /resume reopens the session: the block still lists the promise beside the handoff.
   const after = new ScriptedModel();
   after.script([{ text: 'Still here.' }]);
   const back = await bootApp(after, 110, 30, undefined, { sessions: { dir } });
   await settle(10);
   await back.press('F');
+  await back.type('/resume 1');
+  await back.press('return');
+  await settle(6);
   await ask(back, 'after the restart');
   const restored = system(after, 0);
   expect(restored).toContain('Unassigned promises — each needs a task or a decision:');
