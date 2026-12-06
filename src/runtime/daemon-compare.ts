@@ -44,8 +44,8 @@ export const restartCost = ' — a restart ends the work the daemon holds';
 const sayings = (brainOnly: boolean, skipped: string | undefined, startedAt: string): { text: string; tone: 'warn' | 'error' } =>
   brainOnly
     ? skipped !== undefined
-      ? { text: `brain-only — the daemon has NOT loaded it (skipped: ${skipped})`, tone: 'error' }
-      : { text: `brain-only — the daemon predates it (started ${startedHHMM(startedAt)})`, tone: 'warn' }
+      ? { text: `daemon-only (brain) — the daemon has NOT loaded it (skipped: ${skipped})`, tone: 'error' }
+      : { text: `daemon-only (brain) — the daemon predates it (started ${startedHHMM(startedAt)})`, tone: 'warn' }
     : skipped !== undefined
       ? { text: `the daemon: NOT loaded (skipped: ${skipped})`, tone: 'error' }
       : { text: `the daemon: predates it (started ${startedHHMM(startedAt)})`, tone: 'warn' };

@@ -54,10 +54,9 @@ test('every bundled plugin shares the host version', () => {
 });
 
 // A bundled plugin and the examples ship with this host, so they say what they are
-// built for — the host API and the flowtty range, both — and this host loads them. The
-// loader itself takes a manifest with no `flowtty` (a plugin with no screens), with a
-// note.
-test('every bundled plugin and both examples declare the host API and flowtty they are built for', () => {
+// built for — the host API, and the flowtty range its screens need. A brain-only plugin
+// has no screens, so it declares no range, and the loader says it loads unchecked.
+test('every bundled plugin and both examples declare the host API they are built for', () => {
   const manifests = [
     ...bundledPluginNames().map((name) => join('plugins-available', name, 'manifest.json')),
     join('examples', 'notes', 'manifest.json'),
@@ -66,7 +65,12 @@ test('every bundled plugin and both examples declare the host API and flowtty th
   for (const path of manifests) {
     const manifest = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
     expect(manifest.hostApi, path).toBeDefined();
-    expect(typeof manifest.flowtty, path).toBe('string');
-    expect(pluginCompat(manifest, THIS_HOST), path).toEqual({ ok: true });
+    if (manifest.brainOnly === true) {
+      expect(manifest.flowtty, path).toBeUndefined();
+      expect(pluginCompat(manifest, THIS_HOST), path).toEqual({ ok: true, note: 'daemon-only (brain) — no screens, its flowtty range is not checked' });
+    } else {
+      expect(typeof manifest.flowtty, path).toBe('string');
+      expect(pluginCompat(manifest, THIS_HOST), path).toEqual({ ok: true });
+    }
   }
 });

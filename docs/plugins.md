@@ -114,11 +114,12 @@ runs as a client of the machine's one brain (`docs/usage.md`, "The one brain"):
   `setup()` stay in the daemon. A plugin with both halves that cannot tolerate two
   `setup()` calls says `"brainOnly": true` the same way and is loaded brain-side only.
   The `:plugins` panel honours the declaration wherever it loads a plugin, and such a
-  plugin's row in the list says `brain-only — the daemon loads it` — its not being loaded
-  in the TUI is the design, not a failure. The panel's actions act on the disk and on the
-  trust record: a restart or a load of a brain-only plugin is the daemon's (`serve
-  --restart`), and the panel names that rather than acting locally. Its settings
-  are set from a shell (`flow-assist config set plugins.<name>.<key> <value>`, which
+  plugin's row in the list says `daemon-only (brain) — the daemon loads it` — its not being loaded
+  in the TUI is the design, not a failure — followed by the tool groups its manifest
+  declares (`· 1 group: gitlab`), and `t` names the same. The panel's actions act on the
+  disk and on the trust record: a restart or a load of a brain-only plugin is the
+  daemon's (`serve --restart`), and the panel names that rather than acting locally. Its
+  settings are set from a shell (`flow-assist config set plugins.<name>.<key> <value>`, which
   reads every plugin's exported schema without building it): the screen's `:` line
   cannot check a key of a plugin it never loads, and its refusal names that command.
 - `afterWrite` fires on every instance a turn's applied write reaches: the daemon calls
@@ -1390,7 +1391,9 @@ one:
   alpha you built against: `>=1.0.0-alpha.46 <1.0.0-alpha.47` — an alpha may change what the next one gives. A
   prerelease is matched only by a range that names one: `^1.0.0`, and even `*`, do not
   take `1.0.0-alpha.37`. A plugin with no field is loaded unchecked, and the log says
-  so — a plugin with no screens has nothing to check; the bundled ones declare it.
+  so — a plugin with no screens has nothing to check. A `brainOnly` plugin has no client
+  half and so no screens: whatever range it names is not checked, and the log says that
+  too. The bundled brain-only plugins declare no range at all.
 
 An addition that a plugin built for the previous host can ignore, and that a host
 without it ignores in a plugin, keeps the number: an optional field of the shape, a

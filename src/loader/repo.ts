@@ -481,6 +481,7 @@ export function createPluginRepo({ availableDir, enabledDir, projectRoot, fetchP
           const compat = pluginCompat(parsed, THIS_HOST);
           if (!compat.ok) entry.incompatible = compat.reason;
           if (brainOnlyManifest(parsed)) entry.brainOnly = true;
+          if (manifest.tools && manifest.tools.length) entry.tools = manifest.tools;
           entries.push(entry);
         }
       }

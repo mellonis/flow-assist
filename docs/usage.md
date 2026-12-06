@@ -1427,7 +1427,8 @@ closed, and without the chat at all — the place to look when a plugin is broke
   gets its tools back). A brain-only plugin's instance the daemon holds stays until the
   daemon restarts, and the panel says so.
 - **t** — its tools, the ones that ask before they run marked. A brain-only plugin's
-  tools are the daemon's: the panel lists what this process holds and names the rest.
+  tools are the daemon's: the panel lists what this process holds and names the tool
+  groups its manifest declares (`Its tools are the daemon's (gitlab) — …`).
 - **y** — trust it, as `flow-assist plugins trust <name>` would, and it loads. A plugin
   trusted for the first time shows where its link leads, one whose link now leads
   elsewhere shows both places, and each waits for a second `y`. Enabling a plugin never
@@ -1492,9 +1493,9 @@ everything says nothing):
 
 - a `:plugins` row speaks for the daemon — `the daemon: NOT loaded (skipped: <why>)`
   beside a plugin it did not take up at its start, with the reason it gave;
-  `brain-only — the daemon has NOT loaded it (skipped: <why>)` for a tools-only plugin;
+  `daemon-only (brain) — the daemon has NOT loaded it (skipped: <why>)` for a tools-only plugin;
   `the daemon: predates it (started 11:43)` beside a plugin that reached the disk after
-  the daemon started, and `brain-only — the daemon predates it (started 11:43)` for its
+  the daemon started, and `daemon-only (brain) — the daemon predates it (started 11:43)` for its
   tools-only kind;
 - the start screen carries the same as one quiet line while anything disagrees —
   ``the daemon started 11:43 — it has not loaded 2 plugins: mcp, notes — to pick them up

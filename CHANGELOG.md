@@ -135,8 +135,8 @@ What each version of flow-assist brought, newest first. The version is the one i
   `pipelines.handbackMs` with no screen attached — **the wheel hand-back is experimental.**
 - **The `:plugins` rows say what the daemon loaded.** Each row speaks for the daemon's
   half of a plugin: `the daemon: NOT loaded (skipped: <why>)` beside one its loader
-  refused, in the loader's own reason (whole in the details); `brain-only — the daemon
-  has NOT loaded it (skipped: <why>)` for a tools-only plugin; `the daemon: predates it
+  refused, in the loader's own reason (whole in the details); `daemon-only (brain) — the
+  daemon has NOT loaded it (skipped: <why>)` for a tools-only plugin; `the daemon: predates it
   (started 11:43)` beside one that reached the disk after the daemon started. A plugin the
   daemon still holds that the disk has dropped is noted in its details — a running
   conversation keeps its tools.
@@ -166,7 +166,7 @@ What each version of flow-assist brought, newest first. The version is the one i
   `host.services.brainClient`, and a tools-only plugin declares `"brainOnly": true` so
   the screen never imports it (docs/plugins.md, "Where the halves run"). The loader
   refuses a manifest that does not name 4.
-- **A `brainOnly` plugin's `:plugins` row** says `brain-only — the daemon loads it`. It
+- **A `brainOnly` plugin's `:plugins` row** says `daemon-only (brain) — the daemon loads it`. It
   used to fall through to the bare `not loaded`, which read like a broken plugin when the
   daemon was running its tools all along (docs/plugins.md, "Where the halves run").
 

@@ -190,7 +190,7 @@ export async function loadEnabledPlugin(name: string, { config, enabledDir, rend
   const manifest = readPluginManifest(at);
   // A plugin with no client half is the daemon's alone: the client never imports it,
   // and the panel that loads one says why instead of doing it (docs/plugins.md).
-  if (role === 'client' && brainOnlyManifest(manifest)) throw new Error('brain-only — the daemon loads it');
+  if (role === 'client' && brainOnlyManifest(manifest)) throw new Error('daemon-only (brain) — the daemon loads it');
   const compat = pluginCompat(manifest, THIS_HOST);
   if (!compat.ok) throw new Error(compat.reason);
   if (compat.note) note?.(`[plugins] ${name} ${compat.note}`);

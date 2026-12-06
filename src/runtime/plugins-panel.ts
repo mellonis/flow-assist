@@ -118,6 +118,17 @@ export function createPluginsPanel(host: PluginsHost) {
   const loaded = (name: string) => plugins.find((p) => p.name === name);
   const untrustedOf = (name: string) => site.untrusted.find((u) => u.name === name);
   const isBuiltin = (name: string) => host.builtins.includes(name);
+  // What a brain-only plugin's MANIFEST declares it brings: the tool groups the daemon
+  // registers. This process never imports the plugin, so the manifest — client-readable,
+  // no code run — is the one place its tools can come from here.
+  const declaredGroups = (name: string): string[] =>
+    (snap.entries.get(name)?.tools ?? []).filter((t): t is string => typeof t === 'string' && t.length > 0);
+  // The same vocabulary a loaded plugin's row uses for its groups (`brings`), then the
+  // names: `1 group: gitlab`.
+  const declaredText = (name: string): string => {
+    const groups = declaredGroups(name);
+    return groups.length ? `${groups.length} group${groups.length === 1 ? '' : 's'}: ${groups.join(', ')}` : '';
+  };
   // A plugin with no client half is the daemon's alone: this process never holds it, so
   // every action that would act on a local instance asks this first. The same snapshot
   // `state()` reads, so the row and the actions speak of one fact, never two.
@@ -178,8 +189,10 @@ export function createPluginsPanel(host: PluginsHost) {
     // A plugin with no client half is the daemon's alone: the TUI never loads it, so an
     // empty row here is the design, not a failure (docs/plugins.md, "Where the halves
     // run"). The words name who DOES load it — a bare "not loaded" reads like a broken
-    // plugin, and the person then fights a state that needs no fixing.
-    if (snap.entries.get(name)?.brainOnly) return { text: 'brain-only — the daemon loads it' };
+    // plugin, and the person then fights a state that needs no fixing. The label leads
+    // with the daemon: `brain` alone (the manifest's `brainOnly`) is contract jargon and
+    // names the process to nobody meeting this row cold.
+    if (snap.entries.get(name)?.brainOnly) return { text: 'daemon-only (brain) — the daemon loads it' };
     return { text: 'not loaded' };
   };
 
@@ -187,7 +200,12 @@ export function createPluginsPanel(host: PluginsHost) {
     const p = loaded(name);
     const version = snap.entries.get(name)?.version;
     const s = state(name);
-    const extra = p && !host.disabledNow.has(name) ? brings(p) : '';
+    // What the row says the plugin brings: a loaded plugin's live groups, tools and
+    // keys; a brain-only plugin's declared groups, from its manifest — its tools run in
+    // the daemon, and a row that named none would read as a plugin that brings nothing.
+    const extra = p && !host.disabledNow.has(name)
+      ? brings(p)
+      : !p && brainOnly(name) && !snap.disabled.includes(name) ? declaredText(name) : '';
     return { id: name, text: shownName(name), detail: [version ? `v${version}` : '', s.text, extra].filter(Boolean).join(' · '), ...tone(s.tone) };
   };
 
@@ -318,12 +336,17 @@ export function createPluginsPanel(host: PluginsHost) {
   };
 
   // ── the panels ──────────────────────────────────────────────────────────────
-  const toolsPanel = (name: string): PanelSpec => ({
-    title: `Plugins · ${shownName(name)} · tools`,
-    // A brain-only plugin's tools are the daemon's; this process holds none of them, and
-    // the empty line says whose they are rather than read as a plugin that brings nothing.
-    empty: brainOnly(name) && !loaded(name) ? "Its tools are the daemon's — this panel lists the ones this process holds." : 'No tools — it is not running, or brings none.',
-    rows: () => {
+  const toolsPanel = (name: string): PanelSpec => {
+    // A brain-only plugin's tools are the daemon's; this process holds none of them. The
+    // manifest names the groups the daemon registers, so the empty line says whose they
+    // are AND what was declared rather than read as a plugin that brings nothing.
+    const declared = declaredGroups(name);
+    const empty = brainOnly(name) && !loaded(name)
+      ? declared.length
+        ? `Its tools are the daemon's (${declared.join(', ')}) — this panel lists the ones this process holds.`
+        : "Its tools are the daemon's — its manifest declares no tools, and this panel lists the ones this process holds."
+      : 'No tools — it is not running, or brings none.';
+    return { title: `Plugins · ${shownName(name)} · tools`, empty, rows: () => {
       const p = loaded(name);
       if (!p) return [];
       const defs = [
@@ -336,8 +359,8 @@ export function createPluginsPanel(host: PluginsHost) {
         detail: `${t.write ? 'asks first · ' : ''}${String(t.function!.description ?? '').replace(/\s+/g, ' ').slice(0, 120)}`,
         ...(t.write ? {} : { tone: 'ok' as const }),
       }));
-    },
-  });
+    } };
+  };
 
   // Read once, when it opens: the manifest and the config are on disk and in memory.
   const detailsPanel = (name: string): PanelSpec => {

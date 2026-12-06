@@ -47,6 +47,27 @@ test('the flowtty range is checked against the host\'s flowtty — a prerelease 
   expect(at(undefined)).toEqual({ ok: true, note: 'declares no flowtty range — loaded unchecked' });
 });
 
+// A brain-only plugin has no screens by construction — it never loads into the client
+// half — so the flowtty range it declares says nothing about what this host can run, and
+// a nonsense range cannot reject it. The host API it names is still checked: the daemon
+// gives it a real API.
+test('a brain-only plugin is never rejected by a flowtty mismatch', () => {
+  expect(pluginCompat({ hostApi: 2, flowtty: '>=999.0.0', brainOnly: true }, HOST))
+    .toEqual({ ok: true, note: 'daemon-only (brain) — no screens, its flowtty range is not checked' });
+  // No range at all: the same fact, said the same way.
+  expect(pluginCompat({ hostApi: 2, brainOnly: true }, HOST))
+    .toEqual({ ok: true, note: 'daemon-only (brain) — no screens, its flowtty range is not checked' });
+  expect(pluginCompat({ hostApi: 3, flowtty: '>=999.0.0', brainOnly: true }, HOST))
+    .toEqual({ ok: false, reason: 'incompatible: built for host API 3, host provides 2' });
+});
+
+test('a non-brain-only plugin is still checked against flowtty', () => {
+  expect(pluginCompat({ hostApi: 2, flowtty: '>=999.0.0' }, HOST))
+    .toEqual({ ok: false, reason: 'incompatible: needs flowtty >=999.0.0, host has 1.0.0-alpha.26' });
+  expect(pluginCompat({ hostApi: 2, flowtty: '>=999.0.0', brainOnly: false }, HOST))
+    .toEqual({ ok: false, reason: 'incompatible: needs flowtty >=999.0.0, host has 1.0.0-alpha.26' });
+});
+
 // A plugins dir with one plugin per entry: its manifest, and an entry that throws when
 // imported — so a plugin the loader refuses proves it refused before importing.
 function pluginsDir(plugins: Record<string, { manifest: object; throws?: boolean }>) {
@@ -113,11 +134,14 @@ test('plugins ls lists a plugin linked in from elsewhere, with why it cannot loa
   const d = pluginsDir({ fits: { manifest: { hostApi: HOST_API, flowtty: FITS } } });
   // A plugin kept in a repository of its own, linked into plugins-enabled/.
   const elsewhere = mkdtempSync(join(tmpdir(), 'fa-compat-own-'));
-  writeFileSync(join(elsewhere, 'manifest.json'), JSON.stringify({ name: 'corp', version: '3.0.0', hostApi: OTHER }));
+  writeFileSync(join(elsewhere, 'manifest.json'), JSON.stringify({ name: 'corp', version: '3.0.0', hostApi: OTHER, tools: ['corp'] }));
   symlinkSync(elsewhere, join(d.enabledDir, 'corp'));
   const listed = await d.repo.list();
   expect(listed.find((e) => e.name === 'corp')).toMatchObject({
     version: '3.0.0', active: true, source: 'linked',
+    // A linked plugin's manifest declares its tool groups too — the panel names them
+    // without importing the plugin.
+    tools: ['corp'],
     incompatible: `incompatible: built for host API ${OTHER}, host provides ${HOST_API}`,
   });
   // One linked from plugins-available/ is listed once, from there.

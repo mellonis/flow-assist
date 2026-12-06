@@ -27,7 +27,7 @@ const expected: ExpectedPlugin[] = [{ name: 'slothp', brainOnly: true }, { name:
 test('a skipped brain-only plugin names the reason in the loader\'s own words', () => {
   const r = report({ skipped: [{ name: 'slothp', why: 'incompatible: built for host API 3' }] });
   expect(daemonRow('slothp', expected[0], r)).toEqual({
-    text: 'brain-only — the daemon has NOT loaded it (skipped: incompatible: built for host API 3)',
+    text: 'daemon-only (brain) — the daemon has NOT loaded it (skipped: incompatible: built for host API 3)',
     tone: 'error',
   });
   // A two-half plugin's row names the same absence, the subject spelled out.
@@ -40,7 +40,7 @@ test('a skipped brain-only plugin names the reason in the loader\'s own words', 
 test('a predating plugin names the time the daemon started, in the person\'s own time', () => {
   const r = report();
   expect(daemonRow('slothp', expected[0], r)).toEqual({
-    text: `brain-only — the daemon predates it (started ${started(r.startedAt)})`,
+    text: `daemon-only (brain) — the daemon predates it (started ${started(r.startedAt)})`,
     tone: 'warn',
   });
   expect(daemonRow('good', expected[1], r)).toEqual({
