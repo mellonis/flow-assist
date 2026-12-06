@@ -177,11 +177,11 @@ test("a tool of a big group, called unloaded: the hint's list sent back as a str
   // The unloaded call is answered with the call to make, as JSON.
   expect(toolReplies(2).at(-1)).toContain('acme_3 is not loaded — call tools_load with {"names": ["acme_3"]} first');
   // The list sent as a string loads the tool on that call, and only that tool.
-  expect(toolReplies(3).at(-1)).toBe('OK: Loaded: acme_3 — call them now.');
+  expect(toolReplies(3).at(-1)).toBe('OK: Loaded: acme_3 — call them now.\n[call id: call_0]');
   expect(toolNames(sent(model, 3))).toContain('acme_3');
   expect(toolNames(sent(model, 3))).not.toContain('acme_4');
   // The call goes through.
-  expect(toolReplies(4).at(-1)).toBe('OK: ok');
+  expect(toolReplies(4).at(-1)).toBe('OK: ok\n[call id: call_0]');
   expect(ui.backend.lastFrame).toContain('Did thing 3.');
   ui.app.unmount();
 });

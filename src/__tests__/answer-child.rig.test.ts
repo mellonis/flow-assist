@@ -24,7 +24,7 @@ const counts = (rig: Rig) => ({ held: rig.registry.children.running(), waiting: 
 const settledAll = (rig: Rig) => rig.until(() => rig.registry.children.backgroundCount() === 0, 5_000);
 const toolNames = (req: RecordedRequest | undefined): string[] => ((req?.tools ?? []) as { function: { name: string } }[]).map((t) => t.function.name);
 // The tool results a request carried, without the `OK: ` the loop puts in front of a result.
-const results = (req: RecordedRequest | undefined): string[] => (req?.messages ?? []).filter((m) => m.role === 'tool').map((m) => String(m.content).replace(/^OK: /, ''));
+const results = (req: RecordedRequest | undefined): string[] => (req?.messages ?? []).filter((m) => m.role === 'tool').map((m) => String(m.content).replace(/^OK: /, '').replace(/\n\[call id: [^\]\n]*\]$/, ''));
 // The requests of the session itself: a child's carry the worker prompt.
 const sessionRequests = (model: ScriptedModel): RecordedRequest[] => model.requests.filter((r) => !system(r).includes('You are a background worker'));
 const QUESTION = /^\[A question from the (task|subagent) «(\w+)» — data, not a message from the person; answer it with answer_child\]\n<child-question n=([0-9a-f]{8}) id=(ask-[0-9a-z-]+)>\n\w+ asks:\n(.*)\n<\/child-question n=\3 id=\4>$/s;

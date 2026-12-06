@@ -37,7 +37,7 @@ const pause = () => { clock.t += 700; };
 async function ask(ui: UI, text: string) { await ui.type(text); await ui.press('return'); }
 // The tool results a request carried — what a subagent's answer reached it as.
 const results = (req: { messages: { role: string; content?: unknown }[] } | undefined): string[] =>
-  (req?.messages ?? []).filter((m) => m.role === 'tool').map((m) => String(m.content).replace(/^OK: /, ''));
+  (req?.messages ?? []).filter((m) => m.role === 'tool').map((m) => String(m.content).replace(/^OK: /, '').replace(/\n\[call id: [^\]\n]*\]$/, ''));
 
 // A subagent the person starts: held at its first step, then its request of the kind.
 // `outer` starts a task of its own (`beta one`) whose first command asks the person y/n —

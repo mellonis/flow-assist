@@ -121,9 +121,32 @@ test('agentChat tags the model-facing tool result with OK / ERROR / DECLINED', a
     chatRound: fakeRound,
   });
 
-  expect(seen).toContain('OK: saved');
-  expect(seen).toContain('ERROR: boom');
+  expect(seen).toContain('OK: saved\n[call id: 1]');
+  expect(seen).toContain('ERROR: boom\n[call id: 2]');
   expect(seen.some((s) => s.startsWith('DECLINED:'))).toBe(true);
+});
+
+test("a result's call id reaches the model, never the session or the trail, and never after a frame's closing tag", async () => {
+  assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
+  const extraTools = [
+    { type: 'function', function: { name: 'demo:plain', description: 'p', parameters: { type: 'object', properties: {} } }, run: async () => 'saved' },
+    { type: 'function', function: { name: 'demo:framed', description: 'f', parameters: { type: 'object', properties: {} } }, run: async () => 'the words\n<parent-answer n=abc12345>\nthe answer\n</parent-answer n=abc12345>' },
+  ] as any;
+  const rounds: any[][] = [];
+  const chatRound = async (m: any[]) => {
+    rounds.push(m);
+    if (rounds.length === 1) return { reasoning: '', content: '', finishReason: 'tool_calls', toolCalls: [{ id: 'c1', name: 'demo__plain', arguments: '{}' }, { id: 'c2', name: 'demo__framed', arguments: '{}' }] };
+    return { reasoning: '', content: 'done', finishReason: 'stop', toolCalls: [] };
+  };
+  const r = await agentChat([{ role: 'user', content: 'go' }], { baseUrl: 'http://x', model: 'm', token: 't', onLive: () => {}, onLiveCommit: () => {}, extraTools, chatRound } as any);
+  const wire = rounds[1]!.filter((m) => m.role === 'tool');
+  expect(wire[0].content).toBe('OK: saved\n[call id: c1]');
+  // A framed result ends with its closing tag: the id is not put after it.
+  expect(wire[1].content).toBe('OK: the words\n<parent-answer n=abc12345>\nthe answer\n</parent-answer n=abc12345>');
+  // What the session keeps is the result as the tool returned it.
+  const kept = r.transcript.filter((m) => m.role === 'tool').map((m) => m.content);
+  expect(kept).toEqual(['OK: saved', 'OK: the words\n<parent-answer n=abc12345>\nthe answer\n</parent-answer n=abc12345>']);
+  expect(r.toolRuns.map((t) => t.detail)).toEqual(['saved', 'the words\n<parent-answer n=abc12345>\nthe answer\n</parent-answer n=abc12345>']);
 });
 
 // Runs a two-round turn (one tool call, then a final answer) against a tool
@@ -162,7 +185,7 @@ test('a tool returning 400k characters is cut to at most the cap plus the note b
   expect(rawSent.length).toBe(400_004);
   const note = `\n… [cut: ${rawSent.length} characters in all — ask the tool for less: filters, a limit, one item]\n`;
   // At most the DEFAULT cap plus the note.
-  expect(sent.length).toBeLessThanOrEqual(TOOL_RESULT_MAX_CHARS_DEFAULT + note.length);
+  expect(sent.length).toBeLessThanOrEqual(TOOL_RESULT_MAX_CHARS_DEFAULT + note.length + '\n[call id: 1]'.length);
   expect(sent).toContain(note);
   expect(sent.startsWith('OK: ')).toBe(true);
 
@@ -184,7 +207,7 @@ test('a per-tool maxResultChars overrides the conversation default, clamped to t
   const rawLen = `OK: ${huge}`.length;
   expect(rawLen).toBe(250_004);
   const note = `\n… [cut: ${rawLen} characters in all — ask the tool for less: filters, a limit, one item]\n`;
-  expect(sent.length).toBeLessThanOrEqual(TOOL_RESULT_MAX_CHARS_CEILING + note.length);
+  expect(sent.length).toBeLessThanOrEqual(TOOL_RESULT_MAX_CHARS_CEILING + note.length + '\n[call id: 1]'.length);
   expect(sent.length).toBeGreaterThan(100); // NOT capped at the conversation's tiny default
   expect(sent).toContain(note);
 });
@@ -193,7 +216,7 @@ test('a tool result under the per-tool cap (even over the ceiling) is not cut at
   const small = 'C'.repeat(1000);
   const def = { type: 'function', function: { name: 't:tiny', description: 'tiny', parameters: { type: 'object', properties: {} } }, maxResultChars: 500_000 };
   const { sent } = await runToolTurnWithResult(def, small);
-  expect(sent).toBe(`OK: ${small}`);
+  expect(sent).toBe(`OK: ${small}\n[call id: 1]`);
 });
 
 test('the conversation\'s toolResultMaxChars (from ai.toolResultMaxChars) caps a small result too', async () => {
@@ -584,9 +607,9 @@ test('an image attached by a tool reaches the next round as parts on its result,
   const r = await agentChat([{ role: 'user', content: 'go' }], { baseUrl: 'http://x', model: 'm', token: 't', onLive: () => {}, onLiveCommit: () => {}, extraTools, chatRound, requestTail: () => 'SCREEN' } as any);
   const second = rounds[1]!;
   expect(second.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'tool', 'user']);
-  const parts: ContentPart[] = [{ type: 'text', text: 'OK: here it is' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }];
+  const parts: ContentPart[] = [{ type: 'text', text: 'OK: here it is\n[call id: c1]' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }];
   expect(second[2]).toEqual({ role: 'tool', tool_call_id: 'c1', content: parts });
-  expect(second[3]).toEqual({ role: 'tool', tool_call_id: 'c2', content: 'OK: noon' });
+  expect(second[3]).toEqual({ role: 'tool', tool_call_id: 'c2', content: 'OK: noon\n[call id: c2]' });
   // The screen tail stays the request's last message.
   expect(second[4].content).toBe('SCREEN');
   // The OpenAI wire: both results first as text, then the image in a user message
@@ -594,13 +617,13 @@ test('an image attached by a tool reaches the next round as parts on its result,
   // and the tail joins that message as its last part.
   const openai = openAiMessages(second);
   expect(openai.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'tool', 'user']);
-  expect(openai[2]).toEqual({ role: 'tool', tool_call_id: 'c1', content: 'OK: here it is' });
+  expect(openai[2]).toEqual({ role: 'tool', tool_call_id: 'c1', content: 'OK: here it is\n[call id: c1]' });
   expect(openai[4]).toEqual({ role: 'user', content: [{ type: 'text', text: '[image returned by demo__show — from the app, not a message from the person]' }, parts[1], { type: 'text', text: 'SCREEN' }] });
   // The Anthropic wire: the image block inside the result's own tool_result.
   const { messages: blocks } = toAnthropicMessages(second.slice(0, -1));
   expect(blocks.at(-1)!.content).toEqual([
-    { type: 'tool_result', tool_use_id: 'c1', content: [{ type: 'text', text: 'OK: here it is' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }] },
-    { type: 'tool_result', tool_use_id: 'c2', content: 'OK: noon' },
+    { type: 'tool_result', tool_use_id: 'c1', content: [{ type: 'text', text: 'OK: here it is\n[call id: c1]' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }] },
+    { type: 'tool_result', tool_use_id: 'c2', content: 'OK: noon\n[call id: c2]' },
   ]);
   // What is kept: the ref on the tool result, no bytes anywhere; the trail carries the mark.
   const kept = r.transcript.find((m) => m.role === 'tool' && m.tool_call_id === 'c1')!;
@@ -636,8 +659,8 @@ test('a tool returning { text, images } gets its images stored and sent as parts
   const second = rounds[1]!;
   const hash = sha256(data);
   const url = `data:image/png;base64,${Buffer.from(data).toString('base64')}`;
-  expect(second[2]).toEqual({ role: 'tool', tool_call_id: 'c1', content: [{ type: 'text', text: 'OK: two things' }, { type: 'image_url', image_url: { url } }] });
-  expect(second[3]).toEqual({ role: 'tool', tool_call_id: 'c2', content: 'OK: two things\n[1 image not sent: demo:sneaky does not declare returnsImages]' });
+  expect(second[2]).toEqual({ role: 'tool', tool_call_id: 'c1', content: [{ type: 'text', text: 'OK: two things\n[call id: c1]' }, { type: 'image_url', image_url: { url } }] });
+  expect(second[3]).toEqual({ role: 'tool', tool_call_id: 'c2', content: 'OK: two things\n[1 image not sent: demo:sneaky does not declare returnsImages]\n[call id: c2]' });
   expect(logged).toEqual(['[tools] demo:sneaky: 1 image dropped — returnsImages not declared']);
   const kept = r.transcript.find((m) => m.role === 'tool' && m.tool_call_id === 'c1')!;
   expect(kept.images).toEqual([{ n: 0, name: 'shot.png', path: path.join(hostStateDir(), 'images', `${hash}.png`), sha256: hash, mime: 'image/png', bytes: data.length, width: 400, height: 300 }]);

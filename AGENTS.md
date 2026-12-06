@@ -359,6 +359,11 @@ past incident may motivate a rule; keep the rule, drop the incident.
   cut; only what is SENT is capped. Data behind a framed result rides beside
   as `raw` (never sent, what `stdinFrom` reads) and over `RAW_MAX` (1 MiB) is
   not kept — piping it answers `too large to pipe`, never "call again".
+  **Every result the model reads ends with its call's id** (`[call id: …]`,
+  `withCallId`), added on the way OUT only: the stored history, the trail and
+  `raw` hold what the tool returned. It is the one name a call can be cited by —
+  a plan item's `evidence` takes it, and a tool's own name is never an id. A
+  loaded skill carries none: its body ends with the host's own closing frame.
 - **A call is checked against the tool's own schema before it runs**
   (`toolArgsError`): a missing `required` key, a wrong type, a key
   `properties` does not list — BEFORE the y/n and before either `def.run` or

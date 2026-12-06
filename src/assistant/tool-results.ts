@@ -56,6 +56,14 @@ export function keptRaw(sent: string, whole: string | null): Record<string, unkn
 
 export type FoundResult = { ok: true; id: string; tool: string; text: string } | { ok: false; error: string };
 
+// The call's own id as the model reads it: one line after the result. The id rides on
+// the message (`tool_call_id`), not in its text, so without this line the model cannot
+// name a call again — and a plan item's `evidence` takes tool-call ids. Put on the way
+// OUT (`withAttachedImages`, src/assistant/agent.ts): the stored history stays free of it.
+export const callIdNote = (id: unknown): string => {
+  const clean = typeof id === 'string' ? id.replace(/[[\]\n\r]/g, '') : '';
+  return clean ? `[call id: ${clean}]` : '';
+};
 // The result of the call `ref` names: a tool call id of this conversation, or — where
 // the result goes to the model as a stub — the recall item id the stub names (`res:…`,
 // any unique prefix), which reads the result whose content is the item's. A reused id

@@ -26,7 +26,7 @@ const counts = (rig: Rig) => ({ held: rig.registry.children.running(), waiting: 
 const settledAll = (rig: Rig) => rig.until(() => rig.registry.children.backgroundCount() === 0, 5_000);
 const toolNames = (req: RecordedRequest | undefined): string[] => ((req?.tools ?? []) as { function: { name: string } }[]).map((t) => t.function.name);
 // The tool results a request carried, without the `OK: ` the loop puts in front of a result.
-const results = (req: RecordedRequest | undefined): string[] => (req?.messages ?? []).filter((m) => m.role === 'tool').map((m) => String(m.content).replace(/^OK: /, ''));
+const results = (req: RecordedRequest | undefined): string[] => (req?.messages ?? []).filter((m) => m.role === 'tool').map((m) => String(m.content).replace(/^OK: /, '').replace(/\n\[call id: [^\]\n]*\]$/, ''));
 
 function scheduled(rig: Rig, s: ChildSpec, from: Conversation = rig.conv) {
   const id = from.journal({ t: 'row', role: 'user', text: 'q' }, { person: true });
@@ -89,7 +89,7 @@ test('a child that asks gives its slot up, the tree says `asks`, the ancestors w
   expect(session.subtreeWaiting).toBe(false);
   await settledAll(rig);
   expect(counts(rig)).toEqual({ held: 0, waiting: 0, background: 0 });
-  expect(results(model.requests.at(-1))).toContain('the blue one');
+  expect(results(model.requests.at(-1)).some((t) => t.startsWith('the blue one'))).toBe(true);
 });
 
 test('a session left while its child asks says so once, naming the child', async () => {
@@ -217,7 +217,7 @@ test('with no route that holds it, a task is answered at once and neither it nor
   sub.stepParentAsk(askKey(sub.parentAsk!.state, { name: 'escape' }));
   await settledAll(rig);
   expect(sub.parentAsk).toBeNull();
-  const answered = model.requests.map((r) => results(r)).flat().filter((t) => t === NO_ANSWER);
+  const answered = model.requests.map((r) => results(r)).flat().filter((t) => t.startsWith(NO_ANSWER));
   expect(answered).toHaveLength(2);
   expect(NO_ANSWER).toBe('no answer — proceed on your best assumption and name it in your result');
   expect(counts(rig)).toEqual({ held: 0, waiting: 0, background: 0 });

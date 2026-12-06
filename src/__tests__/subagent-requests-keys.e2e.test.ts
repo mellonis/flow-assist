@@ -38,7 +38,7 @@ const OWN_Q = 'Pick one?';
 // so the question's own text no longer says whether anything is waiting.
 const ownAskUp = (ui: UI) => { const f = frameOf(ui); return f.includes('1. A') && f.includes('2. B'); };
 const results = (req: { messages: { role: string; content?: unknown }[] } | undefined): string[] =>
-  (req?.messages ?? []).filter((m) => m.role === 'tool').map((m) => String(m.content).replace(/^OK: /, ''));
+  (req?.messages ?? []).filter((m) => m.role === 'tool').map((m) => String(m.content).replace(/^OK: /, '').replace(/\n\[call id: [^\]\n]*\]$/, ''));
 
 type Kind = 'yn' | 'ask' | 'idle';
 interface Kid { mark: string; kind: Kind; turn?: Turn }

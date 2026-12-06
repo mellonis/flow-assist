@@ -44,7 +44,7 @@ import { SKILL_TOOL } from './skill-file.js';
 import { toolArgsError } from './tool-args.js';
 import { planReminder, type Plan } from './plan.js';
 import { createLoopGuard } from './loop-guard.js';
-import { RAW_OMITTED, RAW_RESULT, findToolResult, keptRaw, toolReturn, type FoundResult } from './tool-results.js';
+import { RAW_OMITTED, RAW_RESULT, callIdNote, findToolResult, keptRaw, toolReturn, type FoundResult } from './tool-results.js';
 import type { RecallSource } from './recall.js';
 import type { DaemonSkips } from '../server/screen-broker.js';
 
@@ -797,16 +797,49 @@ function withSystemPrompt(messages: ChatMessage[], system: (() => string | null)
 // A result's data kept beside its content (`RAW_RESULT`, `RAW_OMITTED`,
 // ./tool-results.ts) is the host's alone: it is taken off the round's copy here, as
 // `apiHistory` leaves it out of a later turn's.
+// Whether a result's text ends with the closing tag of a frame the host itself drew:
+// `</skill n=…>`, `</parent-answer n=…>`, `</result n=…>` — anything after it would read
+// as part of the person's or the host's words.
+const FRAME_END = /<\/(?:skill|parent-answer|result) n=[^>\n]*>$/;
+const endsWithFrame = (content: unknown): boolean => FRAME_END.test(contentText(content).trimEnd());
+
 function withAttachedImages(messages: ChatMessage[], urls: ReadonlyMap<string, string>): ChatMessage[] {
+  // A result whose text is FRAMED ends with its own closing tag, and nothing may follow
+  // it: the text inside the tags is content, the tag is the frame (a loaded skill, a
+  // parent's answer, a fenced block). A loaded skill's call is known by its assistant
+  // message, its name being the host's.
+  const framed = new Set<string>();
+  for (const m of messages) {
+    if (m.role === 'assistant' && Array.isArray(m.tool_calls)) {
+      for (const c of m.tool_calls as Array<{ id?: unknown; function?: { name?: unknown } }>) {
+        if (c?.function?.name === SKILL_TOOL && c.id != null) framed.add(String(c.id));
+      }
+    }
+    if (m.role === 'tool' && endsWithFrame(m.content)) framed.add(String(m.tool_call_id));
+  }
   return messages.map((whole) => {
     if (whole.role !== 'tool') return whole;
     const { [RAW_RESULT]: _raw, [RAW_OMITTED]: _omitted, ...m } = whole;
-    if (!Array.isArray(m.images) || !m.images.length) return RAW_RESULT in whole || RAW_OMITTED in whole ? (m as ChatMessage) : whole;
+    // The call's id closes what the model reads (`withCallId`, ./tool-results.ts): a
+    // tool-call id is what a plan item's `evidence` names, and the id on the message
+    // never reaches its text. Added on the way out only — the stored history and the
+    // trail hold the result as the tool returned it. A result of an earlier turn comes
+    // here already as parts (its images are on the wire), so the note goes on its text
+    // part; the note is the same every turn, so a request stays a prefix of the next.
+    const note = framed.has(String(m.tool_call_id)) ? '' : callIdNote(m.tool_call_id);
+    const content = note
+      ? Array.isArray(m.content)
+        ? (m.content.some((p) => p?.type === 'text')
+          ? m.content.map((p) => (p?.type === 'text' ? { ...p, text: `${p.text}\n${note}` } : p))
+          : [...m.content, { type: 'text' as const, text: note }])
+        : `${contentText(m.content)}\n${note}`
+      : m.content;
+    if (!Array.isArray(m.images) || !m.images.length) return (RAW_RESULT in whole || RAW_OMITTED in whole || content !== m.content ? { ...m, content } : whole) as ChatMessage;
     const { images, ...rest } = m;
     const parts: ContentPart[] = [];
     for (const ref of images) { const url = urls.get(ref.sha256); if (url) parts.push({ type: 'image_url', image_url: { url } }); }
-    if (!parts.length) return rest;
-    return { ...rest, content: [{ type: 'text', text: contentText(m.content) }, ...parts] };
+    if (!parts.length) return { ...rest, content };
+    return { ...rest, content: [{ type: 'text', text: contentText(content) }, ...parts] };
   });
 }
 
