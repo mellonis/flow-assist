@@ -33,6 +33,7 @@ import type { Conversation } from '../assistant/conversation.js';
 import { WRITE_ORIGINS } from '../assistant/conversation-types.js';
 import { acquireLock, defaultPidAlive, lockPath, makeLockToken, readLock, releaseLock, sessionsDir } from '../assistant/sessions.js';
 import { redactDeep, redactSecrets } from '../assistant/secrets.js';
+import { collectContext, type ContextItem } from '../assistant/screen-context.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { LocalBrainClient, servicesForBrain } from './local.js';
@@ -223,9 +224,15 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       sessionsDir: () => sessionsDir(config),
       // R7: a y/n round-trips to a client and waits; with none attached it stays parked.
       canAsk: true,
-      // The screen the client uploaded for this conversation, appended where the App's
-      // `chatContext` is appended in process — at the very end of every request.
-      screenOf: (c) => hub?.screenItems(c) ?? [],
+      // The screen the client uploaded for this conversation, then what this daemon's OWN
+      // plugin instances show (`chatContext`, bound below): a brain-only plugin's only
+      // instance lives here, and a two-half plugin's brain-side one holds the truth its
+      // client projects. Both appended where the App's `chatContext` is appended in
+      // process — at the very end of every request, never into the history.
+      screenOf: (c) => [
+        ...(hub?.screenItems(c) ?? []),
+        ...((daemonServices.chatContext as (() => ContextItem[]) | undefined)?.() ?? []),
+      ],
       // This daemon's loader facts: the diagnostics a `tools_load` refusal words its skip
       // from (src/assistant/tool-loading.ts). The screen broker takes the same facts
       // directly when it is built below.
@@ -408,6 +415,21 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       const owner = workOwner();
       if (owner && typeof (owner as { key?: unknown }).key === 'string') hub!.writeApplied(owner as Conversation);
     };
+    // What this daemon's plugins show now, asked before every request the way the App asks
+    // its own half (`src/runtime/app.tsx`): each plugin's OWN instance, in load order, so a
+    // brain-only plugin and a two-half plugin's brain half describe the state they hold.
+    // `collectContext` is the same pipeline the App uses — a plugin without the hook gives
+    // nothing, items are cleaned and capped, and a hook that throws is said once in the log
+    // (the host's log channel, redacted as every line that leaves this process). The
+    // result is the brain's screen source beside the client's upload (`screenOf`).
+    const contextFailed = new Set<string>();
+    (daemonServices as Record<string, unknown>).chatContext = () =>
+      collectContext(plugins, (name) => brainApis[name], (name, e) => {
+        if (contextFailed.has(name)) return;
+        contextFailed.add(name);
+        const pushLog = daemonServices.pushLog as ((line: string) => void) | undefined;
+        pushLog?.(`[${name}] chatContext failed: ${(e as Error)?.message ?? String(e)}`);
+      });
 
     // The rows a conversation already holds, for a client that arrives mid-session: the
     // hub says them once to a listener that is dropped at once.

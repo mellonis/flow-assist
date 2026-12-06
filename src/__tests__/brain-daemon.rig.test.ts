@@ -238,7 +238,8 @@ function startDaemon(model: StubModel, reuse?: Daemon, extra: Record<string, unk
 }
 // A plugin of the test's own, beside its own enabled dir: `setup` leaves a marker and a
 // log line (the second one carries the daemon's token, so the stderr channel's redaction
-// is watched), and `afterWrite` leaves a second marker after an applied write.
+// is watched), `afterWrite` leaves a second marker after an applied write, and
+// `chatContext` describes what its screen shows (the daemon half's own state).
 function ownPlugin(marker: string): { availableDir: string; enabledDir: string } {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-own-plugin-')));
   const availableDir = path.join(root, 'plugins-available');
@@ -257,7 +258,7 @@ export default function build({ make }) {
     api.host.services.pushLog('token sk-daemon-stub-secret-1234');
   }, afterWrite: async () => {
     fs.appendFileSync(${JSON.stringify(marker)}, 'afterWrite\\n');
-  } });
+  }, chatContext: () => [{ label: 'Painter: canvas', text: 'caret on ABC-12' }] });
 }
 `);
   fs.symlinkSync(dir, path.join(enabledDir, 'painter'));
@@ -2803,6 +2804,27 @@ test('the screen the client uploads ends the request, and the journal never keep
   const stale = await rawLine(daemon.socket, { n: 91, op: 'screenOpened', id: 'desk', request: 'screen-nothing', result: { ok: true, text: 'Opened.' } });
   expect(stale).toMatchObject({ n: 91, ok: false });
   expect(String(stale.error)).toContain('no screen request');
+}, 30_000);
+
+test("the request ends with the daemon plugins' own chatContext — no client upload needed", async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'Seen.' }]);
+  const marker = path.join(os.tmpdir(), `fa-serve-context-${process.pid}-${Date.now()}`);
+  cleanups.push(() => fs.rmSync(marker, { force: true }));
+  const dirs = ownPlugin(marker);
+  const daemon = startDaemon(model, undefined, {}, dirs);
+  const client = connect(daemon);
+  await listening(daemon);
+  // Nothing uploads a screen: the block comes from the daemon's OWN instance of the
+  // plugin it loaded, the half whose store holds what the screen shows.
+  await client.send('desk', 'what are you painting?');
+  await settleUntil(() => model.requests.length === 1, 20_000);
+  const tail = tailOf(model.requests[0]!);
+  expect(tail).toContain('## What the person sees now');
+  expect(tail).toContain('label="Painter: canvas">\ncaret on ABC-12\n</screen-item');
+  // It ends the request, never the history.
+  expect(beforeTail(model.requests[0]!)).not.toContain('caret on ABC-12');
 }, 30_000);
 
 test('a screen the client uploaded survives a close, and the first request after a resume ends with it', async () => {

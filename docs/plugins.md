@@ -125,6 +125,14 @@ runs as a client of the machine's one brain (`docs/usage.md`, "The one brain"):
   settings are set from a shell (`flow-assist config set plugins.<name>.<key> <value>`, which
   reads every plugin's exported schema without building it): the screen's `:` line
   cannot check a key of a plugin it never loads, and its refusal names that command.
+- `chatContext` is asked of the **brain half**: before every request to the model the
+  daemon asks its own instance of each plugin, and the items it returns become the block
+  that ends the request — the model's view of the screen. Ask it here for what the model
+  needs to know about the state the brain holds (the drawings, the board, the open
+  document); the TUI asks its own half of the same hook as it draws, only to name the
+  screen in the chat's title and count it in the context meter. A two-half plugin's
+  `chatContext` therefore runs in both processes, and each instance reads the store its
+  own half keeps.
 - `afterWrite` fires on every instance a turn's applied write reaches: the daemon calls
   the brain half's (a brain-only plugin's only one, a two-half plugin's brain-side one),
   and the TUI calls the client half's (the one whose screen shows the document), once per

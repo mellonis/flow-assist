@@ -225,6 +225,18 @@ function recorder(seen: Seen) {
   })];
 }
 
+// The same recorder, keeping the unsubscribe `onPluginEvent` handed back: a test can take
+// this subscriber off the app's bus while the app keeps listening.
+function recorded(seen: Seen, ctl: { off?: () => void }) {
+  return (make: any) => [make('sayer', {
+    name: 'sayer',
+    description: 'the sayer half',
+    setup: (api: any) => {
+      ctl.off = api.host.services.onPluginEvent?.((ev: Seen[number]) => seen.push(ev));
+    },
+  })];
+}
+
 // ─── the fanout ─────────────────────────────────────────────────────────────
 test('two attached fakes both receive one event and their logs read a `log`-kind line', async () => {
   const daemon = startDaemon(fixtures());
@@ -321,5 +333,26 @@ test("a pushed event names its sender — the plugin whose services fired it —
   await until(() => seen.length === 2, 'both events arrived');
   expect(seen[0]).toMatchObject({ type: 'pluginEvent', plugin: 'sayer', kind: 'journal', payload: 2 });
   expect(seen[1]).toMatchObject({ type: 'pluginEvent', plugin: 'sayer', kind: 'changed', payload: 1 });
+  await ui.close();
+}, 60_000);
+
+test('the unsubscribe onPluginEvent handed back takes that subscriber off the bus — the app still hears the event', async () => {
+  const daemon = startDaemon(fixtures());
+  await listening(daemon);
+  const model = new ScriptedModel();
+  const seen: Seen = [];
+  const ctl: { off?: () => void } = {};
+  const socket = connect(daemon);
+  const ui = await bootApp(model, 320, 40, recorded(seen, ctl), {}, { brainClient: () => socket });
+  await until(async () => (await call(daemon, 'count')).value === 1, 'the app listening');
+  await call(daemon, 'fire', { kind: 'log', payload: { text: 'first' } });
+  await until(() => seen.length === 1, 'the first event reached the subscriber');
+  expect(typeof ctl.off).toBe('function');
+  ctl.off!();
+  await call(daemon, 'fire', { kind: 'log', payload: { text: 'second' } });
+  // The second event crossed the socket — the app's own log says it arrived — but the
+  // subscriber that took itself off the bus heard nothing more.
+  await until(() => ui.services.log.read().join('\n').includes('[sayer] second'), 'the second event reached the app');
+  expect(seen).toHaveLength(1);
   await ui.close();
 }, 60_000);
