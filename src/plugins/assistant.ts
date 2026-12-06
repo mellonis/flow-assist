@@ -93,7 +93,7 @@ import { parseSkillLine, SKILL_DEFAULT_TEXT, skillListing, skillTrustRequest, sk
 import { chatToolGroupOf } from '../loader/tools.js';
 import type { ChildSpec } from '../assistant/conversation-types.js';
 import type { HostServices } from '../runtime/services.js';
-import { daemonOnlyCommandNamed, daemonOnlyCommandRoute } from '../runtime/daemon-commands.js';
+import { DAEMON_ONLY_COMPLETION, daemonOnlyCommandNamed, daemonOnlyCommandRoute } from '../runtime/daemon-commands.js';
 import { commandClaims } from '../loader/command-claims.js';
 import { HOST_CHAT_COMMANDS } from '../config/commands.js';
 import { agentCompletions, agentListing, parseSubagentLine, stopTargetIndex, subagentLabel, subagentListing, tellTargetIndex, uniqueLabel } from '../assistant/subagent-command.js';
@@ -1373,9 +1373,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // knows of them (src/loader/manifest-commands.ts) — they run where the daemon
           // holds them, and this screen cannot.
           const daemonOnlyDeclared = () => (host.services as Pick<HostServices, 'daemonOnlyCommands'>).daemonOnlyCommands?.() ?? [];
-          // A daemon-only name in the completion list: the row says what the help line and
-          // the dispatch error say — the daemon holds it, this screen cannot run it.
-          const daemonOnlyCompletion = 'the daemon holds it — this screen cannot run it';
           const commandOneLine = (text: string, max = 70): string => {
             const s = String(text ?? '').replace(/\s+/g, ' ').trim();
             return s.length <= max ? s : `${s.slice(0, Math.max(0, max - 1))}…`;
@@ -1435,7 +1432,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                           const key = one.name.toLowerCase();
                           if (!key || seen.has(key)) continue;
                           seen.add(key);
-                          held.push({ value: one.name, label: daemonOnlyCompletion });
+                          held.push({ value: one.name, label: DAEMON_ONLY_COMPLETION });
                         }
                       }
                       return [...runnable, ...held];

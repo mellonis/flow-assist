@@ -10,6 +10,10 @@
 import { restartCost } from './daemon-compare.js';
 import type { DaemonOnlyCommand } from '../loader/manifest-commands.js';
 
+/** A completion row's detail for a daemon-only name: the one honest sentence, one copy
+ * for the chat's `/command` list and the `:` line's. */
+export const DAEMON_ONLY_COMPLETION = 'the daemon holds it — this screen cannot run it';
+
 /** The short, true sentence: what it is, and that this screen cannot run it. */
 export const daemonOnlyCommand = (plugin: string): string =>
   `${plugin} is a daemon-only plugin's command — this screen cannot run it`;

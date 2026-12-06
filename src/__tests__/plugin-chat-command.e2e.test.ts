@@ -417,6 +417,35 @@ test('a bare /name for a daemon-only plugin command points at /command too', asy
   ui.app.unmount();
 });
 
+// The `:` line's NAME completion asks the same two sources its dispatch reads: the
+// registry's commands and the brain-only manifests. A daemon-only name is offered bare
+// (`:srv`, the form the dispatch resolves) with the one honest detail, and ⏎ after Tab
+// proves the name was committed — the route sentence is the dispatch's own copy.
+test('the : line completes a daemon-only command name', async () => {
+  const dirs = brainOnlyDirs();
+  const ui = await bootApp(new ScriptedModel(), 640, 30, undefined, {}, { dirs, role: 'client' });
+  await ui.type(':sr');
+  expect(flat(frame(ui))).toContain('the daemon holds it — this screen cannot run it');
+  await ui.press('tab');
+  await ui.press('return');
+  await settle();
+  expect(flat(frame(ui))).toContain("srv is a daemon-only plugin's command — this screen cannot run it");
+  expect(flat(frame(ui))).toContain('`serve --restart` reloads it');
+  ui.app.unmount();
+});
+
+test('the : line offers no arguments after a daemon-only name', async () => {
+  const dirs = brainOnlyDirs();
+  const ui = await bootApp(new ScriptedModel(), 640, 30, undefined, {}, { dirs, role: 'client' });
+  // The manifest's `usage` names `restart`, but the command runs in the daemon — no
+  // `complete` lives on this screen, and none is faked.
+  await ui.type(':srv re');
+  expect(flat(frame(ui))).toContain(': srv re');
+  expect(flat(frame(ui))).not.toContain('restart');
+  expect(flat(frame(ui))).not.toContain('the daemon holds it');
+  ui.app.unmount();
+});
+
 test('/command <daemon-only name> says the daemon holds it', async () => {
   const dirs = brainOnlyDirs();
   const ui = await bootApp(new ScriptedModel(), 640, 30, undefined, {}, { dirs, role: 'client' });
