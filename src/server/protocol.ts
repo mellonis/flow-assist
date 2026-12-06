@@ -670,6 +670,9 @@ export interface ScheduleSpec {
   tz: string;
   agentFile: string;
   project: string;
+  // The agent file's parameters by name, filled into every run this entry starts. A name
+  // the file never declared refuses the entry when it is added.
+  params?: Record<string, string>;
   draftSeed?: string;
   enabled: boolean;
 }

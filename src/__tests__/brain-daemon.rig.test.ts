@@ -3038,3 +3038,29 @@ test('maintenance is the brain\'s: a client asks and the brain prunes the old se
   expect(fs.existsSync(path.join(daemon.sessions, `${old.id}.json`))).toBe(false);
   expect(fs.existsSync(path.join(daemon.sessions, `${fresh.id}.json`))).toBe(true);
 }, 30_000);
+
+// The daemon rebuilds a launch spec from the raw wire object field by field, so a field it
+// does not know is dropped before the brain ever sees it: the parameters a door filled must
+// survive the socket, or a run reads `{{ticket}}` unfilled.
+test('a launch fills its agent file\'s parameters across the socket', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ tool: 'set_outcome', args: { status: 'done', summary: 'params crossed' } }], [{ text: 'Done.' }]);
+  const daemon = startDaemon(model);
+  const agents = path.join(daemon.stateDir, 'agents');
+  fs.mkdirSync(agents, { recursive: true });
+  fs.writeFileSync(path.join(agents, 'wire-params.md'), '---\ndescription: wire params pipeline\nauto: reads\nwrites: ask\nparams: ticket, version?\n---\nWork the ticket {{ticket}} at version {{version}}.\n');
+
+  const client = connect(daemon);
+  await listening(daemon);
+  // A name the file never declared is refused by the daemon, not silently kept.
+  const unknown = await client.pipelineLaunch({ agentFile: 'wire-params', project: path.join(daemon.dir, 'root'), dedupeKey: 'wire-params-bad', source: { kind: 'person' }, params: { owner: 'nobody' } });
+  if (!('refused' in unknown)) throw new Error('a launch with an undeclared parameter started');
+  expect(unknown.refused).toContain('no parameter «owner»');
+
+  const out = await client.pipelineLaunch({ agentFile: 'wire-params', project: path.join(daemon.dir, 'root'), dedupeKey: 'wire-params-1', source: { kind: 'person' }, params: { ticket: 'ABC-7', version: '2.3.0' } });
+  if ('refused' in out) throw new Error(out.refused);
+  // The run's own instructions carry the values: the agent file's body as the model read it.
+  const asked = () => JSON.stringify(model.requests.at(-1)?.messages ?? []);
+  await until(() => asked().includes('Work the ticket ABC-7 at version 2.3.0.'));
+}, 30_000);

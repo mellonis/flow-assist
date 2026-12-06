@@ -530,3 +530,45 @@ test('history treats a key with a recovered verdict as closed, never open', () =
   expect(lines[0]).toContain('recovered');
   expect(lines[0]).not.toContain('open');
 });
+
+// An agent file with parameters, as the person's own files declare them.
+function agentFileWithParams(name: string): string {
+  const dir = path.join(hostStateDir(), 'agents');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${name}.md`);
+  fs.writeFileSync(file, `---\ndescription: ${name}\nauto: reads\nwrites: ask\nparams: ticket, version?\n---\nWork the ticket {{ticket}} at version {{version}}.\n`);
+  return file;
+}
+
+test('a schedule carries the file\'s parameters, and refuses the ones its file never declared', async () => {
+  const { project, config } = scheduleProject('fa-schedule-params-');
+  agentFileWithParams('schedule-params');
+
+  // A name the file never wrote is refused when the line is added, never at its first fire.
+  const unknown = addSchedule({ config: () => config }, { line: '0 4 * * *', tz: 'UTC', agentFile: 'schedule-params', project, params: { owner: 'nobody' }, enabled: true });
+  if (!('refused' in unknown)) throw new Error('a schedule took a parameter its file never declared');
+  expect(unknown.refused).toContain('no parameter «owner»');
+
+  // A required one left empty: same refusal, naming it and how to fill it.
+  const missing = addSchedule({ config: () => config }, { line: '0 4 * * *', tz: 'UTC', agentFile: 'schedule-params', project, enabled: true });
+  if (!('refused' in missing)) throw new Error('a schedule with a required parameter left empty was added');
+  expect(missing.refused).toContain('needs parameters (ticket)');
+  expect(missing.refused).toContain('--param');
+
+  const launched: PipelineLaunchSpec[] = [];
+  const engine = engineOn(config, (spec) => { launched.push(spec); return { ok: true as const, sessionId: 'ses_params' }; });
+  // The entry is added on the frozen clock: its next instant is planned from the wall the
+  // tick then reads.
+  const restore = freeze(UTC_T0);
+  try {
+    addSchedule({ config: () => config }, { line: '0 * * * *', tz: 'UTC', agentFile: 'schedule-params', project, params: { ticket: 'ABC-9' }, enabled: true });
+    pipelineClock.now = () => UTC_T0 + 3_600_000 + 60_000;
+    await engine.tick();
+    // Every run the entry starts carries the values it was added with.
+    expect(launched).toHaveLength(1);
+    expect(launched[0]!.params).toEqual({ ticket: 'ABC-9' });
+    expect(launched[0]!.source.kind).toBe('schedule');
+  } finally {
+    restore();
+  }
+});

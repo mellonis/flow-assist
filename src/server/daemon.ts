@@ -542,6 +542,15 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       else if (source.kind === 'event' && typeof source.plugin === 'string' && source.plugin.trim() && typeof source.key === 'string' && source.key.trim()) kind = { kind: 'event', plugin: source.plugin, key: source.key };
       else return 'pipelineLaunch: source must be person, a schedule with an id, or an event with a plugin and a key';
       const spec: PipelineLaunchSpec = { agentFile: s.agentFile, project: s.project, dedupeKey: s.dedupeKey, source: kind };
+      if (s.params !== undefined) {
+        if (!s.params || typeof s.params !== 'object' || Array.isArray(s.params)) return 'pipelineLaunch: params must be an object of names and text values';
+        const params: Record<string, string> = {};
+        for (const [name, value] of Object.entries(s.params as Record<string, unknown>)) {
+          if (typeof value !== 'string') return `pipelineLaunch: params.${name} must be text`;
+          params[name] = value;
+        }
+        spec.params = params;
+      }
       if (s.draft !== undefined) {
         if (typeof s.draft !== 'string') return 'pipelineLaunch: draft must be text';
         spec.draft = s.draft;
@@ -603,11 +612,21 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       }
       if (typeof s.enabled !== 'boolean') return 'scheduleAdd: enabled must be true or false';
       if (s.draftSeed !== undefined && typeof s.draftSeed !== 'string') return 'scheduleAdd: the draft seed must be text';
+      let params: Record<string, string> | undefined;
+      if (s.params !== undefined) {
+        if (!s.params || typeof s.params !== 'object' || Array.isArray(s.params)) return 'scheduleAdd: params must be an object of names and text values';
+        params = {};
+        for (const [name, value] of Object.entries(s.params as Record<string, unknown>)) {
+          if (typeof value !== 'string') return `scheduleAdd: params.${name} must be text`;
+          params[name] = value;
+        }
+      }
       return {
         line: s.line as string,
         tz: s.tz as string,
         agentFile: s.agentFile as string,
         project: s.project as string,
+        ...(params !== undefined ? { params } : {}),
         ...(s.draftSeed !== undefined ? { draftSeed: s.draftSeed as string } : {}),
         enabled: s.enabled,
       };

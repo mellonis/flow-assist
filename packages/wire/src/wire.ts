@@ -558,20 +558,23 @@ const ScheduleSpec = z.looseObject({
   tz: z.string(),
   agentFile: z.string(),
   project: z.string(),
+  // The agent file's parameters by name, filled into every run this entry starts.
+  params: z.record(z.string(), z.string()).optional(),
   draftSeed: z.string().optional(),
   enabled: z.boolean(),
-}).meta({ id: 'ScheduleSpec', description: 'One schedule: a cron-subset line, its zone, its agent file and project, and whether it fires.' });
+}).meta({ id: 'ScheduleSpec', description: 'One schedule: a cron-subset line, its zone, its agent file and project, its parameters and whether it fires.' });
 const ScheduleRow = z.looseObject({
   id: z.string(),
   line: z.string(),
   tz: z.string(),
   agentFile: z.string(),
   project: z.string(),
+  params: z.record(z.string(), z.string()).optional(),
   draftSeed: z.string().optional(),
   enabled: z.boolean(),
   // The next planned instant, ISO; null is a line that never matches a real date.
   nextAt: z.string().nullable().optional(),
-}).meta({ id: 'ScheduleRow', description: 'One schedule as the registry holds it, with its next planned instant.' });
+}).meta({ id: 'ScheduleRow', description: 'One schedule as the registry holds it, with its parameters and its next planned instant.' });
 
 // One finished run, as the runs ledger keeps it.
 const RunRow = z.looseObject({

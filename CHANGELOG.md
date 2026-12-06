@@ -5,6 +5,17 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **A door fills the agent file's parameters.** `pipeline run` and `schedule add` take a
+  repeatable `--param <name>=<value>`, and a schedule keeps the values it was added with,
+  filling them into every run it starts. The names are checked against the file's own
+  `params`: one it never declared refuses the run by name, a required one left empty
+  refuses it too, and an optional one may stay away — `schedule add` says so when the line
+  is added, never at its first fire. With it, one file — `params: ticket, version?` —
+  serves a person, a schedule and a plugin's event alike. The values survive the whole way
+  to the run: the daemon rebuilds a launch spec from the raw wire object field by field,
+  and a plugin's spec is bridged into it, so both carry `params` or a run would read
+  `{{ticket}}` unfilled.
+
 - **A launch fills the agent file's parameters.** `pipelineLaunch` takes `params` — the
   file's own parameters by name — and the run's instructions carry the values from its
   first round, the way a `subagent` call fills them: a name the file never declared is

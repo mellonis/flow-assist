@@ -3307,7 +3307,7 @@
     },
     "ScheduleRow": {
       "additionalProperties": {},
-      "description": "One schedule as the registry holds it, with its next planned instant.",
+      "description": "One schedule as the registry holds it, with its parameters and its next planned instant.",
       "properties": {
         "agentFile": {
           "type": "string"
@@ -3330,6 +3330,15 @@
             "null"
           ]
         },
+        "params": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
         "project": {
           "type": "string"
         },
@@ -3349,7 +3358,7 @@
     },
     "ScheduleSpec": {
       "additionalProperties": {},
-      "description": "One schedule: a cron-subset line, its zone, its agent file and project, and whether it fires.",
+      "description": "One schedule: a cron-subset line, its zone, its agent file and project, its parameters and whether it fires.",
       "properties": {
         "agentFile": {
           "type": "string"
@@ -3362,6 +3371,15 @@
         },
         "line": {
           "type": "string"
+        },
+        "params": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
         },
         "project": {
           "type": "string"

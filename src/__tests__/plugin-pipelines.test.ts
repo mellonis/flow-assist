@@ -336,6 +336,11 @@ test('the capability is absent-checked, not assumed', () => {
   const forcedTrigger = pipelineTriggerSpec('watcher', { key: 'release-2.1.0', dedupeKey: 'k', source: { kind: 'person' } } as never);
   expect(forcedTrigger).toEqual({ dedupeKey: 'k', source: { kind: 'event', plugin: 'watcher', key: 'release-2.1.0' } });
 
+  // The parameters a plugin fills cross the bridge as they were written: the daemon's seam
+  // reads a field it recognizes, and a dropped one leaves `{{ticket}}` unfilled in the run.
+  const withParams = pipelineLaunchSpec('watcher', { ...spec('x', '/p', 'k'), params: { ticket: 'ABC-2' } } as never);
+  expect(withParams.params).toEqual({ ticket: 'ABC-2' });
+
   const seen: string[] = [];
   const probe = (label: string) => watcher((pipelines) => {
     // The check a plugin writes: each member is either there or it is not, and an older

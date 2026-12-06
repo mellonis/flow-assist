@@ -44,6 +44,7 @@ export function pipelineLaunchSpec(plugin: string, spec: PluginPipelineSpec): Pi
     project: s.project,
     dedupeKey: s.dedupeKey,
     source: { kind: 'event', plugin, key: s.key },
+    ...(s.params !== undefined ? { params: s.params } : {}),
     ...(s.draft !== undefined ? { draft: s.draft } : {}),
     ...(s.facts !== undefined ? { facts: s.facts } : {}),
   };

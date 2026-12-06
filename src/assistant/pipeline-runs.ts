@@ -526,7 +526,7 @@ export class PipelineRuns {
     }
     const missing = required.filter((name) => !String(given[name] ?? '').trim());
     if (missing.length) {
-      return { refused: `pipelineLaunch: agent file @${agent.id} needs parameters (${missing.join(', ')}) — a launch fills what its door supplies, and this one supplied none` };
+      return { refused: `pipelineLaunch: agent file @${agent.id} needs parameters (${missing.join(', ')}) — this door supplied none of them` };
     }
     const sourceKey = sourceKeyOf(spec.source);
     const lookup = seenDedupe(sourceKey, spec.dedupeKey);

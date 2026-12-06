@@ -1583,9 +1583,12 @@ named agent file, as starting it in the chat would. A **plugin** starts a run wh
 an event of its own (`host.services.pipelines.launch`, docs/plugins.md, "Commands, keys and
 the footer"): the host runs no subscription of its own — the plugin owns the watching, the
 protocol and the polling — and a plugin may launch only a file that is already trusted: a
-plugin is not you, so its launch never records trust. A launch may fill the agent file's
-parameters by name (`params`), and a file whose required one gets no value is refused
-before the run starts: that is how one file serves a person, a schedule and an event. A plugin that sees its event again
+plugin is not you, so its launch never records trust. A door fills the agent file's
+parameters by name — `--param <name>=<value>`, repeated, on `pipeline run` and
+`schedule add`, `params` on a plugin's launch — and a schedule keeps the values it was
+added with, filling them into every run it starts. A required parameter with no value
+refuses the run before it starts, and so does a name the file never declared: that is how
+one file serves a person, a schedule and an event. A plugin that sees its event again
 while that run is live nudges it with `host.services.pipelines.trigger`
 (`{ key, dedupeKey, facts? }`): the message lands in the run as data and never starts a
 twin, and a remote client reaches the same seam as the wire verb `pipelineTrigger`. A run

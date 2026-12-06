@@ -484,6 +484,20 @@ test('pipeline run is the person\'s door, and a model-run process cannot use it'
     expect(process.exitCode).toBe(2);
     expect(launches).toHaveLength(2);
 
+    // `--param` fills the file's parameters by name; the launch carries them as given.
+    out.length = 0;
+    await runPipeline(['run', 'nightly', '-p', '/work', '--param', 'ticket=ABC-1', '--param', 'version=2.3.0'], { out: (l) => out.push(l), err: (l) => err.push(l) }, deps);
+    expect(launches[2]!.params).toEqual({ ticket: 'ABC-1', version: '2.3.0' });
+    // A parameter written without a name and value is a usage refusal, never a silently
+    // dropped argument.
+    out.length = 0;
+    err.length = 0;
+    process.exitCode = saved ?? 0;
+    await runPipeline(['run', 'nightly', '--param', 'ticket'], { out: (l) => out.push(l), err: (l) => err.push(l) }, deps);
+    expect(process.exitCode).toBe(2);
+    expect(launches).toHaveLength(3);
+    expect(err.join('\n')).toContain('--param');
+
     // A refusal is the launch's own words on stderr, a failure exit — never a made-up session.
     const refusedOut: string[] = [];
     const refusedErr: string[] = [];

@@ -303,12 +303,17 @@ export function instantsBetween(
 
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 
+// A map of parameter names to text values: what a schedule and a launch both carry.
+const isParamMap = (v: unknown): v is Record<string, string> =>
+  !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v as Record<string, unknown>).every((x) => typeof x === 'string');
+
 function isStored(v: unknown): v is ScheduleRow {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
   const r = v as Record<string, unknown>;
   if (!isText(r.id) || !isText(r.line) || !isText(r.tz) || !isText(r.agentFile) || !isText(r.project)) return false;
   if (typeof r.enabled !== 'boolean') return false;
   if (r.draftSeed !== undefined && typeof r.draftSeed !== 'string') return false;
+  if (r.params !== undefined && !isParamMap(r.params)) return false;
   if (r.nextAt !== undefined && r.nextAt !== null && (typeof r.nextAt !== 'string' || Number.isNaN(Date.parse(r.nextAt)))) return false;
   return true;
 }
@@ -328,6 +333,7 @@ function readRegistry(): Registry {
       unreadable: false,
       rows: parsed.map((r) => ({
         id: r.id, line: r.line, tz: r.tz, agentFile: r.agentFile, project: r.project,
+        ...(r.params !== undefined ? { params: r.params } : {}),
         ...(r.draftSeed !== undefined ? { draftSeed: r.draftSeed } : {}),
         enabled: r.enabled,
         nextAt: r.nextAt ?? null,
@@ -390,6 +396,7 @@ export function addSchedule(env: ScheduleEnv, spec: ScheduleSpec): { ok: true; i
   if (!isText(spec.project)) return { refused: 'scheduleAdd: bad project — a project directory is required' };
   if (typeof spec.enabled !== 'boolean') return { refused: 'scheduleAdd: enabled must be true or false' };
   if (spec.draftSeed !== undefined && typeof spec.draftSeed !== 'string') return { refused: 'scheduleAdd: the draft seed must be text' };
+  if (spec.params !== undefined && !isParamMap(spec.params)) return { refused: 'scheduleAdd: params must be an object of parameter names and text values' };
 
   // A command the model runs is not the person, and adding a schedule records trust in an
   // agent file — the model may not write that record (`agent-trust.ts`).
@@ -412,9 +419,16 @@ export function addSchedule(env: ScheduleEnv, spec: ScheduleSpec): { ok: true; i
   const hit = resolveAgent(spec.agentFile, found);
   if (!hit.ok) return { refused: `scheduleAdd: unknown agent file ${spec.agentFile} — ${hit.message}` };
   const agent = hit.agent;
-  const required = agent.params.filter((p) => !p.optional).map((p) => p.name);
-  if (required.length) {
-    return { refused: `scheduleAdd: agent file @${agent.id} needs parameters (${required.join(', ')}) — a scheduled run fills none` };
+  // The names the file declares, checked against what the entry supplies — the same
+  // judgment a launch makes, said at the moment the person adds the line.
+  const declared = agent.params.map((p) => p.name);
+  const unknown = Object.keys(spec.params ?? {}).filter((k) => !declared.includes(k));
+  if (unknown.length) {
+    return { refused: `scheduleAdd: agent file @${agent.id} has no parameter ${unknown.map((k) => `«${k}»`).join(', ')}${declared.length ? ` — it takes ${declared.join(', ')}` : ' — it takes none'}` };
+  }
+  const missing = agent.params.filter((p) => !p.optional && !String((spec.params ?? {})[p.name] ?? '').trim()).map((p) => p.name);
+  if (missing.length) {
+    return { refused: `scheduleAdd: agent file @${agent.id} needs parameters (${missing.join(', ')}) — add them with --param <name>=<value>` };
   }
   const { unreadable, rows } = readRegistry();
   if (unreadable) return { refused: registryUnreadable('scheduleAdd') };
@@ -435,6 +449,7 @@ export function addSchedule(env: ScheduleEnv, spec: ScheduleSpec): { ok: true; i
     tz: spec.tz.trim(),
     agentFile: spec.agentFile,
     project: project.path,
+    ...(spec.params !== undefined ? { params: Object.fromEntries(Object.entries(spec.params).map(([k, v]) => [k, redactSecrets(v)])) } : {}),
     ...(spec.draftSeed !== undefined ? { draftSeed: redactSecrets(spec.draftSeed) } : {}),
     enabled: spec.enabled,
     nextAt: new Date(next).toISOString(),
@@ -602,6 +617,7 @@ export class ScheduleEngine {
           project: row.project,
           dedupeKey: keyOf(anchor),
           source: { kind: 'schedule', id: row.id },
+          ...(row.params !== undefined ? { params: row.params } : {}),
           ...(row.draftSeed !== undefined ? { draft: row.draftSeed } : {}),
           facts: caughtUp
             ? catchupFacts(fresh, row.tz, { dropped: due.dropped, beyondHorizon: due.beyondHorizon })

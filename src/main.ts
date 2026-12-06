@@ -772,13 +772,16 @@ function flagValue(flag: string, value: string | undefined): string | { refused:
   return value;
 }
 
-// `-p/--project <dir>`, `--tz <zone>` and `--seed <text>` after the positional words; any
-// other flag is a usage refusal, never a quietly ignored word.
-function scheduleFlags(args: readonly string[]): { positional: string[]; project?: string; tz?: string; seed?: string } | { refused: string } {
+// `-p/--project <dir>`, `--tz <zone>`, `--seed <text>` and a repeatable `--param
+// <name>=<value>` after the positional words; any other flag is a usage refusal, never a
+// quietly ignored word. The names a file declares are checked by the launch and the
+// schedule's own add — the command line only carries what it was told.
+function scheduleFlags(args: readonly string[]): { positional: string[]; project?: string; tz?: string; seed?: string; params?: Record<string, string> } | { refused: string } {
   const positional: string[] = [];
   let project: string | undefined;
   let tz: string | undefined;
   let seed: string | undefined;
+  let params: Record<string, string> | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '-p' || arg === '--project') {
@@ -786,6 +789,15 @@ function scheduleFlags(args: readonly string[]): { positional: string[]; project
       if (typeof value !== 'string') return value;
       i += 1;
       project = value;
+    } else if (arg === '--param') {
+      const value = flagValue('--param', args[i + 1]);
+      if (typeof value !== 'string') return value;
+      i += 1;
+      const eq = value.indexOf('=');
+      if (eq <= 0) return { refused: `--param: write a parameter as <name>=<value> (met "${value}")` };
+      const name = value.slice(0, eq).trim();
+      if (!name) return { refused: `--param: a parameter needs a name (met "${value}")` };
+      params = { ...(params ?? {}), [name]: value.slice(eq + 1) };
     } else if (arg === '--tz') {
       const value = flagValue('--tz', args[i + 1]);
       if (typeof value !== 'string') return value;
@@ -802,7 +814,7 @@ function scheduleFlags(args: readonly string[]): { positional: string[]; project
       positional.push(arg);
     }
   }
-  return { positional, ...(project !== undefined ? { project } : {}), ...(tz !== undefined ? { tz } : {}), ...(seed !== undefined ? { seed } : {}) };
+  return { positional, ...(project !== undefined ? { project } : {}), ...(tz !== undefined ? { tz } : {}), ...(seed !== undefined ? { seed } : {}), ...(params !== undefined ? { params } : {}) };
 }
 
 export async function runSchedule(args: string[], config: Record<string, unknown>, io: ConfigIo = consoleIo, deps: ScheduleCliDeps = {}): Promise<void> {
@@ -826,6 +838,7 @@ export async function runSchedule(args: string[], config: Record<string, unknown
       tz: parsed.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
       agentFile: parsed.positional[1]!,
       project: parsed.project ?? process.cwd(),
+      ...(parsed.params !== undefined ? { params: parsed.params } : {}),
       ...(parsed.seed !== undefined ? { draftSeed: parsed.seed } : {}),
       enabled: true,
     };
@@ -937,6 +950,7 @@ export async function runPipeline(args: string[], io: ConfigIo = consoleIo, deps
     // Every person's launch is its own work: a fresh key, never the same work twice.
     dedupeKey: `person:${(deps.uuid ?? (() => randomUUID()))()}`,
     source: { kind: 'person' },
+    ...(parsed.params !== undefined ? { params: parsed.params } : {}),
   };
   try {
     const launched = await attached.client.pipelineLaunch(spec);
@@ -1165,7 +1179,9 @@ function printUsage(out: (line: string) => void = consoleIo.out, opts: { daemonR
       '  flow-assist plugins <cmd> ...     ls|install|trust|remove|update',
       '  flow-assist schedule <cmd> ...    add|remove|list|history — one cron line and',
       '                                    a zone per entry; add records trust in its file',
+      '                                    --param <name>=<value> fills the file\'s',
       '  flow-assist pipeline run <file>   Start a run as the person; -p <project>',
+      '                                    --param <name>=<value> fills its parameters',
       '  flow-assist <prompt>              One shot, no session; declines every write',
       '                                    unless --allow-writes, each said on stderr',
       '  flow-assist --help | --version',
