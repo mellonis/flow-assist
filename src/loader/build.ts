@@ -339,4 +339,19 @@ export async function loadPlugins({
   return plugins;
 }
 
+// The settings schemas of the plugins this host would load, for a `config set` that must
+// validate a plugin's key. The scaffold loads the plugins, as the CLI has done.
+export type ReadSchemasOptions = {
+  config: Record<string, unknown>;
+  repo: PluginRepo;
+  enabledDir?: string;
+  trust?: TrustOptions;
+};
+export async function readPluginSchemas({ config, repo, enabledDir, trust }: ReadSchemasOptions): Promise<Record<string, unknown>> {
+  const plugins = await loadPlugins({ config, repo, enabledDir, trust });
+  const out: Record<string, unknown> = {};
+  for (const plugin of plugins) if (plugin.configSchema != null) out[plugin.name] = plugin.configSchema;
+  return out;
+}
+
 export default loadPlugins;

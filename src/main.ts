@@ -37,12 +37,12 @@ import { stopRemotePlugins } from './remote/lifecycle.js';
 import { noPluginsNote } from './loader/install-root.js';
 import { fetchPluginFromRegistry } from './loader/registry-download.js';
 import { installPluginArchive, isArchiveSource } from './loader/archive-install.js';
-import { checkPluginTrust, isPluginName, shownName, trustCommand, trustPlugin, unreadableTrustText, untrustPlugin, untrustedText, type Untrusted } from './loader/trust.js';
+import { checkPluginTrust, isPluginName, shownName, trustCommand, trustPlugin, unreadableTrustText, untrustPlugin, untrustedText, type TrustOptions, type Untrusted } from './loader/trust.js';
 import { createInterface } from 'node:readline/promises';
 import { memoryRecordNotes } from './assistant/memory-trust.js';
 import type { PluginRepo } from './loader/repo.js';
 import type { PluginRepo as RepoShape } from './loader/host-group.js';
-import { loadPlugins, loadTrustedPlugin } from './loader/build.js';
+import { loadPlugins, loadTrustedPlugin, readPluginSchemas } from './loader/build.js';
 import { createLatePlugins } from './loader/late.js';
 import { assembleToolRegistry, pluginConfigs } from './loader/tools.js';
 import { renderApp } from './runtime/app.js';
@@ -520,8 +520,9 @@ const MODEL_SHELL_NOTE = 'config: saved to config.local.json, but it waits for t
 
 type ConfigIo = { out: (line: string) => void; err: (line: string) => void };
 const consoleIo: ConfigIo = { out: (l) => console.log(l), err: (l) => console.error(l) };
+export type ConfigDeps = { enabledDir?: string; trust?: TrustOptions };
 
-export async function runConfig(args: string[], config: Record<string, unknown>, repo?: PluginRepo, io: ConfigIo = consoleIo): Promise<void> {
+export async function runConfig(args: string[], config: Record<string, unknown>, repo?: PluginRepo, io: ConfigIo = consoleIo, deps: ConfigDeps = {}): Promise<void> {
   const { sub, key, value, session } = parseConfigArgs(args);
 
   // The value on stdout as it has always been (`config get x | jq` reads it bare), and
@@ -542,9 +543,10 @@ export async function runConfig(args: string[], config: Record<string, unknown>,
   }
 
   if (sub === 'set' && key && value !== undefined) {
-    // A plugin's key is validated by the plugin's own schema — so the plugins are loaded
-    // (only for such a key: everything else needs none of them).
-    const schemas = key.startsWith('plugins.') && repo ? pluginConfigs(await loadPlugins({ config, repo, renders, enabledDir })) : undefined;
+    // A plugin's key is validated by the plugin's own schema — read as metadata, so
+    // setting a key never starts the plugin (only for such a key: everything else needs
+    // none of them).
+    const schemas = key.startsWith('plugins.') && repo ? await readPluginSchemas({ config, repo, enabledDir: deps.enabledDir ?? enabledDir, trust: deps.trust }) : undefined;
     // The one path every `config set` takes (src/config/load.ts). A value is only
     // echoed once it is really on disk: printing it before a failed write would read
     // as "saved".
