@@ -10,6 +10,7 @@ import {
   deleteSession, saveSession, searchText, sessionFingerprint, sessionFingerprintsEqual, sessionRev, sessionRows, sessionTitle,
   dropEmptyDirs, projectHome, projectOf, projectSessions, sessionsDir, trimHistory, trimScreen, unseenAnswer, type Session,
 } from '../sessions.ts';
+import { whereNote } from '../session-text.ts';
 
 const tmp = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sess-')), 'sessions');
 const session = (over: Partial<Session> = {}): Session => ({
@@ -109,6 +110,19 @@ test('the model\'s history is cut at a whole turn — never between a call and i
   expect(whole).toHaveLength(KEEP_MESSAGES + 13);
   // A short history is left as it is.
   expect(trimHistory(turn(0, 2))).toEqual(turn(0, 2));
+});
+
+test("the where line: the project, the shell's directory named apart only when they differ, and a resumed session's title and last time", () => {
+  // A fresh run: the project and the shell are one place — said once.
+  expect(whereNote('/w/flowtty-things', '/w/flowtty-things')).toBe('in /w/flowtty-things');
+  // A switch moved the shell into another project's directory: both said.
+  expect(whereNote('/w/flowtty-things', '/w/prices-index')).toBe('in /w/flowtty-things · shell /w/prices-index');
+  // A resumed session carries its own title and when it last moved.
+  expect(whereNote('/w/flowtty-things', '/w/prices-index', 'cd - pwd problems', '20:03')).toBe('in /w/flowtty-things · shell /w/prices-index · "cd - pwd problems", last 20:03');
+  expect(whereNote('/w/app', '/w/app', 'the deep question', '2026-09-20 09:00')).toBe('in /w/app · "the deep question", last 2026-09-20 09:00');
+  // A title the person never gave: no quotes, just the place.
+  expect(whereNote('/w/app', null)).toBe('in /w/app');
+  expect(whereNote(null, null)).toBe('');
 });
 
 test('the list is newest first and skips a file that does not parse', () => {

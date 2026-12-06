@@ -18,20 +18,22 @@ const turnOver = (ui: { backend: { lastFrame: string } }) =>
 const items = (prefix: string, from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, i) => `- ${prefix} ${String(from + i).padStart(2, '0')}`).join('\n');
 
-// 35 terminal rows leave the chat window's conversation 20 rows.
+// 35 terminal rows leave the chat window's conversation 19 rows — the transcript gives
+// one row to the "where it is" note at its top.
 const ROWS = 35;
 
-const CONVERSATION_ROWS = 20;
+const CONVERSATION_ROWS = 19;
 
 // The conversation's lines, top to bottom: under the window's top border and its
-// padding row, above the status or hint line, the field and the rows around them.
+// padding row and the where note, above the status or hint line, the field and the rows
+// around them.
 function conversation(frame: string): string[] {
   const lines = frame.split('\n');
   const top = lines.findIndex((l) => l.includes('╭'));
   const bottom = lines.findIndex((l) => l.includes('╰'));
   // The `↓` / `↓ new` control over the bottom-right corner is not a row: it says the
   // list is away from its end, and whether something arrived since (jump-to-end tests).
-  const rows = lines.slice(top + 2, bottom - 5).map((l) => l.replace(/^\s*│/, '').replace(/│\s*$/, '').replace(/\s*↓( new)?\s*$/, '').trimEnd());
+  const rows = lines.slice(top + 3, bottom - 5).map((l) => l.replace(/^\s*│/, '').replace(/│\s*$/, '').replace(/\s*↓( new)?\s*$/, '').trimEnd());
   expect(rows).toHaveLength(CONVERSATION_ROWS);
   return rows;
 }

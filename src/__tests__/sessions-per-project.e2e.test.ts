@@ -108,6 +108,27 @@ test("a fresh run's first chat is a clean session — the current project's old 
   u.ui.app.unmount();
 });
 
+test("the chat says where it is on every switch — the project, the shell's directory, the session's title and last time", async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'w-')));
+  const app = path.join(dir, 'app');
+  const deep = path.join(app, 'd');
+  fs.mkdirSync(deep, { recursive: true });
+  const sessions = path.join(dir, 'sessions');
+  fs.mkdirSync(sessions);
+  saveSession(projectHome(sessions, app), { ...session('the deep question', '2026-09-20T09:00:00.000Z', app), shellCwd: deep });
+  const model = new ScriptedModel();
+  const ui = await bootApp(model, 200, 30, undefined, { sessions: { dir: sessions }, shell: { roots: [app] } }, { startDir: app });
+  await settle(6);
+  await ui.press('F');
+  await ui.type('/resume 1');
+  await ui.press('return');
+  await settle(6);
+  const note = ui.backend.lastFrame.split('\n').find((r) => r.includes(`in ${app}`))!;
+  expect(note).toContain(`shell ${deep}`);
+  expect(note).toContain('"the deep question", last 2026-09-20 09:00');
+  ui.app.unmount();
+});
+
 test("/resume moves the shell's directory to the session's own, and ! commands run there", async () => {
   const dir = tmp('fa-proj-sessions-');
   const app = tmp('fa-proj-app-');

@@ -21,7 +21,7 @@ import { redactDeep, redactSecrets } from '../assistant/secrets.js';
 import { copyTarget, copyToClipboard } from '../assistant/copy.js';
 import { cdChatTarget, realOf, shellAutoRun, shellLimits, shellRoots, startNote, tildePath } from '../assistant/shell.js';
 import { runTerminalInteractive, type InteractiveDeps } from '../assistant/interactive.js';
-import { cutTitle, sessionTitle, sessionWhen } from '../assistant/session-text.js';
+import { cutTitle, sessionTitle, sessionWhen, whereNote } from '../assistant/session-text.js';
 import { projectSessions } from '../assistant/session-choice.js';
 import { journalPath, lockPath, subJournalPath } from '../assistant/session-paths.js';
 import { exportMarkdown, readJournal, rowOf, type JournalEvent } from '../assistant/journal.js';
@@ -5104,6 +5104,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // `conv.drawnRows` and everything a save or the journal keeps stay the
           // conversation's own rows.
           const chatFate = fateOn(convId(), snap.pendingQuestion?.identity?.askId ?? snap.pendingConfirm?.identity?.askId ?? offeredAskId(childAskNow()));
+          // The note line the chat opens each time on: where the session sits — the
+          // project, the shell's directory, and — for a session the person is back in —
+          // its title and when it last worked (assistant/session-text.ts). The row the
+          // brain's list carries is the source of the title and the time; a session
+          // nothing saved yet has neither and says just the place. Redacted like every
+          // line the chat draws from something outside.
+          const whereRow = badgeRowsRef.current.find((r) => r.id === (snap.sessionId ?? convId())) ?? null;
+          const where = redactSecrets(whereNote(snap.project ?? cwdNow() ?? null, cwdNow() ?? null, whereRow?.title ?? '', whereRow ? sessionWhen(whereRow.updatedAt) : ''));
           const chatProps: Record<string, unknown> = {
             width, height, theme: host.config.theme, messages: chatFate ? [...messages, { role: 'note', content: chatFate }] : messages, input, streaming, error, standing, toolLabel, phase, verb, cursor, escArmed,
             // An armed Ctrl+C / Ctrl+D / Ctrl+Z (the App's, `^c again to exit`) — drawn
@@ -5128,6 +5136,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // Where `!` / `!!` will run, for the hint row in shell mode — the brain's
             // shell directory, read from its engine state.
             shellCwd: bangLevel && cwdNow() !== undefined ? tildePath(cwdNow()!) : '',
+            // The "where it is" note line at the top of what is drawn.
+            where,
             // How much runs without a y/n — said on the hint line, so the mode is never
             // a hidden state, while an answer is coming as much as between turns.
             // `autoRun` (the person's `shell.autoRun`, read per draw) changes what `all`

@@ -45,6 +45,27 @@ const baseChat = {
   streaming: false,
 };
 
+test('the where line is a note row at the top of what is drawn — never a message', async () => {
+  const backend = new TestBackend(80, 24);
+  const line = 'in ~/proj · shell ~/other · "a title", last 16:05';
+  const handle = await render(
+    h(renderChatModal, { ...baseChat, width: 80, height: 24, messages: [{ role: 'user', content: 'hello' }], where: line }),
+    backend,
+  );
+  handle.unmount();
+  const rows = backend.lastFrame.split('\n');
+  const note = rows.findIndex((r) => r.includes(line));
+  expect(note).toBeGreaterThanOrEqual(0);
+  // At the top of what is drawn: above the conversation's rows, under the title bar.
+  expect(note).toBeLessThan(rows.findIndex((r) => r.includes('hello')));
+  // Without it the frame is as before — the title bar is never restyled.
+  const plain = new TestBackend(80, 24);
+  const h2 = await render(h(renderChatModal, { ...baseChat, width: 80, height: 24, messages: [{ role: 'user', content: 'hello' }] }), plain);
+  h2.unmount();
+  expect(plain.lastFrame.split('\n')[0]).toEqual(backend.lastFrame.split('\n')[0]);
+  expect(plain.lastFrame).not.toContain('in ~/proj');
+});
+
 test('chat marks who is speaking with a gutter marker, not a role label', async () => {
   const backend = new TestBackend(80, 24);
   const handle = await render(

@@ -1,7 +1,11 @@
 // The start screen, and whose screen it is.
 import { afterEach, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { ScriptedModel, bootApp, settle } from './helpers/scripted';
 import { LOGO } from '../views/home';
+import { refreshSecrets, setSecretsEnv } from '../assistant/secrets';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -74,6 +78,39 @@ test('the chat opens over the start screen, and the start screen steps back', as
   await ui.press('escape', 'escape');
   expect(ui.backend.lastFrame).toContain('talk to the assistant');
   ui.app.unmount();
+});
+
+test('the chat says where it is — one honest note line at the top, said once where project and shell agree', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-where-')));
+  const ui = await bootApp(new ScriptedModel(), 100, 26, undefined, { shell: { roots: [root] } }, { startDir: root });
+  await ui.press('F');
+  await settle(4);
+  const note = ui.backend.lastFrame.split('\n').find((r) => r.includes(`in ${root}`));
+  expect(note).toBeDefined();
+  // A fresh run: the project and the shell's directory are one place — said once.
+  expect(note!).not.toContain('shell');
+  ui.app.unmount();
+});
+
+test('the where line is redacted like everything shown', async () => {
+  const secret = 'vAlue-Secret-2841';
+  setSecretsEnv(() => ({ LLM_TOKEN: secret }));
+  refreshSecrets({});
+  try {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-where-')));
+    const root = path.join(base, secret);
+    fs.mkdirSync(root);
+    const ui = await bootApp(new ScriptedModel(), 100, 26, undefined, { shell: { roots: [root] } }, { startDir: root });
+    await ui.press('F');
+    await settle(4);
+    const note = ui.backend.lastFrame.split('\n').find((r) => r.trimStart().startsWith('│ in '))!;
+    expect(note).toContain('‹secret LLM_TOKEN›');
+    expect(note).not.toContain(secret);
+    ui.app.unmount();
+  } finally {
+    setSecretsEnv(null);
+    refreshSecrets(undefined);
+  }
 });
 
 test('hiding and showing the chat again is the same conversation — the collapse makes no new session', async () => {

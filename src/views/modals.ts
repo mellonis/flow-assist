@@ -2413,6 +2413,10 @@ export interface ChatRoomInput {
   // above the field, in the strip, never a marker or a colour. It is cut to the width,
   // so it measures as one row and draws as one.
   standing?: string | null;
+  // Where the chat is: one note row at the top of what is drawn — the project, the
+  // shell's directory and the session the chat shows. Cut to the width; drawn as the
+  // conversation column's first row; '' draws nothing.
+  where?: string;
   input: string;
   cursor?: number;
   queued?: string[];
@@ -2446,7 +2450,7 @@ export interface ChatRoomInput {
 // `hidden`: a question, a y/n, `/context`, the pager, a watched child, the picker or a
 // command panel takes the column.
 export function chatRoom(p: ChatRoomInput) {
-  const { width, height, error = null, standing = null, input, cursor = 0, queued = [], pendingQuestion = null, pendingConfirm = null, askNotice = null, contextPanel = null, contextCacheLine = '', contextRecallLine = '', todo = null, promises = [], pager = null, watch = null, picker = null, panel = null, completion = null, diffPanel = null } = p;
+  const { width, height, error = null, standing = null, where = '', input, cursor = 0, queued = [], pendingQuestion = null, pendingConfirm = null, askNotice = null, contextPanel = null, contextCacheLine = '', contextRecallLine = '', todo = null, promises = [], pager = null, watch = null, picker = null, panel = null, completion = null, diffPanel = null } = p;
   const fullscreen = p.fullscreen ?? false;
   const boxW = chatBoxWidth(width, fullscreen);
   const boxH = chatBoxHeight(height, fullscreen);
@@ -2487,7 +2491,9 @@ export function chatRoom(p: ChatRoomInput) {
   const fieldStrip = stripHolds ? fieldPlace + 1 + bottomRow : bottomRow;
   // The error banner wraps: its rows are the rows the frame draws for it (the same
   // helper), so the room kept and the room used cannot disagree. The standing line is
-  // cut to the width, never wrapped: it measures as the one row the strip draws.
+  // cut to the width, never wrapped: it measures as the one row the strip draws. The
+  // where line is drawn inside the conversation's own column (chatColumn), so it is not
+  // among the rows apart from it: the transcript gives it its first row.
   const besides = [error ? errorBannerRows(error, boxW - 4).length : 0, standing ? 1 : 0, queued.length ? 1 : 0, fieldStrip]
     .filter((n) => n > 0).reduce((a, n) => a + n + 1, 0);
   const planFull = planBlockRows({ shown: planShown, summary: planSummary, promises: planPromises });
@@ -2511,6 +2517,7 @@ export function renderChatModal({
   streaming,
   error,
   standing = null,
+  where = '',
   subject,
   toolLabel = '',
   phase = 'writing',
@@ -2596,6 +2603,10 @@ export function renderChatModal({
   error?: string | null;
   // A quiet line above the field while the brain is gone (`BRAIN_GONE`): no marker.
   standing?: string | null;
+  // The "where it is" note line at the top of what is drawn (assistant/session-text.ts):
+  // the project, the shell's directory, the session's title and last time — a note, never
+  // a message. '' draws nothing.
+  where?: string;
   subject?: string | null; // the labels of what is on screen, joined
   toolLabel?: string;
   // What the model is doing while no tool runs — see the status line.
@@ -2750,7 +2761,7 @@ export function renderChatModal({
   // is composed over the chat at the end of this render, so everything above keeps drawing.
   if (panel && panel.look !== 'bottom' && !pendingQuestion && !pendingConfirm) return renderCommandPanel({ width, height, theme, panel, error, fullscreen, docked, focused, hover, onPickRow });
   // The column's measures, shared with whoever must know what this draws (`chatRoom`).
-  const props = { width, height, fullscreen, error, standing, input, cursor, queued, pendingQuestion, pendingConfirm, askNotice, contextPanel, contextCacheLine, contextRecallLine, todo, promises, pager, watch, picker, panel, completion, diffPanel };
+  const props = { width, height, fullscreen, error, standing, where, input, cursor, queued, pendingQuestion, pendingConfirm, askNotice, contextPanel, contextCacheLine, contextRecallLine, todo, promises, pager, watch, picker, panel, completion, diffPanel };
   const base = chatRoom(props);
   const { boxW, boxH, wrap, fieldRows, visible, planList, planShown, planSummary, planPromises, confirmAsk, besides } = base;
   // The completion list starts under the caret: the gutter plus the field text before it
@@ -2839,8 +2850,12 @@ export function renderChatModal({
   // The conversation and whatever stands in its place, in a column of their own: the
   // split stands beside them, and the pager keeps their half. One parent whether or not
   // the panel is open — a list moved to another parent is mounted anew, and `/diff`
-  // would then lose the conversation's place on every toggle.
+  // would then lose the conversation's place on every toggle. Its first row is the note
+  // that says where the chat is: at the top of what is drawn, quiet, cut to the width —
+  // never a message and never the title bar's own. The transcript gives it one row and
+  // nothing beside the conversation moves.
   const chatColumn = h(Box, { key: 'chat-column', flexDirection: 'column', flexGrow: 1, flexShrink: 1, overflow: 'hidden' },
+    where ? h(Text, { key: 'where', dim: true, wrap: 'truncate', selectable: false }, where) : null,
     // Under the pager the conversation is not drawn and hears no key: PgUp/PgDn and the
     // wheel are the pager's, and the conversation stays where it was left. With `/diff`
     // drawn they are the panel's body's.
