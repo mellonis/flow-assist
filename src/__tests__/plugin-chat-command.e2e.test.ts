@@ -1,6 +1,7 @@
-// A plugin's command in the chat: declared once with `chat: true`, it is the chat's
-// `/name` as well as the `:` line's, completes every word it declares, says what it has to
-// say as a note, and opens a panel in the conversation's place with keys of its own. The
+// A plugin's command in the chat: declared once with `chat: true`, it runs as
+// `/command <name> [args…]` (the `:` line keeps `:name`), completes every word it
+// declares, says what it has to say as a note, and opens a panel in the conversation's
+// place with keys of its own. The
 // host's services beside it: a note from outside a command (`chatNote`, held while a turn
 // runs), and a config write that goes the `config set` path (`setConfig`).
 import { afterEach, expect, test } from 'bun:test';
@@ -263,6 +264,32 @@ test('a click on a row of a panel that does not follow moves the cursor without 
   await ui.press('r');
   expect(frame(ui)).toContain('went beta');
   ui.app.unmount();
+});
+
+test('two plugins claiming one command name: the first runs it, and the clash is said once', async () => {
+  // The bare name is claimed once, as a tool's name is (src/loader/command-claims.ts): the
+  // winner keeps `/command open`, the loser is offered only its namespaced panel form, and
+  // the log says the clash — the model must not be taught a form that runs another plugin.
+  const ran: string[] = [];
+  const pair = (make: Make) => [
+    make('alpha', { name: 'alpha', commands: [{ name: 'open', chat: true, usage: 'open', description: 'Alpha open', run: () => { ran.push('alpha'); } }] } as never),
+    make('beta', { name: 'beta', commands: [{ name: 'open', chat: true, usage: 'open', description: 'Beta open', run: () => { ran.push('beta'); } }] } as never),
+  ];
+  const runner = await bootApp(new ScriptedModel(), 110, 30, pair);
+  await runner.press('F');
+  await runner.type('/command open');
+  await runner.press('return');
+  expect(ran).toEqual(['alpha']);
+  runner.app.unmount();
+  const help = await bootApp(new ScriptedModel(), 200, 30, pair);
+  const said = (help.services as unknown as { log: { read: () => string[] } }).log.read().join('\n');
+  expect(said).toContain('[command] "open" is declared by both alpha and beta — alpha keeps /command open; beta\'s is offered as :beta:open on the command panel');
+  await help.press('F');
+  await help.type('/command');
+  await help.press('return');
+  expect(flat(frame(help))).toContain('plugin commands: /command open (Alpha open)');
+  expect(flat(frame(help))).not.toContain('Beta open');
+  help.app.unmount();
 });
 
 // A brain-only plugin's command, on the real client: the plugin's module is NEVER imported

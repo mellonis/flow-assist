@@ -81,6 +81,7 @@ import { isRemotePlugin, stopRemotePlugin } from '../remote/index.js';
 import { UntrustedPluginError } from '../loader/build.js';
 import { BUILTIN_PLUGINS, createScreens } from './screens.js';
 import { agentPluginsOf } from '../assistant/agent-plugins.js';
+import { commandClaims, commandClashNote } from '../loader/command-claims.js';
 import type { DaemonOnlyCommand } from '../loader/manifest-commands.js';
 import { daemonOnlyCommandNamed, daemonOnlyCommandRoute } from './daemon-commands.js';
 import { outsideWork } from './background-work.js';
@@ -630,6 +631,20 @@ export async function renderApp(
     } }
     : c));
   const commandRegistry = buildCommandRegistry(plugins, hostCommands);
+  // A bare command name is claimed once (src/loader/command-claims.ts): of two plugins
+  // claiming one name the first keeps it, and the clash is said in the log — once, as the
+  // tools' own is, not again at every rebuild.
+  const saidCommandClashes = new Set<string>();
+  const noteCommandClashes = () => {
+    const claims = commandClaims(plugins.flatMap((p) => (p.commands ?? []).filter((c) => c.chat === true).map((c) => ({ plugin: p.name, name: String(c.name ?? '') }))));
+    for (const clash of claims.clashes) {
+      const line = commandClashNote(clash);
+      if (saidCommandClashes.has(line)) continue;
+      saidCommandClashes.add(line);
+      logLine(line);
+    }
+  };
+  noteCommandClashes();
   // A key refused for an action is said once, however often the keys are built again.
   const keyNotes = new Set<string>();
   const keyNote = (line: string) => { if (!keyNotes.has(line)) { keyNotes.add(line); services.log.append(line); } };
@@ -677,6 +692,7 @@ export async function renderApp(
     Object.assign(keys, nextKeys);
     Object.assign(viewRegistry, buildViewRegistry(plugins));
     commandRegistry.splice(0, commandRegistry.length, ...buildCommandRegistry(plugins, hostCommands));
+    noteCommandClashes();
     // The palette follows the config and the mode, not the timing of a plugin's arrival.
     themeModels = buildModels(userTheme, plugins, { pending: late.starting() });
     // A key of a plugin that has joined since is judged now; what was said is not said again.

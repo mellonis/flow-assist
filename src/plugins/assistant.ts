@@ -94,6 +94,7 @@ import { chatToolGroupOf } from '../loader/tools.js';
 import type { ChildSpec } from '../assistant/conversation-types.js';
 import type { HostServices } from '../runtime/services.js';
 import { daemonOnlyCommandNamed, daemonOnlyCommandRoute } from '../runtime/daemon-commands.js';
+import { commandClaims } from '../loader/command-claims.js';
 import { agentCompletions, agentListing, parseSubagentLine, stopTargetIndex, subagentLabel, subagentListing, tellTargetIndex, uniqueLabel } from '../assistant/subagent-command.js';
 
 // Slash-commands of the chat — a single source for runChatCommand and Tab-completion.
@@ -1392,13 +1393,19 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               .filter((c) => !c.name.includes(':'))
               .map((c) => ({ name: c.name.toLowerCase(), cmd: c }));
           const pluginChatCommands = (): Array<{ name: string; cmd: PluginCommand }> => {
-            const taken = new Set<string>(CHAT_COMMANDS);
+            // The bare name is claimed once (src/loader/command-claims.ts): the chat's own
+            // commands and the host's keep their names, and of two plugins claiming one
+            // name the first in load order keeps it — the second is not offered here.
+            const mine = registryChatCommands().filter((c) => c.name.includes(':'));
+            const claims = commandClaims(
+              mine.map((c) => ({ plugin: c.name.slice(0, c.name.lastIndexOf(':')), name: c.name.slice(c.name.lastIndexOf(':') + 1) })),
+              [...CHAT_COMMANDS, ...hostChatCommands().map((h) => h.name)],
+            );
             const out: Array<{ name: string; cmd: PluginCommand }> = [];
-            for (const c of registryChatCommands()) {
-              if (!c.name.includes(':')) continue;
+            for (const c of mine) {
               const bare = c.name.slice(c.name.lastIndexOf(':') + 1).toLowerCase();
-              if (!bare || taken.has(bare)) continue;
-              taken.add(bare);
+              const plugin = c.name.slice(0, c.name.lastIndexOf(':'));
+              if (!bare || claims.winners.get(bare) !== plugin) continue;
               out.push({ name: bare, cmd: c });
             }
             return out;
@@ -3108,7 +3115,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // never sent), a failure the chat's error line, and it may open a panel.
           const runPluginCommand = (name: string, cmd: PluginCommand, arg: string) => {
             setField('');
-            const fail = (e: unknown) => { setError(redactSecrets(`/${name}: ${(e as Error)?.message ?? String(e)}`)); host.notify(); };
+            // A plugin's failure names the class it was typed in (`/command mcp: …`); the
+            // host's own `plugins` command is still its flat `/plugins: …`.
+            const label = cmd.name.includes(':') ? `/command ${name}` : `/${name}`;
+            const fail = (e: unknown) => { setError(redactSecrets(`${label}: ${(e as Error)?.message ?? String(e)}`)); host.notify(); };
             const ctx = {
               surface: 'chat',
               // The command's plugin speaks: its name in front, held while a turn runs.
@@ -3911,8 +3921,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               }
               case 'command': {
                 // The chat's ONE door to a plugin command: `/command <name> [args…]`.
-                // `/name` was that door before and was indistinguishable from the chat's
-                // own commands — the prefix confusion — so it only points here now. A
+                // A flat `/name` is not one of the chat's commands: the default case below
+                // points it here. A
                 // client-loaded command runs through the same code the flat form used
                 // (`runPluginCommand`, byte for byte); a brain-only one says where it
                 // lives; an unknown name and a bare `/command` get the list, in this form.

@@ -55,10 +55,9 @@ test('the model\'s list caps the screens and tools of a line, and the whole bloc
 });
 
 // The model's command list (src/runtime/screens.ts, `commandsBlockOf`): a plugin command's
-// REAL form — `:name` on the `:` line, `/name` in the chat when it is marked for the chat —
-// and, for a brain-only plugin, no form at all. That plugin's `run` closes over what the
-// daemon holds; the model used to name `/mcp` (the `## Screens` header did), the person
-// typed it, and got `unknown command /mcp`.
+// REAL form — `/command <name>` in the chat when the command is marked for it, `:name` on
+// the command panel — and, for a brain-only plugin, no form at all: its `run` closes over
+// what the daemon holds, and no screen here can call it.
 test('the model\'s Command block names a plugin command\'s real form, and gives a brain-only one none', () => {
   const plugins = [
     { name: 'tracker', commands: [{ name: 'open', usage: 'open <what>', description: 'open a board or card', chat: true }] },
@@ -83,6 +82,20 @@ test('the model\'s Command block names a plugin command\'s real form, and gives 
   expect(block).not.toContain('`:mcp`');
   expect(block).not.toContain('`/mcp`');
   expect(block).not.toContain('hidden');
+});
+
+test('the model\'s Command block claims a bare name once and names the clash', () => {
+  const plugins = [
+    { name: 'alpha', commands: [{ name: 'open', usage: 'open <what>', description: 'Alpha open', chat: true }] },
+    { name: 'beta', commands: [{ name: 'open', usage: 'open <what>', description: 'Beta open', chat: true }] },
+  ];
+  const block = mk(() => plugins).s.promptBlock();
+  // The first claimant keeps the chat class and the bare panel form.
+  expect(block).toContain('- alpha:open — `/command open [args]` in the chat, `:open` on the command panel — `open <what>` — Alpha open');
+  // The second is reachable only by its namespaced panel form, and the line says whose
+  // the bare name is — the same rule the tools' own name clash follows.
+  expect(block).toContain("- beta:open — `:beta:open [args]` on the command panel (the bare `:open` is alpha's) — `open <what>` — Beta open");
+  expect(block).not.toContain('`/command open [args]` in the chat, `:open` on the command panel — `open <what>` — Beta open');
 });
 
 test('a plugin with no commands adds no Command block', () => {

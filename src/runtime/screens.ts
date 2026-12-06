@@ -14,8 +14,8 @@
 // the model (`ui_open(plugin)`, the core tool, an entry screen with no params). The
 // rules hold for both:
 // - only a screen a loaded plugin declared, of a plugin the person trusts and has not
-//   disabled — never one of the host's own panels (`:plugins`, `/mcp`, the session
-//   picker, settings, the help, the log), which are the person's to open;
+//   disabled — never one of the host's own panels (`:plugins`, the session picker,
+//   settings, the help, the log), which are the person's to open;
 // - never over the person's typing — the chat's field holding a draft, the `:` line open
 //   — or over a y/n or question waiting for them: the open waits for the turn's end
 //   (for the chat to be free, outside a turn), and the answer says so at once — a tool
@@ -34,6 +34,7 @@ import { toolArgsError } from '../assistant/tool-args.js';
 import { sanitizeGroupDescription } from '../assistant/tool-loading.js';
 import { cutStep } from '../cells.js';
 import { parseScreenId } from './screen-id.js';
+import { commandClaims } from '../loader/command-claims.js';
 import { inBackgroundWork, inUnattachedWork, workOwner, type WorkOwner } from './background-work.js';
 
 // One screen as a plugin declares it.
@@ -255,15 +256,28 @@ function screensBlockOf(d: ScreenRuleDeps & { keys: Record<string, string[]> }):
 function commandsBlockOf(d: ScreenRuleDeps): string {
   const { usable } = screenRules(d);
   const lines: string[] = [];
+  // A bare name is claimed once (src/loader/command-claims.ts): the first plugin in load
+  // order keeps `/command <name>` and `:name`; a later claimant is offered only its own
+  // namespaced panel form, and its line says whose the bare name is. The chat's list and
+  // the log's note read the same rule.
+  const claimable = d.plugins.filter((p) => usable(p) && !p.brainOnly).flatMap((p) => (p.commands ?? []).map((c) => ({ plugin: p.name, name: c.name })));
+  const { winners } = commandClaims(claimable);
   for (const p of d.plugins) {
     if (!usable(p) || !p.commands?.length) continue;
     for (const c of p.commands) {
       const what = [c.usage ? `\`${c.usage}\`` : '', c.description ?? ''].filter(Boolean).join(' — ');
-      lines.push(p.brainOnly
-        ? `- ${p.name}:${c.name} — daemon-only; the person's screen cannot run it${what ? ` (${what})` : ''}`
-        : c.chat
-          ? `- ${p.name}:${c.name} — \`/command ${c.name} [args]\` in the chat, \`:${c.name}\` on the command panel${what ? ` — ${what}` : ''}`
-          : `- ${p.name}:${c.name} — \`:${c.name} [args]\` on the command panel${what ? ` — ${what}` : ''}`);
+      if (p.brainOnly) {
+        lines.push(`- ${p.name}:${c.name} — daemon-only; the person's screen cannot run it${what ? ` (${what})` : ''}`);
+        continue;
+      }
+      const owner = winners.get(String(c.name ?? '').toLowerCase());
+      if (owner !== p.name) {
+        lines.push(`- ${p.name}:${c.name} — \`:${p.name}:${c.name} [args]\` on the command panel (the bare \`:${c.name}\` is ${owner ?? 'another plugin'}'s)${what ? ` — ${what}` : ''}`);
+        continue;
+      }
+      lines.push(c.chat
+        ? `- ${p.name}:${c.name} — \`/command ${c.name} [args]\` in the chat, \`:${c.name}\` on the command panel${what ? ` — ${what}` : ''}`
+        : `- ${p.name}:${c.name} — \`:${c.name} [args]\` on the command panel${what ? ` — ${what}` : ''}`);
     }
   }
   if (!lines.length) return '';
