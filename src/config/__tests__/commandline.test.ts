@@ -136,6 +136,14 @@ test('one candidate left to complete opens the list; a held one or none does not
   expect(openList('', newListState(), c)).toBeNull();
 });
 
+test('a `config get` key typed in full is listless, its prefix one row', () => {
+  const at = (text: string) => openList(text, newListState(), (t) => completeCommand(t, BASE_COMMANDS, { cache: { enabled: true } }));
+  // The line holds its only candidate whole — nothing to choose and nothing to
+  // complete — while the key left to type is one row.
+  expect(at('config get cache.enabled')).toBeNull();
+  expect(at('config get cache.enab')).toMatchObject({ total: 1, selected: 'cache.enabled', height: 1 });
+});
+
 test('up and down move the selection and wrap; the inline rest follows it', () => {
   const c = many(3);
   const st = newListState();
