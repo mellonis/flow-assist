@@ -222,6 +222,10 @@ test('/new with a shell running asks stop / keep running: Esc stays, k leaves it
   expect(frameOf(ui)).toContain('sh-1 · sleep 60 running');
   expect(frameOf(ui)).toContain('s stop');
   expect(frameOf(ui)).toContain('k keep running');
+  // The question is a strip over the chat's bottom, not a takeover of the screen: what
+  // the session said stays on screen above it, so being asked never reads as an emptied
+  // chat.
+  expect(frameOf(ui)).toContain('A answer.');
   await ui.press('escape');
   await settle(3);
   expect(frameOf(ui)).not.toContain('Background shells are running');

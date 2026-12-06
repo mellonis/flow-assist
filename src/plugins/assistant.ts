@@ -2488,6 +2488,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               };
               openPanel({
                 title: 'Background shells are running — stop them, or keep them running?',
+                // A strip over the chat's bottom: the session the person is about to leave
+                // stays on screen above the question, so being asked never reads as an
+                // emptied chat.
+                look: 'bottom',
                 follow: true,
                 rows: () => running.map((j) => ({ id: j.id, text: `${j.id} · ${j.command.replace(/\s+/g, ' ').slice(0, 80)} running`, detail: formatDuration(j.ms) })),
                 keys: [
