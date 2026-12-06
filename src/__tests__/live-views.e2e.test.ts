@@ -26,6 +26,15 @@ async function openStretch(ui: Ui) {
   if (at >= 0) await click(ui, at);
 }
 
+// The pickup: a restart's first chat is CLEAN and `/resume 1` is how the saved session
+// reaches the screen again. (The old truth these pins stood on: the restart's first
+// chat WAS the saved session, back on screen by itself.)
+const pickUp = async (ui: Ui) => {
+  await ui.type('/resume 1'); // this fixture holds one session
+  await ui.press('return');
+  await settle(6);
+};
+
 async function running(command: string) {
   const model = new ScriptedModel();
   model.script([{ tool: 'run_command', args: { command } }], [{ text: 'Done.' }]);
@@ -371,6 +380,7 @@ test('a session keeps what a view IS, not how it was drawn, and a restart draws 
   const again = await bootApp(new ScriptedModel(), 100, 24, undefined, { sessions: { dir } });
   await settle(6);
   await again.press('F');
+  await pickUp(again);
   await settleUntil(() => again.backend.lastFrame.includes('+ 1 command'));
   await openStretch(again);
   await settleUntil(() => /echo saved · ✓ (?:<1s|\d+s)/.test(again.backend.lastFrame));
@@ -404,6 +414,7 @@ test('a view with an unknown kind is drawn as a fallback line, never a "Cannot u
     const ui = await bootApp(new ScriptedModel(), 100, 24, undefined, { sessions: { dir } });
     await settle(6);
     await ui.press('F');
+    await pickUp(ui);
     await settleUntil(() => ui.backend.lastFrame.includes('▸ gone:card'));
     expect(ui.backend.lastFrame).toContain('▸ gone:card');
     // The line is written to the log, off the render path.

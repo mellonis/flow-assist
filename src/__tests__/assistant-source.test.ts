@@ -31,11 +31,15 @@ test('the screen names no conversation or registry, reads no live state, and hol
 });
 
 test('a switch opens the session on the brain and shows the handle it adopts', () => {
-  // `/resume`, the picker and the start-up continue all take the brain's open; the one
-  // way a conversation reaches the screen is the handle's own show.
-  expect(code).toContain('client.openSession(last.id)');
+  // `/resume` and the picker take the brain's open; the one way a conversation reaches
+  // the screen is the handle's own show. (The old truth: a start-up continue was a
+  // third way — `client.openSession(last.id)` — and is gone by design; a fresh run's
+  // first chat is clean, and the old sessions are picked deliberately.)
   expect(code).toContain('client.openSession(id)');
   expect(code).toContain('void next.show()');
+  // One door only: every open goes through the screen's own `openSession`, so both
+  // ways in adopt the handle the brain hands over.
+  expect(code.match(/client\.openSession\(/g)).toHaveLength(1);
 });
 
 test('the session list and its records are the brain\'s: the screen never lists or deletes them', () => {

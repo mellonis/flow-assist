@@ -91,6 +91,11 @@ test('the loaded set survives a restart and is emptied by /clear', async () => {
   model.script([{ text: 'Still here.' }], [{ text: 'Fresh.' }]);
   const two = await boot(model, { dir });
   await two.press('F');
+  // The old truth: the restart's first chat WAS the saved session — the loaded set with
+  // it, no question asked. Now `/resume 1` picks it up and the set comes with it.
+  await two.type('/resume 1');
+  await two.press('return');
+  await settle(6);
   await ask(two, model, 'and now?', 1);
   expect(toolNames(sent(model, 0))).toEqual(expect.arrayContaining(['notes_read', 'notes_count']));
 
