@@ -81,7 +81,7 @@
 - [ ] **Step 1: Write the failing test** (`subagent-wake.rig.test.ts`): (a) a person's `receive` into a sleeping subagent yields a result in the session's inbox (`◆` delivery data), not just `answerPending`; (b) a task with a finished child: the child's result lands in the task and a later `tell` turn reports it upward; (c) a wake answer addressed to an owner that is itself sleeping waits in the owner's inbox and lands at its next turn end (never starts a turn during another turn — assert no `send` while `busy`).
 - [ ] **Step 2: Run to verify FAIL.**
 - [ ] **Step 3: Implement** per the Interfaces block; the delivery keeps `quiet: false`/`true` semantics of the first result and the fixture frames unchanged.
-- [ ] **Step 4: Run** — new tests PASS; `bun test src/__tests__/subagent-stays.rig.test.ts src/__tests__/subagent-wait.rig.test.ts` PASS (the pinned "a later answer stays" assertions flip to the new rule; each flip named in the commit message).
+- [ ] **Step 4: Run** — new tests PASS; `bun test src/__tests__/subagent-stays.rig.test.ts src/__tests__/subagent-wait.rig.test.ts` PASS (the pinned "a later answer stays" assertions flip to the new rule; each flip named in the commit message). Also flip here the fixtures deferrred to this task by Task 2's review: the `task-home` routing and `leave-busy` suites (+ their error) — each named in the commit message.
 - [ ] **Step 5: Commit** — `git commit -m "children: a wake turn answers upward, and a task hears its own"`.
 
 ### Task 4: The `subagent` tool verbs
@@ -136,7 +136,7 @@
 - [ ] **Step 1: Write the failing test** (`sleeping-persistence.test.ts`): (a) a session with two sleeping children and one queued message each round-trips `saveSession`/load — labels, kinds, `by`, the message history and the queues survive, and `receive` wakes exactly one; a second saved session carries none of these children; (b) `quiescent` is true with only sleeping children; (c) label `"line1\nline2"` round-trips as one field (no injection into the state file).
 - [ ] **Step 2: Run to verify FAIL.**
 - [ ] **Step 3: Implement** — the `SavedChild` shape wired through the existing snapshot/restore paths; the busy/quiescent clauses per Global Constraints.
-- [ ] **Step 4: Run** — new tests PASS; `bun test src/assistant/__tests__/conversation-session.test.ts src/assistant/__tests__/sessions*` (the suites that exist beside them) green.
+- [ ] **Step 4: Run** — new tests PASS; `bun test src/assistant/__tests__/conversation-session.test.ts src/assistant/__tests__/sessions*` (the suites that exist beside them) green; the `headless-session` fixtures deferrred here by Task 2's review flip with the `quiescent` clause — each named in the commit message.
 - [ ] **Step 5: Commit** — `git commit -m "sessions: a sleeping child is saved with its session"`.
 
 ### Task 7: Docs, CHANGELOG, the rulebook
