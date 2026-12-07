@@ -40,7 +40,7 @@ import type { ViewRecord } from './views.js';
 import type { ToolDef } from '../loader/tools.js';
 import { workspaceFor } from './workspace.js';
 import { asBackgroundWork, asConversationWork, asForegroundWork, outsideWork, workOwner } from '../runtime/background-work.js';
-import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, pluginItem, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type InteractiveRun, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type SendOptions, type TurnEnd, type TreeNode, type ViewPort, type WriteOrigin } from './conversation-types.js';
+import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, pluginItem, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type InteractiveRun, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type ReceiveFrom, type SendOptions, type TurnEnd, type TreeNode, type ViewPort, type WriteOrigin } from './conversation-types.js';
 import { outcomeInput } from './outcome.js';
 import { verdictOf, type RecordedVerdict } from './reviews.js';
 import {
@@ -1008,34 +1008,38 @@ export class Conversation {
   // `started`: it was idle, and a turn begins; `queued`: it works, and the text reaches it
   // at its next boundary; otherwise why it takes nothing. A child takes the person's words
   // as theirs and its parent model's as the model's (`'model'`, delivered `steered` with
-  // the frame naming the model as the author — never the person's); every other voice is
-  // outside data and is refused here.
-  receive(text: string, origin: WriteOrigin | 'model' = 'person'): { sent: 'started' | 'queued' } | { refused: string } {
+  // the frame naming the model as the author — never the person's); a `{ sibling }` writer
+  // is another child of that model, whose words arrive under its own frame
+  // (`«<label>» says: …`, `frameSteered`) and never read as the person's. Every other
+  // voice is outside data and is refused here (`WriteOrigin` keeps its refusals).
+  receive(text: string, from: ReceiveFrom | WriteOrigin = 'person'): { sent: 'started' | 'queued' } | { refused: string } {
     const q = text.trim();
     if (!q) return { refused: 'nothing to send' };
     if (this.kind === 'session') {
       if (this.isClosed) return { refused: 'the session has stopped' };
-      if (origin === 'model-shell') return { refused: 'a model-run process cannot write as the person — post the data instead' };
-      if (origin !== 'person') return { refused: 'only the person resumes a session — post outside data instead' };
+      if (from === 'model-shell') return { refused: 'a model-run process cannot write as the person — post the data instead' };
+      if (from !== 'person') return { refused: 'only the person resumes a session — post outside data instead' };
       // The record says which origin wrote, and what happened to the write: a queued one
       // says so, and nothing is written before the queue or the turn has taken it.
       if (this.busy) {
         this.enqueue(q);
-        this.noteRow(`asked to resume from outside (origin: ${origin}) — queued`);
+        this.noteRow(`asked to resume from outside (origin: ${from}) — queued`);
         return { sent: 'queued' };
       }
       void this.send(q);
-      this.noteRow(`asked to resume from outside (origin: ${origin})`);
+      this.noteRow(`asked to resume from outside (origin: ${from})`);
       return { sent: 'started' };
     }
     if (!this.staying) return { refused: `${this.label} takes no messages — only a started child does` };
     if (this.isClosed) return { refused: `${this.label} is closed — it takes no more messages` };
-    if (origin !== 'person' && origin !== 'model') return { refused: 'outside data is posted to a session — a child takes the person\'s words or its parent model\'s' };
-    if (origin === 'model' && this.spawnedBy !== 'model') return { refused: `the model does not tell ${this.label} — the person started it` };
-    // The model's words go out `steered`, framed with the model as their author; the
-    // person's go as their own, with nothing around them.
-    const opts = origin === 'model' ? { steered: true, origin: 'model' as const } : undefined;
-    if (!this.idleNow) { this.enqueue(q, origin === 'model' ? 'model' : 'person'); return { sent: 'queued' }; }
+    const sender = typeof from === 'object' && from !== null ? from : null;
+    if (!sender && from !== 'person' && from !== 'model') return { refused: 'outside data is posted to a session — a child takes the person\'s words or its parent model\'s' };
+    if (from === 'model' && this.spawnedBy !== 'model') return { refused: `the model does not tell ${this.label} — the person started it` };
+    // The words go out in their writer's voice: the model's `steered` with the frame naming
+    // the model as the author, a sibling's `steered` under its own `«<label>» says: …` —
+    // the person's words alone go as their own, with nothing around them.
+    const opts = from === 'model' ? { steered: true, origin: 'model' as const } : sender ? { steered: true, from: sender } : undefined;
+    if (!this.idleNow) { this.enqueue(q, sender ?? (from === 'model' ? 'model' : 'person')); return { sent: 'queued' }; }
     if (!this.resume) return { refused: `${this.label} cannot start a turn` };
     this.idleNow = false;
     this.parent?.treeChanged(this.parent);
@@ -1551,7 +1555,13 @@ export class Conversation {
       // A message that sat in its queue reaches it framed as written while the turn that just
       // ended ran (`frameSteered`, previous-turn variant) — in its author's words; rows and
       // journal keep the text. What waits in its inbox lands as rows just ahead of that turn.
-      if (next !== null) { child.landInboxAhead(); child.resume?.(next.text, { options: { steered: true, ...(next.by === 'model' ? { origin: 'model' as const } : {}) } }); }
+      if (next !== null) {
+        child.landInboxAhead();
+        // The frame is the author's: the model's words are named as the model's, a
+        // sibling's as that child's (`«<label>» says: …`), and the person's own stay bare.
+        const who = typeof next.by === 'object' && next.by !== null ? { from: next.by } : next.by === 'model' ? { origin: 'model' as const } : {};
+        child.resume?.(next.text, { options: { steered: true, ...who } });
+      }
       else if (!child.takeInbox(ok ? 'turn' : 'rows', true)) child.rest();
     };
     // The answer of a turn goes to `home` as this child's result: the first answer, and a
@@ -2439,7 +2449,22 @@ export class Conversation {
   // ⏎ while an answer is coming: queued instead of dropped. A parent model's words to its
   // child are queued the same way, with their author kept (`by`) so the frame at the
   // delivery never reads them as the person's.
-  enqueue(text: string, by?: 'person' | 'model'): void { this.queue.push({ text, ...(by ? { by } : {}) }); this.syncQueue(); }
+  enqueue(text: string, by?: ReceiveFrom): void { this.queue.push({ text, ...(by ? { by } : {}) }); this.syncQueue(); }
+
+  // ── the sibling channel's spin cap (`SIBLING_SEND_MAX`)
+  // How many `tell(from)` sends one child made in the turn now running: the count is this
+  // conversation's own (never module state) and a turn of it starts it clean. The sender
+  // is counted by its node key — labels repeat.
+  private siblingSends: { turn: number; counts: Map<string, number> } = { turn: -1, counts: new Map() };
+  siblingSendCount(key: string): number {
+    if (this.siblingSends.turn !== this.turn) this.siblingSends = { turn: this.turn, counts: new Map() };
+    return this.siblingSends.counts.get(key) ?? 0;
+  }
+  // One accepted message more from the sender `key`.
+  countSiblingSend(key: string): void {
+    if (this.siblingSends.turn !== this.turn) this.siblingSends = { turn: this.turn, counts: new Map() };
+    this.siblingSends.counts.set(key, (this.siblingSends.counts.get(key) ?? 0) + 1);
+  }
   // ↑ on an empty field: the last queued message back for editing; null with none.
   takeBackLast(): string | null {
     const last = this.queue.pop();

@@ -36,7 +36,7 @@ import { SKILL_TOOL } from './skill-file.js';
 import { absentGroupsNote, agentAutoMode, agentRef, agentToolGroups, maxAutoOf } from './agent-start.js';
 import { RESTART_NOTE, type ConfigChange } from '../config/load.js';
 import { keyGlyph } from '../playback/keys.js';
-import { answerAt, frameItem, frameSteered, type ChatMsg, type ChildControl, type ChildSpec, type ConversationKind, type InboxItem, type OutcomeInput, type PendingConfirm, type Queued, type SendOptions } from './conversation-types.js';
+import { answerAt, frameItem, frameSteered, SIBLING_SEND_MAX, type ChatMsg, type ChildControl, type ChildSpec, type ConversationKind, type InboxItem, type OutcomeInput, type PendingConfirm, type Queued, type SendOptions } from './conversation-types.js';
 import type { Conversation } from './conversation.js';
 
 // A plain object holding every enumerable service, inherited ones included.
@@ -138,13 +138,28 @@ export function childControlOf(c: Conversation): ChildControl {
   return {
     list: () => rows(),
     stop: (target) => own(target, (n) => (n.stopSubtree('subagent stop', 'model') ? 'stopped' : `«${at(n.label)}» is closed — nothing to stop`)),
-    tell: (target, text) => own(target, (n) => {
-      const sent = n.receive(text, 'model');
-      if ('refused' in sent) return sent.refused;
-      return sent.sent === 'started'
-        ? `told «${at(n.label)}» — the message wakes it; a message is answered at the child's turn end`
-        : `told «${at(n.label)}» — queued while it works, reached at its turn end`;
-    }),
+    tell: (target, text, from) => {
+      // `from` names the SENDER: one of the model's own children (node key or unambiguous
+      // label). Messaging is not control — a name that is none of the model's own is
+      // refused naming why — and `SIBLING_SEND_MAX` bounds one sender per turn.
+      let sender: { key: string; label: string } | null = null;
+      if (from !== undefined && from.trim()) {
+        const found = find(from);
+        if (found === 'unknown') return `no child of yours is named «${at(from)}»`;
+        if (found === 'many') return `two children of yours are named «${at(from)}» — name the sender by its node key`;
+        if (found.spawnedBy !== 'model') return `«${at(found.label)}» is the person's — its words are not yours to send`;
+        if (c.siblingSendCount(found.key) >= SIBLING_SEND_MAX) return `«${at(found.label)}» already sent ${SIBLING_SEND_MAX} messages this turn`;
+        sender = { key: found.key, label: at(found.label) };
+      }
+      return own(target, (n) => {
+        const sent = n.receive(text, sender ? { sibling: sender.label } : 'model');
+        if ('refused' in sent) return sent.refused;
+        if (sender) c.countSiblingSend(sender.key);
+        return sent.sent === 'started'
+          ? `told «${at(n.label)}» — the message wakes it; a message is answered at the child's turn end`
+          : `told «${at(n.label)}» — queued while it works, reached at its turn end`;
+      });
+    },
     close: (target) => own(target, (n) => {
       const done = n.closeSubtree('model');
       return 'refused' in done ? done.refused : 'closed';
@@ -399,7 +414,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // Only a message from the field touches the field's history walk: a follow-up
   // turn for the inbox leaves whatever is being typed, or recalled, as it is — and a
   // pipeline's own leg never becomes a line the person can walk back to.
-  if (!opts.fromInbox && !opts.hostAsk && !opts.origin) pushHistory(c.prompts, q);
+  if (!opts.fromInbox && !opts.hostAsk && !opts.origin && !opts.from) pushHistory(c.prompts, q);
   // The images the text names, in the order it names them. A background result
   // is the model's writing and carries none.
   const images = opts.fromInbox || opts.hostAsk || !shape.images ? [] : imagesInText(q, c.images);
@@ -407,7 +422,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // out as its own turn after the turn it was written during is framed as written while that
   // turn ran (`frameSteered`), in the words of whoever wrote it. The screen row and the
   // journal row below keep its plain text.
-  const asked: ChatMessage = { role: 'user', content: opts.skill ? opts.skill.framed : opts.steered ? frameSteered(q, true, opts.origin === 'model' ? 'model' : 'person') : opts.fromInbox ? opts.framed ?? q : q, ...(opts.skill ? { skill: opts.skill.id } : {}), ...(opts.preloaded?.length ? { skills: [...opts.preloaded] } : {}), ...(images.length ? { images } : {}) };
+  const asked: ChatMessage = { role: 'user', content: opts.skill ? opts.skill.framed : opts.steered ? frameSteered(q, true, opts.from ?? (opts.origin === 'model' ? 'model' : 'person')) : opts.fromInbox ? opts.framed ?? q : q, ...(opts.skill ? { skill: opts.skill.id } : {}), ...(opts.preloaded?.length ? { skills: [...opts.preloaded] } : {}), ...(images.length ? { images } : {}) };
   apiMsgs.push(asked);
   // What goes to the provider: every image of the history as a part — read now,
   // not kept in the history, which holds its ref.

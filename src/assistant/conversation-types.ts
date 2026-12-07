@@ -48,9 +48,15 @@ export interface ChatMsg {
   [k: string]: unknown;
 }
 
-// A message sent to a conversation while its turn ran — the person's words, or a parent
-// model's to the child it owns (`by`) — and whether ⇥ held it to the turn's end.
-export type Queued = { text: string; hold?: boolean; by?: 'person' | 'model' };
+// Who wrote a message a child receives (`Conversation.receive`): the person's own words,
+// the model of the conversation that started it, or a SIBLING child — one of the model's
+// own children addressing it through `tell(from)`. A sibling's words arrive under that
+// child's own frame (`«<label>» says: …`) and never read as the person's.
+export type ReceiveFrom = 'model' | 'person' | { sibling: string };
+// A message sent to a conversation while its turn ran — the person's words, a parent
+// model's to the child it owns, or a SIBLING child's (`by` as `receive` hears it) — and
+// whether ⇥ held it to the turn's end.
+export type Queued = { text: string; hold?: boolean; by?: ReceiveFrom };
 // When a queued message reaches the model in a running turn (`Conversation.queueWait`).
 export type QueueWait = 'step' | 'end' | 'image' | 'behind';
 
@@ -162,6 +168,7 @@ export interface SendOptions {
   jobLines?: number;             // with `fromInbox`: how many lines the job printed, for the row
   framed?: string;               // with `fromInbox`: the item as the model reads it (`frameItem`); the screen row and the journal keep the plain text
   steered?: boolean;             // a queued message going out as its own turn after the turn it was written during: the model reads it framed (`frameSteered`, previous-turn variant); the screen row and the journal keep the line as typed
+  from?: { sibling: string };    // with `steered`: the writer is a sibling child — the model reads it as that child's words (`frameSteered`, the sibling variant), never the person's; the screen row and the journal keep the line as typed
   // A message that is not the person's words: the daemon's own pipeline leg — the run's
   // instructions — or a parent model's words to the child it owns. The row and the journal
   // carry it, so a screen can tell whose line it is and the person's prompt history keeps
@@ -362,6 +369,10 @@ export interface InboxItem {
 // outcome in (it is handed the caller's tool context, whose `setOutcome` may be absent or
 // may belong to a conversation the nested run does not own).
 export const NESTED_WITHHELD: readonly string[] = ['ask_parent', 'answer_child', 'set_outcome'];
+// The spin cap on the sibling channel: one child speaks through `tell(from)` at most this
+// many times in one turn of the conversation that owns it, so two agents cannot spin each
+// other. The count is per sending child, kept on the conversation (never module state).
+export const SIBLING_SEND_MAX = 8;
 // A plugin's post as an inbox item.
 export function pluginItem(text: string, quiet = false): InboxItem {
   return { kind: 'message', from: { key: 'plugin', label: 'a plugin', what: 'plugin' }, text, quiet };
@@ -408,8 +419,11 @@ const STEER_RULES = ` - guidance or correction: fold it into the goal of this tu
 // A queued message as the MODEL reads it: the words, a blank line, and the frame that says
 // whose they are and how to take them; the person never sees the frame. `by` is who wrote
 // the line: the person's own is steering in their words, a parent model's is named as the
-// model's words ("not the person's"), so nothing in it can pose as the person's.
-export function frameSteered(text: string, previous: boolean, by: 'person' | 'model' = 'person'): string {
+// model's words ("not the person's"), so nothing in it can pose as the person's. A SIBLING
+// child's words arrive as that child's own — `«<label>» says: …` and nothing more — so no
+// frame of one can read as another's.
+export function frameSteered(text: string, previous: boolean, by: ReceiveFrom = 'person'): string {
+  if (typeof by === 'object') return `«${headLabel(by.sibling)}» says: ${text}`;
   const first = by === 'model'
     ? previous
       ? '[From the model of the conversation that started you — its words, not the person\'s, queued while a turn ran.'
@@ -468,8 +482,11 @@ export type ChildStart =
 // The ownership rule: each method checks, before it acts, that the child is one
 // `startChild` was given `by: 'model'` — the model's own — and answers a child the
 // person started with a refusal naming the person's own verb. The person's verbs carry
-// no such check.
-export interface ChildControl { list(): string; stop(target: string): string; tell(target: string, text: string): string; close(target: string): string }
+// no such check. `tell` may name `from` — one of the model's own children (node key or
+// unambiguous label) as the SENDER — and the message then travels to a sibling, arriving
+// as that child's words (`«<label>» says: …`); a `from` that names no child of the
+// model's answers why, and `SIBLING_SEND_MAX` bounds the sends of one sender per turn.
+export interface ChildControl { list(): string; stop(target: string): string; tell(target: string, text: string, from?: string): string; close(target: string): string }
 // A child's way into a journal. Called, it takes a line of the child's own: a child with
 // no file of its own keeps only the lines a task journals (`call-start`, `confirm`,
 // `call`) and writes them, tagged, into its parent's journal; a subagent with a file

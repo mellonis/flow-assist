@@ -80,9 +80,10 @@ export const KEEP_MESSAGES = 400;
 export const KEEP_SESSIONS = 50;
 
 // A message waiting in a saved child's queue (`Queued` as the live queue keeps it): the
-// words and WHO wrote them — the wake reads the line under that author's frame. `hold` is
-// deliberately not persisted: the wake drains one entry per turn whatever the hold was.
-export type SavedQueued = { text: string; by: 'person' | 'model' };
+// words and WHO wrote them — the wake reads the line under that author's frame, and a
+// sibling's stays that child's words. `hold` is deliberately not persisted: the wake drains
+// one entry per turn whatever the hold was.
+export type SavedQueued = { text: string; by: 'person' | 'model' | { sibling: string } };
 
 // A child asleep under its session (`Session.children`), as the file keeps it: what it
 // was started to do, who started it, the model history of its work — the same message
@@ -478,17 +479,19 @@ export function normalizeParts(messages: unknown[]): Record<string, unknown>[] {
 
 // A queued entry as the file keeps it (`SavedQueued`): `{ text, by }` as the live queue
 // keeps it, or the bare string an older file wrote (what its reader made of it: the
-// person's words). `by === 'model'` reads `model`; EVERYTHING else reads `person` —
-// mirroring the live drain's own `next.by === 'model' ? … : person` and the narrow
-// ownership note below: an unknown word person-frames, which stops the accident of the
-// model's words posing as the person's (a hand-edited file is the standing "stops the
-// accident, not the forger" caveat).
+// person's words). `by === 'model'` reads `model`, a `{ sibling }` keeps its sender under
+// that child's own frame, EVERYTHING else reads `person` — mirroring the live drain's own
+// frame choice and the narrow ownership note below. The sibling shape is what keeps a
+// sibling's words off the person's frame on the wake; an unknown word still person-frames
+// (a hand-edited file is the standing "stops the accident, not the forger" caveat).
 const queuedRead = (v: unknown): SavedQueued | null => {
   if (typeof v === 'string') return { text: v, by: 'person' };
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const o = v as Record<string, unknown>;
   if (typeof o.text !== 'string') return null;
-  return { text: o.text, by: o.by === 'model' ? 'model' : 'person' };
+  if (o.by === 'model') return { text: o.text, by: 'model' };
+  const sib = o.by && typeof o.by === 'object' && !Array.isArray(o.by) ? (o.by as { sibling?: unknown }).sibling : undefined;
+  return { text: o.text, by: typeof sib === 'string' ? { sibling: sib } : 'person' };
 };
 
 // A saved child as the file keeps it (`SavedChild`), one level of the tree at a time: a
