@@ -1115,7 +1115,7 @@ export class LocalBrainClient implements BrainClient {
 
   private heldLive(c: Conversation, verb: 'moved' | 'deleted'): string {
     const name = `"${c.title || c.sessionId}"`;
-    return `${name} is still open here — it cannot be ${verb} until it is put away (when its turn, its children and its background shells have ended, and any subagent you started is stopped)`;
+    return `${name} is still open here — it cannot be ${verb} until its work has ended`;
   }
 
   private sessionRefusal(verb: string, info: SessionInfo, outcome: string): string {

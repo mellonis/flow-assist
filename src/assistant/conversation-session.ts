@@ -7,8 +7,8 @@ import { confirmFor, type ConfirmWrite } from './confirm-policy.js';
 import { appendJournal, callEndEvent, callStartEvent, readJournal, readJournalSince, rowOf, type JournalEvent } from './journal.js';
 import { createRecallState, saveRecallState } from './recall.js';
 import {
-  SESSION_VERSION, acquireLock, journalPath, newSessionId, projectHome, projectOf, releaseLock, saveSession,
-  sessionFingerprint, sessionFingerprintsEqual, sessionTitle, subJournalPath, type Session, type SessionFingerprint,
+  SESSION_VERSION, acquireLock, childRead, journalPath, newSessionId, projectHome, projectOf, releaseLock, saveSession,
+  sessionFingerprint, sessionFingerprintsEqual, sessionTitle, subJournalPath, type SavedChild, type Session, type SessionFingerprint,
 } from './sessions.js';
 import { retryWait } from './conversation-turn.js';
 import { emptyProject } from './project-instructions.js';
@@ -17,7 +17,7 @@ import { autoRestored } from './auto.js';
 import { shellAutoRun, shellRoots } from './shell.js';
 import { stripToolMarkup } from './tool-markup.js';
 import type { ChatMessage } from './agent.js';
-import { NESTED_WITHHELD, type ChatMsg } from './conversation-types.js';
+import { NESTED_WITHHELD, type ChatMsg, type ChildSpec } from './conversation-types.js';
 import type { Conversation } from './conversation.js';
 
 // The fingerprint of a session nothing has been read or written for yet — the value
@@ -90,6 +90,55 @@ export function releaseLockOf(c: Conversation): void {
   if (home && c.sessionId) releaseLock(home, c.sessionId, c.deps.lockToken);
 }
 
+// The children a save writes (`Session.children`): each direct child whose whole subtree
+// sleeps, as the file's `SavedChild` — its task, its owner, the model history its next
+// turn replays and the messages waiting in its queue. A child whose subtree RUNS is
+// mid-work state between one round and the next: nothing in a file can claim its run,
+// and a save that parked it mid-turn would lie. Such a child keeps the save honest by
+// staying out of it — the park save never sees one (`quiescent`, ../registry.ts).
+export function savedChildren(c: Conversation): SavedChild[] {
+  const out: SavedChild[] = [];
+  for (const child of c.children) {
+    if (!child.idle || child.hasWorkingChildren) continue;
+    out.push({
+      key: child.key,
+      label: child.label,
+      kind: child.kind as SavedChild['kind'],
+      by: child.spawnedBy ?? 'model',
+      task: child.task,
+      ...(child.model ? { model: child.model } : {}),
+      queue: child.queue.map((q) => q.text),
+      messages: child.api.slice(),
+    });
+  }
+  return out;
+}
+
+// The sleeping children a session was saved with, rebuilt under the restored
+// conversation: each is started asleep through the child machinery (`startChild`) with
+// what the file kept — its task, its model, its model history and the messages waiting in
+// its queue — and a message then wakes one (./conversation.ts, `receive`). The rebuilt
+// children are counted as any sleeping ones: the cap reads the live set, so a load makes
+// no room a start never had. A row the host refuses to start (the depth or the cap) is
+// not rebuilt for half its state and is said in the log; nothing claims it. A
+// conversation that already holds children keeps them — one child set per conversation,
+// never a merge of two.
+function restoreChildren(c: Conversation, saved: readonly SavedChild[] | undefined): void {
+  if (!saved?.length || c.children.size) return;
+  for (const row of saved) {
+    // Every row is read as the file's is: a `Session` the caller built by hand is
+    // checked the same way a state file is.
+    const ok = childRead(row);
+    if (!ok) continue;
+    const spec: ChildSpec = { kind: ok.kind, label: ok.label, prompt: ok.task, by: ok.by, ...(ok.model ? { model: ok.model } : {}) };
+    const started = c.startChild(spec, c.sessionId ?? '');
+    if ('refused' in started) { c.deps.pushLog(`[session] child not restored: ${started.refused}`); continue; }
+    started.child.api = ok.messages.slice();
+    if (ok.queue.length) started.child.queue = ok.queue.map((text) => ({ text }));
+    started.child.rest();
+  }
+}
+
 // What a save writes depends on whether anybody draws the conversation. With a port
 // attached it is the list as the chat last drew it, and the draft the port holds. With
 // none (a conversation kept loaded without a view) nothing draws, so the drawn list may
@@ -100,6 +149,7 @@ export function snapshotSession(c: Conversation): Session {
   const rows = c.currentRows() as Record<string, unknown>[];
   if (!c.title) c.title = sessionTitle(rows);
   const promises = c.plan.promises();
+  const children = savedChildren(c);
   return {
     version: SESSION_VERSION, id: c.sessionId, title: c.title, createdAt: c.createdAt, updatedAt: new Date().toISOString(),
     messages: rows, api: c.api as unknown as Record<string, unknown>[],
@@ -107,6 +157,7 @@ export function snapshotSession(c: Conversation): Session {
     ...(promises.length ? { promises } : {}),
     ...(c.verdicts.length ? { verdicts: c.verdicts } : {}),
     ...(c.outcome ? { outcome: c.outcome } : {}),
+    ...(children.length ? { children } : {}),
     // What the field holds, as a session keeps it: a /command, a !command or a bang
     // level is being run, not drafted (the chat's `ViewPort.draft`).
     prompts: c.prompts.slice(-100), draft: c.port ? c.port.draft() : c.keptDraft,
@@ -456,6 +507,9 @@ export function applySession(c: Conversation, s: Session, fingerprint: SessionFi
   }
   c.project = emptyProject();
   c.shell.setCwd(s.shellCwd ?? null);
+  // The sleeping children the session was saved with, rebuilt under it — after the shell's
+  // directory is set, so each starts where the session was left.
+  restoreChildren(c, s.children);
   // What the session's commands told the model is told again.
   c.shell.told.clear();
 }

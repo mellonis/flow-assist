@@ -686,9 +686,9 @@ export class Conversation {
   // a question dismissed; a session left while it works is kept by the registry and
   // closed only once it is quiescent. The tasks it started are stopped only by /clear
   // and by a stop from its own parent (`stopChildren`); a task that ends hands the ones
-  // still live to its parent (`handChildrenUp`); a park of a session has no
-  // children left (a session with any live child, an idle subagent included, is not put
-  // away), and an exit leaves the rest running. Work still in flight afterwards writes its journal
+  // still live to its parent (`handChildrenUp`); a park of a session leaves its sleeping
+  // children with it — saved under its state file and rebuilt at the next open
+  // (./conversation-session.ts) — and an exit leaves the rest running. Work still in flight afterwards writes its journal
   // lines where it happened and nothing else: the object draws nothing more (no
   // listeners), saves nothing (`persist`, `save`) and holds no timer. The save and the
   // lock's release come first, from whoever closes it: the chat for /clear, the

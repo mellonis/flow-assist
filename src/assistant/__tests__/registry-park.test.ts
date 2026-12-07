@@ -11,7 +11,7 @@ test('park lands the inbox, saves, releases the lock, closes, then tells the cha
   const registry = new ConversationRegistry({ canAsk: false, notify: () => calls.push('notify') } as unknown as RegistryInit);
   const c = {
     closed: false,
-    busy: false, children: new Set(), jobs: new Map(), confirm: null, question: null, queue: [], configAsk: null,
+    busy: false, hasWorkingChildren: false, children: new Set(), jobs: new Map(), confirm: null, question: null, queue: [], configAsk: null,
     takeInbox: (mode?: string) => calls.push(`takeInbox:${mode}`),
     save: (opts?: { silent?: boolean }) => calls.push(`save:${opts?.silent ? 'silent' : 'loud'}`),
     releaseLock: () => calls.push('releaseLock'),
@@ -26,7 +26,7 @@ test('park refuses a conversation that still has work', () => {
   const registry = new ConversationRegistry({ canAsk: false, notify: () => calls.push('notify') } as unknown as RegistryInit);
   const c = {
     closed: false,
-    busy: true, children: new Set(), jobs: new Map(), confirm: null, question: null, queue: [], configAsk: null,
+    busy: true, hasWorkingChildren: false, children: new Set(), jobs: new Map(), confirm: null, question: null, queue: [], configAsk: null,
     takeInbox: (mode?: string) => calls.push(`takeInbox:${mode}`),
     save: (opts?: { silent?: boolean }) => calls.push(`save:${opts?.silent ? 'silent' : 'loud'}`),
     releaseLock: () => calls.push('releaseLock'),
@@ -42,7 +42,9 @@ test('park refuses a conversation whose background shell still runs', () => {
   const registry = new ConversationRegistry({ canAsk: false, notify: () => calls.push('notify') } as unknown as RegistryInit);
   const c = {
     closed: false,
-    busy: false, children: new Set(), jobs: new Map([['sh-1', {}]]), confirm: null, question: null, queue: [], configAsk: null,
+    // `hasWorkingChildren` is the one clause that sees the shell (its own getter covers
+    // the job map), so the mock carries its answer, not a shell of its own to walk.
+    busy: false, hasWorkingChildren: true, children: new Set(), jobs: new Map([['sh-1', {}]]), confirm: null, question: null, queue: [], configAsk: null,
     save: () => calls.push('save'),
     releaseLock: () => calls.push('releaseLock'),
     close: (reason: string) => calls.push(`close:${reason}`),

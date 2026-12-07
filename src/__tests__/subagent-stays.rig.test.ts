@@ -4,6 +4,7 @@
 // nodes sleep — addressable, nothing closed.
 import { afterEach, expect, test } from 'bun:test';
 import { scheduleChild } from '../assistant/child-schedule.ts';
+import { keepPersonWork } from '../assistant/conversation-session.ts';
 import type { Conversation } from '../assistant/conversation.ts';
 import type { ChildSpec } from '../assistant/conversation-types.ts';
 import { ScriptedModel, type RecordedRequest } from './helpers/scripted';
@@ -191,24 +192,25 @@ test('a message sent to a resting subagent is the person\'s own words, unframed'
   expect(String(wire.content)).not.toContain('Written while');
 });
 
-test('an idle subagent keeps its session from parking, and reads as the session does, not as work; one with a task running below it reads working', async () => {
+test('an idle subagent blocks no park and reads as the session does, not as work; one with a task running below it reads working', async () => {
   const model = new ScriptedModel();
   subScript(model, 'rest').script([{ text: 'resting' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   const child = scheduled(rig, spec('rester', 'rest'));
   await rig.until(() => child.idle);
   await quiet(rig);
-  expect(rig.registry.quiescent(rig.conv)).toBe(false);
+  // Sleeping counts as idle: an idle subagent holds no lock.
+  expect(rig.registry.quiescent(rig.conv)).toBe(true);
   expect(rig.registry.statusOf(rig.conv.sessionId)).not.toBe('working');
   // A task it started is at work below the idle subagent.
   const below = scheduled(rig, { kind: 'task', label: 'below', prompt: 'wait here', by: 'model' }, child);
   expect(rig.registry.statusOf(rig.conv.sessionId)).toBe('working');
   below.stopSubtree('');
   await quiet(rig);
-  // A pause ends nothing: the sleeping subagent still counts among the session's live
-  // children, and the park waits for a child to be closed.
+  // A pause ends nothing: the sleeping subagent sleeps on, and sleeping blocks no park —
+  // the session is quiescent with it and is put away carrying it in its file.
   expect(child.stopSubtree('x')).toBe(true);
-  expect(rig.registry.quiescent(rig.conv)).toBe(false);
+  expect(rig.registry.quiescent(rig.conv)).toBe(true);
 });
 
 test('a session with no children still parks when it is left', async () => {
@@ -218,62 +220,66 @@ test('a session with no children still parks when it is left', async () => {
   expect(first.closed).toBe(true);
 });
 
-test('a session left with an idle subagent stays loaded and headless: the subagent is still in it when the person comes back, and a tell reaches it', async () => {
+test('a session left with an idle subagent is put away with it: the subagent is saved, and a tell reaches it when the person comes back', async () => {
   const model = new ScriptedModel();
   subScript(model, 'leave').script([{ text: 'left alone' }], [{ text: 'welcome back' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   const first = rig.conv;
+  keepPersonWork(first, 'go');
   const child = scheduled(rig, spec('leaver', 'leave'));
   await rig.until(() => child.idle);
   await quiet(rig);
-  expect(rig.switchTo().outcome).toBe('kept');
-  expect(first.closed).toBe(false);
-  expect(first.headless).toBe(true);
-  expect(rig.registry.bySession(first.sessionId)).toBe(first);
+  expect(child.idle).toBe(true);
+  expect(rig.switchTo().outcome).toBe('parked');
+  expect(first.closed).toBe(true);
   // The picker reads it by its own status, not as work.
   expect(rig.registry.statusOf(first.sessionId)).not.toBe('working');
-  expect(child.idle).toBe(true);
-  // Coming back: the same conversation object, the same subagent.
-  rig.switchTo(first);
-  expect(rig.conv).toBe(first);
-  expect(first.headless).toBe(false);
-  expect(first.children.has(child)).toBe(true);
-  expect(child.receive('are you there?')).toEqual({ sent: 'started' });
-  await rig.until(() => child.idle && child.lastAnswer() === 'welcome back');
-  expect(lines(rig).map((e) => e.event)).toEqual(['start', 'answered', 'answered']);
+  // Coming back: the file brings the sleeping subagent with it, rebuilt under the
+  // conversation the person opened — and a tell reaches it there.
+  const back = rig.open(first.sessionId!);
+  const again = [...back.children][0]!;
+  expect(again.label).toBe('leaver');
+  expect(again.idle).toBe(true);
+  expect(again.receive('are you there?')).toEqual({ sent: 'started' });
+  await rig.until(() => again.idle && again.lastAnswer() === 'welcome back');
+  expect(bgRows(back)).toContain('leaver finished:\nwelcome back');
 });
 
-test('the exit reaches the idle subagent of a session left loaded: its end line is written', async () => {
+test('the exit writes no end line for an idle subagent put away with its session: the state file is its life', async () => {
   const model = new ScriptedModel();
   subScript(model, 'leave').script([{ text: 'left alone' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   const first = rig.conv;
+  keepPersonWork(first, 'go');
   const child = scheduled(rig, spec('leaver', 'leave'));
   await rig.until(() => child.idle);
   await quiet(rig);
   const id = first.sessionId;
-  expect(rig.switchTo().outcome).toBe('kept');
+  expect(rig.switchTo().outcome).toBe('parked');
   rig.registry.closeAll('exit');
-  expect(child.closed).toBe(true);
-  expect(rig.journal(id).filter((e) => e.t === 'subagent' && e.event === 'end')).toMatchObject([{ label: 'leaver', outcome: 'stopped', stoppedBy: 'exit' }]);
-  // Its own file closes once, naming the exit, though its session was left loaded.
-  expect(rig.subJournal('leaver', id).filter((e) => e.t === 'end' && e.stopped)).toMatchObject([{ stopped: 'exit' }]);
+  // Nothing claims an end: the child is not ended — its session's file holds it.
+  expect(rig.journal(id).filter((e) => e.t === 'subagent' && e.event === 'end')).toEqual([]);
+  expect(rig.subJournal('leaver', id).filter((e) => e.t === 'end' && e.stopped)).toEqual([]);
 });
 
-test('a stop of the last idle subagent of a left session pauses it: the session stays loaded with it', async () => {
+test('a stop of the last idle subagent pauses it: it closes nothing, and the session is put away with it', async () => {
   const model = new ScriptedModel();
   subScript(model, 'leave').script([{ text: 'left alone' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   const first = rig.conv;
+  keepPersonWork(first, 'go');
   const child = scheduled(rig, spec('leaver', 'leave'));
   await rig.until(() => child.idle);
   await quiet(rig);
-  expect(rig.switchTo().outcome).toBe('kept');
+  const id = first.sessionId;
   child.stopSubtree('x');
   await quiet(rig);
-  // The pause closes nothing: the child sleeps and the session stays undelivered to the park.
-  expect(first.closed).toBe(false);
+  // The pause closes nothing: the child sleeps — and a paused child parks and saves like
+  // any sleeping one.
   expect(child.idle).toBe(true);
+  expect(rig.switchTo().outcome).toBe('parked');
+  expect(first.closed).toBe(true);
+  expect(rig.sessionFile(id)!.children![0]!.label).toBe('leaver');
 });
 
 test('a stop of a sleeping child is a no-op: it sleeps on, its file stays open, nothing is told', async () => {
