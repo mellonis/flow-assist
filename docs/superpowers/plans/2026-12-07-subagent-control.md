@@ -25,7 +25,7 @@
 
 ## Review Focus
 
-- A wake turn's answer arrives at an owner that is itself sleeping or mid-turn: it must queue in the owner's inbox and land at the owner's turn end — never start a turn inside another turn. (Task 3 test.)
+- A wake turn's answer arrives at an owner that is itself sleeping or mid-turn: a mid-turn owner queues it in the inbox and it lands at that turn's end; a sleeping owner is WOKEN by the landing (one wake turn, the kept queue riding along) — never start a turn inside another turn either way. (Task 3 test.)
 - `stop` racing a turn that is ending: the partial is delivered exactly once — never twice, never dropped. (Task 2 test.)
 - `close` racing a grandchild that starts working between the guard and the close: refuse, no half-closed tree. (Task 4 test.)
 - Save → load of a sleeping child: its messages and queue are intact and one `tell` wakes it; two saved conversations never share a child. (Task 6 test.)
@@ -142,7 +142,7 @@
 ### Task 7: Docs, CHANGELOG, the rulebook
 
 **Files:**
-- Modify: `AGENTS.md` ("A conversation starts a child of its own" bullet: the verbs, pause/close semantics, wake/answer routing, the ownership line, the sibling send and its cap; the core tool list names the `subagent` ops)
+- Modify: `AGENTS.md` ("A conversation starts a child of its own" bullet: the verbs, pause/close semantics, wake/answer routing per the wake-set RULING — a sleeping owner is woken by a result landing, a mid-turn owner queues it to the turn's end — the ownership line, the sibling send and its cap, and the wake-cascade note (a wake turn per sleeping level, outside `MAX_WAKES`); the core tool list names the `subagent` ops; also the stale line the Task 3 review names)
 - Modify: `docs/usage.md` (`/subagent` section: `close`, `sleeping`, stop = pause, a message `from` a sibling)
 - Modify: `docs/internal/agents/ask-children-spec.md` (the lifecycle, the verbs, wake set, answer routing)
 - Modify: `CHANGELOG.md` (one entry: the verbs, the lifecycle change)

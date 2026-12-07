@@ -192,8 +192,9 @@ are already the behaviour or already the plan; nothing here changes them.
   message alike: it rides up as a result, into the owner's inbox, delivered
   at the owner's turn end (the `◆` row and the ordinary landing rules follow:
   `ai.backgroundFollowUp` may start one turn for what landed, several
-  answers land together, a pending y/n holds the landing, and an owner that
-  itself sleeps gets it at its own next wake). The person's quiet chat with
+  answers land together, a pending y/n holds the landing, and a sleeping
+  owner is WOKEN by the landing — one wake turn, its kept queue riding
+  along, never a turn inside a turn). The person's quiet chat with
   their subagent therefore answers out loud in the chat — chosen knowingly:
   one rule beats a quiet corner.
 - `close` — `close('park')` on a sleeping child plus the release/bookkeeping
