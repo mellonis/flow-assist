@@ -180,23 +180,25 @@ test('an n declines a later turn\'s write', async () => {
   ui.app.unmount();
 });
 
-test('a tell to a stopped node is refused: it has ended', async () => {
-  const { children: [a], ui } = await boot([{ mark: 'ROWS-ONE', turns: [[{ text: 'first' }]] }]);
+test('a tell to a stopped node reaches it: the stop paused it, and the message wakes it', async () => {
+  const { children: [a], ui } = await boot([{ mark: 'ROWS-ONE', turns: [[{ text: 'first' }], [{ text: 'told back' }]] }]);
   await startIdle(ui, 'ROWS-ONE', 'rows-one-go');
   // The strip's own stop, after its question.
   await ui.press('down');
   await settleUntil(() => stripUp(ui));
   await ui.backend.press({ name: 'd', ctrl: true });
   await ui.press('y');
-  // An idle subagent is ended by closing it, with nothing toasted: its row leaves the strip.
-  await settleUntil(() => !stripRows(ui).some((r) => r.includes('rows-one-go')));
-  // It is ended: a tell is refused.
+  // The stop pauses the subagent where it stands: its row stays in the strip.
+  await settle(6);
+  expect(stripRows(ui).some((r) => r.includes('rows-one-go'))).toBe(true);
+  // It is asleep, not ended: a tell reaches it and wakes it.
   await ui.press('escape');
   await settleUntil(() => !stripUp(ui));
   await ask(ui, '/subagent tell rows-one-go anyone?');
-  await settleUntil(() => frameOf(ui).includes('has ended'));
-  expect(frameOf(ui)).toContain('has ended');
-  expect(a!.requests).toHaveLength(1);
+  await settleUntil(() => frameOf(ui).includes('message sent to «rows-one-go»'));
+  expect(frameOf(ui)).toContain('message sent to «rows-one-go»');
+  expect(frameOf(ui)).not.toContain('has ended');
+  await settleUntil(() => a!.requests.length === 2);
   ui.app.unmount();
 });
 

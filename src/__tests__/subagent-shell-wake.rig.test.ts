@@ -161,7 +161,7 @@ test('the end of a job of a subagent the model started is not a wake item', asyn
   const j = job(sub, 'echo x');
   await j.wait(3000);
   await settle();
-  expect(sub.staying).toBe(false);
+  expect(sub.spawnedBy).toBe('model');
   expect(sub.inbox.filter((i) => i.from.what === 'shell').map((i) => i.wake === true)).toEqual([false]);
   hold.release();
 });

@@ -335,14 +335,14 @@ test('a subagent that ends on its own kills the jobs it left running (by: parent
   expect(j.status).toEqual({ state: 'killed', by: 'parent' });
 });
 
-test('a subagent\'s job-end lands in its file before the file\'s closing end line, for a stop and for the exit', async () => {
+test('a subagent\'s job-end lands in its file: a pause writes no closing end after it, a close does', async () => {
   const order = (rig: Rig) => rig.subJournal('sub').map((e) => e.t).filter((t) => t === 'job-end' || t === 'end');
   const stopRig = rigWith();
   const sub = subagent(stopRig);
   await start(sub, 'sleep 30', 'model');
   sub.stopSubtree('x');
   await stopRig.until(() => order(stopRig).includes('job-end'));
-  expect(order(stopRig)).toEqual(['job-end', 'end']);
+  expect(order(stopRig)).toEqual(['job-end']);
   closeRigs();
 
   const exitRig = rigWith();

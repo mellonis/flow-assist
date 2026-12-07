@@ -79,7 +79,9 @@ export function scheduleChild(spec: ChildSpec, delayMs: number, deps: ChildSched
   let phase: 'armed' | 'queued' | 'running' | 'idle' = 'armed';
   let dequeue: (() => boolean) | null = null;
   // What the slot runs when the child is admitted: the first run, then each later turn.
-  let turn = (): Promise<void> => settle(started.run, false);
+  // `skipped`: a pause settled the turn before it began — it runs the stop's report and
+  // sends nothing.
+  let turn = (skipped = false): Promise<void> => settle(() => started.run(skipped), false);
   // The message a child sent to itself to answer while its turn was still settling.
   let carried: { text: string; turn?: LaterTurn } | null = null;
   // Counted from the moment it is armed, so the chat's «N in background» shows a
@@ -108,7 +110,7 @@ export function scheduleChild(spec: ChildSpec, delayMs: number, deps: ChildSched
       started.fired();
     } else if (phase !== 'queued' || !dequeue?.()) return false;
     phase = 'running';
-    void turn();
+    void turn(true);
     return true;
   };
   // A message to a subagent that stays starts a turn of it: through the same slots as any
@@ -118,7 +120,7 @@ export function scheduleChild(spec: ChildSpec, delayMs: number, deps: ChildSched
   const begin = (text: string, laterTurn?: LaterTurn): void => {
     if (!again || started.child.closed) return;
     phase = 'queued';
-    turn = () => settle(() => again(text, laterTurn), true);
+    turn = (skipped = false) => settle(() => again(text, laterTurn, skipped), true);
     dequeue = slots.admit(async () => { phase = 'running'; await turn(); });
   };
   if (again) started.child.resume = (text, laterTurn) => { if (phase === 'running') carried = { text, turn: laterTurn }; else begin(text, laterTurn); };

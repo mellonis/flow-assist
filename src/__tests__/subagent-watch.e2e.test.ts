@@ -152,7 +152,7 @@ test('Esc steps back to the session with its scroll where it was and the field\'
   ui.app.unmount();
 });
 
-test('a watch started from /agents (⏎ closes the panel); an ended row says there is nothing to watch', async () => {
+test('a watch started from /agents (⏎ closes the panel); a stopped node\'s row opens its watch still', async () => {
   const { children: [a, b], ui } = await boot([{ mark: 'AAA' }, { mark: 'BBB' }]);
   await ask(ui, '/subagent AAA go');
   await ask(ui, '/subagent BBB go');
@@ -170,22 +170,21 @@ test('a watch started from /agents (⏎ closes the panel); an ended row says the
   // The watch came from `/agents`, not the strip: Esc comes back to the field, which has
   // the keys.
   expect(frameOf(ui)).toContain('↑↓ history');
-  // Let AAA answer and stop it, then ⏎ on its ended row.
+  // Let AAA answer and stop it, then ⏎ on its row.
   a!.release();
   await settleUntil(() => a!.held);
   a!.release();
   await settleUntil(() => frameOf(ui).includes('◆ aaa-go finished:'));
-  // A subagent between its turns is stopped by closing it, with nothing toasted: the
-  // `/agents` row opened next is what says it ended. `stop` runs in the key's own turn,
-  // so the panel that opens after it reads the tree it left.
+  // A subagent between its turns is paused where it stands, with nothing toasted: its
+  // `/agents` row opens its watch as before. (An ended row's `nothing to watch` comes
+  // with the close lifecycle.)
   await ask(ui, '/subagent stop aaa-go');
   await ask(ui, '/agents');
   await settleUntil(() => frameOf(ui).includes('Flow Assist · Agents'));
-  await ui.press('down');
   await ui.press('return');
   await settle(4);
-  expect(frameOf(ui)).toContain('it has ended — nothing to watch');
-  expect(frameOf(ui)).toContain('Flow Assist · Agents');
+  expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · aaa-go');
+  await ui.press('escape');
   b!.release();
   ui.app.unmount();
 });
@@ -235,7 +234,7 @@ test('in the watch typing, ⏎ and a /command send nothing, and the field is emp
   ui.app.unmount();
 });
 
-test('a subagent that answers while watched stays on screen with its last answer and `idle`; stopped, the watch says `ended: stopped`; the first answer is the session\'s after Esc', async () => {
+test('a subagent that answers while watched stays on screen with its last answer and `idle`; stopped, the watch sleeps on it; the first answer is the session\'s after Esc', async () => {
   const { children: [a], ui } = await oneHeld();
   await watchFromStrip(ui);
   a!.release();
@@ -247,12 +246,13 @@ test('a subagent that answers while watched stays on screen with its last answer
   await ui.press('x');
   expect(frameOf(ui)).toContain('stop wata-do-it? y yes · n no');
   await ui.press('y');
-  await settleUntil(() => frameOf(ui).includes('ended: stopped'));
-  expect(frameOf(ui)).toMatch(/ended: stopped\s+Esc back/);
-  expect(frameOf(ui)).not.toContain('x stop');
-  await ui.press('x');
-  await settle(4);
-  expect(frameOf(ui)).not.toContain('stop wata-do-it?');
+  // The stop pauses it where it stands: the watch goes on with the sleeping node, its
+  // keys with it.
+  await settle(6);
+  expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · wata-do-it');
+  expect(frameOf(ui)).toMatch(/◦ idle/);
+  expect(frameOf(ui)).toContain('x stop');
+  expect(frameOf(ui)).toContain('Esc back');
   await ui.press('escape');
   await settle(4);
   expect(watching(ui)).toBe(false);
@@ -260,20 +260,21 @@ test('a subagent that answers while watched stays on screen with its last answer
   ui.app.unmount();
 });
 
-test('a task that ends while watched stays on screen with its last answer and `ended: done`; the result is the session\'s after Esc; x does nothing', async () => {
+test('a task that answers while watched stays on screen with its last answer and sleeps; the result is the session\'s after Esc; x asks again', async () => {
   const { children: [a], ui } = await oneHeldTask('WATT');
   await watchFromStrip(ui);
   a!.release();
   await settleUntil(() => a!.held);
   a!.release();
-  await settleUntil(() => frameOf(ui).includes('ended: done'));
+  // The task sleeps with its answer and stays watched: its state is drawn, and x asks.
+  await settleUntil(() => frameOf(ui).includes('◦ idle'));
   expect(frameOf(ui)).toContain('WATT settled');
-  expect(frameOf(ui)).toMatch(/ended: done\s+Esc back/);
-  expect(frameOf(ui)).not.toContain('x stop');
+  expect(frameOf(ui)).toContain('x stop');
   await ui.press('x');
-  await settle(4);
-  expect(frameOf(ui)).not.toContain('stop watt-do-it?');
-  expect(frameOf(ui)).toContain('ended: done');
+  expect(frameOf(ui)).toContain('stop watt-do-it? y yes · n no');
+  await ui.press('y');
+  await settle(6);
+  expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · watt-do-it');
   await ui.press('escape');
   await settle(4);
   expect(watching(ui)).toBe(false);
@@ -281,7 +282,7 @@ test('a task that ends while watched stays on screen with its last answer and `e
   ui.app.unmount();
 });
 
-test('x asks in the hint row; n and Esc drop the question and the watch stays; y stops the node and the watch stays on it', async () => {
+test('x asks in the hint row; n and Esc drop the question and the watch stays; y pauses the node and the watch stays on it', async () => {
   const { children: [a], ui } = await oneHeld();
   await watchFromStrip(ui);
   await ui.press('x');
@@ -299,9 +300,12 @@ test('x asks in the hint row; n and Esc drop the question and the watch stays; y
   expect(frameOf(ui)).toMatch(/⚙ \S.*x stop · Esc back/);
   await ui.press('x');
   await ui.press('y');
-  await settleUntil(() => frameOf(ui).includes('ended: stopped'));
-  expect(frameOf(ui)).toContain('ended: stopped');
+  // The stop pauses the node where it stands: the watch stays on it and its partial is
+  // the session's row.
+  await settle(6);
   expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · wata-do-it');
+  expect(frameOf(ui)).toMatch(/◦ idle/);
+  expect(frameOf(ui)).toContain('Esc back');
   await ui.press('escape');
   await settle(4);
   expect(frameOf(ui)).toContain('◆ wata-do-it stopped:');
@@ -537,7 +541,7 @@ test('a click in the watched rows folds nothing, the session\'s rows included', 
 });
 
 const COLLAPSE = { name: '\\', ctrl: true };
-test('a collapsed chat keeps the watch; one whose task ended meanwhile opens on the session', async () => {
+test('a collapsed chat keeps the watch; one whose task answers meanwhile keeps its watch too', async () => {
   const { children: [a], ui } = await oneHeldTask('WATG', { cols: 160, rows: 40, mode: 'panel' });
   // A docked chat draws the strip INSIDE its own area: its heading and its bottom border
   // are the pane's rows, not the terminal's corner (where an absolute strip would be
@@ -568,6 +572,12 @@ test('a collapsed chat keeps the watch; one whose task ended meanwhile opens on 
   await settle(10);
   ui.backend.press(COLLAPSE);
   await settle();
+  // The task slept with its answer while the chat was away: the watch is still its own,
+  // and its result is the session's row behind it.
+  expect(watching(ui)).toBe(true);
+  expect(frameOf(ui)).toContain('Flow Assist (scripted) · watg-do-it');
+  await ui.press('escape');
+  await settle(4);
   expect(watching(ui)).toBe(false);
   expect(frameOf(ui)).toContain('◆ watg-do-it finished:');
   ui.app.unmount();
@@ -1001,7 +1011,7 @@ test('with the settings file\'s y/n up after a watch, x and y inside the pause s
 
 // ---- the corners ----
 
-test('x, y on a watched node that has not begun ends the watch on `ended: stopped`', async () => {
+test('x, y on a watched node that has not begun pauses it where it is, and the watch stays', async () => {
   const { children, ui } = await boot([{ mark: 'QAA' }, { mark: 'QBB' }, { mark: 'QCC' }, { mark: 'QDD' }]);
   for (const m of ['QAA', 'QBB', 'QCC', 'QDD']) await ask(ui, `/subagent ${m} go`);
   await settleUntil(() => children.slice(0, 3).every((c) => c.held));
@@ -1018,19 +1028,19 @@ test('x, y on a watched node that has not begun ends the watch on `ended: stoppe
   expect(frameOf(ui)).toContain('○ queued');
   await ui.press('x');
   await ui.press('y');
-  await settleUntil(() => frameOf(ui).includes('ended: stopped'));
-  expect(frameOf(ui)).toContain('ended: stopped');
-  expect(frameOf(ui)).not.toContain('x stop');
+  // A node whose turn never began sleeps from the stop; the watch goes on with it.
+  await settleUntil(() => frameOf(ui).includes('◦ idle'));
+  expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · qdd-go');
   expect(frameOf(ui)).toContain('Esc back');
-  // Nothing more to stop: x asks nothing.
+  // A sleeping node is still a live one: x asks again.
   await ui.press('x');
   await settle(4);
-  expect(frameOf(ui)).not.toContain('stop qdd-go');
+  expect(frameOf(ui)).toContain('stop qdd-go');
   for (const c of children) c.release();
   ui.app.unmount();
 });
 
-test('the breadcrumb follows a task that hands its child up while the child is watched, and stays as it was once the child ends', async () => {
+test('the breadcrumb follows a task that keeps its child: it names both while the task sleeps, and stays', async () => {
   const { children: [outer, inner], ui } = await boot([
     { mark: 'OUTQ', script: [[{ hold: true as const }, { tool: 'subagent', args: { task: 'INNQ work', label: 'innq' } }], [{ hold: true as const }, { text: 'outer settled' }]] },
     { mark: 'INNQ', script: [[{ hold: true as const }, { text: 'inner step', tool: 'datetime', args: {} }], [{ hold: true as const }, { text: 'inner settled' }]] },
@@ -1050,13 +1060,15 @@ test('the breadcrumb follows a task that hands its child up while the child is w
   await settle(4);
   expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · outq-go › innq');
   outer!.release();
-  await settleUntil(() => !frameOf(ui).includes('outq-go ›'));
-  expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · innq ');
+  // The task sleeps with its answer and keeps its child: the breadcrumb goes on naming
+  // both. (The hand-up of a task's live children is the close lifecycle's.)
+  await settle(6);
+  expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · outq-go › innq');
   inner!.release();
   await settleUntil(() => inner!.held);
   inner!.release();
-  await settleUntil(() => frameOf(ui).includes('ended: done'));
-  expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · innq ');
+  await settleUntil(() => frameOf(ui).includes('◦ idle'));
+  expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · outq-go › innq');
   ui.app.unmount();
 });
 
@@ -1122,7 +1134,7 @@ test('with the stop question up, y or n with ctrl or meta answers nothing; the q
   ui.app.unmount();
 });
 
-test('a stop question up when the task ends is gone: the hint row says how it ended', async () => {
+test('a stop question up when the task goes idle stands: y pauses it and the hint row returns', async () => {
   const { children: [a], ui } = await oneHeldTask('WQE');
   await watchFromStrip(ui);
   await ui.press('x');
@@ -1130,8 +1142,13 @@ test('a stop question up when the task ends is gone: the hint row says how it en
   a!.release();
   await settleUntil(() => a!.held);
   a!.release();
-  await settleUntil(() => frameOf(ui).includes('ended: done'));
+  // The task sleeps with its answer and stays watched: the stop question stands over it.
+  await settle(6);
+  expect(frameOf(ui)).toContain('stop wqe-do-it? y yes · n no');
+  await ui.press('y');
+  await settle(6);
   expect(frameOf(ui)).not.toContain('stop wqe-do-it?');
+  expect(frameOf(ui)).toContain('Esc back');
   ui.app.unmount();
 });
 

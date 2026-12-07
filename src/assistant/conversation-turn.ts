@@ -346,8 +346,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   const images = opts.fromInbox || opts.hostAsk || !shape.images ? [] : imagesInText(q, c.images);
   // A follow-up turn for the inbox sends the item framed (`frameItem`); a queued message going
   // out as its own turn after the turn it was written during is framed as written while that
-  // turn ran (`frameSteered`). The screen row and the journal row below keep its plain text.
-  const asked: ChatMessage = { role: 'user', content: opts.skill ? opts.skill.framed : opts.steered ? frameSteered(q, true) : opts.fromInbox ? opts.framed ?? q : q, ...(opts.skill ? { skill: opts.skill.id } : {}), ...(opts.preloaded?.length ? { skills: [...opts.preloaded] } : {}), ...(images.length ? { images } : {}) };
+  // turn ran (`frameSteered`), in the words of whoever wrote it. The screen row and the
+  // journal row below keep its plain text.
+  const asked: ChatMessage = { role: 'user', content: opts.skill ? opts.skill.framed : opts.steered ? frameSteered(q, true, opts.origin === 'model' ? 'model' : 'person') : opts.fromInbox ? opts.framed ?? q : q, ...(opts.skill ? { skill: opts.skill.id } : {}), ...(opts.preloaded?.length ? { skills: [...opts.preloaded] } : {}), ...(images.length ? { images } : {}) };
   apiMsgs.push(asked);
   // What goes to the provider: every image of the history as a part — read now,
   // not kept in the history, which holds its ref.
@@ -593,8 +594,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
             before.push(...c.queue);
             c.queue = c.queue.filter((m) => !now.includes(m));
             c.syncQueue();
-            // The model reads each framed as steered in; the row and the journal keep it as typed.
-            delivered.push(...now.map((m): ChatMessage => ({ role: 'user', content: frameSteered(m.text, false) })));
+            // The model reads each framed as steered in, the frame naming who wrote it —
+            // a model's words never as the person's; the row and the journal keep it as typed.
+            delivered.push(...now.map((m): ChatMessage => ({ role: 'user', content: frameSteered(m.text, false, m.by ?? 'person') })));
           }
           // Then the end of a background shell the model started, which ended since the
           // last request: it reaches the model now, framed as data (`frameItem`), and is

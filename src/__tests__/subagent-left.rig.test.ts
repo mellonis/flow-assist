@@ -73,13 +73,14 @@ test('a session whose answer is seen says nothing and counts nothing, subagent o
   expect(rig.registry.attention()).toEqual({ waiting: 0, done: 0 });
 });
 
-test('the kept session, put away once its subagent is stopped, does not say it twice', async () => {
+test('the kept session, paused with its subagent, does not say it twice', async () => {
   const { rig, own, child, session } = await restingWithTurn();
   rig.switchTo();
   own.release();
   await rig.until(() => finished(rig).length === 1);
   child.stopSubtree('x');
-  await rig.until(() => session.closed, 2_000);
+  await rig.until(() => child.idle, 2_000);
+  expect(session.closed).toBe(false);
   expect(finished(rig)).toHaveLength(1);
   expect(rig.registry.attention()).toEqual({ waiting: 0, done: 1 });
 });

@@ -69,7 +69,7 @@ test('a result landing in the conversation on screen names none', async () => {
   expect(rig.toasts.filter((t) => t.includes(' — in '))).toEqual([]);
 });
 
-test('`children` counts a task from its start to its result, and the result is in before it is untracked', async () => {
+test('`children` counts a task from its start, and the result lands while its sleeping task stays counted', async () => {
   const model = new ScriptedModel();
   model.script([{ tool: 'subagent', args: { task: 'find it', label: 'find' } }], [{ text: 'Started.' }]);
   taskScript(model, 'find it').script([{ text: 'found it' }]);
@@ -79,8 +79,9 @@ test('`children` counts a task from its start to its result, and the result is i
   first.on('children', (ev) => { seen.push({ count: ev.count, landed: bgRows(first).length }); });
   await first.send('find it in the background');
   await settled(rig, first);
-  expect(seen).toEqual([{ count: 1, landed: 0 }, { count: 0, landed: 1 }]);
-  expect(first.children.size).toBe(0);
+  // A task sleeps after its answer and stays counted until it is closed.
+  expect(seen).toEqual([{ count: 1, landed: 0 }, { count: 1, landed: 1 }]);
+  expect(first.children.size).toBe(1);
   expect(first.childTimers.size).toBe(0);
 });
 
@@ -244,7 +245,7 @@ test('/clear stops a task\'s own task too, each saying so in the session\'s jour
   expect(rig.log).toContain('[bg] b stopped with its conversation');
 });
 
-test('a delayed task whose task has ended is the session\'s, its timer with it, and /clear cancels it', async () => {
+test('a delayed task outlives the task whose run is over: its sleeping parent keeps it and its timer, and /clear cancels it', async () => {
   const model = new ScriptedModel();
   model.script([{ tool: 'subagent', args: { task: 'one', label: 'a' } }], [{ text: 'Started.' }]);
   taskScript(model, 'one').script([{ tool: 'subagent', args: { task: 'two', label: 'b', in: '3 minutes' } }], [{ text: 'a done' }]);
@@ -252,9 +253,13 @@ test('a delayed task whose task has ended is the session\'s, its timer with it, 
   const first = rig.conv;
   await first.send('go');
   await rig.until(() => bgRows(first).length === 1 && rig.registry.children.backgroundCount() === 1, 3_000);
-  const [b] = [...first.children];
+  // The task whose run is over sleeps and keeps its delayed child, timer and all.
+  const [a] = [...first.children];
+  expect(a!.label).toBe('a');
+  expect(a!.idle).toBe(true);
+  const b = [...a!.children][0];
   expect(b!.label).toBe('b');
-  expect(first.childTimers.has(b!)).toBe(true);
+  expect(a!.childTimers.has(b!)).toBe(true);
   first.close('clear');
   expect(b!.closeReason).toBe('parent');
   expect(rig.registry.children.backgroundCount()).toBe(0);

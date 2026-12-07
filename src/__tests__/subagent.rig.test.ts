@@ -188,7 +188,7 @@ test('a child with the memory record missing spends the host\'s once-only note n
   expect(rig.conv.messages.some((m) => m.role === 'note' && String(m.content).includes('is missing'))).toBe(true);
 });
 
-test('its start and its end are in the journal of the session that started it, and /export draws them', async () => {
+test('its start and its answers are in the journal of the session that started it, and /export draws them', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'fine' }]);
   const rig = conversationRig(model, { ai: { backgroundFollowUp: false } });
@@ -197,11 +197,11 @@ test('its start and its end are in the journal of the session that started it, a
   const lines = rig.journal().filter((e) => e.t === 'subagent');
   expect(lines).toMatchObject([
     { t: 'subagent', label: 'j', by: 'model', event: 'start', subagent: 'j' },
-    { t: 'subagent', label: 'j', by: 'model', event: 'end', outcome: 'answer', subagent: 'j' },
+    { t: 'subagent', label: 'j', by: 'model', event: 'answered', outcome: 'answer', subagent: 'j' },
   ]);
   const md = exportMarkdown(rig.journal(), { title: 't', id: rig.conv.sessionId });
   expect(md).toContain('*Subagent «j» started (by the model)');
-  expect(md).toContain('*Subagent «j» finished*');
+  expect(md).toContain('*Subagent «j» answered*');
 });
 
 test('/export draws a subagent\'s calls under its label, folded where it started, from its own file', async () => {
@@ -210,12 +210,13 @@ test('/export draws a subagent\'s calls under its label, folded where it started
   const rig = conversationRig(model, { ai: { backgroundFollowUp: false } });
   const { run } = startFrom(rig, spec('clock', 'what time', { by: 'model' }));
   await run();
-  // The calls are in the subagent's file; the session's journal holds only its start and end.
+  // The calls are in the subagent's file; the session's journal holds only its start and answers.
   const files = new Map(rig.subJournals().map((j) => [j.id, j.events]));
   expect(exportMarkdown(rig.journal(), { title: 't', id: rig.conv.sessionId })).not.toContain('datetime');
   const md = exportMarkdown(rig.journal(), { title: 't', id: rig.conv.sessionId, child: (id) => files.get(id) ?? null });
-  const block = md.slice(md.indexOf('<summary>clock · finished</summary>'));
-  expect(md.indexOf('<summary>clock · finished</summary>')).toBeGreaterThan(md.indexOf('*Subagent «clock» started'));
+  // A subagent that has not ended says so in its fold, whatever it answered (journal.test).
+  const block = md.slice(md.indexOf('<summary>clock · did not finish</summary>'));
+  expect(md.indexOf('<summary>clock · did not finish</summary>')).toBeGreaterThan(md.indexOf('*Subagent «clock» started'));
   expect(block).toContain('<summary>datetime · ok</summary>');
   expect(block.indexOf('noon')).toBeGreaterThan(block.indexOf('datetime · ok'));
 });
@@ -251,17 +252,22 @@ test('an exit close stops a subagent\'s turn: it asks the model nothing more', a
   expect(child.content).toBe('');
 });
 
-test('a subagent that ends hands the children still live to its parent', async () => {
+test('a child keeps the children it started while it sleeps; the park that ends it hands them up', async () => {
   const model = new ScriptedModel();
   subScript(model, 'one').script([{ tool: 'subagent', args: { task: 'two', label: 'g', in: '3 minutes' } }], [{ text: 's done' }]);
   const rig = conversationRig(model, { inbox: true, ai: { backgroundFollowUp: false } });
   const first = rig.conv;
   rig.registry.show(first);
   const s = scheduled(rig, spec('s', 'one', { by: 'model' }));
-  await rig.until(() => s.closed && first.children.size === 1, 5_000);
-  const [g] = [...first.children];
+  await rig.until(() => s.idle && s.children.size === 1, 5_000);
+  const [g] = [...s.children];
   expect(g!.label).toBe('g');
+  expect(g!.parent).toBe(s);
+  expect(s.childTimers.has(g!)).toBe(true);
+  // The park that truly ends it hands the children still live to its parent.
+  s.close('park');
   expect(g!.parent).toBe(first);
+  expect(first.children.has(g!)).toBe(true);
   expect(first.childTimers.has(g!)).toBe(true);
 });
 
@@ -338,7 +344,7 @@ test('a subagent stopped before it spoke delivers `nothing said yet`', async () 
   expect(child.lastEnd).toMatchObject({ outcome: 'stopped', stoppedBy: '^c' });
 });
 
-test('a second stop does nothing: one row, one toast', async () => {
+test('a second stop is a no-op on the sleeping child: one row, one toast', async () => {
   const model = new ScriptedModel();
   const sub = subScript(model, 'again');
   sub.script([{ hold: true }, { text: 'never' }]);
@@ -347,13 +353,14 @@ test('a second stop does nothing: one row, one toast', async () => {
   const child = scheduled(rig, spec('a', 'again'));
   await rig.until(() => sub.held);
   expect(child.stopSubtree('')).toBe(true);
-  expect(child.stopSubtree('')).toBe(false);
+  expect(child.stopSubtree('')).toBe(true);
   await rig.until(() => bgRows(first).length === 1);
   await settled(rig);
-  expect(child.stopSubtree('')).toBe(false);
+  expect(child.stopSubtree('')).toBe(true);
   await wait(30);
   expect(bgRows(first)).toHaveLength(1);
   expect(rig.toasts).toEqual(['■ a stopped']);
+  expect(child.closed).toBe(false);
 });
 
 test('stopped while delayed: no request is sent, the arm count and the timer are released, the row is delivered', async () => {
@@ -368,7 +375,9 @@ test('stopped while delayed: no request is sent, the arm count and the timer are
   await settled(rig);
   expect(rig.registry.children.backgroundCount()).toBe(0);
   expect(first.childTimers.size).toBe(0);
-  expect(first.children.size).toBe(0);
+  // The run sends nothing and the child sleeps with the count of a started one.
+  expect(first.children.size).toBe(1);
+  expect(first.runningChildren()).toMatchObject([{ label: 'd', status: 'idle' }]);
   expect(model.requests).toHaveLength(0);
   expect(bgRows(first)).toEqual(['d stopped:\nnothing said yet']);
   expect(rig.toasts).toEqual(['■ d stopped']);
@@ -398,7 +407,7 @@ test('stopped while queued for a slot: it leaves the queue at once, sends nothin
   expect(bgRows(first)[1]).toBe('a finished:\none done');
 });
 
-test('stopping a subagent closes the tasks it started: they deliver nothing, only it does', async () => {
+test('stopping a subagent pauses the task it started: each reports once and both sleep', async () => {
   const model = new ScriptedModel();
   const sub = subScript(model, 'parent job');
   sub.script([{ tool: 'subagent', args: { task: 'child job', label: 'g' } }], [{ hold: true }, { text: 'never' }]);
@@ -411,15 +420,19 @@ test('stopping a subagent closes the tasks it started: they deliver nothing, onl
   const [grandchild] = [...s.children];
   expect(grandchild!.label).toBe('g');
   expect(s.stopSubtree('')).toBe(true);
-  expect(grandchild!.closeReason).toBe('parent');
-  expect(s.children.size).toBe(0);
+  expect(grandchild!.closeReason).toBeNull();
+  expect(s.children.size).toBe(1);
   await rig.until(() => bgRows(first).length === 1);
+  await rig.until(() => bgRows(s).length === 1);
   await settled(rig);
   g.release();
   await wait(60);
+  // Each paused run reports once: the grandchild's `stopped:` settles in the parent that
+  // holds it, the subagent's in the session.
+  expect(bgRows(s)).toEqual(['g stopped:\nnothing said yet']);
   expect(bgRows(first)).toEqual(['s stopped:\nnothing said yet']);
-  expect(rig.toasts).toEqual(['■ s stopped']);
-  expect(rig.log).toContain('[bg] g stopped with its conversation');
+  expect([...rig.toasts].sort()).toEqual(['■ g stopped', '■ s stopped']);
+  expect(rig.log).toContain('[bg] g stopped');
   expect(g.requests).toHaveLength(1);
 });
 
@@ -494,7 +507,13 @@ test('the ended children are remembered as plain data, newest last, twenty at mo
   sub.script(...Array.from({ length: 22 }, (_, i) => [{ text: `r${i}` }]));
   const rig = conversationRig(model, { ai: { backgroundFollowUp: false } });
   const first = rig.conv;
-  for (let i = 0; i < 22; i++) await startFrom(rig, spec(`c${i}`, `job ${i}`, { by: 'model' })).run();
+  for (let i = 0; i < 22; i++) {
+    const started = startFrom(rig, spec(`c${i}`, `job ${i}`, { by: 'model' }));
+    const running = started.run();
+    // A park is a true end: the child's answer is remembered when its run settles.
+    started.child.close('park');
+    await running;
+  }
   const ended = first.endedChildren;
   expect(ended).toHaveLength(20);
   expect(ended.map((e) => e.label)).toEqual(Array.from({ length: 20 }, (_, i) => `c${i + 2}`));
@@ -507,20 +526,23 @@ test('the ended children are remembered as plain data, newest last, twenty at mo
   expect(first.endedChildren).toEqual([]);
 });
 
-test('a stopped child is remembered with its outcome; one handed up is remembered where it settles', async () => {
+test('a pause remembers nothing yet: the child sleeps, and its report settles in the parent holding it', async () => {
   const model = new ScriptedModel();
   const sub = subScript(model, 'one');
   sub.script([{ tool: 'subagent', args: { task: 'two', label: 'g', in: '3 minutes' } }], [{ text: 's done' }]);
   const rig = attachedRig(model, { backgroundFollowUp: false });
   const first = rig.conv;
   const s = scheduled(rig, spec('s', 'one', { by: 'model' }));
-  await rig.until(() => s.closed && first.children.size === 1, 5_000);
-  const [g] = [...first.children];
-  expect(g!.parent).toBe(first);
+  await rig.until(() => s.idle && s.children.size === 1, 5_000);
+  const [g] = [...s.children];
+  expect(g!.parent).toBe(s);
   g!.stopSubtree('');
-  await rig.until(() => first.endedChildren.length === 2, 5_000);
-  expect(first.endedChildren.map((e) => [e.label, e.kind, e.outcome])).toEqual([['s', 'subagent', 'answer'], ['g', 'task', 'stopped']]);
+  await rig.until(() => bgRows(s).length === 1, 5_000);
+  expect(bgRows(s)).toEqual(['g stopped:\nnothing said yet']);
+  // The paused child sleeps with its parent; it is remembered only when it truly ends.
+  expect(first.endedChildren).toEqual([]);
   expect(s.endedChildren).toEqual([]);
+  expect(s.children.has(g!)).toBe(true);
 });
 
 test('the running children are listed with their status: working, queued for a slot, delayed', async () => {

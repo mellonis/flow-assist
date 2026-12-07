@@ -1,6 +1,7 @@
-// A subagent the person started stays after its answer: idle between turns, holding no slot,
-// ended only by a stop, a /clear or the exit (ask-children-spec.md (a conversation starts a child)).
-// A task, and a subagent the model started, end after their answer.
+// A child sleeps after its answer: idle between turns, holding no slot, ended only by a
+// close, a /clear or the exit (ask-children-spec.md (a conversation starts a child)).
+// A stop pauses it: every turn of its tree is aborted, its partial reports once, and the
+// nodes sleep — addressable, nothing closed.
 import { afterEach, expect, test } from 'bun:test';
 import { scheduleChild } from '../assistant/child-schedule.ts';
 import type { Conversation } from '../assistant/conversation.ts';
@@ -53,7 +54,7 @@ test('a subagent the person started is idle after its answer: counted, not close
   expect(lines(rig)[1]).toMatchObject({ label: 'stayer', outcome: 'answer', id: child.subJournalId });
 });
 
-test('a task, and a subagent the model started, end after their answer', async () => {
+test('a task, and a subagent the model started, sleep after their answer: counted, not closed, nothing ended', async () => {
   const model = new ScriptedModel();
   model.when((req) => system(req).includes('Task: a task')).script([{ text: 'task answer' }]);
   subScript(model, 'by model').script([{ text: 'model answer' }]);
@@ -62,11 +63,14 @@ test('a task, and a subagent the model started, end after their answer', async (
   const byModel = scheduled(rig, spec('m', 'by model', { by: 'model' }));
   await rig.until(() => bgRows(rig.conv).length === 2);
   await quiet(rig);
-  expect(task.closed).toBe(true);
-  expect(byModel.closed).toBe(true);
-  expect(rig.conv.children.size).toBe(0);
-  expect(rig.conv.endedChildren.map((e) => [e.label, e.outcome])).toEqual(expect.arrayContaining([['t', 'answer'], ['m', 'answer']]));
-  expect(lines(rig).map((e) => e.event)).toEqual(['start', 'end']);
+  expect(task.closed).toBe(false);
+  expect(byModel.closed).toBe(false);
+  expect(task.idle).toBe(true);
+  expect(byModel.idle).toBe(true);
+  expect(rig.conv.runningChildren().map((c) => [c.label, c.status])).toEqual(expect.arrayContaining([['t', 'idle'], ['m', 'idle']]));
+  expect(rig.conv.endedChildren).toEqual([]);
+  // A task's answer writes no line; the subagent's says `answered`.
+  expect(lines(rig).map((e) => e.event)).toEqual(['start', 'answered']);
 });
 
 test('an idle subagent holds no slot: the only free slot goes to another child at once', async () => {
@@ -199,9 +203,10 @@ test('an idle subagent keeps its session from parking, and reads as the session 
   expect(rig.registry.statusOf(rig.conv.sessionId)).toBe('working');
   below.stopSubtree('');
   await quiet(rig);
-  // The stop of the subagent is what lets the session rest.
+  // A pause ends nothing: the sleeping subagent still counts among the session's live
+  // children, and the park waits for a child to be closed.
   expect(child.stopSubtree('x')).toBe(true);
-  expect(rig.registry.quiescent(rig.conv)).toBe(true);
+  expect(rig.registry.quiescent(rig.conv)).toBe(false);
 });
 
 test('a session with no children still parks when it is left', async () => {
@@ -253,7 +258,7 @@ test('the exit reaches the idle subagent of a session left loaded: its end line 
   expect(rig.subJournal('leaver', id).filter((e) => e.t === 'end' && e.stopped)).toMatchObject([{ stopped: 'exit' }]);
 });
 
-test('stopping the last idle subagent of a left session puts the session away', async () => {
+test('a stop of the last idle subagent of a left session pauses it: the session stays loaded with it', async () => {
   const model = new ScriptedModel();
   subScript(model, 'leave').script([{ text: 'left alone' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
@@ -263,31 +268,35 @@ test('stopping the last idle subagent of a left session puts the session away', 
   await quiet(rig);
   expect(rig.switchTo().outcome).toBe('kept');
   child.stopSubtree('x');
-  await rig.until(() => first.closed, 2_000);
-  expect(first.closed).toBe(true);
+  await quiet(rig);
+  // The pause closes nothing: the child sleeps and the session stays undelivered to the park.
+  expect(first.closed).toBe(false);
+  expect(child.idle).toBe(true);
 });
 
-test('a stop ends an idle subagent: closed, its row gone, one end line, its file closed once', async () => {
+test('a stop of a sleeping child is a no-op: it sleeps on, its file stays open, nothing is told', async () => {
   const model = new ScriptedModel();
-  subScript(model, 'halt').script([{ text: 'halted?' }]);
+  subScript(model, 'halt').script([{ text: 'halted?' }], [{ text: 'here' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   const child = scheduled(rig, spec('halter', 'halt'));
   await rig.until(() => child.idle);
   await quiet(rig);
   expect(child.stopSubtree('x')).toBe(true);
-  expect(child.closed).toBe(true);
-  expect(rig.conv.children.size).toBe(0);
-  expect(rig.conv.tree()).toEqual([]);
-  expect(rig.conv.endedChildren.map((e) => [e.label, e.outcome])).toEqual([['halter', 'stopped']]);
-  expect(lines(rig).map((e) => e.event)).toEqual(['start', 'answered', 'end']);
-  expect(lines(rig).at(-1)).toMatchObject({ label: 'halter', outcome: 'stopped', stoppedBy: 'person', id: child.subJournalId });
-  // The file closes with one `end` naming the stop, after the turn's own.
+  expect(child.closed).toBe(false);
+  expect(child.idle).toBe(true);
+  expect(rig.conv.children.size).toBe(1);
+  expect(rig.conv.tree()).toMatchObject([{ label: 'halter', status: 'idle' }]);
+  expect(rig.conv.endedChildren).toEqual([]);
+  // The pause of a sleeping child writes nothing: its journal keeps no end line at all.
+  expect(lines(rig).map((e) => e.event)).toEqual(['start', 'answered']);
+  // Its file stays open: no closing `end` names a stop.
   const file = rig.subJournal('halter');
-  expect(file.filter((e) => e.t === 'end' && e.stopped === 'person')).toHaveLength(1);
-  expect(file.at(-1)).toMatchObject({ t: 'end', stopped: 'person' });
-  // A second stop finds nothing.
-  expect(child.stopSubtree('x')).toBe(false);
-  expect(child.receive('hello?')).toEqual({ refused: 'halter has stopped' });
+  expect(file.filter((e) => e.t === 'end' && e.stopped === 'person')).toHaveLength(0);
+  // A second stop is the same no-op, and the child still takes messages.
+  expect(child.stopSubtree('x')).toBe(true);
+  expect(child.receive('hello?')).toEqual({ sent: 'started' });
+  await rig.until(() => child.idle && child.lastAnswer() === 'here');
+  await quiet(rig);
 });
 
 test('a /clear ends an idle subagent with the clear named in its end line', async () => {
@@ -324,7 +333,7 @@ test('an exit ends an idle subagent synchronously, like a running one', async ()
   expect(file.at(-1)).toMatchObject({ t: 'end', stopped: 'exit' });
 });
 
-test('a stop of a working later turn ends the subagent: the turn is aborted, its end line says the person stopped it, and nothing is delivered', async () => {
+test("a stop of a working later turn pauses it: its partial is delivered once and it sleeps, its end line naming the person", async () => {
   const model = new ScriptedModel();
   const sub = subScript(model, 'cut');
   sub.script([{ text: 'first' }], [{ text: 'half' }, { hold: true }, { text: 'never' }]);
@@ -335,15 +344,17 @@ test('a stop of a working later turn ends the subagent: the turn is aborted, its
   child.receive('go on');
   await rig.until(() => sub.held);
   expect(child.stopSubtree('x')).toBe(true);
-  await rig.until(() => child.closed);
+  await rig.until(() => bgRows(rig.conv).length === 2);
   await quiet(rig);
-  expect(bgRows(rig.conv)).toEqual(['cutter finished:\nfirst']);
-  expect(rig.conv.children.size).toBe(0);
+  expect(bgRows(rig.conv)).toEqual(['cutter finished:\nfirst', 'cutter stopped:\nhalf']);
+  expect(child.closed).toBe(false);
+  expect(child.idle).toBe(true);
+  expect(rig.conv.children.size).toBe(1);
   expect(lines(rig).map((e) => e.event)).toEqual(['start', 'answered', 'end']);
   expect(lines(rig).at(-1)).toMatchObject({ outcome: 'stopped', stoppedBy: 'person' });
 });
 
-test('a stop of a queued later turn ends the subagent without sending it', async () => {
+test('a stop of a queued later turn lets it sleep without sending it: its pause reports once', async () => {
   const model = new ScriptedModel();
   const sub = subScript(model, 'queued');
   sub.script([{ text: 'one' }], [{ text: 'never sent' }]);
@@ -357,8 +368,11 @@ test('a stop of a queued later turn ends the subagent without sending it', async
   await rig.until(() => blocker.held);
   child.receive('more');
   expect(child.stopSubtree('x')).toBe(true);
-  await rig.until(() => child.closed);
+  await rig.until(() => bgRows(rig.conv).length === 2);
   expect(sub.requests).toHaveLength(1);
+  // The turn sends nothing, its pause reports the stop, and the child sleeps.
+  expect(bgRows(rig.conv)).toEqual(['queued finished:\none', 'queued stopped:\nnothing said yet']);
+  expect(child.idle).toBe(true);
   expect(lines(rig).filter((e) => e.label === 'queued').map((e) => e.event)).toEqual(['start', 'answered', 'end']);
   blocker.release();
   await quiet(rig);
@@ -374,18 +388,22 @@ test('a turn of a closed conversation is refused: nothing is sent', async () => 
   expect(model.requests).toHaveLength(0);
 });
 
-test('a message to a task, or to a subagent the model started, is refused; an empty one too', async () => {
+test('a message reaches a task and a subagent the model started as it reaches any child; an empty one is refused', async () => {
   const model = new ScriptedModel();
-  subScript(model, 'm').script([{ text: 'm' }]);
-  model.when((req) => system(req).includes('Task: tk')).script([{ text: 'tk' }]);
+  subScript(model, 'm').script([{ text: 'm' }], [{ text: 'm again' }]);
+  model.when((req) => system(req).includes('Task: tk')).script([{ text: 'tk' }], [{ text: 'tk again' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   const task = scheduled(rig, { kind: 'task', label: 'tk', prompt: 'tk', by: 'model' });
   const byModel = scheduled(rig, spec('m', 'm', { by: 'model' }));
   const own = scheduled(rig, spec('own', 'x'));
   await quiet(rig);
-  expect(task.receive('hi')).toMatchObject({ refused: expect.stringContaining('takes no messages') });
-  expect(byModel.receive('hi')).toMatchObject({ refused: expect.stringContaining('takes no messages') });
+  expect(task.receive('hi')).toEqual({ sent: 'started' });
+  expect(byModel.receive('hi')).toEqual({ sent: 'started' });
   expect(own.receive('   ')).toEqual({ refused: 'nothing to send' });
+  // The model tells only the children it owns; the person's own is the person's.
+  expect(own.receive('hi', 'model')).toMatchObject({ refused: expect.stringContaining('the person started it') });
+  await rig.until(() => task.idle && byModel.idle);
+  await quiet(rig);
 });
 
 test('a message to a working subagent is queued and reaches it at its next step', async () => {

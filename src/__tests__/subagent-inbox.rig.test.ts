@@ -212,7 +212,7 @@ test('a stopped task\'s quiet row does not make the next turn a result-read: a t
   expect(child.lastAnswer()).toBe('tell answer');
 });
 
-test('the same in a later turn of the subagent: its stop lands the waiting result as a row in its journal', async () => {
+test('the same in a later turn of the subagent: its pause lands the waiting result as a row in its journal', async () => {
   const model = new ScriptedModel();
   const sub = subScript(model, 'one');
   sub.script(startsTask, [{ text: 'started it' }], [{ hold: true }, { text: 'never' }]);
@@ -229,11 +229,11 @@ test('the same in a later turn of the subagent: its stop lands the waiting resul
   await rig.until(() => child.inbox.length === 1);
   const id = child.subJournalId!;
   expect(child.stopSubtree('person')).toBe(true);
-  await rig.until(() => child.closed);
+  await rig.until(() => rig.journal(id).filter((e) => e.t === 'row' && e.role === 'bg').length === 1);
   expect(rig.journal(id).filter((e) => e.t === 'row' && e.role === 'bg').map((e) => String(e.text))).toEqual(['g finished:\ng done']);
 });
 
-test('a finished task\'s result waiting in a busy subagent survives its stop as a row in its journal', async () => {
+test("a finished task's result waiting in a busy subagent survives its pause as a row in its journal", async () => {
   const model = new ScriptedModel();
   const sub = subScript(model, 'one');
   sub.script(startsTask, [{ hold: true }, { text: 'never' }]);
@@ -246,7 +246,7 @@ test('a finished task\'s result waiting in a busy subagent survives its stop as 
   await rig.until(() => child.inbox.length === 1);
   const id = child.subJournalId!;
   expect(child.stopSubtree('person')).toBe(true);
-  await rig.until(() => child.closed);
+  await rig.until(() => rig.journal(id).filter((e) => e.t === 'row' && e.role === 'bg').length === 1);
   const rows = rig.journal(id).filter((e) => e.t === 'row' && e.role === 'bg').map((e) => String(e.text));
   expect(rows).toEqual(['g finished:\ng done']);
 });

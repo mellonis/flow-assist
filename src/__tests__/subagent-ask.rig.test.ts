@@ -186,7 +186,8 @@ test('a grandchild handed up to the session asks, and the session offers it wher
   const inner = begin(rig, spec('inner', 'inner job'), outer.child);
   await rig.until(() => innerScript.held);
   await outer.done;
-  // The conversation that started it is over: it is not told, the session is.
+  // The parent is put away and hands the child up: it is not told, the session is.
+  outer.child.close('park');
   const toldOuter: string[] = [];
   const emitOuter = outer.child.emit.bind(outer.child);
   outer.child.emit = (ev) => { toldOuter.push(ev.type); emitOuter(ev); };
@@ -228,7 +229,7 @@ test('a clear declines every request in the subtree by `reset`, and a stop decli
   expect(made(rig, 'x.txt')).toBe(false);
 });
 
-test('a parent\'s stop of a waiting grandchild declines it by `reset`, and the exit leaves a request as it is', async () => {
+test("a parent's stop of a waiting grandchild declines it by `stop`, and the exit leaves a request as it is", async () => {
   const model = new ScriptedModel();
   subScript(model, 'outer job').script([{ hold: true }], [{ text: 'outer' }]);
   subScript(model, 'inner job').script(write('z.txt'), [{ text: 'inner' }]);
@@ -238,7 +239,7 @@ test('a parent\'s stop of a waiting grandchild declines it by `reset`, and the e
   await rig.until(() => inner.child.confirm !== null);
   outer.child.stopSubtree('');
   await inner.done;
-  expect(answers(rig, 'inner')).toMatchObject([{ answer: 'no', by: 'reset' }]);
+  expect(answers(rig, 'inner')).toMatchObject([{ answer: 'no', by: 'stop' }]);
   await outer.done;
 
   const model2 = new ScriptedModel();

@@ -99,9 +99,9 @@ test('a message to a working subagent is queued, a notice says so, and it reache
   ui.app.unmount();
 });
 
-test('a message to an unknown, a stopped or a task is refused with a notice, and an empty one with the usage', async () => {
+test('a message to an unknown is refused with a notice, an empty one with the usage; a task and a stopped subagent take it', async () => {
   const { children: [sub, task], ui } = await chat([
-    { mark: 'REFU-SUB', turns: [[{ text: 'ok' }]] },
+    { mark: 'REFU-SUB', turns: [[{ text: 'ok' }], [{ text: 'woken' }]] },
     { mark: 'REFU-TASK', turns: [[{ hold: true }, { text: 'task ok' }]] },
   ], [[{ tool: 'subagent', args: { task: 'REFU-TASK go', label: 'refu-task' } }], [{ text: 'started' }]]);
   await ask(ui, '/subagent REFU-SUB go');
@@ -122,18 +122,19 @@ test('a message to an unknown, a stopped or a task is refused with a notice, and
   await settleUntil(() => frameOf(ui).includes('takes a number from the list or a name, then the message'));
   expect(frameOf(ui)).toContain('takes a number from the list or a name, then the message');
   await wipe(ui, '/subagent tell refu-sub-go');
-  // A task takes no messages.
+  // A task takes the message for its next step.
   await ask(ui, '/subagent tell refu-task hello');
-  await settleUntil(() => frameOf(ui).includes('refu-task takes no messages'));
-  expect(frameOf(ui)).toContain('refu-task takes no messages');
+  await settleUntil(() => frameOf(ui).includes('«refu-task» is working — your message reaches it at its next step'));
+  expect(frameOf(ui)).toContain('«refu-task» is working — your message reaches it at its next step');
   await wipe(ui, '/subagent tell refu-task hello');
-  // A stopped subagent has ended.
+  // A stopped subagent sleeps and takes the message at once, waking on it.
   await ask(ui, '/subagent stop refu-sub-go');
   await settle(6);
   await ask(ui, '/subagent tell refu-sub-go hello');
-  await settleUntil(() => frameOf(ui).includes('«refu-sub-go» has ended'));
-  expect(frameOf(ui)).toContain('«refu-sub-go» has ended');
-  expect(sub!.requests).toHaveLength(1);
+  await settleUntil(() => frameOf(ui).includes('message sent to «refu-sub-go»'));
+  expect(frameOf(ui)).toContain('message sent to «refu-sub-go»');
+  expect(frameOf(ui)).not.toContain('has ended');
+  await settleUntil(() => sub!.requests.length === 2);
   task!.release();
   ui.app.unmount();
 });

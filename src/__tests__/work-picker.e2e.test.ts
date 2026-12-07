@@ -577,20 +577,21 @@ test('ctrl+d stops a subagent after its question, and y names it', async () => {
   await settleUntil(() => !frameOf(rig.ui).includes('stop hyn-go'));
   expect(frameOf(rig.ui)).toContain('hyn-go');
   expect(frameOf(rig.ui)).not.toContain('^d again');
-  // ctrl+d, then `y`: the node is stopped with what it started, and its row leaves the
-  // live tab — the panel stays up and follows the work.
+  // ctrl+d, then `y`: the node is paused with what it started; its row goes on being a
+  // live one — the panel stays up and follows the work.
   await rig.ui.backend.press({ name: 'd', ctrl: true });
   await settleUntil(() => frameOf(rig.ui).includes('stop hyn-go'));
   await rig.ui.press('y');
-  await settleUntil(() => frameOf(rig.ui).includes('Subagents (0)'));
+  await settle(6);
   expect(frameOf(rig.ui)).toContain('◆ hyn-go stopped:');
-  expect(stripText(rig.ui)).toContain('none');
-  expect(stripText(rig.ui)).not.toContain('hyn-go');
+  expect(stripText(rig.ui)).toContain('Subagents (1)');
+  expect(stripText(rig.ui)).toContain('hyn-go');
+  expect(stripText(rig.ui)).not.toContain('none');
   expect(rig.ui.exits()).toBe(0);
   rig.ui.app.unmount();
 }, 20_000);
 
-test('the strip\'s stop names what the node started, and y ends the whole subtree as the person', async () => {
+test('the strip\'s stop names what the node started, and y pauses the whole subtree as the person', async () => {
   const rig = await boot([{ mark: 'TREE', kind: 'tree' }]);
   await rig.ui.press('F');
   await spawn(rig, 0);
@@ -606,18 +607,21 @@ test('the strip\'s stop names what the node started, and y ends the whole subtre
   await settle();
   expect(stripText(rig.ui)).toContain('stop tree-go and 1 below it? y yes · n no');
   expect(stripText(rig.ui)).not.toContain('tree-go · ');
-  // `y` stops the subtree as the person: both rows go, and the child's journal says so —
-  // a stopped child's chat row is read with the person's next message, so the transcript
-  // has the parent's row only.
+  // `y` pauses the subtree as the person: both rows sleep where they stood, and the
+  // child's journal says so — a stopped child's chat row is read with the person's next
+  // message, so the transcript has the parent's row only.
   await rig.ui.press('y');
   await settleUntil(() => frameOf(rig.ui).includes('◆ tree-go stopped:'));
   expect(frameOf(rig.ui)).toContain('◆ tree-go stopped:');
-  expect(stripText(rig.ui)).toContain('none');
+  expect(stripText(rig.ui)).toContain('Subagents (2)');
+  expect(stripText(rig.ui)).toContain('tree-go');
+  expect(stripText(rig.ui)).toContain('tree-go › delta');
+  expect(stripText(rig.ui)).not.toContain('none');
   expect(journalOf(rig.sessions)).toMatch(/"task":"delta"[^\n]*"outcome":"stopped"[^\n]*"by":"person"/);
   rig.ui.app.unmount();
 }, 20_000);
 
-test('a subagent that ended under the question is not stopped twice', async () => {
+test('a task that sleeps under its question is not stopped twice', async () => {
   const rig = await boot([{ mark: 'QUIET', kind: 'quiet' }, { mark: 'HYN', kind: 'run' }]);
   await rig.ui.press('F');
   await spawn(rig, 0);
@@ -636,27 +640,27 @@ test('a subagent that ended under the question is not stopped twice', async () =
   await rig.ui.backend.press({ name: 'd', ctrl: true });
   await settle();
   expect(frameOf(rig.ui)).toContain('stop gamma one? y yes · n no');
-  // The task answers and ends while its question is up: the tab counts what is live, and
-  // the question stands for the row it names.
+  // The task answers and sleeps while its question is up: the tab counts what is live,
+  // the sleeping task among them, and the question stands for the row it names.
   task.release();
-  await settleUntil(() => frameOf(rig.ui).includes('Subagents (2)'));
+  await settle(6);
+  expect(stripText(rig.ui)).toContain('Subagents (3)');
   expect(stripText(rig.ui)).toContain('stop gamma one? y yes · n no');
   expect(stripText(rig.ui)).not.toContain('gamma one ·');
-  // The counts are live work: the ended task has left them while its question stands
-  // beside what is left. While the question stands the tabs' arrows are not offered —
-  // the hint says the question's keys and the rows' move, never `←→ tabs`, which would
-  // do nothing.
+  // The counts are live work and the question stands beside what is left. While the
+  // question stands the tabs' arrows are not offered — the hint says the question's keys
+  // and the rows' move, never `←→ tabs`, which would do nothing.
   expect(stripText(rig.ui)).toContain(`${keyGlyph('up')}${keyGlyph('down')} pick`);
   expect(stripText(rig.ui)).toContain(`${keyGlyph('ctrl+d')} cancel`);
   expect(stripText(rig.ui)).not.toContain('tabs');
-  // `y` answers the row the question NAMES: the task is gone, and the live subagent the
-  // cursor is on is not the one stopped.
-  await rig.ui.press('up');
+  // `y` answers the row the question NAMES: the sleeping task is paused where it is, and
+  // the live subagent the cursor moved to is not the one touched. (The `has ended — nothing
+  // to stop` refusal is the close lifecycle's, for a row of a node that ended.)
+  await rig.ui.press('down');
   await settle();
   expect(marked(rig.ui, 'hyn-go')).toBe(true);
   await rig.ui.press('y');
-  await settle();
-  expect(frameOf(rig.ui)).toContain('gamma one has ended — nothing to stop');
+  await settle(6);
   expect(frameOf(rig.ui)).not.toContain('stop gamma one');
   expect(frameOf(rig.ui)).toContain('hyn-go');
   expect(rig.children[1]!.held).toBe(true);

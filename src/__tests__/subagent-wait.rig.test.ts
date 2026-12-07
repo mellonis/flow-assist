@@ -131,8 +131,8 @@ test('three waiting subagents hold no slot: a fourth job runs, and each answered
   await rig.until(() => waiting.every((c) => c.confirm !== null));
   expect(counts(rig)).toEqual({ held: 0, waiting: 3, background: 3 });
   const fourth = scheduled(rig, spec('fourth', 'fourth', { by: 'model' }));
-  await rig.until(() => fourth.closed);
-  expect(rig.conv.endedChildren.map((e) => e.label)).toContain('fourth');
+  await rig.until(() => fourth.idle);
+  expect(fourth.lastAnswer()).toBe('fourth ran');
   expect(counts(rig)).toEqual({ held: 0, waiting: 3, background: 3 });
   for (const c of waiting) c.answerConfirm(true);
   expect(counts(rig)).toEqual({ held: 3, waiting: 0, background: 3 });
@@ -167,7 +167,7 @@ test('a queued job starts when a child begins to wait, and an answered child sta
   second.release();
   await settledAll(rig);
   expect(counts(rig)).toEqual({ held: 0, waiting: 0, background: 0 });
-  expect(b.closed && c.closed).toBe(true);
+  expect(b.idle && c.idle).toBe(true);
 });
 
 test('a child that waits, is answered and waits again leaves the counts right each time', async () => {
