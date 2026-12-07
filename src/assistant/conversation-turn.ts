@@ -94,9 +94,10 @@ const SHAPES: Record<ConversationKind, TurnShape> = {
 };
 
 // The `subagent` tool's control verbs over the children of `c` (ask-children-spec.md
-// (the verbs)): `list`, `stop`, `tell`, `close`. Ownership is enforced HERE, once, before
-// any verb acts — the model acts on the children it started (`ChildSpec.by === 'model'`);
-// a child the person started answers a refusal naming the person's own verb. `target` is
+// (the verbs)): `list`, `stop`, `tell`, `close`. Before any verb acts, `own` checks that
+// the child is one `startChild` was given `by: 'model'` — the model's own; a child the
+// person started answers a refusal naming the person's own verb (`receive` holds the
+// same line for a message). `target` is
 // a node key first, then one unambiguous label; an unknown or ambiguous target answers
 // the listing, whose node keys can. Every method answers the tool's own text — a refusal
 // included, never thrown.

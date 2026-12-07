@@ -126,16 +126,21 @@ test('op close: a sleeping child ends and takes no wake', async () => {
   const child = scheduled(rig, spec('s', 'nap'));
   child.stopSubtree('x');
   await rig.until(() => child.idle);
+  await rig.until(() => bgRows(rig.conv).length >= 1, 5_000);
+  const before = bgRows(rig.conv);
   scriptOp(model, 'close', { target: child.key });
   await rig.conv.send('clean up');
   expect(toolSaid(rig)).toBe('closed');
+  // Close alone delivers nothing extra.
+  expect(bgRows(rig.conv)).toEqual(before);
   expect(child.closed).toBe(true);
   expect(rig.conv.children.has(child)).toBe(false);
   expect(rig.conv.endedChildren).toMatchObject([{ label: 's', kind: 'subagent', outcome: 'closed' }]);
-  // No later wake: nothing reaches it, and its end line says `closed` — an end, not the
-  // pause a stop leaves (`stoppedBy` names the actor that ended it). The end line lands
-  // in the journal above the child (`about`), like every `subagent` line about it.
-  expect(child.receive('wake up')).toHaveProperty('refused');
+  // No later wake: nothing reaches it (the refusal in its own words), and its end line
+  // says `closed` — an end, not the pause a stop leaves (`stoppedBy` names the actor that
+  // ended it). The end line lands in the journal above the child (`about`), like every
+  // `subagent` line about it.
+  expect(child.receive('wake up')).toEqual({ refused: 's is closed — it takes no more messages' });
   expect(rig.journal().some((e) => e.t === 'subagent' && e.label === 's' && e.event === 'end' && e.outcome === 'closed' && e.stoppedBy === 'model')).toBe(true);
 });
 
@@ -175,7 +180,7 @@ test('op close racing a send: refused cleanly, no half-closed tree', async () =>
   scriptOp(model, 'close', { target: child.key });
   await rig.conv.send('clean up');
   await rig.until(() => w.held);
-  expect(toolSaid(rig)).toContain('stop it first');
+  expect(toolSaid(rig)).toBe('«c» is working — stop it first');
   expect(child.closed).toBe(false);
   expect(rig.conv.children.has(child)).toBe(true);
 });
@@ -206,16 +211,18 @@ test('a start past 8 sleeping children is refused, naming `close`', async () => 
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   const worker = scheduled(rig, spec('w', 'hold the slot'));
   await rig.until(() => busy.held);
+  const sleeping: Conversation[] = [];
   for (let i = 1; i <= 8; i++) {
     const c = scheduled(rig, spec(`s${i}`, `nap ${i}`));
+    sleeping.push(c);
     expect(c.stopSubtree('x')).toBe(true);
     await rig.until(() => c.idle);
   }
   scriptOp(model, 'start', { task: 'one more' });
   await rig.conv.send('start one more');
-  const said = toolSaid(rig);
-  expect(said).toContain('close');
-  expect(said).toContain('s8');
+  // The refusal is pinned whole: it names `close` and the children to clean up.
+  const named = sleeping.map((c, i) => `«s${i + 1}» ${c.key}`).join(', ');
+  expect(toolSaid(rig)).toBe(`Background start refused: 8 sleeping children already — end one with \`close\` (${named}).`);
   expect(rig.conv.children.size).toBe(9);
 });
 
@@ -247,4 +254,52 @@ test('a no-op pause records nothing: the next stop names its own actor', async (
   child.stop('');
   await quiet(rig);
   expect(rig.journal().some((e) => e.t === 'subagent' && e.label === 'd' && e.event === 'end' && e.stoppedBy === 'person')).toBe(true);
+});
+
+// (fix, Critical) stop→close in one breath — the wave's pruning flow. The pause is
+// synchronous and the close meets the run still unwinding behind it: the guard spans the
+// run's whole life (`inTurn`), so the close refuses `stop it first` until the stop's
+// report has landed. The pair's net, pinned whole: the `stopped:` row (the kept partial)
+// AND the close row, exactly once — never twice, never dropped, no third delivery.
+test('stop then close in one breath: the close refuses until the partial landed, exactly once', async () => {
+  const model = new ScriptedModel();
+  const t = model.when((req) => system(req).includes('Task: busy work'));
+  t.script([{ text: 'half a report' }, { hold: true }, { text: 'never' }]);
+  const rig = conversationRig(model, { inbox: true, ...noFollowUp });
+  const task = scheduled(rig, { kind: 'task', label: 'c', prompt: 'busy work', by: 'model' });
+  await rig.until(() => t.held);
+  expect(task.stopSubtree('subagent stop', 'model')).toBe(true);
+  expect(task.closeSubtree('model')).toEqual({ refused: '«c» is working — stop it first' });
+  await rig.until(() => bgRows(rig.conv).length >= 1, 5_000);
+  await quiet(rig);
+  expect(bgRows(rig.conv)).toEqual(['c stopped:\nhalf a report']);
+  // The close after the report: the close row, and still no second delivery.
+  expect(task.closeSubtree('model')).toEqual({ closed: true });
+  await quiet(rig);
+  expect(bgRows(rig.conv)).toEqual(['c stopped:\nhalf a report']);
+  expect(rig.conv.endedChildren).toMatchObject([{ label: 'c', kind: 'task', outcome: 'closed' }]);
+  expect(rig.journal().some((e) => e.t === 'task-end' && e.task === 'c' && e.outcome === 'closed')).toBe(true);
+});
+
+// (fix, Minor) An armed start behind a close never starts, and the message queued behind
+// it dies with the conversation that held it: no row lands, the journal keeps only the
+// close's end rows, and anything later gets the refusal's own words.
+test('close a parent whose grandchild is armed: nothing starts behind the close', async () => {
+  const model = new ScriptedModel();
+  const armed = model.when((req) => system(req).includes('Task: grand job'));
+  const rig = conversationRig(model, { inbox: true, ...noFollowUp });
+  const parent = scheduled(rig, spec('p', 'parent nap'));
+  parent.stopSubtree('x');
+  await rig.until(() => parent.idle);
+  const grandchild = scheduled(rig, { kind: 'task', label: 'g', prompt: 'grand job', by: 'model' }, parent, 60);
+  // A message queued behind the armed start, then the close of the whole tree.
+  expect(grandchild.receive('never delivered')).toEqual({ sent: 'queued' });
+  await rig.until(() => bgRows(rig.conv).length >= 1, 5_000);
+  const before = bgRows(rig.conv);
+  expect(parent.closeSubtree('model')).toEqual({ closed: true });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect(armed.requests).toHaveLength(0);
+  expect(bgRows(rig.conv)).toEqual(before);
+  expect(rig.subJournal('p').filter((e) => e.t === 'task-end' && e.task === 'g')).toMatchObject([{ outcome: 'closed' }]);
+  expect(grandchild.receive('after the close')).toEqual({ refused: 'g is closed — it takes no more messages' });
 });

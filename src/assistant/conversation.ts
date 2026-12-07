@@ -921,13 +921,18 @@ export class Conversation {
   // message is refused, a wake never starts). Refused while a turn runs anywhere in the
   // subtree, naming the node that works (`«label» is working — stop it first`) — and the
   // guard reads the whole subtree before the first close, so a grandchild that starts
-  // working in the same moment can never leave a half-closed tree. A child still armed
-  // or queued in the schedule never starts behind the close: its timer and its slot go
-  // with its `stopChildren`, and a queued run that settles later finds the child closed
-  // and reports nothing.
+  // working in the same moment can never leave a half-closed tree. "Runs" spans the
+  // run's whole life (`canStop() || inTurn`): a run still unwinding after its abort
+  // still owes its kept partial, and a close there refuses until that report has landed.
+  // A run too stuck to unwind keeps refusing the close — the person's force paths end
+  // it. The one window the guard cannot see is the microtask between a turn's end and
+  // its run's report; a pause's report is owed there too (`run`/`again` deliver it) and
+  // is never dropped. A child still armed or queued in the schedule never starts behind
+  // the close: its timer and its slot go with its `stopChildren`, and a queued message
+  // dies with the conversation it waited in — no row, no journal line.
   closeSubtree(by: StoppedBy = 'model'): { closed: true } | { refused: string } {
     const at = (label: string) => label.replace(/\s+/g, ' ');
-    const working = [this, ...this.descendants()].find((n) => n.canStop());
+    const working = [this, ...this.descendants()].find((n) => n.canStop() || n.inTurn);
     if (working) return { refused: `«${at(working.label)}» is working — stop it first` };
     // One close closes the tree: `stopChildren` closes every descendant with this one.
     this.close('parent', by, 'closed');
@@ -1574,7 +1579,11 @@ export class Conversation {
       // Stopped with the conversation that holds it, or at exit: its result goes nowhere.
       const stopped = child.closeReason === 'parent' || child.closeReason === 'exit';
       // A pause ended this run: the journal says so, naming who paused it (`stoppedBy`).
-      const paused = !stopped && r.outcome === 'stopped';
+      // Its report is OWED the moment the pause recorded it — and travels, the stop line
+      // and the kept partial, even when `closeReason` is set while the run unwinds behind
+      // the guard's blind tail: exactly once, never twice and never dropped.
+      const owed = r.outcome === 'stopped' && child.pausedBy !== null;
+      const paused = r.outcome === 'stopped' && (!stopped || owed);
       const stoppedBy: StoppedBy = child.pausedBy ?? 'person';
       child.pausedBy = null;
       // Every started child goes on after its answer, and its run either way reports how
@@ -1595,7 +1604,7 @@ export class Conversation {
       let delivered = '';
       let landedIn: ChildResult['landedIn'];
       try {
-        if (!stopped && home) ({ delivered, landedIn } = handTo(home, r));
+        if ((!stopped || owed) && home) ({ delivered, landedIn } = handTo(home, r));
       } finally {
         // Untracked by the conversation that started it only AFTER the delivery: whoever
         // watches the count reach 0 finds the result already in. Untracked even when the
@@ -1606,7 +1615,7 @@ export class Conversation {
       // A pause stops here: the run has reported once and the child sleeps, with what
       // waited in its queue kept for its next wake — it never wakes one of its own.
       if (goesOn) { if (paused) child.rest(); else afterAnswer(r.outcome === 'answer'); }
-      return { ...r, delivered, ...(landedIn ? { landedIn } : {}), ...(stopped ? { stoppedWithParent: true as const } : {}) };
+      return { ...r, delivered, ...(landedIn ? { landedIn } : {}), ...(stopped && !owed ? { stoppedWithParent: true as const } : {}) };
     };
     // A later turn of a child that stays, on a message from the person or its parent
     // model, or on its inbox. Every turn's answer rides up as this child's result
@@ -1618,10 +1627,14 @@ export class Conversation {
       // `skipped`: a pause settled it before the turn began — the turn sends nothing.
       const r: ChildResult = child.closed || skipped ? { outcome: 'stopped', text: '' } : await outcomeOf(text, turn?.options);
       const stopped = child.closeReason === 'parent' || child.closeReason === 'exit';
-      if (stopped || child.closed) return { ...r, delivered: '', ...(stopped ? { stoppedWithParent: true as const } : {}) };
-      const paused = r.outcome === 'stopped';
+      // The pause's report is owed the moment the pause recorded it (see `run` above): it
+      // travels — the stop line and the kept partial — even when `closeReason` is set
+      // while this turn unwinds.
+      const owed = r.outcome === 'stopped' && child.pausedBy !== null;
       const stoppedBy: StoppedBy = child.pausedBy ?? 'person';
       child.pausedBy = null;
+      if ((stopped || child.closed) && !owed) return { ...r, delivered: '', ...(stopped ? { stoppedWithParent: true as const } : {}) };
+      const paused = r.outcome === 'stopped';
       const home = resultRecipient(child.parent);
       if (paused) {
         if (spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'end', outcome: 'stopped', ...(fileId ? { id: fileId } : {}), stoppedBy });
