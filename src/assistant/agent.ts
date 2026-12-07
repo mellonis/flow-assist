@@ -197,7 +197,9 @@ export interface AgentOpts {
   model?: string;
   token?: string;
   onLive?: (delta: string) => void;
-  onLiveCommit?: (content: string, isFinal: boolean) => void;
+  // The round's text where it stands: `tripped` names a round the loop or length guard
+  // cut (./reasoning-cap.ts) — what a store's cut note may say without a guess.
+  onLiveCommit?: (content: string, isFinal: boolean, tripped?: boolean) => void;
   // The claim seat's say on a round that ends the turn without a tool call (the answer
   // round): `null` — the draft stands exactly as written; `{ answer }` — THIS text is
   // the answer; `{ bounce }` — the round is not the answer at all and the bounce goes
@@ -1206,7 +1208,7 @@ export async function agentChat(
         if (!askedAgain) {
           askedAgain = true;
           process += kept;
-          if (opts.onLiveCommit) opts.onLiveCommit(kept, false);
+          if (opts.onLiveCommit) opts.onLiveCommit(kept, false, !!looped);
           else if (kept) onProcess?.(kept);
           opts.onNote?.('tool call written as text — asked again', { markup: roundContent });
           if (kept) current.push({ role: 'assistant', content: kept });
@@ -1241,7 +1243,7 @@ export async function agentChat(
           // as text above walks.
           const kept = roundContent;
           process += kept;
-          if (opts.onLiveCommit) opts.onLiveCommit(kept, false);
+          if (opts.onLiveCommit) opts.onLiveCommit(kept, false, !!looped);
           else if (kept) onProcess?.(kept);
           if (kept) current.push({ role: 'assistant', content: kept });
           // The round's reported size covers what it wrote; the line below joins after it.
@@ -1256,7 +1258,7 @@ export async function agentChat(
         content = review ? review.answer : roundContent;
         answered = true;
         current.push({ role: 'assistant', content });
-        if (opts.onLiveCommit) opts.onLiveCommit(content, true);
+        if (opts.onLiveCommit) opts.onLiveCommit(content, true, !!looped);
         else if (typeof opts.onDelta === 'function') {
           for (const p of content.match(/.{1,8}/gs) ?? []) {
             (opts.onDelta as (d: string) => void)(p);
@@ -1271,7 +1273,7 @@ export async function agentChat(
       // shown and from what is kept (./tool-markup.ts).
       if (hasToolMarkup(roundContent)) roundContent = stripToolMarkup(roundContent);
       process += roundContent;
-      if (opts.onLiveCommit) opts.onLiveCommit(roundContent, false);
+      if (opts.onLiveCommit) opts.onLiveCommit(roundContent, false, !!looped);
       else if (roundContent) onProcess?.(roundContent);
       // Parsed once per call, up front: the assistant message pushed into history
       // needs to know NOW whether each call's arguments will run, because a call

@@ -88,6 +88,7 @@ import path from 'node:path';
 import { formatBytes } from './session-picker.js';
 import { VIEW_CAPS, fence, resolveRenderer, type ViewRecord, type ViewRenderers } from './views.js';
 import { readParts } from './step.js';
+import { capReasoning } from './reasoning-cap.js';
 import { runMark } from './shell.js';
 import { formatDuration } from './duration.js';
 
@@ -284,7 +285,10 @@ export function rowOf(m: Record<string, unknown>, renderers: ViewRenderers): Jou
       return {
         t: 'row', role: 'assistant', text,
         ...(steps.length ? { steps } : {}), ...(calls.length ? { calls } : {}), ...(changes.length ? { changes } : {}),
-        ...(typeof m.reasoning === 'string' && m.reasoning ? { reasoning: m.reasoning } : {}),
+        // The thinking the message kept, as the row stores it — bounded
+        // (./reasoning-cap.ts); the note names the runaway only where the message
+        // records a guard trip of its own (`looped`).
+        ...(typeof m.reasoning === 'string' && m.reasoning ? { reasoning: capReasoning(m.reasoning, m.looped != null) } : {}),
       };
     }
     // The two rows of one `/btw` aside — the question and its answer — map each back to

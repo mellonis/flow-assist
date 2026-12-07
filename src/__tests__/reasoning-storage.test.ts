@@ -1,7 +1,8 @@
-// A runaway's thinking is kept as a head and a note wherever the turn STORES it — never
+// A round's thinking is kept as a head and a note wherever the turn STORES it — never
 // the debris whole (the design's "bounded state"): the journal's `answer`/`step` row and
 // the closing `end`, the saved `messages[].reasoning` and its `parts` copy — all the same
-// capped string, all equal to each other. What the person saw streaming during the round
+// capped string, all equal to each other, the note naming a runaway only where the
+// round's guard tripped. What the person saw streaming during the round
 // is not this task's subject: the rows streamed the raw text live and settle here as the
 // stores do. A session the OLD code wrote — a huge raw `reasoning` string, before the
 // storage cap — still loads and draws.
@@ -10,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { capReasoning } from '../assistant/reasoning-cap.ts';
+import { rowOf } from '../assistant/journal.ts';
 import { loadSession } from '../assistant/sessions.ts';
 import { chatRows, type RowOpts } from '../views/modals.ts';
 import type { ChatMsg } from '../assistant/conversation-types.ts';
@@ -21,16 +23,32 @@ const realFetch = nativeFetch;
 afterEach(() => { globalThis.fetch = realFetch; closeRigs(); });
 
 // (a) The unit pin. The head is 8 000 chars, kept byte-identical up to and including it;
-// above, the head plus `… [N chars of runaway thinking cut]` with N the exact cut count.
+// above, the head plus a note with N the exact cut count. The note claims a runaway only
+// where the round's guard tripped (`tripped`); with no verdict it is `thinking cut`.
 test('capReasoning keeps 8 000 chars byte-identical and cuts the rest behind an exact note', () => {
   expect(capReasoning('')).toBe('');
   expect(capReasoning('one thought')).toBe('one thought');
   const at = 'x'.repeat(8_000);
   expect(capReasoning(at)).toBe(at);
-  expect(capReasoning(`${at}y`)).toBe(`${at}\n… [1 chars of runaway thinking cut]`);
-  expect(capReasoning(`${at}yyyyyyyyyyyyyyyyyyyyy`)).toBe(`${at}\n… [21 chars of runaway thinking cut]`);
+  expect(capReasoning(`${at}y`)).toBe(`${at}\n… [1 chars of thinking cut]`);
+  expect(capReasoning(`${at}yyyyyyyyyyyyyyyyyyyyy`)).toBe(`${at}\n… [21 chars of thinking cut]`);
   // The incident's size: the same head, and the count names the whole rest.
-  expect(capReasoning('w'.repeat(198_861))).toBe(`${'w'.repeat(8_000)}\n… [190861 chars of runaway thinking cut]`);
+  expect(capReasoning('w'.repeat(198_861))).toBe(`${'w'.repeat(8_000)}\n… [190861 chars of thinking cut]`);
+  // The same heads and counts, the runaway named only for a tripped round.
+  expect(capReasoning(`${at}y`, true)).toBe(`${at}\n… [1 chars of runaway thinking cut]`);
+  expect(capReasoning('w'.repeat(198_861), true)).toBe(`${'w'.repeat(8_000)}\n… [190861 chars of runaway thinking cut]`);
+});
+
+// (a2) Idempotence: a store fed a capped string — the import of a session the new code
+// wrote — gets it back unchanged. The note is never doubled and its count is never
+// re-derived over the tail it already lives in.
+test('capReasoning keeps an already-capped text exactly as it is', () => {
+  const once = `${'x'.repeat(8_000)}\n… [2000 chars of thinking cut]`;
+  expect(capReasoning(once)).toBe(once);
+  const tripped = `${'y'.repeat(8_000)}\n… [2000 chars of runaway thinking cut]`;
+  expect(capReasoning(tripped)).toBe(tripped);
+  expect(capReasoning(tripped, true)).toBe(tripped);
+  expect(capReasoning(capReasoning('z'.repeat(10_000), true))).toBe(capReasoning('z'.repeat(10_000), true));
 });
 
 // (b) The runaway run. The guard keeps 24 000 chars of the stream (one delta here), and
@@ -74,6 +92,44 @@ test('a runaway run stores one capped string everywhere, the copies equal', asyn
   expect(String(stored.reasoning)).not.toBe(RUNAWAY.slice(0, 24_000));
 });
 
+// (b2) A HEALTHY round whose thinking is over the head — no run, no trip — stores the
+// head and a note that claims no runaway: the word is only for a round whose guard
+// tripped.
+test('a healthy round over the head keeps the head and claims no runaway', async () => {
+  const model = new ScriptedModel();
+  model.script([{ thinking: salad(10_500), signature: 'sig' }, { text: 'The answer.' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('go on');
+  const CAPPED_HEALTHY = `${salad(10_500).slice(0, 8_000)}\n… [2500 chars of thinking cut]`;
+  const row = rig.journal().find((e) => e.t === 'answer')!;
+  expect(String(row.reasoning)).toBe(CAPPED_HEALTHY);
+  expect(String(row.reasoning)).not.toContain('runaway');
+  expect(rig.journal().find((e) => e.t === 'end')!).not.toHaveProperty('looped');
+  const msg = rig.conv.rows().find((m) => m.role === 'assistant' && m.reasoning)!;
+  expect(String(msg.reasoning)).toBe(CAPPED_HEALTHY);
+  expect((msg.parts ?? []).filter((p) => p.kind === 'reasoning').map((p) => (p as { text: string }).text).join('')).toBe(CAPPED_HEALTHY);
+});
+
+// (b3) A round cut off mid-thought (Esc): it never reached its commit, and the settle at
+// the turn's end stores its thinking capped and equal everywhere — the closing `end` row
+// and the message with its `parts` copy. The note claims no runaway either: this round
+// was stopped, its guard never tripped.
+test('a round cut off mid-thought settles every store capped and equal', async () => {
+  const model = new ScriptedModel();
+  model.script([{ thinking: salad(10_500), signature: 'sig' }, { hold: true }, { text: 'never surfaced' }]);
+  const rig = conversationRig(model);
+  const turn = rig.conv.send('go on');
+  await rig.until(() => model.held);
+  expect(rig.conv.stop('')).toBe(true); // Esc mid-thought
+  await turn;
+  const CAPPED_CUT = `${salad(10_500).slice(0, 8_000)}\n… [2500 chars of thinking cut]`;
+  const end = rig.journal().find((e) => e.t === 'end')!;
+  expect(String(end.reasoning)).toBe(CAPPED_CUT);
+  const msg = rig.conv.rows().find((m) => m.role === 'assistant' && m.reasoning)!;
+  expect(String(msg.reasoning)).toBe(CAPPED_CUT);
+  expect((msg.parts ?? []).filter((p) => p.kind === 'reasoning').map((p) => (p as { text: string }).text).join('')).toBe(CAPPED_CUT);
+});
+
 // (c) The compatibility pin. A session file the OLD code wrote — one `reasoning` field,
 // raw and huge, no parts — still loads (loading never rejects or cuts an oversized text)
 // and its message still draws.
@@ -104,4 +160,18 @@ test('a session the old code wrote — a huge raw reasoning — still loads and 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// (d) The import path's own store: the row the host journals FOR a message — an old
+// session with no journal beside it, `/export` — carries capped thinking, never the raw
+// blob. The wording follows the message's own record (`looped` names the runaway), and a
+// copy that already carries a note is kept as it is — a re-journal never re-counts it.
+test('rowOf stores capped thinking and keeps an already-capped text as it is', () => {
+  const raw = salad(90_000);
+  const plain = rowOf({ role: 'assistant', content: 'the answer', reasoning: raw }, {} as never)!;
+  expect(String((plain as { reasoning?: unknown }).reasoning)).toBe(`${raw.slice(0, 8_000)}\n… [82000 chars of thinking cut]`);
+  const tripped = rowOf({ role: 'assistant', content: 'the answer', reasoning: raw, looped: 5 }, {} as never)!;
+  expect(String((tripped as { reasoning?: unknown }).reasoning)).toBe(`${raw.slice(0, 8_000)}\n… [82000 chars of runaway thinking cut]`);
+  const noted = rowOf({ role: 'assistant', content: 'the answer', reasoning: CAPPED }, {} as never)!;
+  expect(String((noted as { reasoning?: unknown }).reasoning)).toBe(CAPPED);
 });

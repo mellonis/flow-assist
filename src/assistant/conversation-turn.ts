@@ -294,10 +294,14 @@ function retryCeilingFor(c: Conversation, ai: Record<string, any>): number {
 // string the round's journal row carries. The round's own bytes stand as the tail of the
 // field and of the last thought block the painter made there; what an earlier round
 // left — capped when that round ended — is untouched. A string that does not end with
-// this round is left exactly as it stands: it is not this round's text to cut.
-function storeReasoning(m: ChatMsg, round: string): ChatMsg {
-  if (!round || capReasoning(round) === round) return m;
-  const capped = capReasoning(round);
+// this round is left exactly as it stands: it is not this round's text to cut. A save a
+// turn makes while a round still streams writes the raw rows below the guard's cap
+// (./loop-guard.ts, `REASONING_MAX_CHARS`) — never a runaway's whole debris — and every
+// save after the round ends writes the capped string.
+function storeReasoning(m: ChatMsg, round: string, tripped = false): ChatMsg {
+  if (!round) return m;
+  const capped = capReasoning(round, tripped);
+  if (capped === round) return m;
   const fill = (s: string): string => (s.endsWith(round) ? s.slice(0, s.length - round.length) + capped : s);
   return {
     ...m,
@@ -930,7 +934,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       // End of a round: where its text goes. isAnswer=true — the final answer
       // (`content`), false — a step, appended to the turn's parts in its place.
       // Either way the rows it was drawn with stay where they are.
-      onLiveCommit: (text: string, isAnswer: boolean) => {
+      onLiveCommit: (text: string, isAnswer: boolean, tripped = false) => {
         // What the window still held belongs to this round: drawn before the round
         // says what it is, so no early character is left out of `content`/`parts`.
         flushStream();
@@ -945,11 +949,12 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // cleared right below.
         if (isAnswer && !text.trim() && c.roundReasoning) { budgetCut = true; streamedThinking = c.roundReasoning.length; }
         // The round's thinking as every store keeps it (./reasoning-cap.ts): the row
-        // below and the message its update builds hold the same bounded string — the raw
-        // stream was the screen's while the round ran and stops being kept here.
+        // below and the message its update build hold the same bounded string — the raw
+        // stream was the screen's while the round ran and stops being kept here. The
+        // note names a runaway only for a round the guard tripped (`tripped`).
         const thinking = c.roundReasoning;
         // A round's text once, when it is known what it is.
-        if (isAnswer || text.trim() || thinking) c.journalTo(journalId, { t: isAnswer ? 'answer' : 'step', text, ...(thinking ? { reasoning: capReasoning(thinking) } : {}) });
+        if (isAnswer || text.trim() || thinking) c.journalTo(journalId, { t: isAnswer ? 'answer' : 'step', text, ...(thinking ? { reasoning: capReasoning(thinking, tripped) } : {}) });
         c.roundText = ''; c.roundReasoning = '';
         // The next round starts knowing nothing — reset here, where the
         // callback fires, never in the updater below.
@@ -968,7 +973,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
           // The answer is only added to, never replaced: the rows stay exactly
           // as they were drawn and simply stop being provisional. The round's thinking
           // stops being raw as it becomes kept text (storeReasoning above).
-          const stored = storeReasoning(last, thinking);
+          const stored = storeReasoning(last, thinking, tripped);
           if (isAnswer) next[next.length - 1] = { ...stored, content: text, live: '', liveQuiet: false };
           else next[next.length - 1] = { ...stored, parts: endRound(stored.parts ?? [], text), live: '', liveQuiet: false };
           return next;
@@ -1150,8 +1155,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       ...(aborted ? { stopped: c.stopKey || keyGlyph('escape') } : {}), ...(failed ? { failed: failure } : {}),
       ...(roundLimit ? { roundLimit, ...(lastStep ? { lastStep } : {}), ...(limitTokens !== undefined ? { limitBy: 'tokens', turnTokens: limitTokens } : {}) } : {}),
       ...(loopedInfo ? { looped: loopedInfo.dropped, loopTail: loopedInfo.tail } : {}),
-      // A round cut off by Esc or an error never reached `onLiveCommit`.
-      ...(c.roundText ? { cut: c.roundText } : {}), ...(cutThinking ? { reasoning: capReasoning(cutThinking) } : {}),
+      // A round cut off by Esc or an error never reached `onLiveCommit` (and a round the
+      // guard tripped always commits, so a cut round's note never claims a runaway):
+      // `loopedInfo` is the honest read of the turn's tripped-ness here.
+      ...(c.roundText ? { cut: c.roundText } : {}), ...(cutThinking ? { reasoning: capReasoning(cutThinking, loopedInfo != null) } : {}),
     });
     // A command the turn ran may have changed a settings file (the guard).
     void c.askConfigChanges();
@@ -1168,7 +1175,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       const next = cur.map((m): ChatMsg => {
         // The round that was cut off keeps its thinking bounded in the message too —
         // its raw text was the screen's while it streamed (storeReasoning above).
-        const fixed = storeReasoning(m, cutThinking);
+        const fixed = storeReasoning(m, cutThinking, loopedInfo != null);
         if (fixed.role !== 'assistant' || !fixed.live) return fixed;
         const { live, liveQuiet, ...rest } = fixed;
         return liveQuiet || startsWithNext(live)
