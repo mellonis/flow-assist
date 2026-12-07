@@ -48,6 +48,11 @@ import { RAW_OMITTED, RAW_RESULT, callIdNote, findToolResult, keptRaw, toolRetur
 import type { RecallSource } from './recall.js';
 import type { DaemonSkips } from '../server/screen-broker.js';
 
+// How much thinking one round may keep: a runaway that never exactly repeats is still
+// stopped, at this many characters (./loop-guard.ts watches the repeats; this bounds the
+// slow salad that crosses every unit without ever repeating one).
+export const REASONING_MAX_CHARS = 24_000;
+
 // A single chat message. `role` is the OpenAI role; `content` may be null when a
 // message carries tool_calls. Extra fields (tool_calls, tool_call_id) ride along.
 // `content` is content PARTS only on the way to the provider — a message the person
@@ -147,12 +152,16 @@ export interface AgentResult {
   lastStep?: string;
   limitBy?: 'tokens';
   turnTokens?: number;
-  // The answer degenerated into a repeat and the turn stopped itself: the text before
-  // the repeat run is the answer, and this says what was cut. `dropped` is how much of
-  // the streamed text was dropped (never kept in the answer or the model's history);
-  // `tail` is its first 2 000 characters — the text as it was kept, already secret-
-  // redacted (./secrets.ts) — for the caller to record, never to re-send.
-  looped?: { dropped: number; tail: string };
+  // A stream degenerated into a repeat (or the thinking ran past its length cap) and the
+  // round stopped itself: the text before that is the kept head, and this says what was
+  // cut. `channel` is the stream that tripped — `answer` or `reasoning`. `dropped` is
+  // how much of the streamed text was dropped (never kept in the answer, the thinking or
+  // the model's history); `tail` is its first 2 000 characters — the text as it was
+  // kept, already secret-redacted (./secrets.ts) — for the caller to record, never to
+  // re-send. A length-cap trip is named like a run of its own: `unit` is
+  // `'(length cap)'` and `at` is `REASONING_MAX_CHARS`. A record with no `channel` is
+  // from before the thinking channel existed and reads as `answer`.
+  looped?: { channel: 'answer' | 'reasoning'; dropped: number; tail: string; unit?: string; at?: number };
   // What the provider reported for the LAST round, when it reports usage at all.
   usage?: TokenUsage;
 }
@@ -965,8 +974,9 @@ export async function agentChat(
   // Did a round come back as an ANSWER? Without one the loop ran out of rounds, and
   // the caller has nothing to show for the turn but the trail.
   let answered = false;
-  // What one firing of the loop guard dropped, for the result's `looped`.
-  let looped: { dropped: number; tail: string } | null = null;
+  // What one firing of a guard dropped (the answer's or the thinking's; the first trip
+  // of the round stands), for the result's `looped`.
+  let looped: { channel: 'answer' | 'reasoning'; dropped: number; tail: string; unit?: string; at?: number } | null = null;
   let rounds = 0;
   // Where the history stood when the last reported usage was taken: what joined after
   // it (the round's tool results) is not in that figure.
@@ -1041,6 +1051,17 @@ export async function agentChat(
         if (replaced?.append?.length) current.push(...replaced.append);
       }
       let roundContent = '';
+      // The thinking this round keeps: the head before whatever stopped it (the same
+      // dance as the answer's, on its own channel).
+      let roundThink = '';
+      const thinkGuard = createLoopGuard();
+      // How much of `roundThink` has been forwarded to the caller: each redacted chunk's
+      // surviving part goes out in order, so the thinking shown and kept ends at the cut.
+      let thinkDelivered = 0;
+      // Where the thinking is cut once it is known — the run's start or the length cap;
+      // a later append (the redacting stream's held tail, flushed in the `finally`) is
+      // cut at the same place again, so the kept text never moves.
+      let thinkCut: number | null = null;
       // The round runs on a stop of its own (./loop-guard.ts): the loop guard aborts
       // THIS stream without ending the turn, while the person's Esc — the turn's own
       // signal — still stops it, forwarded in through one listener that is taken off
@@ -1068,14 +1089,46 @@ export async function agentChat(
         const hit = loopGuard.push(roundContent);
         if (hit) {
           if (!looped) {
-            looped = { dropped: hit.dropped, tail: roundContent.slice(hit.at, hit.at + 2000) };
+            looped = { channel: 'answer', dropped: hit.dropped, tail: roundContent.slice(hit.at, hit.at + 2000) };
             roundStop.abort();
           }
           roundContent = roundContent.slice(0, hit.at);
         }
         (opts.onLive as AgentOpts['onLive'])?.(d);
       };
-      const onThink = (d: string) => { if (d) opts.onReasoning?.(d); };
+      // The thinking's own dance (`./loop-guard.ts`): the guard reads the accumulated
+      // redacted thinking — as it is kept. On its one hit, or at the length cap, the
+      // kept head is everything before the cut, the record stands for the round, and the
+      // stopped round is aborted. What the caller is given is what is kept: the part of
+      // each chunk that survives the cut, in order, so the thinking shown and stored
+      // ends at the cut — never inside a repeat.
+      const onThink = (d: string) => {
+        if (!d) return;
+        roundThink += d;
+        if (thinkCut === null) {
+          const hit = thinkGuard.push(roundThink);
+          // The loop's run start is the more specific finding; the cap bounds the kept
+          // head whatever the run says, so a run that began before the cap cuts earlier
+          // and a run after it is cut at the cap.
+          const capTrips = roundThink.length >= REASONING_MAX_CHARS && !(hit && hit.at < REASONING_MAX_CHARS);
+          const at = capTrips ? REASONING_MAX_CHARS : hit?.at;
+          if (at !== undefined) {
+            thinkCut = at;
+            if (!looped) {
+              looped = {
+                channel: 'reasoning',
+                ...(capTrips ? { unit: '(length cap)', at: REASONING_MAX_CHARS } : {}),
+                dropped: roundThink.length - at,
+                tail: roundThink.slice(at, at + 2000),
+              };
+              roundStop.abort();
+            }
+          }
+        }
+        if (thinkCut !== null) roundThink = roundThink.slice(0, thinkCut);
+        const kept = roundThink.slice(thinkDelivered);
+        if (kept) { thinkDelivered += kept.length; opts.onReasoning?.(kept); }
+      };
       let r: ChatRoundResult;
       try {
         r = await chatRoundFn(withRequestTail(withSystemPrompt(withAttachedImages(current, attachedUrls), systemPrompt), requestTail), {

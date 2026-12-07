@@ -17,7 +17,7 @@
 //
 // Pure: no imports, no config, no clock. Offsets are UTF-16 code units of the text.
 //
-// One guard per answer.
+// One guard per watched stream: the answer's and the thinking's each take their own.
 
 // How much of the text's end is looked at for candidate units.
 export const LOOP_TAIL = 512;
