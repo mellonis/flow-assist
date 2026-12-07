@@ -6,6 +6,7 @@ import type { ToolRun } from './agent.js';
 import { confirmFor, type ConfirmWrite } from './confirm-policy.js';
 import { appendJournal, callEndEvent, callStartEvent, readJournal, readJournalSince, rowOf, type JournalEvent } from './journal.js';
 import { createRecallState, saveRecallState } from './recall.js';
+import { capReasoning } from './reasoning-cap.js';
 import {
   SESSION_VERSION, acquireLock, journalPath, newSessionId, projectHome, projectOf, releaseLock, saveSession,
   sessionFingerprint, sessionFingerprintsEqual, sessionTitle, subJournalPath, type Session, type SessionFingerprint,
@@ -258,7 +259,7 @@ function journalFileOf(c: Conversation, from: string): string | null {
 // `exit` or `person`), once, with the text and the reasoning of the round it was in
 // (the same `cut` and `reasoning` a turn's own `end` carries when it is cut off).
 export function closeOwnFile(c: Conversation, by: string): void {
-  journalToOwnFile(c, { t: 'end', stopped: by, ...(c.roundText ? { cut: c.roundText } : {}), ...(c.roundReasoning ? { reasoning: c.roundReasoning } : {}) });
+  journalToOwnFile(c, { t: 'end', stopped: by, ...(c.roundText ? { cut: c.roundText } : {}), ...(c.roundReasoning ? { reasoning: capReasoning(c.roundReasoning) } : {}) });
   c.subJournalStopped = true;
 }
 

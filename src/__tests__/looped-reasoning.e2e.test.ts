@@ -19,6 +19,15 @@ const journal = (rig: ReturnType<typeof conversationRig>): Ev[] => rig.journal()
 const endOf = (events: Ev[]) => events.find((e) => e.t === 'end')!;
 const answerOf = (events: Ev[]) => events.find((e) => e.t === 'answer')!;
 
+// The raw length the guard kept, out of what a store kept of it: a store keeps 8 000
+// chars of the kept head and its note says how much more of it was cut
+// (src/assistant/reasoning-cap.ts). A text under the head carries no note and is its own
+// length, so this reads right on both sides of the storage cap.
+const rawKeptOf = (stored: string): number => {
+  const m = /\n… \[(\d+) chars of runaway thinking cut\]$/.exec(stored);
+  return m ? 8_000 + Number(m[1]) : stored.length;
+};
+
 // (a) A healthy head, then 1 000 code units of exact repeats (`loop-guard.ts`'s own
 // shape). One `thinking` step is one delta, so the cut lands exactly at the run's
 // start whatever the unit geometry: the kept reasoning is the head, byte-exact.
@@ -69,10 +78,11 @@ test('runaway thinking that never repeats is cut at the 24 000 char cap', async 
   // The round aborted at the cap: the answer never came, and the drop is recorded.
   expect(Number.isInteger(Number(end.looped))).toBe(true);
   expect(JSON.stringify(events) + JSON.stringify(rig.conv.api)).not.toContain('The answer.');
-  // The kept head is exactly 24 000 chars.
+  // The kept head is exactly 24 000 chars — read through what the store holds: the head
+  // it keeps whole plus the note's cut count is the guard's cut, to the char.
   const kept = String(answerOf(events).reasoning ?? '');
-  expect(kept.length).toBe(24_000);
-  expect(kept).toBe(SALAD.slice(0, 24_000));
+  expect(rawKeptOf(kept)).toBe(24_000);
+  expect(kept).toBe(`${SALAD.slice(0, 8_000)}\n… [16000 chars of runaway thinking cut]`);
 });
 
 // (c) The regression pin: a healthy round comes out byte-identical — exact strings on
@@ -181,7 +191,7 @@ test('a runaway cut at the length cap quotes the whole streamed count', async ()
   const end = endOf(events);
   const kept = String(answerOf(events).reasoning ?? '');
   const dropped = Number(end.looped);
-  const n = kept.length + dropped;
+  const n = rawKeptOf(kept) + dropped;
   expect(n).toBe(SALAD.length);
   expect(n).toBeGreaterThan(REASONING_MAX_CHARS);
   const line = `the thinking ran away (${n} chars) before any answer was written`;

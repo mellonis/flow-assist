@@ -21,6 +21,7 @@ import { decideBatch, recallLimits, type RecallSource } from './recall.js';
 import { claimShaped, latestVerdict, nameVerdict } from './reviews.js';
 import { screenBlock } from './screen-context.js';
 import { addCalls, addReasoning, callRun, endRound, startsWithNext, type CallRun, type TurnPart } from './step.js';
+import { capReasoning } from './reasoning-cap.js';
 import { STOPPED_TURN, budgetNudge, budgetTurn, failedTurn, joinSystem, languageDirective, loopTurn, planBlock, projectBlock, roundCapTurn, runInstructionsBlock, summaryBlock, systemParts, thinkLoopTurn } from './system-prompt.js';
 import type { ViewRecord } from './views.js';
 import { chatToolGroupOf, type ToolDef } from '../loader/tools.js';
@@ -285,6 +286,26 @@ function retryCeilingFor(c: Conversation, ai: Record<string, any>): number {
 // `hostAsk`: the text is the HOST's request, sent as the person's message (after
 // an interactive `!!command`, "look at what it printed") — drawn as the host's,
 // never kept in ↑/↓.
+// One round's thinking as the MESSAGE stores it, where the round ends. The stream
+// paints the raw text into the message as it arrives (what the person watches while the
+// round runs — `addReasoning` in the stream's painter); what is KEPT — the journal's row
+// and the message here, its `reasoning` and the `parts` copy — settles as one bounded
+// string at every store (./reasoning-cap.ts), and the message's round holds the same
+// string the round's journal row carries. The round's own bytes stand as the tail of the
+// field and of the last thought block the painter made there; what an earlier round
+// left — capped when that round ended — is untouched. A string that does not end with
+// this round is left exactly as it stands: it is not this round's text to cut.
+function storeReasoning(m: ChatMsg, round: string): ChatMsg {
+  if (!round || capReasoning(round) === round) return m;
+  const capped = capReasoning(round);
+  const fill = (s: string): string => (s.endsWith(round) ? s.slice(0, s.length - round.length) + capped : s);
+  return {
+    ...m,
+    ...(typeof m.reasoning === 'string' && m.reasoning ? { reasoning: fill(m.reasoning) } : {}),
+    ...(m.parts ? { parts: m.parts.map((p) => (p.kind === 'reasoning' ? { ...p, text: fill(p.text) } : p)) } : {}),
+  };
+}
+
 export async function runTurn(c: Conversation, text: string, opts: SendOptions = {}): Promise<boolean> {
   const q = text.trim();
   if (!q || c.busy || c.closed) return false;
@@ -923,8 +944,12 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // the failure line quotes is taken here — the round's reasoning is whole here and
         // cleared right below.
         if (isAnswer && !text.trim() && c.roundReasoning) { budgetCut = true; streamedThinking = c.roundReasoning.length; }
+        // The round's thinking as every store keeps it (./reasoning-cap.ts): the row
+        // below and the message its update builds hold the same bounded string — the raw
+        // stream was the screen's while the round ran and stops being kept here.
+        const thinking = c.roundReasoning;
         // A round's text once, when it is known what it is.
-        if (isAnswer || text.trim() || c.roundReasoning) c.journalTo(journalId, { t: isAnswer ? 'answer' : 'step', text, ...(c.roundReasoning ? { reasoning: c.roundReasoning } : {}) });
+        if (isAnswer || text.trim() || thinking) c.journalTo(journalId, { t: isAnswer ? 'answer' : 'step', text, ...(thinking ? { reasoning: capReasoning(thinking) } : {}) });
         c.roundText = ''; c.roundReasoning = '';
         // The next round starts knowing nothing — reset here, where the
         // callback fires, never in the updater below.
@@ -941,9 +966,11 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
             return next;
           }
           // The answer is only added to, never replaced: the rows stay exactly
-          // as they were drawn and simply stop being provisional.
-          if (isAnswer) next[next.length - 1] = { ...last, content: text, live: '', liveQuiet: false };
-          else next[next.length - 1] = { ...last, parts: endRound(last.parts ?? [], text), live: '', liveQuiet: false };
+          // as they were drawn and simply stop being provisional. The round's thinking
+          // stops being raw as it becomes kept text (storeReasoning above).
+          const stored = storeReasoning(last, thinking);
+          if (isAnswer) next[next.length - 1] = { ...stored, content: text, live: '', liveQuiet: false };
+          else next[next.length - 1] = { ...stored, parts: endRound(stored.parts ?? [], text), live: '', liveQuiet: false };
           return next;
         });
       },
@@ -1114,13 +1141,17 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     // the line under it says it was stopped.
     const spent = c.turnTokens;
     const cachedSpent = c.turnCached;
+    // The round that was cut off (if any) and never reached `onLiveCommit`: its text and
+    // its thinking are read here, for the row below and the rows the map draws, and its
+    // thinking goes into the stores bounded like every other round's (./reasoning-cap.ts).
+    const cutThinking = c.roundReasoning;
     c.journalTo(journalId, {
       t: 'end', ms: finalMs, ...(spent ? { tokens: spent } : {}),
       ...(aborted ? { stopped: c.stopKey || keyGlyph('escape') } : {}), ...(failed ? { failed: failure } : {}),
       ...(roundLimit ? { roundLimit, ...(lastStep ? { lastStep } : {}), ...(limitTokens !== undefined ? { limitBy: 'tokens', turnTokens: limitTokens } : {}) } : {}),
       ...(loopedInfo ? { looped: loopedInfo.dropped, loopTail: loopedInfo.tail } : {}),
       // A round cut off by Esc or an error never reached `onLiveCommit`.
-      ...(c.roundText ? { cut: c.roundText } : {}), ...(c.roundReasoning ? { reasoning: c.roundReasoning } : {}),
+      ...(c.roundText ? { cut: c.roundText } : {}), ...(cutThinking ? { reasoning: capReasoning(cutThinking) } : {}),
     });
     // A command the turn ran may have changed a settings file (the guard).
     void c.askConfigChanges();
@@ -1135,8 +1166,11 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       // any other is what the answer had come to (and the line under it
       // says it was stopped).
       const next = cur.map((m): ChatMsg => {
-        if (m.role !== 'assistant' || !m.live) return m;
-        const { live, liveQuiet, ...rest } = m;
+        // The round that was cut off keeps its thinking bounded in the message too —
+        // its raw text was the screen's while it streamed (storeReasoning above).
+        const fixed = storeReasoning(m, cutThinking);
+        if (fixed.role !== 'assistant' || !fixed.live) return fixed;
+        const { live, liveQuiet, ...rest } = fixed;
         return liveQuiet || startsWithNext(live)
           ? { ...rest, parts: [...(rest.parts ?? []), { kind: 'text', text: live }] }
           : { ...rest, content: `${rest.content ?? ''}${live}` };
