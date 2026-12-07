@@ -33,6 +33,24 @@ type Style = { dim?: boolean; underline?: boolean; bold?: boolean; fg?: string }
 const style = (ui: Ui, p: { x: number; y: number }) => ui.backend.lastBuffer!.get(p.x, p.y).style as Style;
 const move = async (ui: Ui, p: { x: number; y: number }) => { ui.backend.mouse('move', p.x, p.y); await settle(); };
 
+// A render count is not still the moment the frame a fixture waited for appears: one
+// render of the app tree lands milliseconds later (the turn's own bookkeeping). Read
+// such a count only once it has held still for QUIET_MS — a baseline read sooner races
+// that render and the window under test looks like what caused it.
+const QUIET_MS = 120;
+async function quiet(count: () => number): Promise<number> {
+  let last = count();
+  let since = Date.now();
+  const deadline = Date.now() + 2000;
+  for (;;) {
+    await settle(1);
+    const now = count();
+    if (now !== last) { last = now; since = Date.now(); }
+    else if (Date.now() - since >= QUIET_MS) return now;
+    if (Date.now() >= deadline) throw new Error(`quiet: the count never held still at ${last}`);
+  }
+}
+
 // A turn with one tool call behind its stretch's `▸ + 1 tool` line, then an answer.
 async function oneTurn(extra: Record<string, unknown> = {}, guests?: (make: Make) => never[]) {
   const model = new ScriptedModel();
@@ -172,7 +190,7 @@ test('a move is never a key: it redraws no plugin, disarms no Esc, answers no y/
   await settleUntil(() => ui.backend.lastFrame.includes('It is Tuesday.'));
   await settle(6);
   const trail = at(ui, '+ 1 tool');
-  const before = drawn;
+  const before = await quiet(() => drawn);
   for (let x = 0; x < 150; x += 7) ui.backend.mouse('move', x, (x % 30) + 2);
   await move(ui, trail);
   await settle(4);
