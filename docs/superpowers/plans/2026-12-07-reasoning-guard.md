@@ -19,7 +19,7 @@
 ## Global Constraints
 
 - Healthy rounds are **byte-identical** to today: no change to answer text, reasoning text, or timing unless the guard trips (exact-repeat run ≥ `LOOP_MIN_RUN` 400 code units, or reasoning past the cap).
-- Exact values: `REASONING_MAX_CHARS = 24_000` (one round's streamed thinking); storage head `8 000` chars; storage note `… [N chars of runaway thinking cut]` (N = chars dropped); the runaway failure line `the thinking ran away (N chars) before any answer was written`; the true budget cut keeps `the reply was cut at the answer budget`.
+- Exact values: `REASONING_MAX_CHARS = 24_000` (one round's streamed thinking); storage head `8 000` chars; storage note `… [N chars of runaway thinking cut]` when the round's guard tripped, `… [N chars of thinking cut]` when it did not (a healthy over-cap round must not be called runaway — controller ruling 2026-12-07) (N = chars dropped); the runaway failure line `the thinking ran away (N chars) before any answer was written`; the true budget cut keeps `the reply was cut at the answer budget`.
 - The guard sees REDACTED text (after `secretStream.push`), like the answer guard; the flush in `finally` passes the guard too — the kept text never moves after it is kept.
 - Journal changes are ADDITIVE only (`reasoningChars?`, `maxRepeatRun?`; a reader's enum never grows). The journal is the host's record; a tool never writes it.
 - House rules: comments English, present tense; no module-level conversation state; tests never touch the person's files; `bun run typecheck`; no `Co-Authored-By` trailer; commit messages below verbatim.
@@ -81,7 +81,7 @@
 
 **Interfaces:**
 - Consumes: the round's `roundReasoning` as it stands.
-- Produces: `capReasoning(text: string): string` — byte-identical for ≤8 000 chars; above it, `text.slice(0, 8000) + '\n… [N chars of runaway thinking cut]'` where N = `text.length - 8000`. Every STORE of thinking goes through it (journal rows, `messages[].reasoning` and its `parts` copy, the closing `end`); what the person sees LIVE during the round is unchanged (live rows stream raw).
+- Produces: `capReasoning(text: string, tripped?: boolean): string` — byte-identical for ≤8 000 chars; above it, `text.slice(0, 8000) + '\n… [N chars of runaway thinking cut]'` (tripped) or `'\n… [N chars of thinking cut]'` (healthy) where N = `text.length - 8000`; idempotent (an already-capped string passes through unchanged). Every STORE of thinking goes through it (journal rows, `messages[].reasoning` and its `parts` copy, the closing `end`, and the old-session import path `rowOf`); what the person sees LIVE during the round is unchanged (live rows stream raw).
 
 - [ ] **Step 1: Write the failing tests** (`src/__tests__/reasoning-storage.test.ts`): (a) a unit pin of `capReasoning` (both sides of 8 000, exact note text with the exact N); (b) a run with runaway reasoning → the journal `answer` row and the saved `messages[].reasoning` BOTH equal the capped string (not 198k), and the two are equal to each other (no unbounded second copy); (c) a session file written by the old code (a fixture with a huge raw `reasoning` string) still loads and its message still draws.
 - [ ] **Step 2: Run to verify FAIL.**
