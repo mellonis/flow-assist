@@ -451,9 +451,8 @@ export interface TreeNode { key: string; label: string; kind: ChildSpec['kind'] 
 // `killed (person)`); `ms` how long it has run, or ran.
 export interface ShellNode { id: string; command: string; state: string; running: boolean; ms: number; lines: number }
 // How a later turn of a subagent that stays is started: the options its `send` takes (an
-// inbox follow-up is `fromInbox` and framed) and whether it reads a child's result, which
-// sends its answer up.
-export interface LaterTurn { options?: SendOptions; readResult?: boolean }
+// inbox follow-up is `fromInbox` and framed).
+export interface LaterTurn { options?: SendOptions }
 // What `startChild` hands back: a refusal said to the model, or the child, its run,
 // `armed`, which records the delay timer that will start it, and `fired`, which the
 // caller calls when that timer fires — so a stop disarms only a task still waiting on

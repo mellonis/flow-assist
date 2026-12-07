@@ -195,10 +195,12 @@ test('a tell to a stopped node reaches it: the stop paused it, and the message w
   await ui.press('escape');
   await settleUntil(() => !stripUp(ui));
   await ask(ui, '/subagent tell rows-one-go anyone?');
-  await settleUntil(() => frameOf(ui).includes('message sent to «rows-one-go»'));
-  expect(frameOf(ui)).toContain('message sent to «rows-one-go»');
+  // Nothing refuses it: the sleeping node wakes on the message, and its answer rides up
+  // as a row of the session.
   expect(frameOf(ui)).not.toContain('has ended');
   await settleUntil(() => a!.requests.length === 2);
+  await settleUntil(() => frameOf(ui).includes('rows-one-go finished: told back'));
+  expect(frameOf(ui)).toContain('rows-one-go finished: told back');
   ui.app.unmount();
 });
 

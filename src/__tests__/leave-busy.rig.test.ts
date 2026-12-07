@@ -445,7 +445,8 @@ test('a follow-up turn after a grandchild\'s result is not background work', asy
   await rig.until(() => two.held && marks.length === 1 && first.rows().some((m) => m.content === 'Read a.') && !first.busy, 5000);
   two.release();
   await rig.until(() => marks.length === 2 && first.rows().some((m) => m.content === 'Read b.') && !first.busy, 5000);
-  // The second one is started from inside task `a`'s run, which is background work.
+  // The second is started from inside task `a`'s wake turn on the result, and is still the
+  // session's own work — never background work.
   expect(marks).toEqual([false, false]);
 });
 

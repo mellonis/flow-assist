@@ -59,7 +59,9 @@ test('a session left with an idle subagent keeps it: the picker reads the sessio
   await settleUntil(() => frameOf(ui).includes('A answer.'));
   await ask(ui, '/subagent tell keep-one-go anything new?');
   await settleUntil(() => child.requests.length === 2);
-  expect(frameOf(ui)).toContain('message sent to «keep-one-go»');
+  // The answer rides up like every wake turn's: a row of the session on screen.
+  await settleUntil(() => frameOf(ui).includes('keep-one-go finished: reply after the return'));
+  expect(frameOf(ui)).toContain('keep-one-go finished: reply after the return');
   // Its later answer waits unread in the subagent: the strip's row says answered (`●`
   // counts OTHER sessions, and this one is on screen).
   await openStrip(ui);

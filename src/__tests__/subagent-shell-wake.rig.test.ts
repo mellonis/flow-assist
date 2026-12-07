@@ -166,7 +166,7 @@ test('the end of a job of a subagent the model started is not a wake item', asyn
   hold.release();
 });
 
-test('the answer of a turn the subagent\'s own shell woke stays with the subagent: the session takes no turn, the row reads answered', async () => {
+test('the answer of a turn the subagent\'s own shell woke rides up to the session: the row still reads answered', async () => {
   const { model, all, rig, child } = await resting({}, [[{ text: 'Seen.' }]]);
   const before = requestsOf(model);
   const sessionTurns = () => all.requests.length - model.requests.length;
@@ -174,10 +174,13 @@ test('the answer of a turn the subagent\'s own shell woke stays with the subagen
   job(child, 'echo built');
   await rig.until(() => requestsOf(model) === before + 1, 5_000);
   await answered(rig, child);
+  await rig.until(() => bgRows(rig.conv).length === 2, 3_000);
   await settle();
-  expect(sessionTurns()).toBe(sessionBefore);
+  // The answer rides up as the subagent's result: the session reads it in one follow-up
+  // turn of its own.
+  expect(sessionTurns()).toBe(sessionBefore + 1);
   expect(rig.conv.runningChildren()).toMatchObject([{ label: 'stayer', status: 'idle', answered: true }]);
-  expect(bgRows(rig.conv)).toEqual(['stayer finished:\nfirst']);
+  expect(bgRows(rig.conv)).toEqual(['stayer finished:\nfirst', 'stayer finished:\nSeen.']);
 });
 
 test('a question drawn in the session above keeps a subagent asleep', async () => {

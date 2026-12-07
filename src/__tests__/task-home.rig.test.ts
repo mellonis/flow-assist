@@ -95,10 +95,13 @@ test('a delayed task is one of its conversation\'s children while armed, its tim
   expect(rig.conv.childTimers.has(child!)).toBe(true);
 });
 
-test('a grandchild\'s result lands in the session, though the task that started it has finished', async () => {
+test('a grandchild\'s result lands in the task that keeps it, and a later tell turn reports it upward', async () => {
   const model = new ScriptedModel();
   model.script([{ tool: 'subagent', args: { task: 'one', label: 'a' } }], [{ text: 'Started.' }]);
-  taskScript(model, 'one').script([{ tool: 'subagent', args: { task: 'two', label: 'b' } }], [{ text: 'a done' }]);
+  taskScript(model, 'one').script(
+    [{ tool: 'subagent', args: { task: 'two', label: 'b' } }], [{ text: 'a done' }],
+    [{ text: 'b reported: b done' }],
+  );
   const two = taskScript(model, 'two');
   two.script([{ hold: true }, { text: 'b done' }]);
   const rig = conversationRig(model, { inbox: true, ai: { backgroundFollowUp: false } });
@@ -106,19 +109,28 @@ test('a grandchild\'s result lands in the session, though the task that started 
   rig.registry.show(first);
   await first.send('go');
   await rig.until(() => two.held && bgRows(first).length === 1 && first.title !== '', 3_000);
-  // Its task is over: only the grandchild runs, and the session counts it.
-  const [grandchild] = [...first.children];
+  // The task sleeps and keeps its child: only the grandchild works, and the session
+  // counts the task that holds it.
+  const [task] = [...first.children];
   expect(first.children.size).toBe(1);
+  expect(task!.label).toBe('a');
+  const [grandchild] = [...task!.children];
   expect(grandchild!.label).toBe('b');
-  expect(grandchild!.parent).toBe(first);
+  expect(grandchild!.parent).toBe(task);
   rig.registry.show(rig.fresh());
   two.release();
-  await rig.until(() => rig.registry.children.backgroundCount() === 0 && bgRows(first).length === 2, 3_000);
-  expect(bgRows(first)).toEqual(['a finished:\na done', 'b finished:\nb done']);
-  expect(rig.journal(first.sessionId).filter((e) => e.t === 'row' && e.role === 'bg').map((e) => e.text)).toEqual(['a finished:\na done', 'b finished:\nb done']);
+  await rig.until(() => rig.registry.children.backgroundCount() === 0 && bgRows(task!).length === 1, 3_000);
+  // The child's result lands in the task that keeps it — nothing of it past the task.
+  expect(bgRows(task!)).toEqual(['b finished:\nb done']);
+  expect(bgRows(first)).toEqual(['a finished:\na done']);
+  // A later tell turn of the task reports it upward.
+  expect(task!.receive('report it')).toEqual({ sent: 'started' });
+  await rig.until(() => bgRows(first).length === 2, 3_000);
+  expect(bgRows(first)).toEqual(['a finished:\na done', 'a finished:\nb reported: b done']);
+  expect(rig.journal(first.sessionId).filter((e) => e.t === 'row' && e.role === 'bg').map((e) => e.text)).toEqual(['a finished:\na done', 'a finished:\nb reported: b done']);
   expect(bgRows(rig.conv)).toEqual([]);
-  expect(rig.toasts).toContain(`⏳ b done — in «${first.title}»`);
-  expect(first.children.size).toBe(0);
+  expect(rig.toasts).toContain('⏳ b done — in «a»');
+  expect(first.children.size).toBe(1);
 });
 
 // A guest tool that waits for its signal's abort and records that it saw it.

@@ -115,7 +115,7 @@ test('a message to an idle subagent starts a turn that takes a slot like any chi
   expect(idler.lastAnswer()).toBe('two');
 });
 
-test('a later answer goes to no conversation: the row says answered until it is read, and the parent\'s journal says each answer', async () => {
+test('a later answer rides up to the session: the row says answered until it is read, and the parent\'s journal says each answer', async () => {
   const model = new ScriptedModel();
   subScript(model, 'talker').script([{ text: 'first' }], [{ text: 'second' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
@@ -127,7 +127,9 @@ test('a later answer goes to no conversation: the row says answered until it is 
   expect(child.receive('again please')).toEqual({ sent: 'started' });
   await rig.until(() => child.idle && child.lastAnswer() === 'second');
   await quiet(rig);
-  expect(bgRows(rig.conv)).toEqual(['talker finished:\nfirst']);
+  // Every later answer rides up as the child's result, and the row still says answered
+  // until the person reads it.
+  expect(bgRows(rig.conv)).toEqual(['talker finished:\nfirst', 'talker finished:\nsecond']);
   expect(rig.conv.inbox).toEqual([]);
   expect(rig.conv.tree()).toMatchObject([{ label: 'talker', status: 'idle', answered: true }]);
   expect(rig.conv.runningChildren()[0]).toMatchObject({ status: 'idle', answered: true });
@@ -448,7 +450,8 @@ test('a message that waits past the turn\'s last step starts the next turn throu
   await quiet(rig);
   expect(child.lastAnswer()).toBe('then this');
   expect(lines(rig).map((e) => e.event)).toEqual(['start', 'answered', 'answered']);
-  expect(bgRows(rig.conv)).toEqual(['late finished:\nonly']);
+  // Every turn's answer rides up: the queued one's too.
+  expect(bgRows(rig.conv)).toEqual(['late finished:\nonly', 'late finished:\nthen this']);
   // The message that sat in its queue went out as a turn of its own, framed as written
   // while the previous turn ran; its row and its journal keep it as typed.
   const wire = sub.requests[1]!.messages.filter((m) => m.role === 'user').at(-1)!;

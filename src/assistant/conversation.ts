@@ -995,7 +995,7 @@ export class Conversation {
     if (!this.resume) return { refused: `${this.label} cannot start a turn` };
     this.idleNow = false;
     this.parent?.treeChanged(this.parent);
-    this.resume(q, opts ? { readResult: false, options: opts } : undefined);
+    this.resume(q, opts ? { options: opts } : undefined);
     return { sent: 'started' };
   }
 
@@ -1369,8 +1369,8 @@ export class Conversation {
   // result is in (or, when this is a task that ends first, its parent's). Nothing runs
   // until `run()`, which closes the child when it ends and delivers its result to the
   // nearest conversation from this one upward that takes it (`resultRecipient`: a session
-  // or a subagent that stays, never a task) — nothing when /clear stopped
-  // it with its conversation. A subagent the person started is not closed by its answer: it
+  // or a child that stays — a living task takes its own children's results) — nothing
+  // when /clear stopped it with its conversation. A subagent the person started is not closed by its answer: it
   // stays idle, `again` runs its later turns, and it ends when it is stopped, cleared or the
   // process exits. The caller admits and schedules it, hands its delay timer
   // to `armed`, and calls `fired` when that timer fires.
@@ -1454,7 +1454,9 @@ export class Conversation {
     if (spec.kind === 'task' && spec.agent) about({ t: 'task-start', label: spec.label, by: spec.by, agent: spec.agent.id, source: spec.agent.source, path: spec.agent.path, hash: spec.agent.hash, ...(child.model ? { model: child.model } : {}) });
     // Every started child sleeps after its answer (see `staying`).
     for (const s of spec.skills ?? []) about({ t: 'skill-load', name: s.id, source: s.source, path: s.path, hash: s.hash, by: 'agent', ...(spec.agent ? { agent: spec.agent.id } : {}) });
-    if (spec.kind === 'subagent' || spec.head !== undefined) child.task = spec.head ?? spec.prompt;
+    // Its task is the one it was given — it rides the system prompt of every turn this
+    // child runs, whatever the message of the turn says.
+    child.task = spec.head ?? spec.prompt;
     child.staying = true;
     let ran = false;
     // The end of one turn on `prompt`, as the tool reports it; never throws.
@@ -1486,8 +1488,8 @@ export class Conversation {
       const next = child.takeQueued();
       // A message that sat in its queue reaches it framed as written while the turn that just
       // ended ran (`frameSteered`, previous-turn variant) — in its author's words; rows and
-      // journal keep the text.
-      if (next !== null) child.resume?.(next.text, { readResult: child.landInboxAhead(), options: { steered: true, ...(next.by === 'model' ? { origin: 'model' as const } : {}) } });
+      // journal keep the text. What waits in its inbox lands as rows just ahead of that turn.
+      if (next !== null) { child.landInboxAhead(); child.resume?.(next.text, { options: { steered: true, ...(next.by === 'model' ? { origin: 'model' as const } : {}) } }); }
       else if (!child.takeInbox(ok ? 'turn' : 'rows', true)) child.rest();
     };
     // The answer of a turn goes to `home` as this child's result: the first answer, and a
@@ -1561,10 +1563,10 @@ export class Conversation {
       return { ...r, delivered, ...(landedIn ? { landedIn } : {}), ...(stopped ? { stoppedWithParent: true as const } : {}) };
     };
     // A later turn of a child that stays, on a message from the person or its parent
-    // model, or on its inbox. The answer to a turn that read only the message is kept in
-    // the child (its row says `answered`); one that read a child's result goes up, as the
-    // first does. A pause ends the turn where it stands: its partial reports once and the
-    // child sleeps again.
+    // model, or on its inbox. Every turn's answer rides up as this child's result
+    // (`handTo`), delivered at the owner's turn end; the row still says `answered` until
+    // the person has read it (`markAnswered`). A pause ends the turn where it stands: its
+    // partial reports once and the child sleeps again.
     const again = async (text: string, turn?: LaterTurn, skipped = false): Promise<ChildResult> => {
       if (!skipped) child.idleNow = false;
       // `skipped`: a pause settled it before the turn began — the turn sends nothing.
@@ -1585,11 +1587,10 @@ export class Conversation {
         return { ...r, delivered, ...(landedIn ? { landedIn } : {}) };
       }
       if (spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'answered', outcome: r.outcome, ...(fileId ? { id: fileId } : {}) });
-      const up = turn?.readResult ? home : null;
       let delivered = '';
       let landedIn: ChildResult['landedIn'];
-      if (up) ({ delivered, landedIn } = handTo(up, r));
-      else child.markAnswered();
+      if (home) ({ delivered, landedIn } = handTo(home, r));
+      child.markAnswered();
       afterAnswer(r.outcome === 'answer');
       return { ...r, delivered, ...(landedIn ? { landedIn } : {}) };
     };
@@ -2262,22 +2263,19 @@ export class Conversation {
     }
     if (woken) this.wakeRun++;
     if (!turn) { this.landInbox(); this.settleReadAsks(); return false; }
-    const readResult = this.inbox.some(readsChildResult);
     const last = this.landInbox(true).at(-1)!;
     const options: SendOptions = { fromInbox: true, framed: last.framed, ...(last.jobLines != null ? { jobLines: last.jobLines } : {}) };
     if (this.staying && this.resume) {
       this.idleNow = false;
       this.parent?.treeChanged(this.parent);
-      this.resume(last.text, { options, readResult });
+      this.resume(last.text, { options });
     } else void this.send(last.text, options);
     return true;
   }
   // The person's message starts a turn of a subagent: what waits in the inbox lands as
-  // rows just ahead of it, and the turn reads them with it. true when a result landed.
-  landInboxAhead(): boolean {
-    const readResult = this.inbox.some(readsChildResult);
+  // rows just ahead of it, and the turn reads them with it.
+  landInboxAhead(): void {
     this.landInbox();
-    return readResult;
   }
   // A turn, a `!command` or a slash command has ended. The person's queued
   // messages go first, in order, and the first carries the inbox: its rows land
@@ -2585,13 +2583,9 @@ export class Conversation {
 }
 
 // Who takes the result of a child that `from` started: the first conversation from `from`
-// upward that is open and either a session or a subagent that stays. A task is passed
-// over: it ends after its answer, and its inbox goes with it. null when none is left.
-// An inbox item that makes the turn reading it answer up: a child's result. The end of
-// the conversation's own shell is not one; the answer to a turn it woke stays here, for
-// the person.
-const readsChildResult = (i: InboxItem): boolean => i.kind === 'result' && !i.quiet && i.from.what !== 'shell';
-
+// upward that is open and either a session or a child that stays — a living task takes its
+// own children's results the way a subagent does, and no result climbs past a sleeper. null
+// when none is left.
 export function resultRecipient<T extends { parent: T | null | undefined; closed: boolean; staying: boolean }>(from: T | null | undefined): T | null {
   for (let c = from; c; c = c.parent) if (!c.closed && (!c.parent || c.staying)) return c;
   return null;

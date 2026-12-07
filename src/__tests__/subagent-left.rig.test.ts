@@ -120,9 +120,10 @@ test('an answer to a tell that lands in a left session is named once, and the se
   await rig.until(() => answered(rig).length === 1);
   expect(answered(rig)[0]).toContain('«talker»');
   expect(rig.registry.attention()).toEqual({ waiting: 0, done: 1 });
-  // Read in the watch: the mark clears, and so does the count.
+  // Read in the watch: the child's mark clears, but the answer that landed in the session
+  // keeps it `done` until the session is opened.
   child.seeAnswer();
-  expect(rig.registry.attention()).toEqual({ waiting: 0, done: 0 });
+  expect(rig.registry.attention()).toEqual({ waiting: 0, done: 1 });
   // The next answer is said again.
   child.receive('and again?');
   await rig.until(() => answered(rig).length === 2);

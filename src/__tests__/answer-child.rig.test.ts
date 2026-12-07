@@ -80,7 +80,7 @@ test('a task asks: the session\'s model reads the framed question in a follow-up
   expect(md).toContain('Answered «maker»');
 });
 
-test('a subagent asks its recipient: a subagent the person started answers a task it started; its own answer of that turn stays in it', async () => {
+test('a subagent asks its recipient: a subagent the person started answers a task it started; the answer rides up like every turn\'s', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'noted' }]);
   const turn = held();
@@ -103,12 +103,13 @@ test('a subagent asks its recipient: a subagent the person started answers a tas
   await rig.until(() => task.held && !bossConv.busy && bossConv.idle);
   expect(results(task.requests[1])).toEqual([expect.stringMatching(/^The subagent «boss» answered — its model's words, not the person's:\n<parent-answer n=([0-9a-f]{8})>\nthe blue one\n<\/parent-answer n=\1>$/)]);
   expect(rig.subJournal('boss').find((e) => e.t === 'child-answer')).toMatchObject({ id, child: 'maker', text: 'the blue one' });
-  // That turn read a question and no result: its answer stays in the subagent, and the
-  // session read the first answer only.
+  // That turn read a question and no result; its answer rides up like every turn's, and
+  // the row still says `answered`.
   expect(rig.conv.runningChildren()).toMatchObject([{ label: 'boss', status: 'idle', answered: true }]);
+  await rig.until(() => rig.conv.api.filter((m) => m.role === 'bg' && String(m.content).includes('boss finished')).length === 2, 3_000);
   const bg = rig.conv.api.filter((m) => m.role === 'bg').map((m) => String(m.content));
-  expect(bg.filter((t) => t.includes('boss finished'))).toHaveLength(1);
-  expect(bg.some((t) => t.includes('handled'))).toBe(false);
+  expect(bg.filter((t) => t.includes('boss finished'))).toHaveLength(2);
+  expect(bg.some((t) => t.includes('handled'))).toBe(true);
   task.release();
   await settledAll(rig);
 });
