@@ -2506,7 +2506,8 @@ export class Conversation {
   // replaced by its stub — for the request, the meter and /compact alike.
   sentHistory(): ChatMessage[] {
     const history = apiHistory(this.api);
-    return recallLimits(this.deps.config().ai).enabled ? applyRecall(history, this.recallItems(), this.recall.stubbed) : history;
+    const ai = this.deps.config().ai;
+    return recallLimits(ai).enabled ? applyRecall(history, this.recallItems(), this.recall.stubbed, ai) : history;
   }
   // The session's own thinking level, over the model's own `effort` default
   // (./thinking.ts): the third argument of the request's `thinkingOf` resolution. A

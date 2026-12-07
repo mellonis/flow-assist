@@ -1372,7 +1372,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     // reading is the measured one where the provider reports usage.
     if (!c.closed && shape.recall) {
       const limits = recallLimits(ai);
-      if (limits.enabled && decideBatch(c.recall, c.recallItems(), c.contextReading().ratio, limits)) {
+      if (limits.enabled && decideBatch(c.recall, c.recallItems(), c.contextReading().ratio, limits, c.deps.config().ai)) {
         c.deps.pushLog(`[recall] ${c.recall.stubbed.size} bulky item${c.recall.stubbed.size === 1 ? '' : 's'} now go as stubs`);
       }
     }

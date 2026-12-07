@@ -22,6 +22,14 @@
 // every `ai.recall.everyTurns` turns, every eligible item at once — and a stub is a
 // pure function of its item, so the prefix stays byte-stable between batches.
 //
+// One bound sits outside the batches (`EARLY_STUB_FACTOR`): a tool result at or over
+// twice `ai.toolResultMaxChars` is stubbed where it stands — its own call's turn reads it
+// whole (as every turn's work needs), and every request after that carries the stub. A
+// result this size only comes from a tool that declared a higher `maxResultChars` (the
+// hard ceiling is 200k), and leaving it whole on every request until a batch is the
+// density that made one bad round expensive; the stub is still a pure function of its
+// item, so nothing reshuffles after it. The rest keep the batched life above.
+//
 // Pure: no I/O. An image's bytes come through the `resolveImage` a caller hands in.
 import crypto from 'node:crypto';
 import type { ChatMessage } from './agent.js';
@@ -29,6 +37,7 @@ import { contentText, type ImageRef, type ResolvedImage } from './images.js';
 import { RUN_MARK, runMark } from './shell.js';
 import { formatDuration } from './duration.js';
 import { SKILL_TOOL } from './skill-file.js';
+import { toolResultCapFromConfig } from './tool-result-cap.js';
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 // `ai.recall`: on by default. `threshold` is the share of the window in use past which
@@ -48,6 +57,25 @@ export function recallLimits(ai: unknown): RecallLimits {
     minChars: posInt(c.minChars, RECALL_DEFAULTS.minChars),
     everyTurns: count(c.everyTurns, RECALL_DEFAULTS.everyTurns),
   };
+}
+
+// The hard bound on a tool result, as on the config: at or over `ai.toolResultMaxChars`
+// × EARLY_STUB_FACTOR a result is stubbed where it stands (`isStubbed`), a batch has no
+// say in it. The factor is small and the bound is HIGH on purpose: the kept content is
+// already cut at the configured cap, so only a tool that declared a higher
+// `maxResultChars` (up to the 200k ceiling) can carry this much into every request —
+// that is the density worth giving up "sent in full once" for. A result under the bound
+// keeps the batched life below, whole in the turn it works in.
+export const EARLY_STUB_FACTOR = 2;
+export function earlyStubBound(ai: unknown): number {
+  return toolResultCapFromConfig(ai) * EARLY_STUB_FACTOR;
+}
+
+// Whether an item goes out as a stub: a batch said so, or the item is a tool result over
+// the hard bound. One predicate for every count and every apply, so /context never
+// disagrees with what the request carries.
+export function isStubbed(item: BulkyItem, stubbed: ReadonlySet<string>, ai?: unknown): boolean {
+  return stubbed.has(item.id) || (item.kind === 'res' && item.chars >= earlyStubBound(ai));
 }
 
 // ─── Items and their ids ──────────────────────────────────────────────────────
@@ -178,8 +206,9 @@ export function saveRecallState(s: RecallState): { stubbed: string[]; turns: num
 // context is past the threshold or the turn clock is due — and not otherwise, so the
 // request's prefix changes at a batch and never between two. Returns whether it did
 // change (then the caller saves). A batch that is due finds nothing new leaves the set,
-// and so the prefix, as it was.
-export function decideBatch(state: RecallState, items: BulkyItem[], ratio: number, limits: RecallLimits): boolean {
+// and so the prefix, as it was — a result over the hard bound is stubbed already
+// (`isStubbed`) and is not a change.
+export function decideBatch(state: RecallState, items: BulkyItem[], ratio: number, limits: RecallLimits, ai?: unknown): boolean {
   if (!limits.enabled) return false;
   state.turns += 1;
   const due = ratio >= limits.threshold || (limits.everyTurns > 0 && state.turns >= limits.everyTurns);
@@ -187,7 +216,7 @@ export function decideBatch(state: RecallState, items: BulkyItem[], ratio: numbe
   state.turns = 0;
   let changed = false;
   for (const item of items) {
-    if (state.stubbed.has(item.id)) continue;
+    if (isStubbed(item, state.stubbed, ai)) continue;
     state.stubbed.add(item.id);
     changed = true;
   }
@@ -198,18 +227,18 @@ export function decideBatch(state: RecallState, items: BulkyItem[], ratio: numbe
 // `messages` is what `apiHistory` gave — a `!command` is a user message there, a tool
 // result a tool message — and comes back with every stubbed item replaced: an image
 // taken off its message (the person's, or a tool result's) and named in its text, an
-// output or a result replaced by its stub. Matched by content: the hash is the id, so
-// a message is looked up only when its length is one of the stubbed items' (a hash
-// for every message on every render would be waste). A tool result that is both
-// bulky text and carries images takes both: its stub, with the images' stubs after
-// it. Messages not touched are the same objects.
-export function applyRecall(messages: ChatMessage[], items: BulkyItem[], stubbed: ReadonlySet<string>): ChatMessage[] {
-  if (!stubbed.size) return messages;
+// output or a result replaced by its stub. What is stubbed is the state's say and the
+// hard bound (`isStubbed`) — the bound alone stubs with an empty set. Matched by
+// content: the hash is the id, so a message is looked up only when its length is one of
+// the stubbed items' (a hash for every message on every render would be waste). A tool
+// result that is both bulky text and carries images takes both: its stub, with the
+// images' stubs after it. Messages not touched are the same objects.
+export function applyRecall(messages: ChatMessage[], items: BulkyItem[], stubbed: ReadonlySet<string>, ai?: unknown): ChatMessage[] {
   const byImage = new Map<string, BulkyItem>();
   const byHash = new Map<string, BulkyItem>();
   const lengths = new Set<number>();
   for (const item of items) {
-    if (!stubbed.has(item.id)) continue;
+    if (!isStubbed(item, stubbed, ai)) continue;
     if (item.kind === 'img') byImage.set(item.hash, item);
     else { byHash.set(item.hash, item); lengths.add(item.chars); }
   }

@@ -392,8 +392,11 @@ past incident may motivate a rule; keep the rule, drop the incident.
   (4096) become stubs in BATCHES at the end of a turn (`decideBatch`: past
   `ai.recall.threshold` (0.5) or every `ai.recall.everyTurns` (10) turns) —
   replacing old content costs a prompt-cache miss, so between batches the
-  prefix is byte-stable. `recall(id)` brings an item back for ONE turn, beside
-  its result — never back in place.
+  prefix is byte-stable. One bound sits outside the batches: a tool result at
+  or over twice `ai.toolResultMaxChars` is stubbed where it stands
+  (`EARLY_STUB_FACTOR`) — whole in its own call's turn, a stub on every request
+  after — and a batch has no say in it. `recall(id)` brings an item back for ONE
+  turn, beside its result — never back in place.
 - **A request carries the core tools and an INDEX of the rest** (tools on
   demand): `tools_load`'s description is the index per group. The index does
   not change as tools load (a stable prefix) — only when the registry does. A

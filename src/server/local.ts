@@ -11,6 +11,7 @@
 import type { Brain } from '../assistant/brain.js';
 import { loadedListOf } from '../assistant/loaded-list.js';
 import { liveStatus } from '../assistant/registry.js';
+import { isStubbed } from '../assistant/recall.js';
 import type { Conversation } from '../assistant/conversation.js';
 import type { AskIdentity, AskQuestion, AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
@@ -1214,7 +1215,7 @@ export class LocalBrainClient implements BrainClient {
     const items = c.recallItems();
     return {
       reading: c.contextReading(),
-      stubbed: items.filter((i) => c.recall.stubbed.has(i.id)).length,
+      stubbed: items.filter((i) => isStubbed(i, c.recall.stubbed, c.deps.config().ai)).length,
       recalled: c.recall.recalled.size,
     };
   }

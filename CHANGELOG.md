@@ -5,6 +5,13 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **A huge tool result is stubbed where it stands.** A tool result at or over twice
+  `ai.toolResultMaxChars` — reachable only through a tool that declares a higher cap of
+  its own, up to the 200k ceiling — no longer rides whole on every request until a recall
+  batch comes round: the turn its call works in reads it whole, and from the next turn on
+  the request carries its stub. Everything under the bound keeps the batched life — whole
+  where it is worked on, stubbed when a batch decides — so the prompt cache is missed no
+  more often than before. `/context` counts the early stubs with the rest.
 - **The model can steer what it started.** Every conversation lists its live children
   (label, kind, state) in the model's prompt, and the `subagent` tool gains `list`, `stop`,
   `tell` and `close` over the children the model itself started — a child you started with
