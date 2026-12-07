@@ -85,7 +85,7 @@ import { fillPrompt } from '../assistant/agent-file.js';
 import { baseModel, modelChoice, modelRows, roleStart } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, thinkingBody, thinkingOf } from '../assistant/thinking.js';
 import { preloadNote, preloadSkills, withPreload } from '../assistant/agent-skills.js';
-import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordSkillLoad, type AgentStanding } from '../assistant/agent-trust.js';
+import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordSkillLoad, skillTrusted, type AgentStanding } from '../assistant/agent-trust.js';
 import { resolveSkill, type FoundSkill } from '../assistant/skill-find.js';
 import type { LoadedAgents, LoadedSkill, LoadedSkills, LoadedList } from '../assistant/loaded-list.js';
 import { loadSkillFresh } from '../assistant/skill-file.js';
@@ -3912,9 +3912,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               }
               case 'skill': {
                 // The person's load: the skill's body, framed, goes to the model
-                // with the person's text as one message. A project skill not recorded at its
-                // current content asks first; the bytes recorded and sent come from a second read
-                // after the yes, and must hash equal to the content the person was asked about.
+                // with the person's text as one message. A project skill asks first unless
+                // it stands recorded and the record holds the bytes read; the bytes recorded
+                // and sent come from a second read after the yes, and must hash equal to the
+                // content the person was asked about.
                 const line = parseSkillLine(cmd.replace(/^\S+\s*/, ''));
                 if (line.kind === 'error') { setError(line.text); return; }
                 void (async () => {
@@ -3942,7 +3943,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   const first = read();
                   if (!first.ok) { setError(`/skill ${id}: ${first.message}`); return; }
                   let skill = first.skill;
-                  if (skill.source.kind === 'project' && skill.standing !== 'recorded') {
+                  // The gate guards the bytes it sends: the row's standing (what the daemon
+                  // listed) AND the record against the content read just now — a row that
+                  // stands recorded while the directory has moved still asks.
+                  if (skill.source.kind === 'project' && (skill.standing !== 'recorded' || !skillTrusted(skill))) {
                     setField('');
                     let yes: boolean | null;
                     try { yes = await target().askConfirm(skillTrustRequest(skill, id, skill.standing === 'changed', trust), 'skill'); }
