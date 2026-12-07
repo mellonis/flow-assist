@@ -269,7 +269,7 @@ test("a child that sleeps after its run draws its /agents row and its /subagent 
   await ui.press('escape');
   await ask(ui, '/subagent');
   await settleUntil(() => frameOf(ui).includes('tskb-go (task) ·'));
-  expect(frameOf(ui).split('\n').join(' ')).toMatch(/tskb-go \(task\) · (idle|answered)/);
+  expect(frameOf(ui).split('\n').join(' ')).toMatch(/tskb-go \(task\) · (sleeping|answered)/);
   ui.app.unmount();
 });
 

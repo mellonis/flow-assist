@@ -40,7 +40,7 @@ test('a message to an idle subagent runs a turn of it: the answer is another row
   await ask(ui, '/subagent TALK-ONE go');
   await settleUntil(() => frameOf(ui).includes('◆ talk-one-go finished:'));
   await ask(ui, '/subagent');
-  await settleUntil(() => /1 · talk-one-go · idle/.test(frameOf(ui)));
+  await settleUntil(() => /1 · talk-one-go · sleeping/.test(frameOf(ui)));
   await ask(ui, '/subagent tell 1 and once more?');
   await settleUntil(() => child!.requests.length === 2);
   // Its second answer rides up like the first: another `◆` row of the session, and the
@@ -60,8 +60,8 @@ test('a message to an idle subagent runs a turn of it: the answer is another row
   await ui.press('escape');
   await settle(4);
   await ask(ui, '/subagent');
-  await settleUntil(() => lastListing(ui, 'talk-one-go').includes('idle'));
-  expect(lastListing(ui, 'talk-one-go')).toContain('idle');
+  await settleUntil(() => lastListing(ui, 'talk-one-go').includes('sleeping'));
+  expect(lastListing(ui, 'talk-one-go')).toContain('sleeping');
   ui.app.unmount();
 });
 
@@ -81,8 +81,8 @@ test('an answer that lands while its subagent is watched is read there: the list
   await ui.press('escape');
   await settle(4);
   await ask(ui, '/subagent');
-  await settleUntil(() => lastListing(ui, 'seen-one-go').includes('idle'));
-  expect(lastListing(ui, 'seen-one-go')).toContain('idle');
+  await settleUntil(() => lastListing(ui, 'seen-one-go').includes('sleeping'));
+  expect(lastListing(ui, 'seen-one-go')).toContain('sleeping');
   ui.app.unmount();
 });
 

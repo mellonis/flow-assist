@@ -586,6 +586,9 @@ test('ctrl+d stops a subagent after its question, and y names it', async () => {
   expect(frameOf(rig.ui)).toContain('◆ hyn-go stopped:');
   expect(stripText(rig.ui)).toContain('Subagents (1)');
   expect(stripText(rig.ui)).toContain('hyn-go');
+  // The row after the stop reads `sleeping` — the pause is sleep, never an ended word.
+  expect(stripText(rig.ui)).toContain('sleeping');
+  expect(stripText(rig.ui)).not.toContain('stopped');
   expect(stripText(rig.ui)).not.toContain('none');
   expect(rig.ui.exits()).toBe(0);
   rig.ui.app.unmount();

@@ -994,6 +994,10 @@ export class SocketBrainClient implements BrainClient {
     return this.writeOp('stopChild', { op: 'stopChild', id, node });
   }
 
+  closeChild(id: string, node: string): Promise<WriteOutcome> {
+    return this.writeOp('closeChild', { op: 'closeChild', id, node });
+  }
+
   // The memory lists are a READ of the files; a drop asks again.
   memory(id: string): Promise<MemoryData> {
     return new Promise<MemoryData>((resolve, reject) => {

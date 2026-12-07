@@ -151,6 +151,7 @@ export class ChatTarget {
   childListing(): Promise<Awaited<ReturnType<BrainClient['children']>> | null> { return this.verb(() => this.client.children(this.id)); }
   tellChild(node: string, text: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.tellChild(this.id, node, text)); }
   stopChild(node: string | null): Promise<WriteOutcome | null> { return this.verb(() => this.client.stopChild(this.id, node)); }
+  closeChild(node: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.closeChild(this.id, node)); }
   jobOutput(name: string): Promise<Awaited<ReturnType<BrainClient['jobOutput']>> | null> { return this.verb(() => this.client.jobOutput(this.id, name)); }
   // Outside data into this conversation's inbox: the host's own channel, framed as data
   // and never the person's words.

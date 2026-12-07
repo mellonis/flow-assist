@@ -550,7 +550,11 @@ function eventLines(events: JournalEvent[], child: ((id: string) => JournalEvent
         const opens = ev.event === 'start' ? !!id : ev.event === 'end' && !!id && !started.has(id);
         if (ev.event === 'start' && id) started.add(id);
         if (opens && child) {
-          const ended = ev.event === 'end' ? ev : events.find((e) => e.t === 'subagent' && e.event === 'end' && e.id === id);
+          // The fold's word is where the story ends: the LATER end row for the id — a
+          // paused-then-closed child folds as `closed`, never as the pause it was closed
+          // from. The end rows themselves are drawn as they were written, each act its
+          // own line.
+          const ended = ev.event === 'end' ? ev : events.filter((e) => e.t === 'subagent' && e.event === 'end' && e.id === id).at(-1);
           const tooDeep = folding.has(id) || depth >= MAX_FOLD_DEPTH;
           const body = tooDeep ? null : child(id);
           if (tooDeep) out.push('*its journal is nested too deep to show*', '');

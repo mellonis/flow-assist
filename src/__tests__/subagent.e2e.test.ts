@@ -114,16 +114,16 @@ test('the listing shows the job running, then asleep with its number; nothing is
   await settleUntil(() => frameOf(ui).includes('◆ list-me-now finished:'));
   await settle(6);
   await ask(ui, '/subagent');
-  // The subagent stays after its answer: it is listed with its number, idle.
-  await settleUntil(() => /1 · list-me-now · idle/.test(frameOf(ui)));
-  expect(frameOf(ui)).toMatch(/1 · list-me-now · idle/);
+  // The subagent stays after its answer: it is listed with its number, sleeping.
+  await settleUntil(() => /1 · list-me-now · sleeping/.test(frameOf(ui)));
+  expect(frameOf(ui)).toMatch(/1 · list-me-now · sleeping/);
   // Stopping an idle one pauses it where it stands: it sleeps, still listed with its
   // number, and the listing's `stopped` word is for a node that ended — none did.
   await ask(ui, '/subagent stop 1');
   await settle(6);
   await ask(ui, '/subagent');
-  await settleUntil(() => /1 · list-me-now · idle/.test(frameOf(ui)));
-  expect(frameOf(ui)).toMatch(/1 · list-me-now · idle/);
+  await settleUntil(() => /1 · list-me-now · sleeping/.test(frameOf(ui)));
+  expect(frameOf(ui)).toMatch(/1 · list-me-now · sleeping/);
   expect(frameOf(ui)).not.toMatch(/list-me-now · stopped/);
   // A name that is not there is a line, not a stop.
   await ask(ui, '/subagent stop nobody');
@@ -151,8 +151,8 @@ test('a stop shows the stopped row and exactly one toast, and the node sleeps fr
   await ask(ui, '/subagent stop stop-me-please');
   await settle(6);
   await ask(ui, '/subagent');
-  await settleUntil(() => /1 · stop-me-please · idle/.test(frameOf(ui)));
-  expect(frameOf(ui)).toMatch(/1 · stop-me-please · idle/);
+  await settleUntil(() => /1 · stop-me-please · sleeping/.test(frameOf(ui)));
+  expect(frameOf(ui)).toMatch(/1 · stop-me-please · sleeping/);
   expect(frameOf(ui)).not.toContain('no running subagent');
   ui.app.unmount();
 });

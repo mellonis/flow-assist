@@ -86,7 +86,7 @@ test('the session\'s own y/n over the work strip on an idle subagent is armed, t
   // The strip's own lines: the chat says `◆ idle-own-go finished:` above it, whose label
   // alone holds the word `idle` — the row must say the state after the label.
   const ownRow = stripRows(ui).find((r) => r.includes('idle-own-go')) ?? '';
-  expect(ownRow).toMatch(/idle-own-go\s+idle\b/);
+  expect(ownRow).toMatch(/idle-own-go\s+sleeping\b/);
   expect(a!.requests).toHaveLength(1);
   ui.app.unmount();
 });
@@ -108,7 +108,7 @@ test('the settings-file y/n answers by y with an idle subagent listed; the subag
   await ui.press('y');
   await settleUntil(() => frameOf(ui).includes('Configured.'));
   expect(frameOf(ui)).toContain('Applied config.local.json');
-  expect(await stripRow(ui, 'idle-cfg-go')).toMatch(/idle-cfg-go\s+idle\b/);
+  expect(await stripRow(ui, 'idle-cfg-go')).toMatch(/idle-cfg-go\s+sleeping\b/);
   expect(a!.requests).toHaveLength(1);
   ui.app.unmount();
 });
@@ -135,7 +135,7 @@ test('the session\'s own question over the work strip on an idle subagent is arm
   // The strip was never closed: it is back, its row still idle.
   expect(stripUp(ui)).toBe(true);
   const qstRow = stripRows(ui).find((r) => r.includes('idle-qst-go')) ?? '';
-  expect(qstRow).toMatch(/idle-qst-go\s+idle\b/);
+  expect(qstRow).toMatch(/idle-qst-go\s+sleeping\b/);
   expect(a!.requests).toHaveLength(1);
   ui.app.unmount();
 });

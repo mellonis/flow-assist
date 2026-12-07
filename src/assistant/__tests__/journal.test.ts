@@ -393,6 +393,23 @@ test('a subagent that stays says each answer: the fold opens once at its start a
   expect(md).not.toContain('Subagent «open» finished');
 });
 
+test('a paused-then-closed subagent folds as closed: the two end rows stay as they were written, and the fold reads their later word', () => {
+  const root: JournalEvent[] = [
+    sub('closer', A, 'start'),
+    sub('closer', A, 'end', { outcome: 'stopped', stoppedBy: 'person' }),
+    sub('closer', A, 'end', { outcome: 'closed', stoppedBy: 'person' }),
+    { t: 'answer', text: 'all done' },
+  ];
+  const md = exportMarkdown(root, { title: 't', id: 'r', child: readerOf({ [A]: child('closer', A, 'r') }) });
+  // The rows themselves stay: both ends are in the record, in the order they happened.
+  expect(md.match(/Subagent «closer» stopped/g)).toHaveLength(1);
+  expect(md.match(/Subagent «closer» closed/g)).toHaveLength(1);
+  expect(md.indexOf('Subagent «closer» stopped')).toBeLessThan(md.indexOf('Subagent «closer» closed'));
+  // The fold's summary reads the story's end: closed, never the pause it was closed from.
+  expect(md).toContain('<summary>closer · closed</summary>');
+  expect(md).not.toContain('<summary>closer · stopped</summary>');
+});
+
 test('a subagent whose file is missing or unreadable prints one line saying so', () => {
   const md = exportMarkdown([sub('alpha', A, 'start'), sub('alpha', A, 'end')], { title: 't', id: 'r', child: () => null });
   expect(md).toContain('*Subagent «alpha» started (by you)*\n\n*its journal is not there*\n');

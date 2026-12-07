@@ -945,6 +945,18 @@ export class LocalBrainClient implements BrainClient {
     });
   }
 
+  // Ends a child's subtree — the person's `close`: refused while anything in it works, in
+  // the words the close itself uses. The close is the person's, so its end lines say so.
+  async closeChild(id: string, node: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('closeChild', id);
+      const child = c.nodeByKey(node);
+      if (!child) return { refused: `closeChild: no child ${node}` };
+      const done = child.closeSubtree('person');
+      return 'refused' in done ? { refused: done.refused } : { ok: true };
+    });
+  }
+
   // The person's memory, as `/memory` reads it: the files are read now, each fact marked
   // when the host did not write it.
   async memory(id: string): Promise<MemoryData> {

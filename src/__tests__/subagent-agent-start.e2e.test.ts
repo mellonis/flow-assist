@@ -186,8 +186,8 @@ test('the child receives the filled prompt, is labeled by the agent\'s id, and s
   expect(firstUser(child.requests[0]!)).toBe('START-A T-1');
   expect(String((child.requests[0]!.messages as Array<{ role: string; content: string }>)[0]!.content)).toContain("The person's task: START-A T-1");
   await ask(ui, '/subagent');
-  await settleUntil(() => /1 · job · idle/.test(frameOf(ui)));
-  expect(frameOf(ui)).toMatch(/1 · job · idle/);
+  await settleUntil(() => /1 · job · sleeping/.test(frameOf(ui)));
+  expect(frameOf(ui)).toMatch(/1 · job · sleeping/);
   await ask(ui, '/subagent @job T-2');
   await settleUntil(() => child.requests.length === 2);
   await ask(ui, '/subagent');

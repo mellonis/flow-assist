@@ -97,7 +97,7 @@ import type { HostServices } from '../runtime/services.js';
 import { DAEMON_ONLY_COMPLETION, daemonOnlyCommandNamed, daemonOnlyCommandRoute } from '../runtime/daemon-commands.js';
 import { commandClaims } from '../loader/command-claims.js';
 import { HOST_CHAT_COMMANDS } from '../config/commands.js';
-import { agentCompletions, agentListing, parseSubagentLine, stopTargetIndex, subagentLabel, subagentListing, tellTargetIndex, uniqueLabel } from '../assistant/subagent-command.js';
+import { agentCompletions, agentListing, closeTargetIndex, parseSubagentLine, stopTargetIndex, subagentLabel, subagentListing, tellTargetIndex, uniqueLabel } from '../assistant/subagent-command.js';
 // The chat's own commands: one list for the dispatcher, completion, history and the names
 // a plugin command may not take.
 import { CHAT_COMMANDS, CHAT_COMMAND_DEFS } from '../assistant/chat-commands.js';
@@ -2986,7 +2986,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   : n.status === 'asks' ? 'asking'
                   : n.status === 'queued' ? 'queued'
                   : n.status === 'delayed' ? 'delayed'
-                  : n.answered ? 'answered' : 'idle',
+                  : n.answered ? 'answered' : 'sleeping',
                 ...(n.status === 'working' && n.latest ? { title: n.latest } : {}),
               });
             }
@@ -3785,6 +3785,24 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     if (fate && 'refused' in fate) setError(redactSecrets(fate.refused));
                     host.notify();
                   });
+                  host.notify();
+                  return;
+                }
+                if (line.kind === 'close') {
+                  const now = running();
+                  const listed = listedRef.current?.id === convId() ? listedRef.current.labels : null;
+                  const at = closeTargetIndex(now, line.target, listed);
+                  const child = at < 0 ? undefined : now[at];
+                  if (!child) { setError(`/subagent close: no subagent ${/^\d+$/.test(line.target) ? `numbered ${line.target}` : `«${line.target}»`} — /subagent lists them`); return; }
+                  setField('');
+                  void target().closeChild(child.node).then((fate) => {
+                    if (fate === null) { host.notify(); return; }
+                    // The close's own refusal (a subtree that works) is printed as it words
+                    // it; the end names the child it ended.
+                    if ('refused' in fate) setError(redactSecrets(fate.refused));
+                    else say(`«${child.label}» closed`);
+                    host.notify();
+                  }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
                   host.notify();
                   return;
                 }
