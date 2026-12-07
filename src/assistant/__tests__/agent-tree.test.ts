@@ -6,9 +6,9 @@ const node = (key: string, over: Partial<TreeNode> = {}): TreeNode => ({
   key, label: key, kind: 'subagent', depth: 1, status: 'working', latest: '', startedAt: 0, until: null, below: 0, ...over,
 });
 
-test('an idle subagent reads idle, and answered once a later answer is unread', () => {
+test('an idle subagent reads sleeping, and answered once a later answer is unread', () => {
   const panel = agentsPanelRows([node('a', { status: 'idle', startedAt: null }), node('b', { status: 'idle', answered: true, startedAt: null })], [], 0);
-  expect(panel.map((r) => [r.text, r.detail, r.tone])).toEqual([['◦ a', 'idle', undefined], ['◦ b', 'answered', 'warn']]);
+  expect(panel.map((r) => [r.text, r.detail, r.tone])).toEqual([['◦ a', 'sleeping', undefined], ['◦ b', 'answered', 'warn']]);
 });
 
 test('the stop question names the node and what is below it', () => {
@@ -45,16 +45,16 @@ test('/agents names the model a live node runs when it is not the chat\'s, and t
   ];
   const ended = [{ label: 'old', kind: 'subagent' as const, outcome: 'answer' as const, ms: 1000, tokens: 0 }];
   expect(agentsPanelRows(live, ended, 0, null, [], 'default-model').map((r) => r.detail)).toEqual([
-    'idle · small-model',
-    'idle',
-    'idle',
+    'sleeping · small-model',
+    'sleeping',
+    'sleeping',
     'done · 1s',
   ]);
   // A chat with no model of its own leaves a child's model the only one there is: it is shown.
   expect(agentsPanelRows(live, [], 0, null, [], undefined).map((r) => r.detail)).toEqual([
-    'idle · small-model',
-    'idle · default-model',
-    'idle',
+    'sleeping · small-model',
+    'sleeping · default-model',
+    'sleeping',
   ]);
 });
 

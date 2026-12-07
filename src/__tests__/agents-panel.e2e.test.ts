@@ -71,7 +71,7 @@ test('/agents with nothing to show says so, and Esc closes it', async () => {
   ui.app.unmount();
 });
 
-test('/agents lists live nodes in tree order with their time (a subagent that answered among them, idle), and a stopped one stays among them', async () => {
+test('/agents lists live nodes in tree order with their time (a subagent that answered among them, sleeping), and a stopped one stays among them', async () => {
   const { children: [outer, inner, other], ui } = await boot([
     { mark: 'OUTER', script: [[{ hold: true as const }, { tool: 'subagent', args: { task: 'INNER work', label: 'inner' } }], [{ hold: true as const }, { text: 'outer settled' }]] },
     { mark: 'INNER' },
@@ -91,17 +91,17 @@ test('/agents lists live nodes in tree order with their time (a subagent that an
   expect(at('inner (task)')).toBeLessThan(at('other-go'));
   expect(rows[at('inner (task)')]!.indexOf('inner')).toBe(rows[at('outer-go')]!.indexOf('outer-go') + 2);
   expect(rows[at('other-go')]).toMatch(/(<1s|\d+s)/);
-  // A subagent that answered stays among the live ones, idle; stopped, it sleeps there —
+  // A subagent that answered stays among the live ones, sleeping; stopped, it sleeps there —
   // its row stays where the tree has it.
   other!.release();
-  await settleUntil(() => rowsOf(ui).some((r) => /other-go.*idle/.test(r)));
+  await settleUntil(() => rowsOf(ui).some((r) => /other-go.*sleeping/.test(r)));
   await ui.press('down'); await ui.press('down'); await ui.press('down');
   await ui.press('x');
   expect(frameOf(ui)).toContain('stop other-go? y yes · n no');
   await ui.press('y');
   await settle(6);
   const after = rowsOf(ui);
-  expect(after.some((r) => /other-go.*idle/.test(r))).toBe(true);
+  expect(after.some((r) => /other-go.*sleeping/.test(r))).toBe(true);
   expect(after.some((r) => /other-go.*stopped/.test(r))).toBe(false);
   expect(after.findIndex((r) => r.includes('other-go'))).toBe(at('other-go'));
   // A stopped node is still a live row: x asks again and n keeps it. (X's refusal on a
@@ -202,14 +202,14 @@ test('in /agents the question about a node that goes idle stays: y pauses it, an
   await ui.press('x');
   expect(frameOf(ui)).toContain('stop aaa-go? y yes · n no');
   a!.release();
-  await settleUntil(() => rowsOf(ui).some((r) => /aaa-go.*idle/.test(r)) || frameOf(ui).includes('stop aaa-go? y yes'));
+  await settleUntil(() => rowsOf(ui).some((r) => /aaa-go.*sleeping/.test(r)) || frameOf(ui).includes('stop aaa-go? y yes'));
   await settle(6);
   expect(frameOf(ui)).toContain('stop aaa-go? y yes · n no');
   await ui.press('y');
   // The stop pauses the node where it stands: its row stays a live one, and the question
   // is answered and gone.
   await settle(6);
-  expect(rowsOf(ui).some((r) => /aaa-go.*idle/.test(r))).toBe(true);
+  expect(rowsOf(ui).some((r) => /aaa-go.*sleeping/.test(r))).toBe(true);
   expect(rowsOf(ui).some((r) => /aaa-go.*stopped/.test(r))).toBe(false);
   expect(frameOf(ui)).not.toContain('y yes · n no');
   expect(frameOf(ui)).toContain('x stop');
@@ -238,7 +238,7 @@ test('in /agents the question about a task that goes idle stands: y pauses it, a
   expect(frameOf(ui)).toContain('stop tska-go');
   expect(frameOf(ui)).toContain('y yes · n no');
   await ui.press('y');
-  await settleUntil(() => rowsOf(ui).some((r) => /tska-go.*(idle|answered)/.test(r)));
+  await settleUntil(() => rowsOf(ui).some((r) => /tska-go.*(sleeping|answered)/.test(r)));
   expect(frameOf(ui)).not.toContain('y yes · n no');
   expect(frameOf(ui)).toContain('x stop');
   b!.release();
@@ -262,7 +262,7 @@ test("a child that sleeps after its run draws its /agents row and its /subagent 
   // The task sleeps with its answer and stays a live row: its detail is its state and
   // nothing invented — the duration and the tokens an END reports draw on an ended row,
   // and the ended ones come with the close lifecycle.
-  expect(row).toMatch(/(idle|answered)/);
+  expect(row).toMatch(/(sleeping|answered)/);
   expect(row).not.toContain('done ·');
   expect(row).not.toContain('<1s');
   expect(row).not.toContain('tokens');

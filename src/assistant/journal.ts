@@ -72,7 +72,9 @@
 //            its `outcome`. A subagent the person started stays after an answer: it says
 //            `answered` once per answer and `end` only when it ends. One
 //            stopped with its session or at exit also says what stopped it (`stoppedBy`:
-//            `clear`, `exit` or `person`), and the `id` of its own file when it has one. Tagged
+//            `clear`, `exit`, `model` or `person`), and the `id` of its own file when it
+//            has one. A pause's end row carries `asleep` — the child sleeps on — and the
+//            export words that fold `sleeping`; a force end carries none. Tagged
 //            `subagent` like its calls. A subagent's file holds the same kinds as a session's
 //            journal and ends with an `end` that names what stopped it, when it stopped
 //            before it finished. One started from an agent file also carries, on its `start`
@@ -552,14 +554,16 @@ function eventLines(events: JournalEvent[], child: ((id: string) => JournalEvent
         if (opens && child) {
           // The fold's word is where the story ends: the LATER end row for the id — a
           // paused-then-closed child folds as `closed`, never as the pause it was closed
-          // from. The end rows themselves are drawn as they were written, each act its
-          // own line.
+          // from. A pause that left the child asleep (`asleep` on its row) folds as
+          // `sleeping`; a force end keeps its own word. The end rows themselves are drawn
+          // as they were written, each act its own line.
           const ended = ev.event === 'end' ? ev : events.filter((e) => e.t === 'subagent' && e.event === 'end' && e.id === id).at(-1);
+          const foldWord = ended ? (ended.asleep === true ? 'sleeping' : outcomeWord(ended)) : 'did not finish';
           const tooDeep = folding.has(id) || depth >= MAX_FOLD_DEPTH;
           const body = tooDeep ? null : child(id);
           if (tooDeep) out.push('*its journal is nested too deep to show*', '');
           else if (!body) out.push('*its journal is not there*', '');
-          else out.push('<details>', `<summary>${escapeHtml(`${typeof ev.agent === 'string' ? `@${ev.agent} · ` : ''}${String(ev.label ?? '')} · ${ended ? outcomeWord(ended) : 'did not finish'}`)}</summary>`, '', ...eventLines(body, child, new Set([...folding, id]), depth + 1), '</details>', '');
+          else out.push('<details>', `<summary>${escapeHtml(`${typeof ev.agent === 'string' ? `@${ev.agent} · ` : ''}${String(ev.label ?? '')} · ${foldWord}`)}</summary>`, '', ...eventLines(body, child, new Set([...folding, id]), depth + 1), '</details>', '');
         }
         break;
       }

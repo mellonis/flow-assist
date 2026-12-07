@@ -410,6 +410,18 @@ test('a paused-then-closed subagent folds as closed: the two end rows stay as th
   expect(md).not.toContain('<summary>closer · stopped</summary>');
 });
 
+test('a pause that left the child asleep folds as sleeping, and its end row still says stopped', () => {
+  const root: JournalEvent[] = [
+    sub('sleeper', A, 'start'),
+    sub('sleeper', A, 'end', { outcome: 'stopped', stoppedBy: 'person', asleep: true }),
+    { t: 'answer', text: 'all done' },
+  ];
+  const md = exportMarkdown(root, { title: 't', id: 'r', child: readerOf({ [A]: child('sleeper', A, 'r') }) });
+  expect(md).toContain('<summary>sleeper · sleeping</summary>');
+  // The end rows themselves are drawn as they were written.
+  expect(md).toContain('*Subagent «sleeper» stopped (by you)*');
+});
+
 test('a subagent whose file is missing or unreadable prints one line saying so', () => {
   const md = exportMarkdown([sub('alpha', A, 'start'), sub('alpha', A, 'end')], { title: 't', id: 'r', child: () => null });
   expect(md).toContain('*Subagent «alpha» started (by you)*\n\n*its journal is not there*\n');

@@ -234,13 +234,13 @@ test('in the watch typing, ⏎ and a /command send nothing, and the field is emp
   ui.app.unmount();
 });
 
-test('a subagent that answers while watched stays on screen with its last answer and `idle`; stopped, the watch sleeps on it; the first answer is the session\'s after Esc', async () => {
+test('a subagent that answers while watched stays on screen with its last answer and `sleeping`; stopped, the watch sleeps on it; the first answer is the session\'s after Esc', async () => {
   const { children: [a], ui } = await oneHeld();
   await watchFromStrip(ui);
   a!.release();
   await settleUntil(() => a!.held);
   a!.release();
-  await settleUntil(() => frameOf(ui).includes('◦ idle'));
+  await settleUntil(() => frameOf(ui).includes('◦ sleeping'));
   expect(frameOf(ui)).toContain('WATA settled');
   expect(frameOf(ui)).toContain('x stop');
   await ui.press('x');
@@ -250,7 +250,7 @@ test('a subagent that answers while watched stays on screen with its last answer
   // keys with it.
   await settle(6);
   expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · wata-do-it');
-  expect(frameOf(ui)).toMatch(/◦ idle/);
+  expect(frameOf(ui)).toMatch(/◦ sleeping/);
   expect(frameOf(ui)).toContain('x stop');
   expect(frameOf(ui)).toContain('Esc back');
   await ui.press('escape');
@@ -267,7 +267,7 @@ test('a task that answers while watched stays on screen with its last answer and
   await settleUntil(() => a!.held);
   a!.release();
   // The task sleeps with its answer and stays watched: its state is drawn, and x asks.
-  await settleUntil(() => frameOf(ui).includes('◦ idle'));
+  await settleUntil(() => frameOf(ui).includes('◦ sleeping'));
   expect(frameOf(ui)).toContain('WATT settled');
   expect(frameOf(ui)).toContain('x stop');
   await ui.press('x');
@@ -304,7 +304,7 @@ test('x asks in the hint row; n and Esc drop the question and the watch stays; y
   // the session's row.
   await settle(6);
   expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · wata-do-it');
-  expect(frameOf(ui)).toMatch(/◦ idle/);
+  expect(frameOf(ui)).toMatch(/◦ sleeping/);
   expect(frameOf(ui)).toContain('Esc back');
   await ui.press('escape');
   await settle(4);
@@ -458,9 +458,9 @@ test('the watched rows follow their end while the list rests there', async () =>
   expect(frameOf(ui)).not.toContain('word0 ');
   expect(frameOf(ui)).toContain('▸ + 1 tool');
   a!.release();
-  // A subagent the person started STAYS after its answer, so the watch shows it idle
-  // (`◦ idle`) rather than an ended node — the answer below is the row that arrived.
-  await settleUntil(() => frameOf(ui).includes('◦ idle'));
+  // A subagent the person started STAYS after its answer, so the watch shows it sleeping
+  // (`◦ sleeping`) rather than an ended node — the answer below is the row that arrived.
+  await settleUntil(() => frameOf(ui).includes('◦ sleeping'));
   expect(frameOf(ui)).toContain('ARRIVED-LATER');
   ui.app.unmount();
 }, 20_000);
@@ -470,8 +470,8 @@ test('scrolled up the watched rows stay where they are as rows arrive, and End b
   for (let i = 0; i < 6 && !frameOf(ui).includes('word0 '); i++) { ui.backend.press(PAGE_UP); await settle(2); }
   expect(frameOf(ui)).toContain('word0 ');
   a!.release();
-  // A staying subagent ends its turn idle, not as an ended node (see above).
-  await settleUntil(() => frameOf(ui).includes('◦ idle'));
+  // A staying subagent ends its turn sleeping, not as an ended node (see above).
+  await settleUntil(() => frameOf(ui).includes('◦ sleeping'));
   expect(frameOf(ui)).toContain('word0 ');
   expect(frameOf(ui)).not.toContain('ARRIVED-LATER');
   await ui.press('end');
@@ -628,8 +628,8 @@ test('a watched child\'s write is a y/n block at the bottom of the watch; a y in
   await ui.press('y');
   await settleUntil(() => fs.existsSync(file));
   expect(fs.existsSync(file)).toBe(true);
-  // Its turn ends with the write: a staying subagent rests (`◦ idle`), it does not end.
-  await settleUntil(() => frameOf(ui).includes('◦ idle'));
+  // Its turn ends with the write: a staying subagent rests (`◦ sleeping`), it does not end.
+  await settleUntil(() => frameOf(ui).includes('◦ sleeping'));
   expect(frameOf(ui)).not.toContain(BLOCK);
   ui.app.unmount();
 });
@@ -644,7 +644,7 @@ test('n declines the watched child\'s write after the pause, and a y or n with c
   expect(frameOf(ui)).toContain(BLOCK);
   clock.t += 700;
   await ui.press('n');
-  await settleUntil(() => frameOf(ui).includes('◦ idle'));
+  await settleUntil(() => frameOf(ui).includes('◦ sleeping'));
   expect(fs.existsSync(file)).toBe(false);
   expect(frameOf(ui)).not.toContain(BLOCK);
   ui.app.unmount();
@@ -798,7 +798,7 @@ test('a stop question up when the child\'s request lands is dropped: a y inside 
   await ui.press('y');
   await settleUntil(() => fs.existsSync(file));
   // A subagent the person started stays after its answer: its row in the tree says how it
-  // ended (`done` for an answer), while the watch pane keeps showing it idle.
+  // ended (`done` for an answer), while the watch pane keeps showing it sleeping.
   await settleUntil(() => frameOf(ui).includes('wre-do-it done'));
   expect(frameOf(ui)).not.toContain('wre-do-it stopped');
   ui.app.unmount();
@@ -1029,7 +1029,7 @@ test('x, y on a watched node that has not begun pauses it where it is, and the w
   await ui.press('x');
   await ui.press('y');
   // A node whose turn never began sleeps from the stop; the watch goes on with it.
-  await settleUntil(() => frameOf(ui).includes('◦ idle'));
+  await settleUntil(() => frameOf(ui).includes('◦ sleeping'));
   expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · qdd-go');
   expect(frameOf(ui)).toContain('Esc back');
   // A sleeping node is still a live one: x asks again.
@@ -1067,7 +1067,7 @@ test('the breadcrumb follows a task that keeps its child: it names both while th
   inner!.release();
   await settleUntil(() => inner!.held);
   inner!.release();
-  await settleUntil(() => frameOf(ui).includes('◦ idle'));
+  await settleUntil(() => frameOf(ui).includes('◦ sleeping'));
   expect(frameOf(ui)).toContain('╭─ ƒ Flow Assist (scripted) · outq-go › innq');
   ui.app.unmount();
 });

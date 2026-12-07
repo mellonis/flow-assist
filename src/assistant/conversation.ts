@@ -750,8 +750,10 @@ export class Conversation {
   // The line a child that ends without finishing leaves in its parent's journal, through
   // its route's `raw`: a task's `task-end`, a subagent's `subagent` end. `by` is what
   // ended it: `clear` (its session was cleared), `exit`, `person` (the person stopped it,
-  // or the child it was closed with), or `model`. `word` is how it ended: `stopped` (the
-  // pause `stop` leaves) or `closed` (an end — nothing reaches it afterwards).
+  // or the child it was closed with), or `model`. `word` is how it ended: `stopped` (a
+  // forced end — the subtree that stopped with it) or `closed` (the `close` verb: an
+  // end, nothing reaches it afterwards). A pause writes its own row where its run
+  // settles (`run`/`again`), carrying `asleep` so the export words the sleeper right.
   journalStopped(by: StoppedBy, word: 'stopped' | 'closed' = 'stopped'): void {
     if (this.kind === 'subagent') {
       this.journalRoute?.about({ t: 'subagent', label: this.label, by: this.spawnedBy ?? 'model', event: 'end', outcome: word, ...(this.subJournalId ? { id: this.subJournalId } : {}), stoppedBy: by });
@@ -1599,8 +1601,11 @@ export class Conversation {
       // it ended; a run its conversation ended first says nothing (its close did).
       const goesOn = !stopped && !child.closed;
       if (paused) {
-        if (spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'end', outcome: 'stopped', ...(fileId ? { id: fileId } : {}), stoppedBy });
-        else about({ t: 'task-end', task: spec.label, outcome: 'stopped', by: stoppedBy });
+        // `asleep` on the pause's row is the child still standing: nothing ended here,
+        // the tree was only paused and sleeps on (a force end carries no `asleep`).
+        const asleep = goesOn ? { asleep: true } : {};
+        if (spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'end', outcome: 'stopped', ...(fileId ? { id: fileId } : {}), stoppedBy, ...asleep });
+        else about({ t: 'task-end', task: spec.label, outcome: 'stopped', by: stoppedBy, ...asleep });
       } else if (goesOn && spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'answered', outcome: r.outcome, ...(fileId ? { id: fileId } : {}) });
       else if (!goesOn && !stopped && spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'end', outcome: r.outcome, ...(fileId ? { id: fileId } : {}) });
       // Its save and inbox timers go with it; its own live children move to its parent.
@@ -1646,8 +1651,11 @@ export class Conversation {
       const paused = r.outcome === 'stopped';
       const home = resultRecipient(child.parent);
       if (paused) {
-        if (spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'end', outcome: 'stopped', ...(fileId ? { id: fileId } : {}), stoppedBy });
-        else about({ t: 'task-end', task: spec.label, outcome: 'stopped', by: stoppedBy });
+        // `asleep` as in `run`: the pause left the child sleeping on (a force end carried
+        // in while this turn unwound writes its row without one).
+        const asleep = !stopped && !child.closed ? { asleep: true } : {};
+        if (spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'end', outcome: 'stopped', ...(fileId ? { id: fileId } : {}), stoppedBy, ...asleep });
+        else about({ t: 'task-end', task: spec.label, outcome: 'stopped', by: stoppedBy, ...asleep });
         let delivered = '';
         let landedIn: ChildResult['landedIn'];
         if (home) ({ delivered, landedIn } = handTo(home, r));

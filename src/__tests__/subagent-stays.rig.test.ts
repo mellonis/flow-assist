@@ -387,7 +387,8 @@ test("a stop of a working later turn pauses it: its partial is delivered once an
   expect(child.idle).toBe(true);
   expect(rig.conv.children.size).toBe(1);
   expect(lines(rig).map((e) => e.event)).toEqual(['start', 'answered', 'end']);
-  expect(lines(rig).at(-1)).toMatchObject({ outcome: 'stopped', stoppedBy: 'person' });
+  // The pause's end row marks the sleeper (`asleep`): its export fold words it `sleeping`.
+  expect(lines(rig).at(-1)).toMatchObject({ outcome: 'stopped', stoppedBy: 'person', asleep: true });
 });
 
 test('a stop of a queued later turn lets it sleep without sending it: its pause reports once', async () => {

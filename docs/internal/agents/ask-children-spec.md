@@ -139,7 +139,7 @@
   chat at the tool's pace. A closed root says nothing.
   **The rows are `src/assistant/agent-tree.ts`.** `agentsPanelRows` is `/agents`'s list: the
   live nodes in tree order, indented two cells per level, each with its state and the time it
-  has spent (`◦ <label> · idle · 1m 12s`; `? <label> · asks its parent`), the model added when
+  has spent (`◦ <label> · sleeping · 1m 12s`; `? <label> · asks its parent`), the model added when
   a node runs one that is not the conversation's own, and a shell with its own mark and its
   line count (`○ sh-3 · bun run dev`, `running 4m · 312 lines`); then the last twenty children
   that ended (`done`, `failed`, `stopped`, …, with the time and the tokens) and the ended
@@ -148,8 +148,9 @@
   cursor stays on its row by id while rows start and end under it, and no rule outside the
   panel keeps it. **The stop question and the cursor live in the panels that list the tree,
   never in the chat:** `/agents` puts `stop <label> and N below it?` or `kill sh-3?` in place
-  of the row on `x`, and `y` stops that node — `stopSubtree` for a subagent (the stop
-  `/subagent stop` makes, journaled as the person's), `killJob(job, 'person')` for a shell —
+  of the row on `x`, and `y` stops that node — the pause `stopSubtree` makes for a subagent
+  (the stop `/subagent stop` makes, journaled as the person's; the node sleeps with what it
+  had said), `killJob(job, 'person')` for a shell —
   `n` drops it; an ended row answers `x` with `it has ended — nothing to stop`; ⏎ on a live
   row closes the panel and watches it (AGENTS.md (watching a child)), while on a shell's
   row — running or ended — it opens the job's kept output in the pager. A subagent's block is
@@ -191,9 +192,11 @@
   **The close order.** `startWatch` subscribes `closed` before anything else; its handler
   reads `getSnapshot()` again and keeps that as `final`, because the last rows may be told
   after the node's listeners are cleared. An ended watch stays (`ended: <verdict>`, `x`
-  does nothing) until Esc; a node the person stopped reads `ended: stopped` whether or not it
-  had begun (a queued node closes inside `stopSubtree`, so `y` marks the watch before the
-  call and the `closed` handler words the end from the mark); opening a chat whose watch has ended opens on the session.
+  does nothing) until Esc; the ended word comes from the end record (`endedWord`: the
+  record's outcome — `stopped` for a node closed with its conversation, `failed` with no
+  record — the `y`'s mark kept as the fallback where no record says it), and a node the
+  person stops is not ended at all: the stop pauses it and the watch stays on it. Opening a
+  chat whose watch has ended opens on the session.
   **A subagent that rests is watched like any other**, read-only: opening the watch on it
   (`startWatch`), and any change of it while the watch is open, marks its latest answer read
   (`seeAnswer`), which is when the row stops saying `answered`. The first answer is never
@@ -210,7 +213,8 @@
   chat's, there being no rows to return to) and does not stop the child; the details key and
   End act on the watched rows; `x`,
   on a live node, asks `stop <label> and N below it?` in the hint row, `y` calls
-  `stopSubtree` on the node, `n` / Esc drop the question; every other key is swallowed, so
+  `stopSubtree` on the node (the pause — it sleeps with what it had said), `n` / Esc drop
+  the question; every other key is swallowed, so
   nothing reaches the field, the model or the queue (⇧⇥ does nothing there). Ctrl+C is not
   this branch's but `ctrlKey`'s: while a watch is up it never stops the session's turn, which
   is not what the person is looking at, and goes straight to arming the exit. PgUp/PgDn and
@@ -351,23 +355,24 @@
   kind**: this hand-up, the walk to the recipient (`run`, `resultRecipient`) and to the
   session (`workHome`, where a plugin's work posts), the abort at
   `close('exit')` and `closeAll`'s end line. The result carries `ms` and `tokens` from the child's
-  last end. **A subagent the person started stays after its answer** (`staying`, set by
-  `startChild` for kind `subagent` with `by: 'person'`; a task, and a subagent the model
-  starts, end as above). `run()` is its first turn: the result is delivered to its recipient
-  as for any child, the parent's journal gets an `answered` line instead of `end`, and the
-  child is not closed or released: it rests (`idle`, `rest()`), a state of the child and not
+  last end. **Every started child stays after its answer** (`staying`, set by `startChild`
+  for every kind — a task and a subagent alike; the sleep is the child's, not its slot's).
+  `run()` is its first turn: the
+  result is delivered to its recipient as for any child, the parent's journal gets an
+  `answered` line instead of `end`, and the child is not closed or released: it rests
+  (`idle`, `rest()`; the person's word for the state is `sleeping`), a state of the child and not
   of its slot. A slot is held per TURN: a rested child holds none and has no timer, and a
   message (`receive(text)`) that finds it resting starts a turn through the schedule, which
   admits it like any child's (`queued` while no slot is free). The system prompt keeps the
   ORIGINAL task for its whole life (`task`; a compaction rebuilds from it too), and each
-  message is an ordinary person turn in its history. The answer to a later turn that read
-  only the person's message (`/subagent tell`, or a message with nothing waiting in the
-  inbox) is NOT delivered: it stays in the child (`answered` on its node until the watch
-  has read it, `seeAnswer`) and an `answered` line is journaled. **A later turn that read a
-  child's result delivers its answer upward as the first does** (`again`, with
-  `LaterTurn.readResult`: the turn's inbox held a `result` item, alone or landed just ahead
-  of the person's message); a stopped child's quiet row does not count as one read, so a
-  turn that read only the person's message and a stopped child's row keeps its answer.
+  message is an ordinary person turn in its history. **Every turn's answer rides up as the
+  first does** (`again`'s `handTo`): the person's message and the model's alike, delivered
+  to the owner's turn end and never inside one; the node says `answered` until the watch
+  has read it (`seeAnswer`) and an `answered` line is journaled. A result landing on a
+  SLEEPING owner wakes it — one wake turn of its own, its kept queue riding along — and a
+  mid-turn owner keeps the item until that turn ends (`inboxHeld`); a wake climbs the
+  sleeping chain one level per sleeper (a wake turn at each sleeping level) and is outside
+  `MAX_WAKES`, which counts only turns woken by the ends of the model's own shells.
   **A subagent has an inbox of its own**: what a child delivers into it never enters a
   running turn and waits for the turn's end. At the end (`afterAnswer`) the person's
   queued message goes first and starts the next turn through the schedule (a slot per
@@ -376,38 +381,74 @@
   and a turn with nothing to start rests the child. `ai.backgroundFollowUp: false` and a
   quiet item keep rows only, and so does a turn that did not end in an answer (failed, at a limit, empty). A message while a turn runs is queued
   and taken at the child's next request boundary, or by the next turn when none is left;
-  `receive` refuses a task or a model's subagent, a stopped or closed child and an empty
-  text, and `runTurn` refuses a closed conversation. The child ends when stopped
-  (`stopSubtree` on a resting child is `endIdle`: its `end` line says `stopped` by the
-  person, its own file gets its closing `end`, the row goes, `endedChildren` keeps it, and no
-  message is delivered; on a working later turn the turn is aborted and the same end is
-  written when it settles, with nothing delivered; a stopped first turn delivers
-  `stopped:` as for any child), by `/clear` and by the exit. It has no state file
-  and does not survive a restart; its journal and `/export` keep it. A resting child
-  counts as a live child for the registry's `quiescent`, so its session is kept loaded
-  headless, not put away; `hasWorkingChildren` (a child not resting, or a resting one with
-  work below it) is what the picker's `working` reads. **Only `close('clear')` and `close('parent')`
-  stop the subtree** (`stopChildren`): each child still counted is closed with
+  `receive` refuses an empty text and a closed child
+  (`<label> is closed — it takes no more messages`) and refuses the model's words on a child
+  the person started (`the model does not tell <label> — the person started it`); `runTurn`
+  refuses a closed conversation. **The child ends when it is CLOSED** — `closeSubtree` (the
+  `close` verb, the person's `/subagent close`), a `/clear` of its session, or the exit —
+  never by a stop: a stop pauses (below) and the child goes on living with what it had
+  said. A closed child's `end` line says `closed` (the `close` verb) or `stopped` with its
+  `stoppedBy` (the force paths: `clear`, `exit`), its own file gets its closing `end`, the
+  row goes, `endedChildren` keeps it, and nothing reaches it afterwards. A sleeping child
+  is saved with its session and rebuilt at the next open (below), and lives no longer than
+  that session; its journal and `/export` keep it either way. A sleeping child counts as
+  idle in the host's bookkeeping (`quiescent`, the picker's delete and move, `serve --stop`);
+  only a running turn in the subtree blocks those, and `hasWorkingChildren` (a child not
+  resting, or a resting one with work below it) is what the picker's `working` reads. **Only `close('clear')` and `close('parent')`
+  end the subtree without asking** (`stopChildren`): each child still counted is closed with
   `'parent'` — its turn aborted, one still armed has its timer cleared and its count
   disarmed (a timer that fired was disarmed when it fired, so only `childTimers` is
   disarmed), one queued for a slot sends nothing when its run comes — and a task closed
   so writes its `task-end` line (`by: 'clear'`; a subagent's `subagent` end line with
   `outcome: 'stopped'` and `stoppedBy: 'clear'`) into the session's journal through its
-  route's `raw` and delivers nothing (`stoppedWithParent`). When the person's stop closes
-  the subtree, the children write `by: 'person'` / `stoppedBy: 'person'` instead. `/new` closes nothing: the
+  route's `raw` and delivers nothing (`stoppedWithParent`). A `closeSubtree` writes the
+  children's lines with `outcome: 'closed'` and the `stoppedBy` of whoever closed them
+  (`person` or `model`) instead. `/new` closes nothing: the
   chat leaves the session through the registry's `retire`, and its tasks run on.
-  **`stopSubtree(glyph)` is the person's stop of one child and everything under it**: the
-  child's own turn is aborted (`stop`), or — before its run began — it leaves the schedule
-  (`leaveSchedule`); every child it started is closed with `'parent'` (they deliver
-  nothing); the child itself delivers once, `<label> stopped:` and the text it had
+  **`stopSubtree(glyph, by)` pauses one child and everything under it** — the person's
+  stop (`/subagent stop`, the panels' `x` then `y`, `ctrl+d`) and the model's (`op:
+  'stop'`) alike, `by` naming who made it on the rows. Every running turn of the subtree is
+  aborted and its run reports once — each node's as `<label> stopped:` and the text it had
   written (the last answer text of its rows; the steps of its tool-calling rounds are not
-  text it said), or `nothing said yet`, to its recipient as any result is.
-  A child that ends or is stopped lands what waits in its inbox as rows before it closes
-  (its journal and export keep them); nothing is delivered further.
-  That row is delivered quiet (an item with `quiet: true`): it lands as a row and
-  starts no follow-up turn even with `ai.backgroundFollowUp` on and the recipient shown —
-  the person has just stopped the work. A second call, and a call on a closed child, do
-  nothing. **A conversation remembers its ended children** (`endedChildren`: label, kind,
+  text it said), or `nothing said yet`, delivered quiet to its recipient (`quiet: true`: a
+  row and no follow-up turn even with `ai.backgroundFollowUp` on) — and every node sleeps
+  with what it had said: nothing closes, the children it started sleep with it, what waits
+  in each queue keeps for the next wake (a pause never starts one), and each node stays
+  addressable. The pause's `end` row carries `asleep` (a force end's carries none): the
+  export's fold words a never-closed child `sleeping`. A node already asleep is left as it
+  is — a pause of it writes no row at all — and a second call, and a call on a closed
+  child, do nothing. What wakes a sleeping child is the **wake set** and nothing else: a
+  message addressed to it (the person's `/subagent tell`, the model's `tell`, a sibling's)
+  or a result landing from one of its own children. The model's verbs over its own children
+  are the `subagent` tool's ops (`ChildControl`): `list`, `stop`, `tell`, `close` — `close`
+  is `closeSubtree`, refused `«<label>» is working — stop it first` while anything in the
+  subtree works (the guard reads the whole subtree first, so no half-closed tree). A child
+  the person started is refused on every targeted verb (`«<label>» is the person's — ask
+  them (/subagent stop)`) and listed all the same. **The sleeping cap is 8** per
+  conversation (`SLEEPING_MAX`, refused in `startChild` beside the `ai.subagentDepth`
+  refusal, naming the sleepers to close): a working child fills none of it. A `tell` may
+  name `from` — one of the model's OWN children — and then travels to a SIBLING, framed as
+  that child's words (`«<label>» says: …`), never the person's, capped at
+  `SIBLING_SEND_MAX` (8) sends per sender per turn. A child that ends or is closed lands
+  what waits in its inbox as rows before it closes (its journal and export keep them) and
+  delivers nothing further.
+  **What a session saves of its sleeping children** (`Session.children`, `SavedChild` in
+  `src/assistant/sessions.ts`): one row per direct child whose WHOLE subtree sleeps — a
+  subtree with a running member is mid-work state and no file claims it
+  (`savedChildren`) — each row `key` (record-only: kept to correlate the row with the
+  journal and the frames the child wrote; keys are per-process, and a rebuilt child takes a
+  fresh live key), `label`, `kind`, `by`, `task`, `model?`, `subJournalId?` (its journal
+  file's id — a rebuilt child's lines follow its record where it lies; absent for a task),
+  `queue` (each message `{ text, by }` — the wake reads it under its author's frame),
+  `messages` (the model history of its work) and `children?` — its own sleeping subtree,
+  the same shape one level down. A load rebuilds the tree under the restored session
+  (`restoreChildren` → `restoreNode`, after the shell's): pre-checked whole, one child set
+  at a time — a set that does not fit (deeper than `ai.subagentDepth`, or past the sleeping
+  cap at any level) is dropped whole and said in the log, and a conversation that already
+  holds children keeps them (one child set per conversation, never a merge of two). A
+  rebuild is no act: the journal records nothing of it (no `subagent start` line), and the
+  `subJournalId` is reused — the file is never recreated or orphaned.
+  **A conversation remembers its ended children** (`endedChildren`: label, kind,
   outcome, `ms`, `tokens`, plain data, the last twenty, newest last) in the conversation
   that holds the child when its result settles — after a hand-up, the one it was handed
   to — not for one stopped with its conversation; `close('clear')` empties it.
@@ -459,9 +500,9 @@
   text, the `subagent` case of the chat's command switch for the rest) starts a `subagent`
   child through `scheduleChild` with no delay, `by: 'person'`. It reads the line's RAW rest
   (`cmd`, not the whitespace-split `arg`), so the spacing and line breaks of the prompt
-  reach the model; `--with-context` and `--auto` count only as the first words, and `stop`
-  and `tell` as the first word are those commands (a prompt that starts with either word
-  is written another way). Nothing in it is a turn, so it is never refused while one runs;
+  reach the model; `--with-context` and `--auto` count only as the first words, and `stop`,
+  `close` and `tell` as the first word are those commands (a prompt that starts with one of
+  the words is written another way). Nothing in it is a turn, so it is never refused while one runs;
   the child's lines go to the journal of the conversation's own session, which
   `keepPersonWork` makes when nobody has spoken: the line the person typed becomes the
   first `user` row (display only — the model's history never holds it), which gives the
@@ -475,15 +516,17 @@
   overriding the mode the child starts with, the one of the conversation that started
   it (`autoConfirms` reads the asking conversation's own mode, and `shell.autoRun`
   applies as in a session). `/subagent` alone puts a note listing
-  the conversation's running children of both kinds, numbered (`working`, `queued`, or
-  `in <time>` for a delayed task), then the ended ones (`done`, `failed`, `stopped`, the
-  duration, the tokens), or `no subagents here`; `/subagent stop <n|label>` takes the
-  running child by its number in the listing last printed (the chat keeps its labels, so a
+  the conversation's live children of both kinds, numbered (`working`, `queued`, or
+  `in <time>` for a delayed task), then the ended ones (`done`, `failed`, `stopped`,
+  `closed`, the duration, the tokens), or `no subagents here`; `/subagent stop <n|label>`
+  takes the child by its number in the listing last printed (the chat keeps its labels, so a
   job that ended since leaves its number unanswered rather than shifting the others; with
   no listing printed, a number names nothing) or by its label against the live children,
-  and calls `stopSubtree`. Resting subagents are numbered in the listing with `idle` (or
-  `answered`).
-  **`/subagent tell <n|label> <text>`** writes to a subagent the person started
+  and calls `stopSubtree` — the pause. `/subagent close <n|label>` calls `closeSubtree` and
+  ends the sleeping child and everything below it: its stop-it-first refusal is printed as
+  the tool words it, and the success says `«<label>» closed`. Resting ones are numbered in
+  the listing with `sleeping` (or `answered`).
+  **`/subagent tell <n|label> <text>`** writes to any live child — a subagent or a task
   (`tellTargetIndex` resolves the target: a number against the listing last printed, a name
   case-insensitively against the live children; a name that several children answer to is
   refused naming their numbers) and calls `Conversation.receive`. The refusals are
@@ -495,7 +538,7 @@
   waiting meanwhile is answered only by `y` / `n` on an empty field.
   **The `@` form** (`/subagent @<id> <arguments>`, `/sub @…`; `parseSubagentLine` yields
   `{kind:'agent'}`, `@` alone `{kind:'agents'}`) starts a subagent from an agent file
-  (below). `@` counts only as the very first word, so `stop`, `tell` and the flags come
+  (below). `@` counts only as the very first word, so `stop`, `close`, `tell` and the flags come
   after the name (`--with-context` is taken right after it; `--auto` is refused with
   `--auto is refused for an agent: the agent's file says what it may do`). `@` alone puts a
   note listing the files found (`agentListing`: a markdown list item per agent —
