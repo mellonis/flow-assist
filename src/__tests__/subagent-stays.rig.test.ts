@@ -3,6 +3,7 @@
 // A stop pauses it: every turn of its tree is aborted, its partial reports once, and the
 // nodes sleep — addressable, nothing closed.
 import { afterEach, expect, test } from 'bun:test';
+import fs from 'node:fs';
 import { scheduleChild } from '../assistant/child-schedule.ts';
 import { keepPersonWork } from '../assistant/conversation-session.ts';
 import type { Conversation } from '../assistant/conversation.ts';
@@ -223,25 +224,52 @@ test('a session with no children still parks when it is left', async () => {
 test('a session left with an idle subagent is put away with it: the subagent is saved, and a tell reaches it when the person comes back', async () => {
   const model = new ScriptedModel();
   subScript(model, 'leave').script([{ text: 'left alone' }], [{ text: 'welcome back' }]);
+  const helper = model.when((req) => system(req).includes('Task: help'));
+  helper.script([{ tool: 'datetime', args: {} }], [{ text: 'helped' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   const first = rig.conv;
   keepPersonWork(first, 'go');
   const child = scheduled(rig, spec('leaver', 'leave'));
-  await rig.until(() => child.idle);
+  const task = scheduled(rig, { kind: 'task', label: 'helperer', prompt: 'help', by: 'model' });
+  await rig.until(() => child.idle && task.idle);
   await quiet(rig);
   expect(child.idle).toBe(true);
   expect(rig.switchTo().outcome).toBe('parked');
   expect(first.closed).toBe(true);
   // The picker reads it by its own status, not as work.
   expect(rig.registry.statusOf(first.sessionId)).not.toBe('working');
+  // What the journal held before the reload: rows of both kinds (the subagent's own, and
+  // the task's call rows tagged `task:`), and the subagent's own file, byte for byte.
+  const id = first.sessionId!;
+  const journalBefore = rig.journal(id);
+  expect(journalBefore.some((e) => e.t === 'subagent')).toBe(true);
+  expect(journalBefore.some((e) => (e as { task?: string }).task === 'helperer')).toBe(true);
+  const subFilesBefore = rig.subJournals(id).map((j) => j.file);
+  expect(subFilesBefore).toHaveLength(1);
+  const subFile = subFilesBefore[0]!;
+  const subBefore = fs.readFileSync(subFile, 'utf8');
+  const reqBefore = model.requests.length;
   // Coming back: the file brings the sleeping subagent with it, rebuilt under the
   // conversation the person opened — and a tell reaches it there.
   const back = rig.open(first.sessionId!);
-  const again = [...back.children][0]!;
+  const again = [...back.children].find((c) => c.label === 'leaver')!;
+  // Loading journals no act of its own: the journal's rows and the sub-agent's file are
+  // exactly what they were, the file sits under the id the row saved, and nothing reached
+  // the model before the person's message.
+  expect(rig.journal(id)).toEqual(journalBefore);
+  expect(fs.readFileSync(subFile, 'utf8')).toBe(subBefore);
+  expect(rig.subJournals(id).map((j) => j.file)).toEqual(subFilesBefore);
+  expect(again.subJournalId).toBe(child.subJournalId);
+  expect(model.requests.length).toBe(reqBefore);
   expect(again.label).toBe('leaver');
   expect(again.idle).toBe(true);
   expect(again.receive('are you there?')).toEqual({ sent: 'started' });
+  // One receive is one wake turn, and the wake follows the file's record where it left
+  // off: the same sub-journal grows.
   await rig.until(() => again.idle && again.lastAnswer() === 'welcome back');
+  expect(model.requests.length).toBe(reqBefore + 1);
+  expect(fs.readFileSync(subFile, 'utf8')).not.toBe(subBefore);
+  expect(fs.readFileSync(subFile, 'utf8').startsWith(subBefore)).toBe(true);
   expect(bgRows(back)).toContain('leaver finished:\nwelcome back');
 });
 

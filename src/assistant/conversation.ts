@@ -1416,8 +1416,12 @@ export class Conversation {
   // when /clear stopped it with its conversation. A subagent the person started is not closed by its answer: it
   // stays idle, `again` runs its later turns, and it ends when it is stopped, cleared or the
   // process exits. The caller admits and schedules it, hands its delay timer
-  // to `armed`, and calls `fired` when that timer fires.
-  startChild(spec: ChildSpec, journalId: string): ChildStart {
+  // to `armed`, and calls `fired` when that timer fires. `restored` is the HOST'S own
+  // (./conversation-session.ts rebuilds a sleeping child from its session's file): it
+  // carries the journal id the child's record already lives under and asks for the
+  // silence of a rebuild — never part of `ChildSpec`, which a tool call builds (a
+  // model-supplied id would point another child's lines at a file).
+  startChild(spec: ChildSpec, journalId: string, restored?: { subJournalId?: string }): ChildStart {
     const max = wholeOrDefault((this.deps.config().ai as { subagentDepth?: unknown } | undefined)?.subagentDepth, 2, 1);
     if (this.depth >= max) return { refused: `Background chaining depth exceeded (max ${max}) — finish this task; do not spawn further background tasks.` };
     // The sleeping cap, refused beside `ai.subagentDepth`'s above: at most 8 sleeping
@@ -1487,7 +1491,7 @@ export class Conversation {
     };
     // A subagent keeps a file of its own where the session at the root has a home for it;
     // everything else is written into the journal above, a task's three kinds among them.
-    const fileId = spec.kind === 'subagent' ? newSubJournalId(this) : null;
+    const fileId = spec.kind === 'subagent' ? (restored?.subJournalId ?? newSubJournalId(this)) : null;
     if (fileId) {
       child.subJournalId = fileId;
       const own = (ev: JournalEvent): void => journalToOwnFile(child, ev);
@@ -1500,9 +1504,14 @@ export class Conversation {
     this.children.add(child);
     this.emit({ type: 'children', count: this.children.size });
     this.treeChanged(this);
-    if (spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'start', ...(fileId ? { id: fileId } : {}), ...(spec.agent ? { agent: spec.agent.id, source: spec.agent.source, path: spec.agent.path, hash: spec.agent.hash } : {}), ...(child.model ? { model: child.model } : {}) });
-    // A task writes no start line, except one started from an agent file: it names the file.
-    if (spec.kind === 'task' && spec.agent) about({ t: 'task-start', label: spec.label, by: spec.by, agent: spec.agent.id, source: spec.agent.source, path: spec.agent.path, hash: spec.agent.hash, ...(child.model ? { model: child.model } : {}) });
+    // A start line records an act — the person's or the model's start of this child. A
+    // REBUILD (`restored`) is no act: the journal records nothing of it, for a subagent
+    // and for a task alike (a task writes no start line at all, except one started from an
+    // agent file: it names the file) — the session file's row is the whole claim.
+    if (!restored) {
+      if (spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'start', ...(fileId ? { id: fileId } : {}), ...(spec.agent ? { agent: spec.agent.id, source: spec.agent.source, path: spec.agent.path, hash: spec.agent.hash } : {}), ...(child.model ? { model: child.model } : {}) });
+      if (spec.kind === 'task' && spec.agent) about({ t: 'task-start', label: spec.label, by: spec.by, agent: spec.agent.id, source: spec.agent.source, path: spec.agent.path, hash: spec.agent.hash, ...(child.model ? { model: child.model } : {}) });
+    }
     // Every started child sleeps after its answer (see `staying`).
     for (const s of spec.skills ?? []) about({ t: 'skill-load', name: s.id, source: s.source, path: s.path, hash: s.hash, by: 'agent', ...(spec.agent ? { agent: spec.agent.id } : {}) });
     // Its task is the one it was given — it rides the system prompt of every turn this

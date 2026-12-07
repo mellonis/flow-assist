@@ -11,6 +11,8 @@ import {
   sessionFingerprint, sessionFingerprintsEqual, sessionTitle, subJournalPath, type SavedChild, type Session, type SessionFingerprint,
 } from './sessions.js';
 import { retryWait } from './conversation-turn.js';
+import { SLEEPING_MAX } from './child-schedule.js';
+import { wholeOrDefault } from './rounds.js';
 import { emptyProject } from './project-instructions.js';
 import type { RetryInfo } from './llm-retry.js';
 import { autoRestored } from './auto.js';
@@ -91,15 +93,18 @@ export function releaseLockOf(c: Conversation): void {
 }
 
 // The children a save writes (`Session.children`): each direct child whose whole subtree
-// sleeps, as the file's `SavedChild` — its task, its owner, the model history its next
-// turn replays and the messages waiting in its queue. A child whose subtree RUNS is
-// mid-work state between one round and the next: nothing in a file can claim its run,
-// and a save that parked it mid-turn would lie. Such a child keeps the save honest by
-// staying out of it — the park save never sees one (`quiescent`, ../registry.ts).
+// sleeps, as the file's `SavedChild` — its task, its owner, the journal its lines follow,
+// the model history its next turn replays, and the messages waiting in its queue with
+// who wrote each. Below it, the child's own sleeping subtree, the same shape one level
+// down (the predicate above guarantees every one of them sleeps). A child whose subtree
+// RUNS is mid-work state between one round and the next: nothing in a file can claim its
+// run, and a save that parked it mid-turn would lie. Such a child keeps the save honest
+// by staying out of it — the park save never sees one (`quiescent`, ../registry.ts).
 export function savedChildren(c: Conversation): SavedChild[] {
   const out: SavedChild[] = [];
   for (const child of c.children) {
     if (!child.idle || child.hasWorkingChildren) continue;
+    const kids = savedChildren(child);
     out.push({
       key: child.key,
       label: child.label,
@@ -107,36 +112,68 @@ export function savedChildren(c: Conversation): SavedChild[] {
       by: child.spawnedBy ?? 'model',
       task: child.task,
       ...(child.model ? { model: child.model } : {}),
-      queue: child.queue.map((q) => q.text),
+      ...(child.subJournalId ? { subJournalId: child.subJournalId } : {}),
+      queue: child.queue.map((q) => ({ text: q.text, by: q.by ?? 'person' })),
       messages: child.api.slice(),
+      ...(kids.length ? { children: kids } : {}),
     });
   }
   return out;
 }
 
+// The saved subtree maps onto the live rules before any of it is built: every node's
+// depth under `ai.subagentDepth`, and at most SLEEPING_MAX sleeping children per parent
+// (the live ones beside the rows at the build's root, the saved ones below it). A tree
+// that does not fit is never built HALF — a parent rebuilt without its child is the very
+// lie the file exists to stop. The answer names the first clash.
+function subtreeFits(rows: readonly SavedChild[], parentDepth: number, sleepingHere: number, max: number): string | null {
+  if (sleepingHere + rows.length > SLEEPING_MAX) return `over the ${SLEEPING_MAX} sleeping children`;
+  for (const row of rows) {
+    if (parentDepth + 1 > max) return `deeper than ai.subagentDepth (${max})`;
+    const bad = subtreeFits(row.children ?? [], parentDepth + 1, 0, max);
+    if (bad) return bad;
+  }
+  return null;
+}
+
 // The sleeping children a session was saved with, rebuilt under the restored
-// conversation: each is started asleep through the child machinery (`startChild`) with
-// what the file kept — its task, its model, its model history and the messages waiting in
-// its queue — and a message then wakes one (./conversation.ts, `receive`). The rebuilt
+// conversation: each is started through the child machinery (`startChild`) with what the
+// file kept — its task, its model, its model history, the messages waiting in its queue
+// (each going out under its own author's frame) and, one level down at a time, its saved
+// subtree — and a message then wakes one (./conversation.ts, `receive`). The rebuilt
 // children are counted as any sleeping ones: the cap reads the live set, so a load makes
-// no room a start never had. A row the host refuses to start (the depth or the cap) is
-// not rebuilt for half its state and is said in the log; nothing claims it. A
-// conversation that already holds children keeps them — one child set per conversation,
-// never a merge of two.
+// no room a start never had. A row whose whole subtree does not fit is dropped WHOLE with
+// one log line naming it — never a tree rebuilt missing a node. A conversation that
+// already holds children keeps them — one child set per conversation, never a merge of two.
 function restoreChildren(c: Conversation, saved: readonly SavedChild[] | undefined): void {
   if (!saved?.length || c.children.size) return;
+  const max = wholeOrDefault((c.deps.config().ai as { subagentDepth?: unknown } | undefined)?.subagentDepth, 2, 1);
   for (const row of saved) {
     // Every row is read as the file's is: a `Session` the caller built by hand is
     // checked the same way a state file is.
     const ok = childRead(row);
     if (!ok) continue;
-    const spec: ChildSpec = { kind: ok.kind, label: ok.label, prompt: ok.task, by: ok.by, ...(ok.model ? { model: ok.model } : {}) };
-    const started = c.startChild(spec, c.sessionId ?? '');
-    if ('refused' in started) { c.deps.pushLog(`[session] child not restored: ${started.refused}`); continue; }
-    started.child.api = ok.messages.slice();
-    if (ok.queue.length) started.child.queue = ok.queue.map((text) => ({ text }));
-    started.child.rest();
+    const sleeping = [...c.children].filter((x) => x.idle).length;
+    const why = subtreeFits([ok], c.depth, sleeping, max);
+    if (why) { c.deps.pushLog(`[session] children not restored: «${ok.label}» — its tree does not fit (${why})`); continue; }
+    restoreNode(c, ok, c.sessionId ?? '');
   }
+}
+
+// One saved row and its subtree, depth first. `startChild`'s restore parameter asks for
+// the record to continue silently — never a `ChildSpec` field, which a tool call builds
+// (a model-supplied journal id must not point another child's lines at a file). A row
+// that came from a save made before a subagent kept its journal id mints a file of its
+// own, said on the log once for the row; the journal itself stays silent either way.
+function restoreNode(parent: Conversation, row: SavedChild, journalId: string): void {
+  const spec: ChildSpec = { kind: row.kind, label: row.label, prompt: row.task, by: row.by, ...(row.model ? { model: row.model } : {}) };
+  const started = parent.startChild(spec, journalId, { subJournalId: row.subJournalId });
+  if ('refused' in started) { parent.deps.pushLog(`[session] child not restored: «${row.label}» — ${started.refused}`); return; }
+  if (row.kind === 'subagent' && !row.subJournalId) parent.deps.pushLog(`[session] no saved journal id for «${row.label}» — its lines start a file of their own`);
+  started.child.api = row.messages.slice();
+  if (row.queue.length) started.child.queue = row.queue.map((q) => ({ text: q.text, by: q.by }));
+  for (const kid of row.children ?? []) restoreNode(started.child, kid, journalId);
+  started.child.rest();
 }
 
 // What a save writes depends on whether anybody draws the conversation. With a port
