@@ -146,7 +146,8 @@
 - Modify: `docs/usage.md` (`/subagent` section: `close`, `sleeping`, stop = pause, a message `from` a sibling)
 - Modify: `docs/internal/agents/ask-children-spec.md` (the lifecycle, the verbs, wake set, answer routing)
 - Modify: `CHANGELOG.md` (one entry: the verbs, the lifecycle change)
-- Test: `src/__tests__/docs-agents.test.ts` (the existing AGENTS.md pin suites, if any, must stay green)
+- Modify (the two parked code debts named by the Task 5 review): the lone-pause export fold — an ADDITIVE marker on the pause's journal row so a still-sleeping child's fold reads `sleeping`, not `stopped` (the wave's own additive pattern: `stoppedBy`, `ended: 'closed'`); and the `/agents` panel + watch `stateOf` G5 divergence — unify the word or name the divergence in the spec (Task 7's call, one line either way)
+- Test: `src/__tests__/docs-agents.test.ts` (the existing AGENTS.md pin suites, if any, must stay green; the pause-fold marker gets one exact-text pin)
 
 **Interfaces:** Consumes: everything above. Produces: nothing structural.
 
