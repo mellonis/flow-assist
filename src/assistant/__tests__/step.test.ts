@@ -27,6 +27,9 @@ const text = (t: string): TurnPart => ({ kind: 'text', text: t });
 // ─── What of a text is drawn ──────────────────────────────────────────────────
 test('a Next: line is drawn as its sentence — the token never', () => {
   expect(shownText('Next: read the notebook.')).toBe('read the notebook.');
+  // A NEL (U+0085, drawn as a line break on some terminals) folds to a space with the
+  // whitespace, as in a label — it never splits the step's sentence.
+  expect(shownText('Next: read\u0085the notebook.')).toBe('read the notebook.');
   expect(shownText('next : counting')).toBe('counting');
   expect(shownText('**Next:** open the board')).toBe('open the board');
   expect(shownText('I looked at it.\nNext: count the entries')).toBe('I looked at it.\ncount the entries');

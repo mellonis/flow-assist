@@ -203,10 +203,11 @@ test('a queued line names its author on the data look, a person\'s line is uncha
   expect(backend.lastBuffer!.get(line.indexOf('patch'), y).style.bg).toBe(CHAT_DEFAULTS.bgBg);
   expect(backend.lastBuffer!.get(line.indexOf('patch'), y).style.bg).not.toBe(CHAT_DEFAULTS.userBg);
   handle.unmount();
-  // The person's own queued line: its `⏎` head, word for word.
+  // The person's own queued line: its `⏎` head, its text flattened to one line — a NEL
+  // (U+0085, drawn as a line break on some terminals) folds to a space, as in a label.
   const plain = new TestBackend(80, 24);
   const h2 = await render(
-    h(renderChatModal, { ...baseChat, messages: [], queued: [{ text: 'typed line' }] as never }),
+    h(renderChatModal, { ...baseChat, messages: [], queued: [{ text: 'typed\u0085line' }] as never }),
     plain,
   );
   expect(plain.lastFrame).toContain(`${keyGlyph('return')} queued: typed line`);

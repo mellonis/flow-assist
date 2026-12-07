@@ -178,14 +178,15 @@ const NEXT_LINE = /^next\s*:\s*/i;
 const MAYBE_NEXT = /^n(e(x(t\s*)?)?)?$/i;
 
 // One line as a person should read it: no list marker, no heading hashes, no
-// backticks or asterisks around a word, whitespace collapsed. Underscores are left
+// backticks or asterisks around a word, every whitespace and control character (NEL
+// among them) folded to one space, as a label is. Underscores are left
 // alone — `read_file` is a name, not emphasis.
 function tidy(line: string): string {
   return line
     .replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '')
     .replace(/^\s*#{1,6}\s+/, '')
     .replace(/[`*]/g, '')
-    .replace(/\s+/g, ' ')
+    .replace(/[\s\p{Cc}]+/gu, ' ')
     .trim();
 }
 

@@ -2178,8 +2178,10 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
   }
   let lastUserText = '';
   for (let mi = messages.length - 1; mi >= 0; mi--) {
-    // The pin is one row: a question typed over several lines is shown on one there.
-    if (messages[mi]?.role === 'user') { lastUserText = String(messages[mi]!.content ?? '').replace(/\s+/g, ' ').trim(); break; }
+    // The pin is one row: a question typed over several lines is shown on one there,
+    // with every whitespace and control character (NEL among them) folded to one space,
+    // as a label is.
+    if (messages[mi]?.role === 'user') { lastUserText = String(messages[mi]!.content ?? '').replace(/[\s\p{Cc}]+/gu, ' ').trim(); break; }
   }
   // Every row is one terminal line, so a row's index is its line in the content. The
   // last question is pinned over the box's top row while it is scrolled out of view —
@@ -2993,7 +2995,7 @@ export function renderChatModal({
             const tail = `${waits}${keys}`;
             return h(Box, { flexDirection: 'row', width: '100%', flexShrink: 0, ...(last.by ? { backgroundColor: m.bgBg } : {}) },
               h(Text, { bold: true, ...(last.by ? { color: m.bgAccent } : { color: m.warn }) }, `${last.by ? '◆' : CAP.enter} queued${queued.length > 1 ? ` (${queued.length})` : ''}: ${who}`),
-              h(Text, { wrap: 'truncate', ...(last.by ? {} : { color: m.warn }) }, `${queued.length > 1 ? '… ' : ''}${headClusters(last.text.replace(/\s+/g, ' '), Math.max(20, wrap - 16 - cellWidth(who) - tail.length))}`),
+              h(Text, { wrap: 'truncate', ...(last.by ? {} : { color: m.warn }) }, `${queued.length > 1 ? '… ' : ''}${headClusters(last.text.replace(/[\s\p{Cc}]+/gu, ' '), Math.max(20, wrap - 16 - cellWidth(who) - tail.length))}`),
               tail ? h(Text, { dim: true, wrap: 'truncate' }, tail) : null);
           })()
         : null,

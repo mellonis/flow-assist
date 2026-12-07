@@ -386,14 +386,21 @@ test('the wheel scrolls the conversation', async () => {
   model.script([{ text: Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join('\n\n') }]);
   const ui = await bootApp(model, 100, 22);
   await ui.press('F');
-  await ui.type('print forty lines');
+  // The question carries a NEL (U+0085) where a line break would go: the pinned row is
+  // one line and flattens it to a space, as a label is flattened.
+  paste(ui, 'print\u0085forty lines');
   await ui.press('return');
   await settle(20);
   // A long answer stops at its first line; the rest is below.
   expect(ui.backend.lastFrame).toContain('line 1 ');
   expect(ui.backend.lastFrame).not.toContain('line 40');
-  // The question has scrolled out of view, so it is pinned above the conversation.
+  // The question has scrolled out of view, so it is pinned above the conversation —
+  // flat, with the NEL gone.
   expect(ui.backend.lastFrame).toContain('❯ print forty lines');
+
+  // The title chip lands a draw later than the answer's rows: anchor on a frame only
+  // once every row that belongs to this turn has arrived.
+  await settleUntil(() => ui.backend.lastFrame.includes('"print forty lines"'), 400);
 
   // The scroll box answers the wheel only while the pointer is over it — as any
   // scrolling pane does. (20, 8) is inside the conversation; (0, 0) is the app title.

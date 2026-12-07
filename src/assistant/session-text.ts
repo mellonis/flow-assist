@@ -4,12 +4,12 @@
 import { runMark, tildePath } from './shell.js';
 import type { ViewRecord } from './views.js';
 
-// A title is ONE line: the first non-empty line of what it is made from, runs of
-// whitespace collapsed, cut at TITLE_MAX code points with an ellipsis. Nothing asks the
-// model for one.
+// A title is ONE line: the first non-empty line of what it is made from, every
+// whitespace and control character (NEL among them) folded to one space as a label is,
+// cut at TITLE_MAX code points with an ellipsis. Nothing asks the model for one.
 export const TITLE_MAX = 70;
 export function cutTitle(text: string): string {
-  const line = (text.split('\n').find((l) => l.trim()) ?? '').replace(/\s+/g, ' ').trim();
+  const line = (text.split('\n').find((l) => l.trim()) ?? '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
   const points = Array.from(line);
   return points.length > TITLE_MAX ? `${points.slice(0, TITLE_MAX - 1).join('')}…` : line;
 }

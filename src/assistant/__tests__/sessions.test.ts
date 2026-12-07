@@ -399,6 +399,8 @@ test('pruneSessions sweeps a .lock file whose session is already gone, but leave
 test('a title is the first line the person wrote, whitespace collapsed, cut at TITLE_MAX code points', () => {
   expect(cutTitle('  fix the build\nit fails on CI\n')).toBe('fix the build');
   expect(cutTitle('\n\n  second   try  ')).toBe('second try');
+  // A NEL (U+0085, drawn as a line break on some terminals) folds to a space, as in a label.
+  expect(cutTitle('fix\u0085the build')).toBe('fix the build');
   const long = 'ж'.repeat(TITLE_MAX + 5);
   expect(Array.from(cutTitle(long))).toHaveLength(TITLE_MAX);
   expect(cutTitle(long).endsWith('…')).toBe(true);
