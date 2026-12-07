@@ -419,7 +419,9 @@
   is — a pause of it writes no row at all — and a second call, and a call on a closed
   child, do nothing. What wakes a sleeping child is the **wake set** and nothing else: a
   message addressed to it (the person's `/subagent tell`, the model's `tell`, a sibling's)
-  or a result landing from one of its own children. The model's verbs over its own children
+  or a result or a question landing from one of its own children; a child the person
+  started is also woken by the end of its own background shell (the shell-jobs `wake`
+  rule). The model's verbs over its own children
   are the `subagent` tool's ops (`ChildControl`): `list`, `stop`, `tell`, `close` — `close`
   is `closeSubtree`, refused `«<label>» is working — stop it first` while anything in the
   subtree works (the guard reads the whole subtree first, so no half-closed tree). A child

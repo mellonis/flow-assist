@@ -36,7 +36,8 @@ import { formatBytes, pickerGroups, pickerSelected, rowStatus, type PickerState 
 import { runMark, tildePath } from '../assistant/shell.js';
 import { formatDuration } from '../assistant/duration.js';
 import { sessionWhen } from '../assistant/session-text.js';
-import type { SessionRow } from '../server/protocol.js';
+import { headLabel } from '../assistant/conversation-types.js';
+import type { QueuedData, SessionRow } from '../server/protocol.js';
 import { outcomeStamps } from '../assistant/outcome.js';
 import { Fragment, createContext, createElement as h, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { nextGrapheme, rowIndexAt, wrapText } from '@flowtty/core';
@@ -2431,7 +2432,7 @@ export interface ChatRoomInput {
   where?: string;
   input: string;
   cursor?: number;
-  queued?: string[];
+  queued?: QueuedData[];
   pendingQuestion?: AskState | null;
   pendingConfirm?: ConfirmAsk | null;
   askNotice?: string | null;
@@ -2675,7 +2676,7 @@ export function renderChatModal({
   // Messages sent while an answer was coming; they go out, in order, when the turn ends
   // (a stopped or failed turn puts them back into the field). ↑ on an empty field takes
   // the LAST one back, so the last one is what the line shows.
-  queued?: string[];
+  queued?: QueuedData[];
   // What the last queued message waits for in a running turn: its next step (it then
   // reaches the model) or its end — held with ⇥ (`end`), naming an image (`image`) or
   // queued behind one that does (`behind`), neither of which ⇥ changes; null outside
@@ -2980,10 +2981,16 @@ export function renderChatModal({
               : queueWaits
               ? ` · ${keyGlyph('up')} back · ${CAP.tab} ${queueWaits === 'step' ? 'hold to end' : 'release'}`
               : ` · ${keyGlyph('up')} takes it back`;
+            // The last queued line is drawn as its author wrote it: the person's own keeps
+            // the `⏎` mark and its head byte for byte; a line another agent wrote takes the
+            // authored mark and ground (`◆`, the data family's) with its author's name
+            // after the head — never the person's typed look.
+            const last = queued.at(-1)!;
+            const who = last.by === 'model' ? 'the model: ' : last.by ? `«${headLabel(last.by.sibling)}» says: ` : '';
             const tail = `${waits}${keys}`;
-            return h(Box, { flexDirection: 'row', width: '100%', flexShrink: 0 },
-              h(Text, { bold: true, color: m.warn }, `${CAP.enter} queued${queued.length > 1 ? ` (${queued.length})` : ''}: `),
-              h(Text, { wrap: 'truncate', color: m.warn }, `${queued.length > 1 ? '… ' : ''}${headClusters(queued.at(-1)!.replace(/\s+/g, ' '), Math.max(20, wrap - 16 - tail.length))}`),
+            return h(Box, { flexDirection: 'row', width: '100%', flexShrink: 0, ...(last.by ? { backgroundColor: m.bgBg } : {}) },
+              h(Text, { bold: true, ...(last.by ? { color: m.bgAccent } : { color: m.warn }) }, `${last.by ? '◆' : CAP.enter} queued${queued.length > 1 ? ` (${queued.length})` : ''}: ${who}`),
+              h(Text, { wrap: 'truncate', ...(last.by ? {} : { color: m.warn }) }, `${queued.length > 1 ? '… ' : ''}${headClusters(last.text.replace(/\s+/g, ' '), Math.max(20, wrap - 16 - cellWidth(who) - tail.length))}`),
               tail ? h(Text, { dim: true, wrap: 'truncate' }, tail) : null);
           })()
         : null,

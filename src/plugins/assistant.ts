@@ -5383,7 +5383,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (top.onCursor) observe(panelRows(q).rows[index]?.id);
               }
             },
-            queued: queued.map((m) => m.text),
+            queued: queued.map((m) => ({ text: m.text, ...(m.by ? { by: m.by } : {}) })),
             // What the last queued message waits for: the turn's next step, or its end
             // (held, ⇥) — none outside a turn, where it goes when the command ends.
             // By the delivery's own rule (`queueWait`).

@@ -933,7 +933,7 @@ export class Conversation {
   // the close: its timer and its slot go with its `stopChildren`, and a queued message
   // dies with the conversation it waited in — no row, no journal line.
   closeSubtree(by: StoppedBy = 'model'): { closed: true } | { refused: string } {
-    const at = (label: string) => label.replace(/\s+/g, ' ');
+    const at = (label: string) => label.replace(/[\s\p{Cc}]+/gu, ' ');
     const working = [this, ...this.descendants()].find((n) => n.canStop() || n.inTurn);
     if (working) return { refused: `«${at(working.label)}» is working — stop it first` };
     // One close closes the tree: `stopChildren` closes every descendant with this one.

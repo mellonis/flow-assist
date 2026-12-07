@@ -51,11 +51,19 @@ test('one line per live child — label · kind · state · node, an idle child 
 test('a label with a newline renders one line — a hostile label never plants a second line', async () => {
   const model = new ScriptedModel();
   subScript(model, 'hostile').script([{ text: 'ok' }]);
+  subScript(model, 'nely').script([{ text: 'ok' }]);
   const rig = rigOf(model);
   const kid = begin(rig, { kind: 'subagent', label: 'a\nb · c', prompt: 'hostile', by: 'person' });
-  await rig.until(() => kid.child.idle);
-  expect(childrenBlock(rig.conv).split('\n')).toEqual([HEAD, `a b · c · subagent · sleeping · ${kid.child.key}`]);
+  const nel = begin(rig, { kind: 'subagent', label: 'a\u0085b', prompt: 'nely', by: 'person' });
+  await rig.until(() => kid.child.idle && nel.child.idle);
+  expect(childrenBlock(rig.conv).split('\n')).toEqual([
+    HEAD,
+    `a b · c · subagent · sleeping · ${kid.child.key}`,
+    // NEL (U+0085) draws as a line break on some terminals: it flattens too.
+    `a b · subagent · sleeping · ${nel.child.key}`,
+  ]);
   await kid.done;
+  await nel.done;
 });
 
 test('no live child renders no block at all', () => {

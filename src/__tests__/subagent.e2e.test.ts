@@ -100,7 +100,7 @@ test('the prompt reaches the model as written: its spacing and line breaks are k
   ui.app.unmount();
 });
 
-test('the listing shows the job running, then asleep with its number; nothing is listed before, and a name that is not there is a line', async () => {
+test('the listing shows the job running, then sleeping with its number; nothing is listed before, and a name that is not there is a line', async () => {
   const { child, ui } = await chat('LIST-ME', [{ hold: true }, { text: 'listed' }]);
   await ask(ui, '/subagent');
   await settleUntil(() => frameOf(ui).includes('no subagents here'));

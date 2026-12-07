@@ -763,8 +763,10 @@ past incident may motivate a rule; keep the rule, drop the incident.
   within `ai.taskRounds` (12) and the worker prompt; every started child
   **stays after its answer** and sleeps with its work until something wakes it.
   **The wake set is the whole door**: a message addressed to it (`/subagent
-  tell`, the model's `tell`, a sibling's) or a result landing from one of its
-  own children — nothing else wakes a sleeper. **Every turn's answer rides up
+  tell`, the model's `tell`, a sibling's) or a result or a question landing
+  from one of its own children; a child the person started is also woken by
+  the end of its own background shell (the shell-jobs `wake` rule) — nothing
+  else wakes a sleeper. **Every turn's answer rides up
   as its first does** — the person's message and the model's alike — delivered
   at the owner's turn end, never mid-turn: a mid-turn owner queues it to that
   turn's end, a sleeping owner is WOKEN by the landing (one wake turn, its kept

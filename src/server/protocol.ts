@@ -146,6 +146,10 @@ export interface QueuedData {
   text: string;
   hold?: boolean;
   image?: boolean;
+  // Who wrote the queued line — the model of the conversation that started the child, or
+  // a sibling child (whose `{ sibling }` carries its label); absent = the person's own
+  // line. A line another agent wrote never draws as the person's typed text.
+  by?: 'model' | { sibling: string };
 }
 
 // What waits for the person in a conversation: its own y/n or question, else the oldest

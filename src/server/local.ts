@@ -1832,13 +1832,15 @@ export class LocalBrainClient implements BrainClient {
     return { kind: 'user', body: offered.request.text, path: offered.path, owner: offered.owner.key, state: offered.request.state, ...(identity ? { identity } : {}), ...aboveOf(offered.owner.getSnapshot().messages) };
   }
 
-  // One queued line as the wire carries it: its text, ⇥'s hold, and whether it names an
+  // One queued line as the wire carries it: its text, ⇥'s hold, who wrote it (the wire's
+  // author field — absent for the person's own line) and whether it names an
   // image the conversation holds (the line then waits for the turn's end, and so does
   // every line behind it — `queueWait`'s rule).
-  private queuedOf(c: Conversation, q: { text: string; hold?: boolean }): QueuedData {
+  private queuedOf(c: Conversation, q: { text: string; hold?: boolean; by?: 'model' | 'person' | { sibling: string } }): QueuedData {
     return {
       text: q.text,
       ...(q.hold ? { hold: true } : {}),
+      ...(q.by && q.by !== 'person' ? { by: q.by } : {}),
       ...(imagesInText(q.text, c.images).length ? { image: true } : {}),
     };
   }

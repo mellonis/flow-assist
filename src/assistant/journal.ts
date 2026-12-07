@@ -560,7 +560,7 @@ function eventLines(events: JournalEvent[], child: ((id: string) => JournalEvent
         if (ev.event === 'answered') { out.push(`*Subagent «${label}» answered*${at}`, ''); break; }
         out.push(ev.event === 'start'
           ? `*Subagent «${label}» started (${ev.by === 'person' ? 'by you' : 'by the model'})*${at}`
-          : `*Subagent «${label}» ${nd(outcomeWord(ev))}${typeof ev.stoppedBy === 'string' ? ` (${nd(stoppedByText(ev.stoppedBy))})` : ''}*${at}`, '');
+          : `*Subagent «${label}» ${nd(ev.asleep === true ? 'paused' : outcomeWord(ev))}${typeof ev.stoppedBy === 'string' ? ` (${nd(stoppedByText(ev.stoppedBy))})` : ''}*${at}`, '');
         // The subagent's own journal, folded where it began. A journal that split in a
         // fork holds the second half under the `end` line alone: that line, with no
         // `start` of the same id before it, folds the half its session holds.
@@ -585,7 +585,7 @@ function eventLines(events: JournalEvent[], child: ((id: string) => JournalEvent
       }
       case 'task-start': out.push(`*Task «${nd(String(ev.label ?? ''))}» started from @${nd(String(ev.agent ?? ''))} (${ev.by === 'person' ? 'by you' : 'by the model'})*${at}`, ''); break;
       case 'skill-load': out.push(`*Skill «${nd(String(ev.name ?? ''))}» loaded ${ev.by === 'agent' ? 'by an agent' : 'by you'} (${nd(String(ev.source ?? ''))}, ${nd(String(ev.path ?? ''))}, content ${nd(String(ev.hash ?? '').slice(0, 12))})*${at}`, ''); break;
-      case 'task-end': out.push(`*${nd(String(ev.task ?? ''))} ${outcomeWord(ev)} (${nd(stoppedByText(String(ev.by ?? '')))})*${at}`, ''); break;
+      case 'task-end': out.push(`*${nd(String(ev.task ?? ''))} ${ev.asleep === true ? 'paused' : outcomeWord(ev)} (${nd(stoppedByText(String(ev.by ?? '')))})*${at}`, ''); break;
       case 'end': {
         if (typeof ev.cut === 'string' && ev.cut) out.push(`**Assistant**${at} (cut off)`, '', nd(ev.cut), '');
         const how = [ev.stopped ? `stopped (${nd(String(ev.stopped))})` : '', ev.looped ? 'stopped (the answer looped)' : '', ev.failed ? `failed: ${nd(String(ev.failed))}` : '', ev.roundLimit ? `stopped after ${ev.limitBy === 'tokens' ? `${String(ev.turnTokens)} tokens (ai.maxTurnTokens)` : `${String(ev.roundLimit)} rounds (ai.maxRounds)`} — no answer${ev.lastStep ? `; last step: ${nd(String(ev.lastStep))}` : ''}` : ''].filter(Boolean);

@@ -25,7 +25,7 @@ export type ChildScheduled = { refused: string } | { child: Conversation; label:
 export const SLEEPING_MAX = 8;
 export function sleepingCapRefusal(sleeping: readonly { label: string; key: string }[]): string | null {
   if (sleeping.length < SLEEPING_MAX) return null;
-  const named = sleeping.map((s) => `«${s.label.replace(/\s+/g, ' ')}» ${s.key}`).join(', ');
+  const named = sleeping.map((s) => `«${s.label.replace(/[\s\p{Cc}]+/gu, ' ')}» ${s.key}`).join(', ');
   return `Background start refused: ${sleeping.length} sleeping children already — end one with \`close\` (${named}).`;
 }
 

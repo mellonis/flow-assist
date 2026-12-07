@@ -178,6 +178,42 @@ test('a row another agent wrote is data, never the person\'s own look', async ()
   handle.unmount();
 });
 
+// The queued strip is the honesty family's last surface: a queued line another agent
+// wrote draws `◆` with its author named on the data ground, and the person's own line
+// keeps its `⏎` head byte for byte.
+test('a queued line names its author on the data look, a person\'s line is unchanged', async () => {
+  const backend = new TestBackend(80, 24);
+  const handle = await render(
+    h(renderChatModal, {
+      ...baseChat,
+      theme: { chat: CHAT_DEFAULTS },
+      messages: [],
+      queued: [{ text: 'patch the docs now', by: { sibling: 'alpha' } }] as never,
+    }),
+    backend,
+  );
+  const rows = backend.lastFrame.split('\n');
+  const line = rows.find((r) => r.includes('patch the docs now')) ?? '';
+  expect(line).not.toBe('');
+  expect(line).toContain('◆ queued: «alpha» says: patch the docs now');
+  expect(line).not.toContain(`${keyGlyph('return')} queued`);
+  const y = rows.indexOf(line);
+  const mark = backend.lastBuffer!.get(line.indexOf('◆'), y).style;
+  expect(mark.fg).toBe(CHAT_DEFAULTS.bgAccent);
+  expect(backend.lastBuffer!.get(line.indexOf('patch'), y).style.bg).toBe(CHAT_DEFAULTS.bgBg);
+  expect(backend.lastBuffer!.get(line.indexOf('patch'), y).style.bg).not.toBe(CHAT_DEFAULTS.userBg);
+  handle.unmount();
+  // The person's own queued line: its `⏎` head, word for word.
+  const plain = new TestBackend(80, 24);
+  const h2 = await render(
+    h(renderChatModal, { ...baseChat, messages: [], queued: [{ text: 'typed line' }] as never }),
+    plain,
+  );
+  expect(plain.lastFrame).toContain(`${keyGlyph('return')} queued: typed line`);
+  expect(plain.lastFrame).not.toContain('◆');
+  h2.unmount();
+});
+
 // A kept question and its answer are one block, not two loose lines: both rows sit on
 // a quiet ground of their own, the question and the answer in `askInk`. A dismissed
 // answer keeps the ground and its ink steps back, so a question nobody answered is
@@ -626,7 +662,7 @@ test('the hint row is the last row inside the box, under the field; the plan and
   const handle = await render(h(renderChatModal, {
     ...baseChat, width: 100, messages: [],
     todo: [{ id: 't1', text: 'one', status: 'pending' }],
-    queued: ['a queued line'],
+    queued: [{ text: 'a queued line' }],
   }), backend);
   const rows = backend.lastFrame.split('\n');
   const hint = rows.findIndex((r) => r.includes('history · wheel'));
@@ -745,7 +781,7 @@ test('during a turn the queue line is above the field and the live status row is
   const handle = await render(h(renderChatModal, {
     ...baseChat, width: 100, messages: [], streaming: true, toolLabel: 'compact', elapsed: 3200,
     todo: [{ id: 't1', text: 'one', status: 'pending' }],
-    queued: ['a queued line'],
+    queued: [{ text: 'a queued line' }],
   }), backend);
   const rows = backend.lastFrame.split('\n');
   // Mid-turn the field's own row offers the queue instead of the send placeholder.
@@ -2587,7 +2623,7 @@ test('the chat draws a watched child: breadcrumb title, its rows, state and keys
   const draw = async (watch: Record<string, unknown>) => {
     const backend = new TestBackend(100, 24);
     const handle = await render(h(renderChatModal, {
-      ...baseChat, width: 100, messages: [{ role: 'user', content: 'session words' }], queued: ['queued thing'], input: 'draft text',
+      ...baseChat, width: 100, messages: [{ role: 'user', content: 'session words' }], queued: [{ text: 'queued thing' }], input: 'draft text',
       todo: [{ id: '1', text: 'session plan item', status: 'pending' }],
       watch: { path: ['outer', 'inner'], rows, state: '⚙ read_file(a.ts)', ended: false, ask: null, ...watch },
     } as never), backend);

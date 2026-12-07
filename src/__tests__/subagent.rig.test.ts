@@ -449,7 +449,7 @@ test('a subagent the person stops says so in its end line, and /export reads "by
   child.stopSubtree('');
   await settled(rig);
   expect(endsOf(rig, 'subagent')).toMatchObject([{ label: 'h', outcome: 'stopped', stoppedBy: 'person' }]);
-  expect(exportMarkdown(rig.journal(), { title: 't', id: rig.conv.sessionId })).toContain('*Subagent «h» stopped (by you)*');
+  expect(exportMarkdown(rig.journal(), { title: 't', id: rig.conv.sessionId })).toContain('*Subagent «h» paused (by you)*');
 });
 
 test('a task the person stops writes its task-end line by the person; the one that finishes writes none', async () => {
@@ -462,7 +462,7 @@ test('a task the person stops writes its task-end line by the person; the one th
   task.stopSubtree('');
   await settled(rig);
   expect(endsOf(rig, 'task-end')).toMatchObject([{ task: 'tk', outcome: 'stopped', by: 'person' }]);
-  expect(exportMarkdown(rig.journal(), { title: 't', id: rig.conv.sessionId })).toContain('*tk stopped (by you)*');
+  expect(exportMarkdown(rig.journal(), { title: 't', id: rig.conv.sessionId })).toContain('*tk paused (by you)*');
 });
 
 test('the children closed because their parent was stopped write the person too, not a clear', async () => {

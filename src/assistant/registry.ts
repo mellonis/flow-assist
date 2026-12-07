@@ -247,6 +247,10 @@ export class ConversationRegistry {
       title: parts.title,
       messages: parts.messages as unknown as Record<string, unknown>[],
       api: parts.api as unknown as Record<string, unknown>[],
+      // The branch carries the conversation's words; the sleeping children stay with the
+      // session they started in — their saved ids claim the record where it lies, and a
+      // branch's id would orphan it.
+      children: undefined,
       // A branch's work has not declared anything: the parent's terminal state is not
       // the branch's. The branch's own work declares its own outcome (the save-fingerprint
       // fork is different: it is the same conversation, and keeps the latest declaration).

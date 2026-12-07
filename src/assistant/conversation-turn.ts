@@ -112,7 +112,7 @@ export function childControlOf(c: Conversation): ChildControl {
   };
   // A label reads as the listing draws it: whitespace flattened, so a label holding a
   // newline cannot speak as a second line anywhere.
-  const at = (s: string): string => s.replace(/\s+/g, ' ');
+  const at = (s: string): string => s.replace(/[\s\p{Cc}]+/gu, ' ');
   // The listing: one line per live child (label · kind · state · node — the four fields
   // the prompt's children block names), then the ended ones with their outcome.
   const rows = (): string => {

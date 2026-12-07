@@ -386,8 +386,9 @@ export function pipelineItem(text: string): InboxItem {
 }
 // A label as the header line carries it. A model chooses it, so it stays one short line of
 // plain words: whitespace and control characters become one space, and the characters that
-// close or open the header's own brackets are dropped.
-function headLabel(label: string): string {
+// close or open the header's own brackets are dropped. Every place that puts a label into a
+// line of its own flattens through it.
+export function headLabel(label: string): string {
   return label.replace(/[«»\[\]<>]/g, '').replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 40);
 }
 // The item as the MODEL reads it: text another agent or a plugin wrote, fenced by a
@@ -456,11 +457,14 @@ export function frameAnswer(who: { kind: string; label: string }, text: string, 
 // A child that ended, as the listing and the panel draw it: what its own end reported —
 // `ms` and `tokens` — absent where it reported neither, never invented as 0. `outcome`
 // is the wire's own wide word: one source for the row the listing and the panel draw,
-// whichever side streams it (`ChildResult['outcome']` is its vocabulary). `node` is the
-// child's conversation key, the name the watch and `/subagent stop` use — labels repeat.
+// whichever side streams it — the run's own outcomes (`ChildResult['outcome']`) and the
+// close's `closed` among them. `node` is
+// the child's conversation key, the name the watch and `/subagent stop` use — labels repeat.
 export interface EndedChild { node?: string; label: string; kind: ChildSpec['kind']; outcome: string; ms?: number; tokens?: number }
-// A child still counted, as a listing reads it. `startedAt`: when its turn began (null
-// before); `until`: when its delay ends (null unless it is delayed).
+// A child still counted, as a listing reads it. `key` is the child's conversation key, the
+// node name `list`/`childrenBlock` print and the other verbs take (labels repeat).
+// `startedAt`: when its turn began (null before); `until`: when its delay ends (null
+// unless it is delayed).
 // `waiting`: a y/n parked; `asks`: a question to its parent waits for the answer.
 // `idle`: a subagent the person started, between its turns; `answered` (idle only): a later
 // answer of it the person has not read yet.

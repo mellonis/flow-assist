@@ -124,7 +124,7 @@ export function planBlock(plan: readonly TodoItem[], promises: readonly PromiseI
 export function childrenBlock(c: Conversation): string {
   const rows = c.runningChildren();
   if (!rows.length) return '';
-  return ['## Your live children (label · kind · state · node)', ...rows.map((r) => `${r.label.replace(/\s+/g, ' ')} · ${r.kind} · ${r.status === 'idle' ? 'sleeping' : r.status} · ${r.key}`)].join('\n');
+  return ['## Your live children (label · kind · state · node)', ...rows.map((r) => `${r.label.replace(/[\s\p{Cc}]+/gu, ' ')} · ${r.kind} · ${r.status === 'idle' ? 'sleeping' : r.status} · ${r.key}`)].join('\n');
 }
 
 // The compacted part of the conversation, as the system context carries it —

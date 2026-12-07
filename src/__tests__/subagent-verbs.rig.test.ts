@@ -111,6 +111,13 @@ test('op tell: a person-started child is refused naming /subagent, and the perso
   scriptOp(model, 'tell', { target: child.key, text: 'steer this way' });
   await rig.conv.send('tell it something');
   expect(toolSaid(rig)).toBe('«p» is the person\'s — ask them (/subagent stop)');
+  // The one door is `own`'s: the control verbs answer the same ownership words.
+  scriptOp(model, 'stop', { target: child.key });
+  await rig.conv.send('stop it');
+  expect(toolSaid(rig)).toBe('«p» is the person\'s — ask them (/subagent stop)');
+  scriptOp(model, 'close', { target: child.key });
+  await rig.conv.send('close it');
+  expect(toolSaid(rig)).toBe('«p» is the person\'s — ask them (/subagent stop)');
   // The person's own tell reaches the child as the person's words.
   expect(child.receive('from the person')).toEqual({ sent: 'started' });
   await rig.until(() => p.requests.length >= 1);

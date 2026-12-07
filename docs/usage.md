@@ -363,9 +363,9 @@ One that has ended takes no messages, and
 the line says so. A subagent ends when you close it, at `/clear`, and when flow-assist
 exits; what had slept when its session was last saved comes back where it was at the next
 open, and its journal and `/export` keep what it did
-either way. Each turn has the usual limits (`ai.maxRounds`, `ai.maxTurnTokens`); at most
-eight of one conversation's subagents and tasks sleep at once — a start past that is
-refused, naming what to close. Its y/n during a later turn is asked the same way as in the
+either way. Each turn has the usual limits (`ai.maxRounds`, `ai.maxTurnTokens`); a start
+is refused while eight of one conversation's children sleep (a child working fills none
+of the eight) — the refusal names what to close. Its y/n during a later turn is asked the same way as in the
 first.
 
 Started in a chat where nothing was said yet, `/subagent` makes the conversation a saved
