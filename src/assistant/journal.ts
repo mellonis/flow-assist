@@ -52,10 +52,11 @@
 //   compact  a `/compact`: the `summary` the model was given from then on
 //   end      how a turn ended: its duration, what it cost, stopped or failed, and the
 //            text of a round cut off
-//   task-end a background task that stopped without finishing: `task` (its label),
-//            `outcome` stopped, and `by` — what stopped it (`clear`: its session was
+//   task-end a background task that ended without finishing: `task` (its label),
+//            `outcome` stopped or closed, and `by` — what ended it (`clear`: its session was
 //            cleared; `exit`: the process exited while it ran or waited; `person`: the person
-//            stopped it, or the job it belonged to)
+//            stopped it, or the job it belonged to). A pause's row carries `asleep` — the
+//            task sleeps on — and reads `paused`; a real end reads `stopped`.
 //   task-start  a background task started from an agent file: `label`, `by`, and `agent`
 //            (the file's id), `source`, `path` and `hash`, as a subagent's `start` carries
 //            them. A task started from a prompt writes none. Tagged `task` like its calls.
@@ -73,8 +74,9 @@
 //            `answered` once per answer and `end` only when it ends. One
 //            stopped with its session or at exit also says what stopped it (`stoppedBy`:
 //            `clear`, `exit`, `model` or `person`), and the `id` of its own file when it
-//            has one. A pause's end row carries `asleep` — the child sleeps on — and the
-//            export words that fold `sleeping`; a force end carries none. Tagged
+//            has one. A pause's end row carries `asleep` — the child sleeps on — and reads
+//            `paused`, never `stopped`, while the fold reads `sleeping`; a force end
+//            carries none. Tagged
 //            `subagent` like its calls. A subagent's file holds the same kinds as a session's
 //            journal and ends with an `end` that names what stopped it, when it stopped
 //            before it finished. One started from an agent file also carries, on its `start`
@@ -376,7 +378,8 @@ function callBlock(ev: Record<string, unknown>, confirm?: Record<string, unknown
   return out.join('\n');
 }
 
-// How a subagent's `end` line names its outcome.
+// The word a child's end row takes from its `outcome` — a pause's `paused` word comes
+// from the row's `asleep`, never from here.
 const outcomeWord = (ev: JournalEvent): string => (ev.outcome === 'answer' || ev.outcome === 'empty' ? 'finished' : String(ev.outcome ?? 'ended'));
 
 // Who stopped a child that did not finish, as `/export` says it.

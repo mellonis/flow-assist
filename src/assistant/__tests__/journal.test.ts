@@ -414,12 +414,16 @@ test('a pause that left the child asleep folds as sleeping, and its end row says
   const root: JournalEvent[] = [
     sub('sleeper', A, 'start'),
     sub('sleeper', A, 'end', { outcome: 'stopped', stoppedBy: 'person', asleep: true }),
+    { t: 'task-end', task: 'finder', outcome: 'stopped', by: 'person', asleep: true },
     { t: 'answer', text: 'all done' },
   ];
   const md = exportMarkdown(root, { title: 't', id: 'r', child: readerOf({ [A]: child('sleeper', A, 'r') }) });
   expect(md).toContain('<summary>sleeper · sleeping</summary>');
   // The pause's own word on the row: the child sleeps on.
   expect(md).toContain('*Subagent «sleeper» paused (by you)*');
+  // A paused task's row keeps the same vocabulary: `paused`, and `stopped` never.
+  expect(md).toContain('*finder paused (by you)*');
+  expect(md).not.toContain('finder stopped');
 });
 
 test('a subagent whose file is missing or unreadable prints one line saying so', () => {
