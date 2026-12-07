@@ -175,3 +175,46 @@ test('rowOf stores capped thinking and keeps an already-capped text as it is', (
   const noted = rowOf({ role: 'assistant', content: 'the answer', reasoning: CAPPED }, {} as never)!;
   expect(String((noted as { reasoning?: unknown }).reasoning)).toBe(CAPPED);
 });
+
+// (e) A cap is a SHAPE, not a tail: real text that merely ends in a note-shaped line is
+// oversize text and gets cut like any other — the fake tail is never mistaken for a done
+// cap and never kept as one.
+test('healthy text ending in a note-shaped line is still capped', () => {
+  const fake = '\n… [21 chars of thinking cut]';
+  const pretense = `${'h'.repeat(10_530 - fake.length)}${fake}`;
+  expect(pretense.length).toBe(10_530);
+  const capped = capReasoning(pretense);
+  expect(capped).toBe(`${pretense.slice(0, 8_000)}\n… [2530 chars of thinking cut]`);
+  expect(capped.endsWith(fake)).toBe(false);
+  expect(capped.length).toBeLessThanOrEqual(8_050);
+});
+
+// (f) The incident's own shape through the import path: an old raw 190 028-class string
+// ending in a note-shaped line is re-journaled capped — the whole blob never reaches the
+// journal again.
+test('rowOf caps a 190 028-class raw even when it ends in a note-shaped line', () => {
+  const tail = '\n… [12 chars of thinking cut]';
+  const oldRaw = `${'w'.repeat(190_028 - tail.length)}${tail}`;
+  expect(oldRaw.length).toBe(190_028);
+  const row = rowOf({ role: 'assistant', content: 'the answer', reasoning: oldRaw }, {} as never)!;
+  const stored = String((row as { reasoning?: unknown }).reasoning);
+  expect(stored).toBe(`${oldRaw.slice(0, 8_000)}\n… [182028 chars of thinking cut]`);
+  expect(stored.length).toBeLessThanOrEqual(8_050);
+});
+
+// (g) The aggregate a message holds is a row of its own rounds: a capped segment keeps
+// its note byte-identical and every later round stands against its own head — a small
+// one stays as it was written, an overflowing one caps with its own count.
+test('rowOf keeps each note-stopped segment as it was stored', () => {
+  const segment = `${'a'.repeat(8_000)}\n… [2500 chars of thinking cut]`;
+  // A later round the store left as written (under the head) rides under the capped
+  // one unchanged — the first note is never re-counted over the pair.
+  const small = 's'.repeat(331);
+  const row = rowOf({ role: 'assistant', content: 'the answer', reasoning: segment + small }, {} as never)!;
+  expect(String((row as { reasoning?: unknown }).reasoning)).toBe(segment + small);
+  expect(String((row as { reasoning?: unknown }).reasoning)).toContain('… [2500 chars of thinking cut]');
+  // A later round that overflows the head caps on its own, with its own count.
+  const big = 'b'.repeat(9_000);
+  const row2 = rowOf({ role: 'assistant', content: 'the answer', reasoning: segment + big }, {} as never)!;
+  expect(String((row2 as { reasoning?: unknown }).reasoning)).toBe(`${segment}${'b'.repeat(8_000)}\n… [1000 chars of thinking cut]`);
+});
