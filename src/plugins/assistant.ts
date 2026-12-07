@@ -97,7 +97,7 @@ import type { HostServices } from '../runtime/services.js';
 import { DAEMON_ONLY_COMPLETION, daemonOnlyCommandNamed, daemonOnlyCommandRoute } from '../runtime/daemon-commands.js';
 import { commandClaims } from '../loader/command-claims.js';
 import { HOST_CHAT_COMMANDS } from '../config/commands.js';
-import { agentCompletions, agentListing, parseSubagentLine, stopTargetIndex, subagentLabel, subagentListing, tellTargetIndex, uniqueLabel } from '../assistant/subagent-command.js';
+import { agentCompletions, agentListing, closeTargetIndex, parseSubagentLine, stopTargetIndex, subagentLabel, subagentListing, tellTargetIndex, uniqueLabel } from '../assistant/subagent-command.js';
 // The chat's own commands: one list for the dispatcher, completion, history and the names
 // a plugin command may not take.
 import { CHAT_COMMANDS, CHAT_COMMAND_DEFS } from '../assistant/chat-commands.js';
@@ -267,7 +267,8 @@ function jobMessages(id: string, job: JobOutput): ChatMsg[] {
 // The child the chat is watching (ask-children-spec.md (watching a child)): `path` the labels from the
 // session's child down to it; `ended` how it ended (null while it runs) and `finalRows` its
 // drawn rows at that moment; `ask` whether the stop question is up, `stopped` whether the
-// person answered it with a yes (a node stopped before it began has no end of its own to word).
+// person answered it with a yes — the ended word's fallback when the node leaves the tree
+// with no end record of its own.
 interface Watching { node: string; label: string; path: string[]; ended: string | null; finalRows: readonly RowData[] | null; ask: boolean; stopped: boolean }
 
 export function buildAssistantPlugin({ renders, config, make }: BuildAssistantParams): Plugin {
@@ -1624,7 +1625,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               const cur = watchRef.current;
               if (!cur || cur.node !== w.node || cur.ended !== null) return;
               const ended = data?.ended.find((e) => (e.node !== undefined ? e.node === cur.node : e.label === cur.label)) ?? null;
-              setWatch({ ...cur, ended: cur.stopped ? endedWord({ outcome: 'stopped' }, null) : endedWord(ended ? { outcome: ended.outcome } : null, null), ask: false });
+              // The end record words how the child ended; the person's stop is the
+              // fallback for a node that leaves the tree with no record of its own.
+              setWatch({ ...cur, ended: ended ? endedWord({ outcome: ended.outcome }, null) : cur.stopped ? endedWord({ outcome: 'stopped' }, null) : endedWord(null, null), ask: false });
               host.notify();
             }, () => { /* the next push asks again */ });
             return () => { live = false; };
@@ -2913,9 +2916,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // its row's place (`stopQuestion`, the strip's own words and its own stop route).
           // The live tree's subagent rows, in the tree's own order: the listing, the work
           // strip and the agents panel all count the same nodes by the same node key.
-          const runningNodes = (tree: readonly import('../server/protocol.js').TreeNodeData[]): Array<{ node: string; label: string; kind: 'task' | 'subagent'; status: 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle'; startedAt: number | null; until: number | null; answered?: boolean }> =>
+          const runningNodes = (tree: readonly import('../server/protocol.js').TreeNodeData[]): Array<{ key: string; node: string; label: string; kind: 'task' | 'subagent'; status: 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle'; startedAt: number | null; until: number | null; answered?: boolean }> =>
             tree.filter((n) => n.kind !== 'shell').map((n) => ({
-              node: n.key, label: n.label, kind: n.kind as 'task' | 'subagent', status: n.status,
+              key: n.key, node: n.key, label: n.label, kind: n.kind as 'task' | 'subagent', status: n.status,
               startedAt: n.startedAt, until: n.until, ...(n.answered ? { answered: true } : {}),
             }));
           // The labels from the session down to one tree node (the watch's breadcrumb).
@@ -2986,7 +2989,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   : n.status === 'asks' ? 'asking'
                   : n.status === 'queued' ? 'queued'
                   : n.status === 'delayed' ? 'delayed'
-                  : n.answered ? 'answered' : 'idle',
+                  : n.answered ? 'answered' : 'sleeping',
                 ...(n.status === 'working' && n.latest ? { title: n.latest } : {}),
               });
             }
@@ -3788,6 +3791,24 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   host.notify();
                   return;
                 }
+                if (line.kind === 'close') {
+                  const now = running();
+                  const listed = listedRef.current?.id === convId() ? listedRef.current.labels : null;
+                  const at = closeTargetIndex(now, line.target, listed);
+                  const child = at < 0 ? undefined : now[at];
+                  if (!child) { setError(`/subagent close: no subagent ${/^\d+$/.test(line.target) ? `numbered ${line.target}` : `«${line.target}»`} — /subagent lists them`); return; }
+                  setField('');
+                  void target().closeChild(child.node).then((fate) => {
+                    if (fate === null) { host.notify(); return; }
+                    // The close's own refusal (a subtree that works) is printed as it words
+                    // it; the end names the child it ended.
+                    if ('refused' in fate) setError(redactSecrets(fate.refused));
+                    else say(`«${child.label}» closed`);
+                    host.notify();
+                  }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
+                  host.notify();
+                  return;
+                }
                 if (line.kind === 'tell') {
                   const now = running();
                   const listed = listedRef.current?.id === convId() ? listedRef.current.labels : null;
@@ -4575,8 +4596,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 }
                 if (w.ask) {
                   if (key.name === 'y' && !key.ctrl && !key.meta) {
-                    // Before the stop: a node that has not begun closes inside it, and the
-                    // `closed` handler's end must stand.
+                    // The stop pauses the node and what it started. The flag is the ended
+                    // word's fallback — a node that later leaves the tree with an end
+                    // record words itself from that record.
                     setWatch({ ...w, ask: false, stopped: true });
                     void target().stopChild(w.node);
                     host.notify();
@@ -5361,7 +5383,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (top.onCursor) observe(panelRows(q).rows[index]?.id);
               }
             },
-            queued: queued.map((m) => m.text),
+            queued: queued.map((m) => ({ text: m.text, ...(m.by ? { by: m.by } : {}) })),
             // What the last queued message waits for: the turn's next step, or its end
             // (held, ⇥) — none outside a turn, where it goes when the command ends.
             // By the delivery's own rule (`queueWait`).

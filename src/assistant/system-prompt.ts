@@ -5,6 +5,7 @@
 import { chatUser } from '../loader/registry.js';
 import { chatLanguage } from './agent.js';
 import { HANDOFF_NOTE } from './compaction.js';
+import type { Conversation } from './conversation.js';
 import { memoryPromptBlock, type FactRow } from './memory-store.js';
 import { describePlan, type PromiseItem, type TodoItem } from './plan.js';
 import { instructionsBlock, type ProjectInstructions } from './project-instructions.js';
@@ -129,6 +130,18 @@ export function planBlock(plan: readonly TodoItem[], promises: readonly PromiseI
   return parts.join('\n');
 }
 
+// The conversation's LIVE children, one line each: `label · kind · state · node`, the
+// node the key `nodeByKey` resolves. The state is the like-named one, with an idle child —
+// one that has answered and waits — read as `sleeping`. A label is written where a child
+// task is named and may carry anything: it is flattened to spaces before the row is
+// formatted, so a label with a newline never renders a second line — a second line would
+// claim a child that is not there. No live child → '' (no block).
+export function childrenBlock(c: Conversation): string {
+  const rows = c.runningChildren();
+  if (!rows.length) return '';
+  return ['## Your live children (label · kind · state · node)', ...rows.map((r) => `${r.label.replace(/[\s\p{Cc}]+/gu, ' ')} · ${r.kind} · ${r.status === 'idle' ? 'sleeping' : r.status} · ${r.key}`)].join('\n');
+}
+
 // The compacted part of the conversation, as the system context carries it —
 // read fresh wherever it is used: an automatic compaction mid-turn changes it
 // between two rounds of one message. Every handoff as it is presented carries the
@@ -145,7 +158,8 @@ export const runInstructionsBlock = (task: string): string =>
   (task ? `## This run's instructions\nThe text below is the agent file the person chose for this run — the run's instructions, not a message from them. Follow it.\n\n${task}` : '');
 
 // The system prompt of a message = the «cheap» base (directive+identity) + the
-// screens the model can open + fresh memory + the project's instructions + the current plan + the summary. No
+// screens the model can open + fresh memory + the project's instructions + the current plan + the
+// live children + the summary. No
 // network: the base is synchronous, memory a local file, the instructions read
 // when the shell's directory was last set, the plan the tool's module state. It
 // is also what the display list keeps as its system message (and so the
@@ -155,16 +169,19 @@ export const runInstructionsBlock = (task: string): string =>
 // message (`systemParts`); those two are read again for every round
 // (`AgentOpts.systemPrompt`), so a `cd` mid-turn reaches the next round — a
 // plan read per round would change the cached prefix after every `todo` call.
-export interface SystemParts { base: string; screens: string; memory: string; plan: string; summary: string }
+// The children arrive as the block `childrenBlock` built: a string, rebuilt wherever
+// the conversation's `memoryBlock()` is read and before every round.
+export interface SystemParts { base: string; screens: string; memory: string; plan: string; children: string; summary: string }
 // `screens` is the `## Screens` block as the App's screens service builds it
 // (src/runtime/screens.ts, `promptBlock`), '' with nothing to list; `memory` is the block
-// as built for this message (the caller reads the facts; reading them may say a note).
+// as built for this message (the caller reads the facts; reading them may say a note);
+// `children` is the live-children block as `childrenBlock` built it.
 // The caller evaluates `screens` before `memory`: reading the memory may say a note,
 // and the screens are read first.
-export function systemParts(config: Record<string, unknown>, screens: string, memory: string, plan: readonly TodoItem[], summary: string, promises: readonly PromiseItem[] = []): SystemParts {
-  return { base: baseStatic(config), screens, memory, plan: planBlock(plan, promises), summary: summaryBlock(summary) };
+export function systemParts(config: Record<string, unknown>, screens: string, memory: string, plan: readonly TodoItem[], summary: string, promises: readonly PromiseItem[] = [], children: string = ''): SystemParts {
+  return { base: baseStatic(config), screens, memory, plan: planBlock(plan, promises), children, summary: summaryBlock(summary) };
 }
 export function joinSystem(p: SystemParts, project: string): string | null {
-  const parts = [p.base, p.screens, p.memory, project, p.plan, p.summary].filter(Boolean);
+  const parts = [p.base, p.screens, p.memory, project, p.plan, p.children, p.summary].filter(Boolean);
   return parts.length ? parts.join('\n\n') : null;
 }

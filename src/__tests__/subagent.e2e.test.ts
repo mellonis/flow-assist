@@ -100,7 +100,7 @@ test('the prompt reaches the model as written: its spacing and line breaks are k
   ui.app.unmount();
 });
 
-test('the listing shows the job running, then done with its duration; nothing is listed before, and a name that is not running is a line', async () => {
+test('the listing shows the job running, then sleeping with its number; nothing is listed before, and a name that is not there is a line', async () => {
   const { child, ui } = await chat('LIST-ME', [{ hold: true }, { text: 'listed' }]);
   await ask(ui, '/subagent');
   await settleUntil(() => frameOf(ui).includes('no subagents here'));
@@ -114,25 +114,25 @@ test('the listing shows the job running, then done with its duration; nothing is
   await settleUntil(() => frameOf(ui).includes('◆ list-me-now finished:'));
   await settle(6);
   await ask(ui, '/subagent');
-  // The subagent stays after its answer: it is listed with its number, idle.
-  await settleUntil(() => /1 · list-me-now · idle/.test(frameOf(ui)));
-  expect(frameOf(ui)).toMatch(/1 · list-me-now · idle/);
-  // Stopping an idle one ends it; it is then listed among the ended.
+  // The subagent stays after its answer: it is listed with its number, sleeping.
+  await settleUntil(() => /1 · list-me-now · sleeping/.test(frameOf(ui)));
+  expect(frameOf(ui)).toMatch(/1 · list-me-now · sleeping/);
+  // Stopping an idle one pauses it where it stands: it sleeps, still listed with its
+  // number, and the listing's `stopped` word is for a node that ended — none did.
   await ask(ui, '/subagent stop 1');
   await settle(6);
   await ask(ui, '/subagent');
-  // The end of a subagent stopped between its turns reports no duration (its cost is what
-  // its runs said), so the line says only how it ended — no invented `· <1s` behind it.
-  await settleUntil(() => /list-me-now · stopped/.test(frameOf(ui)));
-  expect(frameOf(ui)).toMatch(/list-me-now · stopped(?! · )/);
-  // A name that is not running is a line, not a stop.
+  await settleUntil(() => /1 · list-me-now · sleeping/.test(frameOf(ui)));
+  expect(frameOf(ui)).toMatch(/1 · list-me-now · sleeping/);
+  expect(frameOf(ui)).not.toMatch(/list-me-now · stopped/);
+  // A name that is not there is a line, not a stop.
   await ask(ui, '/subagent stop nobody');
   await settleUntil(() => frameOf(ui).includes('no running subagent'));
   expect(frameOf(ui)).toContain('no running subagent «nobody»');
   ui.app.unmount();
 });
 
-test('stop ends it with the stopped row and exactly one toast', async () => {
+test('a stop shows the stopped row and exactly one toast, and the node sleeps from then', async () => {
   const { child, ui } = await chat('STOP-ME', [{ hold: true }, { text: 'never said' }]);
   await ask(ui, '/subagent STOP-ME please');
   await settleUntil(() => child.held);
@@ -146,10 +146,14 @@ test('stop ends it with the stopped row and exactly one toast', async () => {
   expect(frameOf(ui)).toContain('◆ stop-me-please stopped:');
   expect(frameOf(ui)).toContain('nothing said yet');
   expect([...toasts]).toEqual(['■ stop-me-please stopped']);
-  // A second stop finds nothing running.
+  // Its work is paused, not ended: a second stop finds it asleep and pauses nothing new —
+  // no line about a subagent missing, and the listing goes on naming it.
   await ask(ui, '/subagent stop stop-me-please');
-  await settleUntil(() => frameOf(ui).includes('no running subagent'));
-  expect(frameOf(ui)).toContain('no running subagent «stop-me-please»');
+  await settle(6);
+  await ask(ui, '/subagent');
+  await settleUntil(() => /1 · stop-me-please · sleeping/.test(frameOf(ui)));
+  expect(frameOf(ui)).toMatch(/1 · stop-me-please · sleeping/);
+  expect(frameOf(ui)).not.toContain('no running subagent');
   ui.app.unmount();
 });
 

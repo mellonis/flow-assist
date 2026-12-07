@@ -19,16 +19,18 @@
 - Ownership: the model may `list/stop/tell/close` only children with `ChildSpec.by === 'model'`; a person may act on any child. The cap refusal is a host act, never the model's.
 - Sleeping counts as idle in the host's bookkeeping (park, `serve --stop`, picker delete/move are not blocked by it); only a running turn (in the subtree) blocks those.
 - The sleeping cap is **8** per conversation; past it a start is refused, naming what to close. A working child never counts against it.
+- A sibling message is capped at **8** per sender per turn (`SIBLING_SEND_MAX`); past it the send is refused in words. Nothing travels up (a child talks up with `ask_parent` and its result) and nothing crosses conversations.
 - A sleeping child persists in the session's state file and lives no longer than its session.
 - House rules: tool arguments are hostile input (targets matched against live nodes/labels, never interpolated); tool state never module-level; a tool never writes the journal (`about(...)`/`StoppedBy` do it in the host code); `HOST_API` unchanged; comments in English, present tense; commit messages never carry a `Co-Authored-By` trailer; `bun run typecheck && bun test ./src ./scripts ./packages` from the host root (page the suites: full `bun test ./src` is not one sitting).
 
 ## Review Focus
 
-- A wake turn's answer arrives at an owner that is itself sleeping or mid-turn: it must queue in the owner's inbox and land at the owner's turn end — never start a turn inside another turn. (Task 3 test.)
+- A wake turn's answer arrives at an owner that is itself sleeping or mid-turn: a mid-turn owner queues it in the inbox and it lands at that turn's end; a sleeping owner is WOKEN by the landing (one wake turn, the kept queue riding along) — never start a turn inside another turn either way. (Task 3 test.)
 - `stop` racing a turn that is ending: the partial is delivered exactly once — never twice, never dropped. (Task 2 test.)
 - `close` racing a grandchild that starts working between the guard and the close: refuse, no half-closed tree. (Task 4 test.)
 - Save → load of a sleeping child: its messages and queue are intact and one `tell` wakes it; two saved conversations never share a child. (Task 6 test.)
 - A hostile label (newline, `·`, frame-looking text) in the children block: one line per child, no injected second line. (Task 1 test.)
+- A sibling message must arrive as the SENDER child's words and never read as the person's; the spin cap refuses the 9th send in one turn and resets on the next. (Task 8 test.)
 
 ---
 
@@ -79,7 +81,7 @@
 - [ ] **Step 1: Write the failing test** (`subagent-wake.rig.test.ts`): (a) a person's `receive` into a sleeping subagent yields a result in the session's inbox (`◆` delivery data), not just `answerPending`; (b) a task with a finished child: the child's result lands in the task and a later `tell` turn reports it upward; (c) a wake answer addressed to an owner that is itself sleeping waits in the owner's inbox and lands at its next turn end (never starts a turn during another turn — assert no `send` while `busy`).
 - [ ] **Step 2: Run to verify FAIL.**
 - [ ] **Step 3: Implement** per the Interfaces block; the delivery keeps `quiet: false`/`true` semantics of the first result and the fixture frames unchanged.
-- [ ] **Step 4: Run** — new tests PASS; `bun test src/__tests__/subagent-stays.rig.test.ts src/__tests__/subagent-wait.rig.test.ts` PASS (the pinned "a later answer stays" assertions flip to the new rule; each flip named in the commit message).
+- [ ] **Step 4: Run** — new tests PASS; `bun test src/__tests__/subagent-stays.rig.test.ts src/__tests__/subagent-wait.rig.test.ts` PASS (the pinned "a later answer stays" assertions flip to the new rule; each flip named in the commit message). Also flip here the fixtures deferrred to this task by Task 2's review: the `task-home` routing and `leave-busy` suites (+ their error) — each named in the commit message.
 - [ ] **Step 5: Commit** — `git commit -m "children: a wake turn answers upward, and a task hears its own"`.
 
 ### Task 4: The `subagent` tool verbs
@@ -93,7 +95,7 @@
 
 **Interfaces:**
 - Consumes: Task 2's `stopSubtree(..., by)`, `receive(text, 'model')`, `nodeByKey`, `runningChildren`; the cap rule (Global Constraints).
-- Produces: `interface ChildControl { list(): string; stop(target: string): string; tell(target: string, text: string): string; close(target: string): string }` — every method returns the tool's answer text (refusals included, never thrown). `op: 'list' | 'stop' | 'tell' | 'close'` on the `subagent` tool; a bare call (no `op`) is the unchanged start path `op: 'start'`. Resolution of `target`: a node key first, then an unambiguous label; an unknown or ambiguous target returns the listing. Ownership enforced inside `ChildControl` (a child `by !== 'model'` answers `«label» is the person's — ask them (/subagent stop)`) — model only; the person's verbs are not gated. `closeSubtree(by: 'model'): { closed: true } | { refused: string }` on `Conversation` — refused `«label» is working — stop it first` while any turn in the subtree runs. The tool description gains one honest paragraph: the verbs, the wake/answer contract ("a message is answered at the child's turn end"), and the ownership rule.
+- Produces: `interface ChildControl { list(): string; stop(target: string): string; tell(target: string, text: string): string; close(target: string): string }` — every method returns the tool's answer text (refusals included, never thrown). `op: 'list' | 'stop' | 'tell' | 'close'` on the `subagent` tool; a bare call (no `op`) is the unchanged start path `op: 'start'`. Resolution of `target`: a node key first, then an unambiguous label; an unknown or ambiguous target returns the listing. Ownership enforced inside `ChildControl` on every TARGETED verb (`stop`/`tell`/`close` — `list` names every child and is not gated) (a child `by !== 'model'` answers `«label» is the person's — ask them (/subagent stop)`) — model only; the person's verbs are not gated. `closeSubtree(by: 'model'): { closed: true } | { refused: string }` on `Conversation` — refused `«label» is working — stop it first` while any turn in the subtree runs. The tool description gains one honest paragraph: the verbs, the wake/answer contract ("a message is answered at the child's turn end"), and the ownership rule.
 
 - [ ] **Step 1: Write the failing test** (`subagent-verbs.rig.test.ts`): (a) `op: 'list'` returns the four fields per child; (b) `op: 'stop'` on the model's own task pauses it and answers `stopped`; (c) `op: 'tell'` on a person-started subagent is refused naming `/subagent`; the person's `/subagent tell` still works; (d) `op: 'close'` on a sleeping child ends it (no later wake), on a working grandchild's parent is refused `stop it first`; close racing a late `send` refuses cleanly (no half-closed tree); (e) an ambiguous label returns the listing; (f) a start past 8 sleeping children is refused naming `close`.
 - [ ] **Step 2: Run to verify FAIL.**
@@ -129,22 +131,24 @@
 
 **Interfaces:**
 - Consumes: the session snapshot machinery (`saveSession(home, snap)`), Tasks 2–4's child state.
-- Produces: `Session.children?: SavedChild[]` where `SavedChild = { key: string; label: string; kind: 'task' | 'subagent'; by: 'model' | 'person'; task: string; model?: string; queue: string[]; messages: ChatMessage[] }` (the same message shape the session's own `history` keeps; a child is saved only when sleeping — a running one blocks the save exactly as a busy session blocks today). Loading rebuilds the children under the restored conversation; a `tell` then wakes one (Task 2's machinery). `heldLive` reads `…until its work has ended` (no "any subagent you started is stopped").
+- Produces: `Session.children?: SavedChild[]` where `SavedChild = { key: string; label: string; kind: 'task' | 'subagent'; by: 'model' | 'person'; task: string; model?: string; queue: { text: string; by: 'person' | 'model' }[]; messages: ChatMessage[]; subJournalId?: string; children?: SavedChild[] }` (the same message shape the session's own `history` keeps; queue entries carry their `by` so a model's queued message reloads framed as the model's, never the person's; `children` is the node's own SLEEPING subtree — the whole sleeping tree round-trips, and any running member anywhere blocks the save exactly as a busy session blocks today). Loading rebuilds the children under the restored conversation and journals NO act (no `subagent start` line — loading is not an act; the original lines stay in the journal) and reuses the child's sub-journal by its saved `subJournalId` (never recreated or orphaned); a `tell` then wakes one (Task 2's machinery). `heldLive` reads `…until its work has ended` (no "any subagent you started is stopped").
 
 - [ ] **Step 1: Write the failing test** (`sleeping-persistence.test.ts`): (a) a session with two sleeping children and one queued message each round-trips `saveSession`/load — labels, kinds, `by`, the message history and the queues survive, and `receive` wakes exactly one; a second saved session carries none of these children; (b) `quiescent` is true with only sleeping children; (c) label `"line1\nline2"` round-trips as one field (no injection into the state file).
 - [ ] **Step 2: Run to verify FAIL.**
 - [ ] **Step 3: Implement** — the `SavedChild` shape wired through the existing snapshot/restore paths; the busy/quiescent clauses per Global Constraints.
-- [ ] **Step 4: Run** — new tests PASS; `bun test src/assistant/__tests__/conversation-session.test.ts src/assistant/__tests__/sessions*` (the suites that exist beside them) green.
+- [ ] **Step 4: Run** — new tests PASS; `bun test src/assistant/__tests__/conversation-session.test.ts src/assistant/__tests__/sessions*` (the suites that exist beside them) green; the `headless-session` fixtures deferrred here by Task 2's review flip with the `quiescent` clause — each named in the commit message.
 - [ ] **Step 5: Commit** — `git commit -m "sessions: a sleeping child is saved with its session"`.
 
 ### Task 7: Docs, CHANGELOG, the rulebook
 
 **Files:**
-- Modify: `AGENTS.md` ("A conversation starts a child of its own" bullet: the verbs, pause/close semantics, wake/answer routing, the ownership line; the core tool list names the `subagent` ops)
-- Modify: `docs/usage.md` (`/subagent` section: `close`, `sleeping`, stop = pause)
+- Modify: `AGENTS.md` ("A conversation starts a child of its own" bullet: the verbs, pause/close semantics, wake/answer routing per the wake-set RULING — a sleeping owner is woken by a result landing, a mid-turn owner queues it to the turn's end — the ownership line, the sibling send and its cap, and the wake-cascade note (a wake turn per sleeping level, outside `MAX_WAKES`); the core tool list names the `subagent` ops; also the stale line the Task 3 review names)
+- Modify: `docs/usage.md` (`/subagent` section: `close`, `sleeping`, stop = pause, a message `from` a sibling)
 - Modify: `docs/internal/agents/ask-children-spec.md` (the lifecycle, the verbs, wake set, answer routing)
 - Modify: `CHANGELOG.md` (one entry: the verbs, the lifecycle change)
-- Test: `src/__tests__/docs-agents.test.ts` (the existing AGENTS.md pin suites, if any, must stay green)
+- Modify (the two parked code debts named by the Task 5 review): the lone-pause export fold — an ADDITIVE marker on the pause's journal row so a still-sleeping child's fold reads `sleeping`, not `stopped` (the wave's own additive pattern: `stoppedBy`, `ended: 'closed'`); and the `/agents` panel + watch `stateOf` G5 divergence — unify the word or name the divergence in the spec (Task 7's call, one line either way)
+- Modify: `docs/usage.md` (also the stale "any subagent you started is stopped" line — the Task 6 review's wording debt)
+- Test: `src/__tests__/docs-agents.test.ts` (the existing AGENTS.md pin suites, if any, must stay green; the pause-fold marker gets one exact-text pin)
 
 **Interfaces:** Consumes: everything above. Produces: nothing structural.
 
@@ -153,3 +157,21 @@
 - [ ] **Step 3: Implement** the four doc edits — every claim worded as the code does it, present tense, no history.
 - [ ] **Step 4: Run** — `bun run typecheck && bun test ./src ./scripts ./packages` paged as Global Constraints says; the memory/config/cli failures named in `AGENTS.md` (Testing) are pre-existing and are not this plan's.
 - [ ] **Step 5: Commit** — `git commit -m "docs: the subagent control surface"`.
+
+### Task 8: The sibling channel
+
+**Files:**
+- Modify: `src/assistant/conversation-types.ts` (`ChildControl.tell` gains `from?: string`; the `ReceiveFrom` type for `receive`)
+- Modify: `src/assistant/conversation.ts` (`receive` frames a sibling's words; the per-turn send counter on the conversation)
+- Modify: the `subagent` tool's description (the `tell` paragraph names `from` and the cap)
+- Test: `src/__tests__/subagent-sibling.rig.test.ts` (new)
+
+**Interfaces:**
+- Consumes: Task 4's `ChildControl.tell`, Task 2's `receive`/wake machinery and the answer-rides-up rule (Task 3).
+- Produces: `tell(target, text, from?)` where `from` names one of the model's OWN children (node key or unambiguous label); an unknown `from`, or a `from` naming a child the person started, is refused in words. `receive(text, from: ReceiveFrom)` with `ReceiveFrom = 'model' | 'person' | { sibling: string }` — the two existing values keep today's frames byte-for-byte; `{ sibling }` reads as the sender child's words (`«<label>» says: …`), never the person's. Spin cap: `SIBLING_SEND_MAX = 8` messages per sending child per turn, counted on the conversation (never module state); a send past it answers `«<label>» already sent 8 messages this turn`. A sibling message to a sleeping child wakes it (one wake rule everywhere) and its wake answer rides up like every other.
+
+- [ ] **Step 1: Write the failing test** (`subagent-sibling.rig.test.ts`): (a) a message `from` one child to a sleeping sibling wakes it and the delivered text carries the sender's frame (assert the person's voice is nowhere in it); (b) to a working sibling it lands at the next boundary, not mid-turn; (c) unknown or ambiguous `from`, and `from` naming a person-started child, are refused naming why; (d) a 9th message in one turn is refused with the cap words, and a later turn's count starts clean; (e) one sibling message changes nothing else (owner listing, ownership refusals untouched).
+- [ ] **Step 2: Run to verify FAIL.**
+- [ ] **Step 3: Implement** — `from` in `ChildControl.tell`, the sibling frame in `receive`, the counter on the conversation object, the description paragraph.
+- [ ] **Step 4: Run** — new tests PASS; `bun test src/__tests__/subagent-*.rig.test.ts` green; `bun run typecheck` clean.
+- [ ] **Step 5: Commit** — `git commit -m "siblings: a message between two children, framed and capped"`.

@@ -6,6 +6,7 @@
 // a `cleanCutApi` tail: no call without its result, the turn closed the way a stop
 // closes it).
 import { afterEach, expect, test } from 'bun:test';
+import { scheduleChild } from '../assistant/child-schedule';
 import { cleanCutApi, closeOpenTurn } from '../assistant/btw';
 import { STOPPED_TURN } from '../assistant/system-prompt';
 import { ScriptedModel } from './helpers/scripted';
@@ -294,4 +295,36 @@ test('a fork starts with no outcome — the branch declares its own work, the pa
   // The parent keeps what it declared.
   expect(prev.outcome).toMatchObject({ status: 'done', artifact: '!123', summary: 'the parent finished' });
   expect(rig.sessionFile(prev.sessionId!)?.outcome).toMatchObject({ status: 'done', artifact: '!123' });
+});
+
+// (final fixes, item 2) A fork carries the conversation's words and never the sleeping
+// subtree: the children's saved ids claim the record where it lies, and a branch's id
+// would orphan it. The original keeps its own.
+test('a fork drops the sleeping subtree: the branch saves and restores with none', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'ok' }]);
+  const w = model.when((req) => String(req.messages.find((m) => m.role === 'system')?.content ?? '').includes("The person's task: watch it") && (req as { stream?: boolean }).stream === true);
+  w.script([{ hold: true }, { text: 'never' }]);
+  const rig = conversationRig(model, { inbox: true, ai: { backgroundFollowUp: false } });
+  await rig.conv.send('go');
+  const journalId = rig.conv.journal({ t: 'row', role: 'user', text: 'q' }, { person: true });
+  const r = scheduleChild({ kind: 'subagent', label: 'watcher', prompt: 'watch it', by: 'model' }, 0, {
+    startChild: (sp) => rig.conv.startChild(sp, journalId), slots: rig.registry.children,
+    showMessage: rig.services.showMessage, pushLog: rig.services.pushLog, notify: () => {},
+  });
+  if ('refused' in r) throw new Error(`refused: ${r.refused}`);
+  const child = r.child;
+  await rig.until(() => w.held, 5_000);
+  child.stopSubtree('x');
+  await rig.until(() => child.idle, 5_000);
+  rig.conv.save();
+  expect(rig.sessionFile(rig.conv.sessionId!)!.children).toHaveLength(1);
+
+  const branch = rig.registry.forkOf(rig.conv, forkParts(rig));
+  // The branch's file carries no subtree, and none is rebuilt under it...
+  expect(rig.sessionFile(branch.sessionId!)!.children).toBeUndefined();
+  expect(branch.children.size).toBe(0);
+  // ...while the original keeps its sleeping one, saved and live.
+  expect(rig.sessionFile(rig.conv.sessionId!)!.children).toHaveLength(1);
+  expect(rig.conv.children.has(child)).toBe(true);
 });

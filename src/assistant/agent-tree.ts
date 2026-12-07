@@ -46,7 +46,9 @@ function stateOf(n: TreeNode, now: number): string {
   if (n.status === 'asks') return 'asks its parent';
   if (n.status === 'working') return n.latest || 'working';
   if (n.status === 'delayed') return `in ${inTime(Math.max(0, (n.until ?? now) - now))}`;
-  if (n.status === 'idle') return n.answered ? 'answered' : 'idle';
+  // A resting node reads `sleeping` on every screen — the word `/subagent`'s listing
+  // uses for `idle` — so what a person learns on one screen holds on the next.
+  if (n.status === 'idle') return n.answered ? 'answered' : 'sleeping';
   return 'queued';
 }
 

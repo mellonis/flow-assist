@@ -29,7 +29,7 @@ function startFrom(rig: Rig, s: ChildSpec) {
   return started;
 }
 
-test('a child sends the worker prompt with its task, answers with its text, and is closed when its run ends', async () => {
+test('a child sends the worker prompt with its task, answers with its text, and sleeps when its run ends', async () => {
   const model = new ScriptedModel();
   model.script([{ text: '  Сейчас полдень.  ' }]);
   const rig = conversationRig(model, { ai: { backgroundFollowUp: false } });
@@ -45,7 +45,9 @@ test('a child sends the worker prompt with its task, answers with its text, and 
   expect(String(sys.content)).toContain('You are a background worker');
   expect(String(sys.content)).toContain('Task: узнать время');
   expect(rig.sent(0)).toEqual([{ role: 'user', content: 'узнать время' }]);
-  expect(child.closed).toBe(true);
+  // The run is over and the child goes on: it sleeps, unclosed, with its answer kept.
+  expect(child.closed).toBe(false);
+  expect(child.idle).toBe(true);
 });
 
 test('a child\'s calls land in the parent\'s journal tagged `task`, and it writes no file of its own', async () => {
@@ -90,7 +92,9 @@ test('a child whose run sends nothing fails with a reason', async () => {
   const { child, run } = startFrom(rig, spec('e', '   '));
   expect(await run()).toMatchObject({ outcome: 'failed', text: '', error: 'nothing to send' });
   expect(model.requests.length).toBe(0);
-  expect(child.closed).toBe(true);
+  // A failed run is a run's end like any other: the child sleeps with the failure.
+  expect(child.closed).toBe(false);
+  expect(child.idle).toBe(true);
 });
 
 test('a grandchild\'s line keeps its own label when it passes through its parent\'s route', () => {
@@ -202,7 +206,9 @@ test('a child stopped at its twelve rounds returns `limit` with its last step', 
   expect(result.text).toBe('');
   expect(result.limit?.rounds).toBe(12);
   expect(result.limit?.lastStep).toContain('datetime');
-  expect(child.closed).toBe(true);
+  // A run stopped at its round limit sleeps like every other ended run.
+  expect(child.closed).toBe(false);
+  expect(child.idle).toBe(true);
 });
 
 const loop = (rounds: number) => Array.from({ length: rounds }, () => [{ tool: 'datetime', args: {} }]);

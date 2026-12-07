@@ -149,6 +149,10 @@ export interface QueuedData {
   text: string;
   hold?: boolean;
   image?: boolean;
+  // Who wrote the queued line — the model of the conversation that started the child, or
+  // a sibling child (whose `{ sibling }` carries its label); absent = the person's own
+  // line. A line another agent wrote never draws as the person's typed text.
+  by?: 'model' | { sibling: string };
 }
 
 // What waits for the person in a conversation: its own y/n or question, else the oldest
@@ -1001,6 +1005,9 @@ export interface BrainClient {
   // Stops a child's whole subtree, or — `node` null — every child of the conversation
   // (`/subagent stop`). The stop is the person's, so the child's stop line says so.
   stopChild(id: string, node: string | null): Promise<WriteOutcome>;
+  // Ends a child's whole subtree (`/subagent close`): it is refused while anything in it
+  // works. The close is the person's, so its end lines say `by you`.
+  closeChild(id: string, node: string): Promise<WriteOutcome>;
   // The person's memory as `/memory` reads it: the global and the project's facts, and the
   // project's label. A read, never the model's.
   memory(id: string): Promise<MemoryData>;

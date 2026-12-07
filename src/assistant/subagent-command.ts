@@ -12,6 +12,7 @@ export type SubagentLine =
   | { kind: 'agents' }
   | { kind: 'agent'; name: string; args: string; withContext: boolean; auto: boolean }
   | { kind: 'stop'; target: string }
+  | { kind: 'close'; target: string }
   | { kind: 'tell'; target: string; text: string }
   | { kind: 'start'; prompt: string; withContext: boolean; auto: boolean }
   | { kind: 'error'; text: string };
@@ -34,10 +35,10 @@ function takeFlags(text: string): { withContext: boolean; auto: boolean; rest: s
 
 // The rest of the line after `/subagent` as the person typed it: spacing and line breaks
 // inside the prompt are kept, since the prompt is the work. `--with-context` and `--auto`
-// count only as the first words; `stop` and `tell` as the very first word are those
-// commands (a prompt that starts with either word is written another way). A first word
-// that starts with `@` names an agent file: `@` alone lists them, `@name …` starts one
-// with the rest of the line as its arguments.
+// count only as the first words; `stop`, `close` and `tell` as the very first word are
+// those commands (a prompt that starts with one of the words is written another way). A
+// first word that starts with `@` names an agent file: `@` alone lists them, `@name …`
+// starts one with the rest of the line as its arguments.
 export function parseSubagentLine(raw: string): SubagentLine {
   let rest = raw.trim();
   if (!rest) return { kind: 'list' };
@@ -51,6 +52,11 @@ export function parseSubagentLine(raw: string): SubagentLine {
   if (stop) {
     const target = (stop[1] ?? '').trim();
     return target ? { kind: 'stop', target } : { kind: 'error', text: '/subagent stop takes a number from the list or a name — /subagent lists them' };
+  }
+  const close = /^close(?:\s+([\s\S]*))?$/i.exec(rest);
+  if (close) {
+    const target = (close[1] ?? '').trim();
+    return target ? { kind: 'close', target } : { kind: 'error', text: '/subagent close takes a number from the list or a name — /subagent lists them' };
   }
   const tell = /^tell(?:\s+([\s\S]*))?$/i.exec(rest);
   if (tell) {
@@ -107,6 +113,14 @@ export function stopTargetIndex(running: readonly RunningChild[], target: string
   return running.findIndex((c) => c.label.toLowerCase() === wanted);
 }
 
+// The live child a `close` names, as an index into `running`: it reads its target the way
+// `stopTargetIndex` does — a number against the listing the person last saw (a close names
+// the row it was printed on, sleeping or working), a name against the live children. -1 for
+// none.
+export function closeTargetIndex(running: readonly RunningChild[], target: string, listed: readonly string[] | null): number {
+  return stopTargetIndex(running, target, listed);
+}
+
 // The child a `tell` names, as an index into `running`: a number is read against `listed`
 // as `stopTargetIndex` reads it (it names exactly the row it was printed on), a name
 // against the live children. `many` holds the numbers (as the listing counts them) of
@@ -124,13 +138,14 @@ export function tellTargetIndex(running: readonly RunningChild[], target: string
 
 const tokenText = (n: number): string => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
-// The listing: the live ones numbered (what `stop` and `tell` take), idle ones among them, then the ended ones.
+// The listing: the live ones numbered (what `stop`, `close` and `tell` take), the sleeping
+// ones among them as `sleeping`, then the ended ones with the end they had.
 // A conversation with neither says so.
 export function subagentListing(running: readonly RunningChild[], ended: readonly EndedChild[], now = Date.now()): string {
   if (!running.length && !ended.length) return 'no subagents here';
   const lines: string[] = [];
   running.forEach((c, i) => {
-    const state = c.status === 'delayed' ? `in ${formatDuration(Math.max(0, (c.until ?? now) - now))}` : c.status === 'idle' && c.answered ? 'answered' : c.status;
+    const state = c.status === 'delayed' ? `in ${formatDuration(Math.max(0, (c.until ?? now) - now))}` : c.status === 'idle' && c.answered ? 'answered' : c.status === 'idle' ? 'sleeping' : c.status;
     const spent = c.status === 'working' && c.startedAt !== null ? ` · ${formatDuration(now - c.startedAt)}` : '';
     lines.push(`${i + 1} · ${c.label}${c.kind === 'task' ? ' (task)' : ''} · ${state}${spent}`);
   });

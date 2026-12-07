@@ -86,7 +86,7 @@ test('the session\'s own y/n over the work strip on an idle subagent is armed, t
   // The strip's own lines: the chat says `◆ idle-own-go finished:` above it, whose label
   // alone holds the word `idle` — the row must say the state after the label.
   const ownRow = stripRows(ui).find((r) => r.includes('idle-own-go')) ?? '';
-  expect(ownRow).toMatch(/idle-own-go\s+idle\b/);
+  expect(ownRow).toMatch(/idle-own-go\s+sleeping\b/);
   expect(a!.requests).toHaveLength(1);
   ui.app.unmount();
 });
@@ -108,7 +108,7 @@ test('the settings-file y/n answers by y with an idle subagent listed; the subag
   await ui.press('y');
   await settleUntil(() => frameOf(ui).includes('Configured.'));
   expect(frameOf(ui)).toContain('Applied config.local.json');
-  expect(await stripRow(ui, 'idle-cfg-go')).toMatch(/idle-cfg-go\s+idle\b/);
+  expect(await stripRow(ui, 'idle-cfg-go')).toMatch(/idle-cfg-go\s+sleeping\b/);
   expect(a!.requests).toHaveLength(1);
   ui.app.unmount();
 });
@@ -135,7 +135,7 @@ test('the session\'s own question over the work strip on an idle subagent is arm
   // The strip was never closed: it is back, its row still idle.
   expect(stripUp(ui)).toBe(true);
   const qstRow = stripRows(ui).find((r) => r.includes('idle-qst-go')) ?? '';
-  expect(qstRow).toMatch(/idle-qst-go\s+idle\b/);
+  expect(qstRow).toMatch(/idle-qst-go\s+sleeping\b/);
   expect(a!.requests).toHaveLength(1);
   ui.app.unmount();
 });
@@ -180,23 +180,27 @@ test('an n declines a later turn\'s write', async () => {
   ui.app.unmount();
 });
 
-test('a tell to a stopped node is refused: it has ended', async () => {
-  const { children: [a], ui } = await boot([{ mark: 'ROWS-ONE', turns: [[{ text: 'first' }]] }]);
+test('a tell to a stopped node reaches it: the stop paused it, and the message wakes it', async () => {
+  const { children: [a], ui } = await boot([{ mark: 'ROWS-ONE', turns: [[{ text: 'first' }], [{ text: 'told back' }]] }]);
   await startIdle(ui, 'ROWS-ONE', 'rows-one-go');
   // The strip's own stop, after its question.
   await ui.press('down');
   await settleUntil(() => stripUp(ui));
   await ui.backend.press({ name: 'd', ctrl: true });
   await ui.press('y');
-  // An idle subagent is ended by closing it, with nothing toasted: its row leaves the strip.
-  await settleUntil(() => !stripRows(ui).some((r) => r.includes('rows-one-go')));
-  // It is ended: a tell is refused.
+  // The stop pauses the subagent where it stands: its row stays in the strip.
+  await settle(6);
+  expect(stripRows(ui).some((r) => r.includes('rows-one-go'))).toBe(true);
+  // It is asleep, not ended: a tell reaches it and wakes it.
   await ui.press('escape');
   await settleUntil(() => !stripUp(ui));
   await ask(ui, '/subagent tell rows-one-go anyone?');
-  await settleUntil(() => frameOf(ui).includes('has ended'));
-  expect(frameOf(ui)).toContain('has ended');
-  expect(a!.requests).toHaveLength(1);
+  // Nothing refuses it: the sleeping node wakes on the message, and its answer rides up
+  // as a row of the session.
+  expect(frameOf(ui)).not.toContain('has ended');
+  await settleUntil(() => a!.requests.length === 2);
+  await settleUntil(() => frameOf(ui).includes('rows-one-go finished: told back'));
+  expect(frameOf(ui)).toContain('rows-one-go finished: told back');
   ui.app.unmount();
 });
 

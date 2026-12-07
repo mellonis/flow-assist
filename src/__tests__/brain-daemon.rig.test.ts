@@ -1655,6 +1655,8 @@ test('the child verbs: a subagent starts, lists, takes a later message and stops
   await listening(daemon);
   await client.send('desk', 'ready');
   await settleUntil(() => ends.length === 1, 20_000);
+  // An empty stop — no child on the conversation — says so in the verb's own words.
+  expect(await client.stopChild('desk', null)).toEqual({ refused: 'stopChild: no child runs here' });
 
   const started = await client.startChild('desk', { kind: 'subagent', label: 'helper', prompt: 'do the work', journalLine: '/subagent do the work', writes: 'ask' });
   expect('ok' in started && typeof started.node === 'string' && !!started.node).toBe(true);
@@ -1666,18 +1668,22 @@ test('the child verbs: a subagent starts, lists, takes a later message and stops
   const listed = await client.children('desk');
   expect(listed.running.some((c) => c.node === node && c.label === 'helper')).toBe(true);
 
-  // A later message reaches it (a subagent that stays), then the stop ends it.
+  // A later message reaches it, then the stop rests it where it stands.
   expect(await client.tellChild('desk', node, 'one more thing')).toEqual({ ok: true });
   expect(await client.stopChild('desk', node)).toEqual({ ok: true });
-  await until(async () => (await client.children('desk')).running.every((c) => c.node !== node), 20_000);
+  await until(async () => (await client.children('desk')).running.some((c) => c.node === node && c.status === 'idle'), 20_000);
   const after = await client.children('desk');
-  expect(after.running).toEqual([]);
-  expect(after.ended.some((c) => c.label === 'helper')).toBe(true);
+  // A stop pauses: the node sleeps in the running list, ends nowhere, and still takes
+  // messages — a message addressed to it is its next wake.
+  expect(after.running).toMatchObject([{ node, label: 'helper', status: 'idle' }]);
+  expect(after.ended).toEqual([]);
+  expect(await client.tellChild('desk', node, 'hello?')).toEqual({ ok: true });
 
-  // A node that is gone is refused in the verb's own words, and an empty stop too.
-  expect(await client.tellChild('desk', node, 'hello?')).toEqual({ refused: `tellChild: no child ${node}` });
-  expect(await client.stopChild('desk', node)).toEqual({ refused: `stopChild: no child ${node}` });
-  expect(await client.stopChild('desk', null)).toEqual({ refused: 'stopChild: no child runs here' });
+  // A node nobody named is refused in the verb's own words.
+  expect(await client.tellChild('desk', 'n-none', 'hello?')).toEqual({ refused: 'tellChild: no child n-none' });
+  expect(await client.stopChild('desk', 'n-none')).toEqual({ refused: 'stopChild: no child n-none' });
+  // With children on it the conversation stops them all: that is not the empty stop.
+  expect(await client.stopChild('desk', null)).toEqual({ ok: true });
   await expect(client.children('nope')).rejects.toThrow('children: no live conversation nope');
 }, 40_000);
 

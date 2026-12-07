@@ -945,6 +945,18 @@ export class LocalBrainClient implements BrainClient {
     });
   }
 
+  // Ends a child's subtree — the person's `close`: refused while anything in it works, in
+  // the words the close itself uses. The close is the person's, so its end lines say so.
+  async closeChild(id: string, node: string): Promise<WriteOutcome> {
+    return this.write(() => {
+      const c = this.session('closeChild', id);
+      const child = c.nodeByKey(node);
+      if (!child) return { refused: `closeChild: no child ${node}` };
+      const done = child.closeSubtree('person');
+      return 'refused' in done ? { refused: done.refused } : { ok: true };
+    });
+  }
+
   // The person's memory, as `/memory` reads it: the files are read now, each fact marked
   // when the host did not write it.
   async memory(id: string): Promise<MemoryData> {
@@ -1103,7 +1115,7 @@ export class LocalBrainClient implements BrainClient {
 
   private heldLive(c: Conversation, verb: 'moved' | 'deleted'): string {
     const name = `"${c.title || c.sessionId}"`;
-    return `${name} is still open here — it cannot be ${verb} until it is put away (when its turn, its children and its background shells have ended, and any subagent you started is stopped)`;
+    return `${name} is still open here — it cannot be ${verb} until its work has ended`;
   }
 
   private sessionRefusal(verb: string, info: SessionInfo, outcome: string): string {
@@ -1820,13 +1832,15 @@ export class LocalBrainClient implements BrainClient {
     return { kind: 'user', body: offered.request.text, path: offered.path, owner: offered.owner.key, state: offered.request.state, ...(identity ? { identity } : {}), ...aboveOf(offered.owner.getSnapshot().messages) };
   }
 
-  // One queued line as the wire carries it: its text, ⇥'s hold, and whether it names an
+  // One queued line as the wire carries it: its text, ⇥'s hold, who wrote it (the wire's
+  // author field — absent for the person's own line) and whether it names an
   // image the conversation holds (the line then waits for the turn's end, and so does
   // every line behind it — `queueWait`'s rule).
-  private queuedOf(c: Conversation, q: { text: string; hold?: boolean }): QueuedData {
+  private queuedOf(c: Conversation, q: { text: string; hold?: boolean; by?: 'model' | 'person' | { sibling: string } }): QueuedData {
     return {
       text: q.text,
       ...(q.hold ? { hold: true } : {}),
+      ...(q.by && q.by !== 'person' ? { by: q.by } : {}),
       ...(imagesInText(q.text, c.images).length ? { image: true } : {}),
     };
   }

@@ -52,8 +52,9 @@ test('the tree walks depth first, children in start order, with the live count b
   expect(rig.conv.nodeByKey('nope')).toBeNull();
   for (const c of [outer, inner, other]) c.child.stopSubtree('');
   await Promise.all([outer.done, inner.done, other.done]);
-  expect(rig.conv.tree()).toEqual([]);
-  expect(rig.conv.nodeByKey(inner.child.key)).toBeNull();
+  // A pause leaves every node where it stands: sleeping in the tree, still addressable.
+  expect(rig.conv.tree().map((n) => [n.label, n.status])).toEqual([['outer', 'idle'], ['inner', 'idle'], ['other', 'idle']]);
+  expect(rig.conv.nodeByKey(inner.child.key)).toBe(inner.child);
 });
 
 test('each status: working with its latest step, waiting on a y/n, queued, delayed', async () => {
@@ -85,7 +86,7 @@ test('each status: working with its latest step, waiting on a y/n, queued, delay
   await Promise.all([w.done, a.done]);
 });
 
-test('a node handed up to the session when its parent ends appears at depth 1', async () => {
+test('a parent that answers keeps the node that works beneath it, and both sleep after', async () => {
   const model = new ScriptedModel();
   subScript(model, 'outer job').script([{ text: 'outer is over' }]);
   const innerScript = subScript(model, 'inner job');
@@ -95,10 +96,10 @@ test('a node handed up to the session when its parent ends appears at depth 1', 
   const inner = begin(rig, spec('inner', 'inner job', { by: 'model' }), outer.child);
   await rig.until(() => innerScript.held);
   await outer.done;
-  expect(rig.conv.tree().map((n) => [n.label, n.depth])).toEqual([['inner', 1]]);
+  expect(rig.conv.tree().map((n) => [n.label, n.depth])).toEqual([['outer', 1], ['inner', 2]]);
   innerScript.release();
   await inner.done;
-  expect(rig.conv.tree()).toEqual([]);
+  expect(rig.conv.tree().map((n) => [n.label, n.status])).toEqual([['outer', 'idle'], ['inner', 'idle']]);
 });
 
 test('a change in a grandchild reaches the root once, with one redraw', async () => {
@@ -187,24 +188,24 @@ function lastSeen(rig: Rig) {
   return seen;
 }
 
-test('the root hears of a grandchild that ends, of children stopped with their parent, and of children handed up', async () => {
+test('the root hears of a grandchild that answers asleep, of children stopped with their parent, and of children handed up', async () => {
   const model = new ScriptedModel();
   const innerScript = subScript(model, 'inner job');
   innerScript.script([{ hold: true }], [{ text: 'inner' }]);
   subScript(model, 'outer job').script([{ text: 'outer is over' }]);
   const rig = rigOf(model);
   const seen = lastSeen(rig);
-  // A grandchild ends: the root's latest tree no longer lists it.
+  // A grandchild answers: the root's latest tree still lists it, asleep with the rest.
   const outer = begin(rig, spec('outer', 'o', { by: 'model' }), rig.conv, false);
   const inner = begin(rig, spec('inner', 'inner job', { by: 'model' }), outer.child);
   await rig.until(() => innerScript.held);
   expect(seen.labels).toEqual(['outer', 'inner']);
   innerScript.release();
   await inner.done;
-  expect(seen.labels).toEqual(['outer']);
+  expect(seen.labels).toEqual(['outer', 'inner']);
   // A parent stopped with a child under it: the root's latest tree lists the parent alone.
   begin(rig, spec('kid', 'k'), outer.child, false);
-  expect(seen.labels).toEqual(['outer', 'kid']);
+  expect(seen.labels).toEqual(['outer', 'inner', 'kid']);
   (outer.child as unknown as { stopChildren(by: string): void }).stopChildren('person');
   expect(seen.labels).toEqual(['outer']);
 });

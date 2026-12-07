@@ -335,7 +335,8 @@ past incident may motivate a rule; keep the rule, drop the incident.
 > behaviour.
 
 - The `core` tool group: `memory`, `workspace_read`, `config_schema`,
-  `config_set`, `datetime`, `remind`, `subagent`, `skill`, `todo`, `set_outcome`,
+  `config_set`, `datetime`, `remind`, `subagent` (start; `list`/`stop`/`tell`/
+  `close` the children the model started), `skill`, `todo`, `set_outcome`,
   `ask_user`, `open_url`, `recall`, `ui_open`, plus `host:plugins_list`; `workspace`
   (`workspace_write`, `workspace_list`) and `web`, `shell` are on-demand
   groups off with `ai.disabledTools`. `core` is always on, so a tool that must
@@ -549,7 +550,8 @@ past incident may motivate a rule; keep the rule, drop the incident.
 
 - Who speaks is said by a **gutter marker and a ground**, not a label:
   `❯` the person, `ƒ` the assistant (also signing the frame), `◆` a background
-  result, `!`/`‼` a command. A background shell's end is ONE folded line, its head and
+  result — and every row another agent wrote (a sibling's message, a model's `tell`) —
+  `!`/`‼` a command. A background shell's end is ONE folded line, its head and
   the total count of lines it printed (`· 41 lines`, cut from the head on a narrow
   chat, never from the count); its output is never on screen by default — a click
   opens it. A kept question and the answer it got share a ground of
@@ -758,13 +760,42 @@ past incident may motivate a rule; keep the rule, drop the incident.
   from its writes (`deny` never lifts and is write-blind all the way down;
   `allow` runs each write the auto mode with `shell.autoRun` answers; `ask`
   waits). A child that may not vouch cannot start one that may. A task stays
-  within `ai.taskRounds` (12) and the worker prompt; a subagent the person
-  started **stays after its answer**, takes messages (`/subagent tell`), and
-  its later turns deliver answers the way its first did (only when they read a
-  child's result). Depth `ai.subagentDepth` (2) stops the recursion. A task
-  that ends hands its children still live to its parent. Only `close('clear')`
-  and `close('parent')` stop the subtree (`stopChildren`); the person's stop is
-  `stopSubtree(glyph)`. A child's y/n is parked in the child and offered
+  within `ai.taskRounds` (12) and the worker prompt; every started child
+  **stays after its answer** and sleeps with its work until something wakes it.
+  **The wake set is the whole door**: a message addressed to it (`/subagent
+  tell`, the model's `tell`, a sibling's) or a result or a question landing
+  from one of its own children; a child the person started is also woken by
+  the end of its own background shell (the shell-jobs `wake` rule) — nothing
+  else wakes a sleeper. **Every turn's answer rides up
+  as its first does** — the person's message and the model's alike — delivered
+  at the owner's turn end, never mid-turn: a mid-turn owner queues it to that
+  turn's end, a sleeping owner is WOKEN by the landing (one wake turn, its kept
+  queue riding along), and the wake climbs the chain — one wake turn per
+  sleeping level, outside `MAX_WAKES` (that cap counts only wakes by the end
+  of the model's own shells). Depth `ai.subagentDepth` (2) stops the
+  recursion. A task that ends hands its children still live to its parent.
+  **`stop` pauses, `close` ends**: `stopSubtree` aborts every running turn of
+  the subtree — each run reports once, its partial as `<label> stopped: …` —
+  and every node sleeps with what it had said, addressable, its queue kept for
+  the next wake; `closeSubtree` ends the subtree and is refused while anything
+  in it works (`«label» is working — stop it first`); only `close('clear')` and
+  `close('parent')` end it without asking (`stopChildren`). **The `subagent`
+  tool carries the verbs** (`op: 'list' | 'stop' | 'tell' | 'close'`,
+  `ChildControl`) over the children the model started (`by: 'model'`): `list`
+  prints one line each (label, kind, state — a sleeper reads `sleeping` — node
+  key) and the ended ones; `stop` is the pause above; `tell` wakes a sleeping
+  child, queues for a working one (answered at the child's turn end); `close`
+  is the end above. A `tell` may name `from` — one of the model's OWN **direct** children —
+  and then travels to a **direct sibling**, arriving under `«label» says:` with the words
+  fenced `<child-says …>` (data, never the person's), capped at 8 sends per sender per turn
+  (`SIBLING_SEND_MAX`); a name below a direct child is refused, its parent the route, and
+  the row draws its author (`◆`, on the data ground) — never as the person's typed line. A child the person started is theirs: every targeted
+  verb on it answers `«label» is the person's — ask them (/subagent stop)`, and
+  only `list` lists it. **The sleeping cap is 8** per conversation
+  (`SLEEPING_MAX`): a working child fills none of it, and a start past it names
+  the sleepers to close. A sleeping child rides its session — saved with the
+  state file, rebuilt at the next open — and lives no longer than that session.
+  A child's y/n is parked in the child and offered
   upward (`offered()` — the oldest request of the whole tree, with its path);
   `ask_parent({question})` goes to the person (a staying subagent) or to the
   conversation that would receive the result, which answers with

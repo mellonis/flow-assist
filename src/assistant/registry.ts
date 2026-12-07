@@ -247,6 +247,10 @@ export class ConversationRegistry {
       title: parts.title,
       messages: parts.messages as unknown as Record<string, unknown>[],
       api: parts.api as unknown as Record<string, unknown>[],
+      // The branch carries the conversation's words; the sleeping children stay with the
+      // session they started in — their saved ids claim the record where it lies, and a
+      // branch's id would orphan it.
+      children: undefined,
       // A branch's work has not declared anything: the parent's terminal state is not
       // the branch's. The branch's own work declares its own outcome (the save-fingerprint
       // fork is different: it is the same conversation, and keeps the latest declaration).
@@ -311,12 +315,11 @@ export class ConversationRegistry {
   // Nothing of its own is left (sessions-journal-spec.md (a host makes its conversations through one
   // registry)), clause by clause:
   // - `busy`: a turn, a `!command`, a `!!` ask's hop or a slash command runs;
-  // - `children`: a task it started has not delivered its result yet, or a subagent it
-  //   started is still there, idle between its turns included: the session stays loaded so
-  //   the person who comes back finds the subagent in the same conversation and can write
-  //   to it;
-  // - `jobs`: a background shell it started still runs, so a session left with a dev
-  //   server going stays loaded rather than be put away under it;
+  // - `hasWorkingChildren`: something of the conversation's runs below it — a child
+  //   whose subtree holds a turn or a background shell, or its own background shell
+  //   still going. A SLEEPING child blocks nothing however it sleeps (with a queue, with
+  //   an answer no one read): it is saved with its session (../conversation-session.ts)
+  //   and the next open brings it back, so routine sleep never holds a lock forever;
   // - `confirm`, `question`: a y/n or a question waits for the person;
   // - `queue`: a message waits for the turn's end. The drain shifts the queue and the turn
   //   it starts sets `busy` in the same synchronous step, so `queue.length || busy` covers
@@ -324,7 +327,7 @@ export class ConversationRegistry {
   // - `configAsk`: the settings-file ask is in flight. It clears a microtask after its
   //   y/n's answer, and its loop may park the next change before that.
   quiescent(c: Conversation): boolean {
-    return !c.busy && c.children.size === 0 && c.jobs.size === 0 && !c.confirm && !c.question && c.queue.length === 0 && !c.configAsk;
+    return !c.busy && !c.hasWorkingChildren && !c.confirm && !c.question && c.queue.length === 0 && !c.configAsk;
   }
   // What parks each conversation kept headless once it is quiescent: one "off" per
   // conversation, dropping every listener of its watch.

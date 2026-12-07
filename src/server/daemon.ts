@@ -1176,6 +1176,15 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             else answer(peer, n);
             return;
           }
+          case 'closeChild': {
+            // A child's subtree ENDS: refused while anything in it works.
+            if (!id) { refuse(peer, n, 'closeChild: an id is required'); return; }
+            if (typeof req.node !== 'string' || !req.node) { refuse(peer, n, 'closeChild: a child is required'); return; }
+            const closed = await hub!.closeChild(id, req.node);
+            if ('refused' in closed) refuse(peer, n, redactSecrets(closed.refused));
+            else answer(peer, n);
+            return;
+          }
           case 'memory': {
             // The person's memory as `/memory` reads it: a read of the files.
             if (!id) { refuse(peer, n, 'memory: an id is required'); return; }

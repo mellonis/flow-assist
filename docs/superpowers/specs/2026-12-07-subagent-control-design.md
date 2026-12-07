@@ -39,11 +39,16 @@ contract we keep: a child's result arrives at the turn's end.
 - **G5 — one rule.** What a person learns on one screen holds on the next: the
   model's verbs and the person's command are the same system, and every act
   journals who made it (`by: 'model'` / `by: 'person'`).
+- **G6 — siblings can talk.** A child addresses a message to a named sibling
+  through its parent's `tell` (`from` names one of the model's own children):
+  targets are the parent's children only — never up, never across
+  conversations. Delivery and wake are the message verb's own rules, and the
+  text arrives framed as the SENDER child's words, never the person's. Capped
+  at 8 messages per sender per turn (`SIBLING_SEND_MAX`) so two agents cannot
+  spin each other. Messaging is not control: `stop`/`close` keep the ownership
+  rule. Cross-session peers stay out (a separate door, if ever).
 
 ## Non-goals
-
-- **The sibling channel** (children addressing each other) — its own project;
-  issue #154 keeps it visible.
 - **Nothing beyond the session's own life.** A sleeping child persists with
   its session (the session's state file carries it) and lives exactly as long
   as that session: a TUI restart is free (the daemon holds the work), a
@@ -187,8 +192,9 @@ are already the behaviour or already the plan; nothing here changes them.
   message alike: it rides up as a result, into the owner's inbox, delivered
   at the owner's turn end (the `◆` row and the ordinary landing rules follow:
   `ai.backgroundFollowUp` may start one turn for what landed, several
-  answers land together, a pending y/n holds the landing, and an owner that
-  itself sleeps gets it at its own next wake). The person's quiet chat with
+  answers land together, a pending y/n holds the landing, and a sleeping
+  owner is WOKEN by the landing — one wake turn, its kept queue riding
+  along, never a turn inside a turn). The person's quiet chat with
   their subagent therefore answers out loud in the chat — chosen knowingly:
   one rule beats a quiet corner.
 - `close` — `close('park')` on a sleeping child plus the release/bookkeeping

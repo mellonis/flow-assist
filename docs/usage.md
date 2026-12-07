@@ -57,7 +57,10 @@ Ctrl+R renames, Ctrl+P moves it into the current project (its file and journal w
 Ctrl+X deletes after a y/n.
 A session open in another process can be neither opened, renamed, moved nor deleted
 from here, and your own open session refuses a move too — switch away from it first. A
-`here` one can be opened and renamed, but not moved or deleted until it is put away (when its turn, its children and its background shells have ended, and any subagent you started is stopped).
+`here` one can be opened and renamed, but not moved or deleted until it is put away (once
+nothing of its own runs or waits on you: its turn, its children's work and its background
+shells have ended, no y/n or question of it is open and nothing of yours is queued — a
+subagent left sleeping is put away with it and needs no stop first).
 
 ### Naming, `/new`, `/fork`, `/clear` and `/resume`
 
@@ -65,9 +68,11 @@ A session is named by the first line you wrote; `/title <text>` renames it. `/ne
 starts a fresh session and keeps the current one as it is — it stays open on the picker's
 list. If an answer is still coming, the session you leave goes on
 working: the picker shows it (`here · working`), and Esc does not reach it from another
-session. A session you leave with a subagent you started still in it stays open in this
-process too, so coming back finds the subagent where it was; it is put away when the last
-subagent ends.
+session. A session you leave with work of its own still running (a child's turn, a
+background shell) stays open in this
+process too, so coming back finds it where it was; when only sleeping subagents and tasks
+are left it is put away, and what sleeps is saved with its file and comes back at the next
+open.
 `/clear` also starts a fresh session, but it stops an answer that is still coming and
 the session's background tasks, and marks the old session closed — `/resume` still opens
 it. `/resume` lists the current
@@ -262,8 +267,9 @@ conversation, and every background shell (see Shell commands, "Commands that run
 
 **`/subagent <prompt>`** (`/sub` for short) hands a job to a subagent that works beside the
 chat: you go on talking while it runs, and its first answer lands as a `◆` message, as a
-background task's does. The subagent then stays, resting (`idle`), until you write to it
-again or stop it. The tasks it starts report to it, not to your conversation. It may read what the assistant reads without asking
+background task's does. The subagent then stays, resting (`sleeping`), until a message
+wakes it again — yours, the assistant's to one it started, or a result one of its own tasks
+brings back — or you close it. The tasks it starts report to it, not to your conversation. It may read what the assistant reads without asking
 you. It may also write: each write (a command, a file change, a fetch off the allowlist)
 stops for your y/n, and the y/n is asked where you started the subagent. It can also ask
 you a question when it cannot go on without one (`ask_parent`): it waits, and what you
@@ -316,36 +322,50 @@ already a window shows the block there. In `/subagent`'s list such a job reads `
 toward the three that run at once.
 
 `/subagent` alone lists this conversation's jobs, the live ones numbered
-(`1 · find-the-failing · working · 1m 12s`; a subagent that rests reads `idle`, or
+(`1 · find-the-failing · working · 1m 12s`; a subagent that rests reads `sleeping`, or
 `answered` when its latest answer to a later message is unread), then the last twenty that
-ended (`find-the-failing · done · 2m 3s · 14k tokens`). The list is this conversation's;
+ended (`find-the-failing · done · 2m 3s · 14k tokens`; one you closed reads `closed`). The list is this conversation's;
 the hint row counts this chat's own background work, or — with none of its own — every
 conversation's (see The hint row and the work strip).
 `/subagent stop <number or name>` reads a number against the list you last saw (a job that
 ended since keeps the others' numbers, and its own is answered with a line), so list first;
-a name needs no list. It stops one and whatever it started: what it had written so far comes back as a `◆ <label>
-stopped:` message, with one toast and no follow-up turn. A resting subagent just ends, with
-no message. A prompt that begins with the word `stop` or `tell` would be read as one of
-these commands, so put another word before it.
+a name needs no list. It stops one and whatever it started: the work pauses where it stands
+and sleeps with what it had said, still addressable. What it had written so far comes back
+as a `◆ <label> stopped:` message, with one toast and no follow-up turn; one already
+resting is left as it is, with no message.
+**`/subagent close <number or name>`** ends one and everything below it — nothing reaches
+it afterwards — and is refused while anything in it works (`«<label>» is working — stop it
+first`), so an end is always two deliberate acts. A prompt that begins with the word
+`stop`, `close` or `tell` would be read as one of these commands, so put another word
+before it.
 
-**`/subagent tell <number or name> <text>`** writes to a subagent you started, the number
+**`/subagent tell <number or name> <text>`** writes to one of this conversation's jobs —
+a subagent you started or a task — the number
 read against the list you last saw, a name as typed (any case; a name two subagents share
 asks for the number). A resting subagent takes the message as a new turn of its own, with
 its original task still in front of it, and counts toward the three that run at once for as
-long as the turn lasts. One that is working takes the message at its next step. The answer
-to a message does not come into your conversation, and the assistant never sees it: the
-row reads `answered` until you have opened the subagent (⏎ on its row) and read it there.
-A result that a task of the subagent's brings back is read by the subagent in a turn of its
-own, once the turn it is in ends (with your message, if you wrote one meanwhile, in one
-turn); what the subagent then says reaches your conversation as its first answer does, a `◆`
-message. `ai.backgroundFollowUp: false` keeps such results as rows in the subagent, read
-with your next message to it. A task of the subagent's that you stop lands quiet and starts
-nothing.
-A task, a subagent the assistant started, and one that has ended take no messages, and
-the line says so. A subagent ends when you stop it, at `/clear`, and when flow-assist
-exits; it does not come back after a restart, though its journal and `/export` keep what it
-did. Each turn has the usual limits (`ai.maxRounds`, `ai.maxTurnTokens`); the number of
-resting subagents has none. Its y/n during a later turn is asked the same way as in the
+long as the turn lasts. One that is working takes the message at its next step. Its answer
+comes into your conversation as its first answer does, a `◆` message when the conversation's
+turn takes it up — never in the middle of one; the row still reads `answered` until you have
+opened the subagent (⏎ on its row) and read it there. A message may also reach one `from` a
+sibling — one child of the assistant writing to another, both of one conversation's own
+direct children — and arrives under `«<label>» says:` with its words fenced as data (never
+yours or the assistant's); the row names whose line it is (the `◆` of data, on its own
+ground), so nothing another agent wrote draws as your own typed line.
+A result that a task of the subagent's brings back reaches the subagent as every message
+does: it wakes a resting one in a turn of its own (what you wrote before the stop rides that
+wake along), and one that is working reads it once its turn ends — in one turn with your
+message, if you wrote one meanwhile; what the subagent then says reaches your conversation
+as its first answer does, a `◆` message. `ai.backgroundFollowUp: false` keeps such results
+as rows in the subagent, read with your next message to it. A task of the subagent's that
+you stop lands quiet and starts nothing.
+One that has ended takes no messages, and
+the line says so. A subagent ends when you close it, at `/clear`, and when flow-assist
+exits; what had slept when its session was last saved comes back where it was at the next
+open, and its journal and `/export` keep what it did
+either way. Each turn has the usual limits (`ai.maxRounds`, `ai.maxTurnTokens`); a start
+is refused while eight of one conversation's children sleep (a child working fills none
+of the eight) — the refusal names what to close. Its y/n during a later turn is asked the same way as in the
 first.
 
 Started in a chat where nothing was said yet, `/subagent` makes the conversation a saved
@@ -374,19 +394,21 @@ strip's hint says which — `↑ close · ↓ pick` on the first row of a list o
 `↑↓ pick` below it, and neither on a list of one row, which has no move to pick from and no
 close to offer. `⏎` on a subagent's row watches it (see Watching a subagent or task), and on
 a shell's opens its kept output in the pager; `ctrl+d` stops a subagent with everything it
-started, or kills a shell, after the question that names its row. Esc closes the strip from
+started — the work pauses and sleeps with what it had said — or kills a shell, after the
+question that names its row. Esc closes the strip from
 any row, and a watch opened from the strip comes back to the field, not to the strip: the
 strip is one-shot, and `↓` opens it again. With a stop question up, a closing `↑` drops the
 question with the strip, exactly as Esc does.
 
 **`/agents`** opens the whole tree where the conversation is: the live nodes in tree order
 with `<state> · <time spent>`, and the model added when a node runs one that is not the
-chat's own (`idle · 1m 12s · small-model` — with a chat on no model of its own, every
-model is named), then the last twenty that ended (`done`, `failed`, `stopped`, `empty`,
-`limit`, the time and the tokens). A background shell is a node of its own, `○ sh-3 · bun run
+chat's own (`sleeping · 1m 12s · small-model` — with a chat on no model of its own, every
+model is named), then the last twenty that ended (`done`, `failed`, `stopped`, `closed`,
+`empty`, `limit`, the time and the tokens). A background shell is a node of its own, `○ sh-3 · bun run
 dev`, saying how it runs with its line count (`running 4m · 312 lines`); among the ended
 ones it reads `exited 0 · 4m · 312 lines`.
-↑ and ↓ move, `x` asks the same question in place of the row and `y` stops the node, Esc
+↑ and ↓ move, `x` asks the same question in place of the row and `y` stops the node —
+a subagent pauses and sleeps with what it had said, a shell is killed — Esc
 closes. On an ended row `x` only says there is nothing to stop. ⏎ on a live subagent's or
 task's row closes the panel and shows that node's conversation; on a shell's row, running or
 ended, it opens the output in the pager (see Commands that run on: background shells); on an
@@ -407,13 +429,15 @@ jumps to it, and the details key opens or folds everything in them. Esc steps ba
 conversation, where you left it — in the field, whatever opened the watch — and does not
 stop the node; a request waiting anywhere in the tree is shown at once, its block taking the
 field's place. `x` asks `stop <name> and 2 below it? y yes · n
-no` in the hint row and `y` stops the node and what it started; `n` or Esc drops the
+no` in the hint row and `y` stops the node and what it started — the work pauses and sleeps
+with what it had said; `n` or Esc drops the
 question. The sessions key opens the picker. Ctrl+C never stops your conversation's turn from here: it
 arms the exit, and a second one exits. Every other key, ⇧⇥ included, is swallowed: nothing is
 typed, sent or queued, which holds for a resting subagent too; write to it with `/subagent
 tell`. A node that ends stays on screen as it was, the hint row reading `ended:
-done` (or `failed`, `stopped`, `limit`, `empty`), until Esc; a node you stopped reads `ended:
-stopped` even if it had not begun; its result is in your conversation as always.
+done` (or `failed`, `stopped`, `closed`, `limit`, `empty`) as its end record says, until Esc.
+A node you stop does not end: it sleeps with what it had said, and its partial comes to your
+conversation as a `◆ <label> stopped:` message as always.
 
 **A y/n of the watched node, or of one it started, is answered there.** It is drawn at the
 bottom as the same block (`⚠ fix-tests › read-logs · Confirm write: run_command`, `y yes · n
@@ -470,8 +494,8 @@ just closes the picker: its request block takes the keyboard at once.
 
 `ctrl+d` stops a subagent or kills a shell, after the question that names its row —
 `stop review and 2 below it? y yes · n no`, `kill sh-3? y yes · n no` — the same words and
-the same stop `/agents` asks with `x`: a subagent goes with everything it
-started. `y` answers the row the question names, wherever the cursor has moved to since,
+the same stop `/agents` asks with `x`: a subagent and everything it started pause and sleep
+with what they had said. `y` answers the row the question names, wherever the cursor has moved to since,
 and nothing else; `n` leaves it as it was. While the question stands the keys are `y`, `n`
 and `^d cancel` — the tabs' arrows are not offered then — and `↑`/`↓` still move, `↑` on the
 first row of a list of more than one closing the strip and dropping the question, as Esc

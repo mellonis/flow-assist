@@ -35,18 +35,18 @@ async function chat(marks: { mark: string; turns: Parameters<ScriptedModel['scri
   return { model, children, ui };
 }
 
-test('a message to an idle subagent runs a turn of it: the answer is not a row of the session, the listing says answered until the watch has read it', async () => {
+test('a message to an idle subagent runs a turn of it: the answer is another row of the session, the listing says answered until the watch has read it', async () => {
   const { children: [child], ui } = await chat([{ mark: 'TALK-ONE', turns: [[{ text: 'the first reply' }], [{ text: 'the second reply' }]] }]);
   await ask(ui, '/subagent TALK-ONE go');
   await settleUntil(() => frameOf(ui).includes('◆ talk-one-go finished:'));
   await ask(ui, '/subagent');
-  await settleUntil(() => /1 · talk-one-go · idle/.test(frameOf(ui)));
+  await settleUntil(() => /1 · talk-one-go · sleeping/.test(frameOf(ui)));
   await ask(ui, '/subagent tell 1 and once more?');
   await settleUntil(() => child!.requests.length === 2);
-  expect(frameOf(ui)).toContain('message sent to «talk-one-go»');
-  // Its second answer is its own: the session shows only the first.
-  expect(frameOf(ui)).not.toContain('the second reply');
-  expect(frameOf(ui).match(/◆ talk-one-go finished:/g)).toHaveLength(1);
+  // Its second answer rides up like the first: another `◆` row of the session, and the
+  // `done` toast is what is left of the tell's notice.
+  await settleUntil(() => frameOf(ui).includes('◆ talk-one-go finished: the second reply'));
+  expect(frameOf(ui).match(/◆ talk-one-go finished:/g)).toHaveLength(2);
   await ask(ui, '/subagent');
   await settleUntil(() => lastListing(ui, 'talk-one-go').includes('answered'));
   // The task is the original one in both requests; the message is a turn of the person's.
@@ -60,8 +60,8 @@ test('a message to an idle subagent runs a turn of it: the answer is not a row o
   await ui.press('escape');
   await settle(4);
   await ask(ui, '/subagent');
-  await settleUntil(() => lastListing(ui, 'talk-one-go').includes('idle'));
-  expect(lastListing(ui, 'talk-one-go')).toContain('idle');
+  await settleUntil(() => lastListing(ui, 'talk-one-go').includes('sleeping'));
+  expect(lastListing(ui, 'talk-one-go')).toContain('sleeping');
   ui.app.unmount();
 });
 
@@ -81,8 +81,8 @@ test('an answer that lands while its subagent is watched is read there: the list
   await ui.press('escape');
   await settle(4);
   await ask(ui, '/subagent');
-  await settleUntil(() => lastListing(ui, 'seen-one-go').includes('idle'));
-  expect(lastListing(ui, 'seen-one-go')).toContain('idle');
+  await settleUntil(() => lastListing(ui, 'seen-one-go').includes('sleeping'));
+  expect(lastListing(ui, 'seen-one-go')).toContain('sleeping');
   ui.app.unmount();
 });
 
@@ -99,9 +99,9 @@ test('a message to a working subagent is queued, a notice says so, and it reache
   ui.app.unmount();
 });
 
-test('a message to an unknown, a stopped or a task is refused with a notice, and an empty one with the usage', async () => {
+test('a message to an unknown is refused with a notice, an empty one with the usage; a task and a stopped subagent take it', async () => {
   const { children: [sub, task], ui } = await chat([
-    { mark: 'REFU-SUB', turns: [[{ text: 'ok' }]] },
+    { mark: 'REFU-SUB', turns: [[{ text: 'ok' }], [{ text: 'woken' }]] },
     { mark: 'REFU-TASK', turns: [[{ hold: true }, { text: 'task ok' }]] },
   ], [[{ tool: 'subagent', args: { task: 'REFU-TASK go', label: 'refu-task' } }], [{ text: 'started' }]]);
   await ask(ui, '/subagent REFU-SUB go');
@@ -122,18 +122,19 @@ test('a message to an unknown, a stopped or a task is refused with a notice, and
   await settleUntil(() => frameOf(ui).includes('takes a number from the list or a name, then the message'));
   expect(frameOf(ui)).toContain('takes a number from the list or a name, then the message');
   await wipe(ui, '/subagent tell refu-sub-go');
-  // A task takes no messages.
+  // A task takes the message for its next step.
   await ask(ui, '/subagent tell refu-task hello');
-  await settleUntil(() => frameOf(ui).includes('refu-task takes no messages'));
-  expect(frameOf(ui)).toContain('refu-task takes no messages');
+  await settleUntil(() => frameOf(ui).includes('«refu-task» is working — your message reaches it at its next step'));
+  expect(frameOf(ui)).toContain('«refu-task» is working — your message reaches it at its next step');
   await wipe(ui, '/subagent tell refu-task hello');
-  // A stopped subagent has ended.
+  // A stopped subagent sleeps and takes the message at once, waking on it; its answer
+  // rides up as a row of the session.
   await ask(ui, '/subagent stop refu-sub-go');
   await settle(6);
   await ask(ui, '/subagent tell refu-sub-go hello');
-  await settleUntil(() => frameOf(ui).includes('«refu-sub-go» has ended'));
-  expect(frameOf(ui)).toContain('«refu-sub-go» has ended');
-  expect(sub!.requests).toHaveLength(1);
+  expect(frameOf(ui)).not.toContain('has ended');
+  await settleUntil(() => sub!.requests.length === 2);
+  await settleUntil(() => frameOf(ui).includes('refu-sub-go finished: woken'));
   task!.release();
   ui.app.unmount();
 });

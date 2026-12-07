@@ -72,7 +72,9 @@
 //            its `outcome`. A subagent the person started stays after an answer: it says
 //            `answered` once per answer and `end` only when it ends. One
 //            stopped with its session or at exit also says what stopped it (`stoppedBy`:
-//            `clear`, `exit` or `person`), and the `id` of its own file when it has one. Tagged
+//            `clear`, `exit`, `model` or `person`), and the `id` of its own file when it
+//            has one. A pause's end row carries `asleep` — the child sleeps on — and the
+//            export words that fold `sleeping`; a force end carries none. Tagged
 //            `subagent` like its calls. A subagent's file holds the same kinds as a session's
 //            journal and ends with an `end` that names what stopped it, when it stopped
 //            before it finished. One started from an agent file also carries, on its `start`
@@ -259,13 +261,26 @@ export function callEndEvent(run: { id?: string; name: string; args: Record<stri
   };
 }
 
+// The author of a `row` another agent wrote (absent = the person's own line): the model
+// of the conversation that started the child, a pipeline leg, or a sibling child (whose
+// `{ sibling }` carries its label). One closed vocabulary: a value it does not list reads
+// as absent, so a journal and `/export` never voice another agent as the person.
+export type RowBy = 'model' | 'pipeline' | { sibling: string };
+export function rowBy(v: unknown): RowBy | null {
+  if (v === 'model' || v === 'pipeline') return v;
+  const sib = v && typeof v === 'object' && !Array.isArray(v) ? (v as { sibling?: unknown }).sibling : undefined;
+  return typeof sib === 'string' ? { sibling: sib } : null;
+}
 // A row as the screen list keeps it, as a journal event — how a session saved before it
 // had a journal brings what its state file still holds into the journal it starts. null
 // for what the person never saw (the system prompt).
 export function rowOf(m: Record<string, unknown>, renderers: ViewRenderers): JournalEvent | null {
   const text = typeof m.content === 'string' ? m.content : '';
   switch (m.role) {
-    case 'user': case 'bg': return { t: 'row', role: m.role, text, ...(m.hostAsk ? { hostAsk: true } : {}) };
+    case 'user': case 'bg': {
+      const by = rowBy(m.origin) ?? rowBy(m.from);
+      return { t: 'row', role: m.role, text, ...(m.hostAsk ? { hostAsk: true } : {}), ...(by ? { by } : {}) };
+    }
     case 'ask': return { t: 'row', role: 'ask', text, ...(typeof m.answer === 'string' ? { answer: m.answer } : {}), ...(m.dismissed === true ? { dismissed: true } : {}) };
     case 'note': return typeof m.summary === 'string' ? { t: 'compact', summary: m.summary, note: text } : { t: 'row', role: 'note', text };
     case 'shell': {
@@ -444,8 +459,10 @@ function eventLines(events: JournalEvent[], child: ((id: string) => JournalEvent
     const rawText = typeof ev.text === 'string' ? ev.text : '';
     const text = nd(rawText);
     switch (ev.t) {
-      case 'row':
-        if (ev.role === 'user') out.push(`**${ev.hostAsk ? 'The host asked' : 'You'}**${at}${ev.midTurn ? ' (during the turn, after its last step)' : ''}`, '', text, '');
+      case 'row': {
+        const voice = rowBy(ev.by);
+        const who = ev.hostAsk ? 'The host asked' : voice === 'model' ? '◆ The model says' : voice === 'pipeline' ? "◆ The pipeline's run says" : voice ? `◆ ${nd(voice.sibling)} says` : 'You';
+        if (ev.role === 'user') out.push(`**${who}**${at}${ev.midTurn ? ' (during the turn, after its last step)' : ''}`, '', text, '');
         else if (ev.role === 'bg') out.push(`**Background result**${at}`, '', text, '');
         else if (ev.role === 'note') out.push(`*Note${at}:* ${nd(rawText.split('\n')[0]!)}`, ...(rawText.includes('\n') ? ['', block(rawText.split('\n').slice(1).join('\n'))] : []), '');
         else if (ev.role === 'view') for (const v of Array.isArray(ev.views) ? ev.views as { text?: unknown }[] : []) out.push(block(String(v.text ?? '')), '');
@@ -457,6 +474,7 @@ function eventLines(events: JournalEvent[], child: ((id: string) => JournalEvent
           if (text) out.push(`**Assistant**${at}`, '', text, '');
         }
         break;
+      }
       case 'step': out.push(`*Step${at}:* ${text}`, ''); break;
       case 'answer': out.push(`**Assistant**${at}`, '', text, ''); break;
       case 'ask-answer': out.push(`*Answer to the question${at}: ${nd(ev.by === 'none' ? 'no answer was given' : ev.by === 'stop' ? 'the asker was stopped' : `from the ${String(ev.by)}`)}*`, ''); break;
@@ -546,7 +564,7 @@ function eventLines(events: JournalEvent[], child: ((id: string) => JournalEvent
         if (ev.event === 'answered') { out.push(`*Subagent «${label}» answered*${at}`, ''); break; }
         out.push(ev.event === 'start'
           ? `*Subagent «${label}» started (${ev.by === 'person' ? 'by you' : 'by the model'})*${at}`
-          : `*Subagent «${label}» ${nd(outcomeWord(ev))}${typeof ev.stoppedBy === 'string' ? ` (${nd(stoppedByText(ev.stoppedBy))})` : ''}*${at}`, '');
+          : `*Subagent «${label}» ${nd(ev.asleep === true ? 'paused' : outcomeWord(ev))}${typeof ev.stoppedBy === 'string' ? ` (${nd(stoppedByText(ev.stoppedBy))})` : ''}*${at}`, '');
         // The subagent's own journal, folded where it began. A journal that split in a
         // fork holds the second half under the `end` line alone: that line, with no
         // `start` of the same id before it, folds the half its session holds.
@@ -554,18 +572,24 @@ function eventLines(events: JournalEvent[], child: ((id: string) => JournalEvent
         const opens = ev.event === 'start' ? !!id : ev.event === 'end' && !!id && !started.has(id);
         if (ev.event === 'start' && id) started.add(id);
         if (opens && child) {
-          const ended = ev.event === 'end' ? ev : events.find((e) => e.t === 'subagent' && e.event === 'end' && e.id === id);
+          // The fold's word is where the story ends: the LATER end row for the id — a
+          // paused-then-closed child folds as `closed`, never as the pause it was closed
+          // from. A pause that left the child asleep (`asleep` on its row) folds as
+          // `sleeping`; a force end keeps its own word. The end rows themselves are drawn
+          // as they were written, each act its own line.
+          const ended = ev.event === 'end' ? ev : events.filter((e) => e.t === 'subagent' && e.event === 'end' && e.id === id).at(-1);
+          const foldWord = ended ? (ended.asleep === true ? 'sleeping' : outcomeWord(ended)) : 'did not finish';
           const tooDeep = folding.has(id) || depth >= MAX_FOLD_DEPTH;
           const body = tooDeep ? null : child(id);
           if (tooDeep) out.push('*its journal is nested too deep to show*', '');
           else if (!body) out.push('*its journal is not there*', '');
-          else out.push('<details>', `<summary>${escapeHtml(`${typeof ev.agent === 'string' ? `@${ev.agent} · ` : ''}${String(ev.label ?? '')} · ${ended ? outcomeWord(ended) : 'did not finish'}`)}</summary>`, '', ...eventLines(body, child, new Set([...folding, id]), depth + 1), '</details>', '');
+          else out.push('<details>', `<summary>${escapeHtml(`${typeof ev.agent === 'string' ? `@${ev.agent} · ` : ''}${String(ev.label ?? '')} · ${foldWord}`)}</summary>`, '', ...eventLines(body, child, new Set([...folding, id]), depth + 1), '</details>', '');
         }
         break;
       }
       case 'task-start': out.push(`*Task «${nd(String(ev.label ?? ''))}» started from @${nd(String(ev.agent ?? ''))} (${ev.by === 'person' ? 'by you' : 'by the model'})*${at}`, ''); break;
       case 'skill-load': out.push(`*Skill «${nd(String(ev.name ?? ''))}» loaded ${ev.by === 'agent' ? 'by an agent' : 'by you'} (${nd(String(ev.source ?? ''))}, ${nd(String(ev.path ?? ''))}, content ${nd(String(ev.hash ?? '').slice(0, 12))})*${at}`, ''); break;
-      case 'task-end': out.push(`*${nd(String(ev.task ?? ''))} stopped (${nd(stoppedByText(String(ev.by ?? '')))})*${at}`, ''); break;
+      case 'task-end': out.push(`*${nd(String(ev.task ?? ''))} ${ev.asleep === true ? 'paused' : outcomeWord(ev)} (${nd(stoppedByText(String(ev.by ?? '')))})*${at}`, ''); break;
       case 'end': {
         if (typeof ev.cut === 'string' && ev.cut) out.push(`**Assistant**${at} (cut off)`, '', nd(ev.cut), '');
         const how = [ev.stopped ? `stopped (${nd(String(ev.stopped))})` : '', ev.looped ? (ev.channel === 'reasoning' ? 'stopped (the thinking ran away)' : 'stopped (the answer looped)') : '', ev.failed ? `failed: ${nd(String(ev.failed))}` : '', ev.roundLimit ? `stopped after ${ev.limitBy === 'tokens' ? `${String(ev.turnTokens)} tokens (ai.maxTurnTokens)` : `${String(ev.roundLimit)} rounds (ai.maxRounds)`} — no answer${ev.lastStep ? `; last step: ${nd(String(ev.lastStep))}` : ''}` : ''].filter(Boolean);

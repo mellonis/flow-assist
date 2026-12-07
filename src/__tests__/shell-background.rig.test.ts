@@ -526,7 +526,8 @@ test('the ends a closing conversation causes say nothing: the exit of the host l
   expect(bgApi(rig)).toEqual([]);
 });
 
-// A subagent as `startChild` makes one: `by: 'model'` is a non-staying one, `by: 'person'` stays.
+// A subagent as `startChild` makes one: `by` is who asked for it — 'model' or 'person' —
+// and `spawnedBy` records the caller.
 function subagentOf(rig: Rig, by: 'model' | 'person'): Conversation {
   const started = rig.conv.startChild({ kind: 'subagent', label: 'sub', prompt: 'p', by }, rig.conv.ensureSessionId());
   if (!('child' in started)) throw new Error(started.refused);
@@ -540,7 +541,7 @@ test('the end of a job goes to its owner and no further: a model-started subagen
   await anchor(rig);
   const seen = wakes(rig.conv);
   const sub = subagentOf(rig, 'model');
-  expect(sub.staying).toBe(false);
+  expect(sub.spawnedBy).toBe('model');
   const j = job(sub, 'echo sub-out');
   await j.wait(3000);
   await rig.until(() => sub.api.some((m) => m.role === 'bg'));

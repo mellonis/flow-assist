@@ -17,6 +17,18 @@ export interface ChildScheduleDeps {
 
 export type ChildScheduled = { refused: string } | { child: Conversation; label: string };
 
+// The sleeping cap: at most `SLEEPING_MAX` children of one conversation sleep at once —
+// a working child fills none of it. A start past it is refused, and the refusal names the
+// `close` that cleans up and the children to clean up: the host never drops a sleeping
+// context on a start nobody saw. Returned beside the `ai.subagentDepth` refusal (the
+// caller words the answer).
+export const SLEEPING_MAX = 8;
+export function sleepingCapRefusal(sleeping: readonly { label: string; key: string }[]): string | null {
+  if (sleeping.length < SLEEPING_MAX) return null;
+  const named = sleeping.map((s) => `«${s.label.replace(/[\s\p{Cc}]+/gu, ' ')}» ${s.key}`).join(', ');
+  return `Background start refused: ${sleeping.length} sleeping children already — end one with \`close\` (${named}).`;
+}
+
 export function scheduleChild(spec: ChildSpec, delayMs: number, deps: ChildScheduleDeps): ChildScheduled {
   const { slots } = deps;
   const label = spec.label;
@@ -34,9 +46,9 @@ export function scheduleChild(spec: ChildSpec, delayMs: number, deps: ChildSched
   if ('refused' in started) return { refused: started.refused };
   // The run and what is said of its end: the log, the toast. Shared by the slot a run is
   // admitted into and by a stop that takes a child out of the schedule before it began.
-  // `later`: a turn of a subagent that stays, after its first answer. Its answer goes up
-  // only when the turn read a child's result, and is toasted then as the first answer is;
-  // otherwise it stays in the subagent and only the log says it.
+  // `later`: a turn of a subagent that stays, after its first answer. Its answer rides up
+  // as the child's result (`landedIn` says where it went) and is toasted as the first
+  // answer is.
   const settle = async (go: () => Promise<ChildResult>, later: boolean): Promise<void> => {
     const failed = (msg: string) => {
       deps.showMessage?.(`⚠ ${label} failed: ${msg}`);
@@ -79,7 +91,9 @@ export function scheduleChild(spec: ChildSpec, delayMs: number, deps: ChildSched
   let phase: 'armed' | 'queued' | 'running' | 'idle' = 'armed';
   let dequeue: (() => boolean) | null = null;
   // What the slot runs when the child is admitted: the first run, then each later turn.
-  let turn = (): Promise<void> => settle(started.run, false);
+  // `skipped`: a pause settled the turn before it began — it runs the stop's report and
+  // sends nothing.
+  let turn = (skipped = false): Promise<void> => settle(() => started.run(skipped), false);
   // The message a child sent to itself to answer while its turn was still settling.
   let carried: { text: string; turn?: LaterTurn } | null = null;
   // Counted from the moment it is armed, so the chat's «N in background» shows a
@@ -108,7 +122,7 @@ export function scheduleChild(spec: ChildSpec, delayMs: number, deps: ChildSched
       started.fired();
     } else if (phase !== 'queued' || !dequeue?.()) return false;
     phase = 'running';
-    void turn();
+    void turn(true);
     return true;
   };
   // A message to a subagent that stays starts a turn of it: through the same slots as any
@@ -118,7 +132,7 @@ export function scheduleChild(spec: ChildSpec, delayMs: number, deps: ChildSched
   const begin = (text: string, laterTurn?: LaterTurn): void => {
     if (!again || started.child.closed) return;
     phase = 'queued';
-    turn = () => settle(() => again(text, laterTurn), true);
+    turn = (skipped = false) => settle(() => again(text, laterTurn, skipped), true);
     dequeue = slots.admit(async () => { phase = 'running'; await turn(); });
   };
   if (again) started.child.resume = (text, laterTurn) => { if (phase === 'running') carried = { text, turn: laterTurn }; else begin(text, laterTurn); };

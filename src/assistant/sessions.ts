@@ -55,7 +55,7 @@ import { moveStateFile, removeStateFile } from './state-file.js';
 import { realOf, within } from './shell.js';
 import { addCalls, callRun, readChange, readParts, type CallRun, type TurnPart } from './step.js';
 import type { ChangeView } from './diff.js';
-import type { TokenUsage } from './agent.js';
+import type { ChatMessage, TokenUsage } from './agent.js';
 import type { Outcome } from './conversation-types.js';
 import { OUTCOME_AT, outcomeInput } from './outcome.js';
 import type { PromiseItem } from './plan.js';
@@ -78,6 +78,35 @@ export const SESSION_VERSION = 1;
 // one that runs none.
 export const KEEP_MESSAGES = 400;
 export const KEEP_SESSIONS = 50;
+
+// A message waiting in a saved child's queue (`Queued` as the live queue keeps it): the
+// words and WHO wrote them — the wake reads the line under that author's frame, and a
+// sibling's stays that child's words. `hold` is deliberately not persisted: the wake drains
+// one entry per turn whatever the hold was.
+export type SavedQueued = { text: string; by: 'person' | 'model' | { sibling: string } };
+
+// A child asleep under its session (`Session.children`), as the file keeps it: what it
+// was started to do, who started it, the model history of its work — the same message
+// shape the session's own `api` keeps (`ChatMessage`) — the messages waiting in its
+// queue, and its own SLEEPING subtree one shape down (`children`). Only a sleeping child
+// (its whole subtree asleep) is saved; one whose subtree runs is mid-work state and no
+// file claims it (./conversation-session.ts, `savedChildren`).
+export interface SavedChild {
+  // Record-only: kept to correlate the row with the journal and frames the child wrote;
+  // keys are per-process, and a rebuilt child takes a fresh live key.
+  key: string;
+  label: string;
+  kind: 'task' | 'subagent';
+  by: 'model' | 'person';
+  task: string;
+  model?: string;
+  // The subagent's own journal file id (session-paths.ts): a rebuilt child's lines follow
+  // its record where it lies. Absent for a task (its lines go to the journal above).
+  subJournalId?: string;
+  queue: SavedQueued[];
+  messages: ChatMessage[];
+  children?: SavedChild[];
+}
 
 export interface Session {
   version: number;
@@ -106,6 +135,10 @@ export interface Session {
   // delivery's stamp. Additive like `promises`: absent in older sessions, `version`
   // stays 1.
   verdicts?: RecordedVerdict[];
+  // The children asleep under this session, in the order they started, saved only when
+  // every one of them sleeps (./conversation-session.ts, `savedChildren`) and rebuilt at
+  // the next open. Additive like `outcome`: absent in older sessions, `version` stays 1.
+  children?: SavedChild[];
   usage: TokenUsage | null;
   prompts: string[];                   // ↑/↓ history of the field
   draft: string;                       // what was typed and not sent
@@ -323,6 +356,16 @@ export function sessionFingerprint(dir: string, id: string): SessionFingerprint 
 export const sessionFingerprintsEqual = (a: SessionFingerprint, b: SessionFingerprint): boolean =>
   a.rev === b.rev && a.mtimeMs === b.mtimeMs && a.size === b.size;
 
+// A saved child's history is bounded as the session's own is, at every level of the tree
+// (`trimHistory`); its queue, label and journal id ride whole.
+function boundChild(ch: SavedChild): SavedChild {
+  return {
+    ...ch,
+    messages: trimHistory(ch.messages as unknown as Record<string, unknown>[]) as unknown as SavedChild['messages'],
+    ...(ch.children?.length ? { children: ch.children.map(boundChild) } : {}),
+  };
+}
+
 // Returns the fingerprint this save was written with — rev is always the disk's
 // previous rev + 1 regardless of what `s.rev` held coming in (rev is this
 // function's own counter, not the caller's to set), and mtimeMs/size are read back
@@ -339,6 +382,8 @@ export function saveSession(dir: string, s: Session): SessionFingerprint {
     // `live` is the half-written text of a round in progress — not a message yet.
     messages: trimScreen(s.messages).map(({ live: _live, liveQuiet: _quiet, ...m }) => m),
     api: trimHistory(s.api),
+    // A child's history at every level of its tree; its queue and label ride whole.
+    ...(s.children?.length ? { children: s.children.map(boundChild) } : {}),
   };
   const tmp = `${file}.${process.pid}.tmp`;
   // Nothing is written with a known secret in it (./secrets.ts) — the backstop behind
@@ -432,6 +477,57 @@ export function normalizeParts(messages: unknown[]): Record<string, unknown>[] {
   });
 }
 
+// A queued entry as the file keeps it (`SavedQueued`): `{ text, by }` as the live queue
+// keeps it, or the bare string an older file wrote (what its reader made of it: the
+// person's words). `by === 'model'` reads `model`, a `{ sibling }` keeps its sender under
+// that child's own frame, EVERYTHING else reads `person` — mirroring the live drain's own
+// frame choice and the narrow ownership note below. The sibling shape is what keeps a
+// sibling's words off the person's frame on the wake; an unknown word still person-frames
+// (a hand-edited file is the standing "stops the accident, not the forger" caveat).
+const queuedRead = (v: unknown): SavedQueued | null => {
+  if (typeof v === 'string') return { text: v, by: 'person' };
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.text !== 'string') return null;
+  if (o.by === 'model') return { text: o.text, by: 'model' };
+  const sib = o.by && typeof o.by === 'object' && !Array.isArray(o.by) ? (o.by as { sibling?: unknown }).sibling : undefined;
+  return { text: o.text, by: typeof sib === 'string' ? { sibling: sib } : 'person' };
+};
+
+// A saved child as the file keeps it (`SavedChild`), one level of the tree at a time: a
+// reader checks every field on the way in so a hand edit or a future host's file never
+// reaches a conversation as a child it cannot start. An entry that is not an object with
+// a label and a task is dropped rather than breaking the session; a `by` that is not
+// `model` reads `person`, the narrower ownership; a `subJournalId` that is not an id
+// reads absent (the child starts a file of its own); a label keeps its every character (a
+// newline in it is one field of the file, never a second row).
+export const childRead = (v: unknown): SavedChild | null => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.label !== 'string' || typeof o.task !== 'string') return null;
+  const kind = o.kind === 'task' ? 'task' : o.kind === 'subagent' ? 'subagent' : null;
+  if (!kind) return null;
+  const kids = childrenRead(o.children);
+  return {
+    key: typeof o.key === 'string' ? o.key : '',
+    label: o.label,
+    kind,
+    by: o.by === 'model' ? 'model' : 'person',
+    task: o.task,
+    ...(typeof o.model === 'string' && o.model ? { model: o.model } : {}),
+    ...(typeof o.subJournalId === 'string' && ID.test(o.subJournalId) ? { subJournalId: o.subJournalId } : {}),
+    queue: (Array.isArray(o.queue) ? o.queue : []).map(queuedRead).filter((q): q is SavedQueued => q !== null),
+    messages: (Array.isArray(o.messages) ? o.messages : []).filter(
+      (m): m is ChatMessage => !!m && typeof m === 'object' && !Array.isArray(m),
+    ),
+    ...(kids?.length ? { children: kids } : {}),
+  };
+};
+const childrenRead = (v: unknown): SavedChild[] | undefined => {
+  const rows = (Array.isArray(v) ? v : []).map(childRead).filter((c): c is SavedChild => c !== null);
+  return rows.length ? rows : undefined;
+};
+
 export function loadSession(dir: string, id: string): Session | null {
   try {
     const s = JSON.parse(fs.readFileSync(fileOf(dir, id), 'utf8')) as Session;
@@ -443,6 +539,7 @@ export function loadSession(dir: string, id: string): Session | null {
       plan: Array.isArray(s.plan) ? s.plan : [],
       promises: Array.isArray(s.promises) ? s.promises : undefined,
       verdicts: Array.isArray(s.verdicts) ? s.verdicts : undefined,
+      children: childrenRead((s as { children?: unknown }).children),
       outcome: outcomeRead(s.outcome),
       usage: s.usage ?? null,
       prompts: Array.isArray(s.prompts) ? s.prompts.map(String) : [],

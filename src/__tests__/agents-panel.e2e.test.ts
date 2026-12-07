@@ -71,7 +71,7 @@ test('/agents with nothing to show says so, and Esc closes it', async () => {
   ui.app.unmount();
 });
 
-test('/agents lists live nodes in tree order with their time (a subagent that answered among them, idle) and then the ended ones; x on an ended row is refused', async () => {
+test('/agents lists live nodes in tree order with their time (a subagent that answered among them, sleeping), and a stopped one stays among them', async () => {
   const { children: [outer, inner, other], ui } = await boot([
     { mark: 'OUTER', script: [[{ hold: true as const }, { tool: 'subagent', args: { task: 'INNER work', label: 'inner' } }], [{ hold: true as const }, { text: 'outer settled' }]] },
     { mark: 'INNER' },
@@ -91,20 +91,25 @@ test('/agents lists live nodes in tree order with their time (a subagent that an
   expect(at('inner (task)')).toBeLessThan(at('other-go'));
   expect(rows[at('inner (task)')]!.indexOf('inner')).toBe(rows[at('outer-go')]!.indexOf('outer-go') + 2);
   expect(rows[at('other-go')]).toMatch(/(<1s|\d+s)/);
-  // A subagent that answered stays among the live ones, idle; stopped, it moves below them.
+  // A subagent that answered stays among the live ones, sleeping; stopped, it sleeps there —
+  // its row stays where the tree has it.
   other!.release();
-  await settleUntil(() => rowsOf(ui).some((r) => /other-go.*idle/.test(r)));
+  await settleUntil(() => rowsOf(ui).some((r) => /other-go.*sleeping/.test(r)));
   await ui.press('down'); await ui.press('down'); await ui.press('down');
   await ui.press('x');
   expect(frameOf(ui)).toContain('stop other-go? y yes · n no');
   await ui.press('y');
-  await settleUntil(() => rowsOf(ui).some((r) => /other-go.*stopped/.test(r)));
+  await settle(6);
   const after = rowsOf(ui);
-  expect(after.findIndex((r) => /other-go.*stopped/.test(r))).toBeGreaterThan(after.findIndex((r) => r.includes('inner (task)')));
+  expect(after.some((r) => /other-go.*sleeping/.test(r))).toBe(true);
+  expect(after.some((r) => /other-go.*stopped/.test(r))).toBe(false);
+  expect(after.findIndex((r) => r.includes('other-go'))).toBe(at('other-go'));
+  // A stopped node is still a live row: x asks again and n keeps it. (X's refusal on a
+  // row of a node that ENDED comes with the close lifecycle's ended rows.)
   await ui.press('down'); await ui.press('down'); await ui.press('down');
   await ui.press('x');
-  await settleUntil(() => frameOf(ui).includes('nothing to stop'));
-  expect(frameOf(ui)).toContain('nothing to stop');
+  expect(frameOf(ui)).toContain('stop other-go? y yes · n no');
+  await ui.press('n');
   expect(frameOf(ui)).not.toContain('y yes · n no');
   inner!.release();
   await ui.press('escape');
@@ -187,7 +192,7 @@ test('with a child waiting for a y/n and /agents open, y answers nothing and the
   ui.app.unmount();
 });
 
-test('in /agents the question about a node that goes idle stays: y ends it, and the hint and x come back', async () => {
+test('in /agents the question about a node that goes idle stays: y pauses it, and the hint and x come back', async () => {
   const { children: [a, b], ui } = await boot([{ mark: 'AAA' }, { mark: 'BBB' }]);
   await ask(ui, '/subagent AAA go');
   await ask(ui, '/subagent BBB go');
@@ -197,14 +202,19 @@ test('in /agents the question about a node that goes idle stays: y ends it, and 
   await ui.press('x');
   expect(frameOf(ui)).toContain('stop aaa-go? y yes · n no');
   a!.release();
-  await settleUntil(() => rowsOf(ui).some((r) => /aaa-go.*idle/.test(r)) || frameOf(ui).includes('stop aaa-go? y yes'));
+  await settleUntil(() => rowsOf(ui).some((r) => /aaa-go.*sleeping/.test(r)) || frameOf(ui).includes('stop aaa-go? y yes'));
   await settle(6);
   expect(frameOf(ui)).toContain('stop aaa-go? y yes · n no');
   await ui.press('y');
-  await settleUntil(() => rowsOf(ui).some((r) => /aaa-go.*stopped/.test(r)));
+  // The stop pauses the node where it stands: its row stays a live one, and the question
+  // is answered and gone.
+  await settle(6);
+  expect(rowsOf(ui).some((r) => /aaa-go.*sleeping/.test(r))).toBe(true);
+  expect(rowsOf(ui).some((r) => /aaa-go.*stopped/.test(r))).toBe(false);
   expect(frameOf(ui)).not.toContain('y yes · n no');
   expect(frameOf(ui)).toContain('x stop');
-  await ui.press('up');
+  // The cursor's row is its own again after the pause: down names the node below it.
+  await ui.press('down');
   await ui.press('x');
   expect(frameOf(ui)).toContain('stop bbb-go? y yes · n no');
   await ui.press('n');
@@ -212,7 +222,7 @@ test('in /agents the question about a node that goes idle stays: y ends it, and 
   ui.app.unmount();
 });
 
-test('in /agents the question about a task that has ended is dropped: the hint and x come back', async () => {
+test('in /agents the question about a task that goes idle stands: y pauses it, and the hint and x come back', async () => {
   const { children: [t, b], ui } = await boot([{ mark: 'TSKA' }, { mark: 'BBB' }], { main: [[{ tool: 'subagent', args: { task: 'TSKA go', label: 'tska-go' } }], [{ text: 'started' }]] });
   await ask(ui, 'run it');
   await ask(ui, '/subagent BBB go');
@@ -222,35 +232,44 @@ test('in /agents the question about a task that has ended is dropped: the hint a
   await ui.press('x');
   expect(frameOf(ui)).toContain('stop tska-go');
   t!.release();
-  await settleUntil(() => rowsOf(ui).some((r) => /tska-go.*done/.test(r)));
+  // The task sleeps after its answer and stays a live row: the question drawn over its
+  // row stands while nobody ends the node.
+  await settle(6);
+  expect(frameOf(ui)).toContain('stop tska-go');
+  expect(frameOf(ui)).toContain('y yes · n no');
+  await ui.press('y');
+  await settleUntil(() => rowsOf(ui).some((r) => /tska-go.*(sleeping|answered)/.test(r)));
   expect(frameOf(ui)).not.toContain('y yes · n no');
   expect(frameOf(ui)).toContain('x stop');
   b!.release();
   ui.app.unmount();
 });
 
-test("an ended child's /agents row and /subagent line draw the duration and tokens its end reported", async () => {
+test("a child that sleeps after its run draws its /agents row and its /subagent line with its state", async () => {
   const { children: [t], ui } = await boot(
     [{ mark: 'TSKB', usage: { prompt_tokens: 40, completion_tokens: 2 }, script: [[{ hold: true as const }, { text: 'tskb settled' }]] }],
     { main: [[{ tool: 'subagent', args: { task: 'TSKB go', label: 'tskb-go' } }], [{ text: 'started' }]] },
   );
   await ask(ui, 'run it');
   await settleUntil(() => t!.held);
-  // The turn's clock runs while the child is held, so its end reports seconds: the drawn
-  // row reads a whole second and the tokens the end counted, never the `<1s` and the
-  // empty count of a fabricated zero.
+  // The turn runs while the child is held: its run has time and tokens on the clock.
   await new Promise((r) => setTimeout(r, 1_200));
   t!.release();
   await settleUntil(() => !t!.held);
   await ask(ui, '/agents');
   await settleUntil(() => panelOpen(ui) && rowsOf(ui).some((r) => /tskb-go \(task\)/.test(r)));
   const row = rowsOf(ui).find((r) => /tskb-go \(task\)/.test(r))!;
-  expect(row).toMatch(/done · \d+s · 42 tokens/);
+  // The task sleeps with its answer and stays a live row: its detail is its state and
+  // nothing invented — the duration and the tokens an END reports draw on an ended row,
+  // and the ended ones come with the close lifecycle.
+  expect(row).toMatch(/(sleeping|answered)/);
+  expect(row).not.toContain('done ·');
   expect(row).not.toContain('<1s');
+  expect(row).not.toContain('tokens');
   await ui.press('escape');
   await ask(ui, '/subagent');
   await settleUntil(() => frameOf(ui).includes('tskb-go (task) ·'));
-  expect(frameOf(ui).split('\n').join(' ')).toMatch(/tskb-go \(task\) · done · \d+s · 42 tokens/);
+  expect(frameOf(ui).split('\n').join(' ')).toMatch(/tskb-go \(task\) · (sleeping|answered)/);
   ui.app.unmount();
 });
 

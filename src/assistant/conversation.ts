@@ -6,6 +6,7 @@ import { ReactionPolicy } from './agent-rules.js';
 import { askShown, askStart, askTime, newAskIdentity, newAskStamp, type AskIdentity, type AskQuestion, type AskState } from './ask.js';
 import type { AutoMode } from './auto.js';
 import { btwAnswer, btwCutHolds, btwCutMark, btwMode, btwTimeoutError, btwWrap, cleanCutApi, closeOpenTurn, BTW_CLOSED_ERROR, BTW_TIMEOUT_MS, type BtwCut } from './btw.js';
+import { sleepingCapRefusal } from './child-schedule.js';
 import { childPolicy, type ConfirmPolicy } from './confirm-policy.js';
 import { readContext, type ContextReading } from './context-meter.js';
 import { dataUrl, imageLimits, imagesInText, readImageData, type ImageRef, type LoadedOk, type ResolvedImage } from './images.js';
@@ -39,7 +40,7 @@ import type { ViewRecord } from './views.js';
 import type { ToolDef } from '../loader/tools.js';
 import { workspaceFor } from './workspace.js';
 import { asBackgroundWork, asConversationWork, asForegroundWork, outsideWork, workOwner } from '../runtime/background-work.js';
-import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, pluginItem, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type InteractiveRun, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type SendOptions, type TurnEnd, type TreeNode, type ViewPort, type WriteOrigin } from './conversation-types.js';
+import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, pluginItem, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type InteractiveRun, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type ReceiveFrom, type SendOptions, type TurnEnd, type TreeNode, type ViewPort, type WriteOrigin } from './conversation-types.js';
 import { outcomeInput } from './outcome.js';
 import { verdictOf, type RecordedVerdict } from './reviews.js';
 import {
@@ -136,10 +137,14 @@ export class Conversation {
   // and what takes it out of the schedule before its run began (true when it did).
   delayedUntil: number | null = null;
   leaveSchedule: (() => boolean) | null = null;
-  // `stopSubtree` was called: the child's run, if it has not begun, sends nothing.
-  private stopRequested = false;
-  // A subagent the person started stays after its answer, between turns idle, until it is
-  // stopped, its conversation is cleared or the process exits (set by `startChild`). `task`
+  // Who paused this conversation's tree last, as `stopSubtree` was told: the actor a run
+  // the pause aborted names in its stop line (`stoppedBy`). A run reads it only where a
+  // stop ended the run; a plain `stop` of one turn leaves it as it was and the stop line
+  // reads `person`.
+  private pausedBy: StoppedBy | null = null;
+  // A started child stays after its answer: it sleeps between turns, holds no slot, and
+  // ends only when its subtree is closed or the process exits (set by `startChild`). A
+  // pause puts it to sleep the same way, with what it had said delivered. `task`
   // is the task it was given: it rides the system prompt of every turn, whatever the person
   // says later. `resume` starts a later turn on a message through the schedule.
   staying = false;
@@ -681,14 +686,14 @@ export class Conversation {
   // a question dismissed; a session left while it works is kept by the registry and
   // closed only once it is quiescent. The tasks it started are stopped only by /clear
   // and by a stop from its own parent (`stopChildren`); a task that ends hands the ones
-  // still live to its parent (`handChildrenUp`); a park of a session has no
-  // children left (a session with any live child, an idle subagent included, is not put
-  // away), and an exit leaves the rest running. Work still in flight afterwards writes its journal
+  // still live to its parent (`handChildrenUp`); a park of a session leaves its sleeping
+  // children with it — saved under its state file and rebuilt at the next open
+  // (./conversation-session.ts) — and an exit leaves the rest running. Work still in flight afterwards writes its journal
   // lines where it happened and nothing else: the object draws nothing more (no
   // listeners), saves nothing (`persist`, `save`) and holds no timer. The save and the
   // lock's release come first, from whoever closes it: the chat for /clear, the
   // registry's `park` for a session left.
-  close(reason: CloseReason, by: StoppedBy = 'clear'): void {
+  close(reason: CloseReason, by: StoppedBy = 'clear', ended: 'stopped' | 'closed' = 'stopped'): void {
     if (this.isClosed) return;
     this.closeReason = reason;
     // A `/btw` ask still running is interrupted with the conversation: its request is
@@ -704,8 +709,10 @@ export class Conversation {
     if (reason !== 'clear' && reason !== 'parent' && reason !== 'exit') this.settleAsksTo(this);
     if (reason === 'clear') { this.ended = []; this.endedJobs = []; this.unreadJobs.clear(); this.landedEnds.clear(); }
     // The children it started are stopped and a pending y/n declined first, so their
-    // closing lines precede this conversation's own closing `end`.
-    if (reason === 'clear' || reason === 'parent') this.stopChildren(by);
+    // closing lines precede this conversation's own closing `end`. `ended` says how the
+    // subtree's end lines read: `stopped` (the force paths), `closed` (the `close` verb —
+    // an end, never read as the pause a stop leaves).
+    if (reason === 'clear' || reason === 'parent') this.stopChildren(by, ended);
     else if (reason === 'park' && this.parent) this.handChildrenUp();
     // Its background shells end with it: SIGTERM then SIGKILL for a clear or a stop, SIGKILL
     // at once for an exit (nothing waits for a grace period there). A subagent that ends on
@@ -722,7 +729,7 @@ export class Conversation {
     }
     // A child stopped with its conversation says so in its session's journal, which its
     // own filtered route would not carry.
-    if (reason === 'parent') this.journalStopped(by);
+    if (reason === 'parent') this.journalStopped(by, ended);
     this.dismissQuestion();
     this.isClosed = true;
     if (this.liveTimer) { clearTimeout(this.liveTimer); this.liveTimer = null; }
@@ -740,15 +747,18 @@ export class Conversation {
     this.port = null;
   }
 
-  // The line a child that stops without finishing leaves in its parent's journal, through
+  // The line a child that ends without finishing leaves in its parent's journal, through
   // its route's `raw`: a task's `task-end`, a subagent's `subagent` end. `by` is what
-  // stopped it: `clear` (its session was cleared), `exit`, or `person` (the person stopped
-  // it, or the child it was closed with).
-  journalStopped(by: StoppedBy): void {
+  // ended it: `clear` (its session was cleared), `exit`, `person` (the person stopped it,
+  // or the child it was closed with), or `model`. `word` is how it ended: `stopped` (a
+  // forced end — the subtree that stopped with it) or `closed` (the `close` verb: an
+  // end, nothing reaches it afterwards). A pause writes its own row where its run
+  // settles (`run`/`again`), carrying `asleep` so the export words the sleeper right.
+  journalStopped(by: StoppedBy, word: 'stopped' | 'closed' = 'stopped'): void {
     if (this.kind === 'subagent') {
-      this.journalRoute?.about({ t: 'subagent', label: this.label, by: this.spawnedBy ?? 'model', event: 'end', outcome: 'stopped', ...(this.subJournalId ? { id: this.subJournalId } : {}), stoppedBy: by });
+      this.journalRoute?.about({ t: 'subagent', label: this.label, by: this.spawnedBy ?? 'model', event: 'end', outcome: word, ...(this.subJournalId ? { id: this.subJournalId } : {}), stoppedBy: by });
       if (this.subJournalId) closeOwnFile(this, by);
-    } else this.journalRoute?.about({ t: 'task-end', task: this.label, outcome: 'stopped', by });
+    } else this.journalRoute?.about({ t: 'task-end', task: this.label, outcome: word, by });
   }
 
   // The children whose result came in here, oldest first (at most twenty).
@@ -758,7 +768,7 @@ export class Conversation {
   runningChildren(): RunningChild[] {
     return [...this.children].map((c): RunningChild => {
       const s = this.childState(c);
-      return { label: c.label, kind: c.kind as RunningChild['kind'], ...s };
+      return { key: c.key, label: c.label, kind: c.kind as RunningChild['kind'], ...s };
     });
   }
   // What a child of this conversation is doing: the one rule the listing and the tree share.
@@ -878,26 +888,65 @@ export class Conversation {
     this.ended = [...this.ended, e].slice(-MAX_ENDED);
   }
 
-  // The person stops this child and everything it started. Its own turn is aborted and its
-  // result — the text it had — is delivered once; every child of its own is closed with
-  // `'parent'` and delivers nothing; one that has not begun (waiting on its delay or for a
-  // slot) leaves the schedule and sends nothing. false when it was stopped already or is
-  // closed. `glyph` names the key, as `stop` does.
-  stopSubtree(glyph: string): boolean {
-    if (this.closed || this.stopRequested) return false;
-    this.stopRequested = true;
-    // The children it started and its own pending y/n go first, so their lines precede
-    // the closing `end` of its file; that line is written before the abort, which would
-    // end the turn in the stop key's name.
-    this.stopChildren('person');
-    this.killJobs('person');
+  // This child and everything it started pause where they stand: every running turn of the
+  // subtree is aborted and its run reports once — its partial, as `<label> stopped: …` —
+  // and every node sleeps with what it had said; nothing closes. A node already asleep is
+  // left as it is, and what waits in its queue rides its next wake. `glyph` names the key
+  // (`stop`), `by` who made the stop: the actor the pause's stop lines name. false only
+  // for a conversation that has closed.
+  stopSubtree(glyph: string, by: StoppedBy = 'person'): boolean {
+    if (this.closed) return false;
+    // Only a node that actually has a turn to abort or a schedule to leave records who
+    // stopped it; a no-op pause leaves `pausedBy` as it was, so a later `run`/`again`
+    // report does not attribute an unrelated stop to the wrong actor. `delayedUntil` is
+    // no test for this — a delay that has elapsed leaves it set — the leave is: it runs
+    // the skip's report at once, so the actor is stamped before it and taken back when
+    // there was no schedule to leave at all.
+    if (this.canStop()) this.pausedBy = by;
+    for (const child of [...this.children]) child.stopSubtree(glyph, by);
+    this.killJobs(by);
     if (this.canStop() && this.confirm) this.answerConfirm(false, 'stop');
     if (this.canStop() && this.parentAsk) this.answerParentAsk('', 'stop');
-    if (this.subJournalId) closeOwnFile(this, 'person');
-    // A subagent between its turns has nothing to abort: stopping it ends it.
-    if (this.idle) { this.endIdle(); return true; }
-    if (!this.stop(glyph)) this.leaveSchedule?.();
+    // A node with no turn to abort sleeps here and its schedule settles at once; one
+    // mid-turn sleeps when its aborted run reaches its end (`run`/`again`).
+    if (!this.stop(glyph)) {
+      this.rest();
+      const before = this.pausedBy;
+      this.pausedBy = by;
+      if (!this.leaveSchedule?.()) this.pausedBy = before;
+    }
     return true;
+  }
+
+  // This conversation and everything it started END together — the `close` verb: the
+  // subtree closes, its end lines say `closed`, and nothing reaches it afterwards (a
+  // message is refused, a wake never starts). Refused while a turn runs anywhere in the
+  // subtree, naming the node that works (`«label» is working — stop it first`) — and the
+  // guard reads the whole subtree before the first close, so a grandchild that starts
+  // working in the same moment can never leave a half-closed tree. "Runs" spans the
+  // run's whole life (`canStop() || inTurn`): a run still unwinding after its abort
+  // still owes its kept partial, and a close there refuses until that report has landed.
+  // A run too stuck to unwind keeps refusing the close — the person's force paths end
+  // it. The one window the guard cannot see is the microtask between a turn's end and
+  // its run's report; a pause's report is owed there too (`run`/`again` deliver it) and
+  // is never dropped. A child still armed or queued in the schedule never starts behind
+  // the close: its timer and its slot go with its `stopChildren`, and a queued message
+  // dies with the conversation it waited in — no row, no journal line.
+  closeSubtree(by: StoppedBy = 'model'): { closed: true } | { refused: string } {
+    const at = (label: string) => label.replace(/[\s\p{Cc}]+/gu, ' ');
+    const working = [this, ...this.descendants()].find((n) => n.canStop() || n.inTurn);
+    if (working) return { refused: `«${at(working.label)}» is working — stop it first` };
+    // One close closes the tree: `stopChildren` closes every descendant with this one.
+    this.close('parent', by, 'closed');
+    this.release({ node: this.key, label: this.label, kind: this.kind as ChildSpec['kind'], outcome: 'closed' });
+    return { closed: true };
+  }
+  // The live descendants of this conversation, depth first, the children of each in the
+  // order they started.
+  private descendants(): Conversation[] {
+    const out: Conversation[] = [];
+    for (const child of this.children) { out.push(child); out.push(...child.descendants()); }
+    return out;
   }
 
   // ── a subagent the person started, between its turns
@@ -944,45 +993,57 @@ export class Conversation {
     this.parent?.treeChanged(this.parent);
   }
   // The next message that waits for this subagent's turn to end, else null; the queue is
-  // the person's, filled by `receive` while it works.
-  takeQueued(): string | null {
+  // filled by `receive` while it works (the person's words, or a parent model's), and a
+  // pause leaves it be — what waited rides the next wake and never starts one.
+  takeQueued(): Queued | null {
     const next = this.queue.shift();
     if (!next) return null;
     this.syncQueue();
-    return next.text;
+    return next;
   }
   // A message written into this conversation from outside this process. A SESSION takes the
   // person's words: idle → a turn, working → the person's queue (the chat's own ⏎ boundary
   // policy). A voice that is not the person's is refused here — outside data has `post`,
   // whose frame says whose words they are not — and a closed session takes nothing.
   // `started`: it was idle, and a turn begins; `queued`: it works, and the text reaches it
-  // at its next boundary; otherwise why it takes nothing. A subagent's later turn is the
-  // same verb, with no outside origin.
-  receive(text: string, origin: WriteOrigin = 'person'): { sent: 'started' | 'queued' } | { refused: string } {
+  // at its next boundary; otherwise why it takes nothing. A child takes the person's words
+  // as theirs and its parent model's as the model's (`'model'`, delivered `steered` with
+  // the frame naming the model as the author — never the person's); a `{ sibling }` writer
+  // is another child of that model, whose words arrive under its own frame
+  // (`«<label>» says: …`, `frameSteered`) and never read as the person's. Every other
+  // voice is outside data and is refused here (`WriteOrigin` keeps its refusals).
+  receive(text: string, from: ReceiveFrom | WriteOrigin = 'person'): { sent: 'started' | 'queued' } | { refused: string } {
     const q = text.trim();
     if (!q) return { refused: 'nothing to send' };
     if (this.kind === 'session') {
-      if (this.isClosed || this.stopRequested) return { refused: 'the session has stopped' };
-      if (origin === 'model-shell') return { refused: 'a model-run process cannot write as the person — post the data instead' };
-      if (origin !== 'person') return { refused: 'only the person resumes a session — post outside data instead' };
+      if (this.isClosed) return { refused: 'the session has stopped' };
+      if (from === 'model-shell') return { refused: 'a model-run process cannot write as the person — post the data instead' };
+      if (from !== 'person') return { refused: 'only the person resumes a session — post outside data instead' };
       // The record says which origin wrote, and what happened to the write: a queued one
       // says so, and nothing is written before the queue or the turn has taken it.
       if (this.busy) {
         this.enqueue(q);
-        this.noteRow(`asked to resume from outside (origin: ${origin}) — queued`);
+        this.noteRow(`asked to resume from outside (origin: ${from}) — queued`);
         return { sent: 'queued' };
       }
       void this.send(q);
-      this.noteRow(`asked to resume from outside (origin: ${origin})`);
+      this.noteRow(`asked to resume from outside (origin: ${from})`);
       return { sent: 'started' };
     }
-    if (!this.staying) return { refused: `${this.label} takes no messages — only a subagent you started does` };
-    if (this.isClosed || this.stopRequested) return { refused: `${this.label} has stopped` };
-    if (!this.idleNow) { this.enqueue(q); return { sent: 'queued' }; }
+    if (!this.staying) return { refused: `${this.label} takes no messages — only a started child does` };
+    if (this.isClosed) return { refused: `${this.label} is closed — it takes no more messages` };
+    const sender = typeof from === 'object' && from !== null ? from : null;
+    if (!sender && from !== 'person' && from !== 'model') return { refused: 'outside data is posted to a session — a child takes the person\'s words or its parent model\'s' };
+    if (from === 'model' && this.spawnedBy !== 'model') return { refused: `the model does not tell ${this.label} — the person started it` };
+    // The words go out in their writer's voice: the model's `steered` with the frame naming
+    // the model as the author, a sibling's `steered` under its own `«<label>» says: …` —
+    // the person's words alone go as their own, with nothing around them.
+    const opts = from === 'model' ? { steered: true, origin: 'model' as const } : sender ? { steered: true, from: sender } : undefined;
+    if (!this.idleNow) { this.enqueue(q, sender ?? (from === 'model' ? 'model' : 'person')); return { sent: 'queued' }; }
     if (!this.resume) return { refused: `${this.label} cannot start a turn` };
     this.idleNow = false;
     this.parent?.treeChanged(this.parent);
-    this.resume(q);
+    this.resume(q, opts ? { options: opts } : undefined);
     return { sent: 'started' };
   }
 
@@ -993,24 +1054,13 @@ export class Conversation {
   post(text: string, origin: WriteOrigin = 'plugin'): { ok: true } | { refused: string } {
     const q = text.trim();
     if (!q) return { refused: 'nothing to post' };
-    if (this.isClosed || this.stopRequested) return { refused: 'the session has stopped' };
+    if (this.isClosed) return { refused: 'the session has stopped' };
     if (origin === 'model-shell') return { refused: 'a model-run process cannot write into a session' };
     if (origin !== 'plugin') return { refused: "outside data is posted by a plugin — resume writes the person's words" };
     this.deliver(pluginItem(q));
     // Only once the inbox has taken it: a refusal leaves no claim of a write.
     this.noteRow(`posted from outside (origin: ${origin})`);
     return { ok: true };
-  }
-  // The end of an idle subagent: the parent's journal says it was stopped by the person,
-  // its file is closed, and its row is gone.
-  private endIdle(): void {
-    this.journalStopped('person');
-    // What waits in the inbox lands as rows first, so the journal and export keep it.
-    this.landInbox();
-    this.close('park');
-    // Its own run reported nothing to count here: the record says how it ended, and what
-    // it cost is where its runs said it.
-    this.release({ node: this.key, label: this.label, kind: this.kind as EndedChild['kind'], outcome: 'stopped' });
   }
   // The conversation that started this one stops counting it; `ended` is what it remembers.
   private release(ended: EndedChild | null): void {
@@ -1030,13 +1080,14 @@ export class Conversation {
 
   // Every child still counted is stopped (`'parent'`); one still waiting on its delay has
   // its timer cleared and its count disarmed here — a timer that fired was disarmed when
-  // it fired, and the run of a task already started frees its own slot.
-  private stopChildren(by: StoppedBy): void {
+  // it fired, and the run of a task already started frees its own slot. `ended` is the
+  // word their end lines say (a close is `closed`, never the pause's `stopped`).
+  private stopChildren(by: StoppedBy, ended: 'stopped' | 'closed' = 'stopped'): void {
     if (!this.children.size) return;
     for (const child of [...this.children]) {
       const timer = this.childTimers.get(child);
       if (timer !== undefined) { clearTimeout(timer); this.deps.children?.disarm(timer); }
-      child.close('parent', by);
+      child.close('parent', by, ended);
     }
     this.children.clear();
     this.childTimers.clear();
@@ -1176,15 +1227,14 @@ export class Conversation {
     const killedBy = s.state === 'killed' ? s.by : null;
     if (killedBy === 'exit' || killedBy === 'clear' || killedBy === 'parent') return;
     // To the owner itself, never re-routed: the conversation that holds the job is the one
-    // that can read and end it. A subagent that stays reads it in its next turn. One that
-    // does not stay never reads it: an inbox never lands inside its turn, and at the end of
-    // its run what waits lands as rows and the subagent closes, killing its jobs. The
-    // person's toast tells (`tellJobEnd`).
+    // that can read and end it. A subagent the person started reads it in its next turn
+    // (its wake rule above); one the model started never wakes itself with it — the end
+    // lands as rows. The person's toast tells (`tellJobEnd`).
     const to = this;
     const quiet = killedBy !== null && killedBy !== 'signal';
     to.deliver({
       kind: 'result', from: { key: job.id, label: job.id, what: 'shell' }, text: jobEndText(job), quiet,
-      wake: job.by === 'model' && (to.kind === 'session' || to.staying), job: { id: job.id, command: job.command, lines: job.lines },
+      wake: job.by === 'model' && (to.kind === 'session' || (to.spawnedBy ?? 'model') === 'person'), job: { id: job.id, command: job.command, lines: job.lines },
     });
   }
   // The last twenty jobs that ended here, oldest first.
@@ -1368,14 +1418,26 @@ export class Conversation {
   // result is in (or, when this is a task that ends first, its parent's). Nothing runs
   // until `run()`, which closes the child when it ends and delivers its result to the
   // nearest conversation from this one upward that takes it (`resultRecipient`: a session
-  // or a subagent that stays, never a task) — nothing when /clear stopped
-  // it with its conversation. A subagent the person started is not closed by its answer: it
+  // or a child that stays — a living task takes its own children's results) — nothing
+  // when /clear stopped it with its conversation. A subagent the person started is not closed by its answer: it
   // stays idle, `again` runs its later turns, and it ends when it is stopped, cleared or the
   // process exits. The caller admits and schedules it, hands its delay timer
-  // to `armed`, and calls `fired` when that timer fires.
-  startChild(spec: ChildSpec, journalId: string): ChildStart {
+  // to `armed`, and calls `fired` when that timer fires. `restored` is the HOST'S own
+  // (./conversation-session.ts rebuilds a sleeping child from its session's file): it
+  // carries the journal id the child's record already lives under and asks for the
+  // silence of a rebuild — never part of `ChildSpec`, which a tool call builds (a
+  // model-supplied id would point another child's lines at a file).
+  startChild(spec: ChildSpec, journalId: string, restored?: { subJournalId?: string }): ChildStart {
     const max = wholeOrDefault((this.deps.config().ai as { subagentDepth?: unknown } | undefined)?.subagentDepth, 2, 1);
     if (this.depth >= max) return { refused: `Background chaining depth exceeded (max ${max}) — finish this task; do not spawn further background tasks.` };
+    // The sleeping cap, refused beside `ai.subagentDepth`'s above: at most 8 sleeping
+    // children per conversation (`sleepingCapRefusal`) — a working child fills none of
+    // it — and the refusal names what `close` should end. A host act: it binds the
+    // person's starts as it binds the model's.
+    const cap = sleepingCapRefusal([...this.children]
+      .filter((child) => this.childState(child).status === 'idle')
+      .map((child) => ({ label: child.label, key: child.key })));
+    if (cap) return { refused: cap };
     // The child's writes capability decides what it may change (`childPolicy`); the
     // starter vouches for the person's yes only where it could ask itself — a session,
     // or a child that asks or runs `allow`. `canAsk` is the host's, read at the root: a
@@ -1435,7 +1497,7 @@ export class Conversation {
     };
     // A subagent keeps a file of its own where the session at the root has a home for it;
     // everything else is written into the journal above, a task's three kinds among them.
-    const fileId = spec.kind === 'subagent' ? newSubJournalId(this) : null;
+    const fileId = spec.kind === 'subagent' ? (restored?.subJournalId ?? newSubJournalId(this)) : null;
     if (fileId) {
       child.subJournalId = fileId;
       const own = (ev: JournalEvent): void => journalToOwnFile(child, ev);
@@ -1448,14 +1510,20 @@ export class Conversation {
     this.children.add(child);
     this.emit({ type: 'children', count: this.children.size });
     this.treeChanged(this);
-    if (spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'start', ...(fileId ? { id: fileId } : {}), ...(spec.agent ? { agent: spec.agent.id, source: spec.agent.source, path: spec.agent.path, hash: spec.agent.hash } : {}), ...(child.model ? { model: child.model } : {}) });
-    // A task writes no start line, except one started from an agent file: it names the file.
-    if (spec.kind === 'task' && spec.agent) about({ t: 'task-start', label: spec.label, by: spec.by, agent: spec.agent.id, source: spec.agent.source, path: spec.agent.path, hash: spec.agent.hash, ...(child.model ? { model: child.model } : {}) });
-    // A subagent the person started stays after its answer (see `staying`).
-    const stays = spec.kind === 'subagent' && spec.by === 'person';
+    // A start line records an act — the person's or the model's start of this child. A
+    // REBUILD (`restored`) is no act: the journal records nothing of it, for a subagent
+    // and for a task alike (a task writes no start line at all, except one started from an
+    // agent file: it names the file) — the session file's row is the whole claim.
+    if (!restored) {
+      if (spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'start', ...(fileId ? { id: fileId } : {}), ...(spec.agent ? { agent: spec.agent.id, source: spec.agent.source, path: spec.agent.path, hash: spec.agent.hash } : {}), ...(child.model ? { model: child.model } : {}) });
+      if (spec.kind === 'task' && spec.agent) about({ t: 'task-start', label: spec.label, by: spec.by, agent: spec.agent.id, source: spec.agent.source, path: spec.agent.path, hash: spec.agent.hash, ...(child.model ? { model: child.model } : {}) });
+    }
+    // Every started child sleeps after its answer (see `staying`).
     for (const s of spec.skills ?? []) about({ t: 'skill-load', name: s.id, source: s.source, path: s.path, hash: s.hash, by: 'agent', ...(spec.agent ? { agent: spec.agent.id } : {}) });
-    if (spec.kind === 'subagent' || spec.head !== undefined) child.task = spec.head ?? spec.prompt;
-    child.staying = stays;
+    // Its task is the one it was given — it rides the system prompt of every turn this
+    // child runs, whatever the message of the turn says.
+    child.task = spec.head ?? spec.prompt;
+    child.staying = true;
     let ran = false;
     // The end of one turn on `prompt`, as the tool reports it; never throws.
     const outcomeOf = async (prompt: string, options?: SendOptions): Promise<ChildResult> => {
@@ -1479,15 +1547,22 @@ export class Conversation {
         return { outcome: 'failed', text: '', error: e instanceof Error ? e.message : String(e) };
       }
     };
-    // What a staying subagent does when a turn ends alive: the next message that waited
+    // What a child that stays does when a turn ends alive: the next message that waited
     // for it starts a turn through the schedule, else it rests.
     // The inbox is part of that: the person's message starts the turn with the items that
     // waited landed as rows just ahead of it; with no message, a follow-up on the inbox.
     const afterAnswer = (ok: boolean): void => {
       const next = child.takeQueued();
       // A message that sat in its queue reaches it framed as written while the turn that just
-      // ended ran (`frameSteered`, previous-turn variant); rows and journal keep the text.
-      if (next !== null) child.resume?.(next, { readResult: child.landInboxAhead(), options: { steered: true } });
+      // ended ran (`frameSteered`, previous-turn variant) — in its author's words; rows and
+      // journal keep the text. What waits in its inbox lands as rows just ahead of that turn.
+      if (next !== null) {
+        child.landInboxAhead();
+        // The frame is the author's: the model's words are named as the model's, a
+        // sibling's as that child's (`«<label>» says: …`), and the person's own stay bare.
+        const who = typeof next.by === 'object' && next.by !== null ? { from: next.by } : next.by === 'model' ? { origin: 'model' as const } : {};
+        child.resume?.(next.text, { options: { steered: true, ...who } });
+      }
       else if (!child.takeInbox(ok ? 'turn' : 'rows', true)) child.rest();
     };
     // The answer of a turn goes to `home` as this child's result: the first answer, and a
@@ -1515,77 +1590,102 @@ export class Conversation {
       // A subagent is never on screen: its watch is opened by the person.
       return { delivered, landedIn: { title: home.parent ? home.label : home.title, onScreen: !home.parent && (!shown || shown === home) } };
     };
-    // The subagent ends after a turn the person stopped: the parent's journal says so, the
-    // child is closed and its row is gone.
-    const endStopped = (r: ChildResult): void => {
-      about({ t: 'subagent', label: spec.label, by: spec.by, event: 'end', outcome: r.outcome, ...(fileId ? { id: fileId } : {}), stoppedBy: 'person' });
-      // What waits in its inbox lands as rows first, so its journal and export keep it.
-      child.landInbox();
-      child.close('park');
-      child.release({ node: child.key, label: spec.label, kind: spec.kind, outcome: r.outcome, ...(r.ms !== undefined ? { ms: r.ms } : {}), ...(r.tokens !== undefined ? { tokens: r.tokens } : {}) });
-    };
-    const run = async (): Promise<ChildResult> => {
+    const run = async (skipped = false): Promise<ChildResult> => {
       // A child runs once: a second `run` sends nothing on the closed child.
       if (ran) return { outcome: 'failed', text: '', error: 'already run' };
       ran = true;
-      // Stopped while it waited for its delay or a slot: it sends nothing.
-      const r: ChildResult = child.closed || child.stopRequested ? { outcome: 'stopped', text: '' } : await outcomeOf(spec.prompt, spec.skills?.length ? { preloaded: spec.skills.map((s) => s.id) } : undefined);
+      if (!skipped) child.idleNow = false;
+      // `skipped`: a pause settled it while it waited for its delay or a slot — the run
+      // sends nothing and reports the stop below.
+      const r: ChildResult = child.closed || skipped ? { outcome: 'stopped', text: '' } : await outcomeOf(spec.prompt, spec.skills?.length ? { preloaded: spec.skills.map((s) => s.id) } : undefined);
       // Stopped with the conversation that holds it, or at exit: its result goes nowhere.
       const stopped = child.closeReason === 'parent' || child.closeReason === 'exit';
-      // A subagent says how it ended in its parent's journal; one stopped with its
-      // conversation said so when it was closed.
-      // A child the person stopped says so, as one closed with its conversation does.
-      const byPerson = child.stopRequested && r.outcome === 'stopped';
-      // A staying subagent that was not stopped goes on after its answer: the parent's
-      // journal says it answered, and its end is written when it ends.
-      const goesOn = stays && !stopped && !child.closed && !child.stopRequested;
-      if (goesOn) about({ t: 'subagent', label: spec.label, by: spec.by, event: 'answered', outcome: r.outcome, ...(fileId ? { id: fileId } : {}) });
-      else if (spec.kind === 'subagent' && !stopped) about({ t: 'subagent', label: spec.label, by: spec.by, event: 'end', outcome: r.outcome, ...(fileId ? { id: fileId } : {}), ...(byPerson ? { stoppedBy: 'person' } : {}) });
-      else if (byPerson && !stopped) about({ t: 'task-end', task: spec.label, outcome: 'stopped', by: 'person' });
+      // A pause ended this run: the journal says so, naming who paused it (`stoppedBy`).
+      // Its report is OWED the moment the pause recorded it — and travels, the stop line
+      // and the kept partial, even when `closeReason` is set while the run unwinds behind
+      // the guard's blind tail: exactly once, never twice and never dropped.
+      const owed = r.outcome === 'stopped' && child.pausedBy !== null;
+      const paused = r.outcome === 'stopped' && (!stopped || owed);
+      const stoppedBy: StoppedBy = child.pausedBy ?? 'person';
+      child.pausedBy = null;
+      // Every started child goes on after its answer, and its run either way reports how
+      // it ended; a run its conversation ended first says nothing (its close did).
+      const goesOn = !stopped && !child.closed;
+      if (paused) {
+        // `asleep` on the pause's row is the child still standing: nothing ended here,
+        // the tree was only paused and sleeps on (a force end carries no `asleep`).
+        const asleep = goesOn ? { asleep: true } : {};
+        if (spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'end', outcome: 'stopped', ...(fileId ? { id: fileId } : {}), stoppedBy, ...asleep });
+        else about({ t: 'task-end', task: spec.label, outcome: 'stopped', by: stoppedBy, ...asleep });
+      } else if (goesOn && spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'answered', outcome: r.outcome, ...(fileId ? { id: fileId } : {}) });
+      else if (!goesOn && !stopped && spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'end', outcome: r.outcome, ...(fileId ? { id: fileId } : {}) });
       // Its save and inbox timers go with it; its own live children move to its parent.
       // What waits in its inbox lands as rows first, so its journal and export keep it.
       if (!goesOn) { child.landInbox(); child.close('park'); }
       // The result goes to the nearest conversation above that takes it (`resultRecipient`):
-      // a session, or a subagent that stays — never a task, which ends after its answer
-      // and takes its inbox with it, and never whatever the chat draws. A closed
+      // a session, or a child that stays — never whatever the chat draws. A closed
       // conversation takes nothing.
       const home = resultRecipient(child.parent);
       let delivered = '';
       let landedIn: ChildResult['landedIn'];
       try {
-        if (!stopped && home) ({ delivered, landedIn } = handTo(home, r));
+        if ((!stopped || owed) && home) ({ delivered, landedIn } = handTo(home, r));
       } finally {
         // Untracked by the conversation that started it only AFTER the delivery: whoever
         // watches the count reach 0 finds the result already in. Untracked even when the
-        // delivery throws, so a child is never counted forever. A subagent that goes on
+        // delivery throws, so a child is never counted forever. A child that goes on
         // stays counted until it ends.
         if (!goesOn) child.release(stopped ? null : { node: child.key, label: spec.label, kind: spec.kind, outcome: r.outcome, ...(r.ms !== undefined ? { ms: r.ms } : {}), ...(r.tokens !== undefined ? { tokens: r.tokens } : {}) });
       }
-      if (goesOn) afterAnswer(r.outcome === 'answer');
-      return { ...r, delivered, ...(landedIn ? { landedIn } : {}), ...(stopped ? { stoppedWithParent: true as const } : {}) };
+      // A pause stops here: the run has reported once and the child sleeps, with what
+      // waited in its queue kept for its next wake — it never wakes one of its own.
+      if (goesOn) { if (paused) child.rest(); else afterAnswer(r.outcome === 'answer'); }
+      return { ...r, delivered, ...(landedIn ? { landedIn } : {}), ...(stopped && !owed ? { stoppedWithParent: true as const } : {}) };
     };
-    // A later turn of a staying subagent, on the person's message or on its inbox. The
-    // answer to a turn that read only the person's message is kept in the subagent (its
-    // row says `answered`); one that read a child's result goes up, as the first does.
-    const again = async (text: string, turn?: LaterTurn): Promise<ChildResult> => {
-      const r: ChildResult = child.closed || child.stopRequested ? { outcome: 'stopped', text: '' } : await outcomeOf(text, turn?.options);
+    // A later turn of a child that stays, on a message from the person or its parent
+    // model, or on its inbox. Every turn's answer rides up as this child's result
+    // (`handTo`), delivered at the owner's turn end; the row still says `answered` until
+    // the person has read it (`markAnswered`). A pause ends the turn where it stands: its
+    // partial reports once and the child sleeps again.
+    const again = async (text: string, turn?: LaterTurn, skipped = false): Promise<ChildResult> => {
+      if (!skipped) child.idleNow = false;
+      // `skipped`: a pause settled it before the turn began — the turn sends nothing.
+      const r: ChildResult = child.closed || skipped ? { outcome: 'stopped', text: '' } : await outcomeOf(text, turn?.options);
       const stopped = child.closeReason === 'parent' || child.closeReason === 'exit';
-      if (stopped || (child.closed && !child.stopRequested)) return { ...r, delivered: '', ...(stopped ? { stoppedWithParent: true as const } : {}) };
-      if (child.stopRequested) { endStopped(r); return { ...r, delivered: '' }; }
-      about({ t: 'subagent', label: spec.label, by: spec.by, event: 'answered', outcome: r.outcome, ...(fileId ? { id: fileId } : {}) });
-      const up = turn?.readResult ? resultRecipient(child.parent) : null;
+      // The pause's report is owed the moment the pause recorded it (see `run` above): it
+      // travels — the stop line and the kept partial — even when `closeReason` is set
+      // while this turn unwinds.
+      const owed = r.outcome === 'stopped' && child.pausedBy !== null;
+      const stoppedBy: StoppedBy = child.pausedBy ?? 'person';
+      child.pausedBy = null;
+      if ((stopped || child.closed) && !owed) return { ...r, delivered: '', ...(stopped ? { stoppedWithParent: true as const } : {}) };
+      const paused = r.outcome === 'stopped';
+      const home = resultRecipient(child.parent);
+      if (paused) {
+        // `asleep` as in `run`: the pause left the child sleeping on (a force end carried
+        // in while this turn unwound writes its row without one).
+        const asleep = !stopped && !child.closed ? { asleep: true } : {};
+        if (spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'end', outcome: 'stopped', ...(fileId ? { id: fileId } : {}), stoppedBy, ...asleep });
+        else about({ t: 'task-end', task: spec.label, outcome: 'stopped', by: stoppedBy, ...asleep });
+        let delivered = '';
+        let landedIn: ChildResult['landedIn'];
+        if (home) ({ delivered, landedIn } = handTo(home, r));
+        child.rest();
+        return { ...r, delivered, ...(landedIn ? { landedIn } : {}) };
+      }
+      if (spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'answered', outcome: r.outcome, ...(fileId ? { id: fileId } : {}) });
       let delivered = '';
       let landedIn: ChildResult['landedIn'];
-      if (up) ({ delivered, landedIn } = handTo(up, r));
-      else child.markAnswered();
+      if (home) ({ delivered, landedIn } = handTo(home, r));
+      child.markAnswered();
       afterAnswer(r.outcome === 'answer');
       return { ...r, delivered, ...(landedIn ? { landedIn } : {}) };
     };
-    if (stays) child.resume = (text, turn) => { void again(text, turn); };
+    child.resume = (text, turn) => { void again(text, turn); };
     const armed = (timer: ReturnType<typeof setTimeout>): void => { this.childTimers.set(child, timer); };
     // Whoever counts the child now: the one that started it, or one a task handed it to.
     const fired = (): void => { const up = child.parent; up?.childTimers.delete(child); up?.treeChanged(up); };
-    return { child, run, ...(stays ? { again } : {}), armed, fired };
+    return { child, run, again, armed, fired };
   }
 
   // ── the work (src/assistant/conversation-turn.ts)
@@ -2153,9 +2253,13 @@ export class Conversation {
   }
   // A y/n or a question waiting for the person holds the inbox (it lands once
   // answered); so does a running turn, a `!command` or a slash command, and a
-  // queued message about to go out, which carries the inbox itself. A draft
-  // in the field and a closed chat hold nothing.
-  inboxHeld(): boolean { return this.busy || !!this.confirm || !!this.question || this.queue.length > 0; }
+  // queued message about to go out, which carries the inbox itself — except on a
+  // sleeping child, where a kept queue holds nothing: what one of its own children
+  // answers settles by the ordinary landing rules there and then — one wake turn
+  // whose text is the result with `ai.backgroundFollowUp` on, rows at once with it
+  // off — and the queued message rides that wake along (`afterAnswer`). A draft in
+  // the field and a closed chat hold nothing.
+  inboxHeld(): boolean { return this.busy || !!this.confirm || !!this.question || (this.queue.length > 0 && !this.idle); }
   // The woken turns since the person last wrote: a background shell the model started
   // ended while it was idle, and the end started a turn by itself.
   private wakeRun = 0;
@@ -2167,12 +2271,12 @@ export class Conversation {
   }
   // May the end of a shell the model started start a turn of the model by itself? Only a
   // session the chat shows (the host's one on screen; a left, headless one waits for the
-  // person — `takeInbox` starts no turn for it at all), or a subagent that stays under
-  // one, which sleeps with its session when that is left; idle and with no question drawn
-  // (`inboxHeld`, checked by the caller), and no more than MAX_WAKES times in a row without
-  // a message from the person.
+  // person — `takeInbox` starts no turn for it at all), or a subagent the person started
+  // under one, which sleeps with its session when that is left; idle and with no question
+  // drawn (`inboxHeld`, checked by the caller), and no more than MAX_WAKES times in a row
+  // without a message from the person.
   private mayWake(): boolean {
-    if ((this.kind !== 'session' && !this.staying) || this.wakeRun >= MAX_WAKES) return false;
+    if ((this.kind !== 'session' && (this.spawnedBy ?? 'model') !== 'person') || this.wakeRun >= MAX_WAKES) return false;
     const home = this.homeSession();
     if (home.headless) return false;
     // A question or y/n drawn in the session above holds a subagent's wake too.
@@ -2183,7 +2287,7 @@ export class Conversation {
   // Whether the cap of woken turns, not a left session, is what keeps this conversation's
   // model from being woken by the end of its shell.
   private wakeCapped(): boolean {
-    return (this.kind === 'session' || this.staying) && this.wakeRun >= MAX_WAKES;
+    return (this.kind === 'session' || (this.spawnedBy ?? 'model') === 'person') && this.wakeRun >= MAX_WAKES;
   }
   // A line in the list and the journal that is neither the person's nor the model's.
   private noteRow(text: string): void {
@@ -2195,14 +2299,15 @@ export class Conversation {
   // keeps the rows, read with the person's next message). A pipeline trigger always
   // starts that turn: it is the work the run exists for. `rows` lands what waits
   // and starts no turn for it.
-  // A subagent that stays starts that follow-up through its schedule (`resume`), like any
-  // later turn of it, and only from rest: between its turns, a turn is pending there.
-  // `atEnd`: its turn has just ended, the one moment it is not at rest yet. true when a
-  // turn was started.
+  // A subagent the person started starts that follow-up through its schedule (`resume`), like
+  // any later turn of it, and only from rest: what reaches it before then waits for a turn's
+  // end (`atEnd`: its turn has just ended, the one moment it is not at rest yet). One the
+  // model started waits for no turn of its own: what reaches it lands as rows at once, and
+  // only a message addressed to it starts its turn. true when a turn was started.
   takeInbox(mode: 'turn' | 'rows' = 'turn', atEnd = false): boolean {
     if (!this.inbox.length) { this.clearInbox(); return false; }
     if (this.inboxHeld()) return false;
-    if (this.staying && !this.idleNow && !atEnd) return false;
+    if (this.kind === 'subagent' && (this.spawnedBy ?? 'model') === 'person' && !this.idleNow && !atEnd) return false;
     const followUp = (this.deps.config().ai as { backgroundFollowUp?: unknown } | undefined)?.backgroundFollowUp !== false;
     // A pipeline trigger always wakes a pipeline run — the trigger is the work, and a run
     // that took it as a row would wait forever for a turn that never comes. It starts its
@@ -2249,22 +2354,19 @@ export class Conversation {
     }
     if (woken) this.wakeRun++;
     if (!turn) { this.landInbox(); this.settleReadAsks(); return false; }
-    const readResult = this.inbox.some(readsChildResult);
     const last = this.landInbox(true).at(-1)!;
     const options: SendOptions = { fromInbox: true, framed: last.framed, ...(last.jobLines != null ? { jobLines: last.jobLines } : {}) };
     if (this.staying && this.resume) {
       this.idleNow = false;
       this.parent?.treeChanged(this.parent);
-      this.resume(last.text, { options, readResult });
+      this.resume(last.text, { options });
     } else void this.send(last.text, options);
     return true;
   }
   // The person's message starts a turn of a subagent: what waits in the inbox lands as
-  // rows just ahead of it, and the turn reads them with it. true when a result landed.
-  landInboxAhead(): boolean {
-    const readResult = this.inbox.some(readsChildResult);
+  // rows just ahead of it, and the turn reads them with it.
+  landInboxAhead(): void {
     this.landInbox();
-    return readResult;
   }
   // A turn, a `!command` or a slash command has ended. The person's queued
   // messages go first, in order, and the first carries the inbox: its rows land
@@ -2305,13 +2407,16 @@ export class Conversation {
       const texts = this.restoreQueue()!;
       this.keptDraft = [...texts, this.keptDraft].filter((t) => t.trim()).join('\n\n');
     }
-    // The take-up lives here, once: a stopped run's queue goes out exactly as one that
-    // ended well's does (its `lastEnd` says the run's end). A failed one never takes the
-    // queue up, whatever its caller's `ok` says: the texts come back to the person —
-    // the field (the chat's failed restore) or the kept draft (the branch above).
+    // The take-up lives here, once, for a conversation's own queue (the person's): a
+    // stopped run's queue goes out exactly as one that ended well's does (its `lastEnd`
+    // says the run's end) — the stop ends the work, not what was typed behind it. A
+    // child's queue is its scheduler's (`afterAnswer`), and a pause keeps what waited in
+    // it for the next wake. A failed run never takes the queue up, whatever its caller's
+    // `ok` says: the texts come back to the person — the field (the chat's failed restore)
+    // or the kept draft (the branch above).
     // The inbox's mode is read from that same end below: a failed or stopped run lands
     // it rows-only, whatever `ok` says — an interrupt adds no follow-up.
-    if ((ok || stopped) && !failed && this.queue.length) {
+    if ((ok || stopped) && !failed && this.queue.length && !this.staying) {
       setTimeout(() => {
         const next = this.queue.shift();
         // ↑ took it back meanwhile. What lands then is the inbox: for a stopped run as
@@ -2342,8 +2447,25 @@ export class Conversation {
     return queueWait(list, at, (m) => imagesInText(m.text, this.images).length > 0);
   }
   syncQueue(): void { this.queuedDrawn = this.queue.slice(); this.changed(true); this.deps.notify(); }
-  // ⏎ while an answer is coming: queued instead of dropped.
-  enqueue(text: string): void { this.queue.push({ text }); this.syncQueue(); }
+  // ⏎ while an answer is coming: queued instead of dropped. A parent model's words to its
+  // child are queued the same way, with their author kept (`by`) so the frame at the
+  // delivery never reads them as the person's.
+  enqueue(text: string, by?: ReceiveFrom): void { this.queue.push({ text, ...(by ? { by } : {}) }); this.syncQueue(); }
+
+  // ── the sibling channel's spin cap (`SIBLING_SEND_MAX`)
+  // How many `tell(from)` sends one child made in the turn now running: the count is this
+  // conversation's own (never module state) and a turn of it starts it clean. The sender
+  // is counted by its node key — labels repeat.
+  private siblingSends: { turn: number; counts: Map<string, number> } = { turn: -1, counts: new Map() };
+  siblingSendCount(key: string): number {
+    if (this.siblingSends.turn !== this.turn) this.siblingSends = { turn: this.turn, counts: new Map() };
+    return this.siblingSends.counts.get(key) ?? 0;
+  }
+  // One accepted message more from the sender `key`.
+  countSiblingSend(key: string): void {
+    if (this.siblingSends.turn !== this.turn) this.siblingSends = { turn: this.turn, counts: new Map() };
+    this.siblingSends.counts.set(key, (this.siblingSends.counts.get(key) ?? 0) + 1);
+  }
   // ↑ on an empty field: the last queued message back for editing; null with none.
   takeBackLast(): string | null {
     const last = this.queue.pop();
@@ -2567,22 +2689,18 @@ export class Conversation {
 }
 
 // Who takes the result of a child that `from` started: the first conversation from `from`
-// upward that is open and either a session or a subagent that stays. A task is passed
-// over: it ends after its answer, and its inbox goes with it. null when none is left.
-// An inbox item that makes the turn reading it answer up: a child's result. The end of
-// the conversation's own shell is not one; the answer to a turn it woke stays here, for
-// the person.
-const readsChildResult = (i: InboxItem): boolean => i.kind === 'result' && !i.quiet && i.from.what !== 'shell';
-
+// upward that is open and either a session or a child that stays — a living task takes its
+// own children's results the way a subagent does, and no result climbs past a sleeper. null
+// when none is left.
 export function resultRecipient<T extends { parent: T | null | undefined; closed: boolean; staying: boolean }>(from: T | null | undefined): T | null {
   for (let c = from; c; c = c.parent) if (!c.closed && (!c.parent || c.staying)) return c;
   return null;
 }
 
-// Who a child's question goes to: the person for a subagent the person started, else the
+// Who a child's question goes to: the person for a child the person started, else the
 // conversation that takes the child's result (`resultRecipient`). null when none is left.
 export function parentAskDestination(c: Conversation): 'person' | Conversation | null {
-  if (c.staying) return 'person';
+  if ((c.spawnedBy ?? 'model') === 'person') return 'person';
   return resultRecipient(c.parent);
 }
 

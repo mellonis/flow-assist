@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { agentCompletions, agentListing, parseSubagentLine, stopTargetIndex, subagentLabel, subagentListing, tellTargetIndex } from '../subagent-command.ts';
+import { agentCompletions, agentListing, closeTargetIndex, parseSubagentLine, stopTargetIndex, subagentLabel, subagentListing, tellTargetIndex } from '../subagent-command.ts';
 
 test('a bare line lists; stop as the first word is the stop command', () => {
   expect(parseSubagentLine('  ')).toEqual({ kind: 'list' });
@@ -8,6 +8,14 @@ test('a bare line lists; stop as the first word is the stop command', () => {
   expect(parseSubagentLine('stop')).toMatchObject({ kind: 'error' });
   // Only the first word: a later `stop` is part of the prompt.
   expect(parseSubagentLine('please stop 2')).toMatchObject({ kind: 'start', prompt: 'please stop 2' });
+});
+
+test('`close` as the first word is the close command, and its target is the rest of the line', () => {
+  expect(parseSubagentLine('close 2')).toEqual({ kind: 'close', target: '2' });
+  expect(parseSubagentLine('CLOSE the-label')).toEqual({ kind: 'close', target: 'the-label' });
+  expect(parseSubagentLine('close')).toMatchObject({ kind: 'error' });
+  // Only the first word: a later `close` is part of the prompt.
+  expect(parseSubagentLine('please close 2')).toMatchObject({ kind: 'start', prompt: 'please close 2' });
 });
 
 test('the flags count only as leading words, and the prompt keeps its spacing', () => {
@@ -25,7 +33,7 @@ test('a label is cut from the first words and made unique among the live ones', 
   expect(subagentLabel('Проверь последний коммит', [])).toBe('проверь-последний-коммит');
 });
 
-const running = (label: string, over = {}) => ({ label, kind: 'subagent' as const, status: 'working' as const, startedAt: 1_000, until: null, ...over });
+const running = (label: string, over = {}) => ({ key: `k${label}`, label, kind: 'subagent' as const, status: 'working' as const, startedAt: 1_000, until: null, ...over });
 
 test('a stop names a running child by its number in the last listing or by its label', () => {
   const list = [running('a'), running('B')];
@@ -42,11 +50,20 @@ test('a stop names a running child by its number in the last listing or by its l
   expect(stopTargetIndex(later, '1', ['a', 'b', 'c'])).toBe(-1);
 });
 
+test('a close names a live child the way a stop does: a number against the last listing, a name against the labels', () => {
+  const list = [running('a'), running('B', { status: 'idle', startedAt: null })];
+  expect(closeTargetIndex(list, '2', ['a', 'B'])).toBe(1);
+  expect(closeTargetIndex(list, '3', ['a', 'B'])).toBe(-1);
+  expect(closeTargetIndex(list, 'b', null)).toBe(1);
+  expect(closeTargetIndex(list, 'nope', ['a', 'B'])).toBe(-1);
+  expect(closeTargetIndex(list, '1', null)).toBe(-1);
+});
+
 test('the listing numbers the running ones, then the ended ones with duration and tokens', () => {
   expect(subagentListing([], [])).toBe('no subagents here');
   const text = subagentListing(
     [running('w', { startedAt: 0 }), running('q', { status: 'queued', startedAt: null }), running('d', { status: 'delayed', startedAt: null, until: 5 * 60_000 }), running('t', { kind: 'task', startedAt: 60_000 })],
-    [{ label: 'x', kind: 'subagent', outcome: 'answer', ms: 123_000, tokens: 14_200 }, { label: 'y', kind: 'subagent', outcome: 'failed', ms: 400, tokens: 0 }, { label: 'z', kind: 'subagent', outcome: 'stopped', ms: 5_000, tokens: 800 }],
+    [{ label: 'x', kind: 'subagent', outcome: 'answer', ms: 123_000, tokens: 14_200 }, { label: 'y', kind: 'subagent', outcome: 'failed', ms: 400, tokens: 0 }, { label: 'z', kind: 'subagent', outcome: 'stopped', ms: 5_000, tokens: 800 }, { label: 'e', kind: 'task', outcome: 'closed' }],
     72_000,
   );
   expect(text.split('\n')).toEqual([
@@ -57,16 +74,17 @@ test('the listing numbers the running ones, then the ended ones with duration an
     'x · done · 2m 3s · 14k tokens',
     'y · failed · <1s',
     'z · stopped · 5s · 800 tokens',
+    'e (task) · closed',
   ]);
 });
 
-test('the listing numbers an idle subagent with the rest, and says answered once a later answer is unread', () => {
+test('the listing numbers a sleeping subagent with the rest, and says answered once a later answer is unread', () => {
   const text = subagentListing([
-    { label: 'worker', kind: 'subagent', status: 'working', startedAt: 0, until: null },
-    { label: 'rester', kind: 'subagent', status: 'idle', startedAt: null, until: null },
-    { label: 'talker', kind: 'subagent', status: 'idle', startedAt: null, until: null, answered: true },
+    { key: 'kworker', label: 'worker', kind: 'subagent', status: 'working', startedAt: 0, until: null },
+    { key: 'krester', label: 'rester', kind: 'subagent', status: 'idle', startedAt: null, until: null },
+    { key: 'ktalker', label: 'talker', kind: 'subagent', status: 'idle', startedAt: null, until: null, answered: true },
   ], [], 5_000);
-  expect(text.split('\n')).toEqual(['1 · worker · working · 5s', '2 · rester · idle', '3 · talker · answered']);
+  expect(text.split('\n')).toEqual(['1 · worker · working · 5s', '2 · rester · sleeping', '3 · talker · answered']);
 });
 
 test('`tell` as the first word is the tell command: a target, then the message with its spacing kept; either missing is the usage', () => {
@@ -81,7 +99,7 @@ test('`tell` as the first word is the tell command: a target, then the message w
 });
 
 test('a tell names a child by the number the listing gave it or by its name; a name two children answer to is refused with their numbers', () => {
-  const child = (label: string, status: 'working' | 'idle' = 'idle') => ({ label, kind: 'subagent' as const, status, startedAt: null, until: null });
+  const child = (label: string, status: 'working' | 'idle' = 'idle') => ({ key: `k${label}`, label, kind: 'subagent' as const, status, startedAt: null, until: null });
   const running = [child('alpha'), child('beta', 'working'), child('alpha')];
   expect(tellTargetIndex(running, 'beta', null)).toEqual({ at: 1 });
   expect(tellTargetIndex(running, 'BETA', null)).toEqual({ at: 1 });

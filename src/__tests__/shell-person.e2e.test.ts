@@ -522,7 +522,7 @@ test('leaving a session whose only running shell belongs to a subagent asks, and
   ui.app.unmount();
 }, 30_000);
 
-test('the picker\'s delete refusal of a session kept open for a running shell names the shell', async () => {
+test("the picker's delete refusal of a session kept open for a running shell says what it waits for", async () => {
   const { ui } = await boot();
   await ask(ui, 'session A question');
   await settleUntil(() => frameOf(ui).includes('A answer.'));
@@ -541,7 +541,9 @@ test('the picker\'s delete refusal of a session kept open for a running shell na
   for (let i = 0; i < at; i++) { await ui.press('down'); await settle(1); }
   ui.backend.press({ name: 'x', ctrl: true });
   await settleUntil(() => frameOf(ui).includes('cannot be deleted'));
-  expect(frameOf(ui).replace(/[│\s]+/g, ' ')).toContain('its turn, its children and its background shells have ended');
+  // The refusal is the ruled sentence: the session's WORK is what has to end — its turn
+  // and its background shells — never a resting child of it (a sleeper parks).
+  expect(frameOf(ui).replace(/[│\s]+/g, ' ')).toContain('until its work has ended');
   ui.app.unmount();
 }, 30_000);
 

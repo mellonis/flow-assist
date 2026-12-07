@@ -125,7 +125,7 @@ test('a task a subagent starts writes its tagged lines into that subagent\'s fil
   expect(rig.subJournals()).toHaveLength(1);
 });
 
-test('stopped by the person, the subagent\'s file ends `stopped` by the person, and the session\'s end line says so', async () => {
+test('paused by the person, the subagent\'s file keeps no closing end: its lines stand where its next close will write', async () => {
   const model = new ScriptedModel();
   const sub = subScript(model, 'by hand');
   sub.script([{ hold: true }, { text: 'never' }]);
@@ -135,8 +135,10 @@ test('stopped by the person, the subagent\'s file ends `stopped` by the person, 
   child.stopSubtree('');
   await settled(rig);
   const ends = rig.subJournal('h').filter((e) => e.t === 'end');
-  expect(ends).toMatchObject([{ stopped: 'person' }]);
-  expect(rig.subJournal('h').at(-1)).toMatchObject({ t: 'end', stopped: 'person' });
+  // The turn's own end line stands; no closing end (no `ms`, `stopped: by`) is written
+  // while the pause keeps the file open.
+  expect(ends.filter((e) => 'ms' in e)).toHaveLength(1);
+  expect(ends.filter((e) => !('ms' in e))).toEqual([]);
   expect(rig.journal().find((e) => e.event === 'end')).toMatchObject({ stoppedBy: 'person', id: child.subJournalId });
 });
 
@@ -174,7 +176,9 @@ test('at exit the file ends `stopped` exit, and so does the session\'s line', as
   expect(rig.journal().find((e) => e.event === 'end')).toMatchObject({ stoppedBy: 'exit' });
 });
 
-// A subagent stopped in the middle of an answer keeps the text so far on its closing line.
+// A subagent stopped in the middle of an answer keeps the text so far: it is written to
+// the closing line when the file closes (`clear`, `exit`), and stands without one while
+// the pause keeps it open.
 for (const mode of ['person', 'clear', 'exit'] as const) {
   test(`stopped by ${mode} mid-answer, the closing line of the file carries the text so far as \`cut\``, async () => {
     const model = new ScriptedModel();
@@ -193,13 +197,22 @@ for (const mode of ['person', 'clear', 'exit'] as const) {
     await running;
     await new Promise((r) => setTimeout(r, 40));
     const own = rig.subJournal('w', first.sessionId);
-    expect(own.filter((e) => e.t === 'end')).toHaveLength(1);
-    expect(own.at(-1)).toMatchObject({ t: 'end', stopped: mode, cut: 'half an answer' });
+    const ends = own.filter((e) => e.t === 'end');
+    if (mode === 'person') {
+      // A pause: the turn's own end line carries the text so far, and no closing end is
+      // written while the file stands open.
+      expect(ends.filter((e) => 'ms' in e)).toHaveLength(1);
+      expect(ends.filter((e) => !('ms' in e))).toEqual([]);
+    } else {
+      expect(ends.filter((e) => !('ms' in e))).toHaveLength(1);
+      expect(own.at(-1)).toMatchObject({ t: 'end', stopped: mode, cut: 'half an answer' });
+    }
   });
 }
 
-// The lines of a stopped subagent's children and its pending y/n come before its closing
-// `end`, which is the only `end` in the file.
+// The lines of a stopped subagent's children and its pending y/n come before the closing
+// `end` of each file — the line a close writes. A pause (person) closes nothing: the same
+// lines stand with no `end` after them.
 for (const mode of ['person', 'clear'] as const) {
   test(`stopped by ${mode} with a live child that waits on a y/n, the child's lines precede the closing end in both files`, async () => {
     const model = new ScriptedModel();
@@ -219,20 +232,29 @@ for (const mode of ['person', 'clear'] as const) {
     await new Promise((r) => setTimeout(r, 40));
     const outerFile = rig.subJournal('outer', first.sessionId);
     const innerFile = rig.subJournal('inner', first.sessionId);
-    for (const file of [outerFile, innerFile]) {
-      expect(file.filter((e) => e.t === 'end')).toHaveLength(1);
+    if (mode === 'person') {
+      for (const file of [outerFile, innerFile]) {
+        // A pause writes the turn's own end line but never the closing one.
+        expect(file.filter((e) => e.t === 'end' && !('ms' in e))).toEqual([]);
+      }
+      expect(outerFile.filter((e) => e.t === 'subagent' && e.event === 'end' && e.label === 'inner')).toHaveLength(1);
+      expect(innerFile.filter((e) => e.t === 'confirm')).toHaveLength(1);
+    } else {
+      for (const file of [outerFile, innerFile]) {
+        expect(file.filter((e) => e.t === 'end')).toHaveLength(1);
+      }
+      const endAt = (file: typeof outerFile) => file.findIndex((e) => e.t === 'end');
+      expect(outerFile.findIndex((e) => e.t === 'subagent' && e.event === 'end' && e.label === 'inner')).toBeGreaterThan(-1);
+      expect(outerFile.findIndex((e) => e.t === 'subagent' && e.event === 'end' && e.label === 'inner')).toBeLessThan(endAt(outerFile));
+      expect(innerFile.findIndex((e) => e.t === 'confirm')).toBeGreaterThan(-1);
+      expect(innerFile.findIndex((e) => e.t === 'confirm')).toBeLessThan(endAt(innerFile));
+      expect(innerFile[endAt(innerFile)]).toMatchObject({ stopped: 'clear' });
+      expect(outerFile[endAt(outerFile)]).toMatchObject({ stopped: mode });
     }
-    const endAt = (file: typeof outerFile) => file.findIndex((e) => e.t === 'end');
-    expect(outerFile.findIndex((e) => e.t === 'subagent' && e.event === 'end' && e.label === 'inner')).toBeGreaterThan(-1);
-    expect(outerFile.findIndex((e) => e.t === 'subagent' && e.event === 'end' && e.label === 'inner')).toBeLessThan(endAt(outerFile));
-    expect(innerFile.findIndex((e) => e.t === 'confirm')).toBeGreaterThan(-1);
-    expect(innerFile.findIndex((e) => e.t === 'confirm')).toBeLessThan(endAt(innerFile));
-    expect(innerFile[endAt(innerFile)]).toMatchObject({ stopped: mode === 'person' ? 'person' : 'clear' });
-    expect(outerFile[endAt(outerFile)]).toMatchObject({ stopped: mode });
   });
 }
 
-test('stopped by the person while it waits on its own y/n, the declined answer precedes the closing end', async () => {
+test('paused by the person while it waits on its own y/n, the declined answer stands in the file with no closing end after it', async () => {
   const model = new ScriptedModel();
   subScript(model, 'asking').script([{ tool: 'run_command', args: { command: 'echo x > q.txt' } }], [{ text: 'never' }]);
   const rig = conversationRig(model, { ai: { backgroundFollowUp: false } });
@@ -243,13 +265,12 @@ test('stopped by the person while it waits on its own y/n, the declined answer p
   await running;
   await new Promise((r) => setTimeout(r, 40));
   const own = rig.subJournal('q');
-  expect(own.filter((e) => e.t === 'end')).toHaveLength(1);
+  expect(own.filter((e) => e.t === 'end' && !('ms' in e))).toEqual([]);
   const at = own.findIndex((e) => e.t === 'confirm');
   expect(own[at]).toMatchObject({ answer: 'no', by: 'stop' });
-  expect(at).toBeLessThan(own.findIndex((e) => e.t === 'end'));
 });
 
-test('stopped by the person and then cleared with its session, the file still holds one end', async () => {
+test('a paused subagent, then cleared with its session, holds the clear\'s end in its file: one end, by the clear', async () => {
   const model = new ScriptedModel();
   const sub = subScript(model, 'twice');
   sub.script([{ hold: true }, { text: 'never' }]);
@@ -263,7 +284,7 @@ test('stopped by the person and then cleared with its session, the file still ho
   sub.release();
   await running;
   await new Promise((r) => setTimeout(r, 40));
-  expect(rig.subJournal('t', first.sessionId).filter((e) => e.t === 'end')).toMatchObject([{ stopped: 'person' }]);
+  expect(rig.subJournal('t', first.sessionId).filter((e) => e.t === 'end')).toMatchObject([{ stopped: 'clear' }]);
 });
 
 test('a session with nowhere to keep a journal gives its subagent no file, whether sessions are off or nothing was said yet', async () => {
