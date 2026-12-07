@@ -156,11 +156,13 @@ export interface AgentResult {
   // round stopped itself: the text before that is the kept head, and this says what was
   // cut. `channel` is the stream that tripped — `answer` or `reasoning`. `dropped` is
   // how much of the streamed text was dropped (never kept in the answer, the thinking or
-  // the model's history); `tail` is its first 2 000 characters — the text as it was
+  // the model's history) and `tail` is its first 2 000 characters — the text as it was
   // kept, already secret-redacted (./secrets.ts) — for the caller to record, never to
-  // re-send. A length-cap trip is named like a run of its own: `unit` is
-  // `'(length cap)'` and `at` is `REASONING_MAX_CHARS`. A record with no `channel` is
-  // from before the thinking channel existed and reads as `answer`.
+  // re-send. On a thinking run assembled from many deltas both count the run's head
+  // units the caller already saw: at most `LOOP_MIN_RUN` − 1 of them go out before the
+  // run reaches the trip length, and the cut does not take them back. A length-cap trip
+  // is named like a run of its own: `unit` is `'(length cap)'` and `at` is
+  // `REASONING_MAX_CHARS`. A record with no `channel` reads as `answer`.
   looped?: { channel: 'answer' | 'reasoning'; dropped: number; tail: string; unit?: string; at?: number };
   // What the provider reported for the LAST round, when it reports usage at all.
   usage?: TokenUsage;
@@ -1056,7 +1058,7 @@ export async function agentChat(
       let roundThink = '';
       const thinkGuard = createLoopGuard();
       // How much of `roundThink` has been forwarded to the caller: each redacted chunk's
-      // surviving part goes out in order, so the thinking shown and kept ends at the cut.
+      // surviving part goes out in order, bounded as the dance below states.
       let thinkDelivered = 0;
       // Where the thinking is cut once it is known — the run's start or the length cap;
       // a later append (the redacting stream's held tail, flushed in the `finally`) is
@@ -1100,8 +1102,10 @@ export async function agentChat(
       // redacted thinking — as it is kept. On its one hit, or at the length cap, the
       // kept head is everything before the cut, the record stands for the round, and the
       // stopped round is aborted. What the caller is given is what is kept: the part of
-      // each chunk that survives the cut, in order, so the thinking shown and stored
-      // ends at the cut — never inside a repeat.
+      // each chunk that survives the cut, in order. The forwarded thinking ends at the
+      // run's start (or the cap) — except at most `LOOP_MIN_RUN` − 1 code units of a run
+      // assembled from many deltas, which are already out before the run reaches the trip
+      // length.
       const onThink = (d: string) => {
         if (!d) return;
         roundThink += d;
