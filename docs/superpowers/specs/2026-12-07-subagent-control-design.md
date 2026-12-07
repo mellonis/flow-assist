@@ -39,11 +39,16 @@ contract we keep: a child's result arrives at the turn's end.
 - **G5 — one rule.** What a person learns on one screen holds on the next: the
   model's verbs and the person's command are the same system, and every act
   journals who made it (`by: 'model'` / `by: 'person'`).
+- **G6 — siblings can talk.** A child addresses a message to a named sibling
+  through its parent's `tell` (`from` names one of the model's own children):
+  targets are the parent's children only — never up, never across
+  conversations. Delivery and wake are the message verb's own rules, and the
+  text arrives framed as the SENDER child's words, never the person's. Capped
+  at 8 messages per sender per turn (`SIBLING_SEND_MAX`) so two agents cannot
+  spin each other. Messaging is not control: `stop`/`close` keep the ownership
+  rule. Cross-session peers stay out (a separate door, if ever).
 
 ## Non-goals
-
-- **The sibling channel** (children addressing each other) — its own project;
-  issue #154 keeps it visible.
 - **Nothing beyond the session's own life.** A sleeping child persists with
   its session (the session's state file carries it) and lives exactly as long
   as that session: a TUI restart is free (the daemon holds the work), a

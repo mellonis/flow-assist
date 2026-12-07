@@ -19,6 +19,7 @@
 - Ownership: the model may `list/stop/tell/close` only children with `ChildSpec.by === 'model'`; a person may act on any child. The cap refusal is a host act, never the model's.
 - Sleeping counts as idle in the host's bookkeeping (park, `serve --stop`, picker delete/move are not blocked by it); only a running turn (in the subtree) blocks those.
 - The sleeping cap is **8** per conversation; past it a start is refused, naming what to close. A working child never counts against it.
+- A sibling message is capped at **8** per sender per turn (`SIBLING_SEND_MAX`); past it the send is refused in words. Nothing travels up (a child talks up with `ask_parent` and its result) and nothing crosses conversations.
 - A sleeping child persists in the session's state file and lives no longer than its session.
 - House rules: tool arguments are hostile input (targets matched against live nodes/labels, never interpolated); tool state never module-level; a tool never writes the journal (`about(...)`/`StoppedBy` do it in the host code); `HOST_API` unchanged; comments in English, present tense; commit messages never carry a `Co-Authored-By` trailer; `bun run typecheck && bun test ./src ./scripts ./packages` from the host root (page the suites: full `bun test ./src` is not one sitting).
 
@@ -29,6 +30,7 @@
 - `close` racing a grandchild that starts working between the guard and the close: refuse, no half-closed tree. (Task 4 test.)
 - Save → load of a sleeping child: its messages and queue are intact and one `tell` wakes it; two saved conversations never share a child. (Task 6 test.)
 - A hostile label (newline, `·`, frame-looking text) in the children block: one line per child, no injected second line. (Task 1 test.)
+- A sibling message must arrive as the SENDER child's words and never read as the person's; the spin cap refuses the 9th send in one turn and resets on the next. (Task 8 test.)
 
 ---
 
@@ -140,8 +142,8 @@
 ### Task 7: Docs, CHANGELOG, the rulebook
 
 **Files:**
-- Modify: `AGENTS.md` ("A conversation starts a child of its own" bullet: the verbs, pause/close semantics, wake/answer routing, the ownership line; the core tool list names the `subagent` ops)
-- Modify: `docs/usage.md` (`/subagent` section: `close`, `sleeping`, stop = pause)
+- Modify: `AGENTS.md` ("A conversation starts a child of its own" bullet: the verbs, pause/close semantics, wake/answer routing, the ownership line, the sibling send and its cap; the core tool list names the `subagent` ops)
+- Modify: `docs/usage.md` (`/subagent` section: `close`, `sleeping`, stop = pause, a message `from` a sibling)
 - Modify: `docs/internal/agents/ask-children-spec.md` (the lifecycle, the verbs, wake set, answer routing)
 - Modify: `CHANGELOG.md` (one entry: the verbs, the lifecycle change)
 - Test: `src/__tests__/docs-agents.test.ts` (the existing AGENTS.md pin suites, if any, must stay green)
@@ -153,3 +155,21 @@
 - [ ] **Step 3: Implement** the four doc edits — every claim worded as the code does it, present tense, no history.
 - [ ] **Step 4: Run** — `bun run typecheck && bun test ./src ./scripts ./packages` paged as Global Constraints says; the memory/config/cli failures named in `AGENTS.md` (Testing) are pre-existing and are not this plan's.
 - [ ] **Step 5: Commit** — `git commit -m "docs: the subagent control surface"`.
+
+### Task 8: The sibling channel
+
+**Files:**
+- Modify: `src/assistant/conversation-types.ts` (`ChildControl.tell` gains `from?: string`; the `ReceiveFrom` type for `receive`)
+- Modify: `src/assistant/conversation.ts` (`receive` frames a sibling's words; the per-turn send counter on the conversation)
+- Modify: the `subagent` tool's description (the `tell` paragraph names `from` and the cap)
+- Test: `src/__tests__/subagent-sibling.rig.test.ts` (new)
+
+**Interfaces:**
+- Consumes: Task 4's `ChildControl.tell`, Task 2's `receive`/wake machinery and the answer-rides-up rule (Task 3).
+- Produces: `tell(target, text, from?)` where `from` names one of the model's OWN children (node key or unambiguous label); an unknown `from`, or a `from` naming a child the person started, is refused in words. `receive(text, from: ReceiveFrom)` with `ReceiveFrom = 'model' | 'person' | { sibling: string }` — the two existing values keep today's frames byte-for-byte; `{ sibling }` reads as the sender child's words (`«<label>» says: …`), never the person's. Spin cap: `SIBLING_SEND_MAX = 8` messages per sending child per turn, counted on the conversation (never module state); a send past it answers `«<label>» already sent 8 messages this turn`. A sibling message to a sleeping child wakes it (one wake rule everywhere) and its wake answer rides up like every other.
+
+- [ ] **Step 1: Write the failing test** (`subagent-sibling.rig.test.ts`): (a) a message `from` one child to a sleeping sibling wakes it and the delivered text carries the sender's frame (assert the person's voice is nowhere in it); (b) to a working sibling it lands at the next boundary, not mid-turn; (c) unknown or ambiguous `from`, and `from` naming a person-started child, are refused naming why; (d) a 9th message in one turn is refused with the cap words, and a later turn's count starts clean; (e) one sibling message changes nothing else (owner listing, ownership refusals untouched).
+- [ ] **Step 2: Run to verify FAIL.**
+- [ ] **Step 3: Implement** — `from` in `ChildControl.tell`, the sibling frame in `receive`, the counter on the conversation object, the description paragraph.
+- [ ] **Step 4: Run** — new tests PASS; `bun test src/__tests__/subagent-*.rig.test.ts` green; `bun run typecheck` clean.
+- [ ] **Step 5: Commit** — `git commit -m "siblings: a message between two children, framed and capped"`.
