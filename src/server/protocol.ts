@@ -53,6 +53,9 @@ export interface EndData {
   limit?: { rounds: number; lastStep: string; by?: 'tokens'; turnTokens?: number };
   // The loop guard's cut: the characters of the repeated run it dropped.
   looped?: number;
+  // The stream the guard cut — `'reasoning'` when the thinking ran away or looped; a
+  // record with no `channel` reads as `answer`.
+  channel?: 'answer' | 'reasoning';
   ms: number;
   tokens?: number;
   cached?: number;

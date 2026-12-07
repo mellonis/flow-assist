@@ -124,6 +124,9 @@ export interface TurnEnd {
   // the cut is the answer (`loopTurn` closes the turn beside it); a cut from the
   // answer's first characters kept nothing.
   looped?: number;
+  // The stream the guard cut — `'reasoning'` when the thinking ran away or looped; a
+  // record with no `channel` reads as `answer`.
+  channel?: 'answer' | 'reasoning';
   ms: number;
   tokens?: number;
   cached?: number;
@@ -302,6 +305,9 @@ export interface ChildResult {
   // The loop guard's cut: the characters of the repeated run it dropped, named in the
   // result as a limit is.
   looped?: number;
+  // The stream the guard cut — `'reasoning'` when it was the thinking; absent reads as
+  // `answer`.
+  channel?: 'answer' | 'reasoning';
   // The text delivered to the session or subagent that takes the child's result ('' when
   // none did: it was closed first, or the child was stopped with it), and where it
   // landed: its title, and whether it is the conversation on screen (or no chat draws
@@ -324,7 +330,9 @@ export function childResultBody(r: ChildResult): string {
   if (r.outcome === 'stopped') return r.text || STOPPED_EMPTY;
   if (r.outcome === 'failed') return r.error ?? r.outcome;
   const lim = r.outcome === 'limit' && r.limit ? `\nstopped ${r.limit.by === 'tokens' ? 'at the token budget after' : 'after'} ${r.limit.rounds} rounds — last: ${r.limit.lastStep}` : '';
-  const looped = r.looped ? `\nthe answer was looping (${r.looped} chars dropped) — the loop is not kept in the model's history` : '';
+  // The cut's own words: a thinking trip ran away, an answer trip looped — the answer's
+  // line is today's, byte for byte.
+  const looped = r.looped ? `\n${r.channel === 'reasoning' ? `the thinking ran away (${r.looped} chars dropped) — the debris is not kept in the model's history` : `the answer was looping (${r.looped} chars dropped) — the loop is not kept in the model's history`}` : '';
   return (r.text || '(no output)') + lim + looped;
 }
 // A child's result as its session reads it: `<label> finished:`, `<label> failed:` or

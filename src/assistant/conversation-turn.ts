@@ -448,6 +448,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // sum can read at most 399 units over the stream — never under. What the STORES hold
   // is still the forwarded slice alone.
   let streamedThinking = 0;
+  // How far the thinking RAN this turn, every round of it: the raw stream's chars as
+  // `agent.ts` counts them beside its guard — before any slice and long before any store
+  // cap — for the `end` row's `reasoningChars`.
+  let rawThinking = 0;
   // Every tool call the turn completed, across the two runs the guard may make: what
   // the plugins' reload (`afterWrite`) decides on, however the turn ends afterwards.
   let runs: unknown[] = [];
@@ -981,6 +985,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       },
     };
     let chatResult = await c.deps.chatLLM(wire, turnOpts);
+    rawThinking += Number((chatResult as { reasoningChars?: number } | undefined)?.reasoningChars ?? 0);
     runs = (chatResult as { toolRuns?: unknown[] } | undefined)?.toolRuns ?? [];
     // ── the empty-answer guard ── A final round that kept only reasoning — empty
     // content, zero tool calls, non-empty reasoning, whatever the finish reason — is a
@@ -1053,6 +1058,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       guardTail = (retried as { transcript?: ChatMessage[] }).transcript ?? [];
       // The bookkeeping below follows the retry's result, whichever way it ended.
       chatResult = retried;
+      rawThinking += Number((chatResult as { reasoningChars?: number } | undefined)?.reasoningChars ?? 0);
       if (budgetCut && !chatResult.looped) {
         // Cut the same way — the turn is kept as a failed one (`failedTurn`'s place,
         // `budgetTurn`'s voice): NOT answered, and its queue comes back to the field.
@@ -1150,11 +1156,21 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     // its thinking are read here, for the row below and the rows the map draws, and its
     // thinking goes into the stores bounded like every other round's (./reasoning-cap.ts).
     const cutThinking = c.roundReasoning;
+    // The longest exact run any guard reported this turn: a loop hit's `dropped` IS the
+    // run's own length (its whole repeats — ./loop-guard.ts), and a length-cap trip found
+    // no repeat to report at all. A run of none carries nothing.
+    const repeatRun = loopedInfo && loopedInfo.unit !== '(length cap)' ? loopedInfo.dropped : 0;
     c.journalTo(journalId, {
       t: 'end', ms: finalMs, ...(spent ? { tokens: spent } : {}),
       ...(aborted ? { stopped: c.stopKey || keyGlyph('escape') } : {}), ...(failed ? { failed: failure } : {}),
       ...(roundLimit ? { roundLimit, ...(lastStep ? { lastStep } : {}), ...(limitTokens !== undefined ? { limitBy: 'tokens', turnTokens: limitTokens } : {}) } : {}),
       ...(loopedInfo ? { looped: loopedInfo.dropped, loopTail: loopedInfo.tail } : {}),
+      ...(loopedInfo?.channel ? { channel: loopedInfo.channel } : {}),
+      // How far the thinking ran this turn — the RAW stream's chars, before the guard's
+      // slice and the storage caps — and the longest exact run a guard reported where
+      // one was. Both write nothing at 0/absent.
+      ...(rawThinking ? { reasoningChars: rawThinking } : {}),
+      ...(repeatRun ? { maxRepeatRun: repeatRun } : {}),
       // A round cut off by Esc or an error never reached `onLiveCommit` (and a round the
       // guard tripped always commits, so a cut round's note never claims a runaway):
       // `loopedInfo` is the honest read of the turn's tripped-ness here.
@@ -1247,7 +1263,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       ...(aborted ? { stoppedBy: c.stopKey || keyGlyph('escape') } : {}),
       ...(failed ? { error: failure } : {}),
       ...(roundLimit ? { limit: { rounds: roundLimit, lastStep, ...(limitTokens !== undefined ? { by: 'tokens' as const, turnTokens: limitTokens } : {}) } } : {}),
-      ...(loopedInfo ? { looped: loopedInfo.dropped } : {}),
+      ...(loopedInfo ? { looped: loopedInfo.dropped, ...(loopedInfo.channel ? { channel: loopedInfo.channel } : {}) } : {}),
       ...(spent ? { tokens: spent } : {}),
       ...(cachedSpent ? { cached: cachedSpent } : {}),
     };

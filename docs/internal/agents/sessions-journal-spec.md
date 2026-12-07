@@ -418,8 +418,14 @@
     `end` — how the turn ended: duration, tokens, stopped or failed, `roundLimit` with
     `lastStep` (and `limitBy: 'tokens'`, `turnTokens` when the token budget ended it),
     `looped` — the code units the loop guard's hit dropped — with `loopTail`, the text
-    from the run's start (at most 2 000 characters). `/export` draws such a turn as
-    `stopped (the answer looped)`. The `end` also carries the text of a round cut off,
+    from the run's start (at most 2 000 characters) — and `channel` (`'reasoning'` when
+    the thinking ran away or looped; a row with no `channel` reads as `answer`).
+    `/export` draws such a turn as `stopped (the answer looped)`, or `stopped (the
+    thinking ran away)` where the channel says the thinking. `reasoningChars` — how far
+    the thinking ran this turn, the raw chars the model streamed of it before the guard's
+    slice — and `maxRepeatRun` — the longest exact run any guard reported; a length-cap
+    trip found no repeat and carries none — ride the row when there is one of each. The
+    `end` also carries the text of a round cut off,
     which never reached `onLiveCommit`.
   - `task-end` — a background task that stopped without finishing: `task` (its label),
     `outcome: 'stopped'` and `by` — `clear` when `/clear` stopped it with its session,

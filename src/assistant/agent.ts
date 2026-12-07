@@ -164,6 +164,10 @@ export interface AgentResult {
   // is named like a run of its own: `unit` is `'(length cap)'` and `at` is
   // `REASONING_MAX_CHARS`. A record with no `channel` reads as `answer`.
   looped?: { channel: 'answer' | 'reasoning'; dropped: number; tail: string; unit?: string; at?: number };
+  // How far the thinking RAN this turn: the raw chars the model streamed of it, before
+  // the guard's slice. A count, never a kept slice's length (`reasoningChars` on the
+  // turn's `end` row reads it).
+  reasoningChars?: number;
   // What the provider reported for the LAST round, when it reports usage at all.
   usage?: TokenUsage;
 }
@@ -981,6 +985,9 @@ export async function agentChat(
   // What one firing of a guard dropped (the answer's or the thinking's; the first trip
   // of the round stands), for the result's `looped`.
   let looped: { channel: 'answer' | 'reasoning'; dropped: number; tail: string; unit?: string; at?: number } | null = null;
+  // How far the thinking ran this turn: the raw stream's chars, counted at every delta
+  // beside the guard — before any slice, never a kept slice's length.
+  let thinkingStreamed = 0;
   let rounds = 0;
   // Where the history stood when the last reported usage was taken: what joined after
   // it (the round's tool results) is not in that figure.
@@ -1110,6 +1117,7 @@ export async function agentChat(
       // length.
       const onThink = (d: string) => {
         if (!d) return;
+        thinkingStreamed += d.length;
         roundThink += d;
         if (thinkCut === null) {
           const hit = thinkGuard.push(roundThink);
@@ -1590,6 +1598,7 @@ export async function agentChat(
     content, process, toolRuns, transcript: current.slice(turnStart),
     ...(answered ? {} : { roundLimit: rounds, ...(lastStep ? { lastStep } : {}), ...(limitBy ? { limitBy, turnTokens: spent } : {}) }),
     ...(looped ? { looped } : {}),
+    ...(thinkingStreamed ? { reasoningChars: thinkingStreamed } : {}),
     ...(usage ? { usage } : {}),
   };
 }

@@ -11,8 +11,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { capReasoning } from '../assistant/reasoning-cap.ts';
-import { rowOf } from '../assistant/journal.ts';
+import { rowOf, exportMarkdown } from '../assistant/journal.ts';
 import { loadSession } from '../assistant/sessions.ts';
+import { loopLine } from '../assistant/oneshot.ts';
+import { childResultBody } from '../assistant/conversation-types.ts';
+import { REASONING_MAX_CHARS } from '../assistant/agent.ts';
+import { LOOP_MIN_RUN } from '../assistant/loop-guard.ts';
 import { chatRows, type RowOpts } from '../views/modals.ts';
 import type { ChatMsg } from '../assistant/conversation-types.ts';
 import { ScriptedModel } from './helpers/scripted';
@@ -217,4 +221,89 @@ test('rowOf keeps each note-stopped segment as it was stored', () => {
   const big = 'b'.repeat(9_000);
   const row2 = rowOf({ role: 'assistant', content: 'the answer', reasoning: segment + big }, {} as never)!;
   expect(String((row2 as { reasoning?: unknown }).reasoning)).toBe(`${segment}${'b'.repeat(8_000)}\n… [1000 chars of thinking cut]`);
+});
+
+// (h) Telemetry: a runaway that never repeats streams past the hard cap — the `end`
+// row's `reasoningChars` is the RAW stream's own count (before the guard's slice and the
+// storage caps), not the kept size, and the number the runaway failure line quotes is
+// the same number the person reads. The cap caught a stream that never repeated, so
+// there is no exact run to report.
+test("a runaway turn's end row says how far the thinking ran", async () => {
+  const model = new ScriptedModel();
+  model.script([{ thinking: RUNAWAY, signature: 'sig' }, { text: 'The answer.' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('go on');
+  const end = rig.journal().find((e) => e.t === 'end')!;
+  expect(end.reasoningChars).toBe(24_005);
+  expect(Number(end.reasoningChars)).toBeGreaterThan(REASONING_MAX_CHARS);
+  // The same number the failure line reads out loud.
+  const quoted = Number(/\((\d+) chars\)/.exec(String(end.failed ?? ''))![1]);
+  expect(end.reasoningChars).toBe(quoted);
+  expect(end).toHaveProperty('looped');
+  expect(end).not.toHaveProperty('maxRepeatRun');
+  expect(end.channel).toBe('reasoning');
+});
+
+// (i) A runaway that repeats: the `end` row's `maxRepeatRun` is the true run a guard
+// reported (the dropped repeats themselves), and the channel names which stream fell
+// into it.
+const LOOP_THINK = `let me weigh the options. ${'loop '.repeat(200)}`;
+
+test("a thinking loop turn's end row carries the run and the channel", async () => {
+  const model = new ScriptedModel();
+  model.script([{ thinking: LOOP_THINK, signature: 'sig' }, { text: 'The answer.' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('go on');
+  const end = rig.journal().find((e) => e.t === 'end')!;
+  expect(end.reasoningChars).toBe(1_026); // the whole stream: 26 kept + the 1 000-char run
+  expect(Number(end.maxRepeatRun)).toBe(1_000);
+  expect(Number(end.maxRepeatRun)).toBeGreaterThanOrEqual(LOOP_MIN_RUN);
+  expect(end.channel).toBe('reasoning');
+  expect(rig.conv.lastEnd?.channel).toBe('reasoning');
+});
+
+// (j) A clean turn carries neither field — and a clean turn with thinking says how far
+// it ran and nothing of a run.
+test("a clean turn's end row carries neither field", async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'Noon.' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('what time is it');
+  const end = rig.journal().find((e) => e.t === 'end')!;
+  expect(end).not.toHaveProperty('reasoningChars');
+  expect(end).not.toHaveProperty('maxRepeatRun');
+  expect(end).not.toHaveProperty('channel');
+
+  const model2 = new ScriptedModel();
+  model2.script([{ thinking: 'Hmm. One and one.', signature: 'sig' }, { text: 'The answer.' }]);
+  const rig2 = conversationRig(model2);
+  await rig2.conv.send('go on');
+  const end2 = rig2.journal().find((e) => e.t === 'end')!;
+  expect(end2.reasoningChars).toBe(17);
+  expect(end2).not.toHaveProperty('maxRepeatRun');
+});
+
+// (k) The channel-blind siblings speak the channel: a thinking trip reads as the
+// thinking running away, an answer trip keeps its words byte-identical.
+test('loopLine names the channel the stream was cut in', () => {
+  const answer = 'flow-assist: the answer was looping (1000 chars dropped) — the loop is not kept in the model\'s history';
+  expect(loopLine(1000)).toBe(answer);
+  expect(loopLine(1000, 'answer')).toBe(answer);
+  expect(loopLine(1000, 'reasoning')).toBe('flow-assist: the thinking ran away (1000 chars dropped) — the debris is not kept in the model\'s history');
+});
+
+test('childResultBody names the channel its run ended in', () => {
+  expect(childResultBody({ outcome: 'answer', text: 'ok', looped: 405 })).toBe(
+    'ok\nthe answer was looping (405 chars dropped) — the loop is not kept in the model\'s history');
+  expect(childResultBody({ outcome: 'answer', text: 'ok', looped: 405, channel: 'reasoning' })).toBe(
+    'ok\nthe thinking ran away (405 chars dropped) — the debris is not kept in the model\'s history');
+});
+
+test('/export says a thinking runaway stopped in its own words, the answer\'s unchanged', () => {
+  const events = [{ t: 'start', id: 'x' }, { t: 'end', ms: 1200, looped: 1000, channel: 'reasoning' } as never];
+  const md = exportMarkdown(events as never, { title: 't', id: 'x' });
+  expect(md).toContain('*stopped (the thinking ran away)*');
+  expect(md).not.toContain('the answer looped');
+  const answerMd = exportMarkdown([{ t: 'start', id: 'x' }, { t: 'end', ms: 1200, looped: 405 }] as never, { title: 't', id: 'x' });
+  expect(answerMd).toContain('*stopped (the answer looped)*');
 });

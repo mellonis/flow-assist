@@ -28,7 +28,7 @@ export function oneShotOutcome(end: TurnEnd | null, answer: string, settingsChan
 }
 function turnOutcome(end: TurnEnd | null, answer: string): OneShotOutcome {
   if (!end) return { err: 'flow-assist: the prompt is empty — flow-assist "your request"\n', code: 1 };
-  const looped = Number(end.looped ?? 0) > 0 ? `${redactSecrets(loopLine(Number(end.looped)))}\n` : '';
+  const looped = Number(end.looped ?? 0) > 0 ? `${redactSecrets(loopLine(Number(end.looped), end.channel))}\n` : '';
   if (end.outcome === 'answer' || end.outcome === 'empty') {
     // A loop that kept the head delivers it, saying what was dropped; one that kept
     // nothing answers nothing at all.
@@ -45,8 +45,11 @@ export function limitLine(limit: NonNullable<TurnEnd['limit']>): string {
   return `flow-assist: stopped after ${what} — no answer${limit.lastStep ? `; last step: ${limit.lastStep}` : ''}`;
 }
 
-// The loop a turn's answer was cut at, as the chat's warn line says it (`loopTurn`
-// closes the model's history beside it).
-export function loopLine(dropped: number): string {
-  return `flow-assist: the answer was looping (${dropped} chars dropped) — the loop is not kept in the model's history`;
+// The loop a turn was cut at, as the chat's warn line says it (`loopTurn` closes the
+// model's history beside it). A THINKING cut ran away rather than looped and leaves
+// debris, not a loop — said in its own words; the answer's line is today's.
+export function loopLine(dropped: number, channel?: 'answer' | 'reasoning'): string {
+  return channel === 'reasoning'
+    ? `flow-assist: the thinking ran away (${dropped} chars dropped) — the debris is not kept in the model's history`
+    : `flow-assist: the answer was looping (${dropped} chars dropped) — the loop is not kept in the model's history`;
 }

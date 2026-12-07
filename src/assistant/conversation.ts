@@ -1472,6 +1472,7 @@ export class Conversation {
           ...(end?.tokens ? { tokens: end.tokens } : {}),
           ...(end?.error ? { error: end.error } : {}),
           ...(end?.looped ? { looped: end.looped } : {}),
+          ...(end?.channel ? { channel: end.channel } : {}),
           ...(outcome === 'limit' && end?.limit ? { limit: { rounds: end.limit.rounds, lastStep: end.limit.lastStep, ...(end.limit.by ? { by: end.limit.by } : {}) } } : {}),
         };
       } catch (e) {
