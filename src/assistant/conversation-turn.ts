@@ -415,6 +415,11 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // calls, non-empty reasoning: the answer budget was spent on thinking and the
   // truncation answered nothing (the empty-answer guard, after the round chain).
   let budgetCut = false;
+  // The round's streamed thinking chars when it is cut so: what `onReasoning` forwarded
+  // and the journal keeps. The run a guard dropped is the record's own `dropped`, never
+  // added here — a run built from small deltas has streamed part of itself already, and
+  // one number counting both sides claims more than streamed.
+  let streamedThinking = 0;
   // Every tool call the turn completed, across the two runs the guard may make: what
   // the plugins' reload (`afterWrite`) decides on, however the turn ends afterwards.
   let runs: unknown[] = [];
@@ -910,8 +915,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // function of the list.
         if (isAnswer) c.content = text;
         // The guard's trigger, read where the round is committed: a final round that
-        // kept only its reasoning is a truncation, not an answer.
-        if (isAnswer && !text.trim() && c.roundReasoning) budgetCut = true;
+        // kept only its reasoning is a truncation, not an answer. The streamed char count
+        // the failure line quotes is taken here — the round's reasoning is whole here and
+        // cleared right below.
+        if (isAnswer && !text.trim() && c.roundReasoning) { budgetCut = true; streamedThinking = c.roundReasoning.length; }
         // A round's text once, when it is known what it is.
         if (isAnswer || text.trim() || c.roundReasoning) c.journalTo(journalId, { t: isAnswer ? 'answer' : 'step', text, ...(c.roundReasoning ? { reasoning: c.roundReasoning } : {}) });
         c.roundText = ''; c.roundReasoning = '';
@@ -950,9 +957,38 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     // is no third request, ever. A round with ANY partial content is not this case —
     // the partial text stays the answer — and neither is a reply that came back empty
     // some other way: that is the plain empty answer's own case. What a compaction sends
-    // keeps its own thinking budget: the guard acts on the chat rounds only.
+    // keeps its own thinking budget: the guard acts on the chat rounds only. The trigger
+    // alone cannot tell a thinking runaway from a budget cut; the round's `looped`
+    // channel splits the two endings below — a runaway is never nudged and asked again
+    // (the guard ends it where it starts) and says its own words.
     let guardTail: ChatMessage[] | null = null;
-    if (budgetCut && !chatResult.looped) {
+    // The runaway's line: the round's streamed thinking chars (`streamedThinking`). The
+    // run the guard dropped is the record's own (`end.looped`), never added here.
+    const runawayWords = (): string => `the thinking ran away (${streamedThinking} chars) before any answer was written`;
+    // A turn that answered nothing is kept as a failed one: the line is on screen where
+    // the answer would have been, and the same words (or the caller's own record words)
+    // are the failure the journal and the turn's end carry.
+    const failTheTurn = (visible: string, kept: string): void => {
+      failed = true;
+      failure = kept;
+      // The final line is on screen where the answer would have been.
+      c.content = visible;
+      c.setRows((cur) => {
+        const next = cur.slice();
+        const last = next[next.length - 1];
+        return last?.role === 'assistant'
+          ? [...next.slice(0, -1), { ...last, content: visible, live: '', liveQuiet: false }]
+          : [...next, { role: 'assistant', content: visible }];
+      });
+    };
+    if (budgetCut && chatResult.looped?.channel === 'reasoning') {
+      // The thinking ran away and the round ends where its run began: `budgetTurn`'s
+      // words would blame the answer budget for what a runaway does. The model's history
+      // is closed below by `loopTurn`, as a looped answer's is.
+      c.deps.pushLog('[thinking] ran away');
+      const line = runawayWords();
+      failTheTurn(line, line);
+    } else if (budgetCut && !chatResult.looped) {
       c.deps.pushLog('[budget] nudge');
       const first = chatResult as { transcript?: ChatMessage[]; toolRuns?: unknown[] };
       const forced = thinkingNow && thinkingNow.shape === 'toggle' ? { shape: 'toggle' as const, on: false } : thinkingNow;
@@ -987,17 +1023,13 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         c.deps.pushLog('[budget] gave up');
         const line = budgetTurn(2);
         guardTail = [...guardTail, { role: 'assistant', content: line }];
-        failed = true;
-        failure = 'the reply was cut at the answer budget';
-        // The final line is on screen where the answer would have been.
-        c.content = line;
-        c.setRows((cur) => {
-          const next = cur.slice();
-          const last = next[next.length - 1];
-          return last?.role === 'assistant'
-            ? [...next.slice(0, -1), { ...last, content: line, live: '', liveQuiet: false }]
-            : [...next, { role: 'assistant', content: line }];
-        });
+        failTheTurn(line, 'the reply was cut at the answer budget');
+      } else if (budgetCut && chatResult.looped?.channel === 'reasoning') {
+        // The retry's own thinking runs away: the same honest ending, its own round's
+        // streamed count (`streamedThinking` moves with the retry's commit).
+        c.deps.pushLog('[thinking] ran away');
+        const line = runawayWords();
+        failTheTurn(line, line);
       }
     }
     c.deps.pushLog(`[chat] ${q.slice(0, 40)}… → ${q.length} chars${images.length ? ` + ${images.length} image${images.length === 1 ? '' : 's'}` : ''}`);

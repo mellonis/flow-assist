@@ -107,3 +107,48 @@ test('a run of 399 units is not a loop', async () => {
   expect(endOf(events)).not.toHaveProperty('looped');
   expect(model.requests).toHaveLength(1);
 });
+
+// (e) The runaway's own words. The turn's failure line names the thinking and never the
+// budget: `the thinking ran away (N chars) before any answer was written`, N the round's
+// STREAMED thinking chars — what `onReasoning` forwarded (the kept slice the journal
+// stores). The repeat run's own chars sit in the record's `dropped` (`end.looped`) and
+// never count again here: a run built from tiny deltas streams up to
+// 399 of them, and one number counting both sides would claim more than streamed. One
+// `thinking` step is one delta, so the whole run is dropped and N is the healthy head.
+test('a runaway thinking turn fails in its own words, with the streamed char count', async () => {
+  const model = new ScriptedModel();
+  model.script([{ thinking: THINK, signature: 'sig' }, { text: 'The answer.' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('go on');
+  const line = `the thinking ran away (${HEALTHY.length} chars) before any answer was written`;
+  // The kept failure line (the journal's `end`, the turn's `error`) and the line on
+  // screen where the answer would be are the same words.
+  const end = endOf(journal(rig));
+  expect(String(end.failed ?? '')).toBe(line);
+  expect(rig.conv.lastEnd?.error ?? '').toBe(line);
+  const shown = rig.conv.rows().filter((m) => m.role === 'assistant').map((m) => String(m.content ?? ''));
+  expect(shown.at(-1) ?? '').toBe(line);
+  // Never the budget's words, and never the dropped count dressed as streamed.
+  expect(JSON.stringify(journal(rig)) + JSON.stringify(rig.conv.api)).not.toContain('answer budget');
+  expect(line).not.toContain('1000');
+});
+
+// (f) The true budget cut — short reasoning, `finish_reason: 'length'`, twice — keeps
+// the budget's words byte-identical: the model's closing line is `budgetTurn(2)`, its
+// first nudge is `budgetNudge(1)`, and the kept failure line is the budget's.
+test('a turn cut at the answer budget keeps the budget wording byte-identical', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ thinking: 'short thought', signature: 'sig' }, { finish: 'length' }],
+    [{ thinking: 'short thought again', signature: 'sig' }, { finish: 'length' }],
+  );
+  const rig = conversationRig(model);
+  await rig.conv.send('go on');
+  const end = endOf(journal(rig));
+  expect(String(end.failed ?? '')).toBe('the reply was cut at the answer budget');
+  expect(rig.conv.lastEnd?.error ?? '').toBe('the reply was cut at the answer budget');
+  const shown = rig.conv.rows().filter((m) => m.role === 'assistant').map((m) => String(m.content ?? ''));
+  expect(shown.at(-1) ?? '').toBe('(My reply was cut at the answer budget and no answer was kept after 2 attempts. The work is unfinished.)');
+  const api = JSON.stringify(rig.conv.api);
+  expect(api).toContain('(My reply was cut at the answer budget before the first word: I was mid-thought. Say now, briefly, what I was about to do and what I need next. This is attempt 1.)');
+});
