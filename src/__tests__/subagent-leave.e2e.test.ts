@@ -1,6 +1,7 @@
-// A session left while it has an idle subagent stays loaded: the person who comes back finds the
-// subagent in the same conversation and can write to it (sessions-journal-spec.md (a host makes its
-// conversations through one registry)). The real app on the scripted model.
+// A session left while it has an idle subagent is put away with it: the picker reads its
+// file status (a sleeper parks — its state rides the state file), and the person who
+// comes back gets the subagent rebuilt and answerable (sessions-journal-spec.md (a host
+// makes its conversations through one registry)). The real app on the scripted model.
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -34,7 +35,7 @@ async function pickerFrame(ui: UI): Promise<string> {
   return f;
 }
 
-test('a session left with an idle subagent keeps it: the picker reads the session by its own status, the subagent answers a tell after the return, and the exit writes its end', async () => {
+test('a session left with an idle subagent is put away with it: the picker reads its file status and the subagent answers a tell after the return', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-leave-idle-'));
   const model = new ScriptedModel();
   const child = model.when((req) => firstUser(req).includes('KEEP-ONE'));
@@ -50,10 +51,12 @@ test('a session left with an idle subagent keeps it: the picker reads the sessio
   await settle(4);
   await ask(ui, 'session B question');
   await settleUntil(() => frameOf(ui).includes('B answer.'));
-  // A is held (its subagent), not put away: the picker says it is here, and not working.
+  // A is put away with its subagent (a sleeper parks): the row is the file's own — its
+  // meta and status, no `here` marker, and not `working`.
   const list = await pickerFrame(ui);
   const rowA = list.split('\n').find((r) => r.includes('session A question')) ?? '';
-  expect(rowA).toContain('here');
+  expect(rowA).toMatch(/· \d+ KB · \d+ msg/);
+  expect(rowA).not.toContain('here');
   expect(rowA).not.toContain('working');
   await pick(ui, 'session A question');
   await settleUntil(() => frameOf(ui).includes('A answer.'));
