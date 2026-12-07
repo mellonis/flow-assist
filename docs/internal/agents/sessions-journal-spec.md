@@ -422,8 +422,9 @@
     the thinking ran away or looped; a row with no `channel` reads as `answer`).
     `/export` draws such a turn as `stopped (the answer looped)`, or `stopped (the
     thinking ran away)` where the channel says the thinking. `reasoningChars` — how far
-    the thinking ran this turn, the raw chars the model streamed of it before the guard's
-    slice — and `maxRepeatRun` — the longest exact run any guard reported; a length-cap
+    the thinking ran this turn, the stream's chars (secret-redacted as every count here)
+    before the guard's slice — and `maxRepeatRun` — the longest exact run any guard
+    reported; a length-cap
     trip found no repeat and carries none — ride the row when there is one of each. The
     `end` also carries the text of a round cut off,
     which never reached `onLiveCommit`.

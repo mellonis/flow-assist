@@ -36,11 +36,16 @@ export function loopTurn(dropped: number, kept: boolean): string {
 // away (the guard's `reasoning` channel) — in the model's voice, repeat trip and length
 // cap alike: both end with the thinking cut, and "ran away" never claims a repeat the
 // cap trip does not have. Not one character of the thinking returns to the model (the
-// kept head is the host's record), so the line points at no head above and quotes no
-// count — a count here would be the record's `dropped`, which overcounts by the run
-// units a small-delta stream already showed.
-export function thinkLoopTurn(): string {
-  return `(The host stopped this turn because my thinking ran away and was cut before any answer was written. The work is not finished: on "continue" I write it again from the start.)`;
+// kept head is the host's record), so the line quotes no count — a count here would be
+// the record's `dropped`, which overcounts by the run units a small-delta stream
+// already showed. `kept` says whether the round had written answer text before its
+// thinking ran: the head it wrote IS the answer (the turn keeps it), and a line claiming
+// "before any answer was written" would be false — the same two-voice split `loopTurn`
+// walks for a looped answer.
+export function thinkLoopTurn(kept: boolean): string {
+  return kept
+    ? `(The host stopped this turn because my thinking ran away and was cut — what was written above is where it stopped. The work is not finished: on "continue" I pick up from there.)`
+    : `(The host stopped this turn because my thinking ran away and was cut before any answer was written. The work is not finished: on "continue" I write it again from the start.)`;
 }
 export function failedTurn(message: unknown): string {
   const why = String(message ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);

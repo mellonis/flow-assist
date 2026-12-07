@@ -164,9 +164,9 @@ export interface AgentResult {
   // is named like a run of its own: `unit` is `'(length cap)'` and `at` is
   // `REASONING_MAX_CHARS`. A record with no `channel` reads as `answer`.
   looped?: { channel: 'answer' | 'reasoning'; dropped: number; tail: string; unit?: string; at?: number };
-  // How far the thinking RAN this turn: the raw chars the model streamed of it, before
-  // the guard's slice. A count, never a kept slice's length (`reasoningChars` on the
-  // turn's `end` row reads it).
+  // How far the thinking RAN this turn: the stream's chars (secret-redacted as every
+  // count here), before the guard's slice. A count, never a kept slice's length
+  // (`reasoningChars` on the turn's `end` row reads it).
   reasoningChars?: number;
   // What the provider reported for the LAST round, when it reports usage at all.
   usage?: TokenUsage;
@@ -201,8 +201,8 @@ export interface AgentOpts {
   model?: string;
   token?: string;
   onLive?: (delta: string) => void;
-  // The round's text where it stands: `tripped` names a round the loop or length guard
-  // cut (./reasoning-cap.ts) — what a store's cut note may say without a guess.
+  // The round's text where it stands: `tripped` names a round the THINKING guard cut
+  // (./reasoning-cap.ts) — what a store's cut note may say without a guess.
   onLiveCommit?: (content: string, isFinal: boolean, tripped?: boolean) => void;
   // The claim seat's say on a round that ends the turn without a tool call (the answer
   // round): `null` — the draft stands exactly as written; `{ answer }` — THIS text is
@@ -985,6 +985,10 @@ export async function agentChat(
   // What one firing of a guard dropped (the answer's or the thinking's; the first trip
   // of the round stands), for the result's `looped`.
   let looped: { channel: 'answer' | 'reasoning'; dropped: number; tail: string; unit?: string; at?: number } | null = null;
+  // Whether the trip this turn records is the THINKING guard's — what a store's cut
+  // note may say without a guess (set where the thinking's own record is made, beside
+  // its guard).
+  let thinkingTripped = false;
   // How far the thinking ran this turn: the raw stream's chars, counted at every delta
   // beside the guard — before any slice, never a kept slice's length.
   let thinkingStreamed = 0;
@@ -1129,6 +1133,7 @@ export async function agentChat(
           if (at !== undefined) {
             thinkCut = at;
             if (!looped) {
+              thinkingTripped = true;
               looped = {
                 channel: 'reasoning',
                 ...(capTrips ? { unit: '(length cap)', at: REASONING_MAX_CHARS } : {}),
@@ -1216,7 +1221,7 @@ export async function agentChat(
         if (!askedAgain) {
           askedAgain = true;
           process += kept;
-          if (opts.onLiveCommit) opts.onLiveCommit(kept, false, !!looped);
+          if (opts.onLiveCommit) opts.onLiveCommit(kept, false, thinkingTripped);
           else if (kept) onProcess?.(kept);
           opts.onNote?.('tool call written as text — asked again', { markup: roundContent });
           if (kept) current.push({ role: 'assistant', content: kept });
@@ -1251,7 +1256,7 @@ export async function agentChat(
           // as text above walks.
           const kept = roundContent;
           process += kept;
-          if (opts.onLiveCommit) opts.onLiveCommit(kept, false, !!looped);
+          if (opts.onLiveCommit) opts.onLiveCommit(kept, false, thinkingTripped);
           else if (kept) onProcess?.(kept);
           if (kept) current.push({ role: 'assistant', content: kept });
           // The round's reported size covers what it wrote; the line below joins after it.
@@ -1266,7 +1271,7 @@ export async function agentChat(
         content = review ? review.answer : roundContent;
         answered = true;
         current.push({ role: 'assistant', content });
-        if (opts.onLiveCommit) opts.onLiveCommit(content, true, !!looped);
+        if (opts.onLiveCommit) opts.onLiveCommit(content, true, thinkingTripped);
         else if (typeof opts.onDelta === 'function') {
           for (const p of content.match(/.{1,8}/gs) ?? []) {
             (opts.onDelta as (d: string) => void)(p);
@@ -1281,7 +1286,7 @@ export async function agentChat(
       // shown and from what is kept (./tool-markup.ts).
       if (hasToolMarkup(roundContent)) roundContent = stripToolMarkup(roundContent);
       process += roundContent;
-      if (opts.onLiveCommit) opts.onLiveCommit(roundContent, false, !!looped);
+      if (opts.onLiveCommit) opts.onLiveCommit(roundContent, false, thinkingTripped);
       else if (roundContent) onProcess?.(roundContent);
       // Parsed once per call, up front: the assistant message pushed into history
       // needs to know NOW whether each call's arguments will run, because a call

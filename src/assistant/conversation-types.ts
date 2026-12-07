@@ -22,6 +22,11 @@ export interface ChatMsg {
   live?: string;
   liveQuiet?: boolean;
   reasoning?: string;
+  // The turn's stamp where its run ended: the answer OR the thinking fell into a run
+  // and the guard stopped it — the characters dropped — and the stream that tripped
+  // (`channel`, a record with none reads as `answer`).
+  looped?: number;
+  channel?: 'answer' | 'reasoning';
   // The turn so far in the order it happened: the steps (the text of each round that
   // went on to call a tool) and the changes its writes reported. Display only.
   parts?: TurnPart[];

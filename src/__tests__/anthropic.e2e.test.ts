@@ -157,18 +157,20 @@ test('thinking lands in the thinking fold, and its block goes back unchanged —
 test('a thought still being written reads thinking, and becomes thought once the turn moves on', async () => {
   const model = new ScriptedModel();
   model.script(
-    [{ thinking: 'The date first.', signature: 'sig-live' }, { hold: true }, { tool: 'datetime', args: {} }],
+    [{ hold: true }, { thinking: 'The date first.', signature: 'sig-live' }, { hold: true }, { tool: 'datetime', args: {} }],
     [{ text: 'It is noon.' }],
   );
   const ui = await boot(model, { thinking: { adaptive: true } });
   await ask(ui, 'what time is it?');
+  // The thought is a record inside the stretch, and the stream is held until the level
+  // lands: the press's own layout holds no thought to hold a body back, so the family
+  // arrives into a room that is reading and its body latches open under the line. The
+  // second hold is the round still being written (the model has not moved on), which is
+  // what makes the label read `thinking` here and `thought` only after the turn moves.
   await settleUntil(() => model.held);
-  await settle(10);
-  // The thought is a record inside the stretch: one press opens that level, and there
-  // its label is read. The thought is still arriving when the level lands — it latches
-  // in a room that is reading, so its body is under its line and keeps that latch.
   ui.backend.press({ name: 'o', ctrl: true });
-  await settle();
+  model.release();
+  await settleUntil(() => ui.backend.lastFrame.includes('The date first.'));
   expect(ui.backend.lastFrame).toMatch(/▾ thinking/);
   expect(ui.backend.lastFrame).not.toMatch(/▸ thought/);
   model.release();

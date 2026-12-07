@@ -168,16 +168,54 @@ test('a session the old code wrote — a huge raw reasoning — still loads and 
 
 // (d) The import path's own store: the row the host journals FOR a message — an old
 // session with no journal beside it, `/export` — carries capped thinking, never the raw
-// blob. The wording follows the message's own record (`looped` names the runaway), and a
-// copy that already carries a note is kept as it is — a re-journal never re-counts it.
+// blob. The verdict follows the THINKING's own record (`channel`): only a thinking trip
+// names its runaway; a message that just carries a run elsewhere keeps the neutral note.
+// A copy that already carries a note stays as it is — a re-journal never re-counts it.
 test('rowOf stores capped thinking and keeps an already-capped text as it is', () => {
   const raw = salad(90_000);
   const plain = rowOf({ role: 'assistant', content: 'the answer', reasoning: raw }, {} as never)!;
   expect(String((plain as { reasoning?: unknown }).reasoning)).toBe(`${raw.slice(0, 8_000)}\n… [82000 chars of thinking cut]`);
-  const tripped = rowOf({ role: 'assistant', content: 'the answer', reasoning: raw, looped: 5 }, {} as never)!;
-  expect(String((tripped as { reasoning?: unknown }).reasoning)).toBe(`${raw.slice(0, 8_000)}\n… [82000 chars of runaway thinking cut]`);
+  const noteOf = (m: Record<string, unknown>) => String((rowOf({ role: 'assistant', content: 'the answer', reasoning: raw, ...m }, {} as never)! as { reasoning?: unknown }).reasoning);
+  expect(noteOf({ looped: 5 })).toBe(`${raw.slice(0, 8_000)}\n… [82000 chars of thinking cut]`);
+  expect(noteOf({ looped: 5, channel: 'answer' })).toBe(`${raw.slice(0, 8_000)}\n… [82000 chars of thinking cut]`);
+  expect(noteOf({ looped: 5, channel: 'reasoning' })).toBe(`${raw.slice(0, 8_000)}\n… [82000 chars of runaway thinking cut]`);
   const noted = rowOf({ role: 'assistant', content: 'the answer', reasoning: CAPPED }, {} as never)!;
   expect(String((noted as { reasoning?: unknown }).reasoning)).toBe(CAPPED);
+});
+
+// (d2) The verdict is the THINKING guard's, not any channel's: an answer loop whose
+// round streamed healthy long thinking stores the head and the NEUTRAL note — the
+// thinking never ran away — and the `end` itself stays on the answer channel. The
+// chat's warn line goes on naming it as the answer's, byte-identical.
+test('an answer-loop turn stores neutral thinking and keeps its warn line', async () => {
+  const model = new ScriptedModel();
+  model.script([{ thinking: salad(10_500), signature: 'sig' }, { text: `ok. ${'loop '.repeat(200)}` }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('go on');
+  const CAPPED_HEALTHY = `${salad(10_500).slice(0, 8_000)}\n… [2500 chars of thinking cut]`;
+  const row = rig.journal().find((e) => e.t === 'answer')!;
+  expect(String(row.reasoning)).toBe(CAPPED_HEALTHY);
+  expect(String(row.reasoning)).not.toContain('runaway');
+  const end = rig.journal().find((e) => e.t === 'end')!;
+  expect(end.channel).toBe('answer');
+  const o: RowOpts = { wrap: 200, folds: { open: true, except: new Set() }, viewLines: 20, notes: 'open', detailsKey: '^o', renderers: {}, now: 0, palette: {} };
+  const drawn = chatRows(rig.conv.rows() as ChatMsg[], o).flatMap((r) => (r.spans ?? []).map((sp) => String(sp.text ?? ''))).join('\n');
+  expect(drawn).toContain(`⚠ stopped — the answer was looping (${Number(end.looped)} chars dropped); it is not kept in the model\'s history`);
+  expect(drawn).not.toContain('the thinking ran away');
+});
+
+// (d3) A thinking runaway's warn line says the thinking — the family's words — and
+// never blames the answer.
+test("a runaway turn's warn line names the thinking", async () => {
+  const model = new ScriptedModel();
+  model.script([{ thinking: LOOP_THINK, signature: 'sig' }, { text: 'The answer.' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('go on');
+  const o: RowOpts = { wrap: 200, folds: { open: true, except: new Set() }, viewLines: 20, notes: 'open', detailsKey: '^o', renderers: {}, now: 0, palette: {} };
+  const drawn = chatRows(rig.conv.rows() as ChatMsg[], o).flatMap((r) => (r.spans ?? []).map((sp) => String(sp.text ?? ''))).join('\n');
+  const end = rig.journal().find((e) => e.t === 'end')!;
+  expect(drawn).toContain(`⚠ stopped — the thinking ran away (${Number(end.looped)} chars dropped); the debris is not kept in the model\'s history`);
+  expect(drawn).not.toContain('the answer was looping');
 });
 
 // (e) A cap is a SHAPE, not a tail: real text that merely ends in a note-shaped line is

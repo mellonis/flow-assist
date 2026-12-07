@@ -287,8 +287,8 @@ export function rowOf(m: Record<string, unknown>, renderers: ViewRenderers): Jou
         ...(steps.length ? { steps } : {}), ...(calls.length ? { calls } : {}), ...(changes.length ? { changes } : {}),
         // The thinking the message kept, as the row stores it — each capped round behind
         // its own note, bounded (./reasoning-cap.ts); the note names the runaway only
-        // where the message records a guard trip of its own (`looped`).
-        ...(typeof m.reasoning === 'string' && m.reasoning ? { reasoning: capStoredThinking(m.reasoning, m.looped != null) } : {}),
+        // where the message records its own THINKING guard's trip (`channel`).
+        ...(typeof m.reasoning === 'string' && m.reasoning ? { reasoning: capStoredThinking(m.reasoning, m.channel === 'reasoning') } : {}),
       };
     }
     // The two rows of one `/btw` aside — the question and its answer — map each back to

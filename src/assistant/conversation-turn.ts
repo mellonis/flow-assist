@@ -440,15 +440,21 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // calls, non-empty reasoning: the answer budget was spent on thinking and the
   // truncation answered nothing (the empty-answer guard, after the round chain).
   let budgetCut = false;
+  // Whether the round whose thinking ran away had answered something: the head it
+  // wrote is kept as the answer, and the model's history close says "before any answer
+  // was written" only where nothing was. Read at the round's commit — `c.content` is
+  // the failure line by the time the turn closes.
+  let runawayKeptHead = false;
   // The round's streamed thinking chars when it is cut so: what `onReasoning` forwarded
   // and the journal keeps. The failure line quotes this plus the record's `dropped` —
   // the thinking the round had streamed when the guard tripped. A run built from small
   // deltas streams up to `LOOP_MIN_RUN` − 1 of its own units before the trip is knowable
   // and the record counts those as dropped while this count saw them streamed, so the
-  // sum can read at most 399 units over the stream — never under. What the STORES hold
+  // sum can read at most 399 units over the stream, and under it by no more than the
+  // redacting stream's held tail the final flush adds past the cut. What the STORES hold
   // is still the forwarded slice alone.
   let streamedThinking = 0;
-  // How far the thinking RAN this turn, every round of it: the raw stream's chars as
+  // How far the thinking RAN this turn, every round of it: the stream's chars as
   // `agent.ts` counts them beside its guard — before any slice and long before any store
   // cap — for the `end` row's `reasoningChars`.
   let rawThinking = 0;
@@ -955,8 +961,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // The round's thinking as every store keeps it (./reasoning-cap.ts): the row
         // below and the message its update build hold the same bounded string — the raw
         // stream was the screen's while the round ran and stops being kept here. The
-        // note names a runaway only for a round the guard tripped (`tripped`).
+        // note names a runaway only for a round the THINKING guard tripped (`tripped`).
         const thinking = c.roundReasoning;
+        if (tripped) runawayKeptHead = !!text.trim();
         // A round's text once, when it is known what it is.
         if (isAnswer || text.trim() || thinking) c.journalTo(journalId, { t: isAnswer ? 'answer' : 'step', text, ...(thinking ? { reasoning: capReasoning(thinking, tripped) } : {}) });
         c.roundText = ''; c.roundReasoning = '';
@@ -1095,7 +1102,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       // saying what was cut — the dropped repetition never goes back to the model. No
       // head kept (`at === 0`) is said as that, never as "the text above". A cut of the
       // THINKING channel keeps no head the model can see, and closes in its own voice.
-      ...(loopedInfo ? [{ role: 'assistant', content: loopedInfo.channel === 'reasoning' ? thinkLoopTurn() : loopTurn(loopedInfo.dropped, c.content.trim() !== '') } as ChatMessage] : []),
+      ...(loopedInfo ? [{ role: 'assistant', content: loopedInfo.channel === 'reasoning' ? thinkLoopTurn(runawayKeptHead) : loopTurn(loopedInfo.dropped, c.content.trim() !== '') } as ChatMessage] : []),
     ];
     if (roundLimit || loopedInfo) c.setContinueOffer(true);
     // After a real write the plugins reload what they show — otherwise an open
@@ -1166,15 +1173,16 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       ...(roundLimit ? { roundLimit, ...(lastStep ? { lastStep } : {}), ...(limitTokens !== undefined ? { limitBy: 'tokens', turnTokens: limitTokens } : {}) } : {}),
       ...(loopedInfo ? { looped: loopedInfo.dropped, loopTail: loopedInfo.tail } : {}),
       ...(loopedInfo?.channel ? { channel: loopedInfo.channel } : {}),
-      // How far the thinking ran this turn — the RAW stream's chars, before the guard's
-      // slice and the storage caps — and the longest exact run a guard reported where
-      // one was. Both write nothing at 0/absent.
+      // How far the thinking ran this turn — the stream's chars (secret-redacted as
+      // every count here), before the guard's slice and the storage caps — and the
+      // longest exact run a guard reported where one was. Both write nothing at
+      // 0/absent.
       ...(rawThinking ? { reasoningChars: rawThinking } : {}),
       ...(repeatRun ? { maxRepeatRun: repeatRun } : {}),
       // A round cut off by Esc or an error never reached `onLiveCommit` (and a round the
-      // guard tripped always commits, so a cut round's note never claims a runaway):
-      // `loopedInfo` is the honest read of the turn's tripped-ness here.
-      ...(c.roundText ? { cut: c.roundText } : {}), ...(cutThinking ? { reasoning: capReasoning(cutThinking, loopedInfo != null) } : {}),
+      // thinking guard tripped always commits, so a cut round's note never claims a
+      // runaway): the record says whose guard tripped.
+      ...(c.roundText ? { cut: c.roundText } : {}), ...(cutThinking ? { reasoning: capReasoning(cutThinking, loopedInfo?.channel === 'reasoning') } : {}),
     });
     // A command the turn ran may have changed a settings file (the guard).
     void c.askConfigChanges();
@@ -1191,7 +1199,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       const next = cur.map((m): ChatMsg => {
         // The round that was cut off keeps its thinking bounded in the message too —
         // its raw text was the screen's while it streamed (storeReasoning above).
-        const fixed = storeReasoning(m, cutThinking, loopedInfo != null);
+        const fixed = storeReasoning(m, cutThinking, loopedInfo?.channel === 'reasoning');
         if (fixed.role !== 'assistant' || !fixed.live) return fixed;
         const { live, liveQuiet, ...rest } = fixed;
         return liveQuiet || startsWithNext(live)
@@ -1207,7 +1215,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       // above what the turn did after it. (An answer is always the turn's last
       // message: `onLiveCommit` puts it on a fresh one under a block.)
       if ((aborted || failed || roundLimit) && at >= 0 && at < next.length - 1) { next.push({ role: 'assistant', content: '' }); at = next.length - 1; }
-      if (at >= 0) next[at] = { ...next[at]!, duration: finalMs, endedAt: Date.now(), ...(spent ? { tokens: spent } : {}), ...(cachedSpent ? { cached: cachedSpent } : {}), ...(aborted ? { stopped: true, ...(c.stopKey ? { stoppedBy: c.stopKey } : {}) } : {}), ...(roundLimit ? { roundLimit, ...(lastStep ? { roundLimitAt: lastStep } : {}), ...(limitTokens !== undefined ? { roundLimitTokens: limitTokens } : {}) } : {}), ...(loopedInfo ? { looped: loopedInfo.dropped } : {}) };
+      if (at >= 0) next[at] = { ...next[at]!, duration: finalMs, endedAt: Date.now(), ...(spent ? { tokens: spent } : {}), ...(cachedSpent ? { cached: cachedSpent } : {}), ...(aborted ? { stopped: true, ...(c.stopKey ? { stoppedBy: c.stopKey } : {}) } : {}), ...(roundLimit ? { roundLimit, ...(lastStep ? { roundLimitAt: lastStep } : {}), ...(limitTokens !== undefined ? { roundLimitTokens: limitTokens } : {}) } : {}), ...(loopedInfo ? { looped: loopedInfo.dropped, ...(loopedInfo.channel ? { channel: loopedInfo.channel } : {}) } : {}) };
       return next;
     });
     // Empty answer: the model gave only reasoning but no final text — say so

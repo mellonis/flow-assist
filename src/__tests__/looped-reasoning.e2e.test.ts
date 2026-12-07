@@ -5,7 +5,7 @@
 // never kept in the thinking the journal stores. The detector and where the trim lands
 // are the guard's own (src/assistant/loop-guard.ts); this is the caller's half.
 import { afterEach, expect, test } from 'bun:test';
-import { createLoopGuard } from '../assistant/loop-guard.ts';
+import { createLoopGuard, LOOP_MIN_RUN } from '../assistant/loop-guard.ts';
 import { REASONING_MAX_CHARS } from '../assistant/agent.ts';
 import { ScriptedModel } from './helpers/scripted';
 import { closeRigs, conversationRig } from './helpers/conversation';
@@ -218,4 +218,47 @@ test('a looped answer still closes the model\'s history with its old line', asyn
     role: 'assistant',
     content: `(The host stopped this turn because my answer fell into a loop: the ${dropped} characters after the repeat began were dropped, and the text above is where it stopped. The work is not finished: on "continue" I pick up from there.)`,
   });
+});
+
+// (i) A round that had written an answer before its thinking ran away: the head it
+// wrote IS the answer — the turn keeps it (`outcome: 'answer'`) and the history close
+// points at it, in the thinking channel's own kept-head voice. (`thinkLoopTurn(kept)`
+// keeps its no-answer line byte-identical; (e)/(g) pin it here.)
+test('a runaway thinking turn that had written an answer keeps it', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'The answer I kept. ' }, { thinking: THINK, signature: 'sig' }, { text: 'never surfaced' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('go on');
+  expect(rig.conv.lastEnd?.outcome).toBe('answer');
+  expect(rig.conv.lastAnswer()).toBe('The answer I kept. ');
+  expect(rig.conv.api.at(-1)).toEqual({
+    role: 'assistant',
+    content: '(The host stopped this turn because my thinking ran away and was cut — what was written above is where it stopped. The work is not finished: on "continue" I pick up from there.)',
+  });
+});
+
+// (j) The tiny-delta pin. A run assembled from many small deltas over-delivers up to
+// `LOOP_MIN_RUN` − 1 of its units before the trip is knowable — the stores keep exactly
+// the raw prefix it forwarded (no gap, no duplicate), ending at the run's start plus at
+// most those units. The two counts of "how far it ran" drift apart at most that far:
+// the failure line's N counts the over-delivered run units it saw streamed,
+// `reasoningChars` counts the stream.
+test('a runaway streamed as small deltas over-delivers bounded and the counts drift bounded', async () => {
+  const unit = 'loop ';
+  const model = new ScriptedModel();
+  model.script(Array.from({ length: 80 }, () => ({ thinking: unit, signature: 'sig' })));
+  const rig = conversationRig(model);
+  await rig.conv.send('go on');
+  const events = journal(rig);
+  const end = endOf(events);
+  const kept = String(answerOf(events).reasoning ?? '');
+  const raw = unit.repeat(80);
+  const at = createLoopGuard().push(raw)?.at ?? -1;
+  expect(kept).toBe(raw.slice(0, kept.length));
+  expect(kept.length).toBeGreaterThanOrEqual(at);
+  expect(kept.length).toBeLessThanOrEqual(at + LOOP_MIN_RUN - 1);
+  const n = Number(/\((\d+) chars\)/.exec(String(end.failed ?? ''))![1]);
+  const chars = Number(end.reasoningChars);
+  expect(chars).toBeLessThanOrEqual(n);
+  expect(n).toBeLessThanOrEqual(chars + LOOP_MIN_RUN - 1);
 });
