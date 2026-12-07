@@ -2166,9 +2166,11 @@ export class Conversation {
   }
   // A y/n or a question waiting for the person holds the inbox (it lands once
   // answered); so does a running turn, a `!command` or a slash command, and a
-  // queued message about to go out, which carries the inbox itself. A draft
-  // in the field and a closed chat hold nothing.
-  inboxHeld(): boolean { return this.busy || !!this.confirm || !!this.question || this.queue.length > 0; }
+  // queued message about to go out, which carries the inbox itself — except on a
+  // sleeping child, where a kept queue holds nothing: what one of its own children
+  // answers wakes it on the spot (the wake set) and the queued message rides that
+  // wake (`afterAnswer`). A draft in the field and a closed chat hold nothing.
+  inboxHeld(): boolean { return this.busy || !!this.confirm || !!this.question || (this.queue.length > 0 && !this.idle); }
   // The woken turns since the person last wrote: a background shell the model started
   // ended while it was idle, and the end started a turn by itself.
   private wakeRun = 0;

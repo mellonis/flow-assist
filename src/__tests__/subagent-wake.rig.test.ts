@@ -93,8 +93,8 @@ test('a task takes its child\'s result, and a later tell turn reports it upward'
 });
 
 // (c) A wake answer for an owner that works goes through the owner's inbox and lands at
-// the owner's turn end — never a send inside another turn; one for an owner that sleeps
-// with kept work waits there until that work's wake turn ends.
+// the owner's turn end — never a send inside another turn. A sleeping owner is a
+// different matter: the wake set wakes it on the spot (the test below).
 test('a wake answer waits in the owner\'s inbox and lands at its turn end — there is no send while the owner works', async () => {
   const model = new ScriptedModel();
   model.script([{ tool: 'subagent', args: { task: 'one', label: 'a' } }], [{ text: 'Started.' }]);
@@ -102,12 +102,9 @@ test('a wake answer waits in the owner\'s inbox and lands at its turn end — th
   one.script(
     [{ tool: 'subagent', args: { task: 'two', label: 'b' } }], [{ text: 'a done' }],
     [{ hold: true }, { text: 'a work done' }],
-    [{ hold: true }, { text: 'twice' }],
-    [{ text: 'a back' }],
-    [{ text: 'kept note read' }],
   );
   const two = taskScript(model, 'two');
-  two.script([{ text: 'b first' }], [{ text: 'b woke' }], [{ text: 'b again' }]);
+  two.script([{ text: 'b first' }], [{ text: 'b woke' }]);
   const rig = conversationRig(model, { inbox: true, ...noFollowUp });
   const session = rig.conv;
   rig.registry.show(session);
@@ -137,33 +134,69 @@ test('a wake answer waits in the owner\'s inbox and lands at its turn end — th
   await quiet(rig);
   expect(bgRows(taskA)).toEqual(['b finished:\nb first', 'b finished:\nb woke']);
   expect(taskA.inbox).toEqual([]);
+});
 
-  // The owner sleeps with kept work of its own: a wake answer for it waits in its inbox
-  // and lands when that work's wake turn ends — never a turn of its own.
+// (c) The sleeping owner is woken by its own child's result on the spot — a kept queue or
+// not (the wake set). The queued message rides the wake along (its turn follows at the
+// wake turn's end, `afterAnswer`).
+test('a sleeping owner hears its children: the result wakes it despite a kept queue, and the queued message rides along', async () => {
+  const model = new ScriptedModel();
+  model.script(
+    [{ tool: 'subagent', args: { task: 'one', label: 'a' } }], [{ text: 'Started.' }],
+    [{ text: 'noted' }], [{ text: 'noted' }], [{ text: 'noted' }], [{ text: 'noted' }],
+  );
+  const one = taskScript(model, 'one');
+  one.script(
+    [{ tool: 'subagent', args: { task: 'two', label: 'b' } }], [{ text: 'a done' }],
+    [{ text: 'found it' }],
+    [{ text: 'half' }, { hold: true }, { text: 'never' }],
+    [{ text: 'wake on the result' }],
+    [{ text: 'kept note read' }],
+  );
+  const two = taskScript(model, 'two');
+  two.script([{ text: 'b first' }], [{ text: 'b woke' }]);
+  const rig = conversationRig(model, { inbox: true });
+  const session = rig.conv;
+  rig.registry.show(session);
+  await session.send('go');
+  await rig.until(() => session.children.size === 1, 3_000);
+  const taskA = [...session.children][0]!;
+  await rig.until(() => taskA.children.size === 1 && taskA.idle, 3_000);
+  const b = [...taskA.children][0]!;
+  // The child's first result wakes the sleeping task once already (the wake set).
+  await rig.until(() => bgRows(taskA).length === 1 && taskA.idle, 3_000);
+  await quiet(rig);
+  expect(bgRows(taskA)).toEqual(['b finished:\nb first']);
+  // The owner works, a message queues behind it, and a pause puts it to sleep with the
+  // queue kept.
   expect(taskA.receive('hold on')).toEqual({ sent: 'started' });
-  await rig.until(() => taskA.busy, 3_000);
+  await rig.until(() => one.held, 3_000);
+  // The cancelled turn keeps what it had written; the wait is on the reader-side text
+  // the stop's report is filled from.
+  await rig.until(() => taskA.roundText === 'half', 3_000);
   expect(taskA.receive('kept note')).toEqual({ sent: 'queued' });
   expect(taskA.queue.map((m) => m.text)).toEqual(['kept note']);
   expect(taskA.stopSubtree('x')).toBe(true);
-  await rig.until(() => !taskA.busy, 3_000);
+  await rig.until(() => !taskA.busy && taskA.idle, 3_000);
   expect(taskA.queue.map((m) => m.text)).toEqual(['kept note']);
+  // What its child answers now wakes the sleeping owner — the kept queue holds nothing.
   expect(b.receive('b?')).toEqual({ sent: 'started' });
-  await rig.until(() => taskA.inbox.length === 1, 3_000);
-  await quiet(rig);
-  // The sleeping owner sends nothing and lands nothing yet.
-  expect(bgRows(taskA)).toEqual(['b finished:\nb first', 'b finished:\nb woke']);
-  const sentSleeping = model.requests.length;
-  await wait(80);
-  expect(model.requests.length).toBe(sentSleeping);
-  // Its next wake (a message) ends into the kept work's turn, and the answer lands there.
-  expect(taskA.receive('back')).toEqual({ sent: 'started' });
   await rig.until(() => taskA.idle && taskA.queue.length === 0, 3_000);
   await quiet(rig);
-  expect(bgRows(taskA)).toEqual(['b finished:\nb first', 'b finished:\nb woke', 'b finished:\nb again']);
+  // The result is the wake turn's own text, landed exactly once; the queued message rode
+  // along and took its turn at the wake's end. Both answers ride up to the session.
+  expect(bgRows(taskA)).toEqual(['b finished:\nb first', 'b finished:\nb woke']);
+  expect(bgRows(session)).toEqual([
+    'a finished:\na done',
+    'a finished:\nfound it',
+    'a stopped:\nhalf',
+    'a finished:\nwake on the result',
+    'a finished:\nkept note read',
+  ]);
 });
 
-// The carry-forward pin: the `spawnedBy`-keyed hold in `takeInbox` keeps an un-started
-// child's inbox items until its work begins; they land exactly once.
+// The carry-forward pin, hold side: the `spawnedBy`-keyed hold in `takeInbox` keeps an
+// un-started child's inbox items until its work begins; they land exactly once.
 test('items held for an un-started child land once when its work ends', async () => {
   const model = new ScriptedModel();
   const sub = subScript(model, 'later');
@@ -184,4 +217,30 @@ test('items held for an un-started child land once when its work ends', async ()
   // They land at its turn end, exactly once.
   expect(bgRows(child)).toEqual(['held item']);
   expect(child.inbox).toEqual([]);
+});
+
+// The carry-forward pin, other side: the hold is `spawnedBy`-keyed — a task, and a child
+// the model started, are never held; their items land at once, exactly once, before the
+// child has a turn of its own.
+test('items for a task and a model-started child are not held: they land at once, once', async () => {
+  const model = new ScriptedModel();
+  const task = taskScript(model, 'later task');
+  task.script([{ text: 'ran' }]);
+  const sub = subScript(model, 'later model');
+  sub.script([{ text: 'ran too' }]);
+  const rig = conversationRig(model, { inbox: true, ...noFollowUp });
+  const t = scheduled(rig, { kind: 'task', label: 'tk', prompt: 'later task', by: 'model' });
+  const m = scheduled(rig, spec('mk', 'later model', { by: 'model' }));
+  // Neither child has a turn yet, and no gate holds its inbox items.
+  t.deliver(resultItem('t item'));
+  m.deliver(resultItem('m item'));
+  expect(bgRows(t)).toEqual(['t item']);
+  expect(bgRows(m)).toEqual(['m item']);
+  expect(t.inbox).toEqual([]);
+  expect(m.inbox).toEqual([]);
+  // When their work starts, nothing lands a second time.
+  await rig.until(() => t.idle && m.idle, 3_000);
+  await quiet(rig);
+  expect(bgRows(t)).toEqual(['t item']);
+  expect(bgRows(m)).toEqual(['m item']);
 });
