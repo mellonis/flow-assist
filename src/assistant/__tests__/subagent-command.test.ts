@@ -25,7 +25,7 @@ test('a label is cut from the first words and made unique among the live ones', 
   expect(subagentLabel('Проверь последний коммит', [])).toBe('проверь-последний-коммит');
 });
 
-const running = (label: string, over = {}) => ({ label, kind: 'subagent' as const, status: 'working' as const, startedAt: 1_000, until: null, ...over });
+const running = (label: string, over = {}) => ({ key: `k${label}`, label, kind: 'subagent' as const, status: 'working' as const, startedAt: 1_000, until: null, ...over });
 
 test('a stop names a running child by its number in the last listing or by its label', () => {
   const list = [running('a'), running('B')];
@@ -62,9 +62,9 @@ test('the listing numbers the running ones, then the ended ones with duration an
 
 test('the listing numbers an idle subagent with the rest, and says answered once a later answer is unread', () => {
   const text = subagentListing([
-    { label: 'worker', kind: 'subagent', status: 'working', startedAt: 0, until: null },
-    { label: 'rester', kind: 'subagent', status: 'idle', startedAt: null, until: null },
-    { label: 'talker', kind: 'subagent', status: 'idle', startedAt: null, until: null, answered: true },
+    { key: 'kworker', label: 'worker', kind: 'subagent', status: 'working', startedAt: 0, until: null },
+    { key: 'krester', label: 'rester', kind: 'subagent', status: 'idle', startedAt: null, until: null },
+    { key: 'ktalker', label: 'talker', kind: 'subagent', status: 'idle', startedAt: null, until: null, answered: true },
   ], [], 5_000);
   expect(text.split('\n')).toEqual(['1 · worker · working · 5s', '2 · rester · idle', '3 · talker · answered']);
 });
@@ -81,7 +81,7 @@ test('`tell` as the first word is the tell command: a target, then the message w
 });
 
 test('a tell names a child by the number the listing gave it or by its name; a name two children answer to is refused with their numbers', () => {
-  const child = (label: string, status: 'working' | 'idle' = 'idle') => ({ label, kind: 'subagent' as const, status, startedAt: null, until: null });
+  const child = (label: string, status: 'working' | 'idle' = 'idle') => ({ key: `k${label}`, label, kind: 'subagent' as const, status, startedAt: null, until: null });
   const running = [child('alpha'), child('beta', 'working'), child('alpha')];
   expect(tellTargetIndex(running, 'beta', null)).toEqual({ at: 1 });
   expect(tellTargetIndex(running, 'BETA', null)).toEqual({ at: 1 });

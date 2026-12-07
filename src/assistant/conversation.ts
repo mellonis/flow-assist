@@ -758,7 +758,7 @@ export class Conversation {
   runningChildren(): RunningChild[] {
     return [...this.children].map((c): RunningChild => {
       const s = this.childState(c);
-      return { label: c.label, kind: c.kind as RunningChild['kind'], ...s };
+      return { key: c.key, label: c.label, kind: c.kind as RunningChild['kind'], ...s };
     });
   }
   // What a child of this conversation is doing: the one rule the listing and the tree share.

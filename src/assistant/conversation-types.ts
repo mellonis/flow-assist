@@ -430,7 +430,7 @@ export interface EndedChild { node?: string; label: string; kind: ChildSpec['kin
 // `waiting`: a y/n parked; `asks`: a question to its parent waits for the answer.
 // `idle`: a subagent the person started, between its turns; `answered` (idle only): a later
 // answer of it the person has not read yet.
-export interface RunningChild { label: string; kind: ChildSpec['kind']; status: 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle'; startedAt: number | null; until: number | null; answered?: boolean }
+export interface RunningChild { key: string; label: string; kind: ChildSpec['kind']; status: 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle'; startedAt: number | null; until: number | null; answered?: boolean }
 // A live descendant of a conversation, as the agent tree draws it (`Conversation.tree`).
 // `key` is the descendant's conversation key; `depth` is 1 for a child of the conversation
 // asked; `latest` is the tool it runs, else the verb of its round while it works, else '';

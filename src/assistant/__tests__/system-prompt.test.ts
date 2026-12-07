@@ -28,19 +28,20 @@ test('the claims clamps name the scenario and the verdict', () => {
   expect(s).toContain('Call the whole task done, ready or fixed only behind a named reviewer\'s verdict; with none, say what was done and what remains — "claimed, not verified".');
 });
 
-test('empty parts are left out and the order is base, screens, memory, project, plan, summary', () => {
-  const p = systemParts({}, '## Screens\n- demo — key F2', '## Your memory\nm', [{ id: 't1', text: 'do it', status: 'pending' }], 'older turns');
+test('empty parts are left out and the order is base, screens, memory, project, plan, children, summary', () => {
+  const p = systemParts({}, '## Screens\n- demo — key F2', '## Your memory\nm', [{ id: 't1', text: 'do it', status: 'pending' }], 'older turns', [], '## Your live children (label · kind · state · node)\nkid · task · working · c7');
   const joined = joinSystem(p, '## Project instructions\nx')!;
   const at = (s: string) => joined.indexOf(s);
   expect(at('Always respond')).toBeLessThan(at('## Screens'));
   expect(at('## Screens')).toBeLessThan(at('## Your memory'));
   expect(at('## Your memory')).toBeLessThan(at('## Project instructions'));
   expect(at('## Project instructions')).toBeLessThan(at('## Current task plan'));
-  expect(at('## Current task plan')).toBeLessThan(at('Summary of the conversation'));
+  expect(at('## Current task plan')).toBeLessThan(at('## Your live children'));
+  expect(at('## Your live children')).toBeLessThan(at('Summary of the conversation'));
   const bare = systemParts({}, '', '', [], '');
   expect([bare.screens, bare.memory]).toEqual(['', '']);
   expect(joinSystem(bare, '')).toBe(baseStatic({}));
-  expect(joinSystem({ base: '', screens: '', memory: '', plan: '', summary: '' }, '')).toBeNull();
+  expect(joinSystem({ base: '', screens: '', memory: '', plan: '', children: '', summary: '' }, '')).toBeNull();
   expect(planBlock([])).toBe('');
   expect(summaryBlock('')).toBe('');
   expect(memoryBlock([], [])).toBe('');

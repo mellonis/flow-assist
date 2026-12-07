@@ -2913,9 +2913,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // its row's place (`stopQuestion`, the strip's own words and its own stop route).
           // The live tree's subagent rows, in the tree's own order: the listing, the work
           // strip and the agents panel all count the same nodes by the same node key.
-          const runningNodes = (tree: readonly import('../server/protocol.js').TreeNodeData[]): Array<{ node: string; label: string; kind: 'task' | 'subagent'; status: 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle'; startedAt: number | null; until: number | null; answered?: boolean }> =>
+          const runningNodes = (tree: readonly import('../server/protocol.js').TreeNodeData[]): Array<{ key: string; node: string; label: string; kind: 'task' | 'subagent'; status: 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle'; startedAt: number | null; until: number | null; answered?: boolean }> =>
             tree.filter((n) => n.kind !== 'shell').map((n) => ({
-              node: n.key, label: n.label, kind: n.kind as 'task' | 'subagent', status: n.status,
+              key: n.key, node: n.key, label: n.label, kind: n.kind as 'task' | 'subagent', status: n.status,
               startedAt: n.startedAt, until: n.until, ...(n.answered ? { answered: true } : {}),
             }));
           // The labels from the session down to one tree node (the watch's breadcrumb).
