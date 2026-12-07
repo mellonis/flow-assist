@@ -67,6 +67,7 @@ const requests: Record<string, Record<string, unknown>> = {
   answerQuestion: { op: 'answerQuestion', id: 's1', state: askState },
   stepParentAsk: { op: 'stepParentAsk', id: 's1', state: askState, node: 'n1' },
   markRead: { op: 'markRead', id: 's1' },
+  loadedList: { op: 'loadedList', id: 's1' },
   sessions: { n: 26, op: 'sessions' },
   maintain: { n: 90, op: 'maintain' },
   pipelineLaunch: { n: 91, op: 'pipelineLaunch', spec: { agentFile: 'nightly', project: '/project', dedupeKey: 'slot-2026-12-05T04:00', source: { kind: 'person' }, draft: 'tidy the cache', facts: [{ label: 'cache', text: '4 entries' }] } },

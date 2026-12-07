@@ -78,18 +78,19 @@ import { forkableBtwId } from '../assistant/btw.js';
 import { keepSpoke } from '../assistant/conversation-session.js';
 import { configLineOf, shellCommandOf } from '../assistant/confirm-policy.js';
 import { ASK_ARM_MS, ASK_GRACE_MS, askClock, createAskGuard } from '../assistant/child-ask-guard.js';
-import { findAgents, resolveAgent } from '../assistant/agent-find.js';
+import { resolveAgent, type FoundAgent } from '../assistant/agent-find.js';
 import { parseAgentArgs } from '../assistant/agent-args.js';
 import { absentGroupsNote, agentAutoMode, askBlockedBy, agentRef, agentToolGroups, maxAutoOf } from '../assistant/agent-start.js';
 import { fillPrompt } from '../assistant/agent-file.js';
 import { baseModel, modelChoice, modelRows, roleStart } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, thinkingBody, thinkingOf } from '../assistant/thinking.js';
 import { preloadNote, preloadSkills, withPreload } from '../assistant/agent-skills.js';
-import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordSkillLoad, skillChanged, skillTrusted, trustedSkillsNow } from '../assistant/agent-trust.js';
-import { findSkills, resolveSkill, type FoundSkill } from '../assistant/skill-find.js';
+import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordSkillLoad, skillChanged, skillTrusted, type AgentStanding } from '../assistant/agent-trust.js';
+import { resolveSkill, type FoundSkill } from '../assistant/skill-find.js';
+import type { LoadedAgents, LoadedSkill, LoadedSkills, LoadedList } from '../assistant/loaded-list.js';
 import { loadSkillFresh } from '../assistant/skill-file.js';
 import { frameSkill } from '../assistant/skill-model.js';
-import { parseSkillLine, SKILL_DEFAULT_TEXT, skillListing, skillTrustRequest, skillTyped } from '../assistant/skill-command.js';
+import { parseSkillLine, SKILL_DEFAULT_TEXT, skillListing, skillTrustRequest, skillTyped, type SkillState } from '../assistant/skill-command.js';
 import { chatToolGroupOf } from '../loader/tools.js';
 import type { ChildSpec } from '../assistant/conversation-types.js';
 import type { HostServices } from '../runtime/services.js';
@@ -194,6 +195,11 @@ const askFrom = (a: AskData): AskOffered => {
 // failed ask, or no text). The caller pushes the note its refusal names.
 export const BTW_GONE_NOTE = 'the context this question was asked in is gone — /fork branches from here instead';
 export const BTW_UNFINISHED_NOTE = 'only a finished aside can be forked — this one has no answer';
+
+// The empty reading a menu draws for a conversation the daemon has not answered for yet:
+// no rows, and no claim about what is not read — the note of a real answer says that.
+const NO_SKILLS: LoadedSkills = { skills: [], shadowed: [], failed: [], errors: [], projectRead: true, projectDir: null, personDir: '' };
+const NO_AGENTS: LoadedAgents = { agents: [], shadowed: [], failed: [], errors: [], projectRead: true, projectDir: null, personDir: '' };
 
 // The app-glue dispatched to by the :ask command.
 interface AssistantCtx {
@@ -1397,11 +1403,50 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const d = daemonOnlyCommandNamed(daemonOnlyDeclared(), wanted);
             return d ? { daemon: d.plugin } : null;
           };
-          // The agent files, read when asked: the shell's directory now, the plugins
-          // that may offer theirs.
-          const agentsFound = () => findAgents({ config: host.config as Record<string, unknown>, cwd: cwdNow() ?? null, plugins: (host.services as Pick<HostServices, 'agentPlugins'>).agentPlugins?.() ?? [] });
-          // The skills, read the same way.
-          const skillsFound = () => findSkills({ config: host.config as Record<string, unknown>, cwd: cwdNow() ?? null, plugins: (host.services as Pick<HostServices, 'agentPlugins'>).agentPlugins?.() ?? [] });
+          // What this conversation's model may load, as the daemon answered it
+          // (`loadedList`, src/assistant/loaded-list.ts): a per-conversation projection —
+          // behind the synchronous menus, one fetch per run. The daemon holds truth; this
+          // screen shows the answer and scans nothing itself.
+          const loadedCache = ui.useRef<Map<string, LoadedList>>(new Map());
+          const skillsFound = (): LoadedSkills => loadedCache.current.get(convId())?.skills ?? NO_SKILLS;
+          const agentsFound = (): LoadedAgents => loadedCache.current.get(convId())?.agents ?? NO_AGENTS;
+          // The answer's rows carry the standing the daemon read (`row.standing`); the
+          // listing helpers ask for it per row over the finders' own row shape. A plugin's
+          // skill is displayed as its plugin's, whatever the row stands.
+          const skillState = (s: FoundSkill & { standing?: AgentStanding }): SkillState =>
+            s.source.kind === 'plugin' ? 'plugin' : s.standing === 'recorded' ? 'trusted' : s.standing === 'changed' ? 'changed' : 'new';
+          const agentRowStanding = (a: FoundAgent & { standing?: AgentStanding }): AgentStanding => a.standing ?? 'unrecorded';
+          // The daemon's answer for one conversation: stored and returned. A refused or
+          // lost ask serves the entry still cached; with none cached it throws the line
+          // the consumers say — the daemon holds truth, and a silence is not a list.
+          const loadedFresh = async (id: string = convId()): Promise<LoadedList> => {
+            const got = await client.loadedList(id);
+            if (got.ok === true) {
+              loadedCache.current.set(id, got.list);
+              host.notify();
+              return got.list;
+            }
+            const held = loadedCache.current.get(id);
+            if (held) return held;
+            throw new Error('the daemon did not answer what is loaded');
+          };
+          // A menu read cannot await, so it kicks one refetch — one ask in flight at a
+          // time — and shows the cached answer meanwhile.
+          const loadedAsking = ui.useRef(false);
+          const loadedRefresh = (): void => {
+            if (loadedAsking.current) return;
+            loadedAsking.current = true;
+            void loadedFresh().catch(() => { /* the menu shows the last answer */ }).then(() => { loadedAsking.current = false; });
+          };
+          // The projection is dropped and read again after anything that can move its
+          // rows: a trust write (the record the rows stand against) and a run that acted.
+          const loadedDrop = (id: string = convId()): void => {
+            loadedCache.current.delete(id);
+            void loadedFresh(id).catch(() => { /* the next run says so */ });
+          };
+          // The warm read: a conversation and its shell's directory decide the world the
+          // daemon lists, so either changing asks again.
+          ui.useEffect(() => { void loadedFresh().catch(() => { /* the runs ask again */ }); }, [convId(), snap.shellCwd]);
           const chatCommandDefs: ChatCommandDef[] = [
             ...CHAT_COMMAND_DEFS.map((c) => (c.name === 'resume'
               ? { ...c, values: () => resumeList().slice(0, 15).map((s, i) => ({ value: String(i + 1), label: s.title || '(untitled)' })) }
@@ -1411,10 +1456,18 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 ? { ...c, values: () => modelRows(host.config.ai).map((r) => ({ value: r.name, label: r.label })) }
                 : c.name === 'subagent' || c.name === 'sub'
                 // Only the first word completes, and only an agent: `@` and its names.
-                ? { ...c, complete: (before: string[]) => (before.length ? [] : agentCompletions(agentsFound())) }
+                ? { ...c, complete: (before: string[]): Array<{ value: string; label: string }> => {
+                  if (before.length) return [];
+                  loadedRefresh();
+                  return agentCompletions(agentsFound(), agentRowStanding);
+                } }
                 : c.name === 'skill'
                   // The first word: `trust` or a skill's name; after `trust`, a name.
-                  ? { ...c, complete: (before: string[]) => (before.length > 1 || (before.length === 1 && before[0] !== 'trust') ? [] : [...(before.length ? [] : [{ value: 'trust', label: 'record a project skill without loading it' }]), ...skillsFound().skills.map((s) => ({ value: s.id, label: s.description }))]) }
+                  ? { ...c, complete: (before: string[]): Array<{ value: string; label: string }> => {
+                    if (before.length > 1 || (before.length === 1 && before[0] !== 'trust')) return [];
+                    loadedRefresh();
+                    return [...(before.length ? [] : [{ value: 'trust', label: 'record a project skill without loading it' }]), ...skillsFound().skills.map((s) => ({ value: s.id, label: s.description }))];
+                  } }
                 : c.name === 'command'
                   // The name of a plugin command, then that command's own words — the same
                   // completions the flat form offered, now behind the class's one name.
@@ -3712,8 +3765,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 }
                 if (line.kind === 'agents') {
                   setField('');
-                  void target().note(agentListing(agentsFound()));
-                  host.notify();
+                  void (async () => {
+                    let list: LoadedAgents;
+                    try { list = (await loadedFresh()).agents; }
+                    catch (e) { setError(redactSecrets((e as Error).message)); host.notify(); return; }
+                    void target().note(agentListing(list, agentRowStanding));
+                    host.notify();
+                  })();
                   return;
                 }
                 if (line.kind === 'stop') {
@@ -3787,60 +3845,64 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   return true;
                 };
                 if (line.kind === 'agent') {
-                  const found = agentsFound();
-                  const hit = resolveAgent(line.name, found);
-                  if (!hit.ok) { setError(`/subagent @${line.name}: ${hit.message}`); return; }
-                  const agent = hit.agent;
-                  const id = agent.id;
-                  const parsed = parseAgentArgs(agent.params, line.args);
-                  if (!parsed.ok) { setError(`/subagent @${id}: ${parsed.message}`); return; }
-                  const blocked = askBlockedBy(snap.pendingQuestion, parsed.missing);
-                  if (blocked) { setError(blocked); return; }
-                  const groups = agentToolGroups(agent, new Set(chatToolGroupOf().values()));
-                  const mode = agentAutoMode(agent.auto, maxAutoOf(host.config));
-                  // The file's role names the model the child runs; one nothing defines is
-                  // a note, and the work starts on the conversation's model.
-                  const started = roleStart(host.config.ai, agent.model);
-                  const typed = `/${cmd.trim()}`;
-                  // The person's start is what trusts a file: their own file is recorded at
-                  // the start, a project's after a y/n on its first start (or its change).
-                  const launch = async (values: Record<string, string>): Promise<void> => {
-                    // A skill the file names that is missing or not trusted fails the start before anything is asked.
-                    const early = preloadSkills(agent.skills, id, skillsFound);
-                    if (!early.ok) { setError(`/subagent: ${early.message}`); return; }
-                    const asks = agent.source.kind === 'project' && !agentTrusted(agent);
-                    if (asks) {
-                      if (snap.pendingConfirm || snap.pendingQuestion) { setError('answer the open question first'); return; }
-                      setField('');
-                      let yes: boolean | null;
-                      try { yes = await target().askConfirm(agentTrustRequest(agent, id, mode, agentChanged(agent))); }
-                      catch (e) { setField(typed); refused(e); return; }
-                      if (yes === null) { setField(typed); host.notify(); return; }
-                      if (!yes) { void target().note(`@${id} was not started: its file is not trusted.`); host.notify(); return; }
-                    }
-                    // The bodies are read again after the question: what starts is what is trusted now.
-                    const loaded = asks ? preloadSkills(agent.skills, id, skillsFound) : early;
-                    if (!loaded.ok) { setError(`/subagent: ${loaded.message}`); return; }
-                    // The file is recorded once the start took place: a refused start trusts nothing.
-                    begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), writes: agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), started.note ?? ''].filter(Boolean).join('\n'), () => recordAgentStart(agent));
-                  };
-                  if (!parsed.missing.length) { void launch(parsed.values); return; }
-                  // One free-text block per missing parameter, in the declared order: the
-                  // session's question slot, drawn in the field's place. Esc, or a dismissed
-                  // question, cancels the start and gives the typed line back.
-                  setField('');
                   void (async () => {
-                    const values = { ...parsed.values };
-                    for (const name of parsed.missing) {
-                      let done: AskState | null;
-                      try { done = await target().askUser([{ question: `Value for «${name}»`, header: `@${id}: ${name}`, options: [] }]); }
-                      catch (e) { refused(e); setField(typed); host.notify(); return; }
-                      if (done === null) { setField(typed); host.notify(); return; }
-                      const text = done.cancelled ? '' : (done.answers[0]?.other ?? '').trim();
-                      if (!text) { setField(typed); host.notify(); return; }
-                      values[name] = text;
-                    }
-                    await launch(values);
+                    let found: LoadedAgents;
+                    try { found = (await loadedFresh()).agents; }
+                    catch (e) { setError(`/subagent @${line.name}: ${redactSecrets((e as Error).message)}`); host.notify(); return; }
+                    const hit = resolveAgent(line.name, found);
+                    if (!hit.ok) { setError(`/subagent @${line.name}: ${hit.message}`); host.notify(); return; }
+                    const agent = hit.agent;
+                    const id = agent.id;
+                    const parsed = parseAgentArgs(agent.params, line.args);
+                    if (!parsed.ok) { setError(`/subagent @${id}: ${parsed.message}`); host.notify(); return; }
+                    const blocked = askBlockedBy(snap.pendingQuestion, parsed.missing);
+                    if (blocked) { setError(blocked); host.notify(); return; }
+                    const groups = agentToolGroups(agent, new Set(chatToolGroupOf().values()));
+                    const mode = agentAutoMode(agent.auto, maxAutoOf(host.config));
+                    // The file's role names the model the child runs; one nothing defines is
+                    // a note, and the work starts on the conversation's model.
+                    const started = roleStart(host.config.ai, agent.model);
+                    const typed = `/${cmd.trim()}`;
+                    // The person's start is what trusts a file: their own file is recorded at
+                    // the start, a project's after a y/n on its first start (or its change).
+                    const launch = async (values: Record<string, string>): Promise<void> => {
+                      // A skill the file names that is missing or not trusted fails the start before anything is asked.
+                      const early = preloadSkills(agent.skills, id, skillsFound);
+                      if (!early.ok) { setError(`/subagent: ${early.message}`); host.notify(); return; }
+                      const asks = agent.source.kind === 'project' && !agentTrusted(agent);
+                      if (asks) {
+                        if (snap.pendingConfirm || snap.pendingQuestion) { setError('answer the open question first'); return; }
+                        setField('');
+                        let yes: boolean | null;
+                        try { yes = await target().askConfirm(agentTrustRequest(agent, id, mode, agentChanged(agent))); }
+                        catch (e) { setField(typed); refused(e); return; }
+                        if (yes === null) { setField(typed); host.notify(); return; }
+                        if (!yes) { void target().note(`@${id} was not started: its file is not trusted.`); host.notify(); return; }
+                      }
+                      // The bodies are read again after the question: what starts is what is trusted now.
+                      const loaded = asks ? preloadSkills(agent.skills, id, skillsFound) : early;
+                      if (!loaded.ok) { setError(`/subagent: ${loaded.message}`); host.notify(); return; }
+                      // The file is recorded once the start took place: a refused start trusts nothing.
+                      begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), writes: agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), started.note ?? ''].filter(Boolean).join('\n'), () => { recordAgentStart(agent); loadedDrop(); });
+                    };
+                    if (!parsed.missing.length) { void launch(parsed.values); return; }
+                    // One free-text block per missing parameter, in the declared order: the
+                    // session's question slot, drawn in the field's place. Esc, or a dismissed
+                    // question, cancels the start and gives the typed line back.
+                    setField('');
+                    void (async () => {
+                      const values = { ...parsed.values };
+                      for (const name of parsed.missing) {
+                        let done: AskState | null;
+                        try { done = await target().askUser([{ question: `Value for «${name}»`, header: `@${id}: ${name}`, options: [] }]); }
+                        catch (e) { refused(e); setField(typed); host.notify(); return; }
+                        if (done === null) { setField(typed); host.notify(); return; }
+                        const text = done.cancelled ? '' : (done.answers[0]?.other ?? '').trim();
+                        if (!text) { setField(typed); host.notify(); return; }
+                        values[name] = text;
+                      }
+                      await launch(values);
+                    })();
                   })();
                   return;
                 }
@@ -3850,36 +3912,41 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               }
               case 'skill': {
                 // The person's load: the skill's body, framed, goes to the model
-                // with the person's text as one message. A project skill not recorded at its
-                // current content asks first; the bytes recorded and sent come from a second read
-                // after the yes, and must hash equal to the content the person was asked about.
+                // with the person's text as one message. A project skill asks first unless
+                // it stands recorded and the record holds the bytes read; the bytes recorded
+                // and sent come from a second read after the yes, and must hash equal to the
+                // content the person was asked about.
                 const line = parseSkillLine(cmd.replace(/^\S+\s*/, ''));
                 if (line.kind === 'error') { setError(line.text); return; }
-                const found = skillsFound();
-                if (line.kind === 'list') {
-                  setField('');
-                  const trusted = trustedSkillsNow();
-                  void target().note(skillListing(found, (s) => (s.source.kind === 'plugin' ? 'plugin' : trusted(s) ? 'trusted' : skillChanged(s) ? 'changed' : 'new')));
-                  host.notify();
-                  return;
-                }
-                const hit = resolveSkill(line.name, found);
-                if (!hit.ok) { setError(`/skill ${line.name}: ${hit.message}`); return; }
-                const listed = hit.skill;
-                const id = listed.id;
-                const trust = line.kind === 'trust';
-                if (snap.pendingConfirm || snap.pendingQuestion) { setError('answer the open question first'); return; }
-                if (snap.busy) { setError('/skill: an answer is coming — try again when it ends'); return; }
-                const typed = `/${cmd.trim()}`;
-                const read = () => {
-                  const r = loadSkillFresh(listed.dir, listed.source, listed.name);
-                  return r.ok ? { ok: true as const, skill: { ...listed, ...r.skill } as FoundSkill } : { ok: false as const, message: r.errors[0]?.message ?? 'cannot be read' };
-                };
                 void (async () => {
+                  let found: LoadedSkills;
+                  try { found = (await loadedFresh()).skills; }
+                  catch (e) { setError(`/skill: ${redactSecrets((e as Error).message)}`); host.notify(); return; }
+                  if (line.kind === 'list') {
+                    setField('');
+                    void target().note(skillListing(found, skillState));
+                    host.notify();
+                    return;
+                  }
+                  const hit = resolveSkill(line.name, found);
+                  if (!hit.ok) { setError(`/skill ${line.name}: ${hit.message}`); host.notify(); return; }
+                  const listed = hit.skill as LoadedSkill;
+                  const id = listed.id;
+                  const trust = line.kind === 'trust';
+                  if (snap.pendingConfirm || snap.pendingQuestion) { setError('answer the open question first'); host.notify(); return; }
+                  if (snap.busy) { setError('/skill: an answer is coming — try again when it ends'); host.notify(); return; }
+                  const typed = `/${cmd.trim()}`;
+                  const read = () => {
+                    const r = loadSkillFresh(listed.dir, listed.source, listed.name);
+                    return r.ok ? { ok: true as const, skill: { ...listed, ...r.skill } as LoadedSkill } : { ok: false as const, message: r.errors[0]?.message ?? 'cannot be read' };
+                  };
                   const first = read();
-                  if (!first.ok) { setError(`/skill ${id}: ${first.message}`); return; }
+                  if (!first.ok) { setError(`/skill ${id}: ${first.message}`); host.notify(); return; }
                   let skill = first.skill;
-                  if (skill.source.kind === 'project' && !skillTrusted(skill)) {
+                  // The gate guards the bytes it sends: the row's standing (what the daemon
+                  // listed) AND the record against the content read just now — a row that
+                  // stands recorded while the directory has moved still asks.
+                  if (skill.source.kind === 'project' && (skill.standing !== 'recorded' || !skillTrusted(skill))) {
                     setField('');
                     let yes: boolean | null;
                     try { yes = await target().askConfirm(skillTrustRequest(skill, id, skillChanged(skill), trust), 'skill'); }
@@ -3894,7 +3961,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     }
                     skill = again.skill;
                     if (!recordSkillLoad(skill)) { void target().note(`skill «${id}» was not recorded: the trust record cannot be written here.`); host.notify(); return; }
-                  } else if (skill.source.kind === 'person') recordSkillLoad(skill);
+                    loadedDrop();
+                  } else if (skill.source.kind === 'person') { recordSkillLoad(skill); loadedDrop(); }
                   if (trust) {
                     setField('');
                     void target().note(skill.source.kind === 'plugin' ? `skill «${id}» follows its plugin's trust — nothing to record.` : `skill «${id}» is trusted: the model may load this content (${skill.files} file${skill.files === 1 ? '' : 's'}).`);
@@ -3906,6 +3974,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   // field, as a message typed there does.
                   setField('');
                   const sent = await send(skillTyped(id, line.text), { skill: { id, source: skill.source.kind, path: skill.path, hash: skill.hash, framed } });
+                  if (sent) loadedDrop();
                   if (!sent) {
                     setField(typed);
                     // A lost brain already says its own line above: the dictated words are

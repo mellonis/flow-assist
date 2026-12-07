@@ -9,6 +9,7 @@
 // the read side when one of them changes, and to turn what a conversation reports into
 // data events.
 import type { Brain } from '../assistant/brain.js';
+import { loadedListOf } from '../assistant/loaded-list.js';
 import { liveStatus } from '../assistant/registry.js';
 import type { Conversation } from '../assistant/conversation.js';
 import type { AskIdentity, AskQuestion, AskState } from '../assistant/ask.js';
@@ -32,7 +33,7 @@ import { cdChatTarget } from '../assistant/shell.js';
 import { jobConsoleData } from '../assistant/console-view.js';
 import { modelChoice, modelRows } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortLevel } from '../assistant/thinking.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import type { FactRow } from '../assistant/memory-store.js';
 import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
 import { reloadConfig } from '../config/reload.js';
@@ -422,6 +423,15 @@ export class LocalBrainClient implements BrainClient {
     c.markRead();
     this.tell(c);
     return { ok: true };
+  }
+
+  // A client asks what its conversation may load: the skills and agents the model's own
+  // prompt build lists at its shell root, read here at the moment of the ask. The id is
+  // this client's own name for the conversation, resolved first.
+  async loadedList(id: string): Promise<LoadedOutcome> {
+    const c = this.target(id);
+    if (!c) return notLive('loadedList', id);
+    return { ok: true, list: loadedListOf(c) };
   }
 
   // The brain's session list: what the picker draws, read from disk with this registry's

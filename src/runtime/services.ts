@@ -101,8 +101,9 @@ export interface HostServices {
   // The screens plugins declare, and the rules they open by (./screens.ts) — the model's
   // `ui_open` and the chat's turn end reach them here. Bound by `renderApp`.
   screens?: import('./screens.js').Screens;
-  // The plugins that may offer agent files now: loaded, enabled, trusted. Bound by
-  // `renderApp`.
+  // The plugins that may offer agent files now: loaded, enabled, trusted. The App binds
+  // its own view (`renderApp`) and the daemon one of its own (`daemon.ts`); a
+  // conversation's model's own list of them rides the brain's `loadedList` answer.
   agentPlugins?: () => import('../assistant/agent-find.js').PluginAgentSource[];
   // A brain-only plugin's commands, as its manifest declares them (src/loader/
   // manifest-commands.ts): the client never imports such a plugin, so this is all it can

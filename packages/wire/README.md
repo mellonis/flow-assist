@@ -25,6 +25,11 @@ The answer verbs (`answerConfirm`, `answerAsk`, `setQuestion`, `answerQuestion`,
 submit wins) or `refused` in its own words. `markRead` moves a session's `done` to `idle`,
 changing nothing else.
 
+`loadedList(id)` answers what the named conversation's model may load: the skills and
+agents its prompt build lists, at that conversation's own shell root, each row carrying
+its standing against the person's trust record. The reply carries the list under `list`;
+a conversation the daemon does not run is refused in the verb's own words.
+
 The `inbox` event carries two things: a landing (what arrived in a conversation's inbox)
 and a notification (a declared outcome, or a recovered run). `kind` is optional — absent
 means the landing this event always was, so a client generated before this addition keeps

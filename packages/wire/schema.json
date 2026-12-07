@@ -1826,6 +1826,30 @@
       ],
       "type": "object"
     },
+    "LoadedListRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "loadedList",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
     "MaintainRequest": {
       "additionalProperties": {},
       "description": "The brain's session housekeeping: prune old sessions and sweep journals where the brain keeps them.",
@@ -4992,6 +5016,9 @@
         },
         {
           "$ref": "#/$defs/MarkReadRequest"
+        },
+        {
+          "$ref": "#/$defs/LoadedListRequest"
         },
         {
           "$ref": "#/$defs/SessionsRequest"

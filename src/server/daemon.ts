@@ -913,6 +913,19 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             else refuse(peer, n, read.error);
             return;
           }
+          case 'loadedList': {
+            // What the named conversation's model may load: the skills and agents its
+            // prompt build lists, discovered at that conversation's own shell root — the
+            // daemon's own reading, so a client's menus promise the world the model is
+            // given. A conversation the daemon does not run is refused in the verb's own
+            // name; the list and the refusal alike leave redacted like every line of this
+            // process.
+            if (!id) { refuse(peer, n, 'loadedList: an id is required'); return; }
+            const got = await hub!.loadedList(id);
+            if (got.ok === 'refused') { refuse(peer, n, redactSecrets(got.error)); return; }
+            answer(peer, n, { list: redactDeep(got.list) });
+            return;
+          }
           case 'answerSeen': {
             // A child's later answer was read on screen: its tree row stops saying `answered`.
             if (!id) { refuse(peer, n, 'answerSeen: an id is required'); return; }

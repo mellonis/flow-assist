@@ -162,7 +162,10 @@ afterEach(async () => {
 
 // A daemon whose plugins are the test's own: `serve` reads the host's install dirs, so a
 // pin of what `serve` does with a plugin runs it through a helper that names them.
-interface DaemonOptions { enabledDir?: string; availableDir?: string }
+// `extraEnv` is the daemon's own environment on top of the test's — a pin makes a value
+// one of its secrets by naming it here (`buildSecretSet` knows an environment variable by
+// its name).
+interface DaemonOptions { enabledDir?: string; availableDir?: string; extraEnv?: Record<string, string> }
 
 function startDaemon(model: StubModel, reuse?: Daemon, extra: Record<string, unknown> = {}, opts: DaemonOptions = {}): Daemon {
   const dir = reuse ? reuse.dir : fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-daemon-')));
@@ -186,7 +189,7 @@ function startDaemon(model: StubModel, reuse?: Daemon, extra: Record<string, unk
   }));
   // `NODE_ENV` production so the child resolves its settings through `XDG_CONFIG_HOME`
   // (under `bun test` the host's state dir is a temp of the TEST process's own).
-  const env = { ...process.env, NODE_ENV: 'production', XDG_CONFIG_HOME: path.join(dir, 'state'), LLM_TOKEN: 'sk-daemon-stub-secret-1234' };
+  const env = { ...process.env, ...(opts.extraEnv ?? {}), NODE_ENV: 'production', XDG_CONFIG_HOME: path.join(dir, 'state'), LLM_TOKEN: 'sk-daemon-stub-secret-1234' };
   const proc = opts.enabledDir && opts.availableDir
     ? Bun.spawn(['bun', 'src/__tests__/helpers/brain-serve-child.ts'], {
       cwd: ROOT,
@@ -236,6 +239,11 @@ function startDaemon(model: StubModel, reuse?: Daemon, extra: Record<string, unk
   });
   return daemon;
 }
+// The value the `hush` skill's description carries. A pin that names it in the daemon's
+// environment makes the daemon know it as a secret (`HUSH_TOKEN`), so what leaves the
+// daemon redacted shows the seam's redaction at the wire.
+const HUSH_SECRET = 'sk-testsecret123456';
+
 // A plugin of the test's own, beside its own enabled dir: `setup` leaves a marker and a
 // log line (the second one carries the daemon's token, so the stderr channel's redaction
 // is watched), `afterWrite` leaves a second marker after an applied write, and
@@ -247,9 +255,13 @@ function ownPlugin(marker: string): { availableDir: string; enabledDir: string }
   const dir = path.join(availableDir, 'painter');
   fs.mkdirSync(dir, { recursive: true });
   fs.mkdirSync(enabledDir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ name: 'painter', version: '0.1.0', hostApi: 4, skills: ['skills/fix-flap'], agents: ['agents/fixer.md'] }));
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ name: 'painter', version: '0.1.0', hostApi: 4, skills: ['skills/fix-flap', 'skills/hush'], agents: ['agents/fixer.md'] }));
   fs.mkdirSync(path.join(dir, 'skills', 'fix-flap'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'skills', 'fix-flap', 'SKILL.md'), '---\nname: fix-flap\ndescription: when the flap must be fixed\n---\n\nFix the flap.\n');
+  // A skill whose description carries a value a daemon may know as a secret: its listing
+  // leaves the daemon redacted like every line that crosses the socket.
+  fs.mkdirSync(path.join(dir, 'skills', 'hush'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'skills', 'hush', 'SKILL.md'), `---\nname: hush\ndescription: when nothing may be said aloud (access token ${HUSH_SECRET})\n---\n\nSay nothing.\n`);
   fs.mkdirSync(path.join(dir, 'agents'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'agents', 'fixer.md'), '---\ndescription: fixes the flap on command\n---\n\nYou fix flaps.\n');
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'painter', version: '0.1.0', type: 'module', main: './index.mjs' }));
@@ -1111,6 +1123,93 @@ test('a plugin the loader skipped offers the model no skills and no agents', asy
   expect(system).toContain('fix-flap');
   expect(system).not.toContain('boom');
   expect(system).not.toContain('spy');
+}, 30_000);
+
+test('a client asks what its conversation may load and gets the plugin\'s skills and agents with standing', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'ok' }]);
+  const marker = path.join(os.tmpdir(), `fa-loaded-list-${process.pid}-${Date.now()}`);
+  cleanups.push(() => fs.rmSync(marker, { force: true }));
+  const dirs = ownPlugin(marker);
+  const daemon = startDaemon(model, undefined, {}, dirs);
+  const client = connect(daemon);
+  await listening(daemon);
+  await client.send('desk', 'hello');
+  await settleUntil(() => model.requests.length >= 1, 20_000);
+
+  // The answer is what that conversation's own prompt build would list, each row stamped
+  // with its standing against the person's trust record.
+  const outcome = await client.loadedList('desk');
+  expect(outcome.ok).toBe(true);
+  if (outcome.ok !== true) return;
+  const skillRows = [...outcome.list.skills.skills, ...outcome.list.skills.shadowed];
+  const agentRows = [...outcome.list.agents.agents, ...outcome.list.agents.shadowed];
+  // A plugin's rows carry the finders' own ids: `<plugin>/<name>`.
+  expect(skillRows.map((s) => s.id)).toContain('painter/fix-flap');
+  expect(agentRows.map((a) => a.id)).toContain('painter/fixer');
+  expect(skillRows.length + agentRows.length).toBeGreaterThan(0);
+  for (const row of [...skillRows, ...agentRows]) expect(['recorded', 'changed', 'unrecorded']).toContain(row.standing);
+}, 30_000);
+
+test('the loaded list follows the conversation\'s shell root, not the client\'s', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'ok' }]);
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  await listening(daemon);
+  await client.send('desk', 'hello');
+  await settleUntil(() => model.requests.length >= 1, 20_000);
+  // The process running this test stands in the host's own checkout, which offers the
+  // project skills of nothing here: the client's own cwd cannot be what the answer reads.
+  expect(fs.existsSync(path.join(ROOT, '.flow-assist', 'skills'))).toBe(false);
+  // A project skill of the conversation's own shell root, moved there the way the shell's
+  // `cd` moves it (the same `setCwd` op): `<root>/.flow-assist/skills/`.
+  const root = path.join(daemon.dir, 'root');
+  const skill = path.join(root, '.flow-assist', 'skills', 'root-skill');
+  fs.mkdirSync(skill, { recursive: true });
+  fs.writeFileSync(path.join(skill, 'SKILL.md'), '---\nname: root-skill\ndescription: the skill of the root\n---\n\nWork at the root.\n');
+  expect(await client.setCwd('desk', { kind: 'dir', dir: root })).toEqual({ ok: true, cwd: fs.realpathSync(root) });
+
+  const outcome = await client.loadedList('desk');
+  expect(outcome.ok).toBe(true);
+  if (outcome.ok !== true) return;
+  const ids = [...outcome.list.skills.skills, ...outcome.list.skills.shadowed].map((s) => s.id);
+  expect(ids).toContain('root-skill');
+}, 30_000);
+
+test('a loadedList ask for a conversation the daemon does not run is refused', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  const daemon = startDaemon(model);
+  const client = connect(daemon);
+  await listening(daemon);
+  // The daemon answers for the conversations it runs; a name it was never given is
+  // refused in the verb's own words.
+  expect(await client.loadedList('no-such-conversation')).toEqual({ ok: 'refused', error: 'loadedList: no live conversation no-such-conversation' });
+}, 30_000);
+
+test('a secret in a skill description leaves the daemon redacted', async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  model.script([{ text: 'ok' }]);
+  const marker = path.join(os.tmpdir(), `fa-loaded-redact-${process.pid}-${Date.now()}`);
+  cleanups.push(() => fs.rmSync(marker, { force: true }));
+  const dirs = ownPlugin(marker);
+  // The daemon knows the value the `hush` skill's description carries as a secret: its own
+  // environment names it.
+  const daemon = startDaemon(model, undefined, {}, { ...dirs, extraEnv: { HUSH_TOKEN: HUSH_SECRET } });
+  const client = connect(daemon);
+  await listening(daemon);
+  await client.send('desk', 'hello');
+  await settleUntil(() => model.requests.length >= 1, 20_000);
+
+  // A skill description is text the daemon did not write, and the answer crosses a
+  // socket: the secret in it leaves as the daemon's own mark, never the value.
+  const seen = JSON.stringify(await client.loadedList('desk'));
+  expect(seen).not.toContain(HUSH_SECRET);
+  expect(seen).toContain('‹secret HUSH_TOKEN›');
 }, 30_000);
 
 test('two clients answer one y/n: the first is applied, the second reads stale — and nothing moves twice', async () => {

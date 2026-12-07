@@ -659,6 +659,9 @@ const SetQuestionRequest = request({ op: z.literal('setQuestion'), id: z.string(
 const AnswerQuestionRequest = request({ op: z.literal('answerQuestion'), id: z.string(), state: AskState, askId: z.string().optional() }).meta({ id: 'AnswerQuestionRequest' });
 const StepParentAskRequest = request({ op: z.literal('stepParentAsk'), id: z.string(), state: AskState, node: z.string().optional(), askId: z.string().optional() }).meta({ id: 'StepParentAskRequest' });
 const MarkReadRequest = request({ op: z.literal('markRead'), id: z.string() }).meta({ id: 'MarkReadRequest' });
+// What the named conversation's model may load: the skills and agents its prompt build
+// lists, each row carrying its standing. The reply carries the list under `list`.
+const LoadedListRequest = request({ op: z.literal('loadedList'), id: z.string() }).meta({ id: 'LoadedListRequest' });
 // The picker's session list and its writes: the brain reads the list and holds the
 // sessions' locks; `moveToProject` names the project's mirror or null for the top level.
 const SessionsRequest = request({ op: z.literal('sessions') }).meta({ id: 'SessionsRequest' });
@@ -858,7 +861,7 @@ const PluginCallRequest = request({ op: z.literal('pluginCall'), plugin: z.strin
 export const WireRequest = z.discriminatedUnion('op', [
   SnapshotRequest, AttachRequest, SubscribeRequest, EventsRequest,
   SendRequest, StopRequest, AnswerConfirmRequest, AnswerAskRequest,
-  SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest,
+  SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest, LoadedListRequest,
   SessionsRequest, MaintainRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
   PipelineLaunchRequest, PipelineTriggerRequest, PipelineRunsRequest, PipelineRecoverRequest,
   ScheduleAddRequest, ScheduleRemoveRequest, ScheduleListRequest,
