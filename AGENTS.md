@@ -550,7 +550,8 @@ past incident may motivate a rule; keep the rule, drop the incident.
 
 - Who speaks is said by a **gutter marker and a ground**, not a label:
   `❯` the person, `ƒ` the assistant (also signing the frame), `◆` a background
-  result, `!`/`‼` a command. A background shell's end is ONE folded line, its head and
+  result — and every row another agent wrote (a sibling's message, a model's `tell`) —
+  `!`/`‼` a command. A background shell's end is ONE folded line, its head and
   the total count of lines it printed (`· 41 lines`, cut from the head on a narrow
   chat, never from the count); its output is never on screen by default — a click
   opens it. A kept question and the answer it got share a ground of
@@ -782,10 +783,11 @@ past incident may motivate a rule; keep the rule, drop the incident.
   prints one line each (label, kind, state — a sleeper reads `sleeping` — node
   key) and the ended ones; `stop` is the pause above; `tell` wakes a sleeping
   child, queues for a working one (answered at the child's turn end); `close`
-  is the end above. A `tell` may name `from` — one of the model's OWN children —
-  and then travels to a **sibling**, framed as that child's words (`«label»
-  says: …`), never the person's, capped at 8 sends per sender per turn
-  (`SIBLING_SEND_MAX`). A child the person started is theirs: every targeted
+  is the end above. A `tell` may name `from` — one of the model's OWN **direct** children —
+  and then travels to a **direct sibling**, arriving under `«label» says:` with the words
+  fenced `<child-says …>` (data, never the person's), capped at 8 sends per sender per turn
+  (`SIBLING_SEND_MAX`); a name below a direct child is refused, its parent the route, and
+  the row draws its author (`◆`, on the data ground) — never as the person's typed line. A child the person started is theirs: every targeted
   verb on it answers `«label» is the person's — ask them (/subagent stop)`, and
   only `list` lists it. **The sleeping cap is 8** per conversation
   (`SLEEPING_MAX`): a working child fills none of it, and a start past it names

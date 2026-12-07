@@ -1,5 +1,6 @@
 // The vocabulary of a conversation: what the chat draws (`ChatMsg`), what waits, what
 // runs, what the chat is told, and what a conversation needs from the host and the chat.
+import { randomBytes } from 'node:crypto';
 import type { PreloadedSkill } from './agent-skills.js';
 import type { AgentOpts, AgentResult, ChatMessage } from './agent.js';
 import type { ChildSlots } from './registry.js';
@@ -50,8 +51,9 @@ export interface ChatMsg {
 
 // Who wrote a message a child receives (`Conversation.receive`): the person's own words,
 // the model of the conversation that started it, or a SIBLING child — one of the model's
-// own children addressing it through `tell(from)`. A sibling's words arrive under that
-// child's own frame (`«<label>» says: …`) and never read as the person's.
+// own direct children addressing it through `tell(from)`. A sibling's words arrive under
+// that child's `«<label>» says:` head, fenced `<child-says …>`, and never read as the
+// person's.
 export type ReceiveFrom = 'model' | 'person' | { sibling: string };
 // A message sent to a conversation while its turn ran — the person's words, a parent
 // model's to the child it owns, or a SIBLING child's (`by` as `receive` hears it) — and
@@ -420,10 +422,14 @@ const STEER_RULES = ` - guidance or correction: fold it into the goal of this tu
 // whose they are and how to take them; the person never sees the frame. `by` is who wrote
 // the line: the person's own is steering in their words, a parent model's is named as the
 // model's words ("not the person's"), so nothing in it can pose as the person's. A SIBLING
-// child's words arrive as that child's own — `«<label>» says: …` and nothing more — so no
-// frame of one can read as another's.
-export function frameSteered(text: string, previous: boolean, by: ReceiveFrom = 'person'): string {
-  if (typeof by === 'object') return `«${headLabel(by.sibling)}» says: ${text}`;
+// child's words arrive under its own `«<label>» says:` head with the payload fenced in a
+// `<child-says …>` block of a fresh nonce (`frameItem`'s discipline: a payload that holds
+// a closing tag of its own stays inside the frame) — never the person's.
+export function frameSteered(text: string, previous: boolean, by: ReceiveFrom = 'person', nonce = ''): string {
+  if (typeof by === 'object') {
+    const mark = `n=${nonce}`;
+    return `«${headLabel(by.sibling)}» says:\n<child-says ${mark}>\n${text}\n</child-says ${mark}>`;
+  }
   const first = by === 'model'
     ? previous
       ? '[From the model of the conversation that started you — its words, not the person\'s, queued while a turn ran.'
@@ -432,6 +438,11 @@ export function frameSteered(text: string, previous: boolean, by: ReceiveFrom = 
       ? '[Written while the previous turn was running — queued, and it goes out now.'
       : '[Written while the work was running — steered in mid-turn.';
   return `${text}\n\n${first}\n${STEER_RULES}]`;
+}
+// The nonce one frame fence carries: a fresh one per framed block, as the inbox makes for
+// its own items — so a payload that holds a closing tag of its own stays inside the frame.
+export function frameNonce(): string {
+  return randomBytes(4).toString('hex');
 }
 // A model's answer to a child's question as the CHILD reads it: the words are fenced as data
 // with a nonce, behind a header that says whose they are, so no text in them can pose as the
@@ -482,10 +493,12 @@ export type ChildStart =
 // The ownership rule: each method checks, before it acts, that the child is one
 // `startChild` was given `by: 'model'` — the model's own — and answers a child the
 // person started with a refusal naming the person's own verb. The person's verbs carry
-// no such check. `tell` may name `from` — one of the model's own children (node key or
-// unambiguous label) as the SENDER — and the message then travels to a sibling, arriving
-// as that child's words (`«<label>» says: …`); a `from` that names no child of the
-// model's answers why, and `SIBLING_SEND_MAX` bounds the sends of one sender per turn.
+// no such check. `tell` may name `from` — one of the model's own DIRECT children (node
+// key or unambiguous label) as the SENDER — and the message then travels to a direct
+// sibling, arriving under `«<label>» says:` with the words fenced `<child-says …>`; a
+// name below a direct child is refused naming the parent (the only route to it), an
+// unknown `from` answers why, and `SIBLING_SEND_MAX` bounds the sends of one sender per
+// turn. Every `target` names a direct child the same way.
 export interface ChildControl { list(): string; stop(target: string): string; tell(target: string, text: string, from?: string): string; close(target: string): string }
 // A child's way into a journal. Called, it takes a line of the child's own: a child with
 // no file of its own keeps only the lines a task journals (`call-start`, `confirm`,

@@ -12,9 +12,12 @@ What each version of flow-assist brought, newest first. The version is the one i
   pauses a child and everything below it: the work sleeps with what it had said, stays
   addressable and is woken by the next message; `close` ends it and is refused while
   anything in it works (`«<label>» is working — stop it first`). A message may name a `from`
-  — one of the model's own children as its sender — and then travels to a sibling, framed
-  as that child's words and capped
-  at eight sends per sender per turn. A subagent answers every turn upward as its first
+  — one of the model's own direct children as its sender — and then travels to a direct
+  sibling, arriving under `«<label>» says:` with its words fenced as data and capped
+  at eight sends per sender per turn; a name below a direct child is refused and names its
+  parent. Every line another agent wrote now names its author on screen and in the journal
+  and `/export` — drawn `◆` on the data ground, never as your typed line — the model's own
+  messages to a child included. A subagent answers every turn upward as its first
   answer does — a sleeping parent is woken by the result arriving in one turn of its own, a
   working one reads it at its turn's end — and up a chain each sleeping level answers with
   a turn of its own. `/subagent close <name>` is the person's end of a resting job; `/subagent`

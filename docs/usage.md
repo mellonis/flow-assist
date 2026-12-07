@@ -348,8 +348,10 @@ long as the turn lasts. One that is working takes the message at its next step. 
 comes into your conversation as its first answer does, a `◆` message when the conversation's
 turn takes it up — never in the middle of one; the row still reads `answered` until you have
 opened the subagent (⏎ on its row) and read it there. A message may also reach one `from` a
-sibling — one child of the assistant writing to another — and reads as that child's words
-(`«<label>» says: …`), never yours or the assistant's.
+sibling — one child of the assistant writing to another, both of one conversation's own
+direct children — and arrives under `«<label>» says:` with its words fenced as data (never
+yours or the assistant's); the row names whose line it is (the `◆` of data, on its own
+ground), so nothing another agent wrote draws as your own typed line.
 A result that a task of the subagent's brings back reaches the subagent as every message
 does: it wakes a resting one in a turn of its own (what you wrote before the stop rides that
 wake along), and one that is working reads it once its turn ends — in one turn with your

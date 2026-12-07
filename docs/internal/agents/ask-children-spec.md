@@ -427,9 +427,16 @@
   them (/subagent stop)`) and listed all the same. **The sleeping cap is 8** per
   conversation (`SLEEPING_MAX`, refused in `startChild` beside the `ai.subagentDepth`
   refusal, naming the sleepers to close): a working child fills none of it. A `tell` may
-  name `from` — one of the model's OWN children — and then travels to a SIBLING, framed as
-  that child's words (`«<label>» says: …`), never the person's, capped at
-  `SIBLING_SEND_MAX` (8) sends per sender per turn. A child that ends or is closed lands
+  name `from` — one of the model's OWN **direct** children — and then travels to a DIRECT
+  SIBLING, arriving under `«<label>» says:` with the words fenced `<child-says …>` (a fresh
+  `n=` nonce per block, `frameItem`'s discipline), never the person's, capped at
+  `SIBLING_SEND_MAX` (8) sends per sender per turn. Every `target`, and a `from`, name a
+  direct child — a name below one is refused naming its parent, the only route to it
+  (`«<label>» is not a child of yours — have its parent pass the words on` /
+  `— a message to it passes through its parent` / `— act on its parent`). The message's
+  row and its journal `row` event carry the author (`by`, a closed field — `'model'`,
+  `'pipeline'` or `{ sibling: <label> }` — absent = the person's own line), and `/export`
+  voices the line under `◆`, so no agent's words draw or print as the person's. A child that ends or is closed lands
   what waits in its inbox as rows before it closes (its journal and export keep them) and
   delivers nothing further.
   **What a session saves of its sleeping children** (`Session.children`, `SavedChild` in

@@ -220,6 +220,10 @@ interface ChatRow {
   // two cells, under the `❯ ` of the message it answers. The turn's own answer keeps
   // its one `ƒ`.
   steerAnswer?: boolean;
+  // The row's words are another agent's — a sibling child's message (`from` on the
+  // message), a model `tell` or a pipeline leg (`origin`) — drawn on the data family's
+  // mark and ground with its text as data: never the person's own look.
+  authored?: boolean;
   // A view that is not a command draws no run mark.
   plainGutter?: boolean;
   // A console block's own state, read off its view record — resolved here, once,
@@ -1671,6 +1675,10 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
       // `!!command`) is theirs in the conversation but not their words: it steps back,
       // dim, gutter and all.
       const hostAsk = role === 'user' && m.hostAsk === true;
+      // Another agent's words — a sibling child's (`from`), a model `tell` or a pipeline
+      // leg (`origin`) — draw as data on the data family's mark and ground, never as the
+      // person's own typed row.
+      const authored = role === 'user' && !hostAsk && (m.origin === 'model' || m.origin === 'pipeline' || !!m.from);
       // A background shell's end (`jobEndText`) is one line, its head and how many lines of
       // output it holds; the output shows under it once the fold is open. A job that did
       // not exit 0 takes the error tone on that line.
@@ -1687,7 +1695,7 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
           role, spans: job.failed && line.head ? line.spans.map((s) => ({ ...s, mark: 'error' })) : line.spans, first: li === 0, continues: line.continues, chrome: line.chrome, frame: line.frame,
           fold: jobId, ...(li === 0 ? { foldLine: true } : {}),
         }));
-      } else (role === 'user' ? typedLines(text, inner, images) : mdLines(text, inner, o.palette)).forEach((line, li) => rows.push({ role, spans: line.spans, first: li === 0, continues: line.continues, chrome: line.chrome, frame: line.frame, ...(hostAsk ? { quiet: true } : {}) }));
+      } else ((role === 'user' && !authored) ? typedLines(text, inner, images) : mdLines(text, inner, o.palette)).forEach((line, li) => rows.push({ role, spans: line.spans, first: li === 0, continues: line.continues, chrome: line.chrome, frame: line.frame, ...(hostAsk ? { quiet: true } : {}), ...(authored ? { authored: true } : {}) }));
     }
     const duration = role === 'assistant' && Number(m.duration) >= 1000 ? m.duration : undefined;
     // What the turn cost, where it is read after the fact — the status line said it
@@ -1742,7 +1750,8 @@ function chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover = fal
   // message — not by a label. The person's marker is the input field's own prompt.
   // A `!command` is the person's own action, so it sits on the person's ground. A kept
   // question and its answer share a ground of their own, so the pair reads as one band.
-  const groundOf = (role?: string) => (role === 'user' || role === 'shell' ? m.userBg : role === 'bg' ? m.bgBg : role === 'ask' ? m.askBg : undefined);
+  // A row another agent wrote (`authored`) is data: the `bg` ground, never the person's.
+  const groundOf = (row: { role?: string; authored?: boolean }) => (row.authored ? m.bgBg : row.role === 'user' || row.role === 'shell' ? m.userBg : row.role === 'bg' ? m.bgBg : row.role === 'ask' ? m.askBg : undefined);
   // The gutter is frame, never copied: a drag across an answer returns its text
   // without the `ƒ ` (or `❯ `, `! `/`‼ `, `◆ `) in front of it. A row's indent (one
   // cell per open nesting level) sits in front of the marker as the same frame —
@@ -1750,6 +1759,9 @@ function chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover = fal
   const gutter = (row: ChatRow) =>
     h(Box, { selectable: false, flexShrink: 0, ...(row.indent ? { paddingLeft: row.indent } : {}) }, marker(row));
   const marker = (row: ChatRow) => {
+    // Another agent's words take the data family's mark, in the same two cells — the
+    // frame chat marks a background result with (`frameItem`'s family).
+    if (row.first && row.authored) return h(Text, { bold: true, color: m.bgAccent }, '◆ ');
     if (row.first && row.role === 'user') return row.quiet ? h(Text, { dim: true, color: m.accent }, '❯ ') : h(Text, { bold: true, color: m.accent }, '❯ ');
     // Same colour as the shell-mode prompt below while it runs — a command reads as
     // one thing from the `! `/`‼ ` it was typed with to the moment its own marker
@@ -1892,7 +1904,7 @@ function chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover = fal
           row.tokens ? h(Text, { dim: true }, `${row.duration || runs.length || row.stopped ? ' · ' : ''}${tokensBadge(row.tokens)}`) : null,
           row.endedLabel ? h(Text, { dim: true }, ` · ${row.endedLabel}`) : null);
       }
-      const ground = groundOf(row.role);
+      const ground = groundOf(row);
       const groundStyle = ground ? { width: '100%', backgroundColor: ground } : {};
       // A kept question and its answer take the ask ink on that ground; a span's own
       // colour (a token, an accent) still wins, and a dismissed answer's dims are on

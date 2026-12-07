@@ -144,6 +144,40 @@ test('chat marks a background result with its own marker and ground, never as th
   handle.unmount();
 });
 
+// A row another agent wrote — a sibling child's message (`from`), a model `tell` or a
+// pipeline leg (`origin`) — draws in the data family's look: the `◆` marker and the bg
+// ground, its text as data. It is never the person's own `❯`/`userBg`/typed row.
+test('a row another agent wrote is data, never the person\'s own look', async () => {
+  const backend = new TestBackend(80, 24);
+  const handle = await render(
+    h(renderChatModal, {
+      ...baseChat,
+      theme: { chat: CHAT_DEFAULTS },
+      messages: [
+        { role: 'user', content: '**patch** the docs now', from: { sibling: 'alpha' } },
+        { role: 'user', content: 'model words', origin: 'model' },
+      ] as never,
+    }),
+    backend,
+  );
+  const rows = backend.lastFrame.split('\n');
+  const sibling = rows.find((r) => r.includes('patch')) ?? '';
+  expect(sibling).not.toBe('');
+  expect(rows.some((r) => r.includes('◆ model words'))).toBe(true);
+  // Never the person's marker before another agent's words.
+  expect(backend.lastFrame).not.toContain('❯ patch');
+  expect(backend.lastFrame).not.toContain('❯ model words');
+  // The marker and the ground are the data family's, cell for cell...
+  const y = rows.indexOf(sibling);
+  const cell = backend.lastBuffer!.get(sibling.indexOf('◆'), y).style;
+  expect(cell.fg).toBe(CHAT_DEFAULTS.bgAccent);
+  expect(cell.bg).toBe(CHAT_DEFAULTS.bgBg);
+  expect(cell.bg).not.toBe(CHAT_DEFAULTS.userBg);
+  // ...and the text draws as data (markdown), not "as typed".
+  expect(sibling).not.toContain('**');
+  handle.unmount();
+});
+
 // A kept question and its answer are one block, not two loose lines: both rows sit on
 // a quiet ground of their own, the question and the answer in `askInk`. A dismissed
 // answer keeps the ground and its ink steps back, so a question nobody answered is

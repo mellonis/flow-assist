@@ -260,13 +260,26 @@ export function callEndEvent(run: { id?: string; name: string; args: Record<stri
   };
 }
 
+// The author of a `row` another agent wrote (absent = the person's own line): the model
+// of the conversation that started the child, a pipeline leg, or a sibling child (whose
+// `{ sibling }` carries its label). One closed vocabulary: a value it does not list reads
+// as absent, so a journal and `/export` never voice another agent as the person.
+export type RowBy = 'model' | 'pipeline' | { sibling: string };
+export function rowBy(v: unknown): RowBy | null {
+  if (v === 'model' || v === 'pipeline') return v;
+  const sib = v && typeof v === 'object' && !Array.isArray(v) ? (v as { sibling?: unknown }).sibling : undefined;
+  return typeof sib === 'string' ? { sibling: sib } : null;
+}
 // A row as the screen list keeps it, as a journal event — how a session saved before it
 // had a journal brings what its state file still holds into the journal it starts. null
 // for what the person never saw (the system prompt).
 export function rowOf(m: Record<string, unknown>, renderers: ViewRenderers): JournalEvent | null {
   const text = typeof m.content === 'string' ? m.content : '';
   switch (m.role) {
-    case 'user': case 'bg': return { t: 'row', role: m.role, text, ...(m.hostAsk ? { hostAsk: true } : {}) };
+    case 'user': case 'bg': {
+      const by = rowBy(m.origin) ?? rowBy(m.from);
+      return { t: 'row', role: m.role, text, ...(m.hostAsk ? { hostAsk: true } : {}), ...(by ? { by } : {}) };
+    }
     case 'ask': return { t: 'row', role: 'ask', text, ...(typeof m.answer === 'string' ? { answer: m.answer } : {}), ...(m.dismissed === true ? { dismissed: true } : {}) };
     case 'note': return typeof m.summary === 'string' ? { t: 'compact', summary: m.summary, note: text } : { t: 'row', role: 'note', text };
     case 'shell': {
@@ -442,8 +455,10 @@ function eventLines(events: JournalEvent[], child: ((id: string) => JournalEvent
     const rawText = typeof ev.text === 'string' ? ev.text : '';
     const text = nd(rawText);
     switch (ev.t) {
-      case 'row':
-        if (ev.role === 'user') out.push(`**${ev.hostAsk ? 'The host asked' : 'You'}**${at}${ev.midTurn ? ' (during the turn, after its last step)' : ''}`, '', text, '');
+      case 'row': {
+        const voice = rowBy(ev.by);
+        const who = ev.hostAsk ? 'The host asked' : voice === 'model' ? '◆ The model says' : voice === 'pipeline' ? "◆ The pipeline's run says" : voice ? `◆ ${nd(voice.sibling)} says` : 'You';
+        if (ev.role === 'user') out.push(`**${who}**${at}${ev.midTurn ? ' (during the turn, after its last step)' : ''}`, '', text, '');
         else if (ev.role === 'bg') out.push(`**Background result**${at}`, '', text, '');
         else if (ev.role === 'note') out.push(`*Note${at}:* ${nd(rawText.split('\n')[0]!)}`, ...(rawText.includes('\n') ? ['', block(rawText.split('\n').slice(1).join('\n'))] : []), '');
         else if (ev.role === 'view') for (const v of Array.isArray(ev.views) ? ev.views as { text?: unknown }[] : []) out.push(block(String(v.text ?? '')), '');
@@ -455,6 +470,7 @@ function eventLines(events: JournalEvent[], child: ((id: string) => JournalEvent
           if (text) out.push(`**Assistant**${at}`, '', text, '');
         }
         break;
+      }
       case 'step': out.push(`*Step${at}:* ${text}`, ''); break;
       case 'answer': out.push(`**Assistant**${at}`, '', text, ''); break;
       case 'ask-answer': out.push(`*Answer to the question${at}: ${nd(ev.by === 'none' ? 'no answer was given' : ev.by === 'stop' ? 'the asker was stopped' : `from the ${String(ev.by)}`)}*`, ''); break;
