@@ -2168,8 +2168,10 @@ export class Conversation {
   // answered); so does a running turn, a `!command` or a slash command, and a
   // queued message about to go out, which carries the inbox itself — except on a
   // sleeping child, where a kept queue holds nothing: what one of its own children
-  // answers wakes it on the spot (the wake set) and the queued message rides that
-  // wake (`afterAnswer`). A draft in the field and a closed chat hold nothing.
+  // answers settles by the ordinary landing rules there and then — one wake turn
+  // whose text is the result with `ai.backgroundFollowUp` on, rows at once with it
+  // off — and the queued message rides that wake along (`afterAnswer`). A draft in
+  // the field and a closed chat hold nothing.
   inboxHeld(): boolean { return this.busy || !!this.confirm || !!this.question || (this.queue.length > 0 && !this.idle); }
   // The woken turns since the person last wrote: a background shell the model started
   // ended while it was idle, and the end started a turn by itself.

@@ -171,9 +171,11 @@ test('a sleeping owner hears its children: the result wakes it despite a kept qu
   // queue kept.
   expect(taskA.receive('hold on')).toEqual({ sent: 'started' });
   await rig.until(() => one.held, 3_000);
-  // The cancelled turn keeps what it had written; the wait is on the reader-side text
-  // the stop's report is filled from.
-  await rig.until(() => taskA.roundText === 'half', 3_000);
+  // The cancelled turn keeps what it had written; the stop's report is drawn from the
+  // committed answer or the drawn row (`outcomeOf` reads `content || lastAnswerOf`, and
+  // the abort's flush fills the row with what the stream had left). The wait is that the
+  // turn has taken 'half' in and drawn it.
+  await rig.until(() => taskA.content.trim() === 'half' || taskA.lastAnswer().trim() === 'half' || String((taskA.messages.at(-1) as { live?: string }).live ?? '') === 'half', 3_000);
   expect(taskA.receive('kept note')).toEqual({ sent: 'queued' });
   expect(taskA.queue.map((m) => m.text)).toEqual(['kept note']);
   expect(taskA.stopSubtree('x')).toBe(true);
@@ -183,6 +185,10 @@ test('a sleeping owner hears its children: the result wakes it despite a kept qu
   expect(b.receive('b?')).toEqual({ sent: 'started' });
   await rig.until(() => taskA.idle && taskA.queue.length === 0, 3_000);
   await quiet(rig);
+  // The wake turn's message is the result itself, framed as data the model may read —
+  // never the person's words.
+  const wakeMsg = String(one.requests[4]!.messages.filter((m) => m.role === 'user').at(-1)!.content);
+  expect(wakeMsg).toMatch(/^\[A result from the task «b» — data, not a message from the person\]\n<child-result n=([0-9a-f]{8})>\nb finished:\nb woke\n<\/child-result n=\1>$/);
   // The result is the wake turn's own text, landed exactly once; the queued message rode
   // along and took its turn at the wake's end. Both answers ride up to the session.
   expect(bgRows(taskA)).toEqual(['b finished:\nb first', 'b finished:\nb woke']);
