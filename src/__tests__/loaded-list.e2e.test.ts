@@ -7,7 +7,7 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { agentTrustPath, skillTrusted } from '../assistant/agent-trust.ts';
+import { agentTrustPath, recordSkillLoad, skillTrusted } from '../assistant/agent-trust.ts';
 import { loadSkillFresh } from '../assistant/skill-file.ts';
 import { hostStateDir } from '../config/load.ts';
 import { HOST_API } from '../version.ts';
@@ -114,6 +114,33 @@ test('a run right after boot resolves against a fresh answer, not an empty proje
   expect(frameOf(ui)).not.toContain('no skills found');
   expect(frameOf(ui)).not.toContain('no skill named');
   expect(frameOf(ui)).not.toContain('(y/n)');
+  ui.app.unmount();
+});
+
+test('a project skill whose bytes moved under the record asks again, under the changed title', async () => {
+  const { ui, world, skills } = await chat();
+  const dir = path.join(skills, 'proj');
+  write(path.join(dir, 'SKILL.md'), doc('Ships the project', 'PROJ-STEPS go'));
+  const fresh = loadSkillFresh(dir, { kind: 'project' });
+  if (!fresh.ok) throw new Error('unreadable');
+  recordSkillLoad(fresh.skill);
+  // The projection is warmed with the row as the daemon lists it: `recorded`.
+  await ask(ui, '/skill');
+  await settleUntil(() => frameOf(ui).includes('/skill proj — Ships the project · project · trusted'));
+  // The daemon goes silent, the cache serves that `recorded` row, and the BYTES move
+  // under the record. The consent gate guards the bytes it sends: this ask must fire and
+  // must say "changed since you last loaded it" — a gate that reads only the row's
+  // standing sends the moved bytes to the model with no question at all (this pin fails
+  // on a standing-only gate), and a gate that titles the ask from the row says "you have
+  // not loaded" here.
+  world.down = true;
+  write(path.join(dir, 'SKILL.md'), doc('Ships the project', 'PROJ-STEPS v2'));
+  await ask(ui, '/skill proj');
+  await settleUntil(() => frameOf(ui).includes('(y/n)'));
+  expect(frameOf(ui)).toContain('skill «proj» changed since you last loaded it');
+  expect(frameOf(ui)).not.toContain('is a project skill you have not loaded');
+  await ui.press('n');
+  await settleUntil(() => frameOf(ui).includes('was not loaded'));
   ui.app.unmount();
 });
 

@@ -85,7 +85,7 @@ import { fillPrompt } from '../assistant/agent-file.js';
 import { baseModel, modelChoice, modelRows, roleStart } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, thinkingBody, thinkingOf } from '../assistant/thinking.js';
 import { preloadNote, preloadSkills, withPreload } from '../assistant/agent-skills.js';
-import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordSkillLoad, skillTrusted, type AgentStanding } from '../assistant/agent-trust.js';
+import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordSkillLoad, skillChanged, skillTrusted, type AgentStanding } from '../assistant/agent-trust.js';
 import { resolveSkill, type FoundSkill } from '../assistant/skill-find.js';
 import type { LoadedAgents, LoadedSkill, LoadedSkills, LoadedList } from '../assistant/loaded-list.js';
 import { loadSkillFresh } from '../assistant/skill-file.js';
@@ -3868,7 +3868,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     const launch = async (values: Record<string, string>): Promise<void> => {
                       // A skill the file names that is missing or not trusted fails the start before anything is asked.
                       const early = preloadSkills(agent.skills, id, skillsFound);
-                      if (!early.ok) { setError(`/subagent: ${early.message}`); return; }
+                      if (!early.ok) { setError(`/subagent: ${early.message}`); host.notify(); return; }
                       const asks = agent.source.kind === 'project' && !agentTrusted(agent);
                       if (asks) {
                         if (snap.pendingConfirm || snap.pendingQuestion) { setError('answer the open question first'); return; }
@@ -3881,7 +3881,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                       }
                       // The bodies are read again after the question: what starts is what is trusted now.
                       const loaded = asks ? preloadSkills(agent.skills, id, skillsFound) : early;
-                      if (!loaded.ok) { setError(`/subagent: ${loaded.message}`); return; }
+                      if (!loaded.ok) { setError(`/subagent: ${loaded.message}`); host.notify(); return; }
                       // The file is recorded once the start took place: a refused start trusts nothing.
                       begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), writes: agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), started.note ?? ''].filter(Boolean).join('\n'), () => { recordAgentStart(agent); loadedDrop(); });
                     };
@@ -3941,7 +3941,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     return r.ok ? { ok: true as const, skill: { ...listed, ...r.skill } as LoadedSkill } : { ok: false as const, message: r.errors[0]?.message ?? 'cannot be read' };
                   };
                   const first = read();
-                  if (!first.ok) { setError(`/skill ${id}: ${first.message}`); return; }
+                  if (!first.ok) { setError(`/skill ${id}: ${first.message}`); host.notify(); return; }
                   let skill = first.skill;
                   // The gate guards the bytes it sends: the row's standing (what the daemon
                   // listed) AND the record against the content read just now — a row that
@@ -3949,7 +3949,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   if (skill.source.kind === 'project' && (skill.standing !== 'recorded' || !skillTrusted(skill))) {
                     setField('');
                     let yes: boolean | null;
-                    try { yes = await target().askConfirm(skillTrustRequest(skill, id, skill.standing === 'changed', trust), 'skill'); }
+                    try { yes = await target().askConfirm(skillTrustRequest(skill, id, skillChanged(skill), trust), 'skill'); }
                     catch (e) { setField(typed); refused(e); return; }
                     if (yes === null) { setField(typed); host.notify(); return; }
                     if (!yes) { void target().note(`skill «${id}» was not ${trust ? 'trusted' : 'loaded'}: its content is not trusted.`); host.notify(); return; }
