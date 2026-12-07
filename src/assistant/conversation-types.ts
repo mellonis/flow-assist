@@ -461,6 +461,14 @@ export interface LaterTurn { options?: SendOptions }
 export type ChildStart =
   | { refused: string }
   | { child: Conversation; run: (skipped?: boolean) => Promise<ChildResult>; again?: (text: string, turn?: LaterTurn, skipped?: boolean) => Promise<ChildResult>; armed: (timer: ReturnType<typeof setTimeout>) => void; fired: () => void };
+// The `subagent` tool's control verbs over the live children of the conversation whose
+// turn calls it (`list`, `stop`, `tell`, `close`). Every method answers the tool's own
+// text — a refusal included, never thrown. `target` names a child: its node key first,
+// then an unambiguous label; an unknown or ambiguous target answers with the listing.
+// The ownership rule lives HERE and nowhere else: the model acts on a child `startChild`
+// was given `by: 'model'` — its own — and a child the person started answers a refusal
+// naming the person's own verb. The person's verbs are not gated by this.
+export interface ChildControl { list(): string; stop(target: string): string; tell(target: string, text: string): string; close(target: string): string }
 // A child's way into a journal. Called, it takes a line of the child's own: a child with
 // no file of its own keeps only the lines a task journals (`call-start`, `confirm`,
 // `call`) and writes them, tagged, into its parent's journal; a subagent with a file

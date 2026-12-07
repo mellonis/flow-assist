@@ -36,7 +36,7 @@ import { SKILL_TOOL } from './skill-file.js';
 import { absentGroupsNote, agentAutoMode, agentRef, agentToolGroups, maxAutoOf } from './agent-start.js';
 import { RESTART_NOTE, type ConfigChange } from '../config/load.js';
 import { keyGlyph } from '../playback/keys.js';
-import { answerAt, frameItem, frameSteered, type ChatMsg, type ChildSpec, type ConversationKind, type InboxItem, type OutcomeInput, type PendingConfirm, type Queued, type SendOptions } from './conversation-types.js';
+import { answerAt, frameItem, frameSteered, type ChatMsg, type ChildControl, type ChildSpec, type ConversationKind, type InboxItem, type OutcomeInput, type PendingConfirm, type Queued, type SendOptions } from './conversation-types.js';
 import type { Conversation } from './conversation.js';
 
 // A plain object holding every enumerable service, inherited ones included.
@@ -92,6 +92,64 @@ const SHAPES: Record<ConversationKind, TurnShape> = {
   subagent: { system: 'subagent', screen: false, boundary: true, recall: true, askUser: false, askParent: true, answerChild: true, images: false, withholdTools: SUBAGENT_WITHHELD },
   oneshot: { system: 'chat', screen: false, boundary: false, recall: false, askUser: false, askParent: false, answerChild: false, images: true, withholdTools: ONESHOT_WITHHELD },
 };
+
+// The `subagent` tool's control verbs over the children of `c` (ask-children-spec.md
+// (the verbs)): `list`, `stop`, `tell`, `close`. Ownership is enforced HERE, once, before
+// any verb acts — the model acts on the children it started (`ChildSpec.by === 'model'`);
+// a child the person started answers a refusal naming the person's own verb. `target` is
+// a node key first, then one unambiguous label; an unknown or ambiguous target answers
+// the listing, whose node keys can. Every method answers the tool's own text — a refusal
+// included, never thrown.
+export function childControlOf(c: Conversation): ChildControl {
+  // The live descendants, depth first — the nodes a label may name.
+  const nodes = (): Conversation[] => {
+    const out: Conversation[] = [];
+    const walk = (n: Conversation): void => { for (const child of n.children) { out.push(child); walk(child); } };
+    walk(c);
+    return out;
+  };
+  // A label reads as the listing draws it: whitespace flattened, so a label holding a
+  // newline cannot speak as a second line anywhere.
+  const at = (s: string): string => s.replace(/\s+/g, ' ');
+  // The listing: one line per live child (label · kind · state · node — the four fields
+  // the prompt's children block names), then the ended ones with their outcome.
+  const rows = (): string => {
+    const live = c.runningChildren().map((r) => `${at(r.label)} · ${r.kind} · ${r.status === 'idle' ? 'sleeping' : r.status} · ${r.key}`);
+    const ended = c.endedChildren.map((e) => `ended: ${at(e.label)} · ${e.kind} · ${e.outcome}`);
+    const lines = [...live, ...ended];
+    return lines.length ? lines.join('\n') : 'no live children';
+  };
+  const find = (target: string): Conversation | 'unknown' | 'many' => {
+    const t = target.trim();
+    if (!t) return 'unknown';
+    const keyed = c.nodeByKey(t);
+    if (keyed) return keyed;
+    const hits = nodes().filter((n) => at(n.label) === at(t));
+    return hits.length === 1 ? hits[0]! : hits.length ? 'many' : 'unknown';
+  };
+  // The one place an act is allowed to begin: resolve, then own.
+  const own = (target: string, act: (n: Conversation) => string): string => {
+    const found = find(target);
+    if (found === 'unknown' || found === 'many') return rows();
+    if (found.spawnedBy !== 'model') return `«${at(found.label)}» is the person's — ask them (/subagent stop)`;
+    return act(found);
+  };
+  return {
+    list: () => rows(),
+    stop: (target) => own(target, (n) => (n.stopSubtree('subagent stop', 'model') ? 'stopped' : `«${at(n.label)}» is closed — nothing to stop`)),
+    tell: (target, text) => own(target, (n) => {
+      const sent = n.receive(text, 'model');
+      if ('refused' in sent) return sent.refused;
+      return sent.sent === 'started'
+        ? `told «${at(n.label)}» — the message wakes it; a message is answered at the child's turn end`
+        : `told «${at(n.label)}» — queued while it works, reached at its turn end`;
+    }),
+    close: (target) => own(target, (n) => {
+      const done = n.closeSubtree('model');
+      return 'refused' in done ? done.refused : 'closed';
+    }),
+  };
+}
 // What a conversation hands the `subagent` tool to start an agent file by name: the files as
 // they are now (read at each call, nothing kept), the cap on their auto mode, the groups
 // loaded and the labels of its live children.
@@ -767,6 +825,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // for (src/assistant/registry.ts).
         startChild: (spec: ChildSpec) => c.startChild(spec, journalId),
         childSlots: c.deps.children,
+        // The `subagent` control verbs (`list`/`stop`/`tell`/`close`) over the children of
+        // this conversation, the ownership rule inside (./conversation-types.ts).
+        childControl: childControlOf(c),
         // What the tool needs to start an agent file by name.
         agentStarter: agentStarterOf(c),
         skills: skillsFinderOf(c),

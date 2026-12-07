@@ -6,6 +6,7 @@ import { ReactionPolicy } from './agent-rules.js';
 import { askShown, askStart, askTime, newAskIdentity, newAskStamp, type AskIdentity, type AskQuestion, type AskState } from './ask.js';
 import type { AutoMode } from './auto.js';
 import { btwAnswer, btwCutHolds, btwCutMark, btwMode, btwTimeoutError, btwWrap, cleanCutApi, closeOpenTurn, BTW_CLOSED_ERROR, BTW_TIMEOUT_MS, type BtwCut } from './btw.js';
+import { sleepingCapRefusal } from './child-schedule.js';
 import { childPolicy, type ConfirmPolicy } from './confirm-policy.js';
 import { readContext, type ContextReading } from './context-meter.js';
 import { dataUrl, imageLimits, imagesInText, readImageData, type ImageRef, type LoadedOk, type ResolvedImage } from './images.js';
@@ -692,7 +693,7 @@ export class Conversation {
   // listeners), saves nothing (`persist`, `save`) and holds no timer. The save and the
   // lock's release come first, from whoever closes it: the chat for /clear, the
   // registry's `park` for a session left.
-  close(reason: CloseReason, by: StoppedBy = 'clear'): void {
+  close(reason: CloseReason, by: StoppedBy = 'clear', ended: 'stopped' | 'closed' = 'stopped'): void {
     if (this.isClosed) return;
     this.closeReason = reason;
     // A `/btw` ask still running is interrupted with the conversation: its request is
@@ -708,8 +709,10 @@ export class Conversation {
     if (reason !== 'clear' && reason !== 'parent' && reason !== 'exit') this.settleAsksTo(this);
     if (reason === 'clear') { this.ended = []; this.endedJobs = []; this.unreadJobs.clear(); this.landedEnds.clear(); }
     // The children it started are stopped and a pending y/n declined first, so their
-    // closing lines precede this conversation's own closing `end`.
-    if (reason === 'clear' || reason === 'parent') this.stopChildren(by);
+    // closing lines precede this conversation's own closing `end`. `ended` says how the
+    // subtree's end lines read: `stopped` (the force paths), `closed` (the `close` verb —
+    // an end, never read as the pause a stop leaves).
+    if (reason === 'clear' || reason === 'parent') this.stopChildren(by, ended);
     else if (reason === 'park' && this.parent) this.handChildrenUp();
     // Its background shells end with it: SIGTERM then SIGKILL for a clear or a stop, SIGKILL
     // at once for an exit (nothing waits for a grace period there). A subagent that ends on
@@ -726,7 +729,7 @@ export class Conversation {
     }
     // A child stopped with its conversation says so in its session's journal, which its
     // own filtered route would not carry.
-    if (reason === 'parent') this.journalStopped(by);
+    if (reason === 'parent') this.journalStopped(by, ended);
     this.dismissQuestion();
     this.isClosed = true;
     if (this.liveTimer) { clearTimeout(this.liveTimer); this.liveTimer = null; }
@@ -744,15 +747,16 @@ export class Conversation {
     this.port = null;
   }
 
-  // The line a child that stops without finishing leaves in its parent's journal, through
+  // The line a child that ends without finishing leaves in its parent's journal, through
   // its route's `raw`: a task's `task-end`, a subagent's `subagent` end. `by` is what
-  // stopped it: `clear` (its session was cleared), `exit`, or `person` (the person stopped
-  // it, or the child it was closed with).
-  journalStopped(by: StoppedBy): void {
+  // ended it: `clear` (its session was cleared), `exit`, `person` (the person stopped it,
+  // or the child it was closed with), or `model`. `word` is how it ended: `stopped` (the
+  // pause `stop` leaves) or `closed` (an end — nothing reaches it afterwards).
+  journalStopped(by: StoppedBy, word: 'stopped' | 'closed' = 'stopped'): void {
     if (this.kind === 'subagent') {
-      this.journalRoute?.about({ t: 'subagent', label: this.label, by: this.spawnedBy ?? 'model', event: 'end', outcome: 'stopped', ...(this.subJournalId ? { id: this.subJournalId } : {}), stoppedBy: by });
+      this.journalRoute?.about({ t: 'subagent', label: this.label, by: this.spawnedBy ?? 'model', event: 'end', outcome: word, ...(this.subJournalId ? { id: this.subJournalId } : {}), stoppedBy: by });
       if (this.subJournalId) closeOwnFile(this, by);
-    } else this.journalRoute?.about({ t: 'task-end', task: this.label, outcome: 'stopped', by });
+    } else this.journalRoute?.about({ t: 'task-end', task: this.label, outcome: word, by });
   }
 
   // The children whose result came in here, oldest first (at most twenty).
@@ -890,19 +894,52 @@ export class Conversation {
   // for a conversation that has closed.
   stopSubtree(glyph: string, by: StoppedBy = 'person'): boolean {
     if (this.closed) return false;
-    // Only a node that actually has a turn or a schedule to stop records who stopped it;
-    // a no-op pause leaves `pausedBy` as it was, so a later `run`/`again` report does not
-    // attribute an unrelated stop to the wrong actor.
-    const active = this.canStop() || this.delayedUntil !== null;
-    if (active) this.pausedBy = by;
+    // Only a node that actually has a turn to abort or a schedule to leave records who
+    // stopped it; a no-op pause leaves `pausedBy` as it was, so a later `run`/`again`
+    // report does not attribute an unrelated stop to the wrong actor. `delayedUntil` is
+    // no test for this — a delay that has elapsed leaves it set — the leave is: it runs
+    // the skip's report at once, so the actor is stamped before it and taken back when
+    // there was no schedule to leave at all.
+    if (this.canStop()) this.pausedBy = by;
     for (const child of [...this.children]) child.stopSubtree(glyph, by);
     this.killJobs(by);
     if (this.canStop() && this.confirm) this.answerConfirm(false, 'stop');
     if (this.canStop() && this.parentAsk) this.answerParentAsk('', 'stop');
     // A node with no turn to abort sleeps here and its schedule settles at once; one
     // mid-turn sleeps when its aborted run reaches its end (`run`/`again`).
-    if (!this.stop(glyph)) { this.rest(); this.leaveSchedule?.(); }
+    if (!this.stop(glyph)) {
+      this.rest();
+      const before = this.pausedBy;
+      this.pausedBy = by;
+      if (!this.leaveSchedule?.()) this.pausedBy = before;
+    }
     return true;
+  }
+
+  // This conversation and everything it started END together — the `close` verb: the
+  // subtree closes, its end lines say `closed`, and nothing reaches it afterwards (a
+  // message is refused, a wake never starts). Refused while a turn runs anywhere in the
+  // subtree, naming the node that works (`«label» is working — stop it first`) — and the
+  // guard reads the whole subtree before the first close, so a grandchild that starts
+  // working in the same moment can never leave a half-closed tree. A child still armed
+  // or queued in the schedule never starts behind the close: its timer and its slot go
+  // with its `stopChildren`, and a queued run that settles later finds the child closed
+  // and reports nothing.
+  closeSubtree(by: StoppedBy = 'model'): { closed: true } | { refused: string } {
+    const at = (label: string) => label.replace(/\s+/g, ' ');
+    const working = [this, ...this.descendants()].find((n) => n.canStop());
+    if (working) return { refused: `«${at(working.label)}» is working — stop it first` };
+    // One close closes the tree: `stopChildren` closes every descendant with this one.
+    this.close('parent', by, 'closed');
+    this.release({ node: this.key, label: this.label, kind: this.kind as ChildSpec['kind'], outcome: 'closed' });
+    return { closed: true };
+  }
+  // The live descendants of this conversation, depth first, the children of each in the
+  // order they started.
+  private descendants(): Conversation[] {
+    const out: Conversation[] = [];
+    for (const child of this.children) { out.push(child); out.push(...child.descendants()); }
+    return out;
   }
 
   // ── a subagent the person started, between its turns
@@ -1032,13 +1069,14 @@ export class Conversation {
 
   // Every child still counted is stopped (`'parent'`); one still waiting on its delay has
   // its timer cleared and its count disarmed here — a timer that fired was disarmed when
-  // it fired, and the run of a task already started frees its own slot.
-  private stopChildren(by: StoppedBy): void {
+  // it fired, and the run of a task already started frees its own slot. `ended` is the
+  // word their end lines say (a close is `closed`, never the pause's `stopped`).
+  private stopChildren(by: StoppedBy, ended: 'stopped' | 'closed' = 'stopped'): void {
     if (!this.children.size) return;
     for (const child of [...this.children]) {
       const timer = this.childTimers.get(child);
       if (timer !== undefined) { clearTimeout(timer); this.deps.children?.disarm(timer); }
-      child.close('parent', by);
+      child.close('parent', by, ended);
     }
     this.children.clear();
     this.childTimers.clear();
@@ -1377,6 +1415,14 @@ export class Conversation {
   startChild(spec: ChildSpec, journalId: string): ChildStart {
     const max = wholeOrDefault((this.deps.config().ai as { subagentDepth?: unknown } | undefined)?.subagentDepth, 2, 1);
     if (this.depth >= max) return { refused: `Background chaining depth exceeded (max ${max}) — finish this task; do not spawn further background tasks.` };
+    // The sleeping cap, refused beside `ai.subagentDepth`'s above: at most 8 sleeping
+    // children per conversation (`sleepingCapRefusal`) — a working child fills none of
+    // it — and the refusal names what `close` should end. A host act: it binds the
+    // person's starts as it binds the model's.
+    const cap = sleepingCapRefusal([...this.children]
+      .filter((child) => this.childState(child).status === 'idle')
+      .map((child) => ({ label: child.label, key: child.key })));
+    if (cap) return { refused: cap };
     // The child's writes capability decides what it may change (`childPolicy`); the
     // starter vouches for the person's yes only where it could ask itself — a session,
     // or a child that asks or runs `allow`. `canAsk` is the host's, read at the root: a

@@ -561,7 +561,7 @@ function eventLines(events: JournalEvent[], child: ((id: string) => JournalEvent
       }
       case 'task-start': out.push(`*Task «${nd(String(ev.label ?? ''))}» started from @${nd(String(ev.agent ?? ''))} (${ev.by === 'person' ? 'by you' : 'by the model'})*${at}`, ''); break;
       case 'skill-load': out.push(`*Skill «${nd(String(ev.name ?? ''))}» loaded ${ev.by === 'agent' ? 'by an agent' : 'by you'} (${nd(String(ev.source ?? ''))}, ${nd(String(ev.path ?? ''))}, content ${nd(String(ev.hash ?? '').slice(0, 12))})*${at}`, ''); break;
-      case 'task-end': out.push(`*${nd(String(ev.task ?? ''))} stopped (${nd(stoppedByText(String(ev.by ?? '')))})*${at}`, ''); break;
+      case 'task-end': out.push(`*${nd(String(ev.task ?? ''))} ${outcomeWord(ev)} (${nd(stoppedByText(String(ev.by ?? '')))})*${at}`, ''); break;
       case 'end': {
         if (typeof ev.cut === 'string' && ev.cut) out.push(`**Assistant**${at} (cut off)`, '', nd(ev.cut), '');
         const how = [ev.stopped ? `stopped (${nd(String(ev.stopped))})` : '', ev.looped ? 'stopped (the answer looped)' : '', ev.failed ? `failed: ${nd(String(ev.failed))}` : '', ev.roundLimit ? `stopped after ${ev.limitBy === 'tokens' ? `${String(ev.turnTokens)} tokens (ai.maxTurnTokens)` : `${String(ev.roundLimit)} rounds (ai.maxRounds)`} — no answer${ev.lastStep ? `; last step: ${nd(String(ev.lastStep))}` : ''}` : ''].filter(Boolean);
