@@ -57,7 +57,14 @@ for (const wire of ['openai', 'anthropic'] as const) {
     measure(model, (i) => (i === 2 ? Math.ceil(narration.length / 4) : 5));
     await ask(ui, 'first');
     const base = Math.ceil(body(model, 0).length / 4);
-    expect(base).toBeLessThan(WINDOW * 0.4);
+    // Every request carries the prompt and the tool surface before the story adds its
+    // texts: measured here in this window's tokens (8.3k on the openai wire, 8.1k on
+    // anthropic at this write) and pinned to that band. A tool description that grows
+    // breaks the pin first and the sizes below are re-cut against the new floor. The
+    // budget the story itself needs is room under the 0.65 weigh-in: `big` is sized
+    // `0.65 - base` and must still carry the turn's mass.
+    expect(base).toBeGreaterThanOrEqual(WINDOW * 0.38);
+    expect(base).toBeLessThan(WINDOW * 0.44);
     // A long answer: the conversation now weighs about 0.65 of the window.
     const big = `BIG-ANSWER ${longText(Math.ceil((WINDOW * 0.65 - base) * 4))}`;
     model.script([{ text: big }]);

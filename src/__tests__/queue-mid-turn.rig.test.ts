@@ -421,10 +421,12 @@ test('STOPPED_TURN is recorded for the stopped turn only; the next turn\'s messa
 test('an abort during the automatic compaction keeps the drained message in the queue for the run\'s end', async () => {
   const WINDOW = 20_000;
   const model = new ScriptedModel();
-  // A first answer fills the window; the second turn's first round writes a lot and
+  // A first answer weights the window; the second turn's first round writes a lot and
   // calls a tool, so the request after it passes the threshold and is compacted
-  // first — with the queued message counted into that check.
-  model.script([{ text: longText(Math.ceil(WINDOW * 0.4 * 4)) }]);
+  // first — with the queued message counted into that check. The fill is the story's own
+  // budget: it shares the window with the prompt and tool surface that every request
+  // carries.
+  model.script([{ text: longText(Math.ceil(WINDOW * 0.3 * 4)) }]);
   const rig = conversationRig(model, { ai: { contextWindow: WINDOW, autoCompact: { enabled: true, threshold: 0.8 } } });
   // The compaction's one-shot request — the window this test aborts in — hangs on its
   // signal like a summarizer that takes its time and hears Esc. The first one only:
@@ -446,6 +448,13 @@ test('an abort during the automatic compaction keeps the drained message in the 
   // round's answer is sized to pass the threshold with it and the queued message in —
   // and never before the round has run.
   const base = rig.conv.contextReading().used;
+  // The window must start the round UNDER the threshold — the crossing is the round's
+  // answer and the queued message's work — and the band pins the real weight on that
+  // start: the prompt + tool surface (8.3k tokens of this window at this write) plus the
+  // fill above. A tool description that grows breaks the pin first, and the sizes are
+  // re-cut against its floor before this premise can fail for a reason no line names.
+  expect(base).toBeGreaterThanOrEqual(WINDOW * 0.63);
+  expect(base).toBeLessThan(WINDOW * 0.75);
   expect(base).toBeLessThan(WINDOW * 0.8);
   model.script(
     [{ text: longText(Math.ceil((WINDOW * 0.9 - base) * 4)), tool: 'datetime', args: {} }, { hold: true }],

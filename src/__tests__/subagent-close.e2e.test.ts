@@ -85,6 +85,42 @@ test('/subagent close 2 ends a sleeping subagent: the listing reads `sleeping` b
   ui.app.unmount();
 }, 20_000);
 
+test('a node paused from the watch reads the end record when the close lands: the watch says `ended: closed`, never `ended: stopped`', async () => {
+  // A task the model started (its own close may end it), held at its work; the person
+  // watches it from the work strip.
+  const sessions = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-close-w-'));
+  const model = new ScriptedModel();
+  const task = model.when((req) => firstUser(req).includes('CLOE'));
+  task.script([{ hold: true }, { text: 'the report' }]);
+  model.script(
+    [{ tool: 'subagent', args: { task: 'CLOE do it', label: 'cloe-do-it' } }, { text: 'started' }],
+    [{ hold: true }, { tool: 'subagent', args: { op: 'close', target: 'cloe-do-it' } }, { text: 'kept its word' }],
+  );
+  const ui = await bootApp(model, 140, 34, undefined, { sessions: { dir: sessions }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000 });
+  await ui.press('F');
+  await ask(ui, 'run it');
+  await settleUntil(() => task.held);
+  await ask(ui, 'close it when it sleeps');
+  await settleUntil(() => model.held);
+  // The watch on the task's row: x asks and y pauses — the stop answers the pause.
+  await ui.press('down');
+  await settleUntil(() => frameOf(ui).includes('Flow Assist · Work'));
+  await ui.press('return');
+  await settle(4);
+  expect(frameOf(ui)).toContain('Flow Assist (scripted) · cloe-do-it');
+  await ui.press('x');
+  await settleUntil(() => frameOf(ui).includes('stop cloe-do-it? y yes · n no'));
+  await ui.press('y');
+  await settleUntil(() => frameOf(ui).includes('■ cloe-do-it stopped'));
+  // The close comes from the turn already in flight; the watch reads where the child
+  // ended — its end record — and never the pause it was closed from.
+  model.release();
+  await settleUntil(() => frameOf(ui).includes('ended: closed'));
+  expect(frameOf(ui)).toContain('ended: closed');
+  expect(frameOf(ui)).not.toContain('ended: stopped');
+  ui.app.unmount();
+}, 20_000);
+
 test('/subagent close on a working one prints «label» is working — stop it first, and nothing ends', async () => {
   const { children: [a], ui } = await chatWith(['CLOD']);
   await ask(ui, '/subagent CLOD do it');

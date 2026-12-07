@@ -267,7 +267,8 @@ function jobMessages(id: string, job: JobOutput): ChatMsg[] {
 // The child the chat is watching (ask-children-spec.md (watching a child)): `path` the labels from the
 // session's child down to it; `ended` how it ended (null while it runs) and `finalRows` its
 // drawn rows at that moment; `ask` whether the stop question is up, `stopped` whether the
-// person answered it with a yes (a node stopped before it began has no end of its own to word).
+// person answered it with a yes — the ended word's fallback when the node leaves the tree
+// with no end record of its own.
 interface Watching { node: string; label: string; path: string[]; ended: string | null; finalRows: readonly RowData[] | null; ask: boolean; stopped: boolean }
 
 export function buildAssistantPlugin({ renders, config, make }: BuildAssistantParams): Plugin {
@@ -1624,7 +1625,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               const cur = watchRef.current;
               if (!cur || cur.node !== w.node || cur.ended !== null) return;
               const ended = data?.ended.find((e) => (e.node !== undefined ? e.node === cur.node : e.label === cur.label)) ?? null;
-              setWatch({ ...cur, ended: cur.stopped ? endedWord({ outcome: 'stopped' }, null) : endedWord(ended ? { outcome: ended.outcome } : null, null), ask: false });
+              // The end record words how the child ended; the person's stop is the
+              // fallback for a node that leaves the tree with no record of its own.
+              setWatch({ ...cur, ended: ended ? endedWord({ outcome: ended.outcome }, null) : cur.stopped ? endedWord({ outcome: 'stopped' }, null) : endedWord(null, null), ask: false });
               host.notify();
             }, () => { /* the next push asks again */ });
             return () => { live = false; };
@@ -4593,8 +4596,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 }
                 if (w.ask) {
                   if (key.name === 'y' && !key.ctrl && !key.meta) {
-                    // Before the stop: a node that has not begun closes inside it, and the
-                    // `closed` handler's end must stand.
+                    // The stop pauses the node and what it started. The flag is the ended
+                    // word's fallback — a node that later leaves the tree with an end
+                    // record words itself from that record.
                     setWatch({ ...w, ask: false, stopped: true });
                     void target().stopChild(w.node);
                     host.notify();
