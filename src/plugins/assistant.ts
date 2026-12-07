@@ -3262,6 +3262,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (!saved.ok) setError(`the chat moved, but the layout was not saved — ${saved.error}`);
                 return;
               }
+              // `/models` is `/model` under the spelling the comparator hosts split
+              // (Claude Code says `/model`, OpenCode `/models`): one command, two
+              // spellings — a person's fingers remember both.
+              case 'models':
               case 'model': {
                 // Whose model this conversation runs. The config defines the names; the
                 // choice is the session's and is saved with it, never written back to the

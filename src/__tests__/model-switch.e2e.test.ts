@@ -120,6 +120,21 @@ test('/model deep names a role, says it once, and the next request carries its m
   ui.app.unmount();
 });
 
+// `/models` is `/model` under the other comparator hosts' spelling (Claude Code says
+// `/model`, OpenCode `/models`): one command, two spellings — a person's fingers
+// remember both. Both run the same parser: the same set path and the same panel.
+test('/models rides with /model: the same set path and the same panel', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'one' }]);
+  const ui = await boot(model);
+  await command(ui, '/models deep');
+  await noteOnce(ui, 'model: deep → big-model');
+  // The bare `/models` opens the panel the bare `/model` does.
+  await command(ui, '/models');
+  await settleUntil(() => ui.backend.lastFrame.includes('Flow Assist · Model'));
+  ui.app.unmount();
+});
+
 // The id a role maps to is an id the person may name: `modelChoice` takes any id of
 // `ai.models`, and the note names it as the catalogue does.
 test('an id a role maps to is a name too, and the session file keeps it', async () => {
