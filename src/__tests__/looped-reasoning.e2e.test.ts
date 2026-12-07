@@ -6,6 +6,7 @@
 // are the guard's own (src/assistant/loop-guard.ts); this is the caller's half.
 import { afterEach, expect, test } from 'bun:test';
 import { createLoopGuard } from '../assistant/loop-guard.ts';
+import { REASONING_MAX_CHARS } from '../assistant/agent.ts';
 import { ScriptedModel } from './helpers/scripted';
 import { closeRigs, conversationRig } from './helpers/conversation';
 
@@ -109,28 +110,41 @@ test('a run of 399 units is not a loop', async () => {
 });
 
 // (e) The runaway's own words. The turn's failure line names the thinking and never the
-// budget: `the thinking ran away (N chars) before any answer was written`, N the round's
-// STREAMED thinking chars — what `onReasoning` forwarded (the kept slice the journal
-// stores). The repeat run's own chars sit in the record's `dropped` (`end.looped`) and
-// never count again here: a run built from tiny deltas streams up to
-// 399 of them, and one number counting both sides would claim more than streamed. One
-// `thinking` step is one delta, so the whole run is dropped and N is the healthy head.
+// budget: `the thinking ran away (N chars) before any answer was written`, N what the
+// round had STREAMED when the guard tripped — the kept slice (what `onReasoning`
+// forwarded, what the journal stores) plus the record's `dropped`. One `thinking` step
+// is one delta here, so the run drops whole and N is the script's whole length. (A run
+// built from tiny deltas streams up to `LOOP_MIN_RUN` − 1 of its own units before the
+// trip is knowable: the record counts those as dropped while the kept slice saw them
+// streamed, so the sum can read at most 399 over the true stream, never under.)
 test('a runaway thinking turn fails in its own words, with the streamed char count', async () => {
   const model = new ScriptedModel();
   model.script([{ thinking: THINK, signature: 'sig' }, { text: 'The answer.' }]);
   const rig = conversationRig(model);
   await rig.conv.send('go on');
-  const line = `the thinking ran away (${HEALTHY.length} chars) before any answer was written`;
+  const events = journal(rig);
+  const end = endOf(events);
+  const kept = String(answerOf(events).reasoning ?? '');
+  const dropped = Number(end.looped);
+  const n = kept.length + dropped;
+  // The count reads how far the thinking ran (the incident's person sees 198 861-class
+  // numbers, not the sliver above the cut): kept + dropped, past the dropped count alone.
+  expect(n).toBe(THINK.length);
+  expect(n).toBeGreaterThan(dropped);
+  const line = `the thinking ran away (${n} chars) before any answer was written`;
   // The kept failure line (the journal's `end`, the turn's `error`) and the line on
   // screen where the answer would be are the same words.
-  const end = endOf(journal(rig));
   expect(String(end.failed ?? '')).toBe(line);
   expect(rig.conv.lastEnd?.error ?? '').toBe(line);
   const shown = rig.conv.rows().filter((m) => m.role === 'assistant').map((m) => String(m.content ?? ''));
   expect(shown.at(-1) ?? '').toBe(line);
-  // Never the budget's words, and never the dropped count dressed as streamed.
-  expect(JSON.stringify(journal(rig)) + JSON.stringify(rig.conv.api)).not.toContain('answer budget');
-  expect(line).not.toContain('1000');
+  // Never the budget's words.
+  expect(JSON.stringify(events) + JSON.stringify(rig.conv.api)).not.toContain('answer budget');
+  // The model's history closes in the thinking channel's own voice — byte-identical.
+  expect(rig.conv.api.at(-1)).toEqual({
+    role: 'assistant',
+    content: '(The host stopped this turn because my thinking ran away and was cut before any answer was written. The work is not finished: on "continue" I write it again from the start.)',
+  });
 });
 
 // (f) The true budget cut — short reasoning, `finish_reason: 'length'`, twice — keeps
@@ -151,4 +165,47 @@ test('a turn cut at the answer budget keeps the budget wording byte-identical', 
   expect(shown.at(-1) ?? '').toBe('(My reply was cut at the answer budget and no answer was kept after 2 attempts. The work is unfinished.)');
   const api = JSON.stringify(rig.conv.api);
   expect(api).toContain('(My reply was cut at the answer budget before the first word: I was mid-thought. Say now, briefly, what I was about to do and what I need next. This is attempt 1.)');
+});
+
+// (g) The cap trip says the same words with the same count truth: a runaway that never
+// repeats streams past `REASONING_MAX_CHARS`, and N reads the whole stream — over the
+// cap, never "24 001" beside a 198 861-char runaway. The model's close is the same
+// thinking-channel line: "ran away and was cut" never claims a repeat the cap trip does
+// not have.
+test('a runaway cut at the length cap quotes the whole streamed count', async () => {
+  const model = new ScriptedModel();
+  model.script([{ thinking: SALAD, signature: 'sig' }, { text: 'The answer.' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('go on');
+  const events = journal(rig);
+  const end = endOf(events);
+  const kept = String(answerOf(events).reasoning ?? '');
+  const dropped = Number(end.looped);
+  const n = kept.length + dropped;
+  expect(n).toBe(SALAD.length);
+  expect(n).toBeGreaterThan(REASONING_MAX_CHARS);
+  const line = `the thinking ran away (${n} chars) before any answer was written`;
+  expect(String(end.failed ?? '')).toBe(line);
+  expect(rig.conv.lastEnd?.error ?? '').toBe(line);
+  expect(JSON.stringify(events) + JSON.stringify(rig.conv.api)).not.toContain('answer budget');
+  expect(rig.conv.api.at(-1)).toEqual({
+    role: 'assistant',
+    content: '(The host stopped this turn because my thinking ran away and was cut before any answer was written. The work is not finished: on "continue" I write it again from the start.)',
+  });
+});
+
+// (h) The answer channel's close keeps its old line byte-identical — count, grammar and
+// voice as `looped-answer.e2e.test.ts` reads it — untouched by the thinking channel's
+// own words.
+test('a looped answer still closes the model\'s history with its old line', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: `ok. ${LOOP}` }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('go on');
+  const dropped = Number(endOf(journal(rig)).looped);
+  expect(dropped).toBeGreaterThanOrEqual(400);
+  expect(rig.conv.api.at(-1)).toEqual({
+    role: 'assistant',
+    content: `(The host stopped this turn because my answer fell into a loop: the ${dropped} characters after the repeat began were dropped, and the text above is where it stopped. The work is not finished: on "continue" I pick up from there.)`,
+  });
 });

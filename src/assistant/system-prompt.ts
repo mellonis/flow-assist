@@ -32,6 +32,16 @@ export function loopTurn(dropped: number, kept: boolean): string {
     ? `(The host stopped this turn because my answer fell into a loop: the ${dropped} characters after the repeat began were dropped, and the text above is where it stopped. The work is not finished: on "continue" I pick up from there.)`
     : `(The host stopped this turn because my answer fell into a loop from its first characters: all ${dropped} of them were dropped and nothing of it was kept. The work is not finished: on "continue" I write it again from the start.)`;
 }
+// What the model's history says of a turn the host stopped because the THINKING ran
+// away (the guard's `reasoning` channel) — in the model's voice, repeat trip and length
+// cap alike: both end with the thinking cut, and "ran away" never claims a repeat the
+// cap trip does not have. Not one character of the thinking returns to the model (the
+// kept head is the host's record), so the line points at no head above and quotes no
+// count — a count here would be the record's `dropped`, which overcounts by the run
+// units a small-delta stream already showed.
+export function thinkLoopTurn(): string {
+  return `(The host stopped this turn because my thinking ran away and was cut before any answer was written. The work is not finished: on "continue" I write it again from the start.)`;
+}
 export function failedTurn(message: unknown): string {
   const why = String(message ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
   return `(This turn failed before I could finish${why ? `: ${why}` : ''}.)`;

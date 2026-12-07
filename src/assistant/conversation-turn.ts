@@ -21,7 +21,7 @@ import { decideBatch, recallLimits, type RecallSource } from './recall.js';
 import { claimShaped, latestVerdict, nameVerdict } from './reviews.js';
 import { screenBlock } from './screen-context.js';
 import { addCalls, addReasoning, callRun, endRound, startsWithNext, type CallRun, type TurnPart } from './step.js';
-import { STOPPED_TURN, budgetNudge, budgetTurn, failedTurn, joinSystem, languageDirective, loopTurn, planBlock, projectBlock, roundCapTurn, runInstructionsBlock, summaryBlock, systemParts } from './system-prompt.js';
+import { STOPPED_TURN, budgetNudge, budgetTurn, failedTurn, joinSystem, languageDirective, loopTurn, planBlock, projectBlock, roundCapTurn, runInstructionsBlock, summaryBlock, systemParts, thinkLoopTurn } from './system-prompt.js';
 import type { ViewRecord } from './views.js';
 import { chatToolGroupOf, type ToolDef } from '../loader/tools.js';
 import { fillPrompt } from './agent-file.js';
@@ -416,9 +416,12 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // truncation answered nothing (the empty-answer guard, after the round chain).
   let budgetCut = false;
   // The round's streamed thinking chars when it is cut so: what `onReasoning` forwarded
-  // and the journal keeps. The run a guard dropped is the record's own `dropped`, never
-  // added here — a run built from small deltas has streamed part of itself already, and
-  // one number counting both sides claims more than streamed.
+  // and the journal keeps. The failure line quotes this plus the record's `dropped` —
+  // the thinking the round had streamed when the guard tripped. A run built from small
+  // deltas streams up to `LOOP_MIN_RUN` − 1 of its own units before the trip is knowable
+  // and the record counts those as dropped while this count saw them streamed, so the
+  // sum can read at most 399 units over the stream — never under. What the STORES hold
+  // is still the forwarded slice alone.
   let streamedThinking = 0;
   // Every tool call the turn completed, across the two runs the guard may make: what
   // the plugins' reload (`afterWrite`) decides on, however the turn ends afterwards.
@@ -431,8 +434,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   let limitTokens: number | undefined; // set when the token budget ended the turn
   // The answer degenerated into a repeat and the guard stopped it (./loop-guard.ts):
   // `dropped` code units went, `tail` is the head of them — journaled as evidence,
-  // never kept in the answer or the model's history.
-  let loopedInfo: { dropped: number; tail: string } | null = null;
+  // never kept in the answer or the model's history. `channel` says whose stream the
+  // guard cut — the answer's or the thinking's — for the words that close the turn.
+  let loopedInfo: { dropped: number; tail: string; channel?: 'answer' | 'reasoning'; unit?: string } | null = null;
   c.inTurn = true; // a project note from here on waits for the turn's end (the `finally`)
   // The stream arrives faster than the screen can lay out a row: a delta per token,
   // each one a new message object and so a fresh layout of a row that only grows.
@@ -962,9 +966,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     // channel splits the two endings below — a runaway is never nudged and asked again
     // (the guard ends it where it starts) and says its own words.
     let guardTail: ChatMessage[] | null = null;
-    // The runaway's line: the round's streamed thinking chars (`streamedThinking`). The
-    // run the guard dropped is the record's own (`end.looped`), never added here.
-    const runawayWords = (): string => `the thinking ran away (${streamedThinking} chars) before any answer was written`;
+    // The runaway's line: what the round had streamed when the guard tripped — the kept
+    // slice plus the record's `dropped` (the bound on the sum is on `streamedThinking`).
+    const runawayWords = (): string => `the thinking ran away (${streamedThinking + (chatResult.looped?.dropped ?? 0)} chars) before any answer was written`;
     // A turn that answered nothing is kept as a failed one: the line is on screen where
     // the answer would have been, and the same words (or the caller's own record words)
     // are the failure the journal and the turn's end carry.
@@ -1037,7 +1041,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     lastStep = String((chatResult as { lastStep?: string } | undefined)?.lastStep ?? '');
     const limited = chatResult as { limitBy?: string; turnTokens?: number } | undefined;
     limitTokens = limited?.limitBy === 'tokens' ? Number(limited.turnTokens ?? 0) : undefined;
-    loopedInfo = (chatResult as { looped?: { dropped: number; tail: string } } | undefined)?.looped ?? null;
+    loopedInfo = (chatResult as { looped?: { dropped: number; tail: string; channel?: 'answer' | 'reasoning'; unit?: string } } | undefined)?.looped ?? null;
     const turn = (chatResult as { transcript?: ChatMessage[]; content?: string } | undefined);
     const reported = (chatResult as { usage?: TokenUsage } | undefined)?.usage;
     if (reported) c.usage = reported;
@@ -1051,8 +1055,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       ...(roundLimit ? [{ role: 'assistant', content: roundCapTurn(roundLimit, lastStep || undefined, limitTokens) } as ChatMessage] : []),
       // Stopped for looping: the kept head is the answer, closed by the host's line
       // saying what was cut — the dropped repetition never goes back to the model. No
-      // head kept (`at === 0`) is said as that, never as "the text above".
-      ...(loopedInfo ? [{ role: 'assistant', content: loopTurn(loopedInfo.dropped, c.content.trim() !== '') } as ChatMessage] : []),
+      // head kept (`at === 0`) is said as that, never as "the text above". A cut of the
+      // THINKING channel keeps no head the model can see, and closes in its own voice.
+      ...(loopedInfo ? [{ role: 'assistant', content: loopedInfo.channel === 'reasoning' ? thinkLoopTurn() : loopTurn(loopedInfo.dropped, c.content.trim() !== '') } as ChatMessage] : []),
     ];
     if (roundLimit || loopedInfo) c.setContinueOffer(true);
     // After a real write the plugins reload what they show — otherwise an open
