@@ -649,12 +649,12 @@ test('a refresh that keeps the cursor leaves the panel where the person reads', 
   // The cursor rests on the second file's row and the view follows it there…
   await ui.press('down');
   await settleUntil(() => ui.backend.lastFrame.includes('b.txt'));
-  // …then the person scrolls away from it: the rows they read are up in the first
-  // file's changes (`-a27` at their top) and the cursor's own row is off screen.
+  // …then the person scrolls away from it: the rows they read are the first file's
+  // second hunk (`a19` at its top) and the cursor's own row is off screen.
   await ui.press('k');
   expect(litInPanel(ui)).toBe('');
   const top = bodyTop(ui);
-  expect(top).toContain('-a27');
+  expect(top).toContain('a19');
   // The file ABOVE the cursor grows under the live walk — its rewritten block now
   // covers `a34`…`a36` too, three rows that only this growth draws — and every row
   // below it moves down, the cursor's row among them, while the cursor itself is the
