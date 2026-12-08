@@ -20,7 +20,15 @@ type UI = Awaited<ReturnType<typeof bootApp>>;
 const frameOf = (ui: UI) => ui.backend.lastFrame ?? '';
 const rowOf = (ui: UI, text: string) => frameOf(ui).split('\n').findIndex((r) => r.includes(text));
 async function ask(ui: UI, text: string) { await ui.type(text); await ui.press('return'); }
-async function click(ui: UI, y: number, x = 12) {
+// A click on the row that draws `text`, on the text's own cell: the chat sits where the
+// layout puts it — the whole terminal, or a panel beside a plugin's screen — so the cell's
+// column comes from the frame, never a fixed one. One press and one release on that cell
+// opens the block under it.
+async function click(ui: UI, text: string) {
+  const rows = frameOf(ui).split('\n');
+  const y = rows.findIndex((r) => r.includes(text));
+  if (y < 0) throw new Error(`click: no row with "${text}"`);
+  const x = rows[y]!.indexOf(text);
   ui.backend.mouse('down', x, y);
   ui.backend.mouse('up', x, y);
   await settle(6);
@@ -38,6 +46,11 @@ async function pick(ui: UI, text: string) {
 }
 const OPEN = /▾ (?:\+ )?1 tool/;
 const FOLDED = /▸ (?:\+ )?1 tool/;
+// Docked on the right on a wide terminal: a chat with the whole terminal covers the line a
+// toast draws on, and these tests read what `/notes`, a resume and a left session's end say
+// on it. The terminal runs wide so the panel keeps the rows these tests read on one line
+// each.
+const dock = { plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 60 } } } };
 
 // A: a turn with a tool call, its notes mode moved to `open` and its trail opened by a
 // click there, then a second turn held; A is left by `/new` and B, a plain session, is on
@@ -51,7 +64,7 @@ async function leftWhileHeld(dir: string) {
     [{ hold: true }, { text: 'A final answer.' }],
   );
   model.script([{ text: 'B answer.' }]);
-  const ui = await bootApp(model, 100, 34, undefined, { sessions: { dir } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 220, 34, undefined, { sessions: { dir }, ...dock }, { toastMs: 10_000 });
   await ui.press('F');
   await ask(ui, 'session A question');
   await settleUntil(() => frameOf(ui).includes('A first.'));
@@ -61,7 +74,7 @@ async function leftWhileHeld(dir: string) {
   await ask(ui, '/notes open');
   await settle(4);
   expect(frameOf(ui)).toContain('notes: open');
-  await click(ui, rowOf(ui, '1 tool: datetime'));
+  await click(ui, '1 tool: datetime');
   expect(frameOf(ui)).toMatch(OPEN);
   await ask(ui, 'session A again');
   await settleUntil(() => aSub.held);
@@ -122,7 +135,7 @@ test('/clear folds everything and never brings back what the session had open', 
   await ask(ui, 'what day is it?');
   await settleUntil(() => frameOf(ui).includes('It is Tuesday.'));
   await settle(6);
-  await click(ui, rowOf(ui, '+ 1 tool'));
+  await click(ui, '+ 1 tool');
   expect(frameOf(ui)).toMatch(OPEN);
   await ask(ui, '/clear');
   await settle(8);
@@ -186,7 +199,7 @@ async function leftInPlace(scrolled: boolean) {
     [{ hold: true }, { text: 'Closing words.' }],
   );
   model.script([{ text: 'B answer.' }]);
-  const ui = await bootApp(model, 100, 24, undefined, { sessions: { dir: dirOf() } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 220, 24, undefined, { sessions: { dir: dirOf() }, ...dock }, { toastMs: 10_000 });
   await ui.press('F');
   await ask(ui, 'session A question');
   await settleUntil(() => frameOf(ui).includes('A first.'));
@@ -200,7 +213,7 @@ async function leftInPlace(scrolled: boolean) {
   await settleUntil(() => aSub.held);
   if (scrolled) {
     for (let i = 0; i < 40 && rowOf(ui, '+ 1 tool') < 0; i++) await ui.press('pageup');
-    await click(ui, rowOf(ui, '+ 1 tool'));
+    await click(ui, '+ 1 tool');
     expect(frameOf(ui)).toMatch(OPEN);
     for (let i = 0; i < 2; i++) await ui.press('pagedown');
     await settle(6);
@@ -261,7 +274,7 @@ async function leftAtItsEnd(away: boolean) {
     [{ text: 'Started it.' }],
   );
   model.script([{ text: 'B first.' }], [{ text: 'B second.' }], [{ text: REMARKS }]);
-  const ui = await bootApp(model, 100, 24, undefined, { sessions: { dir: dirOf() } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 220, 24, undefined, { sessions: { dir: dirOf() }, ...dock }, { toastMs: 10_000 });
   await ui.press('F');
   await ask(ui, 'session A one');
   await settleUntil(() => frameOf(ui).includes('A first.'));
@@ -350,7 +363,7 @@ async function leftWithDraft(failTurn: boolean) {
     [{ text: 'Started it.' }],
     [{ hold: true }, { text: 'Second.' }],
   );
-  const ui = await bootApp(model, 140, 28, undefined, { sessions: { dir: dirOf() } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 220, 28, undefined, { sessions: { dir: dirOf() }, ...dock }, { toastMs: 10_000 });
   // The second turn's request is refused (a 400, which is not retried) once `release()` lets
   // it go: the turn fails while its session is away.
   let reached = false;
