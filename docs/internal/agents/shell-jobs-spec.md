@@ -169,9 +169,9 @@
   ms, lines) after the children of their level: a running one ranks as `working`, an ended
   one nobody has read — a shell the person killed reads at once — as `idle` + `answered`
   until `readJob` reads it, which opening its output does.
-  The job is listed in `/agents` (`○ sh-3 · bun run dev` with `running 4m · 312 lines`, and
+  The job is listed in `/status` (`○ sh-3 · bun run dev` with `running 4m · 312 lines`, and
   `exited 0 · 4m · 312 lines` among the ended ones) and in the work strip's Shells tab
-  (`sh-3 · bun run dev`, `running — this chat`). `x` then `y` on a running `/agents` row is `killJob(job, 'person')`,
+  (`sh-3 · bun run dev`, `running — this chat`). `x` then `y` on a running `/status` row is `killJob(job, 'person')`,
   asked in the row's place as `kill sh-3? y yes · n no`; `x` on an ended row says there is
   nothing to stop. The ended row of a job the model started (`by: 'model'`) is read when a request to
   the model carries its end: `landInbox` notes the id in `landedEnds`, `runTurn` calls `endsSent()` once
@@ -186,7 +186,7 @@
   conversation keeps under `MAX_ENDED_JOBS`) with `<state> — <owner conversation's
   label>` (`this chat` for the session's own), ended rows sinking below the running
   ones. Its ⏎ opens the kept output in that same pager — the read that marks an ended job
-  read, so its live `/agents` row gives way to the ended list — and its `ctrl+d` asks `kill sh-N?
+  read, so its live `/status` row gives way to the ended list — and its `ctrl+d` asks `kill sh-N?
   y yes · n no` in the row's place and `y` is `killJob(job, 'person')` through the
   registry's own path, never a shell string on a command line. The rows are read at
   every draw, so a state follows the job. `↑` on its first row closes the strip as Esc does

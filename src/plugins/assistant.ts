@@ -1079,7 +1079,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           const watchToEndRef = ui.useRef<(() => void) | null>(null);
           // The pager on screen, or null. The pager reads one thing: a background
           // shell's kept output, opened from the shell's row in the work strip or
-          // `/agents` (`openJobView`) — never from a chat block, which opens where it
+          // `/status` (`openJobView`) — never from a chat block, which opens where it
           // is. The conversation's, like the folds: Esc closes it, and closing the
           // chat, /clear, a session read from its file and a session taken back drop
           // it. `pagerShownRef` says whether the last render drew it: only a pager on
@@ -2938,7 +2938,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return new Map(jobRows(asked).map((r) => [r.id, r]));
           };
           // The children that ended and the shells whose rows left the tree: the `children`
-          // read, kept for the listing and the `/agents` panel and asked again when the
+          // read, kept for the listing and the `/status` panel and asked again when the
           // tree moves. The live rows come from the push carrier.
           const endedChildrenRef = ui.useRef<ChildrenData>({ running: [], ended: [], endedShells: [] });
           const refreshChildren = (): void => {
@@ -3319,7 +3319,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 };
                 const name = arg.trim();
                 if (!name) {
-                  // The panel over the conversation's place (`/agents`, `/mcp`): what the
+                  // The panel over the conversation's place (`/status`, `/mcp`): what the
                   // config knows — the reset, the roles and the catalogue's ids — with the
                   // row the session runs marked. The mark is the CHOICE the session names:
                   // `default` while it runs ai.model, a role's row for an id that role maps
@@ -3672,7 +3672,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 setError(`not attached: ${why ?? `no image at ${raw}`}`);
                 return;
               }
-              case 'agents': {
+              case 'status': {
                 // The whole tree in the conversation's place (ask-children-spec.md (agent tree)): the
                 // live nodes, then the ended ones. `x` asks to stop the node under the cursor
                 // and `y` stops it, as the work strip's ctrl+d does; the question stands in

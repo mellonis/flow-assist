@@ -90,7 +90,7 @@ test('the row of a job the model started leaves once a request to the model carr
   expect(String(rig.sent(1).at(-1)!.content)).toContain('<shell-end n=');
   await rig.idle();
   expect(shells(rig.conv)).toEqual([]);
-  // The job stays among the ended ones, with its output, in /agents.
+  // The job stays among the ended ones, with its output, in /status.
   expect(rig.conv.jobById('sh-1')).toBe(a);
   expect(rig.conv.endedShellsListed()).toEqual([a]);
 });

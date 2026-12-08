@@ -2300,7 +2300,7 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
 // handler swallows every key while it is up and Esc brings the conversation back as
 // it was left — the conversation's list stays mounted under it, hidden. A chat block
 // opens where it is and never enters here: the row that leads in is the shell's, in
-// the work strip or `/agents`.
+// the work strip or `/status`.
 export interface PagerView {
   rows: ChatRow[];
   title: string;

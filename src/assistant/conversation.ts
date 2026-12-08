@@ -839,7 +839,7 @@ export class Conversation {
   // `BrainClient.jobs` and the picker cannot drift: the kept jobs that run and the ends
   // nobody has opened yet, across this conversation's subtree. A model `run_command`
   // probe that never settled into a job is not in it, and an end that has been read
-  // leaves (its record stays for `/agents`, which lists read ends separately).
+  // leaves (its record stays for `/status`, which lists read ends separately).
   workJobs(): Array<{ job: ShellJob; owner: Conversation }> {
     const out: Array<{ job: ShellJob; owner: Conversation }> = [];
     const walk = (c: Conversation): void => {
@@ -1241,7 +1241,7 @@ export class Conversation {
   // The last twenty jobs that ended here, oldest first.
   get endedShellJobs(): readonly ShellJob[] { return this.endedJobs; }
   // The shells that ended below this conversation (its own and its children's), the last
-  // twenty of each, whose rows are not in the tree (the unread ones are): what `/agents`
+  // twenty of each, whose rows are not in the tree (the unread ones are): what `/status`
   // lists as ended.
   endedShellsListed(): ShellJob[] {
     const out = this.endedJobs.filter((j) => !this.unreadJobs.has(j.id));

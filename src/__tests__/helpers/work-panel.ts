@@ -34,7 +34,7 @@ export function stripRows(ui: UI): string[] {
 }
 
 // A live node's row as the strip words it now — its label and its state — or '' when the
-// door opened nothing (an ended node is `/agents`' to show). The field has the keys again
+// door opened nothing (an ended node is `/status`' to show). The field has the keys again
 // on the way out.
 export async function stripRow(ui: UI, label: string): Promise<string> {
   await openStrip(ui);

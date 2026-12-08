@@ -1046,7 +1046,7 @@ export interface BrainClient {
   // The background shells of the conversation and the conversations below it — the SAME
   // set the tree draws: the kept jobs that run and the ends nobody has opened yet, each
   // under the name the tree draws. A model probe that never settled into a job is not in
-  // it, and a read end leaves it (its record stays for `/agents`).
+  // it, and a read end leaves it (its record stays for `/status`).
   jobs(id: string): Promise<JobRow[]>;
   // One background shell's output, running or ended, as its pager draws it. A name the
   // conversation's subtree does not hold is refused in the verb's own words.

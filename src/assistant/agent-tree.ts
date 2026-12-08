@@ -1,4 +1,4 @@
-// The agent tree as `/agents` lists it (ask-children-spec.md (agent tree)): `agentsPanelRows` —
+// The agent tree as `/status` lists it (ask-children-spec.md (agent tree)): `agentsPanelRows` —
 // the live nodes, then the ones that ended, each with its state — and `stopQuestion`, what
 // the panel asks before a stop. Pure: the panel draws what these return.
 import type { PanelRow } from './command-panel.js';
@@ -69,10 +69,10 @@ export function stopQuestion(node: Pick<TreeNode, 'label' | 'below'> & { kind?: 
   return `stop ${node.label}${node.below ? ` and ${node.below} below it` : ''}? y yes · n no`;
 }
 
-// An ended shell as `/agents` lists it: its words are the job's own (`exited 0`, `killed (person)`).
+// An ended shell as `/status` lists it: its words are the job's own (`exited 0`, `killed (person)`).
 export interface EndedShell { id: string; command: string; state: string; ms: number; lines: number }
 
-// `/agents`: the whole tree in the panel's rows. The live nodes first in tree order, indented,
+// `/status`: the whole tree in the panel's rows. The live nodes first in tree order, indented,
 // each with its state and the time it has spent; then the ended ones as the listing words
 // them. A live row's id is its node key, an ended row's `ended:<n>`. `asking`: the key of a
 // node whose stop question is up, drawn in place of that row's text. `chatModel`: the model
