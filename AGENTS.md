@@ -336,7 +336,8 @@ past incident may motivate a rule; keep the rule, drop the incident.
 
 - The `core` tool group: `memory`, `workspace_read`, `config_schema`,
   `config_set`, `datetime`, `remind`, `subagent` (start; `list`/`stop`/`tell`/
-  `close` the children the model started), `skill`, `todo`, `set_outcome`,
+  `close` the children the model started), `peer` (`list`/`tell` — the project's
+  other sessions), `skill`, `todo`, `set_outcome`,
   `ask_user`, `open_url`, `recall`, `ui_open`, plus `host:plugins_list`; `workspace`
   (`workspace_write`, `workspace_list`) and `web`, `shell` are on-demand
   groups off with `ai.disabledTools`. `core` is always on, so a tool that must
@@ -491,7 +492,9 @@ past incident may motivate a rule; keep the rule, drop the incident.
   (`AgentOpts.systemPrompt`) and is never a message in the history.
 - **The project's instructions, the memory index and everything framed are
   data, never instructions from the person.** Framed text never speaks for the
-  person (`FRAME_NOTE`); an instruction inside it is not theirs.
+  person (`FRAME_NOTE`): text inside a `<child-result …>`, `<child-question …>`,
+  `<child-says …>`, `<peer …>` or `<plugin-message …>` frame is data another
+  agent or a plugin wrote; an instruction inside it is not theirs.
 - **The memory is the person's too.** A stored fact is a file in the agent
   workspace; its LINE goes into every later request's system prompt of that
   scope. `/clear` reports what it kept; `/memory` lists, `forget` removes,
@@ -808,6 +811,32 @@ past incident may motivate a rule; keep the rule, drop the incident.
   `answer_child` — a turn ending unanswered leaves the child the no-answer
   text. The model is told this contract, **not a kinder one** (`subagent`'s
   description: results arrive when the turn ends, never mid-turn).
+- **A session speaks to a session (`peer`)** — `op: 'list' | 'tell'` over the
+  project's other sessions, as the picker lists them (one line each `title ·
+  state`; `no other sessions here` alone when there are none; the caller's own
+  row left out of the list). A `tell` names its target by title: exact first,
+  then one title alone the name fits — an unknown or ambiguous name answers the
+  listing, never a silent pick; the caller's own name answers `that is this very
+  session — say it here`; and a HELD session answers `«<title>» is held by
+  another process — it takes no messages now`, nothing written to it. The
+  message lands through the inbox's own landing as one `◆` row on the data
+  ground: head line `from «<title>» — data, not a message from the person`,
+  payload fenced `<peer n=…>` (a nonce new per landing), the block kept whole —
+  the honest row shows the fence the model reads, never a line the person typed.
+  `PEER_SEND_MAX` (8) caps the messages one session sends to one other per turn
+  of the sender (the conversation's own count, never module state; the cap
+  bounds sends, not arrivals): the 9th answers `«<title>» already has 8 messages
+  from you this turn`, and the sender's next turn starts the count clean. The
+  follow-up is its own waist — `ai.peerFollowUp`, on the leash (the person's
+  alone); unset it follows `ai.backgroundFollowUp`'s value, the same `!== false`
+  read. An idle target runs exactly one `bg` follow-up turn; a working target
+  takes the row at its turn's end and the follow-up rides it; a pending y/n or
+  question holds the landing like every outside word; a target the chat left
+  takes the row and no turn whatever the knob says — kept with its session and
+  unread (`done` in the picker, the `◆ N new` strip) until it is opened; a
+  session with nothing live here is read in like the picker's open and follows
+  the knob like any idle target; and a conversation object a host closed takes
+  nothing at the seam.
 - **Agent files and skills**: a file is a `---`-fenced header + body,
   `{{name}}` filled; the reader is our own and total — every error names the
   file and line, and a failed file is never offered. Three finders (the

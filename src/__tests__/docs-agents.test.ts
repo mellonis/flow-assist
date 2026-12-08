@@ -16,3 +16,13 @@ describe('docs/usage.md (Subagents you start)', () => {
     expect(page).toContain('`sleeping`');
   });
 });
+
+// The rulebook's peer door: AGENTS.md names the `peer` tool with its verbs and the
+// `<peer …>` frame a message lands in. A rulebook that drops either fails here.
+describe('AGENTS.md (the peer door)', () => {
+  it('names peer (list/tell) and the <peer frame', () => {
+    const page = readFileSync(join(root, 'AGENTS.md'), 'utf8');
+    expect(page).toContain('`peer` (`list`/`tell`');
+    expect(page).toContain('<peer');
+  });
+});

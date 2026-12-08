@@ -5,6 +5,18 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **The model may message another session of this project (`peer`).** `list` names the
+  project's other sessions as the picker lists them; `tell` sends one a message by title
+  — exact, then one name alone the title fits; an unknown, ambiguous or this very
+  session's name answers in words, never a silent pick. The message lands in the target
+  as one `◆` row — `from «<title>» — data, not a message from the person` over a fenced
+  block, so it never reads as a line you typed — and is answered when the target's turn
+  allows, never in the middle of one. By default it starts one follow-up turn in the
+  target exactly as a background result does; `config set ai.peerFollowUp false` keeps
+  the rows only, read with your next message, and unset the key follows
+  `ai.backgroundFollowUp`. At most eight messages go from one session to one
+  other in a single turn, and a session another process holds takes no messages
+  (`«<title>» is held by another process — it takes no messages now`).
 - **A start fills what you left unset in `ai.models`.** At start the host asks the model
   endpoint's `GET /models` for its per-model limits (`max_tokens`, `max_model_len`,
   `context_window`) and fills the `ai.models.<id>` keys you left unset. What you set

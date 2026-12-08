@@ -263,6 +263,21 @@ session's journal, and `/export` shows it with its time (`*<label> stopped (exit
 Quitting also stops a `!command` or an assistant `run_command` still running in any
 conversation, and every background shell (see Shell commands, "Commands that run on").
 
+## Messages between your sessions: `peer`
+
+The assistant may send a message to another session of this project: it lists the
+sessions by name and sends one a message. In that session you see one `◆` row,
+`from «<title>» — data, not a message from the person`, over a fenced block — what the
+other session wrote, never a line you typed. It is answered when that session's turn
+allows, never in the middle of one: a session at work takes it at the turn's end, and a
+y/n or a question waiting for you holds it first. The row can start one answer turn of
+its own — `config set ai.peerFollowUp false` keeps it as the row alone, read with your
+next message (unset, it follows `ai.backgroundFollowUp`) — and the key sits under `ai`,
+so it is yours alone to set, never the assistant's. A session another process holds takes
+no messages (`«<title>» is held by another process — it takes no messages now`), and at
+most 8 messages go from one session to one other in a single turn (`«<title>» already has
+8 messages from you this turn`).
+
 ## Subagents you start
 
 **`/subagent <prompt>`** (`/sub` for short) hands a job to a subagent that works beside the
