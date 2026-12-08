@@ -366,8 +366,10 @@
   (`src/assistant/journal.ts`). Beside each session, `<id>.log.jsonl` (600): one JSON
   event per line, appended with `appendFileSync` AS IT HAPPENS — never at a save, never
   trimmed — so a crash loses at most the line being written. The events:
-  - `start` — the first line; `parent` for a fork, `continued` when the journal began
-    after the session did.
+  - `start` — the first line; `fork-of` for a fork, `continued` when the journal began
+    after the session did. A `parent` beside neither `root` nor `label` names the same
+    source on rows a past version wrote; `root`/`label` make it a child's start row,
+    whose `parent` stays its subtree edge.
   - `row` — user, bg, note: every row the person was shown, the question with its
     images' names; a queued message delivered mid-turn is a `user` row with `midTurn`,
     written where it reached the model (after the round's calls, before the next).
@@ -515,7 +517,8 @@
   start with nothing said leaves no journal. A session opened from a state file with no
   journal beside it (saved by an older host, or its journal removed) brings the rows its
   file still holds into the journal it starts (`rowOf`, marked `imported`, the start
-  line `continued`). A fork's journal starts with `parent` naming the session it left;
+  line `continued`). A fork's journal starts with `fork-of` naming the session it left
+  (a `parent` on such a row reads as the same source);
   what came before is in that one's journal. `/new` and `/clear` start a new session and
   so a new journal. Opening another session writes nothing to its journal: the next
   event's time shows where it was picked up.

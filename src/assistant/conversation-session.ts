@@ -448,7 +448,7 @@ export function writeSession(c: Conversation, opts: { silent?: boolean } = {}): 
       c.sessionId = forkedId; c.createdAt = now; c.fingerprint = fp;
       // The fork's journal begins with where it came from; what came before is in that
       // session's journal.
-      journalTo(c, forkedId, { t: 'start', id: forkedId, parent: snap.id });
+      journalTo(c, forkedId, { t: 'start', id: forkedId, 'fork-of': snap.id });
       c.forkedTo.set(snap.id, forkedId);
       const text = forkNoteText(snap.title, snap.id);
       if (!opts.silent) {

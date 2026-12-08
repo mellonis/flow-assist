@@ -237,7 +237,10 @@ test('the export is readable markdown: the conversation, each call folded with i
   expect(md).not.toContain('beginning may be missing');
   expect(exportMarkdown([{ t: 'start', id: 'x', continued: true }], { title: '', id: 'x' })).toContain('beginning may be missing');
   expect(exportMarkdown([], { title: '', id: 'x', noJournal: true })).toContain('beginning may be missing');
-  expect(exportMarkdown([{ t: 'start', id: 'x', parent: '2026-09-27T09-00-00-aaaa' }], { title: '', id: 'x' })).toContain('2026-09-27T09-00-00-aaaa');
+  expect(exportMarkdown([{ t: 'start', id: 'x', 'fork-of': '2026-09-27T09-00-00-aaaa' }], { title: '', id: 'x' })).toContain('2026-09-27T09-00-00-aaaa');
+  // A row written before the field was renamed keeps its `parent`: the reader names it
+  // as the session it forked from all the same.
+  expect(exportMarkdown([{ t: 'start', id: 'x', parent: '2026-09-27T09-00-00-aaaa' }], { title: '', id: 'x' })).toContain('forked from `2026-09-27T09-00-00-aaaa`');
 });
 
 test('the export pairs a call\'s start with its end, says when one never ended, shows the data behind a frame and a cut output', () => {
@@ -452,7 +455,7 @@ test('a subagent split by a fork is folded in each half\'s session: the old one 
   const half1: JournalEvent[] = [{ t: 'start', id: A, parent: 'r', root: 'r', label: 'alpha', by: 'person' }, { t: 'row', role: 'user', text: 'first half task' }];
   const half2: JournalEvent[] = [{ t: 'start', id: A, parent: 'r', root: 'f', label: 'alpha', by: 'person' }, { t: 'call', name: 'datetime', args: {}, outcome: 'ok', result: 'noon' }, { t: 'answer', text: 'second half answer' }, { t: 'end', ms: 1 }];
   const old = exportMarkdown([{ t: 'row', role: 'user', text: 'go' }, sub('alpha', A, 'start')], { title: 't', id: 'r', child: readerOf({ [A]: half1 }) });
-  const fork = exportMarkdown([{ t: 'start', id: 'f', parent: 'r' }, sub('alpha', A, 'end')], { title: 't', id: 'f', child: readerOf({ [A]: half2 }) });
+  const fork = exportMarkdown([{ t: 'start', id: 'f', 'fork-of': 'r' }, sub('alpha', A, 'end')], { title: 't', id: 'f', child: readerOf({ [A]: half2 }) });
   expect(old).toContain('<summary>alpha · did not finish</summary>');
   expect(old).toContain('first half task');
   expect(old).not.toContain('second half answer');

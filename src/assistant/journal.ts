@@ -7,7 +7,7 @@
 // `appendFileSync`, so a crash loses at most the event being written.
 //
 // The events (`t`):
-//   start    the journal's first line: the session's id, `parent` when it was forked
+//   start    the journal's first line: the session's id, `fork-of` when it was forked
 //            from another session, `continued` when it began after the session did
 //            (a session saved before it had a journal: its rows follow, `imported`)
 //            A subagent's file (`<id>.sub/<its id>.log.jsonl`, beside the session's journal)
@@ -397,7 +397,11 @@ export function exportMarkdown(events: JournalEvent[], opts: { title: string; id
   const start = events.find((e) => e.t === 'start');
   if (opts.noJournal) out.push('> This session has no journal (it was saved before journals were kept, or its journal was removed after `sessions.journalDays`): it is rendered from its saved state, whose beginning may be missing and whose tool calls are kept only in short.', '');
   else if (start?.continued) out.push('> The journal began partway through this session: the part before it comes from its saved state, whose beginning may be missing and whose tool calls are kept only in short.', '');
-  if (typeof start?.parent === 'string') out.push(`> This session was forked from \`${start.parent}\` — what came before is in that session's journal and its export.`, '');
+  // A session's own start row names its source `fork-of`; a row written before that name
+  // kept it in `parent`, which a subagent's start row gives its parent instead — a child
+  // row (`root`, `label`) is read as a parent's, never as a fork.
+  if (typeof start?.['fork-of'] === 'string') out.push(`> This session was forked from \`${start['fork-of']}\` — what came before is in that session's journal and its export.`, '');
+  else if (typeof start?.parent === 'string' && start.root === undefined && start.label === undefined) out.push(`> This session was forked from \`${start.parent}\` — what came before is in that session's journal and its export.`, '');
   out.push(...eventLines(events, opts.child, new Set(), 0));
   return `${out.join('\n').trimEnd()}\n`;
 }

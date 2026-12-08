@@ -113,7 +113,7 @@ test('a fork starts its own journal with a pointer to the session it came from',
   rig.conv.save();
   const forked = forkedOf(rig, parent)!;
   expect(forked).toBeDefined();
-  expect(rig.journal(sessionIdOf(forked))[0]).toMatchObject({ t: 'start', parent });
+  expect(rig.journal(sessionIdOf(forked))[0]).toMatchObject({ t: 'start', 'fork-of': parent });
 });
 
 test('a session saved before journals existed starts its journal with what its state file holds', async () => {
@@ -245,7 +245,7 @@ test('a fork in the middle of a turn: the rest of the turn lands in the fork\'s 
   await turn;
   expect(rig.journal(parent).some((e) => e.text === 'второй ответ')).toBe(false);
   const forked = rig.journal(sessionIdOf(forkedName));
-  expect(forked[0]).toMatchObject({ t: 'start', parent });
+  expect(forked[0]).toMatchObject({ t: 'start', 'fork-of': parent });
   expect(forked.some((e) => e.t === 'answer' && e.text === 'второй ответ')).toBe(true);
 });
 

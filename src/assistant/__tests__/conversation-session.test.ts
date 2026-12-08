@@ -228,7 +228,7 @@ test('an opened session saves with the field\'s draft and its prompts, and keeps
   expect(c.rows()).toHaveLength(2);
 });
 
-test('a file changed elsewhere forks: a new id, a note, and the fork\'s journal names its parent', () => {
+test('a file changed elsewhere forks: a new id, a note, and the fork\'s journal says fork-of', () => {
   const dir = tmp();
   const s = session();
   const { c, home } = opened(dir, s);
@@ -238,7 +238,7 @@ test('a file changed elsewhere forks: a new id, a note, and the fork\'s journal 
   expect(c.forkedTo.get(s.id)).toBe(c.sessionId);
   expect(c.rows().at(-1)!.content).toContain('was changed elsewhere');
   const lines = readJournal(journalPath(home, c.sessionId))!;
-  expect(lines[0]).toMatchObject({ t: 'start', parent: s.id });
+  expect(lines[0]).toMatchObject({ t: 'start', 'fork-of': s.id });
   c.journalTo(s.id, { t: 'row', role: 'note', text: 'in flight' });
   expect(readJournal(journalPath(home, c.sessionId))!.at(-1)!.text).toBe('in flight');
 });

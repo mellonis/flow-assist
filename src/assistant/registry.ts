@@ -233,7 +233,7 @@ export class ConversationRegistry {
   // A fork (`/fork`, a `/btw` fork): the copy `parts` carries becomes a session of its
   // own beside the session it branches from — the same project, the same directory
   // (`writeSession`'s own fork is the precedent). The branch says where it came from:
-  // its journal opens `parent` on the session it left, its chat carries one note, and
+  // its journal opens `fork-of` on the session it left, its chat carries one note, and
   // the person is told once, in the original. `prev` is touched by none of it — a turn
   // in flight goes on where it ran, and the branch starts from what is complete.
   forkOf(prev: Conversation, parts: { title: string; messages: ChatMsg[]; api: ChatMessage[] }): Conversation {
@@ -264,7 +264,7 @@ export class ConversationRegistry {
     // The copy's journal begins with where it came from; what came before is in that
     // session's journal, so the rows the branch carries are never imported into this one.
     c.journalImport = null;
-    journalTo(c, id, { t: 'start', id, parent: snap.id });
+    journalTo(c, id, { t: 'start', id, 'fork-of': snap.id });
     pushNote(c, branchNoteText(snap.title));
     // News the parent held for its turn's end is the conversation's state: the branch
     // shows the same note as a row, as a fresh one with the carry would.

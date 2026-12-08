@@ -1,6 +1,6 @@
 // `/fork` — a branch of the conversation (conversationRig): `forkOf` copies what the
 // conversation holds into a session of its own beside it, says where it came from (the
-// branch's journal opens `parent: <the session it left>`, its chat one note, the person
+// branch's journal opens `fork-of: <the session it left>`, its chat one note, the person
 // one toast in the original), and never disturbs what it branches from — a turn in
 // flight goes on there, and the branch starts from what is complete (`closeOpenTurn` of
 // a `cleanCutApi` tail: no call without its result, the turn closed the way a stop
@@ -67,7 +67,7 @@ test('fork copies the conversation and both go on', async () => {
   expect(savedLike(saved.api)).toEqual(savedLike(api));
 
   // Its journal opens where it came from.
-  expect(rig.journal(branch.sessionId)[0]).toMatchObject({ t: 'start', id: branch.sessionId, parent: prev.sessionId });
+  expect(rig.journal(branch.sessionId)[0]).toMatchObject({ t: 'start', id: branch.sessionId, 'fork-of': prev.sessionId });
 
   // The original is untouched: same session, same rows, same history.
   expect(prev.sessionId).not.toBe(branch.sessionId);
