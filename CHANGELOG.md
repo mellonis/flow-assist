@@ -17,6 +17,14 @@ What each version of flow-assist brought, newest first. The version is the one i
   `ai.backgroundFollowUp`. At most eight messages go from one session to one
   other in a single turn, and a session another process holds takes no messages
   (`«<title>» is held by another process — it takes no messages now`).
+- **A screen left open no longer grows until it stops.** Three kept caches were each
+  unbounded. A live view's row layout was kept for every second it ran — an hour of one
+  was thousands of full layouts for its message. A conversation's whole transcript stayed
+  in the screen after the brain dropped that conversation. A remote plugin's view answers
+  were kept per width forever, its refusals with them. Each now forgets what it will
+  never be asked for again, and what returns is the brain's or the plugin's to say
+  again — so a screen through a day of sessions no longer piles heap into one window
+  that then scrolls and types in slow motion.
 - **A start fills what you left unset in `ai.models`.** At start the host asks the model
   endpoint's `GET /models` for its per-model limits (`max_tokens`, `max_model_len`,
   `context_window`) and fills the `ai.models.<id>` keys you left unset. What you set

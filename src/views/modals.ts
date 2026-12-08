@@ -706,6 +706,11 @@ export function toolSummary(runs: ToolRun[], width = 0): string {
 // object itself the right key: only the message that is streaming is laid out again.
 const rowCache = new WeakMap<ChatMsg, Map<string, ChatRow[]>>();
 
+// The layouts a message keeps at once. Only the current state — this second's clock,
+// the open blocks, the width — is ever asked for again, so a layout older than these
+// few goes when a new one arrives.
+const ROW_CACHE_KEYS = 4;
+
 // What the rows of a message depend on besides the message itself. `at` is its place
 // among the messages that are DRAWN — the id of every block it owns (folds.ts).
 export interface RowOpts {
@@ -816,7 +821,14 @@ function messageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, steer?: 
   let byKey = rowCache.get(m);
   if (!byKey) rowCache.set(m, (byKey = new Map()));
   let rows = byKey.get(key);
-  if (!rows) byKey.set(key, (rows = buildMessageRows(m, at, last, o, steer)));
+  if (!rows) {
+    byKey.set(key, (rows = buildMessageRows(m, at, last, o, steer)));
+    while (byKey.size > ROW_CACHE_KEYS) {
+      const oldest = byKey.keys().next().value;
+      if (oldest === undefined) break;
+      byKey.delete(oldest);
+    }
+  }
   return rows;
 }
 
