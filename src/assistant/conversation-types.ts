@@ -287,7 +287,8 @@ export interface ConversationDeps {
   // The sessions this conversation may address by name (`peer`): every row of its own
   // project as the picker lists them, itself included (a name for the self refusal to
   // answer), each with the way a message reaches it (src/assistant/registry.ts). Absent:
-  // the host keeps no sessions, and the `peer` tool is withheld.
+  // the host keeps no sessions — `list` answers `no other sessions here` and every name
+  // the listing — and the tool stays offered.
   peers?: (self: Conversation) => PeerSeat[];
 }
 
@@ -403,6 +404,7 @@ export const PEER_SEND_MAX = 8;
 // builders where they name their target.
 export const PEER_SELF_REFUSED = 'that is this very session — say it here';
 export const peerHeldRefused = (title: string): string => `«${title}» is held by another process — it takes no messages now`;
+export const peerClosedRefused = (title: string): string => `«${title}» is closed — it takes no more messages`;
 export const peerCapRefused = (title: string): string => `«${title}» already has ${PEER_SEND_MAX} messages from you this turn`;
 // A plugin's post as an inbox item.
 export function pluginItem(text: string, quiet = false): InboxItem {
@@ -570,10 +572,11 @@ export interface PeerSeat { row: SessionRow; open: () => Conversation | null }
 // to `target`'s side, tagged with `from` — the sending session's name as the listing
 // shows it. The message lands in the target's inbox as any outside word does
 // (`peerItem`), so the inbox's own landing rules draw the row and gate the follow-up; a
-// closed target takes nothing. A throw is a delivery answer in the seam's own words;
-// `tell` returns those words as its text and never lets the throw reach the model as an
-// error.
+// closed conversation refuses in words (`peerClosedRefused`): a throw is a delivery
+// answer in the seam's own words, `tell` returns those words as its text and never lets
+// the throw reach the model as an error — and never claims `told` for a drop.
 export function sendToPeer(target: Conversation, from: string, text: string): void {
+  if (target.closed) throw new Error(peerClosedRefused(target.title || target.sessionId || '?'));
   target.deliver(peerItem(from, text));
 }
 // A child's way into a journal. Called, it takes a line of the child's own: a child with

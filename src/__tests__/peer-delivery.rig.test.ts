@@ -21,7 +21,7 @@ import { unseenAnswer } from '../assistant/sessions.ts';
 import { FRAME_NOTE } from '../assistant/conversation-turn.ts';
 import {
   SESSION_VERSION, newSessionId, saveSession,
-  type Session,
+  type Session, type SessionRow,
 } from '../assistant/sessions.ts';
 import { renderChatModal } from '../views/modals.ts';
 import { buildModels, resolveAppTheme } from '../playback/theme.js';
@@ -347,4 +347,28 @@ test('the journal names the sending session and /export never voices the row as 
   const at = md.indexOf(row);
   const headLine = md.slice(0, at).split('\n').filter((l) => l.startsWith('**')).at(-1) ?? '';
   expect(headLine.startsWith('**Background result**')).toBe(true);
+});
+
+// The seam refuses a closed conversation in the family's words — a throw is the
+// delivery answer, `tell`'s catch returns it (a seam throw never becomes the tool's
+// error and never a `told` for a drop). With both follow-up gates on, the ended object
+// receives zero rows and runs zero turns.
+test('sendToPeer throws the closed words at a closed conversation, and tell\'s catch answers them', async () => {
+  const model = new ScriptedModel();
+  const rig = conversationRig(model, { ai: { backgroundFollowUp: true, peerFollowUp: true } });
+  const me = saved(rig, { title: 'me' });
+  rig.open(me.id);
+  const ghost = rig.registry.fresh({ kind: 'session', policy: { kind: 'ask' } });
+  ghost.title = 'Ghost';
+  ghost.close('exit'); // a conversation object a host closed
+  // The seam's own words…
+  expect(() => sendToPeer(ghost, 'me', 'hello?')).toThrow('«Ghost» is closed — it takes no more messages');
+  // …and the catch returns them as `tell`'s answer text (the seat hands the closed
+  // object straight out — the seam path, where the throw rules).
+  const row: SessionRow = { id: 'ghost-1', title: 'Ghost', updatedAt: '2026-12-08T10:00:00.000Z', turns: 0, bytes: 0, lock: 'ours', status: 'idle', text: '', dir: rig.sessionsDir!, project: null };
+  rig.registry.peers = () => [{ row, open: () => ghost }];
+  expect(rig.conv.peerControl().tell('Ghost', 'hello?')).toBe('«Ghost» is closed — it takes no more messages');
+  // Nothing lands and nothing runs in the ended object — both gates on.
+  expect(bgRows(ghost)).toEqual([]);
+  expect(model.requests.length).toBe(0);
 });

@@ -59,8 +59,7 @@ for (const wire of ['openai', 'anthropic'] as const) {
     const base = Math.ceil(body(model, 0).length / 4);
     // Every request carries the prompt and the tool surface before the story adds its
     // texts: measured here in this window's tokens (8.9k on the openai wire, 8.7k on
-    // anthropic at this write — the wave's tool floor, `peer`'s description among it,
-    // raised the measurement here) and pinned to that band. A tool description that grows
+    // anthropic at this write) and pinned to that band. A tool description that grows
     // breaks the pin first and the sizes below are re-cut against the new floor. The
     // budget the story itself needs is room under the 0.65 weigh-in: `big` is sized
     // `0.65 - base` and must still carry the turn's mass.

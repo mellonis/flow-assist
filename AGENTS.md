@@ -835,8 +835,12 @@ past incident may motivate a rule; keep the rule, drop the incident.
   takes the row and no turn whatever the knob says — kept with its session and
   unread (`done` in the picker, the `◆ N new` strip) until it is opened; a
   session with nothing live here is read in like the picker's open and follows
-  the knob like any idle target; and a conversation object a host closed takes
-  nothing at the seam.
+  the knob like any idle target (the restore holds that conversation and its lock
+  until the process exits); an ended session (left with `/clear`, its row marked
+  `closed`) answers `«<title>» is closed — it takes no more messages`, counted as
+  no send with its file untouched, and its listing line reads `<title> · closed`;
+  a conversation object a host closed refuses at the seam in the same words — a
+  throw, whose words `tell` answers — never a `told` for a drop.
 - **Agent files and skills**: a file is a `---`-fenced header + body,
   `{{name}}` filled; the reader is our own and total — every error names the
   file and line, and a failed file is never offered. Three finders (the

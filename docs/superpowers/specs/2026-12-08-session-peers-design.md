@@ -27,8 +27,12 @@ opens one name-addressed door between the project's own sessions.
   (the `postToChat` + `ai.backgroundFollowUp` machinery, behind a new waist
   `ai.peerFollowUp`); a working target lands the row at its turn end and follows up
   there; a target the chat LEFT (parked/headless, still alive) keeps the row
-  (`◆ N new` when opened) and runs nothing; a genuinely ended (`close`d)
-  conversation refuses at the seam in words; a HELD target (another process owns
+  (`◆ N new` when opened) and runs nothing; a genuinely ended target — an ended
+  session (left with `/clear`, its row `closed`) — answers `«<title>» is closed —
+  it takes no more messages` (counted as no send, its file untouched, its listing
+  line `X · closed`), and a closed conversation object refuses at the seam in the
+  same words (a throw, whose words `tell` answers): never `told` for a drop; a
+  HELD target (another process owns
   its lock) refuses in words — no side-channel mailbox.
 
 ## Non-goals

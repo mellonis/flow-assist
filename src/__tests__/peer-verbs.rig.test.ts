@@ -17,7 +17,7 @@ import {
 afterEach(() => closeRigs());
 
 // A saved session of the rig's own sessions directory (never the person's files).
-const saved = (rig: Rig, over: { answeredAt?: string; title?: string } = {}): Session => {
+const saved = (rig: Rig, over: { answeredAt?: string; title?: string; closed?: boolean } = {}): Session => {
   const s: Session = {
     version: SESSION_VERSION, id: newSessionId(), title: '', createdAt: '2026-12-08T10:00:00.000Z', updatedAt: '2026-12-08T10:00:00.000Z',
     messages: [{ role: 'user', content: 'q' }, { role: 'assistant', content: 'A.' }],
@@ -149,4 +149,25 @@ test('op tell: a held target is refused and its file is untouched', async () => 
   expect(toolSaid(rig)).toBe('«Hold Me» is held by another process — it takes no messages now');
   expect(fs.readFileSync(file).equals(bytes)).toBe(true);
   expect(rig.conv.peerSendCount('Hold Me')).toBe(0); // refused before anything is sent
+});
+
+// (g) An ENDED target (left with `/clear` — its row carries the closed mark) is refused
+// in words — the `receive` family's precedent — counted as no send, its file's bytes
+// never touched (mirror (f)), its listing line `X · closed`. With both follow-up gates
+// on it still runs nothing: the refusal is pre-seam.
+test('op tell: an ended target is refused in words, its file untouched, its listing closed', async () => {
+  const model = new ScriptedModel();
+  const rig = conversationRig(model, { inbox: true, ai: { backgroundFollowUp: true, peerFollowUp: true } });
+  const ended = saved(rig, { title: 'Ended', closed: true });
+  const me = saved(rig, { title: 'me' });
+  rig.open(me.id);
+  expect(rig.conv.peerControl().list()).toContain('Ended · closed');
+  const file = `${rig.sessionsDir}/${ended.id}.json`;
+  const bytes = fs.readFileSync(file);
+  scriptOp(model, 'tell', { target: 'Ended', text: 'anyone there?' });
+  await rig.conv.send('talk to it');
+  expect(toolSaid(rig)).toBe('«Ended» is closed — it takes no more messages');
+  expect(fs.readFileSync(file).equals(bytes)).toBe(true);
+  expect(rig.conv.peerSendCount('Ended')).toBe(0); // pre-seam, like the held refusal
+  expect(model.requests.length).toBe(2); // the tell's own turn (call + answer round), no follow-up of its own
 });

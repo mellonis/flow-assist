@@ -337,6 +337,9 @@ export class ConversationRegistry {
   // before the file, then the lock). null when the file is gone by then or another
   // process holds the lock.
   private readIn(row: SessionRow): Conversation | null {
+    // An ended row (left with `/clear`) is never restored: the object the person ended
+    // takes nothing and is not resurrected here — the caller answers in words instead.
+    if (row.closed) return null;
     const fingerprint = sessionFingerprint(row.dir, row.id);
     const session = loadSession(row.dir, row.id);
     if (!session) return null;

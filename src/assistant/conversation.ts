@@ -40,7 +40,7 @@ import type { ViewRecord } from './views.js';
 import type { ToolDef } from '../loader/tools.js';
 import { workspaceFor } from './workspace.js';
 import { asBackgroundWork, asConversationWork, asForegroundWork, outsideWork, workOwner } from '../runtime/background-work.js';
-import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, peerCapRefused, peerHeldRefused, PEER_SELF_REFUSED, PEER_SEND_MAX, pluginItem, sendToPeer, type PeerControl, type PeerSeat, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type InteractiveRun, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type ReceiveFrom, type SendOptions, type TurnEnd, type TreeNode, type ViewPort, type WriteOrigin } from './conversation-types.js';
+import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, peerCapRefused, peerClosedRefused, peerHeldRefused, PEER_SELF_REFUSED, PEER_SEND_MAX, pluginItem, sendToPeer, type PeerControl, type PeerSeat, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type InteractiveRun, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type ReceiveFrom, type SendOptions, type TurnEnd, type TreeNode, type ViewPort, type WriteOrigin } from './conversation-types.js';
 import { outcomeInput } from './outcome.js';
 import { rowStatus } from './session-picker.js';
 import { verdictOf, type RecordedVerdict } from './reviews.js';
@@ -1419,7 +1419,7 @@ export class Conversation {
     const label = (r: SessionRow): string => at(r.title || r.id);
     const seats = (): PeerSeat[] => this.deps.peers?.(this) ?? [];
     const rows = (): string => {
-      const lines = seats().filter((s) => s.row.id !== this.sessionId).map((s) => `${label(s.row)} · ${rowStatus(s.row)}`);
+      const lines = seats().filter((s) => s.row.id !== this.sessionId).map((s) => `${label(s.row)} · ${s.row.closed ? 'closed' : rowStatus(s.row)}`);
       return lines.length ? lines.join('\n') : 'no other sessions here';
     };
     const resolve = (name: string): PeerSeat | 'many' | 'unknown' => {
@@ -1444,8 +1444,12 @@ export class Conversation {
         // lock and no message is written to it.
         if (found.row.lock === 'held') return peerHeldRefused(title);
         if (this.peerSendCount(title) >= PEER_SEND_MAX) return peerCapRefused(title);
+        // `open()` restores nothing for an ended row (`readIn` refuses one), so it answers
+        // the live conversation that holds the row — the person reopened the session — or
+        // nothing: the ended target refuses in words (`receive` family), pre-seam and
+        // counted as no send, like the held one. A refusal is never a `told` for a drop.
         const to = found.open();
-        if (!to) return `«${title}» is gone — the message did not go`;
+        if (!to) return found.row.closed ? peerClosedRefused(title) : `«${title}» is gone — the message did not go`;
         this.countPeerSend(title);
         try { sendToPeer(to, at(this.title || this.sessionId), text); }
         catch (e) { return e instanceof Error ? e.message : String(e); }
