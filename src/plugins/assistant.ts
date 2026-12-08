@@ -323,9 +323,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
       diffMarkReviewed: 'm', diffSinglePatch: 's', diffSource: 'd', diffFullscreen: 'f', diffHelp: '?', diffClose: 'q',
     },
     // config.plugins.assistant: `mode` — where the chat is (src/runtime/panel-layout.ts):
-    // `panel` beside the plugin's screen (the default), `window` over it, `full` the
-    // whole terminal; `/mode` switches it for the session, and an old `fullscreen: true`
-    // reads as `full`. `panel.side` (`right`, or `bottom`; a right panel goes to the
+    // `panel` divides the terminal with the plugin's screen (the default), `full` gives
+    // the chat the whole terminal while nothing sits on the plugin's side; `/mode`
+    // switches it for the session, and an old `fullscreen: true` reads as `full`.
+    // `panel.side` (`right`, or `bottom`; a right panel goes to the
     // bottom by itself on a terminal under 120 columns) and `panel.size` (percent of the
     // width on the right, of the height at the bottom). `notes` — how the
     // text the model writes between tool calls is drawn (`/notes` switches it for the
@@ -336,7 +337,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
     // layout the person undoes with one command. `mode` is read when the chat mounts
     // (`/mode` moves it for the run); `panel.side` on every draw.
     configSchema: z.object({
-      mode: z.enum(['panel', 'window', 'full'])
+      // A config file that still says `window` is read as `panel`.
+      mode: z.enum(['panel', 'full'])
         .register(modelMaySet, { reason: 'where the chat opens — a layout, undone with one command' })
         .register(modelMaySave, { reason: 'where the chat opens — a layout, undone with one command' })
         .register(appliesOnRestart, {})
@@ -2158,8 +2160,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // panel for another reason and the way out is its own key.
           ui.useEffect(() => {
             if (!diffOpen || !open || diffShownRef.current) return;
-            (host.services as Record<string, any>).showMessage?.(layout === 'panel'
-              ? 'no room for the diff panel here — /mode window'
+            // Said in the chat, not as a toast: a chat with the whole terminal covers the
+            // line a toast is drawn on, so it would answer `/diff` with nothing.
+            void target().note(layout === 'panel'
+              ? 'no room for the diff panel here — /mode full'
               : 'the terminal is too small for the diff panel');
           }, [diffOpen, open, layout]);
           // A tree that changes while the panel is open is read again: once a second, so a
@@ -3241,16 +3245,31 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 return;
               }
               case 'mode': {
-                // For the person; nothing is sent. `/mode panel|window|full` moves the
+                // For the person; nothing is sent. `/mode panel|full` moves the
                 // chat now, gives it the keyboard and remembers the choice; `/mode` alone says
                 // where it is — in the chat, as a note (display only, like /memory's
                 // list): a toast is drawn under a chat that covers the whole terminal.
                 const v = arg.trim().toLowerCase();
+                // `window` is answered with what happened, and nothing is saved: the word
+                // stands for a drawing the two modes take on their own.
+                if (v === 'window') {
+                  setField('');
+                  void target().note(`window is gone — the chat never covers a plugin's screen · /mode ${CHAT_MODES.join('|')}`);
+                  host.notify();
+                  return;
+                }
                 if (v && !(CHAT_MODES as readonly string[]).includes(v)) { setError(`/mode takes ${CHAT_MODES.join(', ')} — or nothing to say which is on`); return; }
                 setField('');
                 if (!v) {
-                  const small = modeRef.current === 'panel' && layoutRef.current !== 'panel' ? ' (drawn as a window: the terminal is too small for a panel)' : '';
-                  void target().note(`the chat is in ${modeRef.current} mode${small} · /mode ${CHAT_MODES.join('|')}`);
+                  // The mode says what was asked for and the drawing says the rest: `full`
+                  // beside a plugin's screen it never covers, `panel` on a terminal with no
+                  // room to divide.
+                  const drawn = modeRef.current === 'panel' && layoutRef.current === 'full'
+                    ? ' (no room for a panel — the chat has the terminal)'
+                    : modeRef.current === 'full' && layoutRef.current === 'panel'
+                      ? ' (sharing the terminal with the plugin\'s screen)'
+                      : '';
+                  void target().note(`the chat is in ${modeRef.current} mode${drawn} · /mode ${CHAT_MODES.join('|')}`);
                   host.notify();
                   return;
                 }

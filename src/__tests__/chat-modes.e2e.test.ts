@@ -35,6 +35,10 @@ const command = async (ui: UI, text: string) => {
   await ui.press('return');
   await settle();
 };
+// The chat's rows as one line: a note that wraps across rows is one sentence to a test.
+const chatText = (ui: UI) => rows(ui)
+  .map((l) => (l.match(/│([^│]*)│\s*$/) ? RegExp.$1! : l).trim())
+  .filter(Boolean).join(' ');
 
 // A guest with a screen: it says how big the room it was given is, and its runtime is
 // kept for what the test reads through it (the chat's messages, the theme). `take`
@@ -564,7 +568,7 @@ test('a /mode typo and a bare /mode save nothing', async () => {
   await command(ui, '/mode panel');
   expect(savedMode()).toBe('panel');
   await command(ui, '/mode windw');
-  expect(ui.backend.lastFrame).toContain('/mode takes panel, window, full');
+  expect(ui.backend.lastFrame).toContain('/mode takes panel, full');
   await command(ui, '/mode');
   expect(savedMode()).toBe('panel');
   ui.app.unmount();
@@ -966,14 +970,35 @@ test('with chatFocus unbound, a collapsed turn\'s footer still says F chat', asy
 
 // `/mode` alone answers in the chat, as a note: a toast is drawn under a chat that
 // covers the whole terminal, and was never seen there.
-test.each(['panel', 'window', 'full'] as const)('/mode alone says where the chat is, in the chat (%s)', async (mode) => {
+test.each([
+  ['panel', 'the chat is in panel mode · /mode panel|full'],
+  ['full', 'the chat is in full mode (sharing the terminal with the plugin\'s screen) · /mode panel|full'],
+] as const)('/mode alone says where the chat is, in the chat (%s)', async (mode, said) => {
   const g = guest();
   const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: mode });
   await ui.press('F');
   await command(ui, '/mode');
-  expect(ui.backend.lastFrame).toContain(`the chat is in ${mode} mode`);
+  expect(chatText(ui)).toContain(said);
   const notes = (g.host().store.chat.messages as { role: string; content: string }[]).filter((m) => m.role === 'note');
-  expect(notes.map((m) => m.content)).toEqual([`the chat is in ${mode} mode · /mode panel|window|full`]);
+  expect(notes.map((m) => m.content)).toEqual([said]);
+  ui.app.unmount();
+});
+
+test('/mode alone on a terminal with no room for a panel says the chat has the terminal', async () => {
+  const ui = await bootApp(new ScriptedModel(), 100, 16, undefined, {}, { chatMode: 'panel' });
+  await ui.press('F');
+  await command(ui, '/mode');
+  expect(chatText(ui)).toContain('the chat is in panel mode (no room for a panel — the chat has the terminal) · /mode panel|full');
+  ui.app.unmount();
+});
+
+test('/mode window says the window is gone and saves nothing', async () => {
+  const ui = await bootApp(new ScriptedModel(), 80, 24, undefined, {}, { chatMode: null });
+  await ui.press('F');
+  await command(ui, '/mode panel');
+  await command(ui, '/mode window');
+  expect(chatText(ui)).toContain('window is gone — the chat never covers a plugin\'s screen · /mode panel|full');
+  expect(savedMode()).toBe('panel');
   ui.app.unmount();
 });
 

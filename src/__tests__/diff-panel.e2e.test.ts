@@ -324,17 +324,17 @@ test('the hint offers no fold while /context takes the field', async () => {
   ui.app.unmount();
 });
 
-test('a terminal too small for either shape says so, not /mode window', async () => {
+test('a terminal too small for either shape says so, and names no mode', async () => {
   const root = scratchTree();
-  // Twelve rows of a chat in a window: the field's strip leaves the split fewer rows than
-  // the conversation's least, in the one mode `/mode window` already is.
+  // Twelve rows of terminal: the field's strip leaves the split fewer rows than the
+  // conversation's least, and the chat already has all of it.
   const ui = await bootApp(new ScriptedModel(), 80, 12, undefined, { shell: { roots: [root] } }, { startDir: root });
   await ui.press('F');
   await ui.type('/diff');
   await ui.press('return');
   await settle(6);
   expect(ui.backend.lastFrame).toContain('the terminal is too small for the diff panel');
-  expect(ui.backend.lastFrame).not.toContain('/mode window');
+  expect(ui.backend.lastFrame).not.toContain('/mode');
   ui.app.unmount();
 });
 
@@ -348,7 +348,7 @@ test('a docked chat with no rows for the panel says where it can be shown', asyn
   await ui.type('/diff');
   await ui.press('return');
   await settle(6);
-  expect(ui.backend.lastFrame).toContain('no room for the diff panel here — /mode window');
+  expect(ui.backend.lastFrame).toContain('no room for the diff panel here — /mode full');
   expect(ui.backend.lastFrame).not.toContain('diff ·');
   ui.app.unmount();
 });

@@ -156,7 +156,10 @@ test('where the chat is — its mode and its panel — is a setting `config set`
   const { buildAssistantPlugin } = await import('../../plugins/assistant');
   const assistant = buildAssistantPlugin({ renders: {}, config: {}, make: ((_: string, shape: unknown) => shape) as never }) as { configSchema?: z.ZodTypeAny };
   const plugins = { assistant: assistant.configSchema! };
-  expect(validateConfigWriteValue(hostConfigSchema, 'plugins.assistant.mode', 'window', plugins)).toEqual({ ok: true, value: 'window' });
+  expect(validateConfigWriteValue(hostConfigSchema, 'plugins.assistant.mode', 'panel', plugins)).toEqual({ ok: true, value: 'panel' });
+  expect(validateConfigWriteValue(hostConfigSchema, 'plugins.assistant.mode', 'full', plugins)).toEqual({ ok: true, value: 'full' });
+  // A config file that still says `window` is READ as `panel`; nothing writes the word.
+  expect(validateConfigWriteValue(hostConfigSchema, 'plugins.assistant.mode', 'window', plugins).ok).toBe(false);
   expect(validateConfigWriteValue(hostConfigSchema, 'plugins.assistant.mode', 'sideways', plugins).ok).toBe(false);
   expect(validateConfigWriteValue(hostConfigSchema, 'plugins.assistant.panel.side', 'bottom', plugins)).toEqual({ ok: true, value: 'bottom' });
   expect(validateConfigWriteValue(hostConfigSchema, 'plugins.assistant.panel.size', 40, plugins)).toEqual({ ok: true, value: 40 });
