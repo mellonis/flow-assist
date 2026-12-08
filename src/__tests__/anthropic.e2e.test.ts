@@ -169,6 +169,9 @@ test('a thought still being written reads thinking, and becomes thought once the
   // what makes the label read `thinking` here and `thought` only after the turn moves.
   await settleUntil(() => model.held);
   ui.backend.press({ name: 'o', ctrl: true });
+  // The press lands before the stream is released: a record arriving into a press not
+  // yet applied latches the other way and is drawn closed.
+  await settle();
   model.release();
   await settleUntil(() => ui.backend.lastFrame.includes('The date first.'));
   expect(ui.backend.lastFrame).toMatch(/▾ thinking/);
