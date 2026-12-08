@@ -1443,6 +1443,24 @@ test('a message with no views keeps its cached rows across a view-revision bump:
   expect(viewRow(second)).not.toBe(viewRow(first)!); // laid out again: a miss
 });
 
+// A live view's seconds are in the cache key, so a message with a live view is laid out
+// again every second — for an hour of `!!` output that is thousands of full layouts per
+// message. Each second's layout is a cache entry, and what is asked for again is only
+// ever the current state, so a past one is dropped when new ones arrive.
+test("the row cache drops a live view's past seconds and keeps the current layout", () => {
+  const msg = { role: 'view', content: '', views: [{ kind: 'card', data: {}, phase: 'live', startedAt: 0 }] };
+  const o: RowOpts = { wrap: 60, folds: { open: true, except: new Set() }, viewLines: 20, notes: 'step', detailsKey: '^o', renderers: { card: () => [[{ text: 'card' }]] }, now: 0, palette: {} };
+  const rowAt = (now: number) => chatRows([msg] as never, { ...o, now }).find((r) => (r.spans ?? []).some((s) => String(s.text).includes('card')));
+  const first = rowAt(0)!;
+  for (let s = 1000; s <= 30_000; s += 1000) rowAt(s);
+  const current = rowAt(30_000)!;
+  expect(rowAt(30_000)).toBe(current); // the current second's layout stays cached
+  const again = rowAt(0)!;
+  expect(again).not.toBe(first); // the layout of a second long past is gone: laid out again
+  expect(again).toEqual(first); // …and rebuilding it changes nothing on screen
+  expect(rowAt(0)).toBe(again); // the rebuilt one is remembered in its place
+});
+
 // ─── the session picker ──────────────────────────────────────────────────────────
 
 const PICKER_ROWS: SessionRow[] = [
