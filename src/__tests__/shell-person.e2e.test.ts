@@ -1,4 +1,4 @@
-// The background shells in the real app: `!cmd &`, the work strip and `/agents` that list
+// The background shells in the real app: `!cmd &`, the work strip and `/status` that list
 // them, the pager their output opens in, the kill key, the footer's count, and the question
 // when a session with shells running is left.
 import { afterEach, expect, test } from 'bun:test';
@@ -23,7 +23,7 @@ const rowsOf = (ui: UI) => frameOf(ui).split('\n');
 const rowWith = (ui: UI, text: string) => rowsOf(ui).find((r) => r.includes(text)) ?? '';
 async function ask(ui: UI, text: string) { await ui.type(text); await ui.press('return'); }
 // A job's start is the toast: no row stands under the field. Its state is read in the work
-// strip (what it runs, whose it is) and in `/agents` (the time, the line count).
+// strip (what it runs, whose it is) and in `/status` (the time, the line count).
 const started = (ui: UI, id: string) => settleUntil(() => frameOf(ui).includes(`${id} started in the background`));
 const stripUp = (ui: UI) => frameOf(ui).includes('Flow Assist · Work');
 
@@ -65,8 +65,8 @@ test('`!cmd &` runs in the background: no block, the field is free, the count ap
   expect(frameOf(ui)).toContain('running — this chat');
   await ui.press('escape');
   await settleUntil(() => !stripUp(ui));
-  // `/agents` reads the same job with its time and line count, and the count follows.
-  await ask(ui, '/agents');
+  // `/status` reads the same job with its time and line count, and the count follows.
+  await ask(ui, '/status');
   await settleUntil(() => frameOf(ui).includes('Agents') && rowWith(ui, '○ sh-1 ·').includes('1 line'));
   expect(rowWith(ui, '○ sh-1 ·')).toMatch(/○ sh-1 · echo up; sleep 60/);
   await ui.press('escape');
@@ -166,13 +166,13 @@ test('a job that ends on its own tells the person, and the strip keeps its row w
   ui.app.unmount();
 });
 
-test('/agents lists the shell and kills it with x then y', async () => {
+test('/status lists the shell and kills it with x then y', async () => {
   const { ui } = await boot();
   await ui.type('!');
   await ui.type('sleep 60 &');
   await ui.press('return');
   await started(ui, 'sh-1');
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => frameOf(ui).includes('Agents'));
   expect(rowWith(ui, '○ sh-1 · sleep 60')).toContain('running <1m · 0 lines');
   await ui.press('x');
@@ -308,7 +308,7 @@ test('x on an ended shell asks nothing: there is nothing to kill', async () => {
   await ui.type('echo hi &');
   await ui.press('return');
   await settleUntil(() => frameOf(ui).includes('sh-1 exited 0 after'));
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => frameOf(ui).includes('Agents') && frameOf(ui).includes('exited 0'));
   await ui.press('x');
   await settleUntil(() => frameOf(ui).includes('nothing to stop'));
@@ -323,9 +323,9 @@ test('the pager shows the whole output of a long job: all 400 lines are reachabl
   await ui.type('seq -f "row%g" 1 400; sleep 60 &');
   await ui.press('return');
   await started(ui, 'sh-1');
-  // `/agents` is where the line count is read now: the strip's row is the door to the
+  // `/status` is where the line count is read now: the strip's row is the door to the
   // output, not the place its state and count are read.
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => rowWith(ui, '○ sh-1 ·').includes('400 lines'));
   expect(rowWith(ui, '○ sh-1 ·')).toContain('400 lines');
   await ui.press('escape');
@@ -457,7 +457,7 @@ test('/resume n refused after the question leaves the chat as it was: no picker 
   ui.app.unmount();
 }, 20_000);
 
-test('/agents keeps the shells that ended: one the person killed and one already opened stay listed, and ⏎ opens their output in the pager', async () => {
+test('/status keeps the shells that ended: one the person killed and one already opened stay listed, and ⏎ opens their output in the pager', async () => {
   const { ui } = await boot();
   await ui.type('!');
   await ui.type('echo killed-out; sleep 60 &');
@@ -468,7 +468,7 @@ test('/agents keeps the shells that ended: one the person killed and one already
   await ui.press('return');
   await settleUntil(() => frameOf(ui).includes('sh-2 exited 0 after'));
   // The person kills sh-1 in the panel (never unread), and opens sh-2 once (read).
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => frameOf(ui).includes('Agents') && rowWith(ui, '○ sh-2 · echo opened-out').includes('exited 0'));
   await ui.press('x');
   expect(frameOf(ui)).toContain('kill sh-1? y yes · n no');
@@ -485,7 +485,7 @@ test('/agents keeps the shells that ended: one the person killed and one already
   expect(frameOf(ui)).toContain('│ opened-out');
   await ui.press('escape');
   // Both ended shells stay listed, each with the words it ended in.
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => frameOf(ui).includes('Agents'));
   expect(rowWith(ui, '○ sh-1 · echo killed-out')).toContain('killed');
   expect(rowWith(ui, '○ sh-2 · echo opened-out')).toContain('exited 0');

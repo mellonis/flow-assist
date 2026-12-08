@@ -102,7 +102,7 @@ test('the work picker\'s one shell list: kept jobs and UNREAD ends, never an aba
   await probe.job.wait(3000);
   expect(c.workJobs()).toEqual([]);
   // A kept job that ends is the picker's until the person opens it — the same set the
-  // tree draws. Its record stays for `/agents`; the list and the tree drop the read end.
+  // tree draws. Its record stays for `/status`; the list and the tree drop the read end.
   const j = await start(c, 'echo kept; sleep 0.2', 'person', true);
   await j.wait(3000);
   await rig.until(() => c.jobs.size === 0);

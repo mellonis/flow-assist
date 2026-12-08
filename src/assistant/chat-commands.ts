@@ -24,7 +24,7 @@ export const CHAT_COMMAND_DEFS: ChatCommand[] = [
   { name: 'diff', description: 'working-tree changes in a split panel' },
   { name: 'subagent', description: 'start a subagent from an agent file' },
   { name: 'sub', description: 'start a subagent from an agent file' },
-  { name: 'agents', description: 'the live and ended subagents and tasks' },
+  { name: 'status', description: 'the session\'s status: the tree of what runs beside it' },
   { name: 'work', description: 'the subagents and shells running beside the chat' },
   { name: 'command', description: 'run a plugin\'s command: /command <name> [args…]' },
   { name: 'skill', description: 'list the skills, or send a turn with one' },

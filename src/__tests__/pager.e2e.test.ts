@@ -6,7 +6,7 @@
 // under the pinned question; closing keeps the clicked block's first row where it was.
 //
 // The pager itself is not gone — a background shell's kept output is read in it, from
-// the shell's row in the work strip or `/agents` (shell-person.e2e) — but a chat block
+// the shell's row in the work strip or `/status` (shell-person.e2e) — but a chat block
 // never enters it. The reader/geometry tests below hold that machinery to its one
 // remaining entry.
 //

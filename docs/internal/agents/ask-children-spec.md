@@ -115,7 +115,7 @@
   free-text block and takes none of this: its field is open from the start and Esc
   settles it.
 - **The agent tree (agent tree)** is a conversation's live subagents, tasks and background
-  shells, listed by `/agents` and by the work strip. No rows of it are drawn under the field:
+  shells, listed by `/status` and by the work strip. No rows of it are drawn under the field:
   the hint row there carries the count and the door — `↓ N in background` while this chat has
   work (N the strip's rows, the same walk the `↓` key reads), with `· K waiting` while K rows
   wait on the person, the whole badge in the warn colour then — and the plan above the field,
@@ -137,17 +137,17 @@
   remembered, each once, and at its end each of them and its ancestors hear `tree` once and
   the root's `notify` runs once, so a child running tool after tool does not redraw the
   chat at the tool's pace. A closed root says nothing.
-  **The rows are `src/assistant/agent-tree.ts`.** `agentsPanelRows` is `/agents`'s list: the
+  **The rows are `src/assistant/agent-tree.ts`.** `agentsPanelRows` is `/status`'s list: the
   live nodes in tree order, indented two cells per level, each with its state and the time it
   has spent (`◦ <label> · sleeping · 1m 12s`; `? <label> · asks its parent`), the model added when
   a node runs one that is not the conversation's own, and a shell with its own mark and its
   line count (`○ sh-3 · bun run dev`, `running 4m · 312 lines`); then the last twenty children
   that ended (`done`, `failed`, `stopped`, …, with the time and the tokens) and the ended
   shells (`exited 0 · 4m · 312 lines`). `stopQuestion` words the question that stands in a
-  row before a stop. `/agents` is a command panel with `follow: true`: its
+  row before a stop. `/status` is a command panel with `follow: true`: its
   cursor stays on its row by id while rows start and end under it, and no rule outside the
   panel keeps it. **The stop question and the cursor live in the panels that list the tree,
-  never in the chat:** `/agents` puts `stop <label> and N below it?` or `kill sh-3?` in place
+  never in the chat:** `/status` puts `stop <label> and N below it?` or `kill sh-3?` in place
   of the row on `x`, and `y` stops that node — the pause `stopSubtree` makes for a subagent
   (the stop `/subagent stop` makes, journaled as the person's; the node sleeps with what it
   had said), `killJob(job, 'person')` for a shell —
@@ -172,7 +172,7 @@
   to put the cursor back on.
 - **Watching a child (watching a child)** shows a live node's conversation in the list's
   place while the chat's conversation stays the session. ⏎ on a row of the work strip or on a
-  live row of `/agents` starts it; `Watching` (`watchRef`, mirrored in state) holds the node,
+  live row of `/status` starts it; `Watching` (`watchRef`, mirrored in state) holds the node,
   its `path` (labels from the session's child down, `watchPath`; read again at every render
   while the node lives, since a task that ends hands its children up, and kept as stored
   once it has ended), `ended` and `final`.

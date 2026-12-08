@@ -152,12 +152,12 @@ test('Esc steps back to the session with its scroll where it was and the field\'
   ui.app.unmount();
 });
 
-test('a watch started from /agents (⏎ closes the panel); a stopped node\'s row opens its watch still', async () => {
+test('a watch started from /status (⏎ closes the panel); a stopped node\'s row opens its watch still', async () => {
   const { children: [a, b], ui } = await boot([{ mark: 'AAA' }, { mark: 'BBB' }]);
   await ask(ui, '/subagent AAA go');
   await ask(ui, '/subagent BBB go');
   await settleUntil(() => a!.held && b!.held);
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => frameOf(ui).includes('Flow Assist · Agents') && frameOf(ui).includes('bbb-go'));
   await ui.press('down');
   await ui.press('return');
@@ -167,7 +167,7 @@ test('a watch started from /agents (⏎ closes the panel); a stopped node\'s row
   await ui.press('escape');
   await settle(4);
   expect(watching(ui)).toBe(false);
-  // The watch came from `/agents`, not the strip: Esc comes back to the field, which has
+  // The watch came from `/status`, not the strip: Esc comes back to the field, which has
   // the keys.
   expect(frameOf(ui)).toContain('↑↓ history');
   // Let AAA answer and stop it, then ⏎ on its row.
@@ -176,10 +176,10 @@ test('a watch started from /agents (⏎ closes the panel); a stopped node\'s row
   a!.release();
   await settleUntil(() => frameOf(ui).includes('◆ aaa-go finished:'));
   // A subagent between its turns is paused where it stands, with nothing toasted: its
-  // `/agents` row opens its watch as before. (An ended row's `nothing to watch` comes
+  // `/status` row opens its watch as before. (An ended row's `nothing to watch` comes
   // with the close lifecycle.)
   await ask(ui, '/subagent stop aaa-go');
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => frameOf(ui).includes('Flow Assist · Agents'));
   await ui.press('return');
   await settle(4);
@@ -196,7 +196,7 @@ test('a child past the screen’s 20-child draw budget names the budget in its w
   const b = await boot(marks);
   for (const { mark } of marks) await ask(b.ui, `/subagent ${mark} do it`);
   await settleUntil(() => frameOf(b.ui).includes('subagent «c20-do-it» started'), 15_000);
-  await ask(b.ui, '/agents');
+  await ask(b.ui, '/status');
   await settleUntil(() => frameOf(b.ui).includes('Flow Assist · Agents') && frameOf(b.ui).includes('c20-do-it'));
   for (let i = 0; i < 21; i++) await b.ui.press('down');
   await b.ui.press('return');
@@ -423,7 +423,7 @@ test('a grandchild\'s breadcrumb has two labels', async () => {
   // says the children are there while the panel is closed.
   await settleUntil(() => frameOf(ui).includes('in background'));
   await ui.press('down');
-  // The work panel draws the path, not the /agents panel's `(task)` suffix.
+  // The work panel draws the path, not the /status panel's `(task)` suffix.
   await settleUntil(() => frameOf(ui).includes('outer-go › inner'));
   await ui.press('down');
   await ui.press('return');
@@ -591,14 +591,14 @@ const tmpRoot = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-
 const asks = (mark: string, file: string) => [[{ hold: true as const }, { tool: 'run_command', args: { command: `touch ${file}` } }], [{ text: `${mark} settled` }]];
 
 // One child that will ask, watched; the request lands on `release`.
-async function watchedAsker(mark: string, label: string, opts: Parameters<typeof boot>[1] & { via?: 'agents' } = {}) {
+async function watchedAsker(mark: string, label: string, opts: Parameters<typeof boot>[1] & { via?: 'status' } = {}) {
   const root = tmpRoot();
   const file = path.join(root, `${mark}.txt`);
   const b = await boot([{ mark, script: asks(mark, file) }], { root, ...opts });
   await ask(b.ui, `/subagent ${mark} do it`);
   await settleUntil(() => b.children[0]!.held);
-  if (opts.via === 'agents') {
-    await ask(b.ui, '/agents');
+  if (opts.via === 'status') {
+    await ask(b.ui, '/status');
     await settleUntil(() => frameOf(b.ui).includes('Flow Assist · Agents') && frameOf(b.ui).includes(label));
     await b.ui.press('return');
     await settle(4);
@@ -651,7 +651,7 @@ test('n declines the watched child\'s write after the pause, and a y or n with c
 });
 
 test('⏎ and Esc never answer the watched child\'s request; Esc steps back and the request waits in the session\'s view', async () => {
-  const { ui, file, release } = await watchedAsker('WRC', 'wrc-do', { via: 'agents' });
+  const { ui, file, release } = await watchedAsker('WRC', 'wrc-do', { via: 'status' });
   await release();
   clock.t += 700;
   await ui.press('return');
@@ -670,7 +670,7 @@ test('⏎ and Esc never answer the watched child\'s request; Esc steps back and 
 });
 
 test('stepping back with a request waiting: a y inside the pause answers nothing in the session\'s view, after it the request is approved', async () => {
-  const { ui, file, release } = await watchedAsker('WRD', 'wrd-do', { via: 'agents' });
+  const { ui, file, release } = await watchedAsker('WRD', 'wrd-do', { via: 'status' });
   await release();
   clock.t += 700;
   await ui.press('escape');
@@ -819,7 +819,7 @@ test('with a request standing, x asks nothing and a later y stops nothing', asyn
 const chatTop = (ui: UI) => rowsOf(ui).findIndex((l) => l.includes('╭─ ƒ Flow Assist'));
 
 test('a docked chat grows for the watch\'s block as for the session\'s, and is its own size again once it is answered', async () => {
-  const { ui, file, release } = await watchedAsker('WRH', 'wrh-do', { cols: 100, rows: 30, mode: 'panel', via: 'agents' });
+  const { ui, file, release } = await watchedAsker('WRH', 'wrh-do', { cols: 100, rows: 30, mode: 'panel', via: 'status' });
   const before = chatTop(ui);
   await release();
   expect(chatTop(ui)).toBeLessThan(before);
@@ -837,7 +837,7 @@ test('where the block would undock the chat, the watch says so in one line and n
   const { children: [a], ui } = await boot([{ mark: 'WRI', script: asks('WRI', file) }], { root, cols: 100, rows: 20, mode: 'panel' });
   await ask(ui, '/subagent WRI do it');
   await settleUntil(() => a!.held);
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => frameOf(ui).includes('Flow Assist · Agents') && frameOf(ui).includes('wri-do'));
   await ui.press('return');
   await settle(4);
@@ -1053,7 +1053,7 @@ test('the breadcrumb follows a task that keeps its child: it names both while th
   // says the children are there while the panel is closed.
   await settleUntil(() => frameOf(ui).includes('in background'));
   await ui.press('down');
-  // The work panel draws the path, not the /agents panel's `(task)` suffix.
+  // The work panel draws the path, not the /status panel's `(task)` suffix.
   await settleUntil(() => frameOf(ui).includes('outq-go › innq'));
   await ui.press('down');
   await ui.press('return');
@@ -1100,7 +1100,7 @@ test('a docked chat whose keys are the plugin\'s keeps its watch, and a key the 
   const { children: [a], ui } = await boot([{ mark: 'WDK' }], { cols: 160, rows: 40, mode: 'panel' });
   await ask(ui, '/subagent WDK do it');
   await settleUntil(() => a!.held);
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => frameOf(ui).includes('Flow Assist · Agents') && frameOf(ui).includes('wdk-do'));
   await ui.press('return');
   await settle(4);
@@ -1152,12 +1152,12 @@ test('a stop question up when the task goes idle stands: y pauses it and the hin
   ui.app.unmount();
 });
 
-test('in /agents ⏎ under a stop question starts no watch', async () => {
+test('in /status ⏎ under a stop question starts no watch', async () => {
   const { children: [a, b], ui } = await boot([{ mark: 'PQA' }, { mark: 'PQB' }]);
   await ask(ui, '/subagent PQA go');
   await ask(ui, '/subagent PQB go');
   await settleUntil(() => a!.held && b!.held);
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => frameOf(ui).includes('Flow Assist · Agents') && frameOf(ui).includes('pqb-go'));
   await ui.press('down');
   await ui.press('x');

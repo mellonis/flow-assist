@@ -1,4 +1,4 @@
-// `/agents`: the conversation's whole tree — live subagents and tasks in tree order, then the
+// `/status`: the conversation's whole tree — live subagents and tasks in tree order, then the
 // ones that ended — in the conversation's place (ask-children-spec.md (agent tree)). Its
 // cursor, the stop question and the keys are the panel's own. The real app on the scripted
 // model; a child is held with `{ hold: true as const }` until the test lets it go.
@@ -58,12 +58,12 @@ async function twoHeld() {
   return b;
 }
 
-// ── /agents (ask-children-spec.md (agent tree))
+// ── /status (ask-children-spec.md (agent tree))
 const panelOpen = (ui: UI) => frameOf(ui).includes('Flow Assist · Agents');
 
-test('/agents with nothing to show says so, and Esc closes it', async () => {
+test('/status with nothing to show says so, and Esc closes it', async () => {
   const { ui } = await boot([{ mark: 'AAA' }]);
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => panelOpen(ui));
   expect(frameOf(ui)).toContain('no subagents here');
   await ui.press('escape');
@@ -71,7 +71,7 @@ test('/agents with nothing to show says so, and Esc closes it', async () => {
   ui.app.unmount();
 });
 
-test('/agents lists live nodes in tree order with their time (a subagent that answered among them, sleeping), and a stopped one stays among them', async () => {
+test('/status lists live nodes in tree order with their time (a subagent that answered among them, sleeping), and a stopped one stays among them', async () => {
   const { children: [outer, inner, other], ui } = await boot([
     { mark: 'OUTER', script: [[{ hold: true as const }, { tool: 'subagent', args: { task: 'INNER work', label: 'inner' } }], [{ hold: true as const }, { text: 'outer settled' }]] },
     { mark: 'INNER' },
@@ -83,7 +83,7 @@ test('/agents lists live nodes in tree order with their time (a subagent that an
   await settleUntil(() => inner!.held);
   await ask(ui, '/subagent OTHER go');
   await settleUntil(() => other!.held);
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => panelOpen(ui) && frameOf(ui).includes('inner (task)'));
   const rows = rowsOf(ui);
   const at = (t: string) => rows.findIndex((r) => r.includes(t));
@@ -117,12 +117,12 @@ test('/agents lists live nodes in tree order with their time (a subagent that an
   ui.app.unmount();
 });
 
-test('in /agents x asks in place of the row and y stops the node as the person; n and Esc keep it', async () => {
+test('in /status x asks in place of the row and y stops the node as the person; n and Esc keep it', async () => {
   const { children: [a, b], ui, sessions } = await boot([{ mark: 'AAA' }, { mark: 'BBB' }]);
   await ask(ui, '/subagent AAA go');
   await ask(ui, '/subagent BBB go');
   await settleUntil(() => a!.held && b!.held);
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => panelOpen(ui) && frameOf(ui).includes('bbb-go'));
   await ui.press('down');
   await ui.press('x');
@@ -145,13 +145,13 @@ test('in /agents x asks in place of the row and y stops the node as the person; 
   ui.app.unmount();
 });
 
-test('the /agents cursor stays on its node when an earlier node ends', async () => {
+test('the /status cursor stays on its node when an earlier node ends', async () => {
   const { children: [a, b, c], ui } = await boot([{ mark: 'AAA' }, { mark: 'BBB' }, { mark: 'CCC' }]);
   await ask(ui, '/subagent AAA go');
   await ask(ui, '/subagent BBB go');
   await ask(ui, '/subagent CCC go');
   await settleUntil(() => a!.held && b!.held && c!.held);
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => panelOpen(ui) && frameOf(ui).includes('ccc-go'));
   await ui.press('down'); await ui.press('down');
   a!.release();
@@ -163,12 +163,12 @@ test('the /agents cursor stays on its node when an earlier node ends', async () 
   ui.app.unmount();
 });
 
-test('with a child waiting for a y/n and /agents open, y answers nothing and the block is not drawn', async () => {
+test('with a child waiting for a y/n and /status open, y answers nothing and the block is not drawn', async () => {
   const { children: [stay, w], ui, root } = await boot([{ mark: 'STAY' }, { mark: 'ASKW', writes: true }]);
   await ask(ui, '/subagent STAY go');
   await ask(ui, '/subagent ASKW go');
   await settleUntil(() => stay!.held && w!.held);
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => panelOpen(ui));
   w!.release();
   await settleUntil(() => frameOf(ui).includes('waiting for a y/n'));
@@ -192,12 +192,12 @@ test('with a child waiting for a y/n and /agents open, y answers nothing and the
   ui.app.unmount();
 });
 
-test('in /agents the question about a node that goes idle stays: y pauses it, and the hint and x come back', async () => {
+test('in /status the question about a node that goes idle stays: y pauses it, and the hint and x come back', async () => {
   const { children: [a, b], ui } = await boot([{ mark: 'AAA' }, { mark: 'BBB' }]);
   await ask(ui, '/subagent AAA go');
   await ask(ui, '/subagent BBB go');
   await settleUntil(() => a!.held && b!.held);
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => panelOpen(ui) && frameOf(ui).includes('bbb-go'));
   await ui.press('x');
   expect(frameOf(ui)).toContain('stop aaa-go? y yes · n no');
@@ -222,12 +222,12 @@ test('in /agents the question about a node that goes idle stays: y pauses it, an
   ui.app.unmount();
 });
 
-test('in /agents the question about a task that goes idle stands: y pauses it, and the hint and x come back', async () => {
+test('in /status the question about a task that goes idle stands: y pauses it, and the hint and x come back', async () => {
   const { children: [t, b], ui } = await boot([{ mark: 'TSKA' }, { mark: 'BBB' }], { main: [[{ tool: 'subagent', args: { task: 'TSKA go', label: 'tska-go' } }], [{ text: 'started' }]] });
   await ask(ui, 'run it');
   await ask(ui, '/subagent BBB go');
   await settleUntil(() => t!.held && b!.held);
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => panelOpen(ui) && frameOf(ui).includes('bbb-go'));
   await ui.press('x');
   expect(frameOf(ui)).toContain('stop tska-go');
@@ -245,7 +245,7 @@ test('in /agents the question about a task that goes idle stands: y pauses it, a
   ui.app.unmount();
 });
 
-test("a child that sleeps after its run draws its /agents row and its /subagent line with its state", async () => {
+test("a child that sleeps after its run draws its /status row and its /subagent line with its state", async () => {
   const { children: [t], ui } = await boot(
     [{ mark: 'TSKB', usage: { prompt_tokens: 40, completion_tokens: 2 }, script: [[{ hold: true as const }, { text: 'tskb settled' }]] }],
     { main: [[{ tool: 'subagent', args: { task: 'TSKB go', label: 'tskb-go' } }], [{ text: 'started' }]] },
@@ -256,7 +256,7 @@ test("a child that sleeps after its run draws its /agents row and its /subagent 
   await new Promise((r) => setTimeout(r, 1_200));
   t!.release();
   await settleUntil(() => !t!.held);
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => panelOpen(ui) && rowsOf(ui).some((r) => /tskb-go \(task\)/.test(r)));
   const row = rowsOf(ui).find((r) => /tskb-go \(task\)/.test(r))!;
   // The task sleeps with its answer and stays a live row: its detail is its state and
@@ -273,9 +273,9 @@ test("a child that sleeps after its run draws its /agents row and its /subagent 
   ui.app.unmount();
 });
 
-test('a y in /agents with no question stops nothing, and Ctrl+Y with a question up stops nothing', async () => {
+test('a y in /status with no question stops nothing, and Ctrl+Y with a question up stops nothing', async () => {
   const { children: [a, b], ui } = await twoHeld();
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => panelOpen(ui) && frameOf(ui).includes('bbb-go'));
   await ui.press('y');
   await settle(4);
@@ -291,9 +291,9 @@ test('a y in /agents with no question stops nothing, and Ctrl+Y with a question 
   ui.app.unmount();
 });
 
-test('in /agents x, ↓, y stops nothing: the question is for the row it was asked on', async () => {
+test('in /status x, ↓, y stops nothing: the question is for the row it was asked on', async () => {
   const { children: [a, b], ui } = await twoHeld();
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => panelOpen(ui) && frameOf(ui).includes('bbb-go'));
   await ui.press('x');
   await ui.press('down');
@@ -306,9 +306,9 @@ test('in /agents x, ↓, y stops nothing: the question is for the row it was ask
   ui.app.unmount();
 });
 
-test('a click in /agents after ↑/↓ puts the cursor on the clicked row', async () => {
+test('a click in /status after ↑/↓ puts the cursor on the clicked row', async () => {
   const { children: [a, b], ui } = await twoHeld();
-  await ask(ui, '/agents');
+  await ask(ui, '/status');
   await settleUntil(() => panelOpen(ui) && frameOf(ui).includes('bbb-go'));
   await ui.press('down');
   const y = rowAt(ui, 'aaa-go');

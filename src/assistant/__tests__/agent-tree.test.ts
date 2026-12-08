@@ -16,7 +16,7 @@ test('the stop question names the node and what is below it', () => {
   expect(stopQuestion({ label: 'a', below: 2 })).toBe('stop a and 2 below it? y yes · n no');
 });
 
-test('the /agents rows: live nodes in tree order with their time, then the ended ones as the listing words them', () => {
+test('the /status rows: live nodes in tree order with their time, then the ended ones as the listing words them', () => {
   const rows = agentsPanelRows([
     node('a', { startedAt: 1_000, latest: '⚙ read_file(src/a.ts)', below: 1 }),
     node('g', { depth: 2, kind: 'task', status: 'waiting', startedAt: 61_000 }),
@@ -37,7 +37,7 @@ test('the /agents rows: live nodes in tree order with their time, then the ended
   expect(rows[1]!.tone).toBe('warn');
 });
 
-test('/agents names the model a live node runs when it is not the chat\'s, and the ended rows keep their words', () => {
+test('/status names the model a live node runs when it is not the chat\'s, and the ended rows keep their words', () => {
   const live = [
     node('a', { status: 'idle', startedAt: null, model: 'small-model' }),
     node('b', { status: 'idle', startedAt: null, model: 'default-model' }),
@@ -73,7 +73,7 @@ const shell = (id: string, over: Partial<NonNullable<TreeNode['shell']>> = {}, n
   shell: { id, command: 'bun run dev', state: 'running', running: true, ms: 4 * 60_000 + 20_000, lines: 312, ...over }, ...node_,
 });
 
-test('killing a shell asks to kill it, and /agents lists it with its state in the detail', () => {
+test('killing a shell asks to kill it, and /status lists it with its state in the detail', () => {
   expect(stopQuestion(shell('sh-3'))).toBe('kill sh-3? y yes · n no');
   expect(stopQuestion({ label: 'a', below: 2 })).toBe('stop a and 2 below it? y yes · n no');
   const panel = agentsPanelRows([shell('sh-3'), shell('sh-5', { state: 'exited 0', running: false }, { status: 'idle', answered: true })], [], 0, 'job:sh-3');
@@ -84,7 +84,7 @@ test('killing a shell asks to kill it, and /agents lists it with its state in th
   expect(agentsPanelRows([shell('sh-3')], [], 0)[0]).toMatchObject({ text: '○ sh-3 · bun run dev', detail: 'running 4m · 312 lines' });
 });
 
-test('/agents lists the ended shells after the ended children, with the job\'s words, time and lines', () => {
+test('/status lists the ended shells after the ended children, with the job\'s words, time and lines', () => {
   const ended = [{ label: 'a', kind: 'subagent' as const, outcome: 'answer' as const, ms: 1000, tokens: 0 }];
   const rows = agentsPanelRows([], ended, 0, null, [
     { id: 'sh-1', command: 'bun   run dev', state: 'killed (person)', ms: 65_000, lines: 12 },

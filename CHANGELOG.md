@@ -5,6 +5,10 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **The tree of what runs beside the conversation is `/status` now.** Same panel — the
+  live subagents and tasks with their state, time and model, the shells, the last twenty
+  that ended — under its new name; `/agents` opens it no more. The name is kept for a
+  screen over the agent files.
 - **The model may message another session of this project (`peer`).** `list` names the
   project's other sessions as the picker lists them; `tell` sends one a message by title
   — exact, then one name alone the title fits; an unknown, ambiguous or this very

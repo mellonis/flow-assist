@@ -421,7 +421,7 @@ any row, and a watch opened from the strip comes back to the field, not to the s
 strip is one-shot, and `↓` opens it again. With a stop question up, a closing `↑` drops the
 question with the strip, exactly as Esc does.
 
-**`/agents`** opens the whole tree where the conversation is: the live nodes in tree order
+**`/status`** opens the whole tree where the conversation is: the live nodes in tree order
 with `<state> · <time spent>`, and the model added when a node runs one that is not the
 chat's own (`sleeping · 1m 12s · small-model` — with a chat on no model of its own, every
 model is named), then the last twenty that ended (`done`, `failed`, `stopped`, `closed`,
@@ -439,7 +439,7 @@ node while others start and end. `/subagent` still prints the numbered list that
 
 ### Watching a subagent or task
 
-⏎ on a row of the work strip, or on a live row of `/agents`, shows what that node is doing: its
+⏎ on a row of the work strip, or on a live row of `/status`, shows what that node is doing: its
 conversation takes the list's place, folded the way the chat folds its own. The frame title
 names the path (`ƒ Flow Assist (big-model) · fix-tests › read-logs`); the line, the plan and
 the queue are not drawn. The hint row says what the node is doing (`⚙ <latest step>`,
@@ -515,7 +515,7 @@ just closes the picker: its request block takes the keyboard at once.
 
 `ctrl+d` stops a subagent or kills a shell, after the question that names its row —
 `stop review and 2 below it? y yes · n no`, `kill sh-3? y yes · n no` — the same words and
-the same stop `/agents` asks with `x`: a subagent and everything it started pause and sleep
+the same stop `/status` asks with `x`: a subagent and everything it started pause and sleep
 with what they had said. `y` answers the row the question names, wherever the cursor has moved to since,
 and nothing else; `n` leaves it as it was. While the question stands the keys are `y`, `n`
 and `^d cancel` — the tabs' arrows are not offered then — and `↑`/`↓` still move, `↑` on the
@@ -1320,7 +1320,7 @@ shells too; a task's commands wait for your yes like the chat's do, and a task s
 
 **When one ends** the chat shows one `◆` row with its line count (`sh-3 · bun run dev — exited 0 after 4m · 312 lines`); a click opens the output under it (the last 20 lines the assistant is given), and a job that did not exit 0 is drawn in the error tone. The assistant gets its end — exit code, duration and the last 20 lines — as
 data, to the conversation that started it, in its next turn. You see a toast
-(`sh-3 exited 1 after 4m`) and its row in the work strip and `/agents`. A shell you stopped
+(`sh-3 exited 1 after 4m`) and its row in the work strip and `/status`. A shell you stopped
 yourself, or the assistant stopped, ends quiet. The end of a shell the assistant started, while
 its turn still runs, reaches it at its next step (its `◆` row stands where the assistant read
 it); one you started with `&` waits for the turn's end. When the conversation is idle, the end
@@ -1348,22 +1348,22 @@ A task, and a subagent the assistant started, never read it, and their shells en
 (the toast tells you).
 
 **The row.** A background shell shows in two places in the chat: the work strip's **Shells**
-tab and `/agents`. The strip's row is its id and command with its state and owner
-(`sh-3 · bun run dev`, `running — this chat`); `/agents` gives it a node of its own with its
+tab and `/status`. The strip's row is its id and command with its state and owner
+(`sh-3 · bun run dev`, `running — this chat`); `/status` gives it a node of its own with its
 line count (`○ sh-3 · bun run dev`, `running 4m · 312 lines`), and among the ended ones its
 state, time and line count (`exited 0 · 4m · 312 lines`). A running one counts as working.
-⏎ on its row — in the strip or in `/agents` — opens the output in the pager: the whole kept
+⏎ on its row — in the strip or in `/status` — opens the output in the pager: the whole kept
 buffer (a first line says how many characters were dropped), growing while you look. Opening
 an ended job reads it, its live row giving way to the ended list. `ctrl+d` in the strip, or
-`x` in `/agents`, asks `kill sh-3? y yes · n no` about a running shell, and `y`
+`x` in `/status`, asks `kill sh-3? y yes · n no` about a running shell, and `y`
 stops it: SIGTERM to the whole process group, SIGKILL after 2 seconds. On an ended shell `x`
-only says there is nothing to stop, and the job stays in `/agents`. The last 20 ended shells
-stay in `/agents` with their state, time and line count, and ⏎ opens their output in the
-pager. The row of a shell the assistant started leaves `/agents`'s live rows once a request
+only says there is nothing to stop, and the job stays in `/status`. The last 20 ended shells
+stay in `/status` with their state, time and line count, and ⏎ opens their output in the
+pager. The row of a shell the assistant started leaves `/status`'s live rows once a request
 to the assistant has carried its end (a held-back wake keeps it until your next message does); the
 row of one you started with `!cmd &` stays until you open it, and one you killed leaves at
 once. The strip's **Shells** tab lists every shell the session still holds, ended ones
-included, and `/agents` lists each of them too, the unread ended ones still as live nodes
+included, and `/status` lists each of them too, the unread ended ones still as live nodes
 until their output is opened. The hint row's background count includes the shells, running
 and ended alike.
 

@@ -806,7 +806,7 @@ there is no `/fullscreen`.
     fitted, so it always opens inline. A ✎ diff never folds. `^o` opens everything
     inline, the tall blocks included.
     **The pager is read from a shell's row, never from a chat block**: a background
-    shell's kept output, opened with `⏎` on its row in the work strip or `/agents`
+    shell's kept output, opened with `⏎` on its row in the work strip or `/status`
     (`openJobView`, `jobPagerRef` behind the one `JOB_PAGER_ID`). **A y/n or a question
     comes first**: one arriving closes the pager (where the `/context` panel closes
     too).
