@@ -45,7 +45,7 @@ const boards = (make: any) => [make('boards', {
 
 const STEP = (mark: string): Turn[] => [[{ hold: true as const }, { text: `${mark} step`, tool: 'datetime', args: {} }], [{ hold: true as const }, { text: `${mark} settled` }]];
 
-async function boot(marks: { mark: string; script?: Turn[] }[], opts: { cols?: number; rows?: number; mode?: 'window' | 'panel'; main?: Turn[]; root?: string } = {}) {
+async function boot(marks: { mark: string; script?: Turn[] }[], opts: { cols?: number; rows?: number; mode?: 'panel' | 'full'; main?: Turn[]; root?: string; guest?: boolean } = {}) {
   clock.t = 10_000;
   askClock.now = () => clock.t;
   const root = opts.root ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-watch-')));
@@ -57,7 +57,10 @@ async function boot(marks: { mark: string; script?: Turn[] }[], opts: { cols?: n
     return child;
   });
   if (opts.main) model.script(...opts.main);
-  const ui = await bootApp(model, opts.cols ?? 140, opts.rows ?? 34, boards as never, { sessions: { dir: sessions }, shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000, ...(opts.mode ? { chatMode: opts.mode } : {}) });
+  // The chat's shape here is the wide one the frames were written against (a bottom
+  // panel across the width); a test that names its own mode lays the panel out itself.
+  const extra = { sessions: { dir: sessions }, shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false }, ...(opts.mode ? {} : { plugins: { assistant: { panel: { side: 'bottom', size: 78 } } } }) };
+  const ui = await bootApp(model, opts.cols ?? 140, opts.rows ?? 34, opts.guest === false ? undefined : boards as never, extra, { toastMs: 10_000, ...(opts.mode ? { chatMode: opts.mode } : {}) });
   await ui.press('F');
   return { children, ui, model, root, sessions };
 }
@@ -834,7 +837,7 @@ test('a docked chat grows for the watch\'s block as for the session\'s, and is i
 test('where the block would undock the chat, the watch says so in one line and no key answers', async () => {
   const root = tmpRoot();
   const file = path.join(root, 'WRI.txt');
-  const { children: [a], ui } = await boot([{ mark: 'WRI', script: asks('WRI', file) }], { root, cols: 100, rows: 20, mode: 'panel' });
+  const { children: [a], ui } = await boot([{ mark: 'WRI', script: asks('WRI', file) }], { root, cols: 100, rows: 20, mode: 'panel', guest: true });
   await ask(ui, '/subagent WRI do it');
   await settleUntil(() => a!.held);
   await ask(ui, '/agents');
@@ -845,6 +848,8 @@ test('where the block would undock the chat, the watch says so in one line and n
   a!.release();
   await settleUntil(() => frameOf(ui).includes('no room to show it'));
   expect(rowsOf(ui).find((r) => r.includes('no room to show it'))).toContain('/subagent stop wri-do-it declines it');
+  // The chat stays docked — one line says the block has no room — and the board keeps
+  // its rows above it.
   expect(frameOf(ui)).toContain('BOARD-SURFACE');
   expect(frameOf(ui)).not.toContain(BLOCK);
   expect(frameOf(ui)).not.toContain('x stop');
