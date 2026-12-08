@@ -425,11 +425,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // a press tells which pane it landed in (`pointer`, below) and the keyboard
           // follows it. Filled by every draw of the chat.
           const chatRectRef = ui.useRef<Rect | null>(null);
-          // How the chat is DRAWN, which is the mode — except a panel on a terminal too
-          // small to dock on (src/runtime/panel-layout.ts, `fits`): the App gives it no
-          // dock, and it is a window for as long as the terminal stays that small. Every
-          // check of how the chat behaves reads this; `mode` stays what was asked for.
-          const layout: ChatMode = mode === 'panel' && !dock ? 'window' : mode;
+          // How the chat is DRAWN: beside the plugin's side whenever the App hands over a
+          // dock (src/runtime/panel-layout.ts) — the mode's request, or a plugin screen up
+          // that the chat never covers — and the whole terminal otherwise. Every check of
+          // how the chat behaves reads this; `mode` stays what was asked for.
+          const layout: ChatMode = dock ? 'panel' : 'full';
           const layoutRef = ui.useRef(layout); layoutRef.current = layout;
           // Which side has the keyboard while the chat is docked and open. In the other
           // modes an open chat has it, as a window over the screen always had.

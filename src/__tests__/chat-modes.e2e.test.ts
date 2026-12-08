@@ -38,8 +38,10 @@ const command = async (ui: UI, text: string) => {
 
 // A guest with a screen: it says how big the room it was given is, and its runtime is
 // kept for what the test reads through it (the chat's messages, the theme). `take`
-// lists the keys it consumes; `all` consumes every key, at the priority given.
-function guest(opts: { take?: string[]; all?: boolean; priority?: number; list?: boolean } = {}) {
+// lists the keys it consumes; `all` consumes every key, at the priority given. `on`
+// decides whether its context is up — a surface is mounted only while the plugin says
+// it is, so a test can bring the screen up and take it away mid-turn.
+function guest(opts: { take?: string[]; all?: boolean; priority?: number; list?: boolean; on?: () => boolean } = {}) {
   const seen: string[] = [];
   const size = { width: 0, height: 0 };
   // How many times the surface was drawn.
@@ -47,7 +49,7 @@ function guest(opts: { take?: string[]; all?: boolean; priority?: number; list?:
   let host: any = null;
   const make = (mk: any) => [mk('boards', {
     name: 'boards',
-    keycaps: () => ['c card'],
+    keycaps: () => (opts.on?.() === false ? [] : ['c card']),
     components: {
       keys: (api: any) => function Keys() {
         host = api.host;
@@ -316,6 +318,61 @@ test('/mode window gives the window, /mode full the whole terminal — and a tur
   expect(chatFrame(ui)).toEqual({ top: 12, bottom: 23, left: 0, width: W });
   await command(ui, '/mode sideways');
   expect(ui.backend.lastFrame).toContain('/mode takes panel, window, full');
+  ui.app.unmount();
+});
+
+test('a full chat gives way to a plugin\'s screen and takes the terminal back when the screen goes', async () => {
+  let up = true;
+  const g = guest({ on: () => up });
+  const model = new ScriptedModel();
+  model.script([{ text: 'Started' }, { hold: true }, { text: ' and finished.' }]);
+  const ui = await bootApp(model, 160, 40, g.make as never, {}, { chatMode: 'full' });
+  await ui.press('F');
+  // The chat never covers what is on screen: while the board is up the terminal divides
+  // — the board keeps its side, the chat its panel — whatever the mode says.
+  expect(chatFrame(ui)).toEqual({ top: 0, bottom: 39, left: 104, width: 56 });
+  expect(ui.backend.lastFrame).toContain('BOARD-SURFACE');
+  await ui.type('go');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('Started'));
+  // The screen is gone — the chat takes the terminal back, and the turn goes on through
+  // the move: the App's slots never change with the layout.
+  up = false;
+  g.host().notify();
+  await settle();
+  expect(chatFrame(ui)).toEqual({ top: 0, bottom: 39, left: 0, width: 160 });
+  model.release();
+  await settleUntil(() => ui.backend.lastFrame.includes('Started and finished.'));
+  expect(ui.backend.lastFrame).toContain('Started and finished.');
+  ui.app.unmount();
+});
+
+test('a question that does not fit the panel takes the terminal until it is answered', async () => {
+  const model = new ScriptedModel();
+  model.script([
+    { tool: 'todo', args: { action: 'set', todos: [{ text: 'one', source: '<no source>' }, { text: 'two', source: '<no source>' }, { text: 'three', source: '<no source>' }] } },
+    { tool: 'ask_user', args: { questions: [{ question: 'Which port?', header: 'Port', options: [{ label: '8080' }, { label: '9090' }] }] } },
+  ]);
+  const ui = await bootApp(model, 100, 20, undefined, {}, { chatMode: 'panel' });
+  await ui.press('F');
+  // Docked at the bottom, the chat keeps its 12 rows and the plugin its 8.
+  expect(chatFrame(ui)).toEqual({ top: 8, bottom: 19, left: 0, width: 100 });
+  await ui.type('go');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('Port — Which port?'));
+  // The block is drawn whole — hint row and all — and grown to it the panel would leave
+  // the plugin 6 rows, one short of its least: the chat has the terminal until the
+  // question is answered.
+  expect(chatFrame(ui)).toEqual({ top: 0, bottom: 19, left: 0, width: 100 });
+  expect(ui.backend.lastFrame).toContain('Esc dismiss');
+  await ui.press('down');
+  await ui.press('return');
+  await settleUntil(() => model.requests.length >= 2, 50, 'the next request');
+  await settle(10);
+  const answered = (model.requests[1]?.messages ?? []).filter((m: { role: string }) => m.role === 'tool').map((m: { content?: string }) => String(m.content ?? '')).join('\n');
+  expect(answered).toContain('Which port? → 9090');
+  // Answered, the panel is the panel again — at its own 12 rows.
+  expect(chatFrame(ui)).toEqual({ top: 8, bottom: 19, left: 0, width: 100 });
   ui.app.unmount();
 });
 
