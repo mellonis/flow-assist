@@ -277,8 +277,9 @@ test('in a docked chat Esc steps the bang level down first, and only then does E
   ui.app.unmount();
 });
 
-test('the chat frame is in the accent both as the whole terminal and as a window over the screen', async () => {
-  const g = guest();
+test('the chat frame is in the accent as the whole terminal and as a panel', async () => {
+  let up = false;
+  const g = guest({ on: () => up });
   const ui = await bootApp(new ScriptedModel(), 80, 24, g.make as never, {}, { chatMode: 'full' });
   await ui.press('F');
   const theme = g.host().config.theme.chat;
@@ -286,14 +287,17 @@ test('the chat frame is in the accent both as the whole terminal and as a window
   const full = chatFrame(ui);
   expect(full).toEqual({ top: 0, bottom: 23, left: 0, width: 80 });
   expect(corner(full.left, full.top)).toBe(theme.accent);
-  await command(ui, '/mode window');
-  const window = chatFrame(ui);
-  expect(window.top).toBeGreaterThan(0);
-  expect(corner(window.left, window.top)).toBe(theme.accent);
+  // The board up: the terminal divides, and the panel wears the accent too.
+  up = true;
+  g.host().notify();
+  await settle();
+  const panel = chatFrame(ui);
+  expect(panel.top).toBe(12);
+  expect(corner(panel.left, panel.top)).toBe(theme.accent);
   ui.app.unmount();
 });
 
-test('/mode window gives the window, /mode full the whole terminal — and a turn in flight goes on through both', async () => {
+test('/mode panel docks and /mode full takes the terminal — and a turn in flight goes on through both', async () => {
   const W = 80;
   const H = 24;
   const model = new ScriptedModel();
@@ -304,10 +308,6 @@ test('/mode window gives the window, /mode full the whole terminal — and a tur
   expect(chatFrame(ui)).toEqual({ top: 12, bottom: 23, left: 0, width: W });
   await ui.type('go');
   await ui.press('return');
-  await command(ui, '/mode window');
-  const windowed = chatFrame(ui);
-  expect(windowed.top).toBeGreaterThan(0);
-  expect(windowed.left).toBeGreaterThan(0);
   await settleUntil(() => ui.backend.lastFrame.includes('Started'));
   expect(ui.backend.lastFrame).toContain('Started');
   await command(ui, '/mode full');
@@ -320,7 +320,7 @@ test('/mode window gives the window, /mode full the whole terminal — and a tur
   await command(ui, '/mode panel');
   expect(chatFrame(ui)).toEqual({ top: 12, bottom: 23, left: 0, width: W });
   await command(ui, '/mode sideways');
-  expect(ui.backend.lastFrame).toContain('/mode takes panel, window, full');
+  expect(ui.backend.lastFrame).toContain('/mode takes panel, full');
   ui.app.unmount();
 });
 
@@ -462,23 +462,23 @@ test('a host modal keeps its own keys while the chat holds the keyboard: Esc clo
   ui.app.unmount();
 });
 
-test('a click outside a window closes it and gives the keyboard to the plugin; a press inside keeps the chat', async () => {
+test('a press outside the chat\'s frame gives the plugin the keyboard; a press inside keeps the chat', async () => {
   const g = guest({ take: ['z'] });
-  const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: 'window' });
+  const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: 'full' });
   await ui.press('F');
+  // The board is up: the terminal divides and the chat is beside it, with the keyboard.
   const f = chatFrame(ui);
   expect(f.top).toBeGreaterThanOrEqual(0);
   expect(g.host().store.chat.focus).toBe('chat');
-  // A press outside the window's frame: the plugin's screen is drawn behind it.
+  // A press on the board's side: the keyboard follows it, the chat stays open.
   ui.backend.mouse('down', 1, 39);
   ui.backend.mouse('up', 1, 39);
   await settle();
-  expect(chatFrame(ui).top).toBe(-1);
+  expect(chatFrame(ui).top).toBeGreaterThanOrEqual(0);
   expect(g.host().store.chat.focus).toBe('plugin');
   await ui.press('z');
   expect(g.seen).toEqual(['z']);
-  // Brought back, a press inside is the chat's; the next key is the field's.
-  await ui.press('F');
+  // A press inside is the chat's; the next key is the field's.
   const back = chatFrame(ui);
   expect(back.top).toBeGreaterThanOrEqual(0);
   ui.backend.mouse('down', back.left + 2, back.top + 2);
@@ -568,12 +568,20 @@ test('a /mode typo and a bare /mode save nothing', async () => {
   ui.app.unmount();
 });
 
-test('an old fullscreen: true reads as the whole terminal — over a guest\'s screen too', async () => {
+test('an old fullscreen: true reads as the whole terminal', async () => {
+  const ui = await bootApp(new ScriptedModel(), 80, 24, undefined, { plugins: { assistant: { fullscreen: true } } });
+  await ui.press('F');
+  expect(chatFrame(ui)).toEqual({ top: 0, bottom: 23, left: 0, width: 80 });
+  ui.app.unmount();
+});
+
+test('an old fullscreen: true still gives way to a plugin\'s screen', async () => {
   const g = guest();
   const ui = await bootApp(new ScriptedModel(), 80, 24, g.make as never, { plugins: { assistant: { fullscreen: true } } });
   expect(ui.backend.lastFrame).toContain('BOARD-SURFACE');
   await ui.press('F');
-  expect(chatFrame(ui)).toEqual({ top: 0, bottom: 23, left: 0, width: 80 });
+  // The board is up: the terminal divides, whatever the mode says.
+  expect(chatFrame(ui)).toEqual({ top: 12, bottom: 23, left: 0, width: 80 });
   ui.app.unmount();
 });
 
@@ -732,24 +740,24 @@ class ResizableBackend extends TestBackend {
 // Too small for the panel's least and the plugin's (its title bar, its footer and one
 // row of its own), a docked chat is drawn as a window — for that size only: the config
 // still says panel, and a terminal grown back docks it again.
-test.each([16, 12])('a panel on a %i-row terminal is drawn as a window; the plugin keeps its whole screen', async (height) => {
+test.each([16, 12])('a panel on a %i-row terminal gives the chat the terminal; the plugin\'s side keeps its whole screen', async (height) => {
   const g = guest({ take: ['z'] });
   const ui = await bootApp(new ScriptedModel(), 100, height, g.make as never, {}, { chatMode: 'panel' });
   expect(g.size).toEqual({ width: 100, height: height - 6 });
   await ui.press('F');
   const f = chatFrame(ui);
-  expect(f.top).toBeGreaterThanOrEqual(0);
-  expect(f.left).toBeGreaterThan(0); // a window, not a panel across the whole width
+  expect(f.top).toBe(0);
+  expect(f.left).toBe(0); // no room to divide: the chat has the terminal
   expect(g.size).toEqual({ width: 100, height: height - 6 });
   expect(ui.backend.lastFrame).toContain('Esc Esc close');
   expect(g.host().store.chat.focus).toBe('chat');
-  // The collapse key closes it, as Ctrl+] does, and the keyboard is the plugin's.
+  // The collapse key closes it here, as Ctrl+] does, and the keyboard is the plugin's.
   await press(ui, COLLAPSE);
   expect(chatFrame(ui).top).toBe(-1);
   await ui.press('z');
   expect(g.seen).toEqual(['z']);
   await press(ui, CTRL_RIGHT_BRACKET);
-  expect(chatFrame(ui).left).toBeGreaterThan(0);
+  expect(chatFrame(ui).top).toBe(0);
   ui.app.unmount();
 });
 
@@ -759,7 +767,7 @@ test('grown back, the terminal docks the chat again — with what it held', asyn
   const ui = await bootApp(new ScriptedModel(), 100, 16, g.make as never, {}, { chatMode: 'panel', backend });
   await ui.press('F');
   await ui.type('draft');
-  expect(chatFrame(ui).left).toBeGreaterThan(0);
+  expect(chatFrame(ui).left).toBe(0); // no room to divide: the chat has the terminal
   backend.resize(100, 40);
   await settle();
   expect(chatFrame(ui)).toEqual({ top: 24, bottom: 39, left: 0, width: 100 });
@@ -767,7 +775,7 @@ test('grown back, the terminal docks the chat again — with what it held', asyn
   expect(ui.backend.lastFrame).toContain('❯ draft');
   backend.resize(100, 16);
   await settle();
-  expect(chatFrame(ui).left).toBeGreaterThan(0);
+  expect(chatFrame(ui).left).toBe(0); // no room to divide: the chat has the terminal
   expect(g.size).toEqual({ width: 100, height: 10 });
   ui.app.unmount();
 });
@@ -871,13 +879,12 @@ test('collapsed at the bottom during a question, the strip says it waits; expand
   ui.app.unmount();
 });
 
-// In a window (or the whole terminal) Ctrl+] closes the chat the same way: the question
+// With the whole terminal Ctrl+] closes the chat the same way: the question
 // waits, the footer says so, and F brings it back. Esc still dismisses it.
-test.each(['window', 'full'] as const)('Ctrl+] closing the %s during a question keeps it; Esc still dismisses', async (mode) => {
+test('Ctrl+] closing the full chat during a question keeps it; Esc still dismisses', async () => {
   const model = new ScriptedModel();
   model.script([{ tool: 'ask_user', args: ASK }], [{ text: 'Fine.' }]);
-  const g = guest();
-  const ui = await bootApp(model, 100, 40, g.make as never, {}, { chatMode: mode });
+  const ui = await bootApp(model, 100, 40, undefined, {}, { chatMode: 'full' });
   await ui.press('F');
   await ui.type('how?');
   await ui.press('return');
