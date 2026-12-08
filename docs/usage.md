@@ -338,8 +338,8 @@ place of a subagent's block you are looking at, it waits the same pause. A picke
 command's panel, the pager or the `:plugins` panel that is open stays open: the request
 shows after you close it. On a terminal too small to give the chat the rows for the block,
 the chat stays docked (the plan gives way first) and a line says there is no room to show
-it; `/subagent stop <name>` declines it, with the subagent's name from that line. A chat that is
-already a window shows the block there. In `/subagent`'s list such a job reads `waiting`. A subagent that waits does not count
+it; `/subagent stop <name>` declines it, with the subagent's name from that line. A chat that
+already has the terminal shows the block there. In `/subagent`'s list such a job reads `waiting`. A subagent that waits does not count
 toward the three that run at once.
 
 `/subagent` alone lists this conversation's jobs, the live ones numbered
@@ -1106,8 +1106,9 @@ walk order. A repository git cannot read is named as that — never shown as a c
 named and not drawn. It refreshes while the panel is up, and only then.
 
 It is a view and nothing more: nothing on it reaches the model, the session or the
-journal, and the assistant never runs git to produce it. A docked chat too small to hold
-both says so — `/mode full` gives the panel the room.
+journal, and the assistant never runs git to produce it. A chat too small to hold both
+says so — the diff panel needs the whole terminal: `/mode full` with no plugin's screen
+up.
 
 ## The model this conversation runs: `/model`
 
@@ -1163,8 +1164,8 @@ app is read at the next start — there is no file watcher.
 
 The mode is `ui.theme` — not `theme`, which is your own palette record: a mode word at
 `theme` is refused with a pointer to `ui.theme`. The `:` line is the host's, so with the
-chat open it takes two keys to reach it: `Esc Esc` closes the window, then `:` opens the
-line.
+chat taking the keys it takes two: `Esc Esc` closes the chat (a docked panel collapses),
+then `:` opens the line.
 
 The setting is the person's: it has no mark for the assistant. A palette of your own is
 still `theme` (`config set theme …`), which lays its colours over either scheme — see
@@ -1468,9 +1469,9 @@ it waits for the end of the assistant's turn and then opens, your draft kept in 
 (a turn you stop opens nothing); the answer says it waits. A session you left while it
 works (`/new`, `/resume`) opens nothing over the one you are in — the assistant there is
 told you are away — and a screen it had waiting when you left is dropped. A plugin's own field is not
-watched: a screen may open while you type there. In the panel the screen is beside the chat; in a
-window, or with the chat over the whole terminal, it is behind the chat until you close
-it. Esc closes it. The assistant never opens `:plugins`, the sessions or
+watched: a screen may open while you type there. The screen is beside the chat — the
+terminal divides around it — and where there is no room to divide it is behind the chat
+until you close it. Esc closes it. The assistant never opens `:plugins`, the sessions or
 the settings for you — those stay yours — and never a plugin you have not trusted or
 have disabled. A plugin in another language is opened at its entry, as its key opens
 it.

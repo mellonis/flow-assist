@@ -10,7 +10,8 @@ What each version of flow-assist brought, newest first. The version is the one i
   is the panel then), and with nothing to divide on a terminal too small for a panel the
   chat has the terminal. A config file that still says `mode: window` reads as `panel`.
   For plugins: `store.chat.layout` is `panel` or `full` — the `window` value is never
-  published. `HOST_API` stands: nothing a plugin calls breaks.
+  published, and a state it stood for reads `panel` (so a check for `window` answers
+  `false` there). `HOST_API` stands: nothing a plugin calls breaks.
 - **The model may message another session of this project (`peer`).** `list` names the
   project's other sessions as the picker lists them; `tell` sends one a message by title
   — exact, then one name alone the title fits; an unknown, ambiguous or this very
