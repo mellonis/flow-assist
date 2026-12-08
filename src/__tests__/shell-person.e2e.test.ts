@@ -36,6 +36,11 @@ afterEach(() => {
   } catch { /* no state file */ }
 });
 
+// Docked on the right: a chat with the whole terminal covers the line a toast draws
+// on, and these tests read a job's start and end on it. The size keeps both sides what
+// the rows were written against: the region the `/agents` and picker rows are read
+// from, and the chat box — whose rows are cut inside a word at exactly this width.
+const DOCK = { plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 49 } } } };
 async function boot(extraShell: Record<string, unknown> = {}, opts: { brainClient?: (local: import('../server/protocol').BrainClient) => import('../server/protocol').BrainClient } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-person-sh-')));
   const sessions = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-person-sh-s-'));
@@ -43,7 +48,7 @@ async function boot(extraShell: Record<string, unknown> = {}, opts: { brainClien
   model.script([{ text: 'A answer.' }], [{ text: 'B answer.' }]);
   const key = model.when((req) => firstUser(req).includes('ROWKEY'));
   key.script([{ text: 'ready' }]);
-  const ui = await bootApp(model, 130, 34, undefined, { sessions: { dir: sessions }, shell: { roots: [root], ...extraShell }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000, ...(opts.brainClient ? { brainClient: opts.brainClient } : {}) });
+  const ui = await bootApp(model, 236, 34, undefined, { sessions: { dir: sessions }, shell: { roots: [root], ...extraShell }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false }, ...DOCK }, { toastMs: 10_000, ...(opts.brainClient ? { brainClient: opts.brainClient } : {}) });
   await ui.press('F');
   return { ui, root, model, sessions };
 }
@@ -346,7 +351,7 @@ test('`!cmd &` while a turn runs starts the job and leaves the turn alone', asyn
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-person-sh-')));
   const model = new ScriptedModel();
   model.script([{ hold: true }, { text: 'slow answer.' }]);
-  const ui = await bootApp(model, 130, 34, undefined, { shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 236, 34, undefined, { shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false }, ...DOCK }, { toastMs: 10_000 });
   await ui.press('F');
   await ask(ui, 'a slow question');
   await settleUntil(() => model.held);
@@ -477,8 +482,11 @@ test('/agents keeps the shells that ended: one the person killed and one already
   expect(rowWith(ui, '○ sh-1 · echo killed-out')).toContain('killed');
   const openedAt = rowWith(ui, '○ sh-2 · echo opened-out');
   const openedY = rowsOf(ui).indexOf(openedAt);
-  ui.backend.mouse('down', 12, openedY);
-  ui.backend.mouse('up', 12, openedY);
+  // On the row's own text — a click outside the panel's pane would move the keyboard
+  // to the side it landed in, and ⏎ would never reach the panel.
+  const openedX = Array.from(openedAt.slice(0, openedAt.indexOf('echo opened-out'))).length + 2;
+  ui.backend.mouse('down', openedX, openedY);
+  ui.backend.mouse('up', openedX, openedY);
   await settle(6);
   await ui.press('return');
   await settleUntil(() => frameOf(ui).includes('│ opened-out'));
@@ -503,7 +511,7 @@ test('leaving a session whose only running shell belongs to a subagent asks, and
   const child = model.when((req) => /SUBSH/.test(String(req.messages.findLast((m: { role: string }) => m.role === 'user')?.content ?? '')));
   child.script([{ tool: 'run_command', args: { command: 'sleep 60', background: true } }], [{ text: 'sub done' }]);
   model.script([{ text: 'A answer.' }]);
-  const ui = await bootApp(model, 130, 34, undefined, { shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 236, 34, undefined, { shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000 });
   await ui.press('F');
   await ask(ui, 'session A question');
   await settleUntil(() => frameOf(ui).includes('A answer.'));
@@ -556,7 +564,7 @@ test('the end of a shell the model started while its turn runs is read at its ne
     [{ text: 'Built, I read it.' }],
     [{ text: 'should not be asked' }],
   );
-  const ui = await bootApp(model, 130, 34, undefined, { shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all' } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 236, 34, undefined, { shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all' }, ...DOCK }, { toastMs: 10_000 });
   await ui.press('F');
   await ask(ui, 'build it');
   await settleUntil(() => frameOf(ui).includes('Confirm write: run_command'));
