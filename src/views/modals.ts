@@ -1956,8 +1956,8 @@ function chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover = fal
 // pointer is over it, as flowtty's own lists do; it asks for hover only then, so with
 // hover off it holds no subscription for it. `onClick` is always a present key, its
 // value toggled, so the row is never remounted for it.
-function ListRow({ hover, onClick, draw }: { hover: boolean; onClick: (() => void) | undefined; draw: (lit: boolean) => ReactNode[] }) {
-  const box = { flexDirection: 'row' as const, width: '100%', flexShrink: 0, onClick };
+function ListRow({ hover, onClick, draw, style }: { hover: boolean; onClick: (() => void) | undefined; draw: (lit: boolean) => ReactNode[]; style?: Record<string, unknown> }) {
+  const box = { flexDirection: 'row' as const, width: '100%', flexShrink: 0, onClick, ...style };
   return hover ? h(HoveredListRow, { box, draw }) : h(Box, box, ...draw(false));
 }
 function HoveredListRow({ box, draw }: { box: Record<string, unknown>; draw: (lit: boolean) => ReactNode[] }) {
@@ -3261,7 +3261,11 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
     // The title is what a person picks by, so it keeps up to half the row; the meta gives
     // way first (it shrinks far faster), then the declaration, then whose it is — each
     // cut, never pushed off.
-    return h(ListRow, { key: r.id, hover: hover && !!pick, onClick: pick ? () => pick(i) : undefined, draw: (lit: boolean) => [
+    return h(ListRow, { key: r.id, hover: hover && !!pick, onClick: pick ? () => pick(i) : undefined,
+      // This chat's own row sits on the person's ground with its own ink (a row that
+      // paints a ground sets its ink) — with the cursor's `›` and title over it as ever.
+      style: r.lock === 'ours' ? { backgroundColor: m.userBg, color: m.text } : undefined,
+      draw: (lit: boolean) => [
       h(Text, { key: 'mark', bold: true, color: m.accent, selectable: false }, active ? '› ' : '  '),
       h(Box, { key: 'title', flexGrow: 1, flexShrink: 1, overflow: 'hidden', minWidth: Math.min(cellWidth(title), Math.floor((inner - 2) / 2)) },
         h(Text, { wrap: 'truncate', bold: active, underline: lit, color: active ? m.accent : undefined }, title)),
