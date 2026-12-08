@@ -974,7 +974,10 @@ test.each([[30, 'line'], [60, 'full']] as const)('a bottom panel on a %i-row ter
   await ui.type('plan it');
   await ui.press('return');
   await settleUntil(() => model.requests.length >= 3, 50, 'the next request');
-  await settle(10);
+  // The title bar's chip (the session's name, the answer's elapsed) lands in a draw of
+  // its own after the answer's rows: a frame read before that draw is not the layout the
+  // assertions below describe.
+  await settleUntil(() => rows(ui).some((l) => l.includes('"plan it"')), 400, 'the title chip settles');
   const f = chatFrame(ui);
   expect(f.left).toBe(0); // docked at the bottom
   if (shape === 'line') expect(f.bottom - f.top + 1).toBe(12);
@@ -989,7 +992,9 @@ test.each([[30, 'line'], [60, 'full']] as const)('a bottom panel on a %i-row ter
   // At least one row of conversation — the answer is on screen.
   expect(ui.backend.lastFrame).toContain('Planned.');
   if (shape === 'line') {
-    const plan = inside.filter((l) => l.includes('plan'));
+    // The plan's own rows only: the title bar beside them names the question ("plan it")
+    // and is never the plan.
+    const plan = inside.filter((l) => /▸ plan|write the fix|read the code|run the tests/.test(l));
     expect(plan).toHaveLength(1);
     expect(plan[0]).toContain('▸ plan · ⊟ write the fix');
     expect(ui.backend.lastFrame).not.toContain('☐');
