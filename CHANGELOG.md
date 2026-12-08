@@ -5,6 +5,23 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **A start fills what you left unset in `ai.models`.** At start the host asks the model
+  endpoint's `GET /models` for its per-model limits (`max_tokens`, `max_model_len`,
+  `context_window`) and fills the `ai.models.<id>` keys you left unset. What you set
+  always wins; a filled `max_tokens` is capped, since the endpoint has been seen to
+  advertise 64k where the family's table says 16k; and the fill is said in the log
+  ("limits from the endpoint's /models") for you to check and pin. A model the list does
+  not carry keeps what you configured, with a note when that is the built-in 32k
+  ceiling. A failed fetch logs one line in its own words and never stops the start.
+- **`/models` rides with `/model`.** Both spellings run the same command — the set path
+  and the model panel — so a habit picked up elsewhere is not a "wrong command" moment.
+- **A huge tool result is stubbed where it stands.** A tool result at or over twice
+  `ai.toolResultMaxChars` — reachable only through a tool that declares a higher cap of
+  its own, up to the 200k ceiling — no longer rides whole on every request until a recall
+  batch comes round: the turn its call works in reads it whole, and from the next turn on
+  the request carries its stub. Everything under the bound keeps the batched life — whole
+  where it is worked on, stubbed when a batch decides — so the prompt cache is missed no
+  more often than before. `/context` counts the early stubs with the rest.
 - **The model can steer what it started.** Every conversation lists its live children
   (label, kind, state) in the model's prompt, and the `subagent` tool gains `list`, `stop`,
   `tell` and `close` over the children the model itself started — a child you started with

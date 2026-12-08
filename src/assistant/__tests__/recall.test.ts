@@ -8,9 +8,10 @@ import type { ChatMessage } from '../agent';
 import { apiHistory } from '../agent';
 import type { ImageRef } from '../images';
 import {
-  RECALL_DEFAULTS, applyRecall, bulkyItems, createRecallState, decideBatch, findItem, hashOf, itemId,
+  EARLY_STUB_FACTOR, RECALL_DEFAULTS, applyRecall, bulkyItems, createRecallState, decideBatch, earlyStubBound, findItem, hashOf, isStubbed, itemId,
   recallLimits, recallLine, recallResult, saveRecallState,
 } from '../recall';
+import { TOOL_RESULT_MAX_CHARS_DEFAULT } from '../tool-result-cap';
 
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 const image = (over: Partial<ImageRef> = {}): ImageRef => ({ n: 1, name: 'shot.png', path: '/tmp/shot.png', sha256: 'a'.repeat(64), mime: 'image/png', bytes: 100, width: 3384, height: 2078, ...over });
@@ -201,4 +202,42 @@ test('the /context line: counts, singular and plural, nothing when there is noth
   expect(recallLine(1, 0)).toBe('recall: 1 item stubbed · none recalled this turn');
   expect(recallLine(3, 2)).toBe('recall: 3 items stubbed · 2 recalled this turn');
   expect(recallLine(0, 1)).toBe('recall: nothing stubbed · 1 recalled this turn');
+});
+
+// ─── Early stubbing — the hard bound ─────────────────────────────────────────
+// A tool result at or over the hard bound is stubbed where it stands: its content stays
+// in the api (the recall store), and the STUB is what every request past its own call's
+// turn carries — no batch decides it. An ordinary bulky result keeps the batched life:
+// whole in the turn it arrives, stubbed at a batch.
+
+test('the hard bound is twice the configured cap', () => {
+  expect(earlyStubBound({ toolResultMaxChars: 12_000 })).toBe(24_000);
+  expect(earlyStubBound(undefined)).toBe(TOOL_RESULT_MAX_CHARS_DEFAULT * 2);
+  expect(EARLY_STUB_FACTOR).toBe(2);
+});
+
+test('a result at or over the hard bound goes out as a stub at once; one under it waits for a batch', () => {
+  const ai = { toolResultMaxChars: 12_000 };
+  const bound = earlyStubBound(ai);
+  const call = (id: string, chars: number): ChatMessage[] => [
+    { role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name: 'read_file', arguments: '{"path":"big.json"}' } }] },
+    { role: 'tool', tool_call_id: id, content: 'OK: ' + 'x'.repeat(chars - 4) },
+  ];
+  const api = [...call('c1', bound), ...call('c2', bound - 1)];
+  const items = bulkyItems(api, 4096);
+  const huge = items.find((i) => i.chars === bound)!;
+  const calm = items.find((i) => i.chars === bound - 1)!;
+  const out = applyRecall(apiHistory(api), items, new Set(), ai);
+  expect(out[1]!.content).toBe(huge.stub); // the huge one never rides full
+  expect(out[3]!.content).toBe(calm.content!); // the calm one keeps the batched life
+  expect(isStubbed(huge, new Set(), ai)).toBe(true);
+  expect(isStubbed(calm, new Set(), ai)).toBe(false);
+  expect(isStubbed(calm, new Set([calm.id]), ai)).toBe(true);
+  // A batch asks for nothing more for the huge one — the prefix stays as it is — and
+  // takes the calm one as it always did.
+  const s = createRecallState();
+  expect(decideBatch(s, items, 0.9, { enabled: true, threshold: 0.5, minChars: 4096, everyTurns: 0 }, ai)).toBe(true);
+  expect([...s.stubbed]).toEqual([calm.id]);
+  const after = applyRecall(apiHistory(api), items, s.stubbed, ai);
+  expect(after[3]!.content).toBe(calm.stub);
 });

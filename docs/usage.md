@@ -1170,6 +1170,9 @@ the session keep everything. Stubbing happens in batches, once the context passe
 `ai.recall.threshold` of the window the conversation measures against — half by default —
 or every ten turns (`ai.recall.everyTurns`), so the
 provider's prompt cache is missed rarely; `/context` says how many items are stubbed.
+One bound sits outside the batches: a tool result twice `ai.toolResultMaxChars` long is
+whole in the turn the call works in and a stub from the next turn on, instead of riding
+whole until a batch decides.
 `config set ai.recall.enabled false` sends everything in full every time.
 
 ## Compaction

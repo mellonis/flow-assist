@@ -47,6 +47,7 @@ import { createLatePlugins } from './loader/late.js';
 import { assembleToolRegistry } from './loader/tools.js';
 import { renderApp } from './runtime/app.js';
 import { redactSecrets, refreshSecrets } from './assistant/secrets.js';
+import { discoverModelLimits } from './assistant/model-discovery.js';
 import { consoleBridge } from './runtime/console-log.js';
 import { Conversation } from './assistant/conversation.js';
 import { oneShotOutcome } from './assistant/oneshot.js';
@@ -220,6 +221,9 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
         return;
       }
       gateLlmConfig(config);
+      // The endpoint's /models fills what the person left unset (model-discovery.ts) —
+      // bounded and best-effort: a failed fetch logs one line and never stops the start.
+      await discoverModelLimits(config);
       process.exitCode = await runPrompt(parsed.args, config, repo, parsed.allowWrites ? { allowWrites: true } : {});
       return;
     case 'interactive':
@@ -227,6 +231,9 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
       // when it does. A raise that cannot come up stops here — no local brain, no
       // half-started screen (runDaemonTui says the honest line and stops).
       gateLlmConfig(config);
+      // The screen must draw now; the fill lands when the endpoint answers — the brain
+      // it attaches to runs the catalog question itself (./assistant/model-discovery.ts).
+      void discoverModelLimits(config);
       await runDaemonTui(hostStateDir(), io, (client) => runInteractive(config, repo, client));
       return;
     case 'serve': {
@@ -254,6 +261,7 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
       if (action.kind !== 'serve') { printUsage(io.err); process.exitCode = 2; return; }
       // Its config and the plugin repository are the ones this process just read.
       gateLlmConfig(config);
+      await discoverModelLimits(config);
       await serve(hostStateDir(), { config, repo });
       return;
     }
