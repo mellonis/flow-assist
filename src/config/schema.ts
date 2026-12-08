@@ -118,6 +118,12 @@ export const hostConfigSchema = z.object({
     // one turn follows for everything that landed (src/assistant/conversation.ts,
     // `Conversation.takeInbox`); `false` keeps the results as rows, read with the next message.
     backgroundFollowUp: z.boolean().optional(),
+    // A message a peer session sends lands the same way
+    // (src/assistant/conversation.ts, `Conversation.takeInbox`): `false` keeps it as
+    // the row it is, read with the next message; unset — it follows
+    // `ai.backgroundFollowUp`'s value — and `true` starts one follow-up turn even
+    // where `ai.backgroundFollowUp` is off.
+    peerFollowUp: z.boolean().optional(),
     // How deep a chain of background tasks may go (default 2).
     subagentDepth: z.number().int().min(1).optional(),
     // The reviewer seat behind a completion claim (src/assistant/reviews.ts), taken up

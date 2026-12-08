@@ -61,6 +61,15 @@ test('config set ai.backgroundFollowUp takes a boolean — what the chat reads w
   expect(validateConfigWriteValue(hostConfigSchema, 'ai.backgroundFollowUp', 'yes').ok).toBe(false);
 });
 
+test('config set ai.peerFollowUp takes a boolean, unset inherits backgroundFollowUp — and the model may not set it', () => {
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.peerFollowUp', true)).toEqual({ ok: true, value: true });
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.peerFollowUp', false)).toEqual({ ok: true, value: false });
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.peerFollowUp', 'yes').ok).toBe(false);
+  // No mark on it: `ai` is the leash root and the read is per landing — it applies
+  // live, as `ai.backgroundFollowUp` has none.
+  expect(configMarks(hostConfigSchema, 'ai.peerFollowUp')).toMatchObject({ maySet: null, maySave: null, restart: false });
+});
+
 test('config set ai.retryDelay takes 0 to 60 seconds', () => {
   expect(validateConfigWriteValue(hostConfigSchema, 'ai.retryDelay', 60).ok).toBe(true);
   expect(validateConfigWriteValue(hostConfigSchema, 'ai.retryDelay', 0.5).ok).toBe(true);
