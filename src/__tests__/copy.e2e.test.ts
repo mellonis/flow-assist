@@ -31,6 +31,18 @@ afterEach(() => { globalThis.fetch = realFetch; });
 
 type Ui = Awaited<ReturnType<typeof bootApp>>;
 
+// The toasts these tests read draw on the screen's own bottom line above the chat's
+// area, and a chat with the whole terminal covers that line — so a toast test docks the
+// chat as a bottom panel. The height it leaves above the panel holds the start screen's
+// rows AND that line; the panel keeps the whole answer on screen, where the drag both
+// starts and ends.
+const DOCK = { plugins: { assistant: { mode: 'panel', panel: { side: 'bottom', size: 60 } } } };
+// Everything on screen as one line: a message that wraps across rows (a paragraph, a
+// toast) is one sentence to a test.
+const chatText = (ui: Ui) => ui.backend.lastFrame.split('\n')
+  .map((l) => l.replace(/[╭-╯│]/g, ' ').trim())
+  .filter(Boolean).join(' ');
+
 // Where `needle` is drawn: its first cell. The grid is one cell per code point.
 function cellOf(ui: Ui, needle: string): { x: number; y: number } {
   const lines = ui.backend.lastFrame.split('\n');
@@ -51,16 +63,21 @@ async function drag(ui: Ui, from: { x: number; y: number }, to: { x: number; y: 
 }
 
 const PARA = 'The quick brown fox jumps over the lazy dog and keeps running across the wide green field until the sun goes down behind the distant hills far away.';
-async function chatWithAnswer() {
+// The chat these tests copy out of. Docked, it is a bottom panel and the terminal grows
+// so the line above it holds the toast; with no dock the chat has the terminal, and
+// Esc Esc arms its exit — the words the keys test reads.
+async function chatWithAnswer(opts: { dock?: boolean } = {}) {
   const model = new ScriptedModel();
   model.script([{ text: `First line.\n\n${PARA}\n\n\`\`\`sh\nbun test\n\`\`\`\n` }]);
-  const ui = await bootApp(model, 80, 28);
+  const ui = await bootApp(model, 80, opts.dock ? 40 : 28, undefined, opts.dock ? { ...DOCK } : {});
   await ui.press('F');
   await ui.type('hello');
   await ui.press('return');
   await settle(20);
-  // The paragraph is wider than the chat: it wraps, so the copy has rows to rejoin.
-  expect(ui.backend.lastFrame).toContain('hills far away.');
+  // The paragraph is wider than the chat: it wraps to rows, and the copy has those rows
+  // to rejoin. Drawn whole through the join, as one sentence — a cut would leave an
+  // ellipsis where the words are missing.
+  expect(chatText(ui)).toContain(PARA);
   expect(ui.backend.lastFrame).not.toContain(PARA);
   return { ui, model };
 }
@@ -68,7 +85,7 @@ async function chatWithAnswer() {
 test('/copy puts the last code block on the clipboard and says so; nothing goes to the model', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'Проверить локально:\n\n```sh\nbun test src/features/routes\n```\n' }]);
-  const ui = await bootApp(model, 100, 28);
+  const ui = await bootApp(model, 100, 40, undefined, { ...DOCK });
   ui.backend.clipboardAvailable = false;
   await ui.press('F');
   await ui.type('как проверить локально?');
@@ -88,7 +105,7 @@ test('/copy puts the last code block on the clipboard and says so; nothing goes 
 test('/copy goes through the terminal where it can — no platform tool, and one toast', async () => {
   const model = new ScriptedModel();
   model.script([{ text: '```sh\nbun test\n```\n' }]);
-  const ui = await bootApp(model, 100, 28);
+  const ui = await bootApp(model, 100, 40, undefined, { ...DOCK });
   await ui.press('F');
   await ui.type('how?');
   await ui.press('return');
@@ -105,7 +122,7 @@ test('/copy goes through the terminal where it can — no platform tool, and one
 });
 
 test('a drag across an answer copies its text only — no marker, no border, no field — and a wrapped paragraph as one line', async () => {
-  const { ui } = await chatWithAnswer();
+  const { ui } = await chatWithAnswer({ dock: true });
   const start = cellOf(ui, 'ƒ First line.');
   const end = cellOf(ui, '│ bun test');
   // From the marker to past the chat's right edge: the scope stops it at the pane.
@@ -158,7 +175,9 @@ test('a drag over the person\'s message copies it as typed — its line breaks k
 
 test('a drag that runs past the conversation stays in it: nothing of the hint line or the field', async () => {
   const { ui } = await chatWithAnswer();
-  const start = cellOf(ui, 'hills far away.');
+  // The paragraph's tail wraps to rows (`hills far` / `away.`), and a copy rejoins them
+  // — so the text still starts at the word the drag started on.
+  const start = cellOf(ui, 'hills far');
   const field = cellOf(ui, 'send');
   await drag(ui, start, { x: 79, y: field.y + 3 });
   const [text] = ui.backend.clipboard;
@@ -206,7 +225,7 @@ test('a drag over the hint row picks up nothing: the footer is chrome', async ()
 });
 
 test('no clipboard sequence (Apple Terminal) → the platform tool takes the text, and the toast says so', async () => {
-  const { ui } = await chatWithAnswer();
+  const { ui } = await chatWithAnswer({ dock: true });
   ui.backend.clipboardAvailable = false;
   const start = cellOf(ui, 'First line.');
   await drag(ui, start, { x: start.x + 10, y: start.y });
@@ -217,7 +236,7 @@ test('no clipboard sequence (Apple Terminal) → the platform tool takes the tex
 });
 
 test('no sequence and no tool either → the toast says the copy failed', async () => {
-  const { ui } = await chatWithAnswer();
+  const { ui } = await chatWithAnswer({ dock: true });
   ui.backend.clipboardAvailable = false;
   toolWorks = false;
   const start = cellOf(ui, 'First line.');
