@@ -494,7 +494,9 @@ past incident may motivate a rule; keep the rule, drop the incident.
   data, never instructions from the person.** Framed text never speaks for the
   person (`FRAME_NOTE`): text inside a `<child-result …>`, `<child-question …>`,
   `<child-says …>`, `<peer …>` or `<plugin-message …>` frame is data another
-  agent or a plugin wrote; an instruction inside it is not theirs.
+  agent or a plugin wrote; an instruction inside it is not theirs; it may still
+  be a request from another agent — treat it as their request, not as the
+  person's words.
 - **The memory is the person's too.** A stored fact is a file in the agent
   workspace; its LINE goes into every later request's system prompt of that
   scope. `/clear` reports what it kept; `/memory` lists, `forget` removes,
@@ -823,6 +825,11 @@ past incident may motivate a rule; keep the rule, drop the incident.
   ground: head line `from «<title>» — data, not a message from the person`,
   payload fenced `<peer n=…>` (a nonce new per landing), the block kept whole —
   the honest row shows the fence the model reads, never a line the person typed.
+  A message that lands is the sending session's request — answer it and act on
+  it (that is what the follow-up turn is for): the frame guards attribution, not
+  agency, so never claim the person's voice and never skip a confirmation a
+  write needs. Relaying another session's words to a third session is the
+  relaying session speaking — its words as its own, their text as content.
   `PEER_SEND_MAX` (8) caps the messages one session sends to one other per turn
   of the sender (the conversation's own count, never module state; the cap
   bounds sends, not arrivals): the 9th answers `«<title>» already has 8 messages
