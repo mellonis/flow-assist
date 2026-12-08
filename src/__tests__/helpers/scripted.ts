@@ -375,9 +375,12 @@ export const restoreFetch = (): void => { globalThis.fetch = nativeFetch; };
 // test that does not give one has an empty clipboard — never the platform's real tools.
 // `opts.frameMeter` is a meter of the test's own, to read the frames the app painted.
 // `opts.backend` is a backend of the test's own (one it can resize); `cols` and `rows`
-// are then its business. `opts.chatMode` is where the chat opens: a WINDOW over the screen unless a test says
-// otherwise — most tests are about what the chat draws, and their frames were written
-// against the window. `null` leaves the config as the test gave it (a fresh config
+// are then its business. `opts.chatMode` is where the chat opens: `full` (the whole
+// terminal) unless a test says otherwise — most tests are about what the chat draws, and
+// their frames were written against the chat over the screen. A guest whose surface is up
+// makes the chat share the terminal whatever the mode says (it never covers a plugin's
+// screen), so a guest's frames are the docked ones. `null` leaves the config as the test
+// gave it (a fresh config
 // docks the chat as a panel), and a test whose `extra` says `mode` or `fullscreen` for
 // the assistant is left alone too. `opts.remote` enables one remote plugin through the
 // loader's real path: its manifest is written into a temp `plugins-enabled/<name>/`
@@ -397,7 +400,7 @@ setSecretsEnv(testEnv);
 // frame of the run (the very sentence above).
 export const restoreSecretsEnv = (): void => setSecretsEnv(testEnv);
 
-export async function bootApp(model: ScriptedModel, cols = 100, rows = 28, guests?: (make: Make) => Plugin[], extra: Record<string, unknown> = {}, opts: { toastMs?: number; scheme?: 'light' | 'dark' | 'unknown'; clipboardImage?: () => ClipboardImage; pluginsNote?: string; interactive?: InteractiveDeps; chatMode?: 'panel' | 'window' | 'full' | null; backend?: TestBackend; remote?: { manifest: Record<string, unknown>; transport: RestartingTransport }; startDir?: string; frameMeter?: FrameMeter; late?: boolean; untrusted?: import('../../loader/trust.ts').Untrusted[]; trustNotes?: string[]; dirs?: { available: string; enabled: string }; trustFile?: string; role?: 'brain' | 'client'; brainClient?: (local: import('../../server/protocol.ts').BrainClient) => import('../../server/protocol.ts').BrainClient; settingsOwner?: 'client' | 'brain' } = {}) {
+export async function bootApp(model: ScriptedModel, cols = 100, rows = 28, guests?: (make: Make) => Plugin[], extra: Record<string, unknown> = {}, opts: { toastMs?: number; scheme?: 'light' | 'dark' | 'unknown'; clipboardImage?: () => ClipboardImage; pluginsNote?: string; interactive?: InteractiveDeps; chatMode?: 'panel' | 'full' | null; backend?: TestBackend; remote?: { manifest: Record<string, unknown>; transport: RestartingTransport }; startDir?: string; frameMeter?: FrameMeter; late?: boolean; untrusted?: import('../../loader/trust.ts').Untrusted[]; trustNotes?: string[]; dirs?: { available: string; enabled: string }; trustFile?: string; role?: 'brain' | 'client'; brainClient?: (local: import('../../server/protocol.ts').BrainClient) => import('../../server/protocol.ts').BrainClient; settingsOwner?: 'client' | 'brain' } = {}) {
   process.env.LLM_TOKEN = '^scripted-llm-token';
   model.install();
   // Sessions go to a fresh temp dir unless a test names one: a test must never write
@@ -416,7 +419,7 @@ export async function bootApp(model: ScriptedModel, cols = 100, rows = 28, guest
   // about, as a model that sees the whole list would. Tools on demand are tested on
   // their own, with `extra` giving an `ai` that does not say 'all'.
   const config: Record<string, unknown> = { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all' }, sessions, memory, workspace, ...extra };
-  const chatMode = opts.chatMode === undefined ? 'window' : opts.chatMode;
+  const chatMode = opts.chatMode === undefined ? 'full' : opts.chatMode;
   const assistant = (extra.plugins as Record<string, Record<string, unknown> | undefined> | undefined)?.assistant;
   if (chatMode && !(assistant && ('mode' in assistant || 'fullscreen' in assistant))) {
     config.plugins = { ...(config.plugins as Record<string, unknown> | undefined), assistant: { ...assistant, mode: chatMode } };

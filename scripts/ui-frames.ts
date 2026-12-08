@@ -101,7 +101,7 @@ function report(title: string, expect: FrameExpect, text: string) {
 // ─── the rig ──────────────────────────────────────────────────────────────────
 // The chat opens as a window over the screen here, as in the tests (bootApp's default);
 // the `panel` scenarios dock it, at sizes of their own.
-async function boot(model: ScriptedModel, guests?: (make: Make) => never[], extra: Record<string, unknown> = {}, size?: { w: number; h: number; chatMode?: 'panel' | 'window' | 'full'; startDir?: string }) {
+async function boot(model: ScriptedModel, guests?: (make: Make) => never[], extra: Record<string, unknown> = {}, size?: { w: number; h: number; chatMode?: 'panel' | 'full'; startDir?: string }) {
   const ui = await bootApp(model, size?.w ?? W, size?.h ?? H, guests, extra, { chatMode: size?.chatMode, startDir: size?.startDir });
   const frame = (title: string, expect?: FrameExpect) => {
     const buf = ui.backend.lastBuffer;
