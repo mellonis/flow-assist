@@ -677,8 +677,9 @@ past incident may motivate a rule; keep the rule, drop the incident.
   "Closing is not an answer" (above). The picker, the pager and a
   host panel hold every key while drawn and never reach the conversation
   beneath them.
-- **The session picker** opens on the current project's sessions, Tab for
-  all, grouped by project. The status comes from disk and this process:
+- **The session picker** opens on every project's sessions, grouped by
+  project (the current project's group first) with this chat's own row on its
+  own ground; Tab shows the current project's only. The status comes from disk and this process:
   `working` / `waiting` / `held` (another process has the lock) / `done` (an
   answer nobody read) / `idle`. ⏎ reopens; `^p` moves the row into the
   current project (three steps, safe to kill at any point and retry); `^x`
