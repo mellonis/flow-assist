@@ -219,6 +219,12 @@ everything you typed, `/commands` and `!commands` included, and the history is s
 with the session. Ctrl+C (or Ctrl+D on an empty field) quits and Ctrl+Z suspends only
 when pressed twice: the first press says `^c again to exit`.
 
+A quit hands the terminal back the way it found it: the alt screen closed, the mouse and
+keyboard modes off. A kill outright (`kill -9`, or one that follows a shutdown slow to
+finish — no program can take that signal) leaves the modes on: mouse movement prints
+escape letters into the shell and tab switches ring the bell. `reset` at the prompt puts
+it right.
+
 ## Background work
 
 **Work in the background comes back by itself.** Ask for something "in the background"
