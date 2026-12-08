@@ -627,23 +627,23 @@ test('a promise row sits under the plan, and the one-row fallback names the firs
 
   // With too few rows for the whole block, the one row names the first promise and
   // counts the rest.
-  const small = new TestBackend(100, 14);
-  const short = await render(h(renderChatModal, { ...baseChat, width: 100, height: 14, theme, messages: [], todo, promises }), small);
+  const small = new TestBackend(100, 10);
+  const short = await render(h(renderChatModal, { ...baseChat, width: 100, height: 10, theme, messages: [], todo, promises }), small);
   expect(small.lastFrame).toContain('plan · ☐ read the diff · ◇ the unread counter +1');
   short.unmount();
 
   // No items is not "all done": the one row says so, and the promise still names what
   // is waiting.
-  const empty = new TestBackend(100, 14);
-  const nothing = await render(h(renderChatModal, { ...baseChat, width: 100, height: 14, theme, messages: [], todo: [], promises }), empty);
+  const empty = new TestBackend(100, 10);
+  const nothing = await render(h(renderChatModal, { ...baseChat, width: 100, height: 10, theme, messages: [], todo: [], promises }), empty);
   expect(empty.lastFrame).toContain('plan · ☐ no items · ◇ the unread counter +1');
   nothing.unmount();
 
   // The all-done line carries the promise too: every item finished, the design line
   // still waiting.
   const done = [{ id: 't1', text: 'read the diff', status: 'done' as const }];
-  const allDone = new TestBackend(100, 14);
-  const finished = await render(h(renderChatModal, { ...baseChat, width: 100, height: 14, theme, messages: [], todo: done, promises }), allDone);
+  const allDone = new TestBackend(100, 10);
+  const finished = await render(h(renderChatModal, { ...baseChat, width: 100, height: 10, theme, messages: [], todo: done, promises }), allDone);
   expect(allDone.lastFrame).toContain('plan · ☑ all done · ◇ the unread counter +1');
   finished.unmount();
 
@@ -746,7 +746,7 @@ test("a question's rows are counted exactly: at pendingChatRows height the block
   const height = pendingChatRows({ width: 80, confirm });
   const backend = new TestBackend(80, height);
   const handle = await render(h(renderChatModal, {
-    ...baseChat, width: 80, height, messages: [], docked: true, fullscreen: true,
+    ...baseChat, width: 80, height, messages: [], docked: true,
     pendingConfirm: confirm,
   }), backend);
   expect(backend.lastFrame).toContain('Press y to confirm'); // the box is not clipped
@@ -767,7 +767,7 @@ test("a watched child's block, its notice and its status stand whole at pendingC
   const height = pendingChatRows({ width: 80, question, watchNotice: true });
   const backend = new TestBackend(80, height);
   const handle = await render(h(renderChatModal, {
-    ...baseChat, width: 80, height, messages: [], docked: true, fullscreen: true,
+    ...baseChat, width: 80, height, messages: [], docked: true,
     watch: { path: ['outer'], rows: chatRows([{ role: 'assistant', content: 'a child word' }], o), state: '⚙ read_file(a.ts)', ended: false, ask: null, question, notice: '⏸ 1 waiting' },
   } as never), backend);
   const frame = backend.lastFrame;
@@ -1499,7 +1499,7 @@ test("each row says its status in a word: this chat's while it works or waits, d
   handle.unmount();
   // Narrow, the title keeps its half and the word is cut, never the row pushed off.
   const narrow = new TestBackend(42, 24);
-  const h2 = await render(h(renderChatModal, { ...baseChat, width: 42, docked: true, fullscreen: true, picker: pickerStart(PICKER_ROWS.map((r, i) => (i === 0 ? { ...r, status: 'working' as const } : r))) }), narrow);
+  const h2 = await render(h(renderChatModal, { ...baseChat, width: 42, docked: true, picker: pickerStart(PICKER_ROWS.map((r, i) => (i === 0 ? { ...r, status: 'working' as const } : r))) }), narrow);
   for (const line of narrow.lastFrame!.split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(42);
   expect(narrow.lastFrame).toMatch(/› The current/);
   h2.unmount();
@@ -1527,13 +1527,13 @@ test('the picker counts what the filter shows, says when nothing matches, and as
 test('the picker keeps the title, Esc and the y/n keys in a 42-column docked panel', async () => {
   const now = Date.parse('2026-09-25T12:00:00.000Z');
   const backend = new TestBackend(42, 24);
-  let handle = await render(h(renderChatModal, { ...baseChat, width: 42, docked: true, fullscreen: true, now, picker: { ...pickerStart(PICKER_ROWS), cursor: 2 } }), backend);
+  let handle = await render(h(renderChatModal, { ...baseChat, width: 42, docked: true, now, picker: { ...pickerStart(PICKER_ROWS), cursor: 2 } }), backend);
   expect(backend.lastFrame).toMatch(/› An idle one/);
   expect(backend.lastFrame).toMatch(/Held elsewh/);
   expect(backend.lastFrame).toContain('↑↓ pick · ⏎ open · Esc close');
   handle.unmount();
   const long = PICKER_ROWS.map((r, i) => (i === 2 ? { ...r, title: 'A very long session title that would never fit in a narrow docked panel at all' } : r));
-  handle = await render(h(renderChatModal, { ...baseChat, width: 42, docked: true, fullscreen: true, now, picker: { ...pickerStart(long), cursor: 2, mode: 'delete' as const } }), backend);
+  handle = await render(h(renderChatModal, { ...baseChat, width: 42, docked: true, now, picker: { ...pickerStart(long), cursor: 2, mode: 'delete' as const } }), backend);
   expect(backend.lastFrame).toMatch(/Delete «A very.*…»\?/);
   expect(backend.lastFrame).toContain('y deletes it for good · n keeps it');
   handle.unmount();
@@ -1741,8 +1741,8 @@ test('the bottom look is composed over the chat, not drawn in its place', async 
   const stripTop = stripTab - 1;
   expect(said).toBeGreaterThanOrEqual(0);
   expect(said).toBeLessThan(stripTop);
-  // ...the strip takes the same 12 rows at the chat box's bottom (box rows 4-35)...
-  expect(stripTop).toBe(24);
+  // ...the strip takes the same 12 rows at the chat box's bottom (box rows 28-39)...
+  expect(stripTop).toBe(28);
   // ...the way out and the transcript share ONE frame...
   expect(lines[stripTop + 10]).toContain(`${keyGlyph('escape')} close`);
   // ...and the field underneath it is covered while the panel is up.
@@ -1750,10 +1750,10 @@ test('the bottom look is composed over the chat, not drawn in its place', async 
   handle.unmount();
 });
 
-test('a tall window anchors the strip to the chat box and covers the field', async () => {
-  // 100x80: the chat box is 65 rows (82%), centred on rows 8-72; the strip is its last 12
-  // rows (61-72). The field sits at the box's bottom, so a three-line draft is entirely
-  // under the strip — no draft row shows below the strip's top row.
+test('a tall chat anchors the strip to the chat box\'s bottom and covers the field', async () => {
+  // 100x80: the chat box fills the 80 rows; the strip is its last 12 rows (68-79). The
+  // field sits at the box's bottom, so a three-line draft is entirely under the strip —
+  // no draft row shows below the strip's top row.
   const backend = new TestBackend(100, 80);
   const handle = await render(h(renderChatModal, {
     ...baseChat,
@@ -1768,14 +1768,14 @@ test('a tall window anchors the strip to the chat box and covers the field', asy
   const lines = (backend.lastFrame ?? '').split('\n');
   const stripTab = lines.findIndex((l) => l.includes('Subagents (2)'));
   const stripTop = stripTab - 1;
-  expect(stripTop).toBe(61);
+  expect(stripTop).toBe(68);
   expect(lines.findIndex((l) => l.includes('❯ tail of the transcript'))).toBeLessThan(stripTop);
   expect(backend.lastFrame).not.toContain('first draft line');
   expect(backend.lastFrame).not.toContain('third draft line');
-  // The strip's bottom border is the chat box's own bottom border row (8 + 65 - 1), with
-  // nothing of the chat drawn below it.
-  expect(lines[72]).toContain('╰');
-  expect(lines.slice(73).every((l) => !l.includes('╰'))).toBe(true);
+  // The strip's bottom border is the chat box's own bottom border row (79) — the box
+  // fills the area, so nothing of the chat is drawn below it.
+  expect(lines[79]).toContain('╰');
+  expect(lines.slice(80).every((l) => !l.includes('╰'))).toBe(true);
   handle.unmount();
 });
 
@@ -1789,7 +1789,6 @@ test('a docked chat draws the strip on its own bottom row', async () => {
     width: 60,
     height: 30,
     docked: true,
-    fullscreen: true,
     focused: false,
     theme: stripTheme(),
     messages: [{ role: 'user', content: 'dock words' }],

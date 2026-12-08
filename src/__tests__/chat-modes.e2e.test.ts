@@ -11,8 +11,7 @@ import { chatRows, chatWrapWidth, type RowOpts } from '../views/modals';
 import { cellWidth } from '../cells';
 import fs from 'node:fs';
 import path from 'node:path';
-import { hostStateDir, loadConfig } from '../config/load';
-import { chatModeOf } from '../runtime/panel-layout';
+import { hostStateDir } from '../config/load';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -373,7 +372,8 @@ test('a question that does not fit the panel takes the terminal until it is answ
   await ui.press('return');
   await settleUntil(() => model.requests.length >= 2, 50, 'the next request');
   await settle(10);
-  const answered = (model.requests[1]?.messages ?? []).filter((m: { role: string }) => m.role === 'tool').map((m: { content?: string }) => String(m.content ?? '')).join('\n');
+  const answered = ((model.requests[1]?.messages ?? []) as { role: string; content?: unknown }[])
+    .filter((m) => m.role === 'tool').map((m) => String(m.content ?? '')).join('\n');
   expect(answered).toContain('Which port? → 9090');
   // Answered, the panel is the panel again — at its own 12 rows.
   expect(chatFrame(ui)).toEqual({ top: 8, bottom: 19, left: 0, width: 100 });
@@ -542,23 +542,17 @@ test('letters type into a focused chat while the log reads on — `L` and `q` ne
 });
 
 // `/mode <word>` moves the chat now and saves the word as `config set` would — to
-// config.local.json — so the next start opens in it. A typo and the bare command save nothing.
+// config.local.json — so the next start opens in it. A typo, the bare command and
+// `window` save nothing.
 const savedMode = (): unknown => {
   const file = path.join(hostStateDir(), 'config.local.json');
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).plugins?.assistant?.mode : undefined;
 };
 
-test('/mode window saves plugins.assistant.mode, and a new start reads it back', async () => {
-  const ui = await bootApp(new ScriptedModel(), 80, 24, undefined, {}, { chatMode: null });
+test('a config file that still says window reads as panel — the chat docks beside the screen', async () => {
+  const ui = await bootApp(new ScriptedModel(), 160, 30, undefined, { plugins: { assistant: { mode: 'window' } } });
   await ui.press('F');
-  await command(ui, '/mode panel');
-  expect(savedMode()).toBe('panel');
-  await command(ui, '/mode window');
-  expect(savedMode()).toBe('window');
-  // The round trip: a host that starts after it loads the saved layer.
-  expect(chatModeOf((loadConfig().plugins as { assistant?: Record<string, unknown> } | undefined)?.assistant)).toBe('window');
-  await command(ui, '/mode full');
-  expect(savedMode()).toBe('full');
+  expect(chatFrame(ui)).toEqual({ top: 0, bottom: 29, left: 104, width: 56 });
   ui.app.unmount();
 });
 
@@ -706,7 +700,7 @@ test('every chat row is one terminal line at the panel\'s width — steps, calls
   await settleUntil(() => /· ✓/.test(ui.backend.lastFrame), 200, 'the command\'s record');
   const panelW = Math.round(160 * 0.32);
   expect(chatFrame(ui)).toEqual({ top: 0, bottom: 39, left: 160 - panelW, width: panelW });
-  const wrap = chatWrapWidth(panelW, true);
+  const wrap = chatWrapWidth(panelW);
   const host = g.host();
   const messages = host.store.chat.messages;
   // Folded, and then everything open (what ^o shows).
