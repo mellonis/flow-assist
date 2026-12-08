@@ -427,6 +427,29 @@ export class SocketBrainClient implements BrainClient {
   // moves, as `useSyncExternalStore` needs.
   snapshot(): BrainSnapshot { return this.snap; }
 
+  // A snapshot is the brain's whole list of live conversations: a name the previous one
+  // held and this one does not is gone — closed, parked, retired — and takes its cached
+  // transcript, screen and draw with it, so what returns is the brain's to send again. A
+  // name no snapshot ever held keeps its cache: a draw asked before its conversation
+  // begins is one stable empty object, never a fresh one per read.
+  private takeSnapshot(snap: BrainSnapshot): void {
+    const live = new Set<string>();
+    for (const c of snap.conversations) {
+      live.add(c.id);
+      if (c.sessionId) live.add(c.sessionId);
+    }
+    for (const c of this.snap.conversations) {
+      for (const name of [c.id, ...(c.sessionId ? [c.sessionId] : [])]) {
+        if (live.has(name)) continue;
+        this.rowsById.delete(name);
+        this.rowsSeq.delete(name);
+        this.screens.delete(name);
+        this.draws.delete(name);
+      }
+    }
+    this.snap = snap;
+  }
+
   // What one conversation draws: the rows the stream carried, under the list's read side
   // of the same conversation. The object stands until something in it moves (that is what
   // `sameDraw` reads). What a client that was away missed is refilled by the brain's own
@@ -490,7 +513,7 @@ export class SocketBrainClient implements BrainClient {
   private applyAttached(got: Record<string, unknown>, since: number): Attached {
     const attached: Attached = { conversations: (got.conversations as ConversationInfo[]) ?? [], rows: (got.rows as Array<{ id: string; rows: RowData[] }>) ?? [], ...(got.daemon ? { daemon: got.daemon as DaemonReport } : {}) };
     this.daemon = attached.daemon;
-    this.snap = { conversations: attached.conversations };
+    this.takeSnapshot({ conversations: attached.conversations });
     for (const entry of attached.rows) {
       if ((this.rowsSeq.get(entry.id) ?? 0) > since) continue;
       this.rowsById.set(entry.id, entry.rows);
@@ -1588,7 +1611,7 @@ export class SocketBrainClient implements BrainClient {
       n?: number; ok?: boolean; error?: string; stale?: true; outcome?: AnswerOutcome; conversations?: ConversationInfo[]; rows?: Array<{ id: string; rows: RowData[] }>; state?: AskState; sessions?: SessionRow[]; children?: ChildrenData; memory?: MemoryData; cwd?: string; node?: string; image?: number;
     };
     try { got = JSON.parse(line) as typeof got; } catch { return; }
-    if (got.push === 'snapshot' && got.snapshot) { this.snap = got.snapshot; this.tell(); return; }
+    if (got.push === 'snapshot' && got.snapshot) { this.takeSnapshot(got.snapshot); this.tell(); return; }
     if (got.push === 'event' && got.event) {
       // The connection's own news: the daemon's handshake says `up`; a state a view
       // already holds is not said twice. Set before the listeners hear it, so a view
@@ -1642,7 +1665,7 @@ export class SocketBrainClient implements BrainClient {
       return;
     }
     // The answer to the snapshot request: the read side's first state.
-    if (got.ok === true && got.snapshot) { this.snap = got.snapshot; this.tell(); }
+    if (got.ok === true && got.snapshot) { this.takeSnapshot(got.snapshot); this.tell(); }
   }
 
   private tell(): void {

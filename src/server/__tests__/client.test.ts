@@ -626,6 +626,38 @@ test('a draw asked by a session id carries the rows its pin received', async () 
   expect(client.draw('S').messages).toEqual(client.draw('c5').messages);
 });
 
+// A conversation the brain dropped — closed, parked, retired — takes its kept transcript
+// and screen with it: what returns is the brain's to send again, never a copy this client
+// kept from before it left.
+test('a conversation that left the snapshot is forgotten with its transcript and its screen', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+  conns[0]!.say({ n: 0, ok: true });
+  const desk = { id: 'desk', sessionId: 'S', title: 'desk', status: 'idle', tree: [], queue: [], ask: null, snap: C.snap };
+  const screens = (c: FakeConn) => c.lines().filter((l) => l.includes('"op":"setScreen"'));
+  conns[0]!.say({ push: 'snapshot', snapshot: { conversations: [desk] } });
+  conns[0]!.say({ push: 'event', event: { type: 'rows', id: 'desk', rows: [{ role: 'user', content: 'hi' }] } });
+  const board = [{ label: 'Board', text: 'cursor on ABC-12' }];
+  client.setScreen('desk', board);
+  await waitUntil(() => screens(conns[0]!).length === 1, 2_000, 'the upload');
+  const held = client.draw('desk');
+  expect(held.messages).toHaveLength(1);
+
+  // The conversation is gone from the brain and opens again.
+  conns[0]!.say({ push: 'snapshot', snapshot: { conversations: [] } });
+  conns[0]!.say({ push: 'snapshot', snapshot: { conversations: [desk] } });
+  const back = client.draw('desk');
+  expect(back.messages).toEqual([]); // the transcript is the brain's to send again
+  expect(back).not.toBe(held); // what the draw shows moved: a new screen object
+  // The brain kept no screen for a conversation it dropped: the upload goes again.
+  client.setScreen('desk', board);
+  await waitUntil(() => screens(conns[0]!).length === 2, 2_000, 'the re-upload');
+  conns[0]!.say({ push: 'event', event: { type: 'rows', id: 'desk', rows: [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'again' }] } });
+  expect(client.draw('desk').messages).toHaveLength(2);
+});
+
 test('the context read refuses an answer that carries no reading', async () => {
   const { conns, connect } = wire();
   const client = new SocketBrainClient('sock', connect);
