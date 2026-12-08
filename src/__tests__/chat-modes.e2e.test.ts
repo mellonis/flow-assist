@@ -2,8 +2,9 @@
 // the plugin's screen, which is laid out in what remains; Ctrl+] moves the keyboard
 // between the two, taken by the host before any plugin; the collapse key (Ctrl+\) and
 // Esc Esc fold the panel away, its turn's status going to the plugin's bottom row.
-// `/mode window` is the window over the screen, `/mode full` the whole terminal, and an
-// old `fullscreen: true` reads as full.
+// `/mode panel` docks the chat beside the plugin's screen, `/mode full` gives it the
+// whole terminal (a plugin's screen up keeps its share either way), and an old
+// `fullscreen: true` reads as full.
 import { afterEach, expect, test } from 'bun:test';
 import { TestBackend } from '@flowtty/core/testing';
 import { ScriptedModel, bootApp, settle, settleUntil } from './helpers/scripted';
@@ -384,32 +385,32 @@ test('a question that does not fit the panel takes the terminal until it is answ
 // wherever on screen it is centered.
 const helpModals = (ui: UI) => (ui.backend.lastFrame.match(/╭─ Help/g) ?? []).length;
 
-// `:help` is ONE modal in every chat mode (the help is a single window, whatever the
-// chat does with it). Docked (`panel`) the chat holds only its panel and the host's own
-// modal is fully visible beside it — the chat's copy of the render over its panel must
-// not be drawn there. In `window` and `full` the chat covers the screen and the one
-// modal a person sees is that copy over the chat, the host's underneath it still.
-test('`:help` with a docked chat is one Help modal, in panel and — moved over the screen — in window and full', async () => {
-  const g = guest({ take: ['z'] });
-  const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: 'panel' });
+// `:help` is ONE modal wherever it opens. Docked (`panel`) the chat holds only its panel
+// and the host's own modal is fully visible beside it — the chat's copy of the render
+// over its panel must not be drawn there: that would make two. With the chat over the
+// whole terminal the host's own help opens underneath the chat, so the chat draws the
+// same render over itself — were that copy absent, the frame would carry none.
+test('`:help` is one Help modal — the host\'s own beside a docked chat, the chat\'s own copy over the whole terminal', async () => {
+  let up = true;
+  const g = guest({ on: () => up, take: ['z'] });
+  const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: 'full' });
   await ui.press('F');
-  // The plugin's side takes the keys: `:` opens the host's command line from there.
+  // The board is up, so the terminal divides: the plugin's side takes the keys (its
+  // handler outranks the modal's catch-all) and `:` opens the host's command line there.
   await press(ui, CTRL_RIGHT_BRACKET);
   await ui.press(':');
   await ui.type('help');
   await ui.press('return');
   await settle();
-  // Panel: ONE. Two today — the host's modal beside the chat, and a second, narrower
-  // copy of it over the chat's panel.
+  // Docked: ONE — the host's modal on the plugin's side. Drawing the chat's copy of the
+  // render here too would make two.
   expect(helpModals(ui)).toBe(1);
-  // The modal carries into the other modes over the chat: Ctrl+] gives the chat the
-  // keys (its handler outranks the modal's catch-all) and `/mode` moves it, the help
-  // staying up. In both the ONE modal is the chat's copy over the chat — were it not
-  // drawn, the host's would sit hidden under the chat and the count would be 0.
-  await press(ui, CTRL_RIGHT_BRACKET);
-  await command(ui, '/mode window');
-  expect(helpModals(ui)).toBe(1);
-  await command(ui, '/mode full');
+  // The board goes down and the chat takes the terminal, the help still up. The one
+  // modal here is the chat's copy over the chat — the host's own sits under it, the same
+  // frame, pixel for pixel.
+  up = false;
+  g.host().notify();
+  await settle();
   expect(helpModals(ui)).toBe(1);
   ui.app.unmount();
 });
@@ -738,8 +739,8 @@ class ResizableBackend extends TestBackend {
 }
 
 // Too small for the panel's least and the plugin's (its title bar, its footer and one
-// row of its own), a docked chat is drawn as a window — for that size only: the config
-// still says panel, and a terminal grown back docks it again.
+// row of its own), the chat has the terminal — for that size only: the config still
+// says panel, and a terminal grown back docks it again.
 test.each([16, 12])('a panel on a %i-row terminal gives the chat the terminal; the plugin\'s side keeps its whole screen', async (height) => {
   const g = guest({ take: ['z'] });
   const ui = await bootApp(new ScriptedModel(), 100, height, g.make as never, {}, { chatMode: 'panel' });
@@ -1020,8 +1021,8 @@ test('chatFocus bound to a letter keeps Ctrl+]: the letter still types', async (
 });
 
 // The `:` line owns the keyboard while it is open: Ctrl+] and the collapse key are
-// not taken from it — in a window, the chat would open over the line and what was
-// typed would go into a line nobody sees.
+// not taken from it — a chat taking the terminal draws itself over the line, and what
+// was typed would go into a line nobody sees.
 test.each(['full', 'panel'] as const)('with the : line open, Ctrl+] and Ctrl+\\ leave it alone (%s)', async (mode) => {
   const g = guest();
   const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: mode });
