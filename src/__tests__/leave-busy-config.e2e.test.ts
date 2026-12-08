@@ -48,7 +48,10 @@ async function leftSettingsAsk() {
   const aSub = model.when((req) => firstUser(req).includes('session A question'));
   aSub.script([{ hold: true }, { tool: 'datetime', args: {} }], [{ text: 'A done.' }]);
   model.script([{ text: 'B answer.' }], [{ text: 'B again.' }]);
-  const ui = await bootApp(model, 120, 34, undefined, { sessions: { dir } }, { toastMs: 10_000 });
+  // Docked on the right on a wide terminal: a chat with the whole terminal covers the line
+  // a toast draws on, and the y/n's waiting notice is read on it. The terminal runs wide so
+  // the panel keeps the notice and the question on one line each.
+  const ui = await bootApp(model, 220, 34, undefined, { sessions: { dir }, plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 60 } } } }, { toastMs: 10_000 });
   await ui.press('F');
   await ask(ui, 'session A question');
   await settleUntil(() => aSub.held);
