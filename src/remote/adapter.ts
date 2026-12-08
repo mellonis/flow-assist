@@ -353,29 +353,50 @@ export async function remotePlugin(opts: RemotePluginOpts): Promise<Plugin> {
   }));
 
   // ── view renderers: a cache behind a placeholder ────────────────────────────
-  const rendered = new Map<string, ViewLine[]>();
+  // What the plugin answered for a view, the newest `RENDERED_KEEP` keys of it: a redraw
+  // costs no wire, and an answer goes when newer ones have taken its place — the plugin is
+  // asked again, in its own time, if that view comes back. `null` is a refusal: the
+  // plugin's answer outright, one that asking on every redraw would never change.
+  const RENDERED_KEEP = 100;
+  const answers = new Map<string, ViewLine[] | null>();
   const asked = new Set<string>();
   const viewRenderers: Record<string, ViewRenderer> = {};
+  const placeholder = (kind: string): ViewLine[] => [[{ text: `▸ ${kind}`, dim: true }]];
   const toViewLines = (lines: unknown): ViewLine[] => (Array.isArray(lines) ? lines.map((l) => (Array.isArray(l) ? l.filter((s): s is StyledSpan => !!s && typeof s === 'object' && typeof (s as StyledSpan).text === 'string').map((s) => ({ text: s.text, ...(s.color ? { color: s.color } : {}), ...(s.dim ? { dim: true } : {}), ...(s.bold ? { bold: true } : {}) })) : [])) : []);
+  const keep = (key: string, lines: ViewLine[] | null): void => {
+    answers.set(key, lines);
+    while (answers.size > RENDERED_KEEP) {
+      const oldest = answers.keys().next().value;
+      if (oldest === undefined) break;
+      answers.delete(oldest);
+    }
+  };
   const renderer = (kind: string): ViewRenderer => (data, ctx) => {
     const key = `${kind}\u0000${JSON.stringify(data)}\u0000${ctx.width}`;
-    const hit = rendered.get(key);
-    if (hit) return hit;
+    const hit = answers.get(key);
+    if (hit !== undefined) {
+      // The view being drawn is the live one: it holds its place against the drop.
+      answers.delete(key);
+      answers.set(key, hit);
+      return hit ?? placeholder(kind);
+    }
     if (!asked.has(key) && !stopped) {
       asked.add(key);
       peer.request('view.render', { kind, data, width: ctx.width }, VIEW_RENDER_TIMEOUT_MS).then((r) => {
-        rendered.set(key, toViewLines((r as { lines?: unknown } | null)?.lines));
+        asked.delete(key);
+        keep(key, toViewLines((r as { lines?: unknown } | null)?.lines));
         // The chat keeps a finished message's rows; this is what makes them miss.
         bumpViewRevision();
         notify();
       }, (e: unknown) => {
+        asked.delete(key);
         // A timeout is asked again on the next draw; a refusal (`-32601` and its kin) is
-        // the plugin's answer, and asking on every redraw would not change it.
-        if (!(e instanceof PeerError) || e.code === PeerError.TIMEOUT || e.code === PeerError.CLOSED) asked.delete(key);
+        // the plugin's answer and is kept like one.
+        if (e instanceof PeerError && e.code !== PeerError.TIMEOUT && e.code !== PeerError.CLOSED) keep(key, null);
         once(`view:${kind}`, `view.render ${kind}: ${message(e)}`);
       });
     }
-    return [[{ text: `▸ ${kind}`, dim: true }]];
+    return placeholder(kind);
   };
   for (const kind of kinds) viewRenderers[kind] = renderer(kind);
 

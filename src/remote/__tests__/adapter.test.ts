@@ -232,6 +232,34 @@ test('a view kind the plugin refuses to render is asked once, not on every draw'
   expect(asked).toBe(1);
 });
 
+// The answers a plugin's `view.render` gave are kept so a redraw costs no wire — and only
+// the newest of them: a day of views at a width per resize is thousands of laid-out
+// answers. What is older than the kept few is the plugin's to answer again when the view
+// comes back; what was answered a moment ago is on screen with no new ask.
+test('the render cache keeps the newest view answers and asks the plugin again for a dropped one', async () => {
+  const { transport, plugin } = fakeTransport();
+  hello(plugin);
+  let asked = 0;
+  plugin.onRequest('view.render', () => { asked++; return { lines: [[{ text: 'view' }]] }; });
+  const p = await remotePlugin({ manifest: { ...manifest, views: ['exercise'] }, transport, config: {}, make: makeFactory({}) });
+  const render = p.viewRenderers!.exercise! as (d: unknown, c: { width: number }) => unknown;
+  render({ n: 0 }, { width: 40 });
+  await tick();
+  expect(asked).toBe(1);
+  // Many other views, each its own key.
+  for (let n = 1; n <= 200; n++) render({ n }, { width: 40 });
+  await tick();
+  expect(asked).toBe(201);
+  // The first answer went when the newer ones came: the plugin is asked again …
+  render({ n: 0 }, { width: 40 });
+  await tick();
+  expect(asked).toBe(202);
+  // … and what it answered a moment ago is still an answer, not an ask.
+  render({ n: 200 }, { width: 40 });
+  await tick();
+  expect(asked).toBe(202);
+});
+
 test('a store write is told to the App\'s other remote plugins as their store event — never to the writer, never to another App', async () => {
   const { remotePlugin: loaderRemotePlugin } = await import('../index');
   const app = (store: Record<string, unknown>) => ({ ui: {}, host: { store, services: {}, notify: () => {}, config: {}, keys: {} } });
