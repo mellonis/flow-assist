@@ -1,8 +1,9 @@
 // The `peer` tool's verbs — `list` and `tell` (plan Task 1, "The peer tool — list and
 // tell"): the model names the project's sessions as the picker does, sends one a message,
 // and every refusal answers in the pinned words. A message reaches the delivery seam
-// (`sendToPeer`); its body here is a stub that throws `not delivered yet`, whose words
-// `tell` answers — a seam throw never becomes the tool's own error.
+// (`sendToPeer`), which lands it in the target as an honest row (its landing is pinned in
+// peer-delivery.rig.test.ts); a seam throw surfaces as `tell`'s answer text — never as
+// the tool's own error.
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -93,7 +94,12 @@ test('op tell: exact first, then unambiguous; a partial that fits both is the li
     [{ text: 'ok' }],
   );
   await rig.conv.send('talk to them');
-  expect(toolSaid(rig)).toBe(listing); // the partial fits both — the listing, not a silent pick
+  // The partial fits both — the listing, not a silent pick. Its states have moved on
+  // since the first listing: what the two sends landed made both sessions `done` (an
+  // answer nobody read), and the listing says so — the names are the same listing's.
+  const named = (s: string): string[] => s.split('\n').sort().map((l) => l.split(' · ')[0]!);
+  expect(named(toolSaid(rig))).toEqual(named(listing));
+  expect(toolSaid(rig)).toContain(' · done');
   expect(rig.conv.peerSendCount('X')).toBe(1); // exact `X` travelled to X …
   expect(rig.conv.peerSendCount('X (fork)')).toBe(1); // … and `X (fork)` to the fork
 });
@@ -111,7 +117,7 @@ test('op tell: the caller itself is refused', async () => {
 
 // (e) The spin cap: `PEER_SEND_MAX` messages to one session in one turn; the ninth is
 // refused in the pinned words. The next turn starts clean — and a send that reaches the
-// seam answers the stub's own words (`not delivered yet`), never thrown at the tool.
+// seam answers the tool's own delivery line (`told «X»`), never thrown at the tool.
 test('op tell: the ninth message in one turn is refused, the next turn starts clean', async () => {
   const model = new ScriptedModel();
   const rig = conversationRig(model, { inbox: true, ai: { backgroundFollowUp: false } });
@@ -125,7 +131,7 @@ test('op tell: the ninth message in one turn is refused, the next turn starts cl
   expect(rig.conv.peerSendCount('X')).toBe(8); // the refused one went nowhere
   scriptOp(model, 'tell', { target: 'X', text: 'again' });
   await rig.conv.send('once more');
-  expect(toolSaid(rig)).toBe('not delivered yet');
+  expect(toolSaid(rig)).toBe('told «X»');
 });
 
 // (f) A HELD target (another process owns its lock) takes no message — and its session

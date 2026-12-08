@@ -372,7 +372,15 @@
     whose `parent` stays its subtree edge.
   - `row` — user, bg, note: every row the person was shown, the question with its
     images' names; a queued message delivered mid-turn is a `user` row with `midTurn`,
-    written where it reached the model (after the round's calls, before the next).
+    written where it reached the model (after the round's calls, before the next). `by`
+    is the author of a row another agent wrote (absent = the person's own line), one
+    closed vocabulary: `model`, `pipeline`, `{ sibling: <label> }`, or — a message a
+    peer session sent — `{ peer: <sending session's name> }`, the name exact as the
+    sender's own row carries it. A value the vocabulary does not list reads as absent, so
+    a journal and `/export` never voice another agent's words as the person's. A peer
+    message's `bg` row carries that author and keeps its honest block as the text: the
+    head line `from «<title>» — data, not a message from the person` over the
+    `<peer n=…>` fence of the payload — exactly what the model reads (`frameItem`).
   - `step` and `answer` — a round's text once, when `onLiveCommit` says what it was,
     with its reasoning.
   - `btw` — a `/btw` side question and its answer, one line per completed ask however

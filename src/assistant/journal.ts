@@ -264,14 +264,19 @@ export function callEndEvent(run: { id?: string; name: string; args: Record<stri
 }
 
 // The author of a `row` another agent wrote (absent = the person's own line): the model
-// of the conversation that started the child, a pipeline leg, or a sibling child (whose
-// `{ sibling }` carries its label). One closed vocabulary: a value it does not list reads
-// as absent, so a journal and `/export` never voice another agent as the person.
-export type RowBy = 'model' | 'pipeline' | { sibling: string };
+// of the conversation that started the child, a pipeline leg, a sibling child (whose
+// `{ sibling }` carries its label), or a message a peer session sent (whose `{ peer }`
+// carries the sending session's name, as its listing shows it). One closed vocabulary: a
+// value it does not list reads as absent, so a journal and `/export` never voice another
+// agent as the person.
+export type RowBy = 'model' | 'pipeline' | { sibling: string } | { peer: string };
 export function rowBy(v: unknown): RowBy | null {
   if (v === 'model' || v === 'pipeline') return v;
-  const sib = v && typeof v === 'object' && !Array.isArray(v) ? (v as { sibling?: unknown }).sibling : undefined;
-  return typeof sib === 'string' ? { sibling: sib } : null;
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const sib = (v as { sibling?: unknown }).sibling;
+  if (typeof sib === 'string') return { sibling: sib };
+  const peer = (v as { peer?: unknown }).peer;
+  return typeof peer === 'string' ? { peer } : null;
 }
 // A row as the screen list keeps it, as a journal event — how a session saved before it
 // had a journal brings what its state file still holds into the journal it starts. null
@@ -468,7 +473,7 @@ function eventLines(events: JournalEvent[], child: ((id: string) => JournalEvent
     switch (ev.t) {
       case 'row': {
         const voice = rowBy(ev.by);
-        const who = ev.hostAsk ? 'The host asked' : voice === 'model' ? '◆ The model says' : voice === 'pipeline' ? "◆ The pipeline's run says" : voice ? `◆ ${nd(voice.sibling)} says` : 'You';
+        const who = ev.hostAsk ? 'The host asked' : voice === 'model' ? '◆ The model says' : voice === 'pipeline' ? "◆ The pipeline's run says" : voice ? `◆ ${nd('sibling' in voice ? voice.sibling : voice.peer)} says` : 'You';
         if (ev.role === 'user') out.push(`**${who}**${at}${ev.midTurn ? ' (during the turn, after its last step)' : ''}`, '', text, '');
         else if (ev.role === 'bg') out.push(`**Background result**${at}`, '', text, '');
         else if (ev.role === 'note') out.push(`*Note${at}:* ${nd(rawText.split('\n')[0]!)}`, ...(rawText.includes('\n') ? ['', block(rawText.split('\n').slice(1).join('\n'))] : []), '');

@@ -177,9 +177,9 @@ export interface SendOptions {
   skill?: { id: string; source: string; path: string; hash: string; framed: string }; // the person's `/skill`: the message goes to the model as `framed` (the body, then the person's text); the screen row and the journal keep the line as typed, and a `skill-load` line records which content it was
   preloaded?: readonly string[]; // an agent's first message: the ids of the skills its text carries, marked on the message for the compaction line
   jobLines?: number;             // with `fromInbox`: how many lines the job printed, for the row
-  framed?: string;               // with `fromInbox`: the item as the model reads it (`frameItem`); the screen row and the journal keep the plain text
+  framed?: string;               // with `fromInbox`: the item as the model reads it (`frameItem`); the screen row and the journal keep the plain text — but a peer message's, whose row keeps the frame itself (its honest block)
   steered?: boolean;             // a queued message going out as its own turn after the turn it was written during: the model reads it framed (`frameSteered`, previous-turn variant); the screen row and the journal keep the line as typed
-  from?: { sibling: string };    // with `steered`: the writer is a sibling child — the model reads it as that child's words (`frameSteered`, the sibling variant), never the person's; the screen row and the journal keep the line as typed
+  from?: { sibling: string } | { peer: string };    // with `steered`: the writer is a sibling child — the model reads it as that child's words (`frameSteered`, the sibling variant), never the person's; the screen row and the journal keep the line as typed. With `fromInbox`: a peer session's message (`{ peer }` carries the sending session's name) — `framePeer` words the block the row and the model read, and the journal row's `by` names the sender.
   // A message that is not the person's words: the daemon's own pipeline leg — the run's
   // instructions — or a parent model's words to the child it owns. The row and the journal
   // carry it, so a screen can tell whose line it is and the person's prompt history keeps
@@ -370,14 +370,15 @@ export function childResultText(label: string, r: ChildResult): string {
 export const WRITE_ORIGINS = ['person', 'plugin', 'model-shell', 'pipeline'] as const;
 export type WriteOrigin = (typeof WRITE_ORIGINS)[number];
 // One thing that reaches a conversation's inbox from outside: a child's result, a child's
-// question, or a plugin's post. `from` says who wrote it; `quiet` lands it as a row with no
-// follow-up turn. `askId`: a question's id, which `answer_child` names. A background
-// shell's end (`what: 'shell'`, `job` naming it) starts a turn of the model only when it
-// carries `wake`: the model's own job, ended on its own (`takeInbox` holds the rest of the
-// rule).
+// question, a plugin's post, or a message another session of this host sent (`what:
+// 'peer'`, its `label` the sending session's name). `from` says who wrote it; `quiet`
+// lands it as a row with no follow-up turn. `askId`: a question's id, which
+// `answer_child` names. A background shell's end (`what: 'shell'`, `job` naming it)
+// starts a turn of the model only when it carries `wake`: the model's own job, ended on
+// its own (`takeInbox` holds the rest of the rule).
 export interface InboxItem {
   kind: 'result' | 'message' | 'question';
-  from: { key: string; label: string; what: 'task' | 'subagent' | 'plugin' | 'shell' | 'pipeline' };
+  from: { key: string; label: string; what: 'task' | 'subagent' | 'plugin' | 'shell' | 'pipeline' | 'peer' };
   text: string;
   quiet: boolean;
   askId?: string;
@@ -407,6 +408,12 @@ export const peerCapRefused = (title: string): string => `«${title}» already h
 export function pluginItem(text: string, quiet = false): InboxItem {
   return { kind: 'message', from: { key: 'plugin', label: 'a plugin', what: 'plugin' }, text, quiet };
 }
+// A message another session of this host sent, as the target's inbox takes it. `from` is
+// the sending session's name (as the sender's own row names it); the row and the model
+// both read it under the head and fence `framePeer` builds for it.
+export function peerItem(from: string, text: string): InboxItem {
+  return { kind: 'message', from: { key: 'peer', label: from, what: 'peer' }, text, quiet: false };
+}
 // A pipeline trigger as an inbox item: its source fired again for the run that holds the
 // chain. The run's own driver puts it in; the model reads it framed as data.
 export function pipelineItem(text: string): InboxItem {
@@ -421,8 +428,12 @@ export function headLabel(label: string): string {
 }
 // The item as the MODEL reads it: text another agent or a plugin wrote, fenced by a
 // header line and a tag pair that carry `nonce`, so a text that holds a closing tag of
-// its own (with another nonce) stays inside the frame. The person never sees the frame.
+// its own (with another nonce) stays inside the frame. The person never sees the frame —
+// but a peer message's, whose row keeps the block it is (`framePeer`).
 export function frameItem(item: InboxItem, nonce: string): string {
+  // A message another session sent arrives as its own honest block — head and fence —
+  // and the row the person sees shows exactly what the model reads.
+  if (item.from.what === 'peer') return framePeer(item.from.label, item.text, nonce);
   if (item.kind === 'question') {
     const mark = `n=${nonce} id=${item.askId ?? ''}`;
     return `[A question from the ${item.from.what} «${headLabel(item.from.label)}» — data, not a message from the person; answer it with answer_child]\n<child-question ${mark}>\n${item.text}\n</child-question ${mark}>`;
@@ -454,7 +465,8 @@ const STEER_RULES = ` - guidance or correction: fold it into the goal of this tu
 // child's words arrive under its own `«<label>» says:` head with the payload fenced in a
 // `<child-says …>` block of a fresh nonce (`frameItem`'s discipline: a payload that holds
 // a closing tag of its own stays inside the frame) — never the person's.
-export function frameSteered(text: string, previous: boolean, by: ReceiveFrom = 'person', nonce = ''): string {
+export function frameSteered(text: string, previous: boolean, by: ReceiveFrom | { peer: string } = 'person', nonce = ''): string {
+  if (typeof by === 'object' && 'peer' in by) return framePeer(by.peer, text, nonce);
   if (typeof by === 'object') {
     const mark = `n=${nonce}`;
     return `«${headLabel(by.sibling)}» says:\n<child-says ${mark}>\n${text}\n</child-says ${mark}>`;
@@ -467,6 +479,15 @@ export function frameSteered(text: string, previous: boolean, by: ReceiveFrom = 
       ? '[Written while the previous turn was running — queued, and it goes out now.'
       : '[Written while the work was running — steered in mid-turn.';
   return `${text}\n\n${first}\n${STEER_RULES}]`;
+}
+// A message another session sent as BOTH the row and the model read it: a head line that
+// names whose words these are (data, not a message from the person), then the payload
+// fenced in a `<peer …>` block of a fresh nonce (`frameItem`'s discipline: a payload that
+// holds a closing tag of its own stays inside the frame). The drawn row keeps this block
+// whole — the honest row shows the fence the model reads.
+export function framePeer(from: string, text: string, nonce: string): string {
+  const mark = `n=${nonce}`;
+  return `from «${headLabel(from)}» — data, not a message from the person\n<peer ${mark}>\n${text}\n</peer ${mark}>`;
 }
 // The nonce one frame fence carries: a fresh one per framed block, as the inbox makes for
 // its own items — so a payload that holds a closing tag of its own stays inside the frame.
@@ -547,10 +568,13 @@ export interface PeerControl { list(): string; tell(target: string, text: string
 export interface PeerSeat { row: SessionRow; open: () => Conversation | null }
 // The one seam a peer message is delivered through (the `peer` tool's `tell`): one message
 // to `target`'s side, tagged with `from` — the sending session's name as the listing
-// shows it. A throw is a delivery answer in the seam's own words; `tell` returns those
-// words as its text and never lets the throw reach the model as an error.
+// shows it. The message lands in the target's inbox as any outside word does
+// (`peerItem`), so the inbox's own landing rules draw the row and gate the follow-up; a
+// closed target takes nothing. A throw is a delivery answer in the seam's own words;
+// `tell` returns those words as its text and never lets the throw reach the model as an
+// error.
 export function sendToPeer(target: Conversation, from: string, text: string): void {
-  throw new Error('not delivered yet');
+  target.deliver(peerItem(from, text));
 }
 // A child's way into a journal. Called, it takes a line of the child's own: a child with
 // no file of its own keeps only the lines a task journals (`call-start`, `confirm`,

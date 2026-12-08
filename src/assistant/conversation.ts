@@ -2234,9 +2234,18 @@ export class Conversation {
   // unread count and one alert. `keepLast` leaves the last item to `send`, which
   // draws it as the follow-up turn's message. Returns what it took.
   // The screen and the journal keep an item's plain text; the model's history keeps it
-  // framed (`frameItem`).
-  landInbox(keepLast = false): Array<{ text: string; framed: string; jobLines?: number }> {
-    const taken = this.inbox.map((i) => ({ text: i.text, framed: frameItem(i, i.nonce), ...(i.job?.lines != null ? { jobLines: i.job.lines } : {}) }));
+  // framed (`frameItem`) — but a peer message, whose row is its own honest block (the
+  // head and the fence the model reads: `framePeer`).
+  landInbox(keepLast = false): Array<{ text: string; framed: string; jobLines?: number; from?: { peer: string } }> {
+    const taken = this.inbox.map((i) => {
+      const framed = frameItem(i, i.nonce);
+      return {
+        text: i.from.what === 'peer' ? framed : i.text,
+        framed,
+        ...(i.job?.lines != null ? { jobLines: i.job.lines } : {}),
+        ...(i.from.what === 'peer' ? { from: { peer: i.from.label } } : {}),
+      };
+    });
     const items = taken.map((i) => i.text);
     if (!items.length) return [];
     for (const i of this.inbox) if (i.kind === 'question' && i.askId && openAsks.has(i.askId)) this.readAsks.push(i.askId);
@@ -2248,8 +2257,10 @@ export class Conversation {
     this.clearInbox();
     const rows = keepLast ? taken.slice(0, -1) : taken;
     if (rows.length) {
-      for (const q of rows) this.journal({ t: 'row', role: 'bg', text: q.text });
-      this.setRows((cur) => [...cur, ...rows.map((q): ChatMsg => ({ role: 'bg', content: q.text, ...(q.jobLines != null ? { jobLines: q.jobLines } : {}) }))]);
+      // The author rides the row event (`by`, absent = the person's own line): a peer
+      // message names the sending session, exactly as its listing shows it.
+      for (const q of rows) this.journal({ t: 'row', role: 'bg', text: q.text, ...(q.from ? { by: q.from } : {}) });
+      this.setRows((cur) => [...cur, ...rows.map((q): ChatMsg => ({ role: 'bg', content: q.text, ...(q.from ? { from: q.from } : {}), ...(q.jobLines != null ? { jobLines: q.jobLines } : {}) }))]);
       this.api = [...this.api, ...rows.map((q): ChatMessage => ({ role: 'bg', content: q.framed }))];
       // A result is read like an answer: `done` in the picker until a chat shows it.
       const at = new Date().toISOString();
@@ -2360,7 +2371,12 @@ export class Conversation {
     if (!this.inbox.length) { this.clearInbox(); return false; }
     if (this.inboxHeld()) return false;
     if (this.kind === 'subagent' && (this.spawnedBy ?? 'model') === 'person' && !this.idleNow && !atEnd) return false;
-    const followUp = (this.deps.config().ai as { backgroundFollowUp?: unknown } | undefined)?.backgroundFollowUp !== false;
+    const ai = this.deps.config().ai as { backgroundFollowUp?: unknown; peerFollowUp?: unknown } | undefined;
+    const followUp = ai?.backgroundFollowUp !== false;
+    // A peer message reads its own knob beside `ai.backgroundFollowUp`, the same `!== false`
+    // default semantics; unset it follows `ai.backgroundFollowUp`'s value. One waist read:
+    // only where peer landings decide (`starts` and the gate below).
+    const peerFollowUp = ai?.peerFollowUp !== undefined ? ai.peerFollowUp !== false : followUp;
     // A pipeline trigger always wakes a pipeline run — the trigger is the work, and a run
     // that took it as a row would wait forever for a turn that never comes. It starts its
     // turn whatever `ai.backgroundFollowUp` says and though nobody draws the run; every
@@ -2373,11 +2389,18 @@ export class Conversation {
     // An item that cannot start a turn lands as a row: a quiet one, and the end of a
     // background shell that may not wake the model now (`mayWake`).
     const may = this.mayWake();
-    const starts = (i: InboxItem): boolean => !i.quiet && (i.from.what !== 'shell' || (i.wake === true && may));
+    // A peer message starts a turn by its own knob (`ai.peerFollowUp`); a quiet one
+    // never starts, and a shell's end only its own `wake` may.
+    const starts = (i: InboxItem): boolean =>
+      !i.quiet && (i.from.what === 'peer' ? peerFollowUp : i.from.what !== 'shell' || (i.wake === true && may));
     const idle = this.inbox.filter((i) => !starts(i));
     if (idle.length && idle.length < this.inbox.length) this.inbox = [...idle, ...this.inbox.filter(starts)];
     const shellEnds = this.inbox.filter((i) => i.from.what === 'shell' && i.wake === true && !i.quiet);
-    const turn = mode === 'turn' && (followUp || trigger) && (!this.headless || trigger) && idle.length < this.inbox.length;
+    // The batch may spend a turn when at least one item it would send is on its kind's own
+    // knob: a pipeline trigger always (it is the work the run exists for), a peer message
+    // `ai.peerFollowUp`, the rest `ai.backgroundFollowUp`.
+    const mayFollow = (i: InboxItem): boolean => i.from.what === 'pipeline' || (i.from.what === 'peer' ? peerFollowUp : followUp);
+    const turn = mode === 'turn' && (!this.headless || trigger) && idle.length < this.inbox.length && this.inbox.some((i) => starts(i) && mayFollow(i));
     // A turn driven by the ends of the model's own shells alone is a woken turn: it counts
     // until the person writes, and the person is told. At the cap the end only lands, and
     // the person is told that instead.
@@ -2407,7 +2430,7 @@ export class Conversation {
     if (woken) this.wakeRun++;
     if (!turn) { this.landInbox(); this.settleReadAsks(); return false; }
     const last = this.landInbox(true).at(-1)!;
-    const options: SendOptions = { fromInbox: true, framed: last.framed, ...(last.jobLines != null ? { jobLines: last.jobLines } : {}) };
+    const options: SendOptions = { fromInbox: true, framed: last.framed, ...(last.from ? { from: last.from } : {}), ...(last.jobLines != null ? { jobLines: last.jobLines } : {}) };
     if (this.staying && this.resume) {
       this.idleNow = false;
       this.parent?.treeChanged(this.parent);
