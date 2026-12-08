@@ -66,7 +66,7 @@ test('a turn started before the plugin joined sends its tools from the next roun
     [{ hold: true }, { tool: 'datetime', args: {} }],
     [{ text: 'done' }],
   );
-  const { fake, ui } = await boot(model, 'window');
+  const { fake, ui } = await boot(model, 'full');
   await ui.press('F');
   await ui.type('look it up');
   await ui.press('return');

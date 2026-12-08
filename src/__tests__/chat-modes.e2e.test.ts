@@ -1022,7 +1022,7 @@ test('chatFocus bound to a letter keeps Ctrl+]: the letter still types', async (
 // The `:` line owns the keyboard while it is open: Ctrl+] and the collapse key are
 // not taken from it — in a window, the chat would open over the line and what was
 // typed would go into a line nobody sees.
-test.each(['window', 'panel'] as const)('with the : line open, Ctrl+] and Ctrl+\\ leave it alone (%s)', async (mode) => {
+test.each(['full', 'panel'] as const)('with the : line open, Ctrl+] and Ctrl+\\ leave it alone (%s)', async (mode) => {
   const g = guest();
   const ui = await bootApp(new ScriptedModel(), 160, 40, g.make as never, {}, { chatMode: mode });
   await ui.press(':');
