@@ -2,7 +2,7 @@
 
 Date: 2026-12-08
 Size: small change (one tool, delivery through the existing inbox) — short design.
-Approved so far: the approach (a), auto-work delivery, picked by the person on 2026-12-08.
+Approved by the person on 2026-12-08 (approach (a) and this short design).
 
 ## Intent and why
 
