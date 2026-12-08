@@ -43,7 +43,10 @@ async function pick(ui: UI, text: string) {
 }
 
 // A holds its turn (one request, then the answer); `/new` leaves it for B, which answers.
-async function leftHeld(last: Parameters<ScriptedModel['script']>[0][], width = 100) {
+// `docked` boots the chat docked on the right of a terminal 60 columns wider — the chat
+// keeps the area its rows use, and the toast line a test reads survives beside it (a
+// chat with the whole terminal covers that line).
+async function leftHeld(last: Parameters<ScriptedModel['script']>[0][], width = 100, docked = false) {
   const dir = dirOf();
   const model = new ScriptedModel();
   const aSub = model.when((req) => firstUser(req).includes('session A question'));
@@ -52,7 +55,7 @@ async function leftHeld(last: Parameters<ScriptedModel['script']>[0][], width = 
   bSub.script([{ text: 'B answer.' }]);
   const cSub = model.when((req) => firstUser(req).includes('session C question'));
   cSub.script([{ hold: true }, { text: 'C answer.' }]);
-  const ui = await bootApp(model, width, 28, undefined, { sessions: { dir } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, docked ? width + 60 : width, 28, undefined, { sessions: { dir }, ...(docked ? { plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 80 } } } } : {}) }, { toastMs: 10_000 });
   await ui.press('F');
   await ask(ui, 'session A question');
   await settleUntil(() => aSub.held && !!saved(dir, 'session A question'));
@@ -84,7 +87,8 @@ test('a session left on a y/n shows ⏸ 1 on the other session\'s hint row; answ
 });
 
 test('a session left that finishes shows ● 1 and a toast but no alert; opened it is gone, and stays gone once left again', async () => {
-  const { dir, ui, aSub, idA } = await leftHeld([[{ hold: true }, { text: 'A final answer.' }]]);
+  // Docked: this reads the toast the finishing session raises.
+  const { dir, ui, aSub, idA } = await leftHeld([[{ hold: true }, { text: 'A final answer.' }]], 100, true);
   let toast = false;
   aSub.release();
   await settleUntil(() => { if (frameOf(ui).includes('finished — its answer is unread')) toast = true; return toast && !fs.existsSync(lockOf(dir, idA)); });
