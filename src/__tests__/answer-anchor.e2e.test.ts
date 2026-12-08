@@ -18,13 +18,13 @@ const turnOver = (ui: { backend: { lastFrame: string } }) =>
 const items = (prefix: string, from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, i) => `- ${prefix} ${String(from + i).padStart(2, '0')}`).join('\n');
 
-// 35 terminal rows leave the chat window's conversation 19 rows — the transcript gives
-// one row to the "where it is" note at its top.
-const ROWS = 35;
+// 28 terminal rows leave the chat's conversation 19 rows — the frame's borders and
+// padding, the "where it is" note and the rows around the field take the rest.
+const ROWS = 28;
 
 const CONVERSATION_ROWS = 19;
 
-// The conversation's lines, top to bottom: under the window's top border and its
+// The conversation's lines, top to bottom: under the frame's top border and its
 // padding row and the where note, above the status or hint line, the field and the rows
 // around them.
 function conversation(frame: string): string[] {
@@ -150,7 +150,7 @@ test('the chat opened again mid-answer follows the end it opens at', async () =>
   await ui.press('pagedown');
   await ui.press('pagedown');
   expect(ui.backend.lastFrame).toContain('answer line 25');
-  // Ctrl+] closes the window and opens it again: the conversation is mounted anew, at
+  // Ctrl+] closes the chat and opens it again: the conversation is mounted anew, at
   // its end, with the answer's first line long above it.
   ui.backend.press({ name: ']', ctrl: true });
   await settle();
