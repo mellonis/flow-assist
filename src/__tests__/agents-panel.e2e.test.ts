@@ -24,7 +24,12 @@ const BLOCK = 'Confirm write: run_command';
 const boards = (make: any) => [make('boards', { name: 'boards', keycaps: () => ['c card'], components: { view: (api: any) => function View() { return api.ui.h(api.ui.Text, null, 'BOARD-SURFACE'); } } })];
 
 // A booted chat with one scripted child per mark. `hold`: the child waits before it acts;
-// `writes`: it then asks for a write, else it just answers.
+// `writes`: it then asks for a write, else it just answers. The chat docks on the right of
+// a terminal 60 columns wider: the `/agents` panel draws in the chat's place, and its
+// rows need the width for a stop question to stand whole (a narrow row's text column is
+// half the row and cuts it). The 60 columns on the left are the guest board's and the
+// line a toast draws on — a chat with the whole terminal covers that line, and these
+// tests read the notices there.
 async function boot(marks: { mark: string; writes?: boolean; script?: Turn[]; usage?: { prompt_tokens: number; completion_tokens: number } }[], opts: { main?: Turn[] } = {}) {
   clock.t = 10_000;
   askClock.now = () => clock.t;
@@ -39,7 +44,7 @@ async function boot(marks: { mark: string; writes?: boolean; script?: Turn[]; us
     return child;
   });
   if (opts.main) model.script(...opts.main);
-  const ui = await bootApp(model, 140, 34, boards as never, { sessions: { dir: sessions }, shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 200, 34, boards as never, { sessions: { dir: sessions }, shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false }, plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 80 } } } }, { toastMs: 10_000 });
   await ui.press('F');
   return { children, ui, model, root, sessions };
 }
@@ -312,8 +317,11 @@ test('a click in /agents after ↑/↓ puts the cursor on the clicked row', asyn
   await settleUntil(() => panelOpen(ui) && frameOf(ui).includes('bbb-go'));
   await ui.press('down');
   const y = rowAt(ui, 'aaa-go');
-  ui.backend.mouse('down', 12, y);
-  ui.backend.mouse('up', 12, y);
+  // The click lands on the row itself: the name cell of `aaa-go`, where the panel
+  // draws it in its docked place on the right.
+  const x = rowsOf(ui)[y]!.indexOf('aaa-go');
+  ui.backend.mouse('down', x, y);
+  ui.backend.mouse('up', x, y);
   await settle(6);
   await ui.press('x');
   expect(frameOf(ui)).toContain('stop aaa-go? y yes · n no');
