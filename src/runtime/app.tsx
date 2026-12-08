@@ -1625,7 +1625,7 @@ export async function renderApp(
     // status line instead.
     const armed = chat?.open && !pluginFocused ? '' : (services as unknown as HostServices).armedHint;
     // Collapsed on the right, the chat's running turn says what it is doing here; so does
-    // a closed window's (or full chat's) y/n or question left waiting. A bottom panel
+    // a closed chat's y/n or question left waiting. A bottom panel
     // says it on its own strip.
     const status = chat && !chat.open && (dock ? dock.side === 'right' : true) && !armed && !toast.message ? chat.statusRow : null;
     const bottom = armed || toast.message || hints;

@@ -2295,7 +2295,7 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
 // ─── The pager ────────────────────────────────────────────────────────────────
 // A background shell's kept output is read here: that output alone, with a scroll of
 // its own, drawn in the conversation's place inside
-// the chat's own frame — so it is the same docked, as a window and full, and a docked
+// the chat's own frame — so it is the same wherever the chat is, and a docked
 // chat's pager leaves the plugin's screen beside it in view. The chat's title names
 // the shell, the pager's keys take the hint row, and the field is not drawn while it
 // is up. It draws the block's rows with the conversation's own renderer, so a drag
@@ -2757,7 +2757,7 @@ export function renderChatModal({
   // The open unassigned promises (the plan's own rows carry the item text; a promise
   // needs only its source here).
   promises?: PlanPromise[];
-  // Docked beside the plugin's screen (the `panel` mode): the window is the panel, laid
+  // Docked beside the plugin's screen: the chat is the panel, laid
   // out where the host put it — not an overlay — and its frame says whether it has the
   // keyboard (the accent colour) or the plugin has.
   docked?: boolean;
@@ -2765,7 +2765,8 @@ export function renderChatModal({
   wheel?: { current: ((up: boolean, count?: number) => void) | null };
   // Filled with what brings the conversation to its end (the `toEnd` key).
   toEnd?: { current: (() => void) | null };
-  // What a second Esc does to the chat: `close` the window, or `collapse` the panel.
+  // What a second Esc does to the chat: `close` where it has the terminal, `collapse`
+  // where it is a panel.
   escWord?: 'close' | 'collapse';
   // The numbers of the conversation's images: an `[Image #N]` in the field with one of
   // them behind it is an attachment, drawn in the accent colour. Typed by hand with
@@ -3185,7 +3186,7 @@ export function renderChatModal({
 
 // ─── The session picker (pure render) ─────────────────────────────────────────
 // `/sessions` in the chat's own frame, in the conversation's place — so it is the same
-// docked, as a window and full. One row per session, each ONE terminal line: the title
+// wherever the chat is. One row per session, each ONE terminal line: the title
 // (cut), whose it is, when it was last used, its size, how many messages. The state and
 // what a key does are src/assistant/session-picker.ts.
 const pickerField = (prompt: string, value: string, caret: number, m: Record<string, string | undefined>) => {
@@ -3334,8 +3335,8 @@ export function renderSessionPicker({ width, height, theme, picker, now = Date.n
 }
 
 // ─── A plugin command's panel (pure render) ────────────────────────────────────
-// `/mcp` and the like: a plugin's list in the chat's own frame — the same docked, as a
-// window and full, as the session picker. One row per item, each ONE terminal line: the
+// `/mcp` and the like: a plugin's list in the chat's own frame — the same wherever the
+// chat is, as the session picker. One row per item, each ONE terminal line: the
 // cursor mark, the text, the detail dim (or in its tone's colour) and cut first; a group
 // header row is dim throughout and no key runs on it. The notice under the list, then the
 // keys: the panel's own and the plugin's. The window look stands in the conversation's
@@ -3385,7 +3386,8 @@ export function renderCommandPanel({ width, height, theme, panel, error = null, 
   const strip = panel.look === 'bottom';
   const boxW = chatBoxWidth(width, fullscreen);
   // The chat's own box: a strip is its bottom sheet, so the strip's height is capped to
-  // the box's (a window is 82% of the area; full and docked are the area itself).
+  // the box's (a host modal's window is 82% of the area; the chat — docked or with the
+  // terminal — draws the area itself).
   const chatH = chatBoxHeight(height, fullscreen);
   const boxH = strip ? Math.min(STRIP_ROWS, chatH) : chatH;
   const m = theme?.chat ?? {};
@@ -4175,7 +4177,7 @@ export function errorBannerRows(error: string, width: number): string[] {
 // top padding, one row of conversation, the status row, the plan and the queue line when
 // they are up, the block — and the gaps between them. 0 when nothing is pending. The App
 // grows a
-// bottom panel to it, and draws the chat as a window while it is pending when even that
+// bottom panel to it, and gives the chat the terminal while it is pending when even that
 // would leave the plugin less than its least (src/runtime/panel-layout.ts).
 export function pendingChatRows({ width, question, confirm, notice = 0, watchNotice = false, todo, promises = [], queued = 0 }: {
   width: number;

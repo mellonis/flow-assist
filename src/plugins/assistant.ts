@@ -410,7 +410,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The room the chat has: its panel when docked, the terminal otherwise (the App
           // gives each side of the screen its own area).
           const { width, height } = host.useTerminalSize();
-          // Open: shown — a window, the whole terminal, or a panel expanded. A docked
+          // Open: shown — with the whole terminal, or as a panel expanded. A docked
           // chat that is not open is COLLAPSED: out of the way on the right (its turn's
           // status on the plugin's bottom row), one row at the bottom.
           const [open, setOpen] = ui.useState(false);
@@ -2149,15 +2149,17 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           ui.useEffect(() => {
             if (!diffOpen || !open || diffShownRef.current) return;
             // Said in the chat, not as a toast: a chat with the whole terminal covers the
-            // line a toast is drawn on, so it would answer `/diff` with nothing.
+            // line a toast is drawn on, so it would answer `/diff` with nothing. The
+            // terminal is the chat's only where nothing sits on the plugin's side (the
+            // give-way rule), so the way out names the condition, not the mode alone.
             void target().note(layout === 'panel'
-              ? 'no room for the diff panel here — /mode full'
+              ? 'no room for the diff panel here — /mode full with no plugin\'s screen up'
               : 'the terminal is too small for the diff panel');
           }, [diffOpen, open, layout]);
           // A tree that changes while the panel is open is read again: once a second, so a
           // write lands in the panel as it happens, and after every round of a turn.
-          // A panel nobody can see costs no git call: collapsed in panel mode or closed in
-          // window/full, the chat is not drawn and the interval rests. The 300 ms refresh a
+          // A panel nobody can see costs no git call: collapsed where it is a panel or
+          // closed where it has the terminal, the chat is not drawn and the interval rests. The 300 ms refresh a
           // turn's events ask for still keeps it warm, and opening or expanding the chat
           // starts the interval again.
           ui.useEffect(() => {
@@ -4247,9 +4249,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // What the collapsed panel says of the running turn — on the plugin's bottom row
           // (the App draws it there) or on the one row a bottom panel keeps. The key that
           // brings the panel back, from its binding.
-          // A y/n or a question left pending when the chat was closed says so in every
-          // mode — on the footer row in a window or the whole terminal too (Ctrl+] closes
-          // those, and the question must not be forgotten behind them).
+          // A y/n or a question left pending when the chat was closed says so wherever the
+          // chat was — on the footer row where it had the terminal too (Ctrl+] closes
+          // there, and the question must not be forgotten behind it).
           const focusCap = bindingGlyph(host.keys.chatFocus);
           const waiting = !open && !!snap.ask;
           const statusRow = !open && (layout === 'panel' || waiting)
@@ -4357,7 +4359,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return `no room for ${label}'s ${ask ? 'question' : 'y/n'}; /subagent stop ${label} declines it`;
           };
           // The rows a pending question or y/n needs at a panel's width (the App grows a
-          // bottom panel to it, or draws the chat as a window while it waits — see
+          // bottom panel to it, or gives the chat the terminal while it waits — see
           // `pendingChatRows`). Read from the refs: the App asks before this re-renders.
           const needRows = (w: number): number => {
             const asked = watchAskNow();
@@ -5515,8 +5517,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // pixel (the dim backdrop flags cells; two draws of it darken nothing twice).
           // Docked (`panel`) the chat's slot holds only its panel and the host's own help
           // is fully visible beside it — drawing this copy there would put a SECOND help
-          // window over the chat. So it is drawn only where the slot covers the screen:
-          // the window and the whole terminal (`layout`, src/runtime/panel-layout.ts).
+          // window over the chat. So it is drawn only where the slot covers the whole
+          // screen (`layout`, src/runtime/panel-layout.ts).
           const helpOpen = layout !== 'panel' && !!(host.store as { help?: { helpModal?: boolean } }).help?.helpModal;
           if (!diffFullDrawn && !helpOpen && !btwDialog) return chatNode;
           return ui.h(ui.Fragment, undefined,
