@@ -32,6 +32,10 @@ const journalOf = (sessions: string) => {
 };
 
 // A booted chat with one held child per mark, told apart by the prompt it was given.
+// Docked on the right of a terminal 60 columns wider: a chat with the whole terminal
+// covers the line a toast draws on, and these tests read the notices a close and a stop
+// toast there. The panel is clamped to 140 columns, so the chat keeps the area its rows
+// were written against.
 async function chatWith(marks: string[]) {
   const sessions = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-close-s-'));
   const model = new ScriptedModel();
@@ -40,7 +44,7 @@ async function chatWith(marks: string[]) {
     child.script([{ hold: true }, { text: `${mark} said it` }]);
     return child;
   });
-  const ui = await bootApp(model, 140, 34, undefined, { sessions: { dir: sessions }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 200, 34, undefined, { sessions: { dir: sessions }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false }, plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 80 } } } }, { toastMs: 10_000 });
   await ui.press('F');
   return { children, ui, sessions };
 }
@@ -87,7 +91,8 @@ test('/subagent close 2 ends a sleeping subagent: the listing reads `sleeping` b
 
 test('a node paused from the watch reads the end record when the close lands: the watch says `ended: closed`, never `ended: stopped`', async () => {
   // A task the model started (its own close may end it), held at its work; the person
-  // watches it from the work strip.
+  // watches it from the work strip. The chat docks as in `chatWith`, so its stop's toast
+  // is read too.
   const sessions = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-close-w-'));
   const model = new ScriptedModel();
   const task = model.when((req) => firstUser(req).includes('CLOE'));
@@ -96,7 +101,7 @@ test('a node paused from the watch reads the end record when the close lands: th
     [{ tool: 'subagent', args: { task: 'CLOE do it', label: 'cloe-do-it' } }, { text: 'started' }],
     [{ hold: true }, { tool: 'subagent', args: { op: 'close', target: 'cloe-do-it' } }, { text: 'kept its word' }],
   );
-  const ui = await bootApp(model, 140, 34, undefined, { sessions: { dir: sessions }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 200, 34, undefined, { sessions: { dir: sessions }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false }, plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 80 } } } }, { toastMs: 10_000 });
   await ui.press('F');
   await ask(ui, 'run it');
   await settleUntil(() => task.held);
