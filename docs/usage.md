@@ -1016,15 +1016,18 @@ A click on it, or End, brings you back, and it goes. End is also the field's own
 too — End moves the caret; at the very end of the draft, or with nothing typed, it
 jumps. `config set keys.toEnd <key>` moves it.
 
-## Where the chat sits: the panel, the window, the whole terminal
+## Where the chat sits: the panel and the whole terminal
 
 **The chat sits beside what you are looking at.** By default it is a panel docked to
 the right of a plugin's screen — a board and the conversation about it, both in view —
 and the plugin's screen is laid out in the rest, as on a smaller terminal. On a terminal
 under 120 columns the panel goes to the bottom by itself, and on one too short for both
-(under 19 rows) the chat is drawn as a window until the terminal grows again. A question
+(under 19 rows) the chat has the terminal until it grows again. The chat never covers a
+plugin's screen: even in `full` the terminal divides while one is up, and the chat is the
+panel for as long as it is there. A question
 or a y/n from the assistant is always shown whole: a bottom panel grows to fit it, and
-where that would squeeze the plugin's screen out, the chat is a window until you answer.
+where that would squeeze the plugin's screen out, the chat has the terminal until you
+answer.
 **Ctrl+]** moves the keyboard between the chat and the plugin; the side that has it is
 marked (the panel's frame, or the title bar, in the accent colour), and a click in
 either side gives it the keyboard too — even over the log or the help. The keyboard
@@ -1046,15 +1049,15 @@ keep you from the chat — and both can be moved (`config set keys.chatFocus <ke
 would be taken from every field, so it is refused (the log says so) and the default
 kept. They do nothing while the `:` line is open.
 
-`/mode window` puts the chat in a window over the screen instead, and Esc Esc closes
-it; `/mode full` gives it the whole terminal — code, tables and diffs get every
-column. A chat with the keys wears the accent frame — the window, the whole terminal,
-or a docked panel with them; a press outside a window's frame takes the window away,
-as Ctrl+] does there. `/mode panel` docks it again.
+`/mode full` gives the chat the whole terminal — code, tables and diffs get every
+column (with a plugin's screen up the terminal still divides: the chat never covers
+what is on it). A chat with the keys wears the accent frame — the whole terminal,
+or a docked panel with them. `/mode panel` docks it again.
 The choice is remembered:
 `/mode` saves it as `plugins.assistant.mode` (to `config.local.json`), so the chat
-opens that way next time — `config set plugins.assistant.mode window` (or `full`)
-does the same by hand. Where the panel goes and how big it is:
+opens that way next time — `config set plugins.assistant.mode full` (or `panel`)
+does the same by hand. A config that still says `window` here is read as `panel`.
+Where the panel goes and how big it is:
 `plugins.assistant.panel.side` (`right` or `bottom`) and
 `plugins.assistant.panel.size` (percent of the width on the right, 35 by default; of
 the height at the bottom, 40). A config that still says
@@ -1104,7 +1107,7 @@ named and not drawn. It refreshes while the panel is up, and only then.
 
 It is a view and nothing more: nothing on it reaches the model, the session or the
 journal, and the assistant never runs git to produce it. A docked chat too small to hold
-both says so — `/mode window` gives the panel the room.
+both says so — `/mode full` gives the panel the room.
 
 ## The model this conversation runs: `/model`
 
