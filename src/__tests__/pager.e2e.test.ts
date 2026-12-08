@@ -399,8 +399,10 @@ test('a long reasoning opens where it is: its first row under the pinned questio
 // The conversation is held, not drawn, under the pager: what arrives while it is up is
 // there when the pager closes, and the list is where it would have been had it been on
 // screen — a long answer anchored at its first line if it was following, on the same
-// rows if it was scrolled up.
-const LATE = Array.from({ length: 8 }, (_, i) => `Late line ${i + 1}.`).join('\n\n');
+// rows if it was scrolled up. Twelve paragraphs outgrow the reading pane of a chat that
+// fills the whole terminal, so the answer always has rows below the window wherever its
+// first line is anchored.
+const LATE = Array.from({ length: 12 }, (_, i) => `Late line ${i + 1}.`).join('\n\n');
 test('a long answer arriving while the pager is up: Esc shows it anchored at its first line', async () => {
   const model = new ScriptedModel();
   model.script([{ hold: true }, { text: LATE }]);
@@ -423,9 +425,9 @@ test('a long answer arriving while the pager is up: Esc shows it anchored at its
   const pin = lines.findIndex((l) => l.includes('❯ go on'));
   expect(pin).toBeGreaterThanOrEqual(0);
   expect(lines[pin + 1]).toContain('Late line 1.');
-  expect(ui.backend.lastFrame).not.toContain('Late line 8.');
+  expect(ui.backend.lastFrame).not.toContain('Late line 12.');
   await ui.press('pagedown');
-  expect(ui.backend.lastFrame).toContain('Late line 8.');
+  expect(ui.backend.lastFrame).toContain('Late line 12.');
   ui.app.unmount();
 });
 
