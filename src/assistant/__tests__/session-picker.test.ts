@@ -139,29 +139,29 @@ const MIXED = [
   row({ id: 'o2', title: 'Other older', project: '/p/other', updatedAt: '2026-09-25T09:00:00.000Z', text: 'zebra' }),
 ];
 
-test('the picker opens on the current project; Tab shows every session grouped by project, the current one first; Tab again goes back', () => {
+test('the picker opens on every session grouped by project, the current project first; Tab shows only this project; Tab again goes back', () => {
   const start = pickerStart(MIXED, '/p/app');
-  expect(start.scope).toBe('project');
-  expect(pickerMatches(start).map((r) => r.id)).toEqual(['a1', 'a2']);
-  const all = press(start, 'down', 'tab').state;
-  expect(all.scope).toBe('all');
-  expect(all.cursor).toBe(0);
-  expect(pickerMatches(all).map((r) => r.id)).toEqual(['a1', 'a2', 'o1', 'o2', 'n1']);
-  expect(pickerGroups(all).map((g) => [g.project, g.rows.map((r) => r.id)])).toEqual([['/p/app', ['a1', 'a2']], ['/p/other', ['o1', 'o2']], [null, ['n1']]]);
-  expect(pickerSelected(press(all, 'down', 'down').state)!.id).toBe('o1');
-  expect(press(all, 'tab').state.scope).toBe('project');
+  expect(start.scope).toBe('all');
+  expect(pickerMatches(start).map((r) => r.id)).toEqual(['a1', 'a2', 'o1', 'o2', 'n1']);
+  expect(pickerGroups(start).map((g) => [g.project, g.rows.map((r) => r.id)])).toEqual([['/p/app', ['a1', 'a2']], ['/p/other', ['o1', 'o2']], [null, ['n1']]]);
+  const project = press(start, 'down', 'tab').state;
+  expect(project.scope).toBe('project');
+  expect(project.cursor).toBe(0);
+  expect(pickerMatches(project).map((r) => r.id)).toEqual(['a1', 'a2']);
+  expect(pickerSelected(press(project, 'down').state)!.id).toBe('a2');
+  expect(press(project, 'tab').state.scope).toBe('all');
 });
 
 test('the filter works in both scopes', () => {
   const s = press(pickerStart(MIXED, '/p/app'), 'z', 'e', 'b', 'r', 'a').state;
-  expect(pickerMatches(s).map((r) => r.id)).toEqual(['a1']);
-  const all = press(s, 'tab').state;
-  expect(all.filter).toBe('zebra');
-  expect(pickerMatches(all).map((r) => r.id)).toEqual(['a1', 'n1', 'o2']); // the groups follow their newest match
+  expect(pickerMatches(s).map((r) => r.id)).toEqual(['a1', 'n1', 'o2']); // the groups follow their newest match
+  const project = press(s, 'tab').state;
+  expect(project.filter).toBe('zebra');
+  expect(pickerMatches(project).map((r) => r.id)).toEqual(['a1']);
 });
 
 test('no project is a project of its own: the sessions at the top level', () => {
-  expect(pickerMatches(pickerStart(MIXED, null)).map((r) => r.id)).toEqual(['n1']);
+  expect(pickerMatches(press(pickerStart(MIXED, null), 'tab').state).map((r) => r.id)).toEqual(['n1']);
 });
 
 // ─── a status per row ─────────────────────────────────────────────────────────

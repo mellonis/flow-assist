@@ -61,7 +61,7 @@ test('the picker lists every session with its title, newest first, and marks the
   await second.ask('own-vopros');
   await second.chord('s');
   let frame = second.ui.backend.lastFrame!;
-  expect(frame).toContain('Sessions · 2');
+  expect(frame).toContain('Sessions · all · 2');
   const rows = frame.split('\n');
   expect(rows.findIndex((r) => r.includes('own-vopros'))).toBeLessThan(rows.findIndex((r) => r.includes('held-vopros')));
   expect(rowOf(frame, 'own-vopros')).toContain('this chat');
@@ -90,20 +90,20 @@ test('typing a word from the conversation finds its session; /sessions and the k
   await t.ask('beta question');
   await t.ui.press('escape', 'escape'); // the chat closed: the start screen has the keys
   await t.chord('s');
-  expect(t.ui.backend.lastFrame).toContain('Sessions · 2');
+  expect(t.ui.backend.lastFrame).toContain('Sessions · all · 2');
   await t.ui.type('Zebra');
   let frame = t.ui.backend.lastFrame!;
-  expect(frame).toContain('Sessions · 1 of 2');
+  expect(frame).toContain('Sessions · all · 1 of 2');
   expect(frame).toContain('alpha question');
   expect(frame).not.toContain('beta question');
   await t.ui.press('escape'); // clears the filter
-  expect(t.ui.backend.lastFrame).toContain('Sessions · 2');
+  expect(t.ui.backend.lastFrame).toContain('Sessions · all · 2');
   await t.ui.press('escape'); // closes the picker
   frame = t.ui.backend.lastFrame!;
   expect(frame).not.toContain('Sessions ·');
   expect(frame).toContain('beta answer');
   await t.command('/sessions');
-  expect(t.ui.backend.lastFrame).toContain('Sessions · 2');
+  expect(t.ui.backend.lastFrame).toContain('Sessions · all · 2');
   t.ui.app.unmount();
 });
 
@@ -153,13 +153,13 @@ test('delete asks y/n and removes an idle session and nothing else; this chat’
   await t.chord('x');
   expect(t.ui.backend.lastFrame).toContain('Delete «doomed question»? y deletes it for good · n keeps it');
   await t.ui.press('n');
-  expect(t.ui.backend.lastFrame).toContain('Sessions · 2');
+  expect(t.ui.backend.lastFrame).toContain('Sessions · all · 2');
   expect(fileWith(dir, 'doomed question')).toBeDefined();
   await t.chord('x');
   await t.ui.press('y');
   const frame = t.ui.backend.lastFrame!;
   expect(frame).toContain('Deleted «doomed question»');
-  expect(frame).toContain('Sessions · 1');
+  expect(frame).toContain('Sessions · all · 1');
   expect(fileWith(dir, 'doomed question')).toBeUndefined();
   expect(listTree(dir).filter((n) => n.endsWith('.lock'))).toHaveLength(1); // this chat's own, only
   expect(fileWith(dir, 'kept question')).toBeDefined();
@@ -427,7 +427,7 @@ test('a session taken by another process after the list was read: ⏎ is refused
   expect(acquireLock(home, taken, 'another-process').status).toBe('acquired'); // this pid, alive: held
   await t.ui.press('down', 'return');
   let frame = t.ui.backend.lastFrame!;
-  expect(frame).toContain('Sessions · 2');
+  expect(frame).toContain('Sessions · all · 2');
   expect(flat(frame)).toContain(flat('"taken question" is open in another flow-assist process — it cannot be opened here'));
   expect(rowOf(frame, 'taken question')).toContain('in use elsewhere');
   expect(frame).not.toContain('taken answer');
@@ -483,8 +483,7 @@ test('^p moves a session from another project into the current one, journal incl
   await settle(20);
   const chord = async (name: string) => { uiB.backend.press({ name, ctrl: true }); await settle(); };
 
-  await chord('s'); // opens the picker, on this project (B) only
-  await uiB.press('tab'); // all projects, current one's group first
+  await chord('s'); // opens the picker on every project, this one's group first
   let frame = uiB.backend.lastFrame!;
   expect(frame).toContain('Sessions · all · 3');
 
@@ -516,8 +515,8 @@ test('^p moves a session from another project into the current one, journal incl
   expect(fs.existsSync(journalPath(homeB, movedId))).toBe(true);
   expect(fs.existsSync(path.join(homeA, `${movedId}.json`))).toBe(false); // gone from where it was
 
-  // Now shown in the project-only scope too (it belongs here now).
-  await uiB.press('tab'); // back to this project only
+  // Tab lands on this project only — and the moved row belongs here now.
+  await uiB.press('tab');
   frame = uiB.backend.lastFrame!;
   expect(frame).toContain('Sessions · 2');
   expect(frame).toContain('question in a');
@@ -532,7 +531,7 @@ test('returning from rename reads the brain again, so a session added behind the
   await t.ui.press('F');
   await t.ask('behind the picker question');
   await t.chord('s');
-  expect(t.ui.backend.lastFrame).toContain('Sessions · 1');
+  expect(t.ui.backend.lastFrame).toContain('Sessions · all · 1');
   await t.chord('r'); // a rename is being typed: a registry change is not read now
 
   // The brain comes to hold a session while the rename is typed — here a file appears

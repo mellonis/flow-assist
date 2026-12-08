@@ -1473,12 +1473,12 @@ test('the session picker draws one row per session — title, whose it is, size,
   const backend = new TestBackend(100, 24);
   const handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: pickerStart(PICKER_ROWS) }), backend);
   const frame = backend.lastFrame;
-  expect(frame).toContain('Sessions · 3');
+  expect(frame).toContain('Sessions · all · 3');
   expect(frame).toMatch(/› The current one\s+this chat\s+.*2 KB · 3 msgs/);
   expect(frame).toMatch(/Held elsewhere\s+in use elsewhere\s+.*500 B · 1 msg\b/);
   expect(frame).toContain('3.0 MB · 2 msgs');
   expect(frame).toContain('filter ❯');
-  expect(frame).toContain('↑↓ pick · ⏎ open · Esc close · ⇥ all · ^n new · ^r rename · ^p move · ^x delete');
+  expect(frame).toContain('↑↓ pick · ⏎ open · Esc close · ⇥ project · ^n new · ^r rename · ^p move · ^x delete');
   handle.unmount();
 });
 
@@ -1509,7 +1509,7 @@ test('the picker counts what the filter shows, says when nothing matches, and as
   const backend = new TestBackend(100, 24);
   const filtered = { ...pickerStart(PICKER_ROWS), filter: 'zebra', caret: 5 };
   let handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: filtered }), backend);
-  expect(backend.lastFrame).toContain('Sessions · 1 of 3');
+  expect(backend.lastFrame).toContain('Sessions · all · 1 of 3');
   expect(backend.lastFrame).toContain('Held elsewhere');
   expect(backend.lastFrame).not.toContain('An idle one');
   handle.unmount();

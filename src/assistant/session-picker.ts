@@ -1,6 +1,7 @@
-// The session picker (`/sessions`, the assistant's `sessions` key): the saved sessions of
-// the current project, newest first — Tab shows every session, grouped by project, the
-// current one first — filtered as the person types. A pure state machine, as ./ask.ts is: the
+// The session picker (`/sessions`, the assistant's `sessions` key): every saved session,
+// grouped by project — the current project's group first, newest first inside each — as
+// it opens; Tab shows the current project's
+// sessions only, filtered as the person types. A pure state machine, as ./ask.ts is: the
 // brain owns the disk and the pause, this file only what a key does to what is shown and
 // which action the chat must carry out. The two one-line fields — the filter and a new
 // name — are flowtty's `editorReducer`, the chat's own field, so caret motion, the kill
@@ -11,7 +12,8 @@ import type { SessionRow, SessionStatus } from './sessions.js';
 
 export type PickerKey = { name?: string; ctrl?: boolean; meta?: boolean; shift?: boolean; text?: string };
 export type PickerMode = 'list' | 'rename' | 'delete';
-// `project` — the current project's sessions; `all` — every session, grouped by project.
+// `all` — every session, grouped by project (what the picker opens on); `project` — the
+// current project's sessions (what Tab flips to).
 export type PickerScope = 'project' | 'all';
 export interface PickerState {
   rows: SessionRow[];    // as the brain lists them, newest first
@@ -35,7 +37,7 @@ export type PickerAction =
 export interface PickerStep { state: PickerState; action?: PickerAction }
 
 export const pickerStart = (rows: SessionRow[], project: string | null = null): PickerState =>
-  ({ rows, project, scope: 'project', filter: '', caret: 0, cursor: 0, mode: 'list', name: '', nameCaret: 0, notice: '' });
+  ({ rows, project, scope: 'all', filter: '', caret: 0, cursor: 0, mode: 'list', name: '', nameCaret: 0, notice: '' });
 
 // Every word of the filter, case-blind, in the title or the conversation's text.
 export function sessionMatches(row: SessionRow, filter: string): boolean {
