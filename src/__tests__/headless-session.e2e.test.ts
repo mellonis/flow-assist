@@ -21,6 +21,11 @@ const dirOf = () => fs.mkdtempSync(path.join(os.tmpdir(), 'fa-headless-e2e-'));
 const system = (req: RecordedRequest): string => String(req.messages.find((m) => m.role === 'system')?.content ?? '');
 type Saved = { id: string; messages: { role: string; content: unknown }[]; draft: string };
 // The saved session whose conversation holds `text`.
+// The chat docks on the right: a chat with the whole terminal covers the line a toast
+// draws on, and these tests read the `job done` and `Resumed` messages on it. The size
+// keeps the chat box as wide as the rows it shows — the picker's table, the field's
+// draft — and leaves the region the toast line lives in enough for the message whole.
+const DOCK = { plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 49 } } } };
 const saved = (dir: string, text: string): Saved | undefined => sessionFiles(dir)
   .map((n) => JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')) as Saved)
   .find((s) => s.messages.some((m) => m.content === text));
@@ -44,7 +49,7 @@ async function startWithTask(model: ScriptedModel) {
   model.script([{ tool: 'subagent', args: { task: 'slow job', label: 'job' } }], [{ text: 'Started it.' }]);
   const task = model.when((req) => system(req).includes('Task: slow job'));
   task.script([{ hold: true }, { text: 'job result' }]);
-  const ui = await bootApp(model, 100, 28, undefined, { sessions: { dir } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 236, 28, undefined, { sessions: { dir }, ...DOCK }, { toastMs: 10_000 });
   await ui.press('F');
   await ui.type('session A question');
   await ui.press('return');
@@ -149,7 +154,7 @@ test('/resume of the session on screen with nothing running keeps its lock as it
   const model = new ScriptedModel();
   model.script([{ text: 'A answer' }]);
   const dir = dirOf();
-  const ui = await bootApp(model, 100, 28, undefined, { sessions: { dir } });
+  const ui = await bootApp(model, 236, 28, undefined, { sessions: { dir }, ...DOCK });
   await ui.press('F');
   await ui.type('session A question');
   await ui.press('return');
@@ -266,7 +271,7 @@ test('a session left with two tasks reads `here · working` after the first resu
   first.script([{ hold: true }, { text: 'job result' }]);
   const second = model.when((req) => system(req).includes('Task: second job'));
   second.script([{ hold: true }, { text: 'second result' }]);
-  const ui = await bootApp(model, 100, 28, undefined, { sessions: { dir } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 236, 28, undefined, { sessions: { dir }, ...DOCK }, { toastMs: 10_000 });
   await ui.press('F');
   await ui.type('session A question');
   await ui.press('return');
