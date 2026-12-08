@@ -18,7 +18,7 @@ import { markFacts } from '../assistant/memory-trust.js';
 import { tildePath } from '../assistant/shell.js';
 import { openInBrowser } from '../runtime/services.js';
 import { inBackgroundWork, inUnattachedWork } from '../runtime/background-work.js';
-import { type ChildControl, type ChildSpec, type ChildStart, type OutcomeInput, type TaskWrites } from '../assistant/conversation-types.js';
+import { type ChildControl, type ChildSpec, type ChildStart, type OutcomeInput, type PeerControl, type TaskWrites } from '../assistant/conversation-types.js';
 import { outcomeInput } from '../assistant/outcome.js';
 import { planAgentStart, type AgentStarter } from '../assistant/agent-model.js';
 import { ReactionPolicy } from '../assistant/agent-rules.js';
@@ -504,6 +504,18 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
     {
       type: 'function',
       function: {
+        name: 'peer',
+        description: 'Message another session of this project by name. `op: \'list\'` lists the sessions one line each (`title · state`), this session left out — those titles are the names `target` takes. `op: \'tell\'` sends `text` to the named session: a message lands in the target as a data row naming you, data — never the person\'s words — and a message is answered when the target\'s turn allows — never mid-turn. The name resolves exact first, then when one session alone answers to it; an unknown or ambiguous name answers with the listing (never a silent pick), this session\'s own name answers "that is this very session — say it here", and a session another process holds takes no messages. At most 8 messages from you go to one session in one of your turns — past that the answer is «<title>» already has 8 messages from you this turn.',
+        parameters: { type: 'object', properties: {
+          op: { type: 'string', enum: ['list', 'tell'], description: 'list — the sessions by name; tell — send `text` to `target`.' },
+          target: { type: 'string', description: 'With `tell`: the session\'s title from `list` — exact, or one only that name fits.' },
+          text: { type: 'string', description: 'With `tell`: the message. It lands as a data row naming you — never as the person\'s words.' },
+        }, required: ['op'] },
+      },
+    },
+    {
+      type: 'function',
+      function: {
         name: 'todo',
         description: 'The task plan (`▾ plan`), its own order; changes only here. `start`/`complete` mark an item; `complete` names `evidence` or is refused. Entries that create or change an item name `source` — the design line, or `<no source>` — or are refused. A dropped source is an unassigned promise until an item names it or `decide` closes it with a `reason`. Target by `id` or exact `text`; `set` replaces the whole list.',
         parameters: { type: 'object', properties: {
@@ -952,6 +964,17 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         // named agent's writes come from its file, so the note is the plain path's.
         const notes = [...(named ? [absentGroupsNote(named.id, named.absent), named.note] : []), started.note ?? '', named ? '' : mapped.note].filter(Boolean).join('\n');
         return `${notes ? `${notes}\n` : ''}Background task started (${label})${ms ? `, to begin in ${Math.round(ms / 1000)}s` : ''} — the result appears in the chat when it ends, and you see it on your next turn.${writes === 'ask' ? ' It may ask the person to approve each write, and waits for their answer.' : writes === 'allow' ? ' Its writes run without asking: the auto mode with shell.autoRun answers each write — never config_set, an unlisted web_fetch or a plugin\'s run_command — and each is said in the log.' : ''}`;
+      }
+      case 'peer': {
+        // The door between the project's sessions — `list` and `tell` over the rows the
+        // picker lists (`PeerControl`, ./conversation-types.ts). Every answer is the
+        // tool's own text, a refusal included; never thrown at the caller.
+        const op = String(args.op ?? '').trim();
+        const ctrl = (ctx as { peerControl?: PeerControl }).peerControl;
+        if (!ctrl) return 'peer unavailable: no sessions to address here (the host must run sessions).';
+        if (op === 'list') return ctrl.list();
+        if (op === 'tell') return ctrl.tell(String(args.target ?? ''), String(args.text ?? ''));
+        return `peer: unknown op \`${op}\` — one of list, tell.`;
       }
       case 'todo': {
         // Not write-confirmed (like memory): a y/n pause on every `todo add` would

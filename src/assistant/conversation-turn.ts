@@ -76,12 +76,14 @@ export interface TurnShape {
 // What is withheld per kind. `set_outcome` is a session's bookkeeping: a child's word
 // about its own work is its result and a one-shot run keeps no session, so the tool is
 // withheld in all three kinds — a tool that can never work is not offered.
-export const ONESHOT_WITHHELD: readonly string[] = ['subagent', 'remind', 'ask_parent', 'answer_child', 'set_outcome'];
+export const ONESHOT_WITHHELD: readonly string[] = ['subagent', 'remind', 'ask_parent', 'answer_child', 'set_outcome', 'peer'];
 // A session has nobody above it to ask.
 export const SESSION_WITHHELD: readonly string[] = ['ask_parent'];
-// A child cannot put a question to anyone, so `ask_user` is not offered to it.
-export const TASK_WITHHELD: readonly string[] = ['ask_user', 'answer_child', 'set_outcome'];
-export const SUBAGENT_WITHHELD: readonly string[] = ['remind', 'ask_user', 'set_outcome'];
+// A child cannot put a question to anyone, so `ask_user` is not offered to it. `peer` is
+// the door between SESSIONS; a child's words reach another conversation through its own
+// parent, never naming a session of its own.
+export const TASK_WITHHELD: readonly string[] = ['ask_user', 'answer_child', 'set_outcome', 'peer'];
+export const SUBAGENT_WITHHELD: readonly string[] = ['remind', 'ask_user', 'set_outcome', 'peer'];
 // A child whose writes are `deny` is offered no write tools at all: these names join the
 // `withholdTools` `startChild` merges — the child's own turns and every run a tool starts
 // for it alike. Withholding is presentation, not the fence: the child's `always-no` policy
@@ -917,6 +919,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // The `subagent` control verbs (`list`/`stop`/`tell`/`close`) over the children of
         // this conversation, the ownership rule inside (./conversation-types.ts).
         childControl: childControlOf(c),
+        // The `peer` verbs (`list`/`tell`) over the project's sessions, the cap inside
+        // (./conversation.ts).
+        peerControl: c.peerControl(),
         // What the tool needs to start an agent file by name.
         agentStarter: agentStarterOf(c),
         skills: skillsFinderOf(c),

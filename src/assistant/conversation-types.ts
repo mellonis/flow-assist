@@ -11,6 +11,7 @@ import type { ContextItem } from './screen-context.js';
 import type { TurnPart } from './step.js';
 import type { ViewRecord, ViewRenderers } from './views.js';
 import type { JournalEvent } from './journal.js';
+import type { SessionRow } from './sessions.js';
 import type { Conversation } from './conversation.js';
 
 // A chat message. `role` is the OpenAI role; `content` may be null when a message
@@ -283,6 +284,11 @@ export interface ConversationDeps {
   // `Conversation.btwFork` builds its branch through — one registry makes every session
   // (sessions-journal-spec.md). Absent: the conversation cannot fork.
   forkOf?: (prev: Conversation, parts: { title: string; messages: ChatMsg[]; api: ChatMessage[] }) => Conversation;
+  // The sessions this conversation may address by name (`peer`): every row of its own
+  // project as the picker lists them, itself included (a name for the self refusal to
+  // answer), each with the way a message reaches it (src/assistant/registry.ts). Absent:
+  // the host keeps no sessions, and the `peer` tool is withheld.
+  peers?: (self: Conversation) => PeerSeat[];
 }
 
 // How a session's work ended, as the `set_outcome` tool declares it: a field of the
@@ -388,6 +394,15 @@ export const NESTED_WITHHELD: readonly string[] = ['ask_parent', 'answer_child',
 // many times in one turn of the conversation that owns it, so two agents cannot spin each
 // other. The count is per sending child, kept on the conversation (never module state).
 export const SIBLING_SEND_MAX = 8;
+// The spin cap on the peer channel (`PEER_SEND_MAX`): one session sends at most this many
+// messages to one other session in one turn (the `SIBLING_SEND_MAX` rule's twin). The
+// count is per named target, kept on the conversation (never module state).
+export const PEER_SEND_MAX = 8;
+// The `peer` tool's refusal words — pinned where they name the answer, through the
+// builders where they name their target.
+export const PEER_SELF_REFUSED = 'that is this very session — say it here';
+export const peerHeldRefused = (title: string): string => `«${title}» is held by another process — it takes no messages now`;
+export const peerCapRefused = (title: string): string => `«${title}» already has ${PEER_SEND_MAX} messages from you this turn`;
 // A plugin's post as an inbox item.
 export function pluginItem(text: string, quiet = false): InboxItem {
   return { kind: 'message', from: { key: 'plugin', label: 'a plugin', what: 'plugin' }, text, quiet };
@@ -517,6 +532,26 @@ export type ChildStart =
 // unknown `from` answers why, and `SIBLING_SEND_MAX` bounds the sends of one sender per
 // turn. Every `target` names a direct child the same way.
 export interface ChildControl { list(): string; stop(target: string): string; tell(target: string, text: string, from?: string): string; close(target: string): string }
+// The `peer` tool's verbs over the project's sessions (`list`, `tell`). Every method
+// answers the tool's own text — a refusal included, never thrown. `list` is one line per
+// session (`title · state`), this conversation's own row left out. `tell` names a target
+// by its title: exact first, then one unambiguous partial; an unknown or ambiguous name
+// answers with the listing, this conversation's own name answers `PEER_SELF_REFUSED`, a
+// session another process holds answers `peerHeldRefused`, and past `PEER_SEND_MAX`
+// sends to one target in one turn `peerCapRefused`.
+export interface PeerControl { list(): string; tell(target: string, text: string): string }
+// What a `peer` name resolves to: the session as the picker lists it, and the way a
+// message reaches it — the live conversation holding it here, else read in as one of this
+// host's own (src/assistant/registry.ts). `open` is null only when the session's file is
+// gone between the listing and the call.
+export interface PeerSeat { row: SessionRow; open: () => Conversation | null }
+// The one seam a peer message is delivered through (the `peer` tool's `tell`): one message
+// to `target`'s side, tagged with `from` — the sending session's name as the listing
+// shows it. A throw is a delivery answer in the seam's own words; `tell` returns those
+// words as its text and never lets the throw reach the model as an error.
+export function sendToPeer(target: Conversation, from: string, text: string): void {
+  throw new Error('not delivered yet');
+}
 // A child's way into a journal. Called, it takes a line of the child's own: a child with
 // no file of its own keeps only the lines a task journals (`call-start`, `confirm`,
 // `call`) and writes them, tagged, into its parent's journal; a subagent with a file

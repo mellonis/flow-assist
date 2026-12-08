@@ -7,13 +7,13 @@ import { Conversation } from './conversation.js';
 import type { ConfirmPolicy } from './confirm-policy.js';
 import { NO_FILE, journalTo, pushNote, snapshotSession } from './conversation-session.js';
 import { wholeOrDefault } from './rounds.js';
-import type { CloseReason, ConversationDeps, ConversationKind, ConversationStatus, ChatMsg } from './conversation-types.js';
+import type { CloseReason, ConversationDeps, ConversationKind, ConversationStatus, ChatMsg, PeerSeat } from './conversation-types.js';
 import type { ChatMessage } from './agent.js';
 import { hostDeps, type DepsSource } from './host-deps.js';
 import path from 'node:path';
 import { hostStateDir } from '../config/load.js';
 import { ShellJobs } from './shell-job.js';
-import { acquireLock, flushOnExit, makeLockToken, newSessionId, projectHome, saveSession, type Session, type SessionFingerprint } from './sessions.js';
+import { acquireLock, bySomeone, flushOnExit, loadSession, makeLockToken, newSessionId, projectHome, saveSession, searchText, sessionFingerprint, sessionRows, sessionTitle, type Session, type SessionFingerprint, type SessionRow } from './sessions.js';
 
 // What a registry change is about: the conversations and the list (`state`), or only the
 // unread bookkeeping (`attention`), which moves no drawn screen.
@@ -149,7 +149,7 @@ export class ConversationRegistry {
   // What a conversation of this host is handed; `current` is the one the chat draws.
   deps(): ConversationDeps {
     const { exitHook: _exitHook, jobsFile: _jobsFile, ...src } = this.init;
-    return { ...hostDeps({ ...src, lockToken: this.lockToken, current: () => this.onScreen }), said: this.said, children: this.children, jobs: this.jobs, forkOf: (prev, parts) => this.forkOf(prev, parts) };
+    return { ...hostDeps({ ...src, lockToken: this.lockToken, current: () => this.onScreen }), said: this.said, children: this.children, jobs: this.jobs, forkOf: (prev, parts) => this.forkOf(prev, parts), peers: (self) => this.peers(self) };
   }
 
   private track(c: Conversation): Conversation {
@@ -298,6 +298,50 @@ export class ConversationRegistry {
     const c = this.bySession(id);
     if (!c) return null;
     return liveStatus(c.status, c.subtreeWaiting, c.hasWorkingChildren);
+  }
+  // The sessions one conversation addresses by name (`peer`): the picker's rows — the
+  // brain's `sessions()` (src/server/local.ts) lists the same ones — for this
+  // conversation's own project, ITSELF included (its name is what the self refusal
+  // answers), each with the way a message reaches it: the live conversation holding it
+  // here, else read in as one of this host's own.
+  peers(self: Conversation): PeerSeat[] {
+    const root = this.init.sessionsDir();
+    if (!root) return [];
+    const rows = sessionRows(root, this.lockToken);
+    const at = new Map(rows.map((r, i) => [r.id, i] as const));
+    for (const c of this.live()) {
+      const id = c.sessionId;
+      if (c.closed || !id) continue;
+      const status = this.statusOf(id) ?? 'idle';
+      const i = at.get(id);
+      if (i !== undefined) {
+        rows[i] = { ...rows[i]!, status, lock: 'ours' };
+        continue;
+      }
+      // A conversation whose file is not written yet is listed too — the host knows it
+      // before disk does; the fields no name reads stay empty.
+      const messages = (c.getSnapshot().messages as unknown[]).filter((m): m is Record<string, unknown> => !!m && typeof m === 'object');
+      rows.push({
+        id, title: c.title || sessionTitle(messages), updatedAt: new Date().toISOString(),
+        turns: messages.filter(bySomeone).length, bytes: 0, lock: 'ours', status,
+        text: searchText(messages), dir: c.homes.get(id) ?? root, project: c.sessionProject ?? null,
+      });
+    }
+    // Newest first, as the picker lists them.
+    rows.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+    const project = self.currentProject() ?? null;
+    return rows.filter((r) => (r.project ?? null) === project).map((row) => ({ row, open: () => this.bySession(row.id) ?? this.readIn(row) }));
+  }
+  // The conversation a message to `row` goes to when none is live here: the session read
+  // in as one of this host's own — the picker's open, the same handshake (the fingerprint
+  // before the file, then the lock). null when the file is gone by then or another
+  // process holds the lock.
+  private readIn(row: SessionRow): Conversation | null {
+    const fingerprint = sessionFingerprint(row.dir, row.id);
+    const session = loadSession(row.dir, row.id);
+    if (!session) return null;
+    if (acquireLock(row.dir, row.id, this.lockToken).status === 'held') return null;
+    return this.restore(session, fingerprint, row.dir);
   }
   // A client read a live session's end: the picker's `done` moves to `idle`, and the read
   // side is told. The answer, its time and the transcript are untouched — only `seenAt`

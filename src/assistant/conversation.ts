@@ -24,7 +24,7 @@ import { applyRecall, bulkyItems, createRecallState, recallLimits, type BulkyIte
 import { screenBlock, type ContextItem } from './screen-context.js';
 import { wholeOrDefault } from './rounds.js';
 import { redactSecrets } from './secrets.js';
-import { cutTitle, unseenAnswer, type Session, type SessionFingerprint } from './sessions.js';
+import { cutTitle, unseenAnswer, type Session, type SessionFingerprint, type SessionRow } from './sessions.js';
 import { createShellState, tildePath, type ShellState } from './shell.js';
 import { MAX_ENDED_JOBS, type JobKilledBy, type JobSpec, type ShellJob } from './shell-job.js';
 import { jobEndText, jobHow } from './job-text.js';
@@ -40,8 +40,9 @@ import type { ViewRecord } from './views.js';
 import type { ToolDef } from '../loader/tools.js';
 import { workspaceFor } from './workspace.js';
 import { asBackgroundWork, asConversationWork, asForegroundWork, outsideWork, workOwner } from '../runtime/background-work.js';
-import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, pluginItem, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type InteractiveRun, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type ReceiveFrom, type SendOptions, type TurnEnd, type TreeNode, type ViewPort, type WriteOrigin } from './conversation-types.js';
+import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, peerCapRefused, peerHeldRefused, PEER_SELF_REFUSED, PEER_SEND_MAX, pluginItem, sendToPeer, type PeerControl, type PeerSeat, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type InteractiveRun, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type ReceiveFrom, type SendOptions, type TurnEnd, type TreeNode, type ViewPort, type WriteOrigin } from './conversation-types.js';
 import { outcomeInput } from './outcome.js';
+import { rowStatus } from './session-picker.js';
 import { verdictOf, type RecordedVerdict } from './reviews.js';
 import {
   applySession, closeOwnFile, currentProject, ensureSessionId, journal, journaledChatLLM, journalRowsTo, journalTo, journalToOwnFile, keepPersonWork, markRead, markSeen, newSubJournalId, persist, pushNote,
@@ -1402,6 +1403,57 @@ export class Conversation {
     return true;
   }
 
+  // ── the peer door
+  // The `peer` tool's verbs over the sessions of this conversation's project
+  // (`PeerControl`, ./conversation-types.ts). The rows come through the registry as the
+  // picker lists them; this conversation's own row is left out of the LIST only — its
+  // name still resolves, to the self refusal. A `tell` names a target by its title:
+  // exact first, then one unambiguous partial — name and title beginning each other (so
+  // `X (` fits both `X` and `X (fork)` and answers the listing, never a silent pick).
+  // A message that reached the seam counts whatever the seam answered: the cap bounds
+  // sends, not arrivals.
+  peerControl(): PeerControl {
+    // A title reads as its row draws it (`session-picker.ts`'s label): whitespace
+    // flattened, so a title holding a newline cannot speak as a second line anywhere.
+    const at = (s: string): string => s.replace(/[\s\p{Cc}]+/gu, ' ');
+    const label = (r: SessionRow): string => at(r.title || r.id);
+    const seats = (): PeerSeat[] => this.deps.peers?.(this) ?? [];
+    const rows = (): string => {
+      const lines = seats().filter((s) => s.row.id !== this.sessionId).map((s) => `${label(s.row)} · ${rowStatus(s.row)}`);
+      return lines.length ? lines.join('\n') : 'no other sessions here';
+    };
+    const resolve = (name: string): PeerSeat | 'many' | 'unknown' => {
+      const t = at(name.trim());
+      if (!t) return 'unknown';
+      const all = seats();
+      const exact = all.filter((s) => label(s.row) === t);
+      if (exact.length) return exact.length === 1 ? exact[0]! : 'many';
+      const low = t.toLowerCase();
+      const partial = all.filter((s) => { const l = label(s.row).toLowerCase(); return l.includes(low) || low.includes(l); });
+      return partial.length === 1 ? partial[0]! : partial.length ? 'many' : 'unknown';
+    };
+    return {
+      list: () => rows(),
+      tell: (target, text) => {
+        if (!text.trim()) return 'text is required — the message to send.';
+        const found = resolve(target);
+        if (found === 'many' || found === 'unknown') return rows();
+        const title = label(found.row);
+        if (found.row.id === this.sessionId) return PEER_SELF_REFUSED;
+        // The picker's own held word (`row.lock`): another process holds this session's
+        // lock and no message is written to it.
+        if (found.row.lock === 'held') return peerHeldRefused(title);
+        if (this.peerSendCount(title) >= PEER_SEND_MAX) return peerCapRefused(title);
+        const to = found.open();
+        if (!to) return `«${title}» is gone — the message did not go`;
+        this.countPeerSend(title);
+        try { sendToPeer(to, at(this.title || this.sessionId), text); }
+        catch (e) { return e instanceof Error ? e.message : String(e); }
+        return `told «${title}»`;
+      },
+    };
+  }
+
   // ── children
   // A child started from the turn journaled as `journalId`: a `task` (a background
   // task) or a `subagent` conversation with its own plan, shell (starting where this
@@ -2465,6 +2517,21 @@ export class Conversation {
   countSiblingSend(key: string): void {
     if (this.siblingSends.turn !== this.turn) this.siblingSends = { turn: this.turn, counts: new Map() };
     this.siblingSends.counts.set(key, (this.siblingSends.counts.get(key) ?? 0) + 1);
+  }
+
+  // ── the peer channel's spin cap (`PEER_SEND_MAX`)
+  // How many messages this conversation sent to one named session in the turn now
+  // running: the count is this conversation's own (never module state) and a turn of it
+  // starts it clean. The target is counted by its title — the name the listing shows.
+  private peerSends: { turn: number; counts: Map<string, number> } = { turn: -1, counts: new Map() };
+  peerSendCount(title: string): number {
+    if (this.peerSends.turn !== this.turn) this.peerSends = { turn: this.turn, counts: new Map() };
+    return this.peerSends.counts.get(title) ?? 0;
+  }
+  // One accepted message more to the session named `title`.
+  countPeerSend(title: string): void {
+    if (this.peerSends.turn !== this.turn) this.peerSends = { turn: this.turn, counts: new Map() };
+    this.peerSends.counts.set(title, (this.peerSends.counts.get(title) ?? 0) + 1);
   }
   // ↑ on an empty field: the last queued message back for editing; null with none.
   takeBackLast(): string | null {
