@@ -2011,13 +2011,22 @@ function HoveredJump({ box, label, color }: { box: Record<string, unknown>; labe
 // chat was one more term to forget, and twice was.
 // Below this many rows the conversation keeps every row for itself.
 const MIN_ROWS_TO_PIN = 4;
+// Two rows are one when every field is the same one. A rebuilt list hands each row as
+// its own object (it carries the message it came from), while the fields are the row
+// cache's own references — a spread copies references, not values — so equal fields are
+// the same layout of the same message and its draw can be skipped.
+function sameRow(a: ChatRow, b: ChatRow): boolean {
+  if (a === b) return true;
+  const ka = Object.keys(a) as (keyof ChatRow)[];
+  return ka.length === Object.keys(b).length && ka.every((k) => Object.is(a[k], b[k]));
+}
 // A row of the conversation, drawn again only when the row itself, its place or the
 // renderer changed: a keystroke, a wheel step or a new message leaves every row already
-// in view alone. The rows are the row cache's own objects, the same while their
-// message and the layout are.
+// in view alone. `sameRow` is the comparison — over the fields and their place, never
+// over the row object's identity (`spans`, `group`, `runs` hold still with the cache).
 const ChatRowItem = memo(function ChatRowItem({ row, i, draw }: { row: ChatRow; i: number; draw: (row: ChatRow, i: number) => ReactNode }) {
   return draw(row, i) as ReturnType<typeof h>;
-});
+}, (a, b) => a.i === b.i && a.draw === b.draw && sameRow(a.row, b.row));
 const chatRowKey = (_row: ChatRow, i: number) => `chat-${i}`;
 // The conversation's list, rendered again only when a prop changed — its own scroll
 // state aside. A keystroke in the field changes none of them (`ChatMessages` keeps the
