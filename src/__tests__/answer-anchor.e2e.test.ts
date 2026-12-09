@@ -374,6 +374,53 @@ test("the top row of a question leaves no pin over it", async () => {
   ui.app.unmount();
 });
 
+// The pin is painted over the top row and takes the click there: what the chat is told
+// about the pin must be the pin as it is painted, or a click on the caption folds the
+// row under it. The question the pin names flips at every question boundary — a flip
+// and a click on its row follow each other with no scroll between them.
+test('a click on the pin lands on the pin, and the row under it is left alone', async () => {
+  const model = new ScriptedModel();
+  // The turn opens with a thought: its stretch is one fold line — a row a click can
+  // fold, telling what the click reads. (`pinWorld`'s answers are plain text rows: a
+  // click on them folds nothing either way, and the pin's claim would go untested.)
+  model.script([{ thinking: 'deeply hidden thought', signature: 'sig' }, { text: items('first', 1, 30) }]);
+  const ui = await bootApp(model, 100, ROWS);
+  await ui.press('F');
+  await ui.type('first line of the question');
+  ui.backend.press({ name: 'return', shift: true });
+  await ui.type('second line of it');
+  await ui.press('return');
+  await drawn(ui, 'first 01');
+  await turnOver(ui);
+  // The very top: the question's own rows caption themselves, no pin over them, and
+  // the thought's fold line is the fourth row of the conversation.
+  for (let i = 0; i < 6; i++) await ui.press('pageup');
+  await settle();
+  const atTop = conversation(ui.backend.lastFrame);
+  expect(atTop[0]).toContain('❯ first line of the question');
+  expect(atTop[1]).toContain('second line of it');
+  expect(atTop[3]).toContain('▸ + 1 thought');
+  // One wheel notch: the question's own rows leave the top and the pin flips up over
+  // the top row — the thought's fold line, which the caption now covers.
+  ui.backend.wheel('down', 20, 8);
+  await settle();
+  const flipped = conversation(ui.backend.lastFrame);
+  expect(flipped[0]).toContain('first line of the question second line of it');
+  expect(flipped.join('\n')).not.toContain('thought');
+  const before = ui.backend.lastFrame;
+  // A click on the caption lands on the pin and reads no row: the fold under it is
+  // left folded, and the screen does not change at all.
+  const lines = before.split('\n');
+  const y = lines.findIndex((l) => l.includes('╭')) + 3;
+  const x = lines[y]!.indexOf('❯');
+  ui.backend.mouse('down', x, y);
+  ui.backend.mouse('up', x, y);
+  await settle();
+  expect(ui.backend.lastFrame).not.toContain('thought');
+  expect(ui.backend.lastFrame).toEqual(before);
+  ui.app.unmount();
+});
+
 // The list holds a row by keeping the box's own scroll position once it is off the
 // end; a round that turned out to carry a call keeps its rows where they were drawn, so
 // the reader's row stays where the turn began while the next round arrives below.

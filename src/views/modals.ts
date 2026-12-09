@@ -2229,8 +2229,14 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
   // its own caption and takes no pin over it.
   const pinned = !!view && view.height >= MIN_ROWS_TO_PIN && pinKey >= 0 && rows[view.top]?.role !== 'user';
   // The pin is painted OVER the box's top row, so a click there lands on the pin and
-  // not on the row under it — what the chat is told, so it leaves that row alone.
-  pinnedRef.current = pinned;
+  // not on the row under it — what the chat is told, so it leaves that row alone. A
+  // report from `see` or `layout` carries the pin as it stood at the last render, so a
+  // change of it is told again right here: a click just after a scroll that flipped the
+  // pin answers the pin as it is painted.
+  if (pinnedRef.current !== pinned) {
+    pinnedRef.current = pinned;
+    tell(view?.top ?? 0, view?.atEnd ?? true);
+  }
 
   // One renderer while nothing it draws with changes, so a row in view whose data did
   // not change is not drawn again (`ChatRowItem`).
