@@ -97,6 +97,8 @@ test("a shed call's raw pipes from the journal intact", async () => {
   expect(String(counted.content)).toMatch(new RegExp(`^\\s*${piped.length}$`, 'm'));
   // The list was not rewritten by the read: the row still reads as its stub.
   expect(toolRows(rig.conv.api)[0]![SHED]).toBeDefined();
+  // The mark is the host's alone: no request carries it.
+  expect(model.requests.every((r) => r.messages.every((m) => !(SHED in m)))).toBe(true);
 });
 
 test("a shed call no journal can answer reads as gone, never silence and never the bytes", async () => {

@@ -45,6 +45,7 @@ import { toolArgsError } from './tool-args.js';
 import { planReminder, type Plan } from './plan.js';
 import { createLoopGuard } from './loop-guard.js';
 import { RAW_OMITTED, RAW_RESULT, callIdNote, findToolResult, keptRaw, toolReturn, type FoundResult } from './tool-results.js';
+import { SHED } from './conversation-types.js';
 import type { RecallSource } from './recall.js';
 import type { DaemonSkips } from '../server/screen-broker.js';
 
@@ -836,7 +837,7 @@ function withAttachedImages(messages: ChatMessage[], urls: ReadonlyMap<string, s
   }
   return messages.map((whole) => {
     if (whole.role !== 'tool') return whole;
-    const { [RAW_RESULT]: _raw, [RAW_OMITTED]: _omitted, ...m } = whole;
+    const { [RAW_RESULT]: _raw, [RAW_OMITTED]: _omitted, [SHED]: _shed, ...m } = whole;
     // The call's id closes what the model reads (`withCallId`, ./tool-results.ts): a
     // tool-call id is what a plan item's `evidence` names, and the id on the message
     // never reaches its text. Added on the way out only — the stored history and the
@@ -851,7 +852,7 @@ function withAttachedImages(messages: ChatMessage[], urls: ReadonlyMap<string, s
           : [...m.content, { type: 'text' as const, text: note }])
         : `${contentText(m.content)}\n${note}`
       : m.content;
-    if (!Array.isArray(m.images) || !m.images.length) return (RAW_RESULT in whole || RAW_OMITTED in whole || content !== m.content ? { ...m, content } : whole) as ChatMessage;
+    if (!Array.isArray(m.images) || !m.images.length) return (RAW_RESULT in whole || RAW_OMITTED in whole || SHED in whole || content !== m.content ? { ...m, content } : whole) as ChatMessage;
     const { images, ...rest } = m;
     const parts: ContentPart[] = [];
     for (const ref of images) { const url = urls.get(ref.sha256); if (url) parts.push({ type: 'image_url', image_url: { url } }); }

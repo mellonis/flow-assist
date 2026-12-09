@@ -31,8 +31,8 @@ function dataChars(data: unknown): number {
 // identity; when nothing at all is shed the list itself stands, so a caller can compare by
 // identity and leave the screen alone.
 export function shedViews(messages: readonly ChatMsg[]): ChatMsg[] {
-  // The turns whose data the window keeps, newest first: a record with no `turn` (a
-  // session written before the field) is counted by its place, one key per record.
+  // The turns whose data the window keeps, newest first: a record with no `turn` is
+  // counted by its place, one key per record.
   const keyOf = (rec: ViewRecord, at: number, i: number): string =>
     typeof rec.turn === 'number' ? `turn:${rec.turn}` : `at:${at}:${i}`;
   const keep = new Set<string>();
@@ -59,8 +59,8 @@ export function shedViews(messages: readonly ChatMsg[]): ChatMsg[] {
   return changed ? next : (messages as ChatMsg[]);
 }
 
-// A record past the window: it keeps what says what it was (its kind, phase, place and
-// turn) and what it took to draw its fold line is gone with the data.
+// A record past the window: what says what it was — its kind, phase, place and turn —
+// stays; the data it drew with, and so the fields its fold line was shaped by, are gone.
 function shedRecord(rec: ViewRecord): ViewRecord {
   const chars = dataChars(rec.data);
   const { data: _data, ...rest } = rec;
