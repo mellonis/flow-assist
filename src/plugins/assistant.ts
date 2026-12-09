@@ -12,6 +12,7 @@ import { useSyncExternalStore } from 'react';
 import os from 'node:os';
 import path from 'node:path';
 import { addTrigger } from '../loader/registry.js';
+import { leakCountsOn, leakTrack } from '../assistant/leak-counts.js';
 import { autoBadge, autoCommand, autoSaid, nextAutoMode, type AutoMode } from '../assistant/auto.js';
 import { NOTES_MODES, notesCommand, notesMode, notesSaid, type NotesMode } from '../assistant/step.js';
 import { lineTab, lineViewWithList, listKey, newListState, type TabWalk } from '../config/commandline.js';
@@ -142,6 +143,25 @@ export const CONTINUE_WORD = 'continue';
 export { STOPPED_TURN, failedTurn, loopTurn, roundCapTurn } from '../assistant/system-prompt.js';
 export { allServices } from '../assistant/conversation-turn.js';
 export { configLineOf, shellCommandOf } from '../assistant/confirm-policy.js';
+
+// What the loaded-list projection keeps for a conversation the brain does not list:
+// nothing. The map is a projection of the conversations the brain runs now — one entry
+// each, behind the synchronous menus — and a conversation that left it (closed, parked,
+// cleared) takes its entry with it.
+export const LOADED_CACHE_OVERFLOW = 0;
+
+// Drops every entry of the projection whose conversation is not in `live` — the names
+// the brain lists now, a conversation's own id and its session's alike — keeping at most
+// `keepLeft` of the newest others (LOADED_CACHE_OVERFLOW: none).
+export function pruneLoaded<T>(cache: Map<string, T>, live: Iterable<string>, keepLeft = LOADED_CACHE_OVERFLOW): void {
+  const keep = new Set(live);
+  let excess = [...cache.keys()].filter((id) => !keep.has(id)).length - Math.max(0, keepLeft);
+  for (const id of [...cache.keys()]) {
+    if (keep.has(id) || excess <= 0) continue;
+    cache.delete(id);
+    excess--;
+  }
+}
 
 // What waits for the person, as the screen draws it: the same two kinds the conversation
 // carried, with the asking node named by its id and label (the live objects stay behind
@@ -1399,6 +1419,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // behind the synchronous menus, one fetch per run. The daemon holds truth; this
           // screen shows the answer and scans nothing itself.
           const loadedCache = ui.useRef<Map<string, LoadedList>>(new Map());
+          // The counted reading's handle on this cache (`FLOW_ASSIST_LEAK_COUNTS=1`,
+          // src/assistant/leak-counts.ts): a weak track, so measuring never extends the
+          // cache's life.
+          if (leakCountsOn()) leakTrack('assistantPlugin.loadedCache', loadedCache.current);
           const skillsFound = (): LoadedSkills => loadedCache.current.get(convId())?.skills ?? NO_SKILLS;
           const agentsFound = (): LoadedAgents => loadedCache.current.get(convId())?.agents ?? NO_AGENTS;
           // The answer's rows carry the standing the daemon read (`row.standing`); the
@@ -1435,6 +1459,18 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             loadedCache.current.delete(id);
             void loadedFresh(id).catch(() => { /* the next run says so */ });
           };
+          // A conversation that left the brain's list — closed, parked, cleared — takes
+          // its projection with it: the map keeps the conversations the brain runs now
+          // (`pruneLoaded`). A name answers under the pinned id and the session's alike.
+          ui.useEffect(() => client.subscribe(() => {
+            if (!loadedCache.current.size) return;
+            const live: string[] = [];
+            for (const c of client.snapshot().conversations) {
+              live.push(c.id);
+              if (c.sessionId) live.push(c.sessionId);
+            }
+            pruneLoaded(loadedCache.current, live);
+          }), []);
           // The warm read: a conversation and its shell's directory decide the world the
           // daemon lists, so either changing asks again.
           ui.useEffect(() => { void loadedFresh().catch(() => { /* the runs ask again */ }); }, [convId(), snap.shellCwd]);

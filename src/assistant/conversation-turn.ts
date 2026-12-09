@@ -12,6 +12,8 @@ import { estimateTokens, short as shortTokens } from './context-meter.js';
 import { imagesInText, isImageRefusal, wireMessages, type ImageRef } from './images.js';
 import { callEndEvent, callStartEvent, outputJournal } from './journal.js';
 import { journalReceipts } from './receipts.js';
+import { journalCallRaw } from './tool-results.js';
+import { historyTurnStarts } from './heavy-window.js';
 import { answerCeiling, llmOpts, withModel } from './llm-endpoint.js';
 import { thinkingOf } from './thinking.js';
 import { baseModel, modelWindow, roleStart } from './model-roles.js';
@@ -420,6 +422,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // idle could double-fire.
   c.busy = true;
   c.busyKind = 'turn';
+  // The heavy window's next cut is this turn's place in the history (./heavy-window.ts):
+  // recorded before the question joins it, so a turn's own results are never past it.
+  c.noteTurnStart();
   const cfg = c.deps.config();
   const shape = turnShape(c.kind);
   // System context is assembled WITHOUT network on every message: replace the
@@ -832,6 +837,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         c.summary = result.summary;
         c.usage = null; // the measured size was of the history just replaced
         c.api = [opts.fromInbox ? { ...resumed, role: 'bg' } : resumed];
+        // The window's places were the old history's: the summary is the only turn here, and
+        // the cut is derived from the list itself, one rule for a history read in as for one
+        // a compaction made (./heavy-window.ts `historyTurnStarts`).
+        c.apiStarts = historyTurnStarts(c.api);
         markCompacted(c, next, result.summary, result.incomplete, true);
         c.persist();
         const sysNow = sysParts ? chatSystem(sysParts, true) : shape.system === 'subagent' ? workerSystem() : '';
@@ -852,7 +861,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // A claim's evidence answers against the journal's rows as they stand at the
         // call (./receipts.ts): the turn journals its tool calls while it runs, and a
         // `todo` claim of `done` must see the one it names.
-        receipts: () => journalReceipts(c.journalRows(journalId)),
+        receipts: () => journalReceipts(c.journalRows(journalId), () => c.journalRowsWhole(journalId)),
         // The background shells of this conversation: started, read and ended by the model's
         // tools (src/loader/tools-shell.ts), and by no other conversation's.
         jobs: c.jobPort(),
@@ -862,6 +871,12 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // where an earlier call's result is found by its id (run_command's
         // stdinFrom, src/assistant/tool-results.ts).
         toolResultHistory: () => c.api,
+        // A result the heavy window let go is the journal's still: its `call` line keeps
+        // the data whole, so a later `stdinFrom` reads the bytes back from there
+        // (./tool-results.ts, `journalCallRaw`) instead of answering "gone" over data the
+        // session holds. The conversation's own lines alone, and the call's tool with the
+        // id: a task's lines ride the same file tagged, and provider ids repeat.
+        journalRaw: (id: string, name: string) => journalCallRaw(c.journalRows(journalId), id, c.kind === 'task' ? { task: c.label } : null, () => c.journalRowsWhole(journalId), name),
         // The daemon's loader facts (src/server/screen-broker.ts) — the host's own
         // diagnostics, carried for the loop's `tools_load` read alone and kept out of
         // every tool's ctx (./agent.ts). Absent where the host is not a daemon.
@@ -1381,6 +1396,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         c.deps.pushLog(`[recall] ${c.recall.stubbed.size} bulky item${c.recall.stubbed.size === 1 ? '' : 's'} now go as stubs`);
       }
     }
+    // The turn's end is the heavy window's moment: what the turns behind it kept beside
+    // their text — a result's data, a block's data — is let go before the save the end
+    // makes (./heavy-window.ts).
+    if (!c.closed) c.shedHeavy();
     c.persist();
     c.lastEnd = {
       kind: 'turn',
@@ -1523,6 +1542,9 @@ export function compact(c: Conversation): void {
     c.summary = summary;
     c.usage = null; // the measured size was of the history just replaced
     c.api = [];
+    // The old history's turn places are gone with it: the cut is the one its own list gives
+    // (./heavy-window.ts `historyTurnStarts`), the same rule a read-in follows.
+    c.apiStarts = historyTurnStarts(c.api);
     // The loaded tools stay (`toolSet`): the work the summary describes goes on
     // with them, and loading them again would spend a round for nothing.
     markCompacted(c, before, summary, incomplete, false);

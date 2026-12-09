@@ -7,6 +7,21 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 - **The pinned question follows the reading** — it names the question whose answer the visible rows are.
 - **A cut tool result can be read whole.** What a tool returned past `ai.toolResultMaxChars` is kept beside its result, and `recall` now brings THAT back — the data, not the cut copy, while the host kept one; `recall`'s own answer is never re-cut at the default cap. The cut note says how much is kept of how much and how to read the rest: `recall("<id>")`, or pipe the call's data (`stdinFrom`).
+- **A session left open all day no longer hoards its own history.** Three holders that
+  grew with a day's work carry a bound. The brain's journal walk — the rows of each
+  session's journal it keeps in RAM — keeps the newest `JOURNAL_WALK_TAIL` (2000) rows of
+  a file and at most `JOURNAL_WALK_MAX_BYTES` (8 MiB) of them, rows alone being no byte
+  bound; a row past the tail is read from the journal file, so a completion's receipt or a
+  piped result that old still answers. The measurement run's cache read 50 883 878 B after
+  three turns of 800 000-byte commands; the same shape on this tree reads 16 643 503 B. A
+  live conversation keeps a tool result's data (`raw`) and the data a view draws for the
+  turn they arrived in and `HEAVY_KEEP_TURNS` (2) finished turns after it — the text you
+  read always stays, and so does your own `!`/`!!` command's output; `stdinFrom` on a
+  result the window let go reads its bytes back from the journal, and one the journal has
+  not got says so in words. The brain door's kept screens cover the live conversations
+  plus `SCREENS_OVERFLOW` (64) sessions that left, the longest-gone dropped first; the
+  assistant's loaded-plugin cache keeps none of a session that left
+  (`LOADED_CACHE_OVERFLOW`), and a session that comes back uploads its screen again.
 - **`/cd` remembers where you have been.** Its Tab completion offers the directories
   this session's shell has visited — newest first, a dozen deep — above the listing's
   entries; the word finds one by its path, its `~`-form or its tail. The list rides the

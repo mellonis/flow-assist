@@ -1477,7 +1477,9 @@ function buildMessageRows(m: ChatMsg, at: number, last: boolean, o: RowOpts, ste
         // view (kept only so its message is not silently missing a block) draws the
         // ordinary `! `.
         const data = v.data as { exitCode?: number | null; interactive?: boolean } | undefined;
-        const consoleMark: ChatRow['consoleMark'] = isConsole && v.phase !== 'discarded'
+        // A block past the heavy window kept no outcome to draw: its stub takes no mark
+        // (`consoleMark` would read a missing exit code as a failure).
+        const consoleMark: ChatRow['consoleMark'] = isConsole && v.phase !== 'discarded' && typeof v.shed !== 'number'
           ? {
               state: v.phase === 'live' ? 'live' : v.phase === 'failed' ? 'error' : data?.exitCode === 0 ? 'ok' : 'error',
               interactive: !!data?.interactive,

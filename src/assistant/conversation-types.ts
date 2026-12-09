@@ -55,6 +55,19 @@ export interface ChatMsg {
   [k: string]: unknown;
 }
 
+// What a live conversation keeps of a row BESIDE its text is the heavy window
+// (./heavy-window.ts): a tool result's data (`raw`, up to `RAW_MAX` — ./tool-results.ts)
+// and the data a view record draws (up to `VIEW_DATA_MAX` — ./views.ts) stay for the turn
+// they arrived in and this many finished turns after it, then are let go. The text the
+// person reads is never part of the window: a row's content, a step, a block's fold line
+// stay for the life of the session.
+export const HEAVY_KEEP_TURNS = 2;
+// The field a row carries where a heavy field was let go: how many characters went, so a
+// later `stdinFrom` answers in words (./tool-results.ts) and the frame draws a stub
+// (./views.ts). A row that carries it holds no `raw`.
+export const SHED = 'shed';
+export interface ShedMark { raw?: number }
+
 // Who wrote a message a child receives (`Conversation.receive`): the person's own words,
 // the model of the conversation that started it, or a SIBLING child — one of the model's
 // own direct children addressing it through `tell(from)`. A sibling's words arrive under

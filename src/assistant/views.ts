@@ -108,6 +108,11 @@ export interface ViewRecord {
   // How many rows the block may take, where the host's own reader (the pager of a background
   // shell) shows the whole text; absent: `VIEW_CAPS.rows`.
   rows?: number;
+  // The characters of `data` let go past the heavy window (`HEAVY_KEEP_TURNS` in
+  // ./conversation-types.ts): a record that carries this holds no `data`, and `frameView`
+  // draws its stub. Set by ./heavy-window.ts and kept with the session, so a block read
+  // again after a restart says the same thing.
+  shed?: number;
 }
 
 // A colour is a TOKEN of the chat palette (`ok`, `warn`, `accent`, `shell`, `text`,
@@ -188,6 +193,11 @@ export function frameView(
     return [{ spans: [{ text: cutStep(`▸ ${sanitizeViewText(kind).replace(/\n/g, ' ')}`, ctx.width), dim: true }] }];
   };
   if (!rec || typeof rec !== 'object' || typeof rec.kind !== 'string') return fallback('view', 'not a view');
+  // A block past the heavy window: what it was stays on screen as one dim row, and the
+  // data it drew with is not kept any more (./heavy-window.ts).
+  if (typeof rec.shed === 'number') {
+    return [{ spans: [{ text: cutStep(`▸ ${sanitizeViewText(rec.kind)} · its data is no longer kept (${rec.shed} characters let go)`, ctx.width), dim: true }] }];
+  }
   const render = resolveRenderer(table, rec.kind);
   if (!render) return fallback(rec.kind, 'no renderer');
   let lines: unknown;

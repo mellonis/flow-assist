@@ -45,6 +45,7 @@ import { toolArgsError } from './tool-args.js';
 import { planReminder, type Plan } from './plan.js';
 import { createLoopGuard } from './loop-guard.js';
 import { RAW_OMITTED, RAW_RESULT, callIdNote, cutRouteFor, findToolResult, keptRaw, toolReturn, type FoundResult } from './tool-results.js';
+import { SHED } from './conversation-types.js';
 import type { RecallSource } from './recall.js';
 import type { DaemonSkips } from '../server/screen-broker.js';
 
@@ -836,7 +837,7 @@ function withAttachedImages(messages: ChatMessage[], urls: ReadonlyMap<string, s
   }
   return messages.map((whole) => {
     if (whole.role !== 'tool') return whole;
-    const { [RAW_RESULT]: _raw, [RAW_OMITTED]: _omitted, ...m } = whole;
+    const { [RAW_RESULT]: _raw, [RAW_OMITTED]: _omitted, [SHED]: _shed, ...m } = whole;
     // The call's id closes what the model reads (`withCallId`, ./tool-results.ts): a
     // tool-call id is what a plan item's `evidence` names, and the id on the message
     // never reaches its text. Added on the way out only — the stored history and the
@@ -851,7 +852,7 @@ function withAttachedImages(messages: ChatMessage[], urls: ReadonlyMap<string, s
           : [...m.content, { type: 'text' as const, text: note }])
         : `${contentText(m.content)}\n${note}`
       : m.content;
-    if (!Array.isArray(m.images) || !m.images.length) return (RAW_RESULT in whole || RAW_OMITTED in whole || content !== m.content ? { ...m, content } : whole) as ChatMessage;
+    if (!Array.isArray(m.images) || !m.images.length) return (RAW_RESULT in whole || RAW_OMITTED in whole || SHED in whole || content !== m.content ? { ...m, content } : whole) as ChatMessage;
     const { images, ...rest } = m;
     const parts: ContentPart[] = [];
     for (const ref of images) { const url = urls.get(ref.sha256); if (url) parts.push({ type: 'image_url', image_url: { url } }); }
@@ -1027,10 +1028,18 @@ export async function agentChat(
     if (typeof h === 'function') { try { const got = h(); if (Array.isArray(got)) before = got as ChatMessage[]; } catch { /* the caller's trouble: fall back */ } }
     return [...before, ...current.slice(turnStart)];
   };
+  // Where a result the heavy window shed is read back from: the conversation's journal,
+  // whose `call` line keeps the data whole (src/assistant/tool-results.ts). A caller with
+  // no journal answers none.
+  const journalRaw = (id: string, name: string): string | null => {
+    const f = (toolCtx as { journalRaw?: unknown }).journalRaw;
+    if (typeof f !== 'function') return null;
+    try { const got = (f as (id: string, name: string) => unknown)(id, name); return typeof got === 'string' ? got : null; } catch { return null; }
+  };
   // What a tool's ctx carries: the caller's, less the history handed in for the
-  // lookup above and the daemon's loader facts read below — the host's own, not a
-  // tool's to read.
-  const { toolResultHistory: _history, daemonSkips: daemonSkipsIn, ...toolCtxForTools } = toolCtx as Record<string, unknown>;
+  // lookup above (and the journal it reads a shed result back from) and the daemon's
+  // loader facts read below — the host's own, not a tool's to read.
+  const { toolResultHistory: _history, journalRaw: _journalRaw, daemonSkips: daemonSkipsIn, ...toolCtxForTools } = toolCtx as Record<string, unknown>;
   const recallItems = () => { try { return (toolCtx as { recall?: RecallSource }).recall?.items() ?? []; } catch { return []; } };
   const say = (line: string) => { const f = (toolCtx as { pushLog?: unknown }).pushLog; if (typeof f === 'function') { try { (f as (l: string) => void)(line); } catch { /* the log's trouble */ } } };
   // The daemon's own loader facts (src/server/screen-broker.ts), carried on the host's
@@ -1373,7 +1382,7 @@ export async function agentChat(
         const inputArg = !notLoaded && !argsError && def?.resultInput && parsed[def.resultInput] != null ? def.resultInput : null;
         let input: Extract<FoundResult, { ok: true }> | null = null;
         if (inputArg) {
-          const found = findToolResult(resultHistory(), parsed[inputArg], { items: recallItems(), nameOf: (w) => realName.get(w) ?? w });
+          const found = findToolResult(resultHistory(), parsed[inputArg], { items: recallItems(), nameOf: (w) => realName.get(w) ?? w, journalRaw });
           if (found.ok) input = found;
           else argsError = `${tc.name}: ${inputArg} — ${found.error}`;
         }

@@ -354,6 +354,9 @@ test('a resumed message carries the handoff note', async () => {
     expect(continued).toContain('fix the thing');
     expect(continued).toContain(RESUMED_NOTE);
     expect(continued).toContain(HANDOFF_NOTE);
+    // The window's places are the fresh history's own: the handoff's turn begins at 0, the
+    // same seed a read-in gives — an empty ring would shed a turn early.
+    expect(rig.conv.apiStarts).toEqual([0]);
   } finally { globalThis.fetch = scripted; }
 });
 

@@ -19,9 +19,11 @@
 // far — never the stubbed copy a request is built from), the recall items for the
 // `res:` alias, and how a wire name reads as the host's.
 import type { ChatMessage } from './agent.js';
+import type { JournalEvent } from './journal.js';
 import { contentText } from './images.js';
 import { findItem, hashOf, itemId, type BulkyItem } from './recall.js';
 import { TOOL_RESULT_MAX_CHARS_CEILING, wasCut, type CutRoute } from './tool-result-cap.js';
+import { HEAVY_KEEP_TURNS, SHED, type ShedMark } from './conversation-types.js';
 
 // The field on a tool message that holds the data when its content is not the data
 // plus the tag; `null` — the tool said there is none.
@@ -80,6 +82,54 @@ export function keptRaw(sent: string, whole: string | null): Record<string, unkn
 
 export type FoundResult = { ok: true; id: string; tool: string; text: string } | { ok: false; error: string };
 
+// The tag a conversation's own journal lines carry where they ride another file: a task's
+// lines are `{ task: <label> }`, a subagent's `{ subagent: <label> }`; a session's are
+// untagged. `null` is a conversation whose lines are untagged.
+export interface JournalOwn { task?: string; subagent?: string }
+
+// The data of a call the heavy window shed, read back from the journal: the conversation's
+// OWN `call` line, whose `raw` is kept whole (./journal.ts). Provider ids repeat across
+// rounds and a child's lines ride the same file tagged, so a later line of another
+// conversation with the same id is never this call's data — it is skipped, and the scan
+// goes on to an older line of our own. The call's tool name is the second half of its
+// identity: two children named alike share a tag, and an id reused under it names their
+// calls both — a line of another tool is another call, never its bytes. A line whose
+// `raw` the journal replaced with its omission note (over `JOURNAL_LINE_MAX`) has the
+// data no more: null, never the note.
+//
+// The rows handed in may be a TAIL of the file (a walk cache keeps a bound,
+// ./conversation-session.ts): `older` is the same journal read whole, and it is scanned
+// only when the given rows hold no line of this call — a shed call older than the tail
+// still pipes its bytes.
+export function journalCallRaw(rows: readonly JournalEvent[], id: string, own: JournalOwn | null = null, older?: () => readonly JournalEvent[], name?: string): string | null {
+  const hit = findCallRaw(rows, id, own, name);
+  if (hit.found) return hit.raw;
+  return older ? findCallRaw(older(), id, own, name).raw : null;
+}
+
+// The line a call's data was read from: `found` says these rows hold the call at all (a
+// call found with no data answers `raw: null`, and is not looked for in the file again).
+// More than one line carrying the id, the owner and the name is a tie nothing in the rows
+// can break: no line is picked and the answer is the refusal, never one of their bytes.
+function findCallRaw(rows: readonly JournalEvent[], id: string, own: JournalOwn | null, name?: string): { found: boolean; raw: string | null } {
+  const hits: JournalEvent[] = [];
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const ev = rows[i]!;
+    if (ev.t !== 'call' || ev.id !== id) continue;
+    const mine = !!own && ((own.task != null && ev.task === own.task) || (own.subagent != null && ev.subagent === own.subagent));
+    // A session takes the untagged lines alone; a child takes its own tag alone.
+    if (own ? !mine : ev.task != null || ev.subagent != null) continue;
+    if (name != null && ev.name !== name) continue;
+    hits.push(ev);
+    if (hits.length > 1) return { found: true, raw: null };
+  }
+  const ev = hits[0];
+  if (!ev) return { found: false, raw: null };
+  const omitted = ev.omitted as Record<string, unknown> | undefined;
+  if (omitted && typeof omitted === 'object' && 'raw' in omitted) return { found: true, raw: null };
+  return { found: true, raw: typeof ev.raw === 'string' ? ev.raw : null };
+}
+
 // The call's own id as the model reads it: one line after the result. The id rides on
 // the message (`tool_call_id`), not in its text, so without this line the model cannot
 // name a call again — and a plan item's `evidence` takes tool-call ids. Put on the way
@@ -94,11 +144,19 @@ export const callIdNote = (id: unknown): string => {
 // (a provider's ids are not unique across rounds) reads the latest result. Refused,
 // naming the id: nothing by that id, a call that failed or was declined, a result with
 // no data to pipe, one that is images and no text, one too large to have been kept, one
-// cut before it was kept.
+// cut before it was kept, and one the heavy window let go with no journal to read it
+// back from.
+//
+// The data of a call the heavy window shed (./heavy-window.ts) is READ BACK from the
+// journal through `journalRaw` — the `call` line keeps it whole — so the window costs the
+// session nothing and a later pipe still gets the bytes it asked for. `journalRaw` reads
+// one call's data from the conversation's journal by its id and the tool it ran: null when
+// the journal has none to give (no journal at all, a line written without the data), and
+// absent where the caller keeps no journal to read.
 export function findToolResult(
   history: ChatMessage[],
   ref: unknown,
-  { items = [], nameOf = (n: string) => n }: { items?: BulkyItem[]; nameOf?: (wire: string) => string } = {},
+  { items = [], nameOf = (n: string) => n, journalRaw }: { items?: BulkyItem[]; nameOf?: (wire: string) => string; journalRaw?: (id: string, name: string) => string | null } = {},
 ): FoundResult {
   const asked = typeof ref === 'string' ? ref.trim() : '';
   if (!asked) return { ok: false, error: 'empty — give the id of an earlier tool call' };
@@ -121,6 +179,14 @@ export function findToolResult(
     if (c) { wire = String(c.function?.name ?? 'tool'); break; }
   }
   const tool = nameOf(wire);
+  // A result the heavy window let go: the journal's copy pipes unchanged, and a journal
+  // with none says what is missing rather than piping nothing or something else.
+  const shed = m[SHED] as ShedMark | undefined;
+  if (typeof shed?.raw === 'number') {
+    const back = journalRaw?.(id, tool);
+    if (typeof back === 'string') return { ok: true, id, tool, text: back };
+    return { ok: false, error: `the data of "${asked}" (${tool}) was let go — a live conversation keeps a result's data for the turn it arrived in and ${HEAVY_KEEP_TURNS} finished ones, and the journal has none of it to read back — call ${tool} again to pipe a fresh result` };
+  }
   const content = contentText(m.content);
   if (/^ERROR:/.test(content)) return { ok: false, error: `the call "${asked}" (${tool}) failed — it has no result to pipe` };
   if (/^DECLINED:/.test(content)) return { ok: false, error: `the call "${asked}" (${tool}) was declined — it has no result to pipe` };

@@ -15,6 +15,7 @@ import { isStubbed } from '../assistant/recall.js';
 import type { Conversation } from '../assistant/conversation.js';
 import type { AskIdentity, AskQuestion, AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
+import { leakBytes, leakCountsOn, leakRegister } from '../assistant/leak-counts.js';
 import { imagesInText } from '../assistant/images.js';
 import { pushHistory } from '../assistant/prompt-history.js';
 import type { ChatMsg, Outcome, PendingConfirm } from '../assistant/conversation-types.js';
@@ -155,6 +156,17 @@ export const closeLocalBrainsForTests = (): void => {
   localBrains.clear();
 };
 
+// How many in-process doors this process has built: the counted reading's name carries the
+// number, so two live doors never share one reading.
+let leakDoors = 0;
+
+// How many uploaded screens this door keeps for names the brain's live list does not hold:
+// the person's last few sessions to leave, so a client that reopens one under the same
+// name reads its screen at its first request, until its own upload replaces it. A name a
+// live conversation answers to is always kept (`screenItems`); beyond the overflow, the
+// name that left longest ago is dropped first.
+export const SCREENS_OVERFLOW = 64;
+
 export class LocalBrainClient implements BrainClient {
   // Each live conversation's id for as long as it lives here: its session id once it has
   // one, its process key before. Pinned at first sight, so a conversation that gains its
@@ -163,7 +175,8 @@ export class LocalBrainClient implements BrainClient {
   // The last screen each client handed over for a conversation, by the id the client
   // names it with: last write wins, cleaned and capped once on the way in
   // (`cleanItem`/`capItems`, the same pipeline `chatContext` uses). Never saved and never
-  // a message — the request build reads it at the very end of every request.
+  // a message — the request build reads it at the very end of every request. Bounded to
+  // the live conversations' names plus SCREENS_OVERFLOW (`pruneScreens`).
   private readonly screens = new Map<string, ContextItem[]>();
   // What tells the client a conversation moved: its own subscription (rows, queue, ask,
   // busy) and the events it reports.
@@ -194,8 +207,27 @@ export class LocalBrainClient implements BrainClient {
   // this brain. The daemon calls it on its interval; a test moves the clock and asks.
   private readonly schedules: ScheduleEngine;
 
+  // The counted reading of this door's caches (`FLOW_ASSIST_LEAK_COUNTS=1`,
+  // src/assistant/leak-counts.ts): per name held, the JSON bytes the screen and draw
+  // caches keep. A measurement run asks for it through the inspector.
+  private installLeakReading(): void {
+    const name = `localBrain${++leakDoors}`;
+    leakRegister(`${name}.caches`, () => ({
+      screens: {
+        count: this.screens.size,
+        per: [...this.screens.entries()].map(([id, items]) => ({ id, items: items.length, bytes: leakBytes(items) })),
+      },
+      draws: {
+        count: this.draws.size,
+        per: [...this.draws.entries()].map(([id, entry]) => ({ id, rows: entry.draw.messages.length, bytes: leakBytes(entry.draw) })),
+      },
+      ids: this.ids.size,
+    }));
+  }
+
   constructor(private readonly brain: Brain) {
     localBrains.add(brain);
+    if (leakCountsOn()) this.installLeakReading();
     this.pipelines = new PipelineRuns(brain);
     this.schedules = new ScheduleEngine({
       config: () => this.brain.config(),
@@ -1150,7 +1182,32 @@ export class LocalBrainClient implements BrainClient {
   setScreen(id: string, items: ScreenItem[]): void {
     if (!id) return;
     const clean = capItems((Array.isArray(items) ? items : []).map(cleanItem).filter((it): it is ContextItem => it !== null));
+    // An upload is a use: the key is placed newest, so the overflow drops by last use.
+    this.screens.delete(id);
     this.screens.set(id, clean);
+    this.pruneScreens();
+  }
+
+  // The names a live conversation answers to as a screen's id: the pinned one, its
+  // session's and its process key — the same three `screenItems` reads.
+  private liveScreenNames(): Set<string> {
+    const names = new Set<string>();
+    for (const c of this.brain.registry.live()) {
+      if (c.closed) continue;
+      const pinned = this.ids.get(c);
+      if (pinned) names.add(pinned);
+      if (c.sessionId) names.add(c.sessionId);
+      names.add(c.key);
+    }
+    return names;
+  }
+
+  // The uploaded screens a name no live conversation answers to are held to
+  // SCREENS_OVERFLOW, the name that left longest ago dropped first.
+  private pruneScreens(): void {
+    const live = this.liveScreenNames();
+    const left = [...this.screens.keys()].filter((id) => !live.has(id));
+    for (const id of left.slice(0, Math.max(0, left.length - SCREENS_OVERFLOW))) this.screens.delete(id);
   }
 
   // The in-process door opens screens itself (`services.screens` is the App's): no
@@ -1704,13 +1761,26 @@ export class LocalBrainClient implements BrainClient {
     this.watched.delete(c);
     for (const off of this.treeWatched.get(c)?.values() ?? []) off();
     this.treeWatched.delete(c);
+    // A conversation that left the brain's list: its screens become the newest of the
+    // overflow names, whatever order they were uploaded in — the session the person has
+    // only now put away is the one a reopen is most likely to read — and the cap then
+    // drops the oldest names, not this one.
+    const names = [this.ids.get(c), c.sessionId, c.key].filter((id): id is string => !!id);
     this.ids.delete(c);
+    for (const name of names) {
+      const held = this.screens.get(name);
+      if (!held) continue;
+      this.screens.delete(name);
+      this.screens.set(name, held);
+    }
+    this.pruneScreens();
     // A coalesced child push this conversation armed goes with its watch: the flush that
     // carries it never re-reads or notifies for a conversation nothing watches.
     this.tellSoonRoots.delete(c);
-    // The uploaded screen stays: it is the client's view state, not the conversation's,
-    // and a resume under the same id reads it at its first request. It is replaced only
-    // by a later upload (or read under another name; `screenItems`).
+    // The uploaded screen stays — the client's view state, not the conversation's — while
+    // it is one of the SCREENS_OVERFLOW names no live conversation holds; a resume under
+    // the same id reads it at its first request, and a later upload replaces it (or it is
+    // read under another name; `screenItems`).
     this.lastOffered.delete(c);
   }
 

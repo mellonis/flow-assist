@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChatMessage } from '../agent';
 import { bulkyItems, hashOf, itemId, isStubbed } from '../recall';
-import { findToolResult, cutRouteFor, keptRaw, RAW_MAX, RAW_OMITTED, RAW_RESULT, resultData, toolReturn } from '../tool-results';
+import { findToolResult, cutRouteFor, journalCallRaw, keptRaw, RAW_MAX, RAW_OMITTED, RAW_RESULT, resultData, toolReturn } from '../tool-results';
 import { TOOL_RESULT_MAX_CHARS_CEILING } from '../tool-result-cap';
+import { SHED } from '../conversation-types';
+import type { JournalEvent } from '../journal';
 
 const call = (id: string, name: string, args: unknown = {}): ChatMessage => ({ role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
 const result = (id: string, content: string, extra: Record<string, unknown> = {}): ChatMessage => ({ role: 'tool', tool_call_id: id, content, ...extra });
@@ -176,5 +178,71 @@ describe('toolReturn and keptRaw', () => {
     expect(keptRaw('OK: framed', 'abc')).toEqual({ [RAW_RESULT]: 'abc' });
     expect(keptRaw('OK: framed', null)).toEqual({ [RAW_RESULT]: null });
     expect(keptRaw('OK: cut', 'y'.repeat(RAW_MAX + 1))).toEqual({ [RAW_OMITTED]: RAW_MAX + 1 });
+  });
+});
+
+describe('journalCallRaw', () => {
+  const callRow = (id: string, raw: unknown, extra: Record<string, unknown> = {}): JournalEvent =>
+    ({ t: 'call', id, name: 'get_poem', args: {}, outcome: 'ok', result: 'OK: framed', ...(raw === undefined ? {} : { raw }), ...extra });
+
+  test("a child's call row is never read as this conversation's data", () => {
+    // Provider ids repeat, and a child's lines ride the same file tagged, later.
+    const rows = [callRow('call_0', 'our bytes'), callRow('call_0', "a child's bytes", { task: 'worker' })];
+    expect(journalCallRaw(rows, 'call_0')).toBe('our bytes');
+    // With no line of our own there is nothing — never the child's bytes.
+    expect(journalCallRaw([callRow('call_0', "a child's bytes", { subagent: 'helper' })], 'call_0')).toBeNull();
+  });
+
+  test('a task reads its own tagged lines alone', () => {
+    const rows = [
+      callRow('call_0', "the session's bytes"),
+      callRow('call_0', 'our bytes', { task: 'worker' }),
+      callRow('call_0', "a sibling's bytes", { task: 'other' }),
+    ];
+    expect(journalCallRaw(rows, 'call_0', { task: 'worker' })).toBe('our bytes');
+  });
+
+  test('a line whose data the journal dropped is not the omission note', () => {
+    const note = "[not kept: 5 MB — over the journal's 4 MB line bound]";
+    expect(journalCallRaw([callRow('call_0', note, { omitted: { raw: 5 * 1024 * 1024 } })], 'call_0')).toBeNull();
+    // A note on another field says nothing about the data.
+    expect(journalCallRaw([callRow('call_0', 'our bytes', { omitted: { result: 9 } })], 'call_0')).toBe('our bytes');
+  });
+
+  test("a shed result pipes only the conversation's own line; a child's is refused in words", () => {
+    const history = [call('call_0', 'get_poem'), result('call_0', 'OK: framed', { [SHED]: { raw: 6 } })];
+    const ours = [callRow('call_0', 'our bytes')];
+    expect(findToolResult(history, 'call_0', { journalRaw: (id) => journalCallRaw(ours, id) })).toMatchObject({ ok: true, text: 'our bytes' });
+    const childOnly = [callRow('call_0', "a child's bytes", { task: 'worker' })];
+    const refused = findToolResult(history, 'call_0', { journalRaw: (id) => journalCallRaw(childOnly, id) });
+    expect(refused.ok).toBe(false);
+    expect(!refused.ok && refused.error).toContain('let go');
+    expect(!refused.ok && refused.error).not.toContain("a child's bytes");
+  });
+
+  test('two children named alike never cross-read under one id: the tool name tells their calls apart', () => {
+    const history = [call('call_0', 'get_poem'), result('call_0', 'OK: framed', { [SHED]: { raw: 6 } })];
+    // Same label, same reused id — the tool each call ran is the rest of its identity.
+    const rows = [
+      callRow('call_0', 'our bytes', { task: 'worker', name: 'get_poem' }),
+      callRow('call_0', "the other worker's bytes", { task: 'worker', name: 'git_status' }),
+    ];
+    expect(journalCallRaw(rows, 'call_0', { task: 'worker' }, undefined, 'get_poem')).toBe('our bytes');
+    const found = findToolResult(history, 'call_0', { journalRaw: (id, name) => journalCallRaw(rows, id, { task: 'worker' }, undefined, name) });
+    expect(found).toMatchObject({ ok: true, text: 'our bytes' });
+    // Where the name fits no line, the answer is words, never the other call's bytes.
+    const otherOnly = [callRow('call_0', "the other worker's bytes", { task: 'worker', name: 'git_status' })];
+    const refused = findToolResult(history, 'call_0', { journalRaw: (id, name) => journalCallRaw(otherOnly, id, { task: 'worker' }, undefined, name) });
+    expect(refused.ok).toBe(false);
+    expect(!refused.ok && refused.error).toContain('let go');
+    expect(!refused.ok && refused.error).not.toContain("the other worker's bytes");
+  });
+
+  test('two lines fitting the id and the name alike are a tie: no bytes answer it', () => {
+    const rows = [
+      callRow('call_0', 'first bytes', { task: 'worker' }),
+      callRow('call_0', 'second bytes', { task: 'worker' }),
+    ];
+    expect(journalCallRaw(rows, 'call_0', { task: 'worker' }, undefined, 'get_poem')).toBeNull();
   });
 });
