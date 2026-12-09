@@ -176,11 +176,13 @@ test('a slash command completes inline: the rest of it is shown in the field, Ta
   expect(styleAt(ui.backend, '❯ /compact', 6).dim).toBeFalsy();
 
   // With several candidates a list opens over the field; ↓ moves the selection, which
-  // is what the field offers, and Tab takes it.
+  // is what the field offers, and Tab takes it. The candidates are in the list — no
+  // `⇥ …` cue of the inline walk among them or on the field. (The standing hint row's
+  // `⇧⇥ auto` is neither.)
   await ui.press('escape');
   await ui.type('/');
   expect(fieldRow()).toContain('❯ /compact');
-  expect(ui.backend.lastFrame).not.toContain('⇥');
+  expect(ui.backend.lastFrame.split('\n').filter((r) => !r.includes('⇧⇥ auto')).join('\n')).not.toContain('⇥');
   await ui.press('down');
   expect(fieldRow()).toContain('❯ /context');
   await ui.press('tab');
@@ -764,9 +766,10 @@ test('a background task plans on its own plan, not on the chat\'s', async () => 
 });
 
 test('an open modal pushes the screen behind it back, and stays bright itself', async () => {
-  // Something bright has to be BEHIND the chat and outside its frame. The start
-  // screen is centred, so the chat covers all of it; an active guest's surface gets
-  // the host's title bar in the top-left corner, which the chat does not reach.
+  // Something bright has to be BEHIND the modal and outside its frame. The start
+  // screen is centred, so a centred modal covers all of it; an active guest's surface
+  // gets the host's title bar in the top-left corner, which the log's frame — 70% of
+  // the width, as tall as what it holds, centred — does not reach.
   const guest = (make: any) => [make('boards', {
     name: 'boards',
     keycaps: () => ['c board'],
@@ -775,15 +778,14 @@ test('an open modal pushes the screen behind it back, and stays bright itself', 
   const ui = await bootApp(new ScriptedModel(), 100, 24, guest);
   // The host's own title, before anything is open.
   expect(styleAt(ui.backend, 'flow-assist').dim).toBeFalsy();
-  await ui.press('F');
-  // Behind the chat: same characters, dimmed. (A flag on the cell, not a repaint.)
+  await ui.press('L');
+  // Behind the modal: same characters, dimmed. (A flag on the cell, not a repaint.)
   expect(ui.backend.lastFrame).toContain('flow-assist');
   expect(styleAt(ui.backend, 'flow-assist').dim).toBe(true);
-  // The chat itself is not behind anything.
-  expect(styleAt(ui.backend, 'ƒ Flow Assist').dim).toBeFalsy();
-  expect(styleAt(ui.backend, '❯ ').dim).toBeFalsy();
+  // The modal itself is not behind anything: its own title row stays bright.
+  expect(styleAt(ui.backend, 'Log').dim).toBeFalsy();
   // Closed again, the screen comes back.
-  await ui.press('escape', 'escape');
+  await ui.press('escape');
   expect(styleAt(ui.backend, 'flow-assist').dim).toBeFalsy();
   ui.app.unmount();
 });
