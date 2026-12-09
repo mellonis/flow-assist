@@ -19,10 +19,12 @@ never anything else (issue #170).
   `shell`, `bg`, `ask` or `note` first row never becomes the pin and is never
   folded into it with the `❯ ` mark on the person's ground.
 - A question's caption ends where the person's NEXT topic begins: the start of
-  a typed `❯` question, a `!`/`‼` command (`shell`), a `bg` job, a confirmed
-  `view` command block, or a `?` ask. Such a topic's rows are never captioned by
-  the earlier question — the pin is silent there (nothing over wrong words), and
-  no pin ever covers that topic's first row: it captions itself.
+  a typed `❯` question, a `!`/`‼` command (`shell`), a `bg` job, or a `?` ask. Such
+  a topic's rows are never captioned by the earlier question — the pin is silent
+  there (nothing over wrong words), and no pin ever covers that topic's first row:
+  it captions itself. A confirmed `view` command block is the topic's work and
+  keeps the caption — the model's run the person confirmed, record lines
+  included, folded or open.
 - What stays inside a topic's span keeps its caption: answers (`ƒ`, `→`),
   `◆` deliveries (the work of the question under way), `✎` change titles,
   `·` notes.
@@ -45,18 +47,19 @@ never anything else (issue #170).
 ## Constraints
 
 - The row vocabulary is the one the code already keeps: a "topic start" is the
-  person's own act, the same line-starts the conversation treats as the person's
-  side (`user`, `shell`, `bg`) plus `view` (a command the person confirmed) and
-  `ask` (its own exchange). The scan, the `rows[view.top]` guard, the flag a fold
-  stamps on its summary or record line and the drawn face must read that
-  vocabulary the same way — one notion, one reading.
+  person's act family and nothing else — the line-starts the conversation treats
+  as the person's side (`user` un-authored, `shell`, `bg`) and `ask` (its own
+  exchange). A confirmed `view` command is the model's run the person confirmed —
+  the work of the topic under way, no ground of its own. The scan, the
+  `rows[view.top]` guard and the drawn face must read that vocabulary the same
+  way — one notion, one reading.
 - Paint only; comments and tests in English, present tense.
 
 ## Approaches
 
 - **Chosen — only `❯`, silence over other topics (the person's pick).** The pin
   is what it looks like: a `❯ ` question. Questions fill it; every other topic
-  ends the previous caption and is met with silence. Costs: over a long
+  ends the previous caption and is met with silence. Costs: over a long `shell`
   command's output there is no caption at all (absence over a wrong or foreign
   caption — the same trade the #169 design took when no question is above).
 - Rejected — the pin mirrors the line it names (own marker and ground per kind:
@@ -67,6 +70,9 @@ never anything else (issue #170).
 
 ## Decisions taken by the author
 
+- The boundary set is the person's act family (`user`, `shell`, `bg`, `ask`); a
+  confirmed `view` command is the model's run the person confirmed — the work of
+  the topic under way.
 - `hostAsk` (dim `❯ `, the host's request sent on the person's side) pins with
   its dim face — ruled by the person's "only `❯`" (its rows draw `❯`); easy to
   flip to "never" later.

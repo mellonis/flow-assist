@@ -770,14 +770,14 @@ that the window is gone.
     above the viewport top. The caption holds until any other topic's first row reaches
     the TOP row — below the eye, another topic's rows are still the question's — and at
     the top row it is met with silence: nothing over wrong words, and no pin over a
-    topic's first row, which captions itself. A topic start is the person's own act: a
-    typed `!`/`‼` command (`shell`), a `bg` job, a confirmed `view` command block, an
-    `ask` — and a stretch's summary or record line, which stands where its stretch
-    began (`coversTopicStart`), so a command folded into a stretch ends the caption
-    exactly as its `view` first row does. The work of the topic under way keeps the
-    caption — `ƒ`/`→` answer rows, `authored` `◆` rows (a delivery: another agent's
-    words), `·` notes, a `btw` pair (its question and answer rows), `✎` change rows —
-    never a topic of their own. Gutter glyphs are a family vocabulary, not the pin's
+    topic's first row, which captions itself. A topic start is the person's act family
+    and nothing else: a typed question or `hostAsk` (`user`, un-authored), a typed
+    `!`/`‼` command (`shell`), a `bg` job, an `ask`. A confirmed `view` command block
+    is the topic's work and keeps the caption — the model's run the person confirmed,
+    no ground of its own — its record lines included, folded to a stretch summary or
+    open. The rest of the topic's work keeps it too — `ƒ`/`→` answer rows, `authored`
+    `◆` rows (a delivery: another agent's words), `·` notes, a `btw` pair (its question
+    and answer rows), `✎` change rows — never a topic of its own. Gutter glyphs are a family vocabulary, not the pin's
     key: a job's own `◆` is a topic's first row and ends the caption, a delivery's `◆`
     is the topic's work and keeps it. With no question above the viewport — the opening
     of the conversation — no pin is painted.

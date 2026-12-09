@@ -218,11 +218,6 @@ interface ChatRow {
   label?: boolean | string;
   // The first content row of a message: it carries the speaker's marker.
   first?: boolean;
-  // A stretch's summary or a record's line — the row a fold leaves standing where the
-  // stretch began. When the stretch it stands for holds a topic's first row
-  // (`topicStart`), that topic start rides this row: the caption boundary a fold took
-  // out of the drawn rows is still read where it stood, folded or open.
-  coversTopicStart?: boolean;
   // The answer row of a question the person was asked and answered (role 'ask'): the
   // `→` in the gutter, under the question's `?`.
   askAnswer?: boolean;
@@ -1259,12 +1254,9 @@ function recordRows(covered: readonly { at: number; row: ChatRow }[], groupId: s
       n++;
       const open = isOpen(o.folds, id);
       const head = rec.kind === 'console' ? consoleHead(row, at) : row;
-      // The record line stands where its record began, and the topic start inside the
-      // record's rows rides it — the summary line's own rule, one level down.
-      const coversTopicStart = covered.slice(i, end).some((c) => topicStart(c.row));
       // The tone reads the trail from this call on, so a recovered failure is yellow here
       // exactly as it is on the group's own line.
-      out.push({ at, row: { ...recordLine(rec.kind, rec.run, head, id, open, o.wrap, (row.runs ?? []).slice(j)), coversTopicStart } });
+      out.push({ at, row: recordLine(rec.kind, rec.run, head, id, open, o.wrap, (row.runs ?? []).slice(j)) });
       // One cell of indent per open nesting level (chrome, never copied): a record's
       // body starts one cell right of the record's line — the group's own level over
       // all of this is added in `groupedRows`.
@@ -1316,11 +1308,8 @@ function groupedRows(per: ChatRow[][], drawn: readonly ChatMsg[], o: RowOpts, la
     }
     const durationMs = groupDuration(covered, drawn, o.now);
     const { marks, tone } = groupMarks(members, flat.slice(end).find((r) => !r.row.gap)?.row);
-    // The summary stands where its stretch began, and the topic start inside the
-    // stretch rides it: a fold never moves who owns the rows the summary replaces.
-    const coversTopicStart = covered.some((c) => topicStart(c.row));
     const summary: ChatRow = {
-      role: first.row.role, fold: id, foldLine: true, coversTopicStart,
+      role: first.row.role, fold: id, foldLine: true,
       group: { id, counts, ...(durationMs ? { durationMs } : {}), ...(running ? { busy: true } : {}), marks },
       spans: [
         { text: groupLabel(counts, durationMs, running), dim: true },
@@ -1453,17 +1442,18 @@ export function anchorRow(messages: ChatMsg[], o: RowOpts, anchor: { at: number;
 }
 
 // The vocabulary the pin's rule reads: which rows start a topic of their own and which
-// of those are the person's own question (the rows drawn `❯ `). One notion, read four
-// ways — the scan below, the `rows[viewTop]` guard, the flag a fold stamps its summary
-// or record line with (`coversTopicStart`), and the drawn face — so they can never
-// disagree. A topic start is the person's own act on the person's side of the
-// conversation (`user`, `shell`, `bg`), plus `view` (a command the person confirmed)
-// and `ask` (its own exchange). A stretch summary or record row is one too: it stands
-// where its stretch began. An `assistant` row (`ƒ`, `→`), an authored `◆`
-// delivery, a `note` (`·`), a `btw` aside or a `✎` change row is the work of the topic
-// under way: it keeps the caption above it and never ends one.
+// of those are the person's own question (the rows drawn `❯ `). One notion, read three
+// ways — the scan below, the `rows[viewTop]` guard and the drawn face — so they can
+// never disagree. A topic start is the person's own act family and nothing else: the
+// first rows of `user` (its own un-authored rows), `shell`, `bg` and `ask`. A confirmed
+// `view` command block is not one: it is the model's run the person confirmed — the
+// work of the topic under way, with no ground of its own (`groundOf`) — so it keeps the
+// caption beside the rest of the work, folded to a summary or open over its record
+// lines. An `assistant` row (`ƒ`, `→`), an authored `◆` delivery, a `note` (`·`), a
+// `btw` aside or a `✎` change row is the work of the topic under way: it keeps the
+// caption above it and never ends one.
 function topicStart(r: ChatRow): boolean {
-  return !!r.coversTopicStart || (!!r.first && (r.role === 'shell' || r.role === 'view' || r.role === 'bg' || r.role === 'ask' || (r.role === 'user' && !r.authored)));
+  return !!r.first && (r.role === 'shell' || r.role === 'bg' || r.role === 'ask' || (r.role === 'user' && !r.authored));
 }
 // A `❯` candidate: a typed question and a dim `hostAsk` line alike (its `quiet` face),
 // never an authored row — another agent's words draw `◆`, never the person's prompt.
@@ -1480,9 +1470,9 @@ function questionRow(r: ChatRow): boolean {
 // (it captions itself) and any later row of the question's own text (its rows are on
 // screen and speak for themselves).
 export function pinRow(rows: ChatRow[], viewTop: number): number {
-  // The guard reads the row the pin would paint over — `ƒ`, `◆` and `note` rows here
-  // are inside the question's topic and never silence it (the question rolls up over
-  // its own answer).
+  // The guard reads the row the pin would paint over — `ƒ`, `◆`, `note` and a folded
+  // work row here are inside the question's topic and never silence it (the question
+  // rolls up over its own answer).
   const at = rows[viewTop];
   if (at && (topicStart(at) || (at.role === 'user' && !at.authored))) return -1;
   // The bound is the rows there are: the metrics are one render behind a list that
