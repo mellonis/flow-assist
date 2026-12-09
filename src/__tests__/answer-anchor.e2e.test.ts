@@ -423,10 +423,11 @@ test('a click on the pin lands on the pin, and the row under it is left alone', 
 
 // One question with a long answer, then a typed `!`-command (its text one line) with
 // long output under its own `! ` row — the block opened to its head row, the row that
-// counts what the tail left out, and the output's kept tail. From the open block's
-// resting rows: one pageup lands where the command's rows enter at the screen's bottom,
-// one pagedown from there carries the eye past the command's own first row, and one
-// wheel notch up from the rest lands that first row at the top.
+// counts what the tail left out, and the output's kept tail. The eye rests at the end
+// of the block's rows (`│ 55` at the screen's bottom) — pages clamp there. From there,
+// as the claims walk it: one pageup lands where the command's rows enter at the
+// screen's bottom, one pagedown from there carries the eye past the command's own first
+// row, and one wheel notch up from the rest lands that first row at the top.
 const commandWorld = async (model: ScriptedModel) => {
   model.script([{ text: items('answer line', 1, 40) }]);
   const ui = await bootApp(model, 100, ROWS);
@@ -446,6 +447,11 @@ const commandWorld = async (model: ScriptedModel) => {
   ui.backend.mouse('down', x, fold);
   ui.backend.mouse('up', x, fold);
   await settle();
+  // Where the open click leaves the eye is the box's arithmetic, not the world's: pages
+  // clamp at the block's rows' end wherever it is, and the claims land by row content
+  // from there.
+  for (let i = 0; i < 3; i++) await ui.press('pagedown');
+  await settle();
   return ui;
 };
 
@@ -457,6 +463,8 @@ test('the pin is silent over a command’s output', async () => {
   await ui.press('pagedown');
   await settle();
   const rows = conversation(ui.backend.lastFrame);
+  // The landing: the eye at the block's rows' end.
+  expect(rows[18]).toContain('│ 55');
   // Scrolled into the command's output: the rows on screen are the kept tail's.
   expect(rows[0]).toContain('│');
   expect(rows[0]).not.toContain('❯');
@@ -473,14 +481,16 @@ test('the pin keeps its question while the command’s rows are below the eye', 
   await ui.press('pageup');
   await settle();
   let rows = conversation(ui.backend.lastFrame);
-  expect(rows[0]).toContain('❯ what is the first thing');
-  expect(rows[1]).toContain('answer line');
-  // The command's own rows arrive at the screen's bottom, under the caption.
+  // The landing: the command's rows enter at the screen's bottom, under the caption.
   expect(rows[16]).toContain('! seq 1 55');
   expect(rows[18]).toContain('│');
+  expect(rows[0]).toContain('❯ what is the first thing');
+  expect(rows[1]).toContain('answer line');
   await ui.press('pagedown');
   await settle();
   rows = conversation(ui.backend.lastFrame);
+  // The landing: the kept tail's rows own the screen again.
+  expect(rows[18]).toContain('│ 55');
   // Past the boundary — the command's rows own the top — the pin says nothing.
   expect(rows[0]).toContain('│');
   expect(rows[0]).not.toContain('❯');
@@ -494,7 +504,8 @@ test('a command’s own first row is never covered by the pin', async () => {
   const model = new ScriptedModel();
   const ui = await commandWorld(model);
   const rows = conversation(ui.backend.lastFrame);
-  expect(rows[18]).toContain('│ 55'); // resting in the block's rows
+  // The landing: the eye resting in the block's rows.
+  expect(rows[18]).toContain('│ 55');
   ui.backend.wheel('up', 20, 8);
   await settle();
   const top = conversation(ui.backend.lastFrame);
