@@ -345,6 +345,9 @@ const loadSnapshot = (file: string): Snapshot => JSON.parse(fs.readFileSync(file
 const nodeStrideOf = (s: Snapshot): number => s.snapshot.meta.node_fields.length;
 const edgeStrideOf = (s: Snapshot): number => s.snapshot.meta.edge_fields.length;
 const typeNamesOf = (s: Snapshot): string[] => (s.snapshot.meta.node_types[0] as string[]) ?? [];
+// The edge kind names are `meta.edge_types[0]` — `meta.edge_types` itself carries the
+// field descriptions after the kind list.
+const edgeKindsOf = (s: Snapshot): string[] => (s.snapshot.meta.edge_types[0] as string[]) ?? [];
 const nodeAt = (s: Snapshot, at: number): { type: string; name: string; id: number; bytes: number; edges: number } => ({
   type: typeNamesOf(s)[s.nodes[at]!] ?? '«unknown»',
   name: s.strings[s.nodes[at + 1]!] ?? '',
@@ -355,10 +358,45 @@ const nodeAt = (s: Snapshot, at: number): { type: string; name: string; id: numb
 const groupOf = (n: { type: string; name: string }): string =>
   n.type === 'string' || n.type === 'concatenated string' || n.type === 'sliced string' ? '«string»' : n.name || `«${n.type}»`;
 
-function nodeGroups(snap: Snapshot): Map<string, { count: number; bytes: number }> {
+// What a collection would keep: the nodes reachable from the snapshot's roots. A
+// `.heapsnapshot` holds garbage too — `writeHeapSnapshot` forces no collection — so a
+// growth table that ignores reachability counts objects no one references anymore.
+// All edge kinds are followed (a WeakMap's entry links are `weak` edges), which makes
+// this an upper bound for liveness, said as that.
+function reachableNodes(snap: Snapshot): Set<number> {
+  const nStride = nodeStrideOf(snap);
+  const eStride = edgeStrideOf(snap);
+  const block = new Map<number, number>();
+  let acc = 0;
+  for (let at = 0; at + nStride <= snap.nodes.length; at += nStride) {
+    block.set(at, acc);
+    acc += snap.nodes[at + 4]! * eStride;
+  }
+  const typeNames = typeNamesOf(snap);
+  const seen = new Set<number>();
+  const queue: number[] = [];
+  for (let at = 0; at + nStride <= snap.nodes.length; at += nStride) {
+    const name = snap.strings[snap.nodes[at + 1]!] ?? '';
+    if (typeNames[snap.nodes[at]!] === 'synthetic' || name === '(GC roots)') {
+      if (!seen.has(at)) { seen.add(at); queue.push(at); }
+    }
+  }
+  for (let i = 0; i < queue.length; i++) {
+    const at = queue[i]!;
+    const start = block.get(at)!;
+    for (let j = 0; j < snap.nodes[at + 4]!; j++) {
+      const to = snap.edges[start + j * eStride + 2]!;
+      if (!seen.has(to)) { seen.add(to); queue.push(to); }
+    }
+  }
+  return seen;
+}
+
+function nodeGroups(snap: Snapshot, only?: Set<number>): Map<string, { count: number; bytes: number }> {
   const stride = nodeStrideOf(snap);
   const out = new Map<string, { count: number; bytes: number }>();
   for (let at = 0; at + stride <= snap.nodes.length; at += stride) {
+    if (only && !only.has(at)) continue;
     const group = groupOf(nodeAt(snap, at));
     const entry = out.get(group) ?? { count: 0, bytes: 0 };
     entry.count += 1;
@@ -399,7 +437,7 @@ function ownerTable(snap: Snapshot): (edgeAt: number) => number {
 function parentsOf(snap: Snapshot, wanted: ReadonlySet<number>): Map<number, Array<{ from: number; name: string }>> {
   const eStride = edgeStrideOf(snap);
   const owners = ownerTable(snap);
-  const edgeTypes = (snap.snapshot.meta.edge_types as string[]) ?? [];
+  const edgeTypes = edgeKindsOf(snap);
   const out = new Map<number, Array<{ from: number; name: string }>>();
   for (const at of wanted) out.set(at, []);
   for (let at = 0; at + eStride <= snap.edges.length; at += eStride) {
@@ -407,7 +445,10 @@ function parentsOf(snap: Snapshot, wanted: ReadonlySet<number>): Map<number, Arr
     if (!hits) continue;
     const kind = edgeTypes[snap.edges[at]!] ?? '?';
     const nameOrIndex = snap.edges[at + 1]!;
-    hits.push({ from: owners(at), name: kind === 'element' ? `[${nameOrIndex}]` : snap.strings[nameOrIndex] ?? `«${kind}»` });
+    // An element edge names its index; hidden edges carry no name either; everything
+    // else's `name_or_index` is a `strings` index.
+    const name = kind === 'element' ? `[${nameOrIndex}]` : kind === 'hidden' ? '«hidden»' : snap.strings[nameOrIndex] ?? `«${kind}»`;
+    hits.push({ from: owners(at), name });
   }
   return out;
 }
@@ -453,7 +494,7 @@ function pathsToRoots(snap: Snapshot, starts: number[]): string[][] {
 function propertyScan(snap: Snapshot, wanted: RegExp): Array<{ property: string; count: number; holders: string[] }> {
   const eStride = edgeStrideOf(snap);
   const owners = ownerTable(snap);
-  const edgeTypes = (snap.snapshot.meta.edge_types as string[]) ?? [];
+  const edgeTypes = edgeKindsOf(snap);
   const found = new Map<string, { count: number; holders: Set<string> }>();
   for (let at = 0; at + eStride <= snap.edges.length; at += eStride) {
     const kind = edgeTypes[snap.edges[at]!] ?? '?';
@@ -473,33 +514,49 @@ function analyze(before: Snapshot, after: Snapshot): string {
   const lines: string[] = [];
   const push = (line = ''): void => { lines.push(line); };
   const mb = (n: number): string => `${(n / (1024 * 1024)).toFixed(2)} MiB`;
-  const selfSize = (s: Snapshot): number => {
+  const selfSize = (s: Snapshot, only?: Set<number>): number => {
     const stride = nodeStrideOf(s);
     let sum = 0;
-    for (let at = 3; at < s.nodes.length; at += stride) sum += s.nodes[at]!;
+    for (let at = 0; at + stride <= s.nodes.length; at += stride) {
+      if (only && !only.has(at)) continue;
+      sum += s.nodes[at + 3]!;
+    }
     return sum;
   };
+  const beforeLive = reachableNodes(before);
+  const afterLive = reachableNodes(after);
 
   push('=== heap totals (sum of node self sizes) ===');
-  push(`before: ${before.snapshot.node_count} nodes, ${mb(selfSize(before))}`);
-  push(`after:  ${after.snapshot.node_count} nodes, ${mb(selfSize(after))}`);
-  push(`diff:   ${after.snapshot.node_count - before.snapshot.node_count} nodes, ${mb(selfSize(after) - selfSize(before))}`);
+  push(`before: ${before.snapshot.node_count} nodes, ${mb(selfSize(before))}; reachable ${beforeLive.size} nodes, ${mb(selfSize(before, beforeLive))}`);
+  push(`after:  ${after.snapshot.node_count} nodes, ${mb(selfSize(after))}; reachable ${afterLive.size} nodes, ${mb(selfSize(after, afterLive))}`);
+  push(`diff:   ${after.snapshot.node_count - before.snapshot.node_count} nodes, ${mb(selfSize(after) - selfSize(before))}; reachable ${afterLive.size - beforeLive.size} nodes, ${mb(selfSize(after, afterLive) - selfSize(before, beforeLive))}`);
+  push('(a snapshot holds uncaptured garbage as well — `writeHeapSnapshot` forces no collection; the reachable figure is what a collection keeps — an upper bound for liveness as it follows weak edges too, and an undercount for data held only by a WeakMap, whose value links are not in the snapshot\'s edge graph)');
 
   push();
-  push('=== self size by group (constructor), top 20 by growth ===');
-  const gBefore = nodeGroups(before);
-  const rows = [...nodeGroups(after).entries()].map(([group, a]) => {
-    const b = gBefore.get(group) ?? { count: 0, bytes: 0 };
-    return { group, dCount: a.count - b.count, dBytes: a.bytes - b.bytes };
-  }).filter((r) => r.dBytes !== 0);
+  push('=== self size by group (constructor), top 20 by growth — all nodes; reachable in the second bytes column ===');
+  const gBeforeAll = nodeGroups(before);
+  const gBeforeLive = nodeGroups(before, beforeLive);
+  const gAfterAll = nodeGroups(after);
+  const gAfterLive = nodeGroups(after, afterLive);
+  const groups = new Set([...gAfterAll.keys()]);
+  const rows = [...groups].map((group) => {
+    const aAll = gAfterAll.get(group) ?? { count: 0, bytes: 0 };
+    const aLive = gAfterLive.get(group) ?? { count: 0, bytes: 0 };
+    const bAll = gBeforeAll.get(group) ?? { count: 0, bytes: 0 };
+    const bLive = gBeforeLive.get(group) ?? { count: 0, bytes: 0 };
+    return { group, dCount: aAll.count - bAll.count, dBytes: aAll.bytes - bAll.bytes, dLive: aLive.bytes - bLive.bytes };
+  }).filter((r) => r.dBytes !== 0 || r.dLive !== 0);
   rows.sort((x, y) => y.dBytes - x.dBytes);
-  push(`${'group'.padEnd(26)} ${'nodes +'.padStart(10)} ${'self bytes +'.padStart(14)}`);
-  for (const r of rows.slice(0, 20)) push(`${r.group.slice(0, 26).padEnd(26)} ${String(r.dCount).padStart(10)} ${String(r.dBytes).padStart(14)}`);
+  push(`${'group'.padEnd(26)} ${'nodes +'.padStart(10)} ${'bytes +'.padStart(14)} ${'reachable +'.padStart(14)}`);
+  for (const r of rows.slice(0, 20)) push(`${r.group.slice(0, 26).padEnd(26)} ${String(r.dCount).padStart(10)} ${String(r.dBytes).padStart(14)} ${String(r.dLive).padStart(14)}`);
 
   push();
-  push('=== new nodes, top 10 by self size, with their retainer paths ===');
+  push('=== new nodes, top 10 by self size, with their retainer paths (reachable: what a collection keeps) ===');
   // Matched by V8's heap object id (stable for one isolate across its snapshots): the
-  // nodes the after-snapshot holds that the before-snapshot did not.
+  // nodes the after-snapshot holds that the before-snapshot did not. A path proves the
+  // holder that referenced the node at capture; a WeakMap's VALUE links are not in the
+  // snapshot's edge graph (verified at the node: one edge, to its Structure), so a chain
+  // held only by one ends at the map's value object.
   const beforeIds = new Set<number>();
   {
     const stride = nodeStrideOf(before);
@@ -517,8 +574,17 @@ function analyze(before: Snapshot, after: Snapshot): string {
   const top = fresh.slice(0, 10);
   const paths = pathsToRoots(after, top.map((n) => n.offset));
   top.forEach((n, i) => {
-    push(`— ${n.type} ${n.name.slice(0, 60).replace(/\n/g, '\\n')} (${n.bytes} bytes, id ${n.id})`);
+    push(`— ${n.type} ${n.name.slice(0, 60).replace(/\n/g, '\\n')} (${n.bytes} bytes, id ${n.id}, reachable: ${afterLive.has(n.offset) ? 'yes' : 'no'})`);
     for (const step of paths[i] ?? []) push(`    ${step}`);
+  });
+
+  push();
+  push('=== new strings, top 5 at 64 KiB and over, with their retainer paths ===');
+  const bigStrings = fresh.filter((n) => n.type === 'string' && n.bytes >= 64 * 1024).slice(0, 5);
+  const stringPaths = pathsToRoots(after, bigStrings.map((n) => n.offset));
+  bigStrings.forEach((n, i) => {
+    push(`— ${n.bytes} bytes, reachable: ${afterLive.has(n.offset) ? 'yes' : 'no'}: ${n.name.slice(0, 60).replace(/\n/g, '\\n')}…`);
+    for (const step of stringPaths[i] ?? []) push(`    ${step}`);
   });
 
   push();
