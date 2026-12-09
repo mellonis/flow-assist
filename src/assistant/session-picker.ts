@@ -1,7 +1,7 @@
 // The session picker (`/sessions`, the assistant's `sessions` key): every saved session,
 // grouped by project — the current project's group first, newest first inside each — as
-// it opens; Tab shows the current project's
-// sessions only, filtered as the person types. A pure state machine, as ./ask.ts is: the
+// it opens; Tab shows the current project's sessions only, and both views filter as the
+// person types. A pure state machine, as ./ask.ts is: the
 // brain owns the disk and the pause, this file only what a key does to what is shown and
 // which action the chat must carry out. The two one-line fields — the filter and a new
 // name — are flowtty's `editorReducer`, the chat's own field, so caret motion, the kill

@@ -79,7 +79,7 @@ open.
 the session's background tasks, and marks the old session closed — `/resume` still opens
 it. `/resume` lists the current
 project's saved sessions (the top level's when there is no project) and `/resume <n>`
-opens one; the others are a Tab away in `/sessions`.
+opens one; the others are in `/sessions`, which opens on every session.
 
 `/fork` branches the conversation from here: what is said and sent so far is copied
 into a session of its own — `… (fork)` in its title, `Forked from "…"` as its newest

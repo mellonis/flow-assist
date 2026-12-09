@@ -1,7 +1,7 @@
 // Sessions per project: a session's files live under a mirror of the project it started
 // in; a fresh run's first chat is a clean session and the old ones are reached through
-// /resume and the picker, which open on the current project and show every session on
-// Tab. A flat file from an older host loads where it is and stays there.
+// /resume (this project's) and the picker, which opens on every session. A flat file
+// from an older host loads where it is and stays there.
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -97,7 +97,7 @@ test("a fresh run's first chat is a clean session — the current project's old 
   t.ui.app.unmount();
   const fresh = tmp('fa-proj-fresh-');
   const u = await boot(dir, [fresh]);
-  expect(u.ui.backend.lastFrame).toContain('No session in this project yet — ^s, then ⇥ for all');
+  expect(u.ui.backend.lastFrame).toContain('No session in this project yet — ^s shows every session');
   await u.ui.press('F');
   expect(u.ui.backend.lastFrame).not.toContain('the other question');
   expect(u.ui.backend.lastFrame).not.toContain('the app question');
