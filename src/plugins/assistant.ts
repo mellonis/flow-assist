@@ -144,7 +144,7 @@ export { STOPPED_TURN, failedTurn, loopTurn, roundCapTurn } from '../assistant/s
 export { allServices } from '../assistant/conversation-turn.js';
 export { configLineOf, shellCommandOf } from '../assistant/confirm-policy.js';
 
-// What the loaded-list projection keeps for a conversation the brain no longer lists:
+// What the loaded-list projection keeps for a conversation the brain does not list:
 // nothing. The map is a projection of the conversations the brain runs now — one entry
 // each, behind the synchronous menus — and a conversation that left it (closed, parked,
 // cleared) takes its entry with it.

@@ -301,16 +301,16 @@ export function journalToOwnFile(c: Conversation, ev: JournalEvent | null): void
 // is not the caller's to change.
 //
 // The walk keeps a TAIL of the file: a session left open all day appends without bound,
-// and the whole walked record was the measured retainer — the journal's tool output, in
-// the rows' `text`, held in RAM for the life of the conversation
-// (docs/internal/agents/leak-2-measurement.md). The newest rows answer the calls and
-// receipts of recent work; a caller that needs an older row has it read from the file
-// whole (`journalRowsWholeTo`), so nothing on disk is ever answered as nothing.
+// and the whole walked record — the journal's tool output in the rows' `text` — would sit
+// in RAM for the life of the conversation (docs/internal/agents/leak-2-measurement.md).
+// The newest rows answer the calls and receipts of recent work; a caller that needs an
+// older row has it read from the file whole (`journalRowsWholeTo`), so nothing on disk is
+// ever answered as nothing.
 export const JOURNAL_WALK_TAIL = 2000;
 // The tail's other half. Rows are not a byte bound: one `call-out` row carries up to
-// JOURNAL_LINE_MAX, and the measured three heavy turns held 50 883 878 B in 606 rows —
-// every one of them under JOURNAL_WALK_TAIL, so a row count alone bounds none of what a
-// heavy session produces. The tail is bounded in bytes too.
+// JOURNAL_LINE_MAX, and a heavy session's output sits in a few such rows, so a row count
+// alone leaves the bytes it holds unbounded. The tail is bounded in bytes too, per file —
+// the size the measurement reads it in (docs/internal/agents/leak-2-measurement.md).
 export const JOURNAL_WALK_MAX_BYTES = 8 * 1024 * 1024;
 type Walk = { size: number; rows: JournalEvent[]; sizes: number[]; bytes: number };
 const journalWalked = new WeakMap<Conversation, Map<string, Walk>>();

@@ -1,8 +1,9 @@
-// The bounds leak-2 puts on the accumulators the measurement found (issue #166): the
-// journal walk keeps a tail, and both small caches beside it keep the conversations the
-// brain runs now. The tail is the part a caller feels, so its contract is pinned here:
-// a receipt and a shed result that the tail no longer holds are read from the journal
-// file, never answered as rows the record never had.
+// The bounds leak-2 puts on the accumulators the measurement found
+// (`docs/internal/agents/leak-2-measurement.md`): the journal walk keeps a tail, and both
+// small caches beside it keep the conversations the brain runs now. The tail is the part a
+// caller feels, so its contract is pinned here: a receipt and a shed result outside the
+// tail are read from the journal file, never answered as rows the record never had.
+
 import { afterEach, expect, test } from 'bun:test';
 import { createBrain, type Brain } from '../assistant/brain.ts';
 import type { Conversation } from '../assistant/conversation.ts';
@@ -58,7 +59,7 @@ test('a receipt past the walk\'s tail reads the row from the journal file', asyn
   const tail = journalRowsTo(rig.conv, rig.conv.sessionId!);
   expect(tail).toHaveLength(JOURNAL_WALK_TAIL);
   expect(tail.some((r) => r.t === 'call' && r.id === 'call_0')).toBe(false);
-  // The claim cites the call the memory no longer holds. The tail does hold this very
+  // The claim cites a call the tail does not hold. The tail does hold this very
   // call's `call-start` (under the same reused id), so a resolver reading the tail alone
   // answers "no recorded result yet" and the claim is refused; the file's copy answers.
   model.script(
@@ -119,7 +120,7 @@ test('a shed call older than the walk\'s tail still pipes its raw whole', async 
   // The call whose data a later turn pipes — the only `call_0` of the conversation.
   model.script([{ tool: 'heavy_result', args: { n: 1 } }], [{ text: 'kept it' }]);
   await rig.conv.send('keep this result');
-  // Rows past the tail: the call's own line is no longer in memory.
+  // Rows past the tail: the call's own line is outside it.
   appendRows(journalOf(rig), JOURNAL_WALK_TAIL + 1, (i) => ({ t: 'row', role: 'note', text: `filler ${i}` }));
   // Turns with nothing heavy: the window moves past the result's turn and sheds it.
   for (let n = 2; n <= 1 + HEAVY_KEEP_TURNS + 1; n++) {
@@ -205,6 +206,27 @@ test('a closed conversation keeps its screen within the overflow, and a reopen u
   expect(last).toContain('label="Reopened"');
   expect(last).toContain('cursor on XYZ-9');
   await rig.until(() => !again.busy, 5_000);
+});
+
+test('the screens of the sessions that left last outlive the ones that left first', async () => {
+  const model = new ScriptedModel();
+  const { client } = clientOn(model);
+  // Three screens uploaded in one order (x, y, z) and left in the other (y, z, x): the
+  // overflow answers for WHEN a session left, not when its screen was first uploaded.
+  for (const name of ['x', 'y', 'z']) {
+    client.start(name);
+    client.setScreen(name, [{ label: name.toUpperCase(), text: `screen of ${name}` }]);
+  }
+  for (let i = 0; i < 62; i++) client.setScreen(`gone-${i}`, [{ label: `G${i}`, text: 'left' }]);
+  for (const name of ['y', 'z', 'x']) expect(await client.close(name, 'park')).toEqual({ ok: true });
+  // x left last, so it is the one a reopen is most likely to read; the name that left
+  // longest ago (`gone-0`) went instead.
+  const screenOf = (name: string): number => {
+    client.start(name);
+    return client.screenItems(client.conversation(name)!).length;
+  };
+  expect(screenOf('x')).toBe(1);
+  expect(screenOf('gone-0')).toBe(0);
 });
 
 // ─── the loaded-list projection ───────────────────────────────────────────────

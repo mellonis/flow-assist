@@ -161,10 +161,10 @@ export const closeLocalBrainsForTests = (): void => {
 let leakDoors = 0;
 
 // How many uploaded screens this door keeps for names the brain's live list does not hold:
-// the person's last few sessions, so a client that reopens one under the same name reads
-// its screen at its first request, until its own upload replaces it. A name a live
-// conversation answers to is always kept (`screenItems`); beyond the overflow, the
-// oldest is dropped first.
+// the person's last few sessions to leave, so a client that reopens one under the same
+// name reads its screen at its first request, until its own upload replaces it. A name a
+// live conversation answers to is always kept (`screenItems`); beyond the overflow, the
+// name that left longest ago is dropped first.
 export const SCREENS_OVERFLOW = 64;
 
 export class LocalBrainClient implements BrainClient {
@@ -1182,6 +1182,8 @@ export class LocalBrainClient implements BrainClient {
   setScreen(id: string, items: ScreenItem[]): void {
     if (!id) return;
     const clean = capItems((Array.isArray(items) ? items : []).map(cleanItem).filter((it): it is ContextItem => it !== null));
+    // An upload is a use: the key is placed newest, so the overflow drops by last use.
+    this.screens.delete(id);
     this.screens.set(id, clean);
     this.pruneScreens();
   }
@@ -1201,7 +1203,7 @@ export class LocalBrainClient implements BrainClient {
   }
 
   // The uploaded screens a name no live conversation answers to are held to
-  // SCREENS_OVERFLOW, oldest dropped first.
+  // SCREENS_OVERFLOW, the name that left longest ago dropped first.
   private pruneScreens(): void {
     const live = this.liveScreenNames();
     const left = [...this.screens.keys()].filter((id) => !live.has(id));
@@ -1759,9 +1761,18 @@ export class LocalBrainClient implements BrainClient {
     this.watched.delete(c);
     for (const off of this.treeWatched.get(c)?.values() ?? []) off();
     this.treeWatched.delete(c);
+    // A conversation that left the brain's list: its screens become the newest of the
+    // overflow names, whatever order they were uploaded in — the session the person has
+    // only now put away is the one a reopen is most likely to read — and the cap then
+    // drops the oldest names, not this one.
+    const names = [this.ids.get(c), c.sessionId, c.key].filter((id): id is string => !!id);
     this.ids.delete(c);
-    // A conversation that left the brain's list: its screen becomes one of the overflow
-    // names, held only while the cap allows.
+    for (const name of names) {
+      const held = this.screens.get(name);
+      if (!held) continue;
+      this.screens.delete(name);
+      this.screens.set(name, held);
+    }
     this.pruneScreens();
     // A coalesced child push this conversation armed goes with its watch: the flush that
     // carries it never re-reads or notifies for a conversation nothing watches.
