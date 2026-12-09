@@ -15,6 +15,7 @@ import { isStubbed } from '../assistant/recall.js';
 import type { Conversation } from '../assistant/conversation.js';
 import type { AskIdentity, AskQuestion, AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
+import { leakBytes, leakCountsOn, leakRegister } from '../assistant/leak-counts.js';
 import { imagesInText } from '../assistant/images.js';
 import { pushHistory } from '../assistant/prompt-history.js';
 import type { ChatMsg, Outcome, PendingConfirm } from '../assistant/conversation-types.js';
@@ -155,6 +156,10 @@ export const closeLocalBrainsForTests = (): void => {
   localBrains.clear();
 };
 
+// How many in-process doors this process has built: the counted reading's name carries the
+// number, so two live doors never share one reading.
+let leakDoors = 0;
+
 export class LocalBrainClient implements BrainClient {
   // Each live conversation's id for as long as it lives here: its session id once it has
   // one, its process key before. Pinned at first sight, so a conversation that gains its
@@ -194,8 +199,27 @@ export class LocalBrainClient implements BrainClient {
   // this brain. The daemon calls it on its interval; a test moves the clock and asks.
   private readonly schedules: ScheduleEngine;
 
+  // The counted reading of this door's caches (`FLOW_ASSIST_LEAK_COUNTS=1`,
+  // src/assistant/leak-counts.ts): per name held, the JSON bytes the screen and draw
+  // caches keep. A measurement run asks for it through the inspector.
+  private installLeakReading(): void {
+    const name = `localBrain${++leakDoors}`;
+    leakRegister(`${name}.caches`, () => ({
+      screens: {
+        count: this.screens.size,
+        per: [...this.screens.entries()].map(([id, items]) => ({ id, items: items.length, bytes: leakBytes(items) })),
+      },
+      draws: {
+        count: this.draws.size,
+        per: [...this.draws.entries()].map(([id, entry]) => ({ id, rows: entry.draw.messages.length, bytes: leakBytes(entry.draw) })),
+      },
+      ids: this.ids.size,
+    }));
+  }
+
   constructor(private readonly brain: Brain) {
     localBrains.add(brain);
+    if (leakCountsOn()) this.installLeakReading();
     this.pipelines = new PipelineRuns(brain);
     this.schedules = new ScheduleEngine({
       config: () => this.brain.config(),

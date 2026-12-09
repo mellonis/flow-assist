@@ -18,6 +18,7 @@ import { emptyProject } from './project-instructions.js';
 import type { RetryInfo } from './llm-retry.js';
 import { autoRestored } from './auto.js';
 import { shellAutoRun, shellRoots } from './shell.js';
+import { leakBytes, leakCountsOn, leakRegister } from './leak-counts.js';
 import { stripToolMarkup } from './tool-markup.js';
 import type { ChatMessage } from './agent.js';
 import { NESTED_WITHHELD, type ChatMsg, type ChildSpec } from './conversation-types.js';
@@ -298,6 +299,24 @@ export function journalToOwnFile(c: Conversation, ev: JournalEvent | null): void
 // that shrank (rewritten) is read whole again. The rows returned are a copy — the cache
 // is not the caller's to change.
 const journalWalked = new WeakMap<Conversation, Map<string, { size: number; rows: JournalEvent[] }>>();
+// The counted reading's handle on the maps above (`FLOW_ASSIST_LEAK_COUNTS=1`,
+// src/assistant/leak-counts.ts): the WeakMap cannot be walked from outside, so each map it
+// makes is registered here weakly as it appears and the reading counts it per file.
+const journalWalkedSeen = new Set<WeakRef<Map<string, { size: number; rows: JournalEvent[] }>>>();
+function journalWalkedReading(): unknown {
+  const per: Array<{ file: string; rows: number; walkedBytes: number; fileBytes: number }> = [];
+  for (const ref of journalWalkedSeen) {
+    const byFile = ref.deref();
+    if (!byFile) { journalWalkedSeen.delete(ref); continue; }
+    for (const [file, hit] of byFile) per.push({ file: file.slice(-60), rows: hit.rows.length, walkedBytes: leakBytes(hit.rows), fileBytes: hit.size });
+  }
+  return {
+    files: per.length,
+    rowsTotal: per.reduce((n, f) => n + f.rows, 0),
+    walkedBytes: per.reduce((n, f) => n + f.walkedBytes, 0),
+    per,
+  };
+}
 export function journalRowsTo(c: Conversation, from: string): JournalEvent[] {
   try {
     const file = journalFileOf(c, from);
@@ -312,7 +331,13 @@ export function journalRowsTo(c: Conversation, from: string): JournalEvent[] {
     if (!file) return [];
     const size = fs.statSync(file).size;
     let byFile = journalWalked.get(c);
-    if (!byFile) journalWalked.set(c, (byFile = new Map()));
+    if (!byFile) {
+      journalWalked.set(c, (byFile = new Map()));
+      if (leakCountsOn()) {
+        journalWalkedSeen.add(new WeakRef(byFile));
+        leakRegister('journalWalked', journalWalkedReading);
+      }
+    }
     const hit = byFile.get(file);
     if (hit?.size === size) return [...hit.rows];
     if (hit && size > hit.size) {

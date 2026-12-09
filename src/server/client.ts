@@ -15,6 +15,7 @@ import { LineSplitter } from '@flow-assist/remote';
 import { WIRE_V } from '@flow-assist/wire';
 import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
+import { leakBytes, leakCountsOn, leakRegister } from '../assistant/leak-counts.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
 import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
@@ -288,6 +289,10 @@ interface Pending {
 // daemon that answers nothing may hold it before the ask gives up and speaks none.
 export const BUSY_ASK_MS = 2_000;
 
+// How many socket clients this process has built: the counted reading's name carries the
+// number, so two live clients never share one reading.
+let leakClients = 0;
+
 export class SocketBrainClient implements BrainClient {
   private conn: ClientSocket | null = null;
   // Outbound frames not yet taken by the kernel. `sent` says how much of a frame the
@@ -356,7 +361,29 @@ export class SocketBrainClient implements BrainClient {
   private readonly decoder = new TextDecoder();
 
   constructor(private readonly socketPath: string, private readonly connect: ConnectFn = bunConnect, private readonly waitMs: number = PLUGIN_CALL_MS) {
+    if (leakCountsOn()) this.installLeakReading();
     this.open();
+  }
+
+  // The counted reading of this client's transcript caches (`FLOW_ASSIST_LEAK_COUNTS=1`,
+  // src/assistant/leak-counts.ts): per conversation, how many rows and how many JSON
+  // bytes `rowsById` keeps, and the same totals for the screen and draw caches. A
+  // measurement run asks for it through the inspector; it names nothing a run can reach
+  // without the flag.
+  private installLeakReading(): void {
+    const name = `brainClient${++leakClients}`;
+    leakRegister(`${name}.transcript`, () => {
+      const per = [...this.rowsById.entries()].map(([id, rows]) => ({ id, rows: rows.length, bytes: leakBytes(rows) }));
+      return {
+        conversations: per.length,
+        rowsTotal: per.reduce((n, c) => n + c.rows, 0),
+        rowsBytes: per.reduce((n, c) => n + c.bytes, 0),
+        per,
+        rowsSeq: this.rowsSeq.size,
+        screens: { count: this.screens.size, bytes: leakBytes([...this.screens.values()]) },
+        draws: { count: this.draws.size, bytes: leakBytes([...this.draws.values()]) },
+      };
+    });
   }
 
   // ── the connection

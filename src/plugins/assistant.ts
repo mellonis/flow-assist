@@ -12,6 +12,7 @@ import { useSyncExternalStore } from 'react';
 import os from 'node:os';
 import path from 'node:path';
 import { addTrigger } from '../loader/registry.js';
+import { leakCountsOn, leakTrack } from '../assistant/leak-counts.js';
 import { autoBadge, autoCommand, autoSaid, nextAutoMode, type AutoMode } from '../assistant/auto.js';
 import { NOTES_MODES, notesCommand, notesMode, notesSaid, type NotesMode } from '../assistant/step.js';
 import { lineTab, lineViewWithList, listKey, newListState, type TabWalk } from '../config/commandline.js';
@@ -1399,6 +1400,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // behind the synchronous menus, one fetch per run. The daemon holds truth; this
           // screen shows the answer and scans nothing itself.
           const loadedCache = ui.useRef<Map<string, LoadedList>>(new Map());
+          // The counted reading's handle on this cache (`FLOW_ASSIST_LEAK_COUNTS=1`,
+          // src/assistant/leak-counts.ts): a weak track, so measuring never extends the
+          // cache's life.
+          if (leakCountsOn()) leakTrack('assistantPlugin.loadedCache', loadedCache.current);
           const skillsFound = (): LoadedSkills => loadedCache.current.get(convId())?.skills ?? NO_SKILLS;
           const agentsFound = (): LoadedAgents => loadedCache.current.get(convId())?.agents ?? NO_AGENTS;
           // The answer's rows carry the standing the daemon read (`row.standing`); the
