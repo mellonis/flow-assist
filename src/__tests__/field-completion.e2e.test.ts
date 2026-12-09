@@ -195,6 +195,28 @@ test('/cd completes to directories only, moves the shell like !cd, and /cd - goe
   ui.app.unmount();
 });
 
+test('/cd offers the directories the session has walked, newest first, and takes the one picked whole', async () => {
+  const root = rootDir();
+  fs.mkdirSync(path.join(root, 'sub'));
+  fs.mkdirSync(path.join(root, 'other'));
+  const ui = await bootApp(new ScriptedModel(), root.length + 80, 32, undefined, { shell: { roots: [root] } });
+  await ui.press('F');
+  for (const to of ['sub', 'other']) {
+    await ui.type(`/cd ${path.join(root, to)}`); // absolute: the shell is not at root by now
+    await ui.press('return');
+    await settle(4);
+  }
+  await ui.type('/cd ');
+  const frame = ui.backend.lastFrame;
+  const at = (t: string) => frame.split('\n').findIndex((r) => r.includes(t));
+  expect(at('other/')).toBeGreaterThan(-1);
+  expect(at('other/')).toBeLessThan(at('sub/')); // the walk's order, newest first
+  // A Tab takes the newest walk — the WHOLE path under the drawn name.
+  await ui.press('tab');
+  expect(fieldRow(ui)).toContain(`❯ /cd ${path.join(root, 'other')}`);
+  ui.app.unmount();
+});
+
 test('/cd completes and accepts a directory name with a space', async () => {
   const root = rootDir();
   fs.mkdirSync(path.join(root, 'a b'));

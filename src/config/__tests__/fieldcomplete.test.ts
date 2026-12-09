@@ -5,7 +5,7 @@ import { expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { realOf } from '../../assistant/shell';
+import { cdChatTarget, realOf } from '../../assistant/shell';
 import { lineTab, lineView, type TabWalk } from '../commandline';
 import { completePath, completeSlash, listDirectory, type PathDeps } from '../fieldcomplete';
 
@@ -20,6 +20,41 @@ const tree: Record<string, Entry[]> = {
 };
 // `out` is a link that leads out of the root.
 const deps: PathDeps = { cwd: '/w', roots: ['/w'], home: '/home/me', list: (d) => tree[d] ?? null, real: (p) => (p === '/w/out' ? '/elsewhere/out' : p) };
+
+// ─── the directories this session has been in (`/cd`'s recents) ────────────────
+
+const rtree: Record<string, Entry[]> = {
+  '/home/me': [{ name: 'proj', dir: true }, { name: 'notes', dir: true }],
+  '/home/me/notes': [],
+};
+const rdeps: PathDeps = {
+  cwd: '/home/me', roots: ['/home/me'], home: '/home/me',
+  list: (d) => rtree[d] ?? null, real: (p) => p, dirsOnly: true,
+  recent: ['/home/me/Developer/flow-assist', '/home/me/notes', '/home/me/a b', '/home/me/notes', '/elsewhere/tmp'],
+};
+
+test('/cd offers the recents before the listing, newest first, ~ for home', () => {
+  // `notes/` is not listed twice: the walk's `~/notes` is that directory.
+  expect(completePath('/cd ', rdeps).candidates).toEqual(['~/Developer/flow-assist', '~/notes', '~/a\\ b', 'proj/']);
+});
+
+test('a word finds a recent by its tail, by its ~-form or by its path', () => {
+  expect(completePath('/cd flow', rdeps).candidates).toEqual(['~/Developer/flow-assist']); // the basename rule
+  expect(completePath('/cd ~/De', rdeps).candidates).toEqual(['~/Developer/flow-assist']); // the ~-form prefix
+  expect(completePath('/cd /home/me/no', rdeps).candidates).toEqual(['~/notes']); // the absolute prefix
+  // A recent outside the roots is not offered, and one directory is offered once.
+  expect(completePath('/cd ', rdeps).candidates!).not.toContain('/elsewhere/tmp');
+  const all = completePath('/cd ', rdeps).candidates!;
+  expect(all).toEqual([...new Set(all)]);
+});
+
+test('an escaped recent round-trips through /cd’s own resolution', () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-rec-')));
+  fs.mkdirSync(path.join(root, 'a b'));
+  const taken = completePath('/cd ', { ...rdeps, cwd: root, roots: [root], list: () => null, real: (p) => p, recent: [path.join(root, 'a b')] }).candidates[0]!;
+  expect(taken).toContain('\\ b');
+  expect(cdChatTarget({ shell: { roots: [root] } }, taken, root)).toBe(path.join(root, 'a b'));
+});
 
 test('a path completes the last word, relative to the shell directory; a directory gets a trailing slash', () => {
   const c = completePath('cd sn', deps);

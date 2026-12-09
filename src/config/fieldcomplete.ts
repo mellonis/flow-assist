@@ -63,6 +63,9 @@ export interface PathDeps {
   home?: string;
   // `/cd`'s own completion: directories only — a file is never an argument to it.
   dirsOnly?: boolean;
+  // The directories this session's shell has been — `/cd`'s own offer, above the
+  // listing's entries. Newest first; the state keeps the cap (`ShellState.recents`).
+  recent?: readonly string[];
 }
 
 // The last word of the line, with `\ ` read as a space inside it — the shell's own
@@ -97,16 +100,44 @@ export function completePath(text: string, deps: PathDeps): CompleteResult {
   const absDir = path.resolve(deps.cwd, expanded || '.');
   if (!allowed(deps.real(absDir), deps.roots)) return NONE(word);
   const entries = deps.list(absDir);
-  if (!entries) return NONE(word);
+  // What this session's shell has been, above the listing: the word filters them by
+  // their path, their `~`-form or their tail; each is DRAWN as its directory's own name
+  // (the popup cuts a long row from the right, and the tail is what tells rows apart)
+  // and TAKEN as the full path, `~`-shortened and spelled as the field spells a name.
+  // Newest first (the state's own order), outside the roots never, one directory once.
+  const where = unescape(word);
+  const source = deps.recent ?? [];
+  const walkedAbs = new Set(source.filter((abs) => allowed(abs, deps.roots)));
+  const byValue = new Map<string, string>(); // the path it takes → the name it draws
+  for (const abs of source) {
+    if (!walkedAbs.has(abs)) continue;
+    const value = escapeName(abs.startsWith(home) ? `~${abs.slice(home.length)}` : abs);
+    if (!(abs.startsWith(where) || value.startsWith(where) || path.basename(abs).startsWith(where))) continue;
+    if (!byValue.has(value)) byValue.set(value, `${escapeName(path.basename(abs))}/`);
+  }
+  if (!entries) {
+    // A listing that cannot be read takes nothing away from what was walked.
+    return byValue.size
+      ? {
+          head: word,
+          hasSpace: true,
+          best: [...byValue.keys()].find((c) => c !== word) ?? [...byValue.keys()][0]!,
+          candidates: [...byValue.keys()],
+          names: Object.fromEntries(byValue),
+        }
+      : NONE(word);
+  }
   // A row names the segment being chosen — the entry's own name with the `/` a
   // directory keeps — while the value is the full path under the typed word, what a
   // take inserts (`CompleteResult.names` holds why that name is never ambiguous, and
-  // who leaves the map off).
-  const names: Record<string, string> = {};
-  const candidates = entries
+  // who leaves the map off). A directory the walk already offers in the same place is
+  // one row, not two (string-level: the join of the listing's own directory).
+  const names: Record<string, string> = { ...Object.fromEntries(byValue) };
+  const listed = entries
     .filter((e) => e.name.startsWith(base) && (base.startsWith('.') || !e.name.startsWith('.')))
     .filter((e) => !deps.dirsOnly || e.dir)
     .filter((e) => !e.link || allowed(deps.real(path.join(absDir, e.name)), deps.roots))
+    .filter((e) => !walkedAbs.has(path.join(absDir, e.name)))
     // Plain code-unit order, as `ls` sorts in the C locale — the same on every machine.
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     .map((e) => {
@@ -115,6 +146,7 @@ export function completePath(text: string, deps: PathDeps): CompleteResult {
       names[value] = name;
       return value;
     });
+  const candidates = [...byValue.keys(), ...listed];
   const best = candidates.find((c) => c !== word) ?? candidates[0] ?? '';
   return { head: word, hasSpace: true, best, candidates, names };
 }

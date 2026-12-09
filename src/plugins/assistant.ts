@@ -1533,7 +1533,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const noPaths = { head: '', hasSpace: false, best: '', candidates: [] };
             if (bangLevelRef.current) return pathDeps ? completePath(text, pathDeps) : noPaths;
             const cd = CD_ARG.exec(text);
-            if (cd && cd[1] !== undefined) return pathDeps ? completePath(cd[1], { ...pathDeps, dirsOnly: true }) : noPaths;
+            if (cd && cd[1] !== undefined) {
+              // `/cd` offers what this session's shell has been — the list beside
+              // `shellCwd` in the snapshot. The bang path keeps the listing alone.
+              const recent = client.draw(convId()).recentCwd ?? [];
+              return pathDeps ? completePath(cd[1], { ...pathDeps, dirsOnly: true, recent }) : noPaths;
+            }
             return completeSlash(text, chatCommandDefs);
           };
           // Sessions are pruned once a launch, and a fresh run's first chat is a NEW
