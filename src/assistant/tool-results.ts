@@ -19,6 +19,7 @@
 // far — never the stubbed copy a request is built from), the recall items for the
 // `res:` alias, and how a wire name reads as the host's.
 import type { ChatMessage } from './agent.js';
+import type { JournalEvent } from './journal.js';
 import { contentText } from './images.js';
 import { findItem, hashOf, type BulkyItem } from './recall.js';
 import { wasCut } from './tool-result-cap.js';
@@ -56,6 +57,31 @@ export function keptRaw(sent: string, whole: string | null): Record<string, unkn
 }
 
 export type FoundResult = { ok: true; id: string; tool: string; text: string } | { ok: false; error: string };
+
+// The tag a conversation's own journal lines carry where they ride another file: a task's
+// lines are `{ task: <label> }`, a subagent's `{ subagent: <label> }`; a session's are
+// untagged. `null` is a conversation whose lines are untagged.
+export interface JournalOwn { task?: string; subagent?: string }
+
+// The data of a call the heavy window shed, read back from the journal: the conversation's
+// OWN `call` line, whose `raw` is kept whole (./journal.ts). Provider ids repeat across
+// rounds and a child's lines ride the same file tagged, so a later line of another
+// conversation with the same id is never this call's data — it is skipped, and the scan
+// goes on to an older line of our own. A line whose `raw` the journal replaced with its
+// omission note (over `JOURNAL_LINE_MAX`) has the data no more: null, never the note.
+export function journalCallRaw(rows: readonly JournalEvent[], id: string, own: JournalOwn | null = null): string | null {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const ev = rows[i]!;
+    if (ev.t !== 'call' || ev.id !== id) continue;
+    const mine = !!own && ((own.task != null && ev.task === own.task) || (own.subagent != null && ev.subagent === own.subagent));
+    // A session takes the untagged lines alone; a child takes its own tag alone.
+    if (own ? !mine : ev.task != null || ev.subagent != null) continue;
+    const omitted = ev.omitted as Record<string, unknown> | undefined;
+    if (omitted && typeof omitted === 'object' && 'raw' in omitted) return null;
+    return typeof ev.raw === 'string' ? ev.raw : null;
+  }
+  return null;
+}
 
 // The call's own id as the model reads it: one line after the result. The id rides on
 // the message (`tool_call_id`), not in its text, so without this line the model cannot
