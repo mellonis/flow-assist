@@ -21,7 +21,7 @@
 
 ## Review Focus
 
-- A cut result's content is a copy of its data; if `applyRecall` matches by content, stubbing silently stops for every cut result — Task 1's stub-application test.
+- A cut result's content is a copy of its data, and the data never reaches the request path (`apiHistory` strips `raw`): if the item were matched by its data hash, stubbing would silently stop for every cut result — Task 1's stub-application test runs through `apiHistory`, never a direct feed.
 - A session saved under the old id source keeps stale ids in `RecallState.stubbed`: nothing must crash, the messages stay whole until the next batch, and a `recall` of a stale id answers `nothing matches "…"` — Task 1's stale-id test.
 - The plan-reminder seam re-inserts `RAW_RESULT` after the cut (`agent.ts`): the note's id and the item's id must still agree there — Task 2's reminder pin.
 - A `recall` result that is itself cut must name the pipe route only (no recall-of-a-recall loop) and its own stub must still point back at the recalled item — Task 3's test.
@@ -38,7 +38,7 @@
 
 **Interfaces:**
 - Consumes: `ChatMessage`, `RAW_RESULT` (`tool-results.ts`), `BulkyItem`, `hashOf`, `itemId` (`recall.ts`).
-- Produces: `resultData(m: ChatMessage): string` in `src/assistant/tool-results.ts` — the data a `role: 'tool'` message kept: `m.raw` when it is a string, else the content under its `OK: ` tag. A `res` item's `hash`/id is `hashOf(resultData(m))`, and its `content`/`chars`/`lines` describe that data. `out` items are unchanged (a `shell` message's content is its data).
+- Produces: `resultData(m: ChatMessage): string` in `src/assistant/tool-results.ts` — the data a `role: 'tool'` message kept: `m.raw` when it is a string, else the content under its `OK: ` tag. A `res` item's `hash`/id is `hashOf(resultData(m))`, and its `content`/`chars`/`lines` describe that data. **Matching** (`applyRecall`) is by `contentHash`/`contentChars` — the hash and length of the message's CONTENT as the stored history has it: a request's history carries no `raw` (`apiHistory` strips it), so the data cannot be the matching key. `out` items are unchanged (a `shell` message's content is its data).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -75,8 +75,8 @@ test('a recalled cut result comes back whole — the data, no tag, no cut note',
   expect(recallResult(item, {}).text).toBe(`[recalled ${item.id} — ${item.lines} lines]\n${data}`);
 });
 
-test('applyRecall stubs a cut result: message content is the copy, the item counts the data', () => {
-  const out = applyRecall(h, items, new Set([items[0]!.id]), ai);
+test('applyRecall stubs a cut result through the real path — `apiHistory(h)` (no raw) then applyRecall', () => {
+  const out = applyRecall(apiHistory(h), items, new Set([items[0]!.id]), ai);
   expect(out[1]!.content).toBe(items[0]!.stub);
 });
 
@@ -97,7 +97,7 @@ Expected: FAIL — `resultData` is not defined; item content is the cut copy; th
 
 - [ ] **Step 3: Implement threading `resultData` through**
 
-`resultData(m)` lives beside `toolReturn` in `src/assistant/tool-results.ts`. Then: `bulkyItems`' `res` branch hashes and stores `resultData(m)`; `applyRecall` matches a `res` item by `hashOf(resultData(m))` with its length prefilter on `resultData(m).length` (`out` keeps matching on `m.content`); `findToolResult`'s alias match (`tool-results.ts`, the `hashOf(m.content)` line) reads `resultData(m)`.
+`resultData(m)` lives beside `toolReturn` in `src/assistant/tool-results.ts`. Then: `bulkyItems` takes the data reader as a parameter (`bulkyItems(api, minChars, dataOf)` — callers pass `resultData`; no runtime import cycle `recall.ts` ↔ `tool-results.ts`), its `res` branch stores and counts `dataOf(m)` and records `contentHash`/`contentChars` of the message's content; `applyRecall` matches a `res` item by that content hash with its length prefilter on `contentChars` (`out` keeps matching on `m.content`); `findToolResult`'s alias match (`tool-results.ts`, the `hashOf(m.content)` line) reads `resultData(m)`.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 

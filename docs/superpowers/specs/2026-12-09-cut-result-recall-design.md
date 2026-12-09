@@ -71,10 +71,12 @@ change the tool may not have. The whole data is already kept beside the message
   that data, and `chars`/`lines` describe it. Same data, same id — as ids
   already work. The cut note's `recall("<id>")` names this id (the caller that
   cuts has the data and passes the id in).
-- `applyRecall` matches a message by `resultData(m)`, not by `m.content`: the
-  message carries the cut content while the item counts the data. Its length
-  prefilter moves with it. `out` items are unchanged. Stubs stay a pure function
-  of the item — the prefix stays byte-stable between batches.
+- `applyRecall` matches a `res` item by the hash of the message's CONTENT — the
+  copy that survives the way out, since a request's history carries no `raw`
+  (`apiHistory`) — and by that content's length for the prefilter. The item's
+  id stays the hash of the recalled DATA and its `content`/`chars`/`lines`
+  describe that data. `out` items are unchanged. Stubs stay a pure function of
+  the item — the prefix stays byte-stable between batches.
 - `recall`'s tool def declares `maxResultChars: TOOL_RESULT_MAX_CHARS_CEILING`;
   above it the result is cut by the same path and its data rides as `raw`, so
   `stdinFrom` takes it — the note says so. Nothing is ever re-cut in silence.
