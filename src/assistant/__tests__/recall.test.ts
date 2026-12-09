@@ -252,7 +252,7 @@ test('a result at or over the hard bound goes out as a stub at once; one under i
 // that data, so a recall returns the tool's own result and a stub still applies.
 describe('a cut result holds its data', () => {
   const data = 'x'.repeat(60_000);
-  const copy = 'OK: head\n… [cut: 60000 characters in all — ask the tool for less: filters, a limit, one item]\ntail';
+  const copy = 'OK: head\n… [cut: 40000 of 60000 characters — the whole text is kept: pipe this call\'s data to a command (stdinFrom) and take the part you need]\ntail';
   const h: ChatMessage[] = [
     { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_report', arguments: '{"path":"big.txt"}' } }] },
     { role: 'tool', tool_call_id: 'c1', content: copy, raw: data },

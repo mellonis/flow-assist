@@ -9,10 +9,10 @@ test('a short result is untouched', () => {
   expect(capToolResult('x'.repeat(100), 100)).toBe('x'.repeat(100));
 });
 
-test('a long result is cut to the head and a short tail, with a note naming the total', () => {
+test('a long result is cut to the head and a short tail, with a note saying how much is kept of how much', () => {
   const text = 'H'.repeat(9000) + 'T'.repeat(1000); // 10000 chars total
   const cut = capToolResult(text, 1000);
-  const note = '\n… [cut: 10000 characters in all — ask the tool for less: filters, a limit, one item]\n';
+  const note = '\n… [cut: 1000 of 10000 characters — the whole text is kept: pipe this call\'s data to a command (stdinFrom) and take the part you need]\n';
   expect(cut).toContain(note);
   // Head kept (90% of the cap), tail kept (the rest), nothing between but the note.
   expect(cut).toBe('H'.repeat(900) + note + 'T'.repeat(100));
@@ -47,4 +47,16 @@ test('wasCut knows the note capToolResult puts where it cut, and nothing else', 
   expect(wasCut(capToolResult('x'.repeat(1000), 100))).toBe(true);
   expect(wasCut(capToolResult('short', 100))).toBe(false);
   expect(wasCut('… [cut: characters]')).toBe(false);
+});
+
+test('the note names the recall id and the routes', () => {
+  const text = 'x'.repeat(2000);
+  expect(capToolResult(text, 1000, { kind: 'recall', recallId: 'res:1a2b3c4d' }))
+    .toContain('the whole result is kept: recall("res:1a2b3c4d") returns it for one turn, or pipe this call\'s data');
+});
+
+test('the three notes and wasCut; the skill file note is not one', () => {
+  expect(wasCut(capToolResult('x'.repeat(1000), 100, { kind: 'pipe' }))).toBe(true);
+  expect(wasCut(capToolResult('x'.repeat(1000), 100, { kind: 'omitted' }))).toBe(true);
+  expect(wasCut('… [cut: 900 characters in all]')).toBe(false);
 });

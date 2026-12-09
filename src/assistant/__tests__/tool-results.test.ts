@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChatMessage } from '../agent';
 import { bulkyItems, hashOf, isStubbed } from '../recall';
-import { findToolResult, keptRaw, RAW_MAX, RAW_OMITTED, RAW_RESULT, resultData, toolReturn } from '../tool-results';
+import { findToolResult, cutRouteFor, keptRaw, RAW_MAX, RAW_OMITTED, RAW_RESULT, resultData, toolReturn } from '../tool-results';
 
 const call = (id: string, name: string, args: unknown = {}): ChatMessage => ({ role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
 const result = (id: string, content: string, extra: Record<string, unknown> = {}): ChatMessage => ({ role: 'tool', tool_call_id: id, content, ...extra });
@@ -13,12 +13,12 @@ describe('findToolResult', () => {
   });
 
   test('the whole result kept beside a cut one wins over the cut content', () => {
-    const h = [call('c1', 'get_poem'), result('c1', 'OK: head\n… [cut: 9000 characters in all — ask the tool for less: filters, a limit, one item]\ntail', { [RAW_RESULT]: 'the whole text' })];
+    const h = [call('c1', 'get_poem'), result('c1', 'OK: head\n… [cut: 4000 of 9000 characters — the whole text is kept: pipe this call\'s data to a command (stdinFrom) and take the part you need]\ntail', { [RAW_RESULT]: 'the whole text' })];
     expect(findToolResult(h, 'c1')).toMatchObject({ ok: true, text: 'the whole text' });
   });
 
   test('a cut result with nothing whole beside it is refused, not piped cut', () => {
-    const h = [call('c1', 'get_poem'), result('c1', 'OK: head\n… [cut: 9000 characters in all — ask the tool for less: filters, a limit, one item]\ntail')];
+    const h = [call('c1', 'get_poem'), result('c1', 'OK: head\n… [cut: 4000 of 9000 characters — the whole text is kept: pipe this call\'s data to a command (stdinFrom) and take the part you need]\ntail')];
     const r = findToolResult(h, 'c1');
     expect(r.ok).toBe(false);
     expect(!r.ok && r.error).toContain('c1');
@@ -87,7 +87,7 @@ describe('findToolResult', () => {
   });
 
   test('a result too large to have been kept is refused as too large, never "call again"', () => {
-    const h = [call('c1', 'dump'), result('c1', 'OK: head\n… [cut: 2000000 characters in all — ask the tool for less: filters, a limit, one item]\ntail', { [RAW_OMITTED]: 2_000_000 })];
+    const h = [call('c1', 'dump'), result('c1', 'OK: head\n… [cut: 40000 of 2000000 characters — the rest was not kept (data over 1 MiB is not kept for piping): run the tool again if you need it]\ntail', { [RAW_OMITTED]: 2_000_000 })];
     const r = findToolResult(h, 'c1');
     expect(r.ok).toBe(false);
     expect(!r.ok && r.error).toContain('too large to pipe');
@@ -106,7 +106,7 @@ describe('a cut result holds its data', () => {
   const data = 'x'.repeat(60_000);
   const h: ChatMessage[] = [
     call('c1', 'get_report'),
-    result('c1', 'OK: head\n… [cut: 60000 characters in all — ask the tool for less: filters, a limit, one item]\ntail', { [RAW_RESULT]: data }),
+    result('c1', 'OK: head\n… [cut: 40000 of 60000 characters — the whole text is kept: pipe this call\'s data to a command (stdinFrom) and take the part you need]\ntail', { [RAW_RESULT]: data }),
   ];
   const items = bulkyItems(h, 4096, resultData);
 
@@ -130,6 +130,20 @@ describe('a cut result holds its data', () => {
     const bigger = bulkyItems([{ ...h[1], raw: 'x'.repeat(100_000) }], 4096, resultData);
     expect(isStubbed(bigger[0]!, new Set(), ai)).toBe(true);
   });
+});
+
+test('cutRouteFor: over RAW_MAX — omitted; the recall tool itself — pipe only; else the data hash', () => {
+  const data = 'x'.repeat(1000);
+  expect(cutRouteFor('get_report', 'y'.repeat(RAW_MAX + 1))).toEqual({ kind: 'omitted' });
+  expect(cutRouteFor('recall', data)).toEqual({ kind: 'pipe' });
+  expect(cutRouteFor('get_report', data)).toEqual({ kind: 'recall', recallId: `res:${hashOf(data).slice(0, 8)}` });
+});
+
+test("the reminder seam's raw keeps the note's id — the id is the data hash however the content grew", () => {
+  const data = 'x'.repeat(60_000);
+  const m: ChatMessage = { role: 'tool', tool_call_id: 'c1', content: `OK: ${data}\n\nPLAN REMINDER`, raw: data };
+  const [item] = bulkyItems([call('c1', 'get_report'), m], 4096, resultData);
+  expect(item!.id).toBe(`res:${hashOf(data).slice(0, 8)}`);
 });
 
 describe('toolReturn and keptRaw', () => {

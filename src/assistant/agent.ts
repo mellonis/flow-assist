@@ -44,7 +44,7 @@ import { SKILL_TOOL } from './skill-file.js';
 import { toolArgsError } from './tool-args.js';
 import { planReminder, type Plan } from './plan.js';
 import { createLoopGuard } from './loop-guard.js';
-import { RAW_OMITTED, RAW_RESULT, callIdNote, findToolResult, keptRaw, toolReturn, type FoundResult } from './tool-results.js';
+import { RAW_OMITTED, RAW_RESULT, callIdNote, cutRouteFor, findToolResult, keptRaw, toolReturn, type FoundResult } from './tool-results.js';
 import type { RecallSource } from './recall.js';
 import type { DaemonSkips } from '../server/screen-broker.js';
 
@@ -1560,7 +1560,10 @@ export async function agentChat(
         // `resultInput` reads (src/assistant/tool-results.ts, `keptRaw`).
         // A loaded skill is whole: its body is capped when read (32 KiB), a file beside it
         // by the tool itself, so the model never gets half the instructions.
-        const sent = tc.name === SKILL_TOOL ? modelToolResult(outcome, detailStr) : capToolResult(modelToolResult(outcome, detailStr), resultCap);
+        // The data the cut note's recall id hashes: what `keptRaw` keeps beside the
+        // content — the tool's own data when it gave one, else the result's own text.
+        const data = whole ?? detailStr;
+        const sent = tc.name === SKILL_TOOL ? modelToolResult(outcome, detailStr) : capToolResult(modelToolResult(outcome, detailStr), resultCap, cutRouteFor(tc.name, data));
         const kept = outcome === 'ok' || outcome === 'applied' ? keptRaw(sent, whole === undefined ? detailStr : whole) : {};
         current.push({ role: 'tool', tool_call_id: tc.id, content: sent, ...(outcome !== 'error' && attached.length ? { images: attached } : {}), ...kept });
         if ((outcome === 'ok' || outcome === 'applied') && tc.name !== 'todo' && tc.name !== 'set_outcome') workAt = current.length - 1;

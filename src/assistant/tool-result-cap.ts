@@ -37,23 +37,36 @@ export function resolveToolResultCap(configuredDefault: number, perTool: unknown
   return isPositiveInt(perTool) ? Math.min(perTool, TOOL_RESULT_MAX_CHARS_CEILING) : configuredDefault;
 }
 
+// How the cut note points back at what was kept, so the model reads the whole result
+// rather than retrying blind: the kept data's recall id, piping the call's own data
+// (`stdinFrom`), or — past what the host keeps — the honest word that the rest is gone.
+export type CutRoute =
+  | { kind: 'recall'; recallId: string }
+  | { kind: 'pipe' }
+  | { kind: 'omitted' };
+
 // Cuts `text` to at most `max` characters, plus the note, when it is longer: the head
-// (90% of `max`) and a short tail (the rest), with a note between them naming the
-// total length so the model can ask the tool for less — filters, a limit, one item —
-// rather than retrying blind. The note rides OUTSIDE `max`, so the caller gets at
-// most `max` characters of the result plus the note itself.
-export function capToolResult(text: string, max: number): string {
+// (90% of `max`) and a short tail (the rest), with a note between them naming how much
+// is kept of how much and the routes back to the rest (`route`). The note rides OUTSIDE
+// `max`, so the caller gets at most `max` characters of the result plus the note itself.
+export function capToolResult(text: string, max: number, route: CutRoute = { kind: 'pipe' }): string {
   if (!isPositiveInt(max) || text.length <= max) return text;
   const headLen = Math.max(0, Math.floor(max * HEAD_RATIO));
   const tailLen = Math.max(0, max - headLen);
   const head = text.slice(0, headLen);
   const tail = tailLen ? text.slice(text.length - tailLen) : '';
-  return `${head}${cutNote(text.length)}${tail}`;
+  return `${head}${cutNote(max, text.length, route)}${tail}`;
 }
 
-// The note put where a result was cut, and the test for it — one wording for both.
-const CUT_ASK = ' characters in all — ask the tool for less: filters, a limit, one item]';
-const cutNote = (total: number): string => `\n… [cut: ${total}${CUT_ASK}\n`;
-const CUT_NOTE_RE = new RegExp(`\\n… \\[cut: \\d+${CUT_ASK.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n`);
+// The note put where a result was cut, and the test for it — one shape for both.
+const cutNote = (max: number, total: number, route: CutRoute): string => {
+  const rest = route.kind === 'recall'
+    ? `the whole result is kept: recall("${route.recallId}") returns it for one turn, or pipe this call's data to a command (stdinFrom)`
+    : route.kind === 'omitted'
+      ? 'the rest was not kept (data over 1 MiB is not kept for piping): run the tool again if you need it'
+      : "the whole text is kept: pipe this call's data to a command (stdinFrom) and take the part you need";
+  return `\n… [cut: ${max} of ${total} characters — ${rest}]\n`;
+};
+const CUT_NOTE_RE = /\n… \[cut: \d+ of \d+ characters — [^\]]*\]\n/;
 // Whether `text` carries the note `capToolResult` puts where it cut.
 export const wasCut = (text: string): boolean => CUT_NOTE_RE.test(text);

@@ -20,8 +20,8 @@
 // `res:` alias, and how a wire name reads as the host's.
 import type { ChatMessage } from './agent.js';
 import { contentText } from './images.js';
-import { findItem, hashOf, type BulkyItem } from './recall.js';
-import { wasCut } from './tool-result-cap.js';
+import { findItem, hashOf, itemId, type BulkyItem } from './recall.js';
+import { wasCut, type CutRoute } from './tool-result-cap.js';
 
 // The field on a tool message that holds the data when its content is not the data
 // plus the tag; `null` — the tool said there is none.
@@ -30,6 +30,15 @@ export const RAW_RESULT = 'raw';
 export const RAW_OMITTED = 'rawOmitted';
 // The most data kept for piping, in characters (1 MiB) — it rides in the session.
 export const RAW_MAX = 1024 * 1024;
+
+// The route a cut result's note names. Data over `RAW_MAX` is not kept for piping, so
+// the note says so; a `recall` result pipes only (recalling a recall loops back to the
+// same cut); any other result's data is the `res` item hashed on it.
+export function cutRouteFor(tool: string, data: string): CutRoute {
+  if (data.length > RAW_MAX) return { kind: 'omitted' };
+  if (tool === 'recall') return { kind: 'pipe' };
+  return { kind: 'recall', recallId: itemId('res', hashOf(data)) };
+}
 
 // What a tool's return value says: the result the model reads (`detail`, handed on to
 // the image path when it carries images) and the data behind it (`whole`) — a string,
