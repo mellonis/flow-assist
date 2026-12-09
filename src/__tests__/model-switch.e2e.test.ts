@@ -270,7 +270,9 @@ test('the frame\'s title names the model the conversation runs, cut to one row',
   const titled = narrow.backend.lastFrame.split('\n').filter((l) => l.includes('Flow Assist'));
   expect(titled).toHaveLength(1);
   expect(titled[0]).toContain('…');
-  expect(narrow.backend.lastFrame).not.toContain(long);
+  // The name is cut on the border and never wrapped onto a row of its own: what carries
+  // it in full is the chat's `· model:` note beneath the title, not the title's row.
+  expect(titled[0]).not.toContain(long);
   narrow.app.unmount();
 });
 
