@@ -1031,10 +1031,10 @@ export async function agentChat(
   // Where a result the heavy window shed is read back from: the conversation's journal,
   // whose `call` line keeps the data whole (src/assistant/tool-results.ts). A caller with
   // no journal answers none.
-  const journalRaw = (id: string): string | null => {
+  const journalRaw = (id: string, name: string): string | null => {
     const f = (toolCtx as { journalRaw?: unknown }).journalRaw;
     if (typeof f !== 'function') return null;
-    try { const got = (f as (id: string) => unknown)(id); return typeof got === 'string' ? got : null; } catch { return null; }
+    try { const got = (f as (id: string, name: string) => unknown)(id, name); return typeof got === 'string' ? got : null; } catch { return null; }
   };
   // What a tool's ctx carries: the caller's, less the history handed in for the
   // lookup above (and the journal it reads a shed result back from) and the daemon's

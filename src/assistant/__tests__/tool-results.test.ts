@@ -160,4 +160,30 @@ describe('journalCallRaw', () => {
     expect(!refused.ok && refused.error).toContain('let go');
     expect(!refused.ok && refused.error).not.toContain("a child's bytes");
   });
+
+  test('two children named alike never cross-read under one id: the tool name tells their calls apart', () => {
+    const history = [call('call_0', 'get_poem'), result('call_0', 'OK: framed', { [SHED]: { raw: 6 } })];
+    // Same label, same reused id — the tool each call ran is the rest of its identity.
+    const rows = [
+      callRow('call_0', 'our bytes', { task: 'worker', name: 'get_poem' }),
+      callRow('call_0', "the other worker's bytes", { task: 'worker', name: 'git_status' }),
+    ];
+    expect(journalCallRaw(rows, 'call_0', { task: 'worker' }, undefined, 'get_poem')).toBe('our bytes');
+    const found = findToolResult(history, 'call_0', { journalRaw: (id, name) => journalCallRaw(rows, id, { task: 'worker' }, undefined, name) });
+    expect(found).toMatchObject({ ok: true, text: 'our bytes' });
+    // Where the name fits no line, the answer is words, never the other call's bytes.
+    const otherOnly = [callRow('call_0', "the other worker's bytes", { task: 'worker', name: 'git_status' })];
+    const refused = findToolResult(history, 'call_0', { journalRaw: (id, name) => journalCallRaw(otherOnly, id, { task: 'worker' }, undefined, name) });
+    expect(refused.ok).toBe(false);
+    expect(!refused.ok && refused.error).toContain('let go');
+    expect(!refused.ok && refused.error).not.toContain("the other worker's bytes");
+  });
+
+  test('two lines fitting the id and the name alike are a tie: no bytes answer it', () => {
+    const rows = [
+      callRow('call_0', 'first bytes', { task: 'worker' }),
+      callRow('call_0', 'second bytes', { task: 'worker' }),
+    ];
+    expect(journalCallRaw(rows, 'call_0', { task: 'worker' }, undefined, 'get_poem')).toBeNull();
+  });
 });
