@@ -1467,9 +1467,10 @@ test("the row cache drops a live view's past seconds and keeps the current layou
 
 // The vocabulary `pinRow` reads, one small world per case: the rows as `chatRows`
 // stamps them (role, `first`, `quiet` a hostAsk's dim line, `authored` another agent's
-// words) and the viewport top the pin is read at. `pinRow` names the row to pin over
-// the box's top row, or −1 for silence.
-const vrow = (role: string, first: boolean, marks: { quiet?: boolean; authored?: boolean } = {}) => ({ role, first, spans: [], ...marks });
+// words, `coversTopicStart` a folded stretch standing where a topic began) and the
+// viewport top the pin is read at. `pinRow` names the row to pin over the box's top
+// row, or −1 for silence.
+const vrow = (role: string, first: boolean, marks: { quiet?: boolean; authored?: boolean; coversTopicStart?: boolean } = {}) => ({ role, first, spans: [], ...marks });
 
 test('pinRow names the newest ❯ question above the viewport top', () => {
   expect(pinRow([vrow('user', true), vrow('assistant', true), vrow('user', true), vrow('assistant', true)], 3)).toBe(2);
@@ -1558,6 +1559,66 @@ test("a question's later row at the viewport top leaves no pin over its own word
 // neither pinned nor captioning — the older question above the top is the pin.
 test('pinRow names the question the visible rows answer, never the newest question as such', () => {
   expect(pinRow([vrow('user', true), vrow('assistant', true), vrow('user', true), vrow('assistant', true)], 1)).toBe(0);
+});
+
+// A stretch folded to its summary — or open to its record lines — stands where its
+// stretch began, and the topic start inside the stretch rides that stand-in row
+// (`coversTopicStart`): the caption boundary is the same at every fold state. A summary
+// standing where no topic began holds none of it and keeps the caption.
+test('pinRow ends the caption at a folded stretch standing where a command began', () => {
+  // The unfolded twin is `pinRow goes silent over a confirmed command's view rows`: at
+  // the same read — one row under the topic's own row — the folded stretch ends the
+  // caption exactly as the `view` first row it stands for.
+  expect(pinRow([vrow('user', true), vrow('view', false, { coversTopicStart: true }), vrow('view', false)], 2)).toBe(-1);
+});
+
+test('a folded stretch standing where a command began takes no pin over its summary line', () => {
+  expect(pinRow([vrow('user', true), vrow('view', false, { coversTopicStart: true })], 1)).toBe(-1);
+});
+
+test('pinRow keeps the caption over a stretch of work rows folded inside the answer', () => {
+  // The question's index, not silence: the stretch stands where no topic began.
+  expect(pinRow([vrow('user', true), vrow('assistant', false, { coversTopicStart: false }), vrow('assistant', false)], 2)).toBe(0);
+});
+
+// The flag rides the rows the fold BUILDS. One world — the question above, a confirmed
+// command's block under it, a tail after — read in the three fold states a person sees:
+// the stretch folded to its summary, the stretch open over its records, the rows drawn
+// whole. Every state ends the caption at the stand-in row that holds the command's
+// place, and silences over that same row at the top.
+const pinFoldWorld = [
+  { role: 'user', content: 'what is the first thing' },
+  { role: 'view', content: '', views: [{ kind: 'console', data: { command: 'seq 1 55', cwd: '~', text: 'out', exitCode: 0, ms: 400 }, phase: 'done', startedAt: 0 }] },
+  { role: 'assistant', content: 'the tail' },
+];
+test("a fold carries the command's topic start with it: summary and record line stand where it began", () => {
+  const folds = { open: false, except: new Set<string>(), settled: new Set<string>() };
+  const folded = chatRows(pinFoldWorld as never, groupOpts(folds));
+  const summary = folded.find((r) => r.group)!;
+  expect(summary.coversTopicStart).toBe(true);
+  expect(pinRow(folded, folded.indexOf(summary) + 1)).toBe(-1);
+  expect(pinRow(folded, folded.indexOf(summary))).toBe(-1);
+  const opened = chatRows(pinFoldWorld as never, groupOpts({ open: false, except: new Set([summary.group!.id]) }));
+  const record = opened.find((r) => r.record?.kind === 'console')!;
+  expect(record.coversTopicStart).toBe(true);
+  expect(pinRow(opened, opened.indexOf(record) + 1)).toBe(-1);
+  expect(pinRow(opened, opened.indexOf(record))).toBe(-1);
+  const whole = chatRows(pinFoldWorld as never, { ...groupOpts(), notes: 'open' });
+  const viewFirst = whole.find((r) => r.role === 'view' && r.first)!;
+  expect(pinRow(whole, whole.indexOf(viewFirst) + 1)).toBe(-1);
+  expect(pinRow(whole, whole.indexOf(viewFirst))).toBe(-1);
+});
+
+test("a stretch folded inside the answer takes no topic start with it and keeps its question's caption", () => {
+  const work = [
+    { role: 'user', content: 'what is the first thing' },
+    { role: 'assistant', content: 'Done.', parts: [{ kind: 'tools', runs: [{ name: 'git_status', outcome: 'ok' }] }] },
+  ];
+  const folds = { open: false, except: new Set<string>(), settled: new Set<string>() };
+  const folded = chatRows(work as never, groupOpts(folds));
+  const summary = folded.find((r) => r.group)!;
+  expect(summary.coversTopicStart).toBe(false);
+  expect(pinRow(folded, folded.indexOf(summary) + 1)).toBe(0);
 });
 
 // ─── the session picker ──────────────────────────────────────────────────────────
