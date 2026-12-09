@@ -174,16 +174,22 @@ test('a view record sheds its data and keeps the rows it drew', async () => {
   const model = new ScriptedModel();
   const rig = conversationRig(model, { guests: (make) => [heavy(make)], ai: { autoCompact: { enabled: false } } });
   for (let n = 1; n <= HEAVY_KEEP_TURNS + 1; n++) await heavyTurn(rig, n);
-  // What the screen drew while the block was whole.
-  const drawn = chatRows(rowsOf(rig.conv), rowOpts()).flatMap((r) => (r.spans ?? []).map((sp) => String(sp.text ?? ''))).join('\n');
-  expect(drawn).toContain('line 0 of block 1');
+  // What the screen made of the block while it was whole: the laid rows, and the record
+  // they were drawn from (the identity contract, as test 3 pins it).
+  const spans = (laid: ReturnType<typeof chatRows>): string => laid.flatMap((r) => (r.spans ?? []).map((sp) => String(sp.text ?? ''))).join('\n');
+  const drawnRows = chatRows(rowsOf(rig.conv), rowOpts());
+  expect(spans(drawnRows)).toContain('line 0 of block 1');
+  const commandOf = (m: ChatMsg): unknown => (Array.isArray(m.views) ? ((m.views as ViewRecord[])[0]?.data as { command?: string } | undefined)?.command : undefined);
+  const drawnRecord = (rowsOf(rig.conv).find((m) => commandOf(m) === 'show 1')!.views as ViewRecord[])[0]!;
+  const drawnData = drawnRecord.data;
   await heavyTurn(rig, HEAVY_KEEP_TURNS + 2);
-  // The rows the record already drew on the screen stand exactly as they were drawn.
-  expect(drawn).toContain('line 0 of block 1');
-  expect(drawn).toContain('show 1');
+  // Neither the laid rows nor the record they were drawn from is touched: the block the
+  // screen shows stands, and the shed row is a new object with its own record.
+  expect(spans(drawnRows)).toContain('line 0 of block 1');
+  expect(drawnRecord.data).toBe(drawnData);
   // The record reads as its stub now: the block still has a row, the output does not.
   const laid1 = chatRows(rowsOf(rig.conv), rowOpts());
-  const laid = laid1.flatMap((r) => (r.spans ?? []).map((sp) => String(sp.text ?? ''))).join('\n');
+  const laid = spans(laid1);
   expect(laid).not.toContain('line 0 of block 1');
   expect(laid).toContain('no longer kept');
   expect(laid).toContain('console');
@@ -305,7 +311,6 @@ test('a restored window keeps its newest turns through the next turn', async () 
   expect(results).toHaveLength(HEAVY_KEEP_TURNS + 3);
   const keptRawRows = results.filter((r) => typeof r[RAW_RESULT] === 'string');
   expect(keptRawRows).toHaveLength(HEAVY_KEEP_TURNS + 1);
-  expect(results.at(-1)![RAW_RESULT]).toBe(`restored:${DATA}`.length ? results.at(-1)![RAW_RESULT] : undefined);
   expect(typeof results.at(-1)![RAW_RESULT]).toBe('string');
   const views = modelViews(reopened.messages);
   expect(views.filter((r) => r.data != null)).toHaveLength(HEAVY_KEEP_TURNS + 1);
