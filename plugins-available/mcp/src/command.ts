@@ -100,7 +100,16 @@ export function mcpCommand(manager: ServerManager, deps: { services: () => Servi
       const v = manager.list().find((x) => x.name === name);
       if (!v) return [];
       const ro = readOnlyNames(manager, name);
-      return v.tools.map((t) => ({ id: t.name, text: t.name, detail: `${ro.has(t.name) ? 'read-only · ' : ''}${(t.description ?? '').replace(/\s+/g, ' ').slice(0, 120)}`, ...(ro.has(t.name) ? { tone: 'ok' as const } : {}) }));
+      const caps = capNames(manager, name);
+      return v.tools.map((t) => {
+        const cap = caps.get(t.name);
+        return {
+          id: t.name,
+          text: t.name,
+          detail: `${ro.has(t.name) ? 'read-only · ' : ''}${(t.description ?? '').replace(/\s+/g, ' ').slice(0, 120)}${cap === undefined ? '' : ` · cap ${cap}`}`,
+          ...(ro.has(t.name) ? { tone: 'ok' as const } : {}),
+        };
+      });
     },
   });
 
@@ -224,6 +233,21 @@ export function mcpCommand(manager: ServerManager, deps: { services: () => Servi
     complete,
     run,
   };
+}
+
+// The cap each of a server's tools carries — the very number its def gives the host:
+// the tool's own, else the server's. Read off the def, never the config a second time.
+function capNames(manager: ServerManager, name: string): Map<string, number> {
+  const caps = new Map<string, number>();
+  const group = manager.groups().find((g) => g.id === `mcp:${name}`);
+  const v = manager.list().find((x) => x.name === name);
+  if (!group || !v) return caps;
+  const byWire = new Map(group.tools.map((t) => [t.function.name, t.maxResultChars] as const));
+  for (const t of v.tools) {
+    const cap = byWire.get(toolName(name, t.name));
+    if (cap !== undefined) caps.set(t.name, cap);
+  }
+  return caps;
 }
 
 // The names of a server's tools that run without asking, as the group marks them.

@@ -62,7 +62,7 @@ log too).
     /command mcp add <name> <url>              a new HTTP server
     /command mcp add <name> <command> [args…]  a new server started as a command (split on spaces, no shell)
     /command mcp remove <name>                 out of config.local.json and this run
-    /command mcp tools <name>                  its tools, the read-only ones marked
+    /command mcp tools <name>                  its tools; in the chat panel the read-only ones and each cap marked
 
 `disable`, `enable`, `add` and `remove` write `config.local.json` as `config set`
 does (`plugins.mcp.servers.<name>.enabled`, the server's whole entry); `--session`
@@ -88,6 +88,8 @@ A server is reached one of two ways, and exactly one: `url` or `command`.
 | `env` | environment for the server's process, on top of the assistant's own; `${VAR}` is taken from the environment here too |
 | `trusted` | `true` — you believe THIS SERVER's own read-only claims: a tool with `readOnlyHint: true` runs without asking |
 | `readOnly` | YOUR OWN list of this server's tools you have checked and call read-only, by the name the server gives them — each runs without asking. It needs no `trusted`, and it is the only thing that helps a server which makes no claims at all |
+| `maxResultChars` | a result cap for this server's tools, in characters — how much of an answer reaches the model before the host cuts it. Unset, `ai.toolResultMaxChars` stands |
+| `tools` | one tool's own cap, by the name the server gives it — a dot is part of that name: `{"wiki.get_article": {"maxResultChars": 150000}}`. It beats the server's |
 | `enabled` | `false` — keep the entry, do not connect (`:mcp disable <name>` sets it) |
 | `connectTimeoutMs` | the handshake and the tool list, default 1500 — how long a first attempt may take before the server counts as not there (the app does not wait for it; a one-shot prompt does, at most this much) |
 | `timeoutMs` | a tool call, default 60000 |
@@ -95,6 +97,21 @@ A server is reached one of two ways, and exactly one: `url` or `command`.
 `command` and `args` are taken literally: they are an argv, never a shell line, and no
 `${VAR}` is expanded in them — a variable that grew an extra space would otherwise turn
 into an argument nobody wrote.
+
+A result cap is a positive integer, in characters. A tool takes its own
+(`tools.<tool>.maxResultChars`), else its server's (`maxResultChars`), else the
+machine-wide `ai.toolResultMaxChars`; the host clamps every cap to its own ceiling and
+the host is the only one that cuts a result — the plugin's frame never does, so a result
+past its cap is the host's cut, with its note: the data rides beside as `raw` for
+`recall` / `stdinFrom` while the host keeps it — not over 1 MiB — and past that the note
+says the rest is gone. A value that names no cap is refused in the log at start, naming
+the key and what stands in its place; that covers a value that is not a positive
+integer, a `tools` that is not a record of tool names, and a tool's entry that is not an
+object. A tool's bad cap falls to the server's, a server's to the default. A cap applies
+where a server's tools declare each other: restart the server
+(`/command mcp restart <name>`, `:mcp restart <name>`), enable it again, or start the
+assistant anew. `/command mcp tools <name>` says each tool's effective cap — in the chat
+panel, beside the read-only mark.
 
 ## A server that is a command: its process
 
