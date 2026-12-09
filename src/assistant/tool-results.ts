@@ -46,6 +46,17 @@ export function toolReturn(v: unknown): { detail: unknown; whole: string | null 
   return { detail: r.text, whole };
 }
 
+// The data a tool message kept: `RAW_RESULT` when the host kept it beside the content,
+// else the content under its `OK: ` tag. One definition every reader of a result's data
+// uses, so an item's id, its content and what a pipe reads agree however the content was
+// cut or framed. A message whose tool said there is no data (`RAW_RESULT` is `null`) or
+// whose data was too large to keep (`RAW_OMITTED`) falls back to the content minus its
+// tag — that copy is honestly all the host holds.
+export function resultData(m: ChatMessage): string {
+  const raw = m[RAW_RESULT];
+  return typeof raw === 'string' ? raw : contentText(m.content).replace(/^OK: /, '');
+}
+
 // The fields a tool message carries beside its content (`sent`, the tagged and maybe cut
 // result) for the data `whole`: none when the content is the data plus the tag.
 export function keptRaw(sent: string, whole: string | null): Record<string, unknown> {
@@ -85,7 +96,7 @@ export function findToolResult(
     if (alias.ok) {
       id = alias.item.callId!;
       const hash = alias.item.hash;
-      at = history.findLastIndex((m) => m.role === 'tool' && m.tool_call_id === id && typeof m.content === 'string' && hashOf(m.content) === hash);
+      at = history.findLastIndex((m) => m.role === 'tool' && m.tool_call_id === id && typeof m.content === 'string' && hashOf(resultData(m)) === hash);
     }
   }
   if (at < 0) return { ok: false, error: `no tool call "${asked}" in this conversation — give the id of an earlier call that returned text` };

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChatMessage } from '../agent';
-import { bulkyItems } from '../recall';
+import { bulkyItems, hashOf, isStubbed } from '../recall';
 import { findToolResult, keptRaw, RAW_MAX, RAW_OMITTED, RAW_RESULT, toolReturn } from '../tool-results';
 
 const call = (id: string, name: string, args: unknown = {}): ChatMessage => ({ role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
@@ -97,6 +97,38 @@ describe('findToolResult', () => {
   test('content that is not a tagged result and has nothing kept beside it is refused (a stub)', () => {
     const h = [call('c1', 'get_text'), result('c1', '[get_text — 120 lines — recall("res:1234abcd")]')];
     expect(findToolResult(h, 'c1').ok).toBe(false);
+  });
+});
+
+// A result the cap cut keeps its data beside the message (`RAW_RESULT`): the item the
+// recall system holds is that data, and every lookup goes by its hash.
+describe('a cut result holds its data', () => {
+  const data = 'x'.repeat(60_000);
+  const h: ChatMessage[] = [
+    call('c1', 'get_report'),
+    result('c1', 'OK: head\n… [cut: 60000 characters in all — ask the tool for less: filters, a limit, one item]\ntail', { [RAW_RESULT]: data }),
+  ];
+  const items = bulkyItems(h, 4096);
+
+  test('a res item holds the data, not the cut copy, and is hashed on the data', () => {
+    expect(items[0]!.content).toBe(data);
+    expect(items[0]!.chars).toBe(data.length);
+    expect(items[0]!.id).toBe(`res:${hashOf(data).slice(0, 8)}`);
+  });
+
+  test('findToolResult resolves the res alias by the data hash and returns the data', () => {
+    expect(findToolResult(h, items[0]!.id, { items })).toMatchObject({ ok: true, text: data });
+  });
+
+  test('the direct id lookup finds the kept data — "was kept cut" is a refusal only where nothing was kept', () => {
+    expect(findToolResult(h, 'c1')).toMatchObject({ ok: true, text: data });
+  });
+
+  test('the early stub fires on the data size, not the cut copy', () => {
+    const ai = { toolResultMaxChars: 40_000 }; // bound 80_000
+    expect(isStubbed(items[0]!, new Set(), ai)).toBe(false);            // 60k of data, 40k copy
+    const bigger = bulkyItems([{ ...h[1], raw: 'x'.repeat(100_000) }], 4096);
+    expect(isStubbed(bigger[0]!, new Set(), ai)).toBe(true);
   });
 });
 

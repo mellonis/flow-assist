@@ -2,7 +2,7 @@
 // sent in full in the turn it arrives in and, once a batch has decided so, as a stub the
 // model recalls by id. The arithmetic: which items exist, their ids (content hashes),
 // their stubs, when a batch fires, what a stub replaces, and how an id is looked up.
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import crypto from 'node:crypto';
 import type { ChatMessage } from '../agent';
 import { apiHistory } from '../agent';
@@ -33,7 +33,8 @@ test('an id is the kind and the first 8 hex of the content\'s sha256', () => {
 test('bulky items: each image, each !command output, each tool result over the size — identical content once', () => {
   const ref = image();
   const out = 'The person ran a shell command in /w:\n! brew update\n(exit 0 · 24.7 s)\n```\n' + big(1200) + '\n```';
-  const res = `OK: ${big(5000)}`;
+  const resData = big(5000);
+  const res = `OK: ${resData}`;
   const api: ChatMessage[] = [
     { role: 'user', content: 'look [Image #1]', images: [ref] },
     { role: 'assistant', content: 'A screenshot.' },
@@ -57,9 +58,9 @@ test('bulky items: each image, each !command output, each tool result over the s
   expect(sh!.id).toBe(itemId('out', hashOf(out)));
   expect(sh!.stub).toBe(`[! brew update — exit 0 · 24s · 120 lines — recall("${sh!.id}")]`);
   expect(sh!.content).toBe(out);
-  expect(tool!.id).toBe(itemId('res', hashOf(res)));
+  expect(tool!.id).toBe(itemId('res', hashOf(resData)));
   expect(tool!.stub).toBe(`[read_file src/app.ts — 500 lines — recall("${tool!.id}")]`);
-  expect(tool!.content).toBe(res);
+  expect(tool!.content).toBe(resData);
   // A stub carries nothing that changes between requests — the same input, the same text.
   expect(bulkyItems(api, 4096).map((i) => i.stub)).toEqual(items.map((i) => i.stub));
 });
@@ -164,14 +165,15 @@ test('applyRecall: a message with two images keeps the one that is not stubbed a
 });
 
 test('findItem: the id, any unique prefix, the hash alone; an ambiguous prefix names the candidates', () => {
+  const resHash = sha('a result');
   const items = [
     { id: 'out:7d41e0aa', hash: '7d41e0aa', kind: 'out' as const, stub: '[! a]', chars: 1, lines: 1 },
     { id: 'out:7d99ffff', hash: '7d99ffff', kind: 'out' as const, stub: '[! b]', chars: 1, lines: 1 },
-    { id: 'res:c02b9f15', hash: 'c02b9f15', kind: 'res' as const, stub: '[r]', chars: 1, lines: 1 },
+    { id: `res:${resHash.slice(0, 8)}`, hash: resHash, kind: 'res' as const, stub: '[r]', chars: 1, lines: 1 },
   ];
   expect(findItem(items, 'out:7d41e0aa')).toEqual({ ok: true, item: items[0] });
   expect(findItem(items, 'out:7d4')).toEqual({ ok: true, item: items[0] });
-  expect(findItem(items, 'c02b')).toEqual({ ok: true, item: items[2] });
+  expect(findItem(items, resHash.slice(0, 4))).toEqual({ ok: true, item: items[2] });
   expect(findItem(items, 'res')).toEqual({ ok: true, item: items[2] });
   const amb = findItem(items, 'out:7d');
   expect(amb.ok).toBe(false);
@@ -221,15 +223,16 @@ test('a result at or over the hard bound goes out as a stub at once; one under i
   const bound = earlyStubBound(ai);
   const call = (id: string, chars: number): ChatMessage[] => [
     { role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name: 'read_file', arguments: '{"path":"big.json"}' } }] },
-    { role: 'tool', tool_call_id: id, content: 'OK: ' + 'x'.repeat(chars - 4) },
+    { role: 'tool', tool_call_id: id, content: 'OK: ' + 'x'.repeat(chars) },
   ];
   const api = [...call('c1', bound), ...call('c2', bound - 1)];
   const items = bulkyItems(api, 4096);
   const huge = items.find((i) => i.chars === bound)!;
   const calm = items.find((i) => i.chars === bound - 1)!;
-  const out = applyRecall(apiHistory(api), items, new Set(), ai);
+  const history = apiHistory(api);
+  const out = applyRecall(history, items, new Set(), ai);
   expect(out[1]!.content).toBe(huge.stub); // the huge one never rides full
-  expect(out[3]!.content).toBe(calm.content!); // the calm one keeps the batched life
+  expect(out[3]).toBe(history[3]); // the calm one keeps the batched life
   expect(isStubbed(huge, new Set(), ai)).toBe(true);
   expect(isStubbed(calm, new Set(), ai)).toBe(false);
   expect(isStubbed(calm, new Set([calm.id]), ai)).toBe(true);
@@ -238,6 +241,42 @@ test('a result at or over the hard bound goes out as a stub at once; one under i
   const s = createRecallState();
   expect(decideBatch(s, items, 0.9, { enabled: true, threshold: 0.5, minChars: 4096, everyTurns: 0 }, ai)).toBe(true);
   expect([...s.stubbed]).toEqual([calm.id]);
-  const after = applyRecall(apiHistory(api), items, s.stubbed, ai);
+  const after = applyRecall(history, items, s.stubbed, ai);
   expect(after[3]!.content).toBe(calm.stub);
+});
+
+// ─── A cut result holds its data ─────────────────────────────────────────────
+// The message carries the cut copy as its content; its data rides beside it
+// (`RAW_RESULT`). The item, its id and the stub that replaces the message all count
+// that data, so a recall returns the tool's own result and a stub still applies.
+describe('a cut result holds its data', () => {
+  const data = 'x'.repeat(60_000);
+  const copy = 'OK: head\n… [cut: 60000 characters in all — ask the tool for less: filters, a limit, one item]\ntail';
+  const h: ChatMessage[] = [
+    { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_report', arguments: '{"path":"big.txt"}' } }] },
+    { role: 'tool', tool_call_id: 'c1', content: copy, raw: data },
+  ];
+  const items = bulkyItems(h, 4096);
+  const item = items[0]!;
+  const ai = { toolResultMaxChars: 40_000 };
+  const out = 'The person ran a shell command in /w:\n! ls\n(exit 0 · 0.1 s)\n```\na\nb\n```';
+  const meta = { command: 'ls', outcome: 'exit 0', ms: 100, lines: 2 };
+
+  test('a recalled cut result comes back whole — the data, no tag, no cut note', () => {
+    expect(recallResult(item, {}).text).toBe(`[recalled ${item.id} — ${item.lines} lines]\n${data}`);
+  });
+
+  test('applyRecall stubs a cut result: message content is the copy, the item counts the data', () => {
+    const out = applyRecall(h, items, new Set([items[0]!.id]), ai);
+    expect(out[1]!.content).toBe(items[0]!.stub);
+  });
+
+  test('a stale stubbed id (a session saved under the old id source) is ignored, not an error', () => {
+    expect(applyRecall(h, items, new Set(['res:deadbeef']), ai)).toEqual(h);
+  });
+
+  test('a shell item id stays its content hash — an old out: id remains recallable', () => {
+    const [sh] = bulkyItems([{ role: 'shell', content: out, shell: meta }], 10);
+    expect(sh!.id).toBe(`out:${hashOf(out).slice(0, 8)}`);
+  });
 });
