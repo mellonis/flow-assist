@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { closeRigs, conversationRig } from './helpers/conversation';
 import { homeIn } from './helpers/session-files';
-import { ScriptedModel } from './helpers/scripted';
+import { ScriptedModel, handoff } from './helpers/scripted';
 import { HEAVY_KEEP_TURNS, SHED, type ShedMark } from '../assistant/conversation-types.ts';
 import { RAW_RESULT } from '../assistant/tool-results.ts';
 import { chatRows, type RowOpts } from '../views/modals';
@@ -65,6 +65,20 @@ const viewRecords = (messages: readonly ChatMsg[]): ViewRecord[] =>
   messages.flatMap((m) => (Array.isArray(m.views) ? (m.views as ViewRecord[]) : []));
 const toolRows = (api: readonly ChatMessage[]): ChatMessage[] =>
   api.filter((m) => m.role === 'tool' && String(m.content ?? '').startsWith('OK: heavy result'));
+// The blocks the window owns: the person's own `!command` rows are exempt.
+const modelViews = (messages: readonly ChatMsg[]): ViewRecord[] => viewRecords(messages.filter((m) => m.role !== 'shell'));
+// A saved file with every turn's heavy fields put back (a host that holds what the window
+// lets go), reopened: the read-in is what the test reads.
+function reopenWhole(rig: ReturnType<typeof conversationRig>): ReturnType<typeof conversationRig>['conv'] {
+  const id = rig.conv.sessionId!;
+  rig.conv.save();
+  const file = path.join(homeIn(rig.sessionsDir!, id), `${id}.json`);
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as { api: ChatMessage[]; messages: ChatMsg[] };
+  for (const row of saved.api) if (row.role === 'tool' && String(row.content ?? '').startsWith('OK: heavy result')) row[RAW_RESULT] = `restored:${DATA}`;
+  for (const m of saved.messages) for (const rec of (Array.isArray(m.views) ? (m.views as ViewRecord[]) : [])) if (m.role !== 'shell') { rec.data = { command: 'restored', cwd: '~', text: 'restored output' }; delete rec.shed; }
+  fs.writeFileSync(file, JSON.stringify(saved), { mode: 0o600 });
+  return rig.open(id);
+}
 
 const rowOpts = (): RowOpts => ({ wrap: 80, folds: { open: true, except: new Set() }, viewLines: 20, notes: 'open', detailsKey: '^o', renderers: { console: renderConsole }, now: 0, palette: {} });
 
@@ -220,17 +234,9 @@ test('a session file that holds every turn is read in with its window', async ()
   const model = new ScriptedModel();
   const rig = conversationRig(model, { guests: (make) => [heavy(make)], ai: { autoCompact: { enabled: false } } });
   for (let n = 1; n <= HEAVY_KEEP_TURNS + 2; n++) await heavyTurn(rig, n);
-  const id = rig.conv.sessionId!;
-  rig.conv.save();
   // A session file may hold every turn's data. The read-in cuts it by the save's own
   // turn rule, so opening one never loads an unbounded tail.
-  const home = homeIn(rig.sessionsDir!, id);
-  const file = path.join(home, `${id}.json`);
-  const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as { api: ChatMessage[]; messages: ChatMsg[] };
-  for (const row of saved.api) if (row.role === 'tool' && String(row.content ?? '').startsWith('OK: heavy result')) row[RAW_RESULT] = `restored:${DATA}`;
-  for (const m of saved.messages) for (const rec of (Array.isArray(m.views) ? (m.views as ViewRecord[]) : [])) { rec.data = { command: 'restored', cwd: '~', text: 'restored output' }; delete rec.shed; }
-  fs.writeFileSync(file, JSON.stringify(saved), { mode: 0o600 });
-  const reopened = rig.open(id);
+  const reopened = reopenWhole(rig);
   const results = toolRows(reopened.api);
   expect(results.length).toBe(HEAVY_KEEP_TURNS + 2);
   expect(results[0]![RAW_RESULT]).toBeUndefined();
@@ -243,3 +249,103 @@ test('a session file that holds every turn is read in with its window', async ()
   for (const rec of views.slice(-(HEAVY_KEEP_TURNS + 1))) expect(rec.data).toBeDefined();
 });
 
+
+test('a restored window keeps its newest turns through the next turn', async () => {
+  const model = new ScriptedModel();
+  const rig = conversationRig(model, { guests: (make) => [heavy(make)], ai: { autoCompact: { enabled: false } } });
+  for (let n = 1; n <= HEAVY_KEEP_TURNS + 2; n++) await heavyTurn(rig, n);
+  const reopened = reopenWhole(rig);
+  // The read-in keeps the newest HEAVY_KEEP_TURNS + 1 turns beside the live one.
+  expect(modelViews(reopened.messages).filter((r) => r.data != null)).toHaveLength(HEAVY_KEEP_TURNS + 1);
+  // The next turn's end moves the window by ONE turn — the seeded places say where the
+  // read-in cut, so the restored tail is not shed whole.
+  await heavyTurn(rig, HEAVY_KEEP_TURNS + 3);
+  const results = toolRows(reopened.api);
+  expect(results).toHaveLength(HEAVY_KEEP_TURNS + 3);
+  const keptRawRows = results.filter((r) => typeof r[RAW_RESULT] === 'string');
+  expect(keptRawRows).toHaveLength(HEAVY_KEEP_TURNS + 1);
+  expect(results.at(-1)![RAW_RESULT]).toBe(`restored:${DATA}`.length ? results.at(-1)![RAW_RESULT] : undefined);
+  expect(typeof results.at(-1)![RAW_RESULT]).toBe('string');
+  const views = modelViews(reopened.messages);
+  expect(views.filter((r) => r.data != null)).toHaveLength(HEAVY_KEEP_TURNS + 1);
+  expect(views.at(-1)!.data).toBeDefined();
+  // The two oldest turns are the ones the window has moved past.
+  expect(results[0]![SHED]).toBeDefined();
+  expect(results[1]![SHED]).toBeDefined();
+});
+
+test('a compaction does not move the window onto the live turn', async () => {
+  const model = new ScriptedModel();
+  const rig = conversationRig(model, { guests: (make) => [heavy(make)], ai: { autoCompact: { enabled: false } } });
+  for (let n = 1; n <= HEAVY_KEEP_TURNS + 1; n++) await heavyTurn(rig, n);
+  await rig.idle();
+  // A compaction replaces the history: the old turn places must not outlive it.
+  model.script([{ text: handoff('HANDED-OFF') }]);
+  rig.conv.compact();
+  await rig.until(() => rig.conv.messages.some((m) => m.role === 'note' && String(m.content).includes('compacted')));
+  await rig.idle();
+  // The first turn after it keeps its own result's data — a stale cut would shed it.
+  await heavyTurn(rig, HEAVY_KEEP_TURNS + 2);
+  const live = toolRows(rig.conv.api).at(-1)!;
+  expect(typeof live[RAW_RESULT]).toBe('string');
+  expect(live[SHED]).toBeUndefined();
+  const views = modelViews(rowsOf(rig.conv));
+  expect(views.at(-1)!.data).toBeDefined();
+  expect(views.at(-1)!.shed).toBeUndefined();
+});
+
+test('a turn number that restarts after a restore does not widen the window', async () => {
+  const model = new ScriptedModel();
+  const rig = conversationRig(model, { guests: (make) => [heavy(make)], ai: { autoCompact: { enabled: false } } });
+  for (let n = 1; n <= HEAVY_KEEP_TURNS + 1; n++) await heavyTurn(rig, n);
+  const id = rig.conv.sessionId!;
+  rig.conv.save();
+  const reopened = rig.open(id); // its turn counter restarts
+  // The new turn is stamped turn 1 — the same number the saved first turn carries.
+  expect(reopened.turn).toBe(0);
+  await heavyTurn(rig, HEAVY_KEEP_TURNS + 2);
+  expect(reopened.turn).toBe(1);
+  const views = modelViews(reopened.messages);
+  expect(views).toHaveLength(HEAVY_KEEP_TURNS + 2);
+  // The live turn and the two saved turns before it keep theirs; the saved turn that
+  // shares the live turn's number is older and is let go.
+  expect(views.filter((r) => r.data != null)).toHaveLength(HEAVY_KEEP_TURNS + 1);
+  expect(views.at(-1)!.data).toBeDefined();
+  expect(views[0]!.shed).toBeGreaterThan(0);
+});
+
+test('a !command is not a turn for the window, on either side', async () => {
+  const model = new ScriptedModel();
+  const rig = conversationRig(model, { guests: (make) => [heavy(make)], ai: { autoCompact: { enabled: false } } });
+  for (let n = 1; n <= HEAVY_KEEP_TURNS + 1; n++) await heavyTurn(rig, n);
+  await rig.conv.runShell('echo hi');
+  await heavyTurn(rig, HEAVY_KEEP_TURNS + 2);
+  // The live window counts turns alone: the command begins none, so the newest three
+  // turns keep their data and only the first is let go.
+  const views = modelViews(rowsOf(rig.conv));
+  expect(views.filter((r) => r.data != null)).toHaveLength(HEAVY_KEEP_TURNS + 1);
+  // The read-in decides turns the same way: the command's line begins no turn, so the
+  // second turn's raw is still inside the window.
+  rig.conv.save();
+  const reopened = rig.open(rig.conv.sessionId!);
+  const results = toolRows(reopened.api);
+  expect(reopened.api.some((m) => m.role === 'shell')).toBe(true);
+  expect(typeof results[1]![RAW_RESULT]).toBe('string');
+  expect((results[0]![SHED] as ShedMark).raw).toBeGreaterThan(0);
+});
+
+test("the person's own !command block is never shed", async () => {
+  const model = new ScriptedModel();
+  const rig = conversationRig(model, { guests: (make) => [heavy(make)], ai: { autoCompact: { enabled: false } } });
+  await rig.conv.runShell('echo mine');
+  // Enough turns to move the window far past the command's own.
+  for (let n = 1; n <= HEAVY_KEEP_TURNS + 2; n++) await heavyTurn(rig, n);
+  const shell = rowsOf(rig.conv).filter((m) => m.role === 'shell');
+  expect(shell).toHaveLength(1);
+  const block = (shell[0]!.views as ViewRecord[])[0]!;
+  // The output is the person's scrollback: it keeps its data and no mark.
+  expect(String((block.data as { text?: string }).text)).toContain('mine');
+  expect(block.shed).toBeUndefined();
+  // A model's block past the window is shed all the same.
+  expect(modelViews(rowsOf(rig.conv)).some((r) => typeof r.shed === 'number')).toBe(true);
+});

@@ -12,6 +12,7 @@ import { estimateTokens, short as shortTokens } from './context-meter.js';
 import { imagesInText, isImageRefusal, wireMessages, type ImageRef } from './images.js';
 import { callEndEvent, callStartEvent, outputJournal } from './journal.js';
 import { journalReceipts } from './receipts.js';
+import { journalCallRaw } from './tool-results.js';
 import { answerCeiling, llmOpts, withModel } from './llm-endpoint.js';
 import { thinkingOf } from './thinking.js';
 import { baseModel, modelWindow, roleStart } from './model-roles.js';
@@ -835,6 +836,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         c.summary = result.summary;
         c.usage = null; // the measured size was of the history just replaced
         c.api = [opts.fromInbox ? { ...resumed, role: 'bg' } : resumed];
+        // The window's places were the old history's: the summary is the only turn here,
+        // and the turn's end derives the cut from the list itself (./heavy-window.ts).
+        c.apiStarts = [];
         markCompacted(c, next, result.summary, result.incomplete, true);
         c.persist();
         const sysNow = sysParts ? chatSystem(sysParts, true) : shape.system === 'subagent' ? workerSystem() : '';
@@ -867,15 +871,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         toolResultHistory: () => c.api,
         // A result the heavy window let go is the journal's still: its `call` line keeps
         // the data whole, so a later `stdinFrom` reads the bytes back from there
-        // (./tool-results.ts) instead of answering "gone" over data the session holds.
-        journalRaw: (id: string) => {
-          const rows = c.journalRows(journalId);
-          for (let i = rows.length - 1; i >= 0; i--) {
-            const ev = rows[i] as { t?: unknown; id?: unknown; raw?: unknown };
-            if (ev.t === 'call' && ev.id === id) return typeof ev.raw === 'string' ? ev.raw : null;
-          }
-          return null;
-        },
+        // (./tool-results.ts, `journalCallRaw`) instead of answering "gone" over data the
+        // session holds. The conversation's own lines alone — a task's ride the same file
+        // tagged, and provider ids repeat.
+        journalRaw: (id: string) => journalCallRaw(c.journalRows(journalId), id, c.kind === 'task' ? { task: c.label } : null),
         // The daemon's loader facts (src/server/screen-broker.ts) — the host's own
         // diagnostics, carried for the loop's `tools_load` read alone and kept out of
         // every tool's ctx (./agent.ts). Absent where the host is not a daemon.
@@ -1541,6 +1540,8 @@ export function compact(c: Conversation): void {
     c.summary = summary;
     c.usage = null; // the measured size was of the history just replaced
     c.api = [];
+    // No turn of the old history begins here any more (./heavy-window.ts).
+    c.apiStarts = [];
     // The loaded tools stay (`toolSet`): the work the summary describes goes on
     // with them, and loading them again would spend a round for nothing.
     markCompacted(c, before, summary, incomplete, false);

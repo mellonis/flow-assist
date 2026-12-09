@@ -12,7 +12,7 @@ import { readContext, type ContextReading } from './context-meter.js';
 import { dataUrl, imageLimits, imagesInText, readImageData, type ImageRef, type LoadedOk, type ResolvedImage } from './images.js';
 import { queueWait } from './queue-wait.js';
 import { outputJournal, type JournalEvent } from './journal.js';
-import { historyKeepFrom, shedHistory, shedViews } from './heavy-window.js';
+import { historyTurnStarts, shedHistory, shedViews } from './heavy-window.js';
 import { llmOpts, withModel } from './llm-endpoint.js';
 import { keptAfterClear, type MemoryLists } from './memory-command.js';
 import { readFacts } from './memory-store.js';
@@ -2763,8 +2763,9 @@ export class Conversation {
   // The rows past the window lose their heavy fields: the lists are REPLACED and a shed
   // row is a new object, so a drawn layout keeps every field it was handed. `keepFrom` is
   // where the oldest kept turn begins in `api` — the conversation's own ring while it
-  // lives, the save's turn rule for a history read in (`historyKeepFrom`).
-  shedHeavy(keepFrom: number = this.apiStarts[0] ?? 0): void {
+  // lives; a list with no ring (a compaction's fresh history) derives it from the list
+  // itself (`historyTurnStarts`).
+  shedHeavy(keepFrom: number = this.apiStarts[0] ?? historyTurnStarts(this.api)[0] ?? 0): void {
     const api = shedHistory(this.api, keepFrom);
     if (api !== this.api) this.api = api;
     const messages = shedViews(this.messages);
