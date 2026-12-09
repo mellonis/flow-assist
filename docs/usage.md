@@ -178,7 +178,8 @@ Ctrl+M are not ⇥ and ⏎; Esc arrives at once.
 
 The field and the `:` line complete what you type: a `/command` and its argument, a
 `:command`, a `config` key and its value, an `@agent` after `/subagent`, a skill after
-`/skill`, and in shell mode and after `/cd` a path. The part of the offered word not
+`/skill`, and in shell mode and after `/cd` a path. The directories this session's shell has been come first after
+`/cd`, drawn as the directory's own name and taken as the whole path. The part of the offered word not
 typed yet is drawn dim after the caret and ⇥ takes it. A list opens over the
 line by itself while a candidate is left to complete — one is a row of its own, naming
 what matched — one row per candidate: its name, and what it is when that is known — a
@@ -1386,7 +1387,8 @@ start lists the ones still alive with their pids in a note, without stopping the
 The assistant moves the directory itself with its `cd` tool — "go to the project" —
 without a y/n, since it runs nothing, and only inside `shell.roots` (with no roots set
 it cannot move at all). You can move it the same way with `/cd <dir>` — like `!cd`, so
-with no roots set it goes anywhere; Tab completes to directories only, inside the roots.
+with no roots set it goes anywhere; Tab completes to directories only, inside the roots —
+the ones you have been in this session first.
 `/cd` alone goes back to the starting directory, `/cd -` to the one before the last move.
 
 ## Project instructions

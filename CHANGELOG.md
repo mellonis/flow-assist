@@ -5,6 +5,10 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **`/cd` remembers where you have been.** Its Tab completion offers the directories
+  this session's shell has visited — newest first, a dozen deep — above the listing's
+  entries; the word finds one by its path, its `~`-form or its tail. The list rides the
+  session beside `shellCwd` and dies with it; `cd -` stays what it was.
 - **The session picker opens on every project's sessions.** Grouped under each
   project's path, the current project's group first and the newest first inside each;
   Tab shows the current project's sessions only, and Tab again brings every session

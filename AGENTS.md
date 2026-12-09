@@ -687,7 +687,7 @@ past incident may motivate a rule; keep the rule, drop the incident.
   written, moved or deleted by this process.
 - **Sessions survive a restart** (`sessions.ts`, files 600 / dirs 700): one object —
   the screen list, the model's `api`, summary, plan, usage, history, draft,
-  tools, model, `shellCwd` — saved together or not at all. **A session belongs
+  tools, model, `shellCwd`, `recentCwd` — saved together or not at all. **A session belongs
   to the project it started in**; a `cd` later does not move it; the picker's
   `^p` is the one deliberate move, held to the same lock as every other write.
   **Two processes on one session do not overwrite each other**: an ownership

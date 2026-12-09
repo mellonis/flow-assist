@@ -318,7 +318,8 @@
   its `summary`, the plan, how its work ended (`outcome`, the `set_outcome` declaration,
   absent — it has not said), the usage reading, the ↑/↓ prompts, the unsent draft, the
   loaded tools (`tools`), the model it runs (`model`, absent — `ai.model`) and the
-  shell's directory (`shellCwd`, re-checked against the roots when used) —
+  shell's directory (`shellCwd`, re-checked against the roots when used) with the
+  directories it has been (`recentCwd`, newest first — what `/cd` completes against) —
   three views of one conversation, saved together or not at all. Not saved: an answer
   in progress (`live`), a pending y/n or question, the queues. Saves: 250 ms after a
   question, an answer's end, `/compact`, a background result; at once on closing the
