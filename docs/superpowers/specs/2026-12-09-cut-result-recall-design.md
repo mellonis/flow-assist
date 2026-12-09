@@ -83,6 +83,10 @@ change the tool may not have. The whole data is already kept beside the message
 - Data over `RAW_MAX` is not kept (`RAW_OMITTED`) and there is no whole to
   recall: the note and a recall of such an item say the data was not kept and
   how large it was. "Call the tool again" stays for these alone.
+- The note's route follows what the host KEEPS, never what the tool returned: a
+  run that failed or was declined keeps nothing — its note is the no-data one.
+  Past the recall ceiling (200k) the pipe route stands instead of the recall one:
+  `recall` would bring an item's head and tail there, the pipe reaches all of it.
 - Early stub (`isStubbed`, 2× cap) fires on the data's size, and "whole in the
   turn its call works in" is pinned by the existing tests.
 
