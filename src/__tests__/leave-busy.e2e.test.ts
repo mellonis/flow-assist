@@ -36,6 +36,11 @@ const journalOf = (dir: string, id: string): JournalEvent[] => {
 const lockOf = (dir: string, id: string) => path.join(homeIn(dir, id), `${id}.lock`);
 const rowOf = (frame: string, text: string) => frame.split('\n').find((r) => r.includes(text)) ?? '';
 const frameOf = (ui: { backend: { lastFrame?: string } }) => ui.backend.lastFrame ?? '';
+// Docked on the right on a wide terminal: a chat with the whole terminal covers the line a
+// toast draws on, and the tests here read the notices a left session's waiting y/n and a
+// running tool say on it. The terminal runs wide so the panel keeps the rows these tests
+// read on one line each.
+const dock = { plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 60 } } } };
 
 type UI = Awaited<ReturnType<typeof bootApp>>;
 async function ask(ui: UI, text: string) { await ui.type(text); await ui.press('return'); }
@@ -257,7 +262,7 @@ async function leftYesNo() {
   const aSub = model.when((req) => firstUser(req).includes('session A question'));
   aSub.script([{ hold: true }, { tool: 'run_command', args: { command: 'echo hi' } }], [{ text: 'Ran it.' }]);
   model.script([{ text: 'B answer.' }]);
-  const ui = await bootApp(model, 100, 28, undefined, { sessions: { dir } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 220, 28, undefined, { sessions: { dir }, ...dock }, { toastMs: 10_000 });
   await ui.press('F');
   await ask(ui, 'session A question');
   await settleUntil(() => aSub.held && !!saved(dir, 'session A question'));
@@ -537,7 +542,7 @@ test('what the app draws while the turn on screen streams is nobody\'s work eith
   const state: WatchState = { host: null, on: false, renders: [], effects: [], opens: [], opened: 0 };
   const model = new ScriptedModel();
   model.script([{ hold: true }, { text: 'Next: a toast.' }, { tool: 'toast_it', args: {} }], [{ hold: true }, { text: 'The answer, in a few words more than one chunk holds.' }]);
-  const ui = await bootApp(model, 100, 28, watch(state) as never, { sessions: { dir: dirOf() } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 220, 28, watch(state) as never, { sessions: { dir: dirOf() }, ...dock }, { toastMs: 10_000 });
   await ui.press('F');
   await ask(ui, 'a question');
   await settleUntil(() => model.held);

@@ -20,7 +20,7 @@ const listed = (ui: Ui) => /fake\s+S\s/.test(ui.backend.lastFrame);
 
 const LOOKUP = { type: 'function' as const, function: { name: 'fake_lookup', description: 'Look a word up.', parameters: { type: 'object', properties: {} } } };
 
-async function boot(model = new ScriptedModel(), chatMode: 'window' | null = null, guests?: Parameters<typeof bootApp>[3]) {
+async function boot(model = new ScriptedModel(), chatMode: 'panel' | 'full' | null = null, guests?: Parameters<typeof bootApp>[3]) {
   const fake = fakeRemote({ keys: { open: 'S' }, entry: ['open'], tools: [{ id: 'fake', tools: [LOOKUP] }] }, { description: 'a word finder' });
   fake.holdHello();
   const ui = await bootApp(model, 100, 30, guests, {}, { chatMode, late: true, remote: { manifest: fake.manifest, transport: fake.transport } });
@@ -66,7 +66,7 @@ test('a turn started before the plugin joined sends its tools from the next roun
     [{ hold: true }, { tool: 'datetime', args: {} }],
     [{ text: 'done' }],
   );
-  const { fake, ui } = await boot(model, 'window');
+  const { fake, ui } = await boot(model, 'full');
   await ui.press('F');
   await ui.type('look it up');
   await ui.press('return');

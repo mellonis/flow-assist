@@ -160,7 +160,7 @@ test('listDirectory + realOf on a real directory: a symlink out of the root is n
 
 const defs = [
   { name: 'compact' }, { name: 'context' }, { name: 'copy' }, { name: 'resume', values: () => [{ value: '1', label: 'hello there' }, { value: '2', label: 'fix the tests' }] },
-  { name: 'notes', values: ['step', 'open'] }, { name: 'mode', values: ['panel', 'window', 'full'] },
+  { name: 'notes', values: ['step', 'open'] }, { name: 'mode', values: ['panel', 'full'] },
 ];
 
 test('a slash command completes by name, in the declared order; a bare slash lists them all', () => {

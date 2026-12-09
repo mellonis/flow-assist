@@ -268,7 +268,10 @@ test('the panel over a plugin screen covers its rows and moves nothing', async (
 
   for (const typed of ['he', 'c']) {
     // The panel's rows over a blank region: the run of rows standing on the line's row.
-    const blank = await bootApp(new ScriptedModel(), 100, 24);
+    // 25 terminal rows leave the plugin's side 24 — the title bar's three, the surface's
+    // eighteen, the command line's three — with the chat's collapsed strip taking the
+    // twenty-fifth: the surface fills its side whole.
+    const blank = await bootApp(new ScriptedModel(), 100, 25);
     await blank.press(':');
     await blank.type(typed);
     const empty = rowsOf(blank);
@@ -277,7 +280,7 @@ test('the panel over a plugin screen covers its rows and moves nothing', async (
     const clean = empty.slice(lineY(empty) - h, lineY(empty));
     blank.app.unmount();
 
-    const ui = await bootApp(new ScriptedModel(), 100, 24, surface);
+    const ui = await bootApp(new ScriptedModel(), 100, 25, surface);
     await ui.press(':');
     const before = rowsOf(ui);
     const line = lineY(before);

@@ -6,7 +6,9 @@ import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
 afterEach(() => { globalThis.fetch = realFetch; });
 
-const footer = (ui: { backend: { lastFrame: string } }) => ui.backend.lastFrame.split('\n').filter((r) => r.trim()).at(-1) ?? '';
+// The host's footer row — the `: commands` hint. The row under it is the collapsed
+// chat's strip (`ƒ Flow Assist · ^] chat`), so the bottommost row is not the footer's.
+const footer = (ui: { backend: { lastFrame: string } }) => ui.backend.lastFrame.split('\n').find((r) => r.includes(': commands')) ?? '';
 
 // A guest that keeps data in the cache and is active while `state.open`.
 const cachingGuest = (state: { open: boolean }) => (make: any) => [make('boards', {

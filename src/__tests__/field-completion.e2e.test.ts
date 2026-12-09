@@ -237,7 +237,7 @@ test('/cd completes and accepts a directory name with a space', async () => {
   ui.app.unmount();
 });
 
-test('/notes and /mode complete their argument: `/notes ` offers step, `/notes o` open, `/mode ` walks the three', async () => {
+test('/notes and /mode complete their argument: `/notes ` offers step, `/notes o` open, `/mode ` walks the two', async () => {
   const ui = await bootApp(new ScriptedModel(), 100, 24);
   await ui.press('F');
   const field = () => fieldRow(ui);
@@ -265,8 +265,8 @@ test('/notes and /mode complete their argument: `/notes ` offers step, `/notes o
   await ui.type('/mode ');
   expect(field()).toContain('❯ /mode panel');
   const seen: string[] = [];
-  for (let i = 0; i < 4; i++) { seen.push(field().match(/❯ \/mode (\S+)/)![1]!); await ui.press('down'); }
-  expect(seen).toEqual(['panel', 'window', 'full', 'panel']);
+  for (let i = 0; i < 3; i++) { seen.push(field().match(/❯ \/mode (\S+)/)![1]!); await ui.press('down'); }
+  expect(seen).toEqual(['panel', 'full', 'panel']);
   // A typed prefix narrows the list. The first Esc closes the list, the second clears.
   await ui.press('escape', 'escape');
   await ui.type('/mode f');

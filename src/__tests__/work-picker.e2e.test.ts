@@ -92,10 +92,15 @@ async function boot(kids: Kid[] = [], opts: { cols?: number; rows?: number } = {
     task.script([{ hold: true as const }, { text: 'TREE settled' }]);
     children.push(task);
   }
-  const ui = await bootApp(model, opts.cols ?? 130, opts.rows ?? 34, undefined, {
+  // A wide terminal with the chat docked on the right: a chat with the whole terminal
+  // covers the line a toast draws on, and `shell` reads the job start's toast on it. The
+  // panel takes half the width — room for the strip's hint on one row — and the rest of
+  // the terminal is the toast line's.
+  const ui = await bootApp(model, opts.cols ?? 200, opts.rows ?? 34, undefined, {
     sessions: { dir: sessions },
     shell: { roots: [root] },
     ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false },
+    plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 50 } } },
   }, { toastMs: 10_000 });
   return { ui, children, kids, sessions };
 }
@@ -132,12 +137,20 @@ const panelUp = (ui: UI) => frameOf(ui).includes('Flow Assist · Work');
 const fieldRow = (ui: UI) => rowsOf(ui).findLastIndex((r) => r.includes('❯ '));
 // The strip's own rows: inside its frame, from the tab row down to the frame's bottom
 // border — the chat above it says the same names (`subagent «hyn-go» started`), so a test
-// that asks what the PICKER says reads only this.
+// that asks what the PICKER says reads only this. The span is the frame's columns, cut
+// from the top border around its title: the plugin's side beside a docked chat draws on
+// the strip's rows too — a toast lands on the hint's row — and none of it is the strip's.
 function stripText(ui: UI) {
   const rows = rowsOf(ui);
   const heading = rows.findIndex((r) => r.includes('Flow Assist · Work'));
-  const end = rows.findIndex((r, i) => i > heading && r.trimStart().startsWith('╰'));
-  return rows.slice(heading + 1, end > heading ? end : rows.length).join('\n');
+  if (heading < 0) return '';
+  const top = rows[heading]!;
+  const at = top.indexOf('Flow Assist · Work');
+  const left = Math.max(0, top.lastIndexOf('╭', at));
+  const right = top.indexOf('╮', at);
+  const end = rows.findIndex((r, i) => i > heading && r.slice(left, right > left ? right + 1 : undefined).trim().startsWith('╰'));
+  return rows.slice(heading + 1, end > heading ? end : rows.length)
+    .map((r) => r.slice(left, right > left ? right + 1 : undefined)).join('\n');
 }
 // The strip's hint row: the last row inside its frame, over the bottom border.
 const hintOf = (ui: UI) => stripText(ui).split('\n').at(-1) ?? '';

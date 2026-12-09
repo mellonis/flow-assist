@@ -19,10 +19,10 @@ const until = async (ui: Ui, ok: () => boolean, what: string, n = 200) => {
 const footer = (ui: Ui) => ui.backend.lastFrame.split('\n').find((r) => r.includes(': commands')) ?? '';
 
 // `opts.extra` is merged into the config, as `bootApp`'s own `extra` is.
-async function boot(hello: Parameters<typeof fakeRemote>[0] = {}, manifest: Parameters<typeof fakeRemote>[1] = {}, opts: { chatMode?: 'panel' | 'window' | 'full' | null; extra?: Record<string, unknown> } = {}) {
+async function boot(hello: Parameters<typeof fakeRemote>[0] = {}, manifest: Parameters<typeof fakeRemote>[1] = {}, opts: { chatMode?: 'panel' | 'full' | null; cols?: number; rows?: number; extra?: Record<string, unknown> } = {}) {
   const fake = fakeRemote({ keys: { open: 'S' }, entry: ['open'], ...hello }, manifest);
-  const { extra = {}, ...rest } = opts;
-  const ui = await bootApp(new ScriptedModel(), 100, 30, undefined, extra, { chatMode: null, ...rest, remote: { manifest: fake.manifest, transport: fake.transport } });
+  const { extra = {}, cols, rows, ...rest } = opts;
+  const ui = await bootApp(new ScriptedModel(), cols ?? 100, rows ?? 30, undefined, extra, { chatMode: null, ...rest, remote: { manifest: fake.manifest, transport: fake.transport } });
   return { fake, ui };
 }
 
@@ -256,8 +256,10 @@ test('an incompatible hostApi is refused from the manifest before any process st
   ui.app.unmount();
 });
 
-test('visible: the plugin\'s side is hidden while the full chat is open over it, and not by a window', async () => {
-  const { fake, ui } = await boot({}, {}, { chatMode: 'full' });
+test('visible: the plugin\'s side is hidden only where the chat has the terminal — no room to divide', async () => {
+  // 100x12 divides nothing: the panel's least and the plugin's own cannot both fit, so
+  // the chat has the terminal while it is open and covers the surface.
+  const { fake, ui } = await boot({}, {}, { chatMode: 'full', rows: 12 });
   fake.frame({ surface: ['Text', {}, 'form'], keycaps: ['x'] });
   await until(ui, () => ui.backend.lastFrame.includes('form'), 'the surface');
   const visible = () => fake.events.filter(([m]) => m === 'visible').map(([, p]) => p);
@@ -270,11 +272,13 @@ test('visible: the plugin\'s side is hidden while the full chat is open over it,
   expect(visible()).toEqual([{ surface: false }, { surface: true }]);
   ui.app.unmount();
 
-  const w = await boot({}, {}, { chatMode: 'window' });
+  // Room to divide: the chat shares the terminal with a plugin's screen and never
+  // covers it — the side stays visible through the open chat.
+  const w = await boot({}, {}, { chatMode: 'full' });
   w.fake.frame({ surface: ['Text', {}, 'form'], keycaps: ['x'] });
   await until(w.ui, () => w.ui.backend.lastFrame.includes('form'), 'the surface');
   await w.ui.press('F');
-  await until(w.ui, () => w.fake.events.some(([m]) => m === 'blur'), 'the window took the keyboard');
+  await until(w.ui, () => w.fake.events.some(([m]) => m === 'blur'), 'the chat took the keyboard');
   expect(w.fake.events.filter(([m]) => m === 'visible')).toEqual([]);
   w.ui.app.unmount();
 });

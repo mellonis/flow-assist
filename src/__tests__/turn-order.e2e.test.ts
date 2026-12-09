@@ -28,6 +28,11 @@ const settleUntil = async (ok: () => boolean, n = 200) => settleUntilShared(ok, 
 const shown = (ui: Ui, text: string) => settleUntil(() => ui.backend.lastFrame.includes(text));
 const turnOver = (ui: Ui) => settleUntil(() => !ui.backend.lastFrame.includes('Esc stops'));
 const rows = (ui: Ui) => ui.backend.lastFrame.split('\n');
+// Everything on screen as one line: prose that wraps across rows is one sentence to a
+// test (a step's text is prose; a docked chat is narrow).
+const screen = (ui: Ui) => rows(ui)
+  .map((l) => l.replace(/[╭-╯│]/g, ' ').trim())
+  .filter(Boolean).join(' ');
 const rowOf = (ui: Ui, needle: string) => rows(ui).findIndex((r) => r.includes(needle));
 const times = (frame: string, needle: string) => frame.split(needle).length - 1;
 // The answer's mark in the conversation's gutter — `ƒ` right after the window's left
@@ -215,11 +220,14 @@ test('a round whose text and tool call arrive in ONE chunk keeps its text — an
 
 test('a Next: line is its step without the token — streaming, drawn, opened and in open', async () => {
   const model = new ScriptedModel();
+  // Docked on the right (a right panel needs 120 columns): a chat with the whole
+  // terminal covers the line a toast draws on, and the `/notes` acknowledgement is a
+  // toast — what the last wait here reads.
   const ui = await ask(model, [
     [{ text: 'Next: read app.ts' }, { hold: true }, { tool: 'datetime', args: {} }],
     [{ text: 'Nex' }, { hold: true }, { text: 't: count the entries\nThe notebook has a header.' }, { tool: 'datetime', args: {} }],
     [{ text: 'Three entries.' }],
-  ]);
+  ], { plugins: { assistant: { mode: 'panel', panel: { side: 'right' } } } }, [140, 50]);
   await shown(ui, 'read app.ts'); // streaming, the token already gone
   const seen: string[] = [ui.backend.lastFrame];
   model.release();
@@ -229,7 +237,7 @@ test('a Next: line is its step without the token — streaming, drawn, opened an
   await shown(ui, 'Three entries.');
   seen.push(ui.backend.lastFrame);
   // Both steps in full, token-less, each with its call folded under it.
-  for (const s of ['read app.ts', 'count the entries', 'The notebook has a header.']) expect(ui.backend.lastFrame).toContain(s);
+  for (const s of ['read app.ts', 'count the entries', 'The notebook has a header.']) expect(screen(ui)).toContain(s);
   expect(times(ui.backend.lastFrame, '+ 1 tool')).toBe(2);
   ui.backend.press({ name: 'o', ctrl: true });
   await settleUntil(() => times(ui.backend.lastFrame, '▾ + 1 tool') === 2);

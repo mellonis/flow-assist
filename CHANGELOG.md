@@ -9,6 +9,13 @@ What each version of flow-assist brought, newest first. The version is the one i
   this session's shell has visited — newest first, a dozen deep — above the listing's
   entries; the word finds one by its path, its `~`-form or its tail. The list rides the
   session beside `shellCwd` and dies with it; `cd -` stays what it was.
+- **The chat's modes are `panel` and `full`.** `/mode window` is gone: the chat never
+  covers a plugin's screen — even `full` divides the terminal while one is up (the chat
+  is the panel then), and with nothing to divide on a terminal too small for a panel the
+  chat has the terminal. A config file that still says `mode: window` reads as `panel`.
+  For plugins: `store.chat.layout` is `panel` or `full` — the `window` value is never
+  published, and a state it stood for reads `panel` (so a check for `window` answers
+  `false` there). `HOST_API` stands: nothing a plugin calls breaks.
 - **The session picker opens on every project's sessions.** Grouped under each
   project's path, the current project's group first and the newest first inside each;
   Tab shows the current project's sessions only, and Tab again brings every session
