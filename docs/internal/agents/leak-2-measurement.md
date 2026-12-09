@@ -221,3 +221,17 @@ bun scripts/leak-repro.ts analyze <before.heapsnapshot> <after.heapsnapshot>
 Counted readings need `FLOW_ASSIST_LEAK_COUNTS=1` (the driver sets it for its
 children). The tests for the hooks:
 `bun test src/assistant/__tests__/leak-counts.test.ts`.
+
+## Test status at the report
+
+`bun run typecheck` is clean. The suite runs per path on this machine (one
+`bun test <path>` per invocation — several paths in one invocation is one
+filter to Bun and matches nothing): `src/assistant` 1353 pass, `src/loader`
+217, `src/config` 122, `src/runtime` 95, `src/plugins` 2, `src/views` 188,
+`src/playback` 73, `src/remote` 97, `src/server` 196, `src/cli` 21,
+`packages` 45 — all green. `scripts` holds no test files (bun: "filters did
+not match any test files"). `src/__tests__` (the e2e suite, 215 files):
+2203 pass, 1 skip, 1 fail — the known red #156 (`plugin-chat-command.e2e`,
+"a click on a row of a panel that does not follow…"). A whole-suite
+`bun test ./src`-style run in ONE process starves on this machine and its
+knock-on timeouts are not verdicts.
