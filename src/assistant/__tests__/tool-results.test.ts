@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChatMessage } from '../agent';
-import { bulkyItems, hashOf, isStubbed } from '../recall';
+import { bulkyItems, hashOf, itemId, isStubbed } from '../recall';
 import { findToolResult, cutRouteFor, keptRaw, RAW_MAX, RAW_OMITTED, RAW_RESULT, resultData, toolReturn } from '../tool-results';
 
 const call = (id: string, name: string, args: unknown = {}): ChatMessage => ({ role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
@@ -13,7 +13,7 @@ describe('findToolResult', () => {
   });
 
   test('the whole result kept beside a cut one wins over the cut content', () => {
-    const h = [call('c1', 'get_poem'), result('c1', 'OK: head\n… [cut: 4000 of 9000 characters — the whole text is kept: pipe this call\'s data to a command (stdinFrom) and take the part you need]\ntail', { [RAW_RESULT]: 'the whole text' })];
+    const h = [call('c1', 'get_poem'), result('c1', `OK: head\n… [cut: 4000 of 9000 characters — the whole result is kept: recall("${itemId('res', hashOf('the whole text'))}") returns it for one turn, or pipe this call's data to a command (stdinFrom)]\ntail`, { [RAW_RESULT]: 'the whole text' })];
     expect(findToolResult(h, 'c1')).toMatchObject({ ok: true, text: 'the whole text' });
   });
 
@@ -106,7 +106,7 @@ describe('a cut result holds its data', () => {
   const data = 'x'.repeat(60_000);
   const h: ChatMessage[] = [
     call('c1', 'get_report'),
-    result('c1', 'OK: head\n… [cut: 40000 of 60000 characters — the whole text is kept: pipe this call\'s data to a command (stdinFrom) and take the part you need]\ntail', { [RAW_RESULT]: data }),
+    result('c1', `OK: head\n… [cut: 40000 of 60000 characters — the whole result is kept: recall("${itemId('res', hashOf(data))}") returns it for one turn, or pipe this call's data to a command (stdinFrom)]\ntail`, { [RAW_RESULT]: data }),
   ];
   const items = bulkyItems(h, 4096, resultData);
 
@@ -134,6 +134,7 @@ describe('a cut result holds its data', () => {
 
 test('cutRouteFor: over RAW_MAX — omitted; the recall tool itself — pipe only; else the data hash', () => {
   const data = 'x'.repeat(1000);
+  expect(cutRouteFor('get_report', null)).toEqual({ kind: 'no-data' });
   expect(cutRouteFor('get_report', 'y'.repeat(RAW_MAX + 1))).toEqual({ kind: 'omitted' });
   expect(cutRouteFor('recall', data)).toEqual({ kind: 'pipe' });
   expect(cutRouteFor('get_report', data)).toEqual({ kind: 'recall', recallId: `res:${hashOf(data).slice(0, 8)}` });

@@ -31,10 +31,12 @@ export const RAW_OMITTED = 'rawOmitted';
 // The most data kept for piping, in characters (1 MiB) — it rides in the session.
 export const RAW_MAX = 1024 * 1024;
 
-// The route a cut result's note names. Data over `RAW_MAX` is not kept for piping, so
-// the note says so; a `recall` result pipes only (recalling a recall loops back to the
-// same cut); any other result's data is the `res` item hashed on it.
-export function cutRouteFor(tool: string, data: string): CutRoute {
+// The route a cut result's note names. `null` is the tool saying it kept no data beside
+// its text, so the note says that; data over `RAW_MAX` is not kept for piping, so the
+// note says so; a `recall` result pipes only (recalling a recall loops back to the same
+// cut); any other result's data is the `res` item hashed on it.
+export function cutRouteFor(tool: string, data: string | null): CutRoute {
+  if (data === null) return { kind: 'no-data' };
   if (data.length > RAW_MAX) return { kind: 'omitted' };
   if (tool === 'recall') return { kind: 'pipe' };
   return { kind: 'recall', recallId: itemId('res', hashOf(data)) };

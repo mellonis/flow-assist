@@ -1560,9 +1560,10 @@ export async function agentChat(
         // `resultInput` reads (src/assistant/tool-results.ts, `keptRaw`).
         // A loaded skill is whole: its body is capped when read (32 KiB), a file beside it
         // by the tool itself, so the model never gets half the instructions.
-        // The data the cut note's recall id hashes: what `keptRaw` keeps beside the
-        // content — the tool's own data when it gave one, else the result's own text.
-        const data = whole ?? detailStr;
+        // The data the cut note names: what `keptRaw` keeps beside the content — the
+        // tool's own data when it gave one, `null` when it said there is none (the note
+        // then says no data is kept), else the result's own text.
+        const data = whole === undefined ? detailStr : whole;
         const sent = tc.name === SKILL_TOOL ? modelToolResult(outcome, detailStr) : capToolResult(modelToolResult(outcome, detailStr), resultCap, cutRouteFor(tc.name, data));
         const kept = outcome === 'ok' || outcome === 'applied' ? keptRaw(sent, whole === undefined ? detailStr : whole) : {};
         current.push({ role: 'tool', tool_call_id: tc.id, content: sent, ...(outcome !== 'error' && attached.length ? { images: attached } : {}), ...kept });

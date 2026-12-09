@@ -60,3 +60,10 @@ test('the three notes and wasCut; the skill file note is not one', () => {
   expect(wasCut(capToolResult('x'.repeat(1000), 100, { kind: 'omitted' }))).toBe(true);
   expect(wasCut('… [cut: 900 characters in all]')).toBe(false);
 });
+
+test('the no-data note says the tool kept none, and wasCut sees it', () => {
+  const note = '\n… [cut: 100 of 2000 characters — the tool kept no data beside its text: run the tool again if you need the rest]\n';
+  const cut = capToolResult('x'.repeat(2000), 100, { kind: 'no-data' });
+  expect(cut).toContain(note);
+  expect(wasCut(cut)).toBe(true);
+});

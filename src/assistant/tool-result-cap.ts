@@ -43,7 +43,8 @@ export function resolveToolResultCap(configuredDefault: number, perTool: unknown
 export type CutRoute =
   | { kind: 'recall'; recallId: string }
   | { kind: 'pipe' }
-  | { kind: 'omitted' };
+  | { kind: 'omitted' }
+  | { kind: 'no-data' };
 
 // Cuts `text` to at most `max` characters, plus the note, when it is longer: the head
 // (90% of `max`) and a short tail (the rest), with a note between them naming how much
@@ -64,7 +65,9 @@ const cutNote = (max: number, total: number, route: CutRoute): string => {
     ? `the whole result is kept: recall("${route.recallId}") returns it for one turn, or pipe this call's data to a command (stdinFrom)`
     : route.kind === 'omitted'
       ? 'the rest was not kept (data over 1 MiB is not kept for piping): run the tool again if you need it'
-      : "the whole text is kept: pipe this call's data to a command (stdinFrom) and take the part you need";
+      : route.kind === 'no-data'
+        ? 'the tool kept no data beside its text: run the tool again if you need the rest'
+        : "the whole text is kept: pipe this call's data to a command (stdinFrom) and take the part you need";
   return `\n… [cut: ${max} of ${total} characters — ${rest}]\n`;
 };
 const CUT_NOTE_RE = /\n… \[cut: \d+ of \d+ characters — [^\]]*\]\n/;

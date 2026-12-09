@@ -252,6 +252,17 @@ test('a cut result of the recall tool itself says pipe, not recall', async () =>
   expect(sent).not.toContain('recall(');
 });
 
+test('a cut result the tool kept no data for says so and names no recall', async () => {
+  const big = 'A'.repeat(60_000);
+  const def = { type: 'function', function: { name: 't:nodata', description: 'n', parameters: { type: 'object', properties: {} } } };
+  const { sent, res } = await runToolTurnWithResult(def, { text: big, raw: null }, { toolResultMaxChars: 1000 });
+  expect(sent).toContain('the tool kept no data beside its text');
+  expect(sent).not.toContain('recall(');
+  // The result carries the "no data" marker, not a copy of the text.
+  const tool = res.transcript.find((m) => m.role === 'tool')!;
+  expect(tool.raw).toBeNull();
+});
+
 test('a turn hands back its full transcript, so the next turn replays the tool calls and their results', async () => {
   // Keeping only the final TEXT of each assistant turn would show the model a
   // conversation where, by the third turn, it has two in-context examples of
