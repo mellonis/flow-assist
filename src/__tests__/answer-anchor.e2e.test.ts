@@ -504,6 +504,73 @@ test('a command’s own first row is never covered by the pin', async () => {
   ui.app.unmount();
 });
 
+// The pin is silent over a bg topic, and a bg job's own job line (`◆ … · 2 lines`)
+// folds its output: scroll past the boundary that silences the pin, land that fold
+// line at the viewport top, click it — the fold opens. A click eaten as a pin click
+// leaves it closed. Scroll and click in the same gap: nothing in between.
+test('a click where the pin just was lands on the row under it', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: items('answer line', 1, 40) }], [{ text: items('tail line', 1, 20) }]);
+  const ui = await bootApp(model, 100, ROWS, undefined, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } });
+  await ui.press('F');
+  await ui.type('what is the first thing');
+  await ui.press('return');
+  await drawn(ui, 'answer line 01');
+  await turnOver(ui);
+  // The person's own background job: its end lands as one `◆` job line of its own topic
+  // (`jobEndParts`), and the output it printed stays folded under it.
+  await ui.type('!echo alpha; echo beta &');
+  await ui.press('return');
+  // The job's end lands at once while the conversation is idle — its row is below the
+  // fold here, and every stage below reads the rows in their order.
+  await settle(30);
+  // Rows under the job line, so the line can meet the viewport top while the list is
+  // away from its end.
+  await ui.type('and then');
+  await ui.press('return');
+  await drawn(ui, 'tail line 20');
+  await turnOver(ui);
+  // To the very start of the conversation (every page clamps there), so every step
+  // after this one is counted from a known row.
+  for (let i = 0; i < 7; i++) await ui.press('pageup');
+  await settle();
+  let rows = conversation(ui.backend.lastFrame);
+  expect(rows[0]).toContain('❯ what is the first thing');
+  expect(rows[1]).toBe('');
+  expect(rows[2]).toContain('answer line 01');
+  // One page down, then wheel-notch by wheel-notch (three rows a notch) into the older
+  // answer's rows: the pin names the older question over the top row.
+  await ui.press('pagedown');
+  await settle();
+  for (let i = 0; i < 7; i++) { ui.backend.wheel('down', 20, 8); await settle(); }
+  rows = conversation(ui.backend.lastFrame);
+  expect(rows[0]).toContain('❯ what is the first thing');
+  expect(rows[1]).toContain('answer line 40');
+  // The job's rows are below the eye: the caption still holds the top.
+  expect(rows[3]).toContain('sh-1 ·');
+  expect(ui.backend.lastFrame).not.toContain('│ alpha');
+  // One notch past the boundary: the job line is the screen's top row and the pin is
+  // silent — the caption that covered that row is gone.
+  ui.backend.wheel('down', 20, 8);
+  await settle();
+  rows = conversation(ui.backend.lastFrame);
+  expect(rows[0]).toContain('sh-1 ·');
+  expect(rows[0]).toContain('· 2 lines');
+  expect(rows[0]).not.toContain('❯');
+  expect(ui.backend.lastFrame).not.toContain('│ alpha');
+  // The click lands on the row under where the pin stood: the fold opens and the job's
+  // output shows.
+  const lines = ui.backend.lastFrame.split('\n');
+  const y = lines.findIndex((l) => l.includes('╭')) + 3;
+  const x = lines[y]!.indexOf('sh-1');
+  ui.backend.mouse('down', x, y);
+  ui.backend.mouse('up', x, y);
+  await settle();
+  expect(ui.backend.lastFrame).toContain('│ alpha');
+  expect(ui.backend.lastFrame).toContain('│ beta');
+  ui.app.unmount();
+});
+
 // The list holds a row by keeping the box's own scroll position once it is off the
 // end; a round that turned out to carry a call keeps its rows where they were drawn, so
 // the reader's row stays where the turn began while the next round arrives below.
