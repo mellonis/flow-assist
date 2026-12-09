@@ -1823,6 +1823,13 @@ function PulseMark({ color, glyph }: { color?: string; glyph: string }) {
   const pulse = Math.floor(useContext(ChatClock) / 600) % 2 === 0;
   return h(Text, { bold: !pulse, dim: pulse, color }, glyph);
 }
+// The person's prompt face — `❯ ` on the person's accent, dim for a quiet row (a
+// `hostAsk`) and bold for a typed question. The row's own gutter (`marker()`) and the
+// pinned question's stand-in both read it here, so a pin can never wear a face its row
+// does not have.
+function markerFace(row: { quiet?: boolean }, m: Record<string, string | undefined>): ReactNode {
+  return h(Text, { ...(row.quiet ? { dim: true } : { bold: true }), color: m.accent }, '❯ ');
+}
 function chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover = false }: {
   palette: Record<string, string | undefined>;
   errorColor?: string;
@@ -1848,7 +1855,7 @@ function chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover = fal
     // Another agent's words take the data family's mark, in the same two cells — the
     // frame chat marks a background result with (`frameItem`'s family).
     if (row.first && row.authored) return h(Text, { bold: true, color: m.bgAccent }, '◆ ');
-    if (row.first && row.role === 'user') return row.quiet ? h(Text, { dim: true, color: m.accent }, '❯ ') : h(Text, { bold: true, color: m.accent }, '❯ ');
+    if (row.first && row.role === 'user') return markerFace(row, m);
     // Same colour as the shell-mode prompt below while it runs — a command reads as
     // one thing from the `! `/`‼ ` it was typed with to the moment its own marker
     // takes over. A `view` is a command the MODEL ran and the person confirmed: the
@@ -1884,7 +1891,7 @@ function chatRowRenderer({ palette: m, errorColor, wrap, detailsKey, hover = fal
     // The `/btw` aside: the question is the person's (the same `❯ `), the answer the
     // assistant's; the `‡ ` that marks the aside is on the text, drawn in the row
     // builder. A running answer substitutes the live mark's spinner for the `ƒ`.
-    if (row.first && row.role === 'btw') return h(Text, { bold: true, color: m.accent }, '❯ ');
+    if (row.first && row.role === 'btw') return markerFace(row, m);
     if (row.first && row.role === 'btw-answer') return h(Text, { bold: true, color: m.assistantAccent }, `${ASSISTANT_MARK} `);
     // The round being written: nobody knows yet whether it is the answer, so it gets
     // a live mark instead of the answer's `ƒ`.
@@ -2304,13 +2311,14 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
   // modal has padding).
   const stickyHead = pinned ? headClusters(pinText, 60) : '';
   const stickyText = pinned ? (stickyHead !== pinText ? `${stickyHead}…` : pinText || '…') : null;
-  // The pin's face is the marker of the row it names (`marker()`, quiet as dim `❯ `,
-  // else bold) on the person's ground — a `hostAsk` pins on its dim face.
+  // The pin's face is the marker of the row it names (`markerFace`, the row's own
+  // shape: quiet as dim `❯ `, else bold) on the person's ground — a `hostAsk` pins on
+  // its dim face.
   const pinQuiet = !!pinFace?.quiet;
   const sticky = useMemo(() => stickyText === null ? null
     // Painted over the rows, so a drag would pick it up in place of the row under it.
     : h(Box, { key: 'chat-sticky', position: 'absolute', top: 0, left: 0, width: '100%', flexDirection: 'row', backgroundColor: m.userBg ?? m.bg, selectable: false },
-        h(Text, { ...(pinQuiet ? { dim: true } : { bold: true }), color: m.accent }, '❯ '),
+        markerFace({ quiet: pinQuiet }, m),
         h(Text, { dim: true, wrap: 'truncate' }, stickyText)),
   // The palette by its values.
   [stickyText, pinQuiet, m.userBg ?? m.bg, m.accent]);
