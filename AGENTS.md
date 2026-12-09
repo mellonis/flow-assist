@@ -365,12 +365,14 @@ past incident may motivate a rule; keep the rule, drop the incident.
   data, or pipe this call's data (`stdinFrom`); a result whose data is over
   `RAW_MAX`, or whose tool kept none, says the rest is gone. Only what is SENT is
   capped, and `recall`'s own result is never re-cut at the default cap; past its
-  ceiling the note names the pipe alone, since a recall of a recall would loop
-  back to the same cut. The data behind a cut or framed result rides beside as
-  `raw` (never sent, what `stdinFrom` reads) and over `RAW_MAX` (1 MiB) is not
-  kept — piping it answers `too large to pipe`, never "call again". A `res:` item
-  holds that data and is hashed on it (`resultData`), so `recall` brings back the
-  data, never the cut copy.
+  ceiling the note names the pipe alone while its data fits in `RAW_MAX`, since a
+  recall of a recall would loop back to the same cut. The data behind a cut or
+  framed result rides beside as `raw` (never sent, what `stdinFrom` reads) and over
+  `RAW_MAX` (1 MiB) is not kept — piping it answers `too large to pipe`, never
+  "call again". A `res:` item is `resultData` — the data the host kept, else the cut
+  copy — and is hashed on it, so `recall` brings back the full data while the host
+  kept one (not over `RAW_MAX`, not a tool that kept none) and the cut copy
+  otherwise.
   **Every result the model reads ends with its call's id** (`[call id: …]`,
   `withCallId`), added on the way OUT only: the stored history, the trail and
   `raw` hold what the tool returned. It is the one name a call can be cited by —

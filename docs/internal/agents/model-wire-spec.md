@@ -160,7 +160,8 @@
   background task and the one-shot prompt have none and the tool says so). Text comes
   back whole as `[recalled out:… — N lines]\n<content>`; for a `res:` item the
   content is the DATA its tool result kept — the tool's return, no `OK:` tag and no
-  cut note, never the cut copy the history holds. Its stub, when that result is itself
+  cut note — while the host kept one (not over `RAW_MAX`, not a tool that kept none),
+  else the cut copy the history holds. Its stub, when that result is itself
   stubbed later, points back at the item recalled. A result past the ceiling is cut by
   the same path — the pipe note alone while its data fits in `RAW_MAX`, since recalling
   a recall loops back to the same cut — so a result whose data is kept still pipes as
