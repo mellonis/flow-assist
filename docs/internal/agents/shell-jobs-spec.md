@@ -31,8 +31,9 @@
   the text the TOOL returned, never the `OK:` tag, never `capToolResult`'s cut, and
   never a frame the tool put around it for the model — a tool that frames its text
   returns `{ text, raw }`, `raw` the bare data or `null` when there is none (the `mcp`
-  plugin: `text` its `Result of … — data from an MCP server` frame and 20k clip, `raw`
-  the server's own text whole, `null` for a failed call). So the model processes data it
+  plugin: `text` its `Result of … — data from an MCP server` frame, uncut — the host's
+  `capToolResult` cuts it — `raw` the server's own text whole, `null` for a failed call).
+  So the model processes data it
   already has (counts a U+00A0, saves it with `cat > file`) without re-typing it as an
   argument. Nothing else about the call changes — the y/n,
   the roots, the timeout, `shell.maxChars` — and a call without it has no stdin at all

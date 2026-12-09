@@ -102,14 +102,16 @@ A result cap is a positive integer, in characters. A tool takes its own
 (`tools.<tool>.maxResultChars`), else its server's (`maxResultChars`), else the
 machine-wide `ai.toolResultMaxChars`; the host clamps every cap to its own ceiling and
 the host is the only one that cuts a result — the plugin's frame never does, so a result
-past its cap is the host's cut, with its note and the data kept for `recall` /
-`stdinFrom`. A value that names no cap is refused in the log at start, naming the key and
-what stands in its place; that covers a value that is not a positive integer, a `tools`
-that is not a record of tool names, and a tool's entry that is not an object. A tool's
-bad cap falls to the server's, a server's to the default. A cap applies where a server's
-tools declare each other: restart the server (`/command mcp restart <name>`,
-`:mcp restart <name>`), enable it again, or start the assistant anew. `/command mcp tools
-<name>` says each tool's effective cap — in the chat panel, beside the read-only mark.
+past its cap is the host's cut, with its note: the data rides beside as `raw` for
+`recall` / `stdinFrom` while the host keeps it — not over 1 MiB — and past that the note
+says the rest is gone. A value that names no cap is refused in the log at start, naming
+the key and what stands in its place; that covers a value that is not a positive
+integer, a `tools` that is not a record of tool names, and a tool's entry that is not an
+object. A tool's bad cap falls to the server's, a server's to the default. A cap applies
+where a server's tools declare each other: restart the server
+(`/command mcp restart <name>`, `:mcp restart <name>`), enable it again, or start the
+assistant anew. `/command mcp tools <name>` says each tool's effective cap — in the chat
+panel, beside the read-only mark.
 
 ## A server that is a command: its process
 

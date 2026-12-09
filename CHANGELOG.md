@@ -10,8 +10,9 @@ What each version of flow-assist brought, newest first. The version is the one i
   tools and `tools.<tool>.maxResultChars` for one tool, in characters: a tool's own
   beats its server's, which beats `ai.toolResultMaxChars`; the host's cut and its
   ceiling stay as they were. A value that is not a positive integer is refused in the
-  log at start, naming the key and the rule that stands in its place, and
-  `/command mcp tools <name>` says each tool's effective cap.
+  log at start, naming the key and the rule that stands in its place, and so is a
+  `tools` entry that is not an object; in the chat panel `/command mcp tools <name>`
+  says each tool's effective cap — the `:` line marks no caps.
 - **A cut tool result can be read whole.** What a tool returned past `ai.toolResultMaxChars` is kept beside its result, and `recall` now brings THAT back — the data, not the cut copy, while the host kept one; `recall`'s own answer is never re-cut at the default cap. The cut note says how much is kept of how much and how to read the rest: `recall("<id>")`, or pipe the call's data (`stdinFrom`).
 - **`/cd` remembers where you have been.** Its Tab completion offers the directories
   this session's shell has visited — newest first, a dozen deep — above the listing's

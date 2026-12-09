@@ -406,7 +406,7 @@
   - `call` — from `onToolRun`: the arguments, the outcome, `result` as the tool returned
     it (`ToolRun.detail`, before `capToolResult` and any recall stub), `raw` — the data
     behind a result the tool framed for the model (`{ text, raw }`, `ToolRun.raw`: an
-    MCP server's own text, whole, where the frame is clipped; `null` for a call with no
+    MCP server's own text, whole, beside the framed `text`; `null` for a call with no
     data) — the images it returned (names and sizes), what it changed, and the views it
     left in their FINAL phase with the text their renderer draws, so a view is recorded
     once, never per live update. A call refused before it starts (arguments that do not
