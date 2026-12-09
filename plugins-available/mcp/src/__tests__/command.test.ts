@@ -173,6 +173,17 @@ describe('/mcp', () => {
     expect(b.panel().rows().map((r: { text: string; detail: string }) => [r.text, r.detail])).toEqual([['get_file_text', 'read-only · Read a file'], ['replace_text', 'Edit a file']]);
   });
 
+  // The cap that will cut each tool's result, on the tool's own row: the tool's, else
+  // the server's. A server that names no cap reads as it always has.
+  test('tools: each row says its effective cap — the tool\'s over the server\'s', async () => {
+    const b = await boot({ ide: { url: 'http://x', maxResultChars: 120000, tools: { get_file_text: { maxResultChars: 150000 } } } });
+    b.cmd.run(b.chat, 'tools ide');
+    expect(b.panel().rows().map((r: { detail: string }) => r.detail)).toEqual([
+      'Read a file · cap 150000',
+      'Edit a file · cap 120000',
+    ]);
+  });
+
   test('completion: the actions, then the servers\' names, then --session', async () => {
     const b = await boot({ ide: { url: 'http://x' }, safari: { command: '/x', enabled: false } });
     expect(b.cmd.complete([])).toContain('disable');
