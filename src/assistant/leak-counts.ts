@@ -26,6 +26,14 @@ export function leakCountsOn(): boolean {
   return process.env.FLOW_ASSIST_LEAK_COUNTS === '1';
 }
 
+// The measurement's one carrier switch: with `FLOW_ASSIST_LEAK_NO_JOURNAL_WALK=1` the
+// journal walk reads its file on every call and keeps no rows (`journalRowsTo`,
+// src/assistant/conversation-session.ts) — a run beside one without it is what attributes
+// retention to the walk cache rather than to everything else that grows.
+export function leakNoJournalWalk(): boolean {
+  return process.env.FLOW_ASSIST_LEAK_NO_JOURNAL_WALK === '1';
+}
+
 // The JSON bytes a value keeps — the measurement's one size unit. An object
 // whose shape cannot be serialised is a zero, never a throw on the debug path.
 export function leakBytes(value: unknown): number {
@@ -39,6 +47,9 @@ export function leakBytes(value: unknown): number {
 type Provider = () => unknown;
 const providers = new Map<string, Provider>();
 const tracked: Array<{ name: string; ref: WeakRef<object> }> = [];
+// The collections already tracked. A component's render body calls `leakTrack` on every
+// render; the guard is what makes that one entry per collection instead of one per render.
+const trackedSeen = new WeakSet<object>();
 
 // A detailed reading: `read` answers with whatever shape the collection's story
 // needs; it is taken when `__leakCounts()` runs, never at registration.
@@ -49,9 +60,11 @@ export function leakRegister(name: string, read: Provider): void {
 }
 
 // The generic reading: the holder keeps the collection alive, so this holds only
-// a weak reference to it — measuring must never extend a collection's life.
+// a weak reference to it — measuring must never extend a collection's life. One
+// collection is one entry however often this is called.
 export function leakTrack(name: string, collection: object): void {
-  if (!leakCountsOn()) return;
+  if (!leakCountsOn() || trackedSeen.has(collection)) return;
+  trackedSeen.add(collection);
   tracked.push({ name, ref: new WeakRef(collection) });
   installLeakHooks();
 }
@@ -90,7 +103,9 @@ export function installLeakHooks(): void {
     }
     // `process.memoryUsage()` only — the reading must stay cheap on a big heap; a
     // V8-wide statistic would cost a collection on the process it measures.
-    return { pid: process.pid, memory: process.memoryUsage(), counts };
+    // `trackedCollections` is the generic registrations' count: the dedupe is what a
+    // test reads through it.
+    return { pid: process.pid, memory: process.memoryUsage(), counts, trackedCollections: tracked.length };
   };
   globalThis.__leakSnapshot = (file: string) => v8.writeHeapSnapshot(file);
 }

@@ -60,6 +60,22 @@ describe('leak-counts', () => {
 
   // The snapshot write walks the whole heap: on a shared `bun test` process that has
   // churned through the host suite it is seconds of work, and the budget says so.
+  test('tracking one collection twice yields one counter', () => {
+    process.env.FLOW_ASSIST_LEAK_COUNTS = '1';
+    const map = new Map<string, number>([['a', 1]]);
+    // A component's render body calls `leakTrack` on every render: one collection is
+    // one entry whatever the call count — the second name for the same collection
+    // never registers its own counter.
+    leakTrack('test.onceA', map);
+    leakTrack('test.onceB', map);
+    const counts = (): Record<string, unknown> => (globalThis.__leakCounts!() as { counts: Record<string, unknown> }).counts;
+    expect(counts()['test.onceA']).toBeDefined();
+    expect(counts()['test.onceB']).toBeUndefined();
+    const other = new Map<string, number>([['b', 2]]);
+    leakTrack('test.other', other);
+    expect(counts()['test.other']).toBeDefined();
+  });
+
   test('the snapshot hook writes a real V8 heap snapshot', () => {
     process.env.FLOW_ASSIST_LEAK_COUNTS = '1';
     installLeakHooks();
