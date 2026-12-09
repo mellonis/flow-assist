@@ -875,7 +875,7 @@ test('rename and move go through the brain and a locked busy session is refused'
 // The engine state one conversation holds, as a screen reads it: the plan snapshot, the
 // prompt history, the queued texts, the auto mode and the shell's directory. Not the
 // environment — that is the shell verb's, and a status line never reads it.
-test('the engine verb reads what the conversation holds: plan, prompts, queue, auto mode and shell cwd', async () => {
+test('the engine verb reads what the conversation holds: plan, prompts, queue, auto mode and where the shell has been', async () => {
   const model = new ScriptedModel();
   const { rig, client, conv, id } = clientOn(model);
   conv.plan.exec({ action: 'add', items: ['write the test', 'read the code'] });
@@ -892,10 +892,11 @@ test('the engine verb reads what the conversation holds: plan, prompts, queue, a
     queue: ['next', 'and then'],
     autoMode: 'reads',
     shellCwd: rig.root,
+    recentCwd: [rig.root],
   });
   expect(conv.autoMode).toBe('reads');
   // The environment is never part of the read, under any spelling.
-  expect(Object.keys(await client.engine(id)).sort()).toEqual(['autoMode', 'plan', 'prompts', 'queue', 'shellCwd']);
+  expect(Object.keys(await client.engine(id)).sort()).toEqual(['autoMode', 'plan', 'prompts', 'queue', 'recentCwd', 'shellCwd']);
 });
 
 test('setAutoMode takes the three rungs and refuses another, in the verb\'s own words', async () => {

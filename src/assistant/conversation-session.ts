@@ -200,6 +200,7 @@ export function snapshotSession(c: Conversation): Session {
     // level is being run, not drafted (the chat's `ViewPort.draft`).
     prompts: c.prompts.slice(-100), draft: c.port ? c.port.draft() : c.keptDraft,
     shellCwd: c.shell.saved(),
+    recentCwd: c.shell.recents(),
     tools: c.toolSet.names(),
     // Refs only — a path and a hash per image, never its bytes.
     images: [...c.images.values()], imageSeq: c.imageSeq,
@@ -545,6 +546,9 @@ export function applySession(c: Conversation, s: Session, fingerprint: SessionFi
   }
   c.project = emptyProject();
   c.shell.setCwd(s.shellCwd ?? null);
+  // The restored list REPLACES whatever this restore walked: the save's record is the
+  // session's history, whole — a dir that has left the roots since re-records nothing new.
+  c.shell.restoreRecents(s.recentCwd ?? []);
   // The sleeping children the session was saved with, rebuilt under it — after the shell's
   // directory is set, so each starts where the session was left.
   restoreChildren(c, s.children);

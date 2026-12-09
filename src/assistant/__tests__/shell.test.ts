@@ -4,7 +4,7 @@ import { expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cdChatTarget, createShellState, dirAllowed, formatShell, legacyRootsNote, nextCwd, runShell, setStartDirForTests, shellCwd, shellLimits, shellRoots, startNote, tildePath } from '../shell.ts';
+import { RECENT_CWD_MAX, cdChatTarget, createShellState, dirAllowed, formatShell, legacyRootsNote, nextCwd, runShell, setStartDirForTests, shellCwd, shellLimits, shellRoots, startNote, tildePath } from '../shell.ts';
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-shell-')));
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -146,6 +146,46 @@ test('the start directory is injectable for tests, and read once by shellCwd/cre
     expect(createShellState(() => ({ shell: { roots: [root] } })).cwd()).toBe(root);
     setStartDirForTests(root);
     expect(shellCwd({ shell: { roots: [root] } })).toBe(root);
+  } finally { setStartDirForTests(null); }
+});
+
+// ─── where the shell has been (what `/cd` completes against) ─────────────────
+
+test('the shell remembers where it has been: newest first, deduped by the real path, a dozen deep', () => {
+  const root = tmp();
+  for (const n of ['a', 'b', 'c']) fs.mkdirSync(path.join(root, n));
+  const a = path.join(root, 'a');
+  const b = path.join(root, 'b');
+  setStartDirForTests(root);
+  try {
+    const s = createShellState(() => ({ shell: { roots: [root] } }));
+    expect(s.recents()).toEqual([root]); // the start directory is the first entry
+    s.setCwd(a);
+    expect(s.recents()).toEqual([a, root]);
+    s.setCwd(b);
+    s.setCwd(a); // a revisit moves it to the top
+    expect(s.recents()).toEqual([a, b, root]);
+    s.setCwd(`${b}${path.sep}`); // one directory, two spellings — one entry
+    expect(s.recents()).toEqual([b, a, root]);
+    s.setCwd(null); // bare `/cd`: back to the default, recorded like any move
+    expect(s.recents()).toEqual([root, b, a]);
+    s.restoreRecents([path.join(root, 'c')]);
+    expect(s.recents()).toEqual([path.join(root, 'c')]);
+    s.setCwd(a);
+    expect(s.recents()).toEqual([a, path.join(root, 'c')]);
+  } finally { setStartDirForTests(null); }
+});
+
+test('the list keeps a dozen: the oldest walks out', () => {
+  const root = tmp();
+  for (let i = 0; i < 13; i++) fs.mkdirSync(path.join(root, `d${i}`));
+  setStartDirForTests(root);
+  try {
+    const s = createShellState(() => ({ shell: { roots: [root] } }));
+    for (let i = 0; i < 13; i++) s.setCwd(path.join(root, `d${i}`));
+    expect(s.recents()).toHaveLength(RECENT_CWD_MAX);
+    expect(s.recents()[0]).toBe(path.join(root, 'd12'));
+    expect(s.recents()).not.toContain(root); // the start walked out
   } finally { setStartDirForTests(null); }
 });
 

@@ -1204,6 +1204,7 @@ export class LocalBrainClient implements BrainClient {
       queue: c.queue.map((q) => q.text),
       autoMode: c.autoMode,
       shellCwd: c.shell.cwd(),
+      recentCwd: c.shell.recents(),
     };
   }
 
@@ -1768,6 +1769,7 @@ export class LocalBrainClient implements BrainClient {
       promises: c.plan.openPromises(),
       prompts: [...c.prompts],
       shellCwd: c.shell.cwd(),
+      recentCwd: c.shell.recents(),
       // The directory the shell captured at creation — the app's own start — beside the
       // one it ended up in: the start-up note is about the captured one.
       shellStart: c.shell.start(),

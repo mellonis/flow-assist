@@ -181,18 +181,32 @@ export interface ShellState {
   saved(): string | null; // what a session keeps
   start(): string; // the captured start directory (or what stands in for it)
   previous(): string | null; // where it was before the last `setCwd` — `/cd -`
+  // Where the shell has been, newest first, `RECENT_CWD_MAX` deep, deduped by the
+  // real path — what `/cd`'s completion offers. A restored session's list replaces it.
+  recents(): string[];
+  restoreRecents(list: readonly string[]): void;
   told: Set<string>;
 }
+export const RECENT_CWD_MAX = 12; // how deep `recents` goes
 export function createShellState(config: () => RootsConfig, initial: string | null = null, onSet?: (dir: string | null) => void, start = startDir()): ShellState {
   let dir = initial;
   let prev: string | null = null;
   const effective = () => (dir && dirAllowed(config(), dir) ? dir : shellCwd(config(), start));
+  let recent: string[] = [];
+  const remember = (d: string) => {
+    let key = d;
+    try { key = realOf(d); } catch { /* a directory that has gone: its spelling stands */ }
+    recent = [key, ...recent.filter((r) => r !== key)].slice(0, RECENT_CWD_MAX);
+  };
+  remember(effective());
   return {
     cwd: effective,
-    setCwd: (d) => { prev = effective(); dir = d; onSet?.(d); },
+    setCwd: (d) => { prev = effective(); dir = d; remember(effective()); onSet?.(d); },
     saved: () => dir,
     start: () => start,
     previous: () => prev,
+    recents: () => [...recent],
+    restoreRecents: (list) => { recent = [...list]; },
     told: new Set(),
   };
 }

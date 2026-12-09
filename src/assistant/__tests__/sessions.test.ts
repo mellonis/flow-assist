@@ -21,6 +21,16 @@ const session = (over: Partial<Session> = {}): Session => ({
   prompts: ['как тренд по ABC-341?'], draft: 'а на след', ...over,
 });
 
+test('recentCwd keeps only strings — a wrong shape reads as an empty list', () => {
+  const dir = tmp();
+  const s = session();
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${s.id}.json`), JSON.stringify({ ...s, recentCwd: ['/a', 5, null, '/b', {}] }));
+  expect(loadSession(dir, s.id)!.recentCwd).toEqual(['/a', '/b']);
+  fs.writeFileSync(path.join(dir, `${s.id}.json`), JSON.stringify({ ...s, recentCwd: 'oops' }));
+  expect(loadSession(dir, s.id)!.recentCwd).toEqual([]);
+});
+
 test('a session is saved whole and read back; only the person can read it', () => {
   const dir = tmp();
   const s = session();

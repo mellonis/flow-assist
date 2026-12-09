@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Conversation } from '../conversation.ts';
-import { journalRowsTo } from '../conversation-session.ts';
+import { shellRoots } from '../shell.ts';
+import { journalRowsTo, snapshotSession } from '../conversation-session.ts';
 import { readJournal, appendJournal } from '../journal.ts';
 import { SESSION_VERSION, journalPath, loadSession, newSessionId, projectHome, saveSession, sessionFingerprint, type Session } from '../sessions.ts';
 import { systemPromptOf } from '../conversation-turn.ts';
@@ -459,6 +460,31 @@ test('a child has no state file: its mode is not written anywhere', async () => 
 });
 
 // ─── Every presented handoff carries the anchor note (../compaction.ts) ────────
+
+test("the directories the shell has been in ride the session", () => {
+  const dir = tmp();
+  const { c } = opened(dir, session());
+  // The rig's own root — where this conversation's shell may move; `start` here is the
+  // test process's directory and the rig keeps it out of the roots.
+  const [root] = shellRoots(c.deps.config() as never);
+  const a = path.join(root!, 'a');
+  const b = path.join(root!, 'b');
+  fs.mkdirSync(a);
+  fs.mkdirSync(b);
+  c.shell.setCwd(a);
+  c.shell.setCwd(b);
+  const s = snapshotSession(c);
+  expect(s.recentCwd).toEqual([b, a]); // newest first — the moves only
+
+  const home = projectHome(dir, null);
+  saveSession(home, s);
+  const back = Conversation.restore(fakeDeps({ sessionsDir: () => dir }), loadSession(home, s.id)!, sessionFingerprint(home, s.id), home);
+  expect(back.shell.recents()).toEqual([b, a]); // the saved list is the history, whole
+
+  const legacy = { ...s, recentCwd: undefined } as Session;
+  const old = Conversation.restore(fakeDeps({ sessionsDir: () => dir }), legacy, sessionFingerprint(home, s.id), home);
+  expect(old.shell.recents()).toEqual([]); // an older host's file: no list, no garbage
+});
 
 test('a restored session presents the note', () => {
   const dir = tmp();

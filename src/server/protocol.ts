@@ -238,6 +238,10 @@ export interface SnapData {
   promises?: import('../assistant/plan.js').PromiseItem[];
   prompts?: string[];
   shellCwd?: string;
+  // Where the shell has been this session, newest first — what `/cd` completes against
+  // (`ShellState.recents`; saved with the session as `recentCwd`). Absent in a snapshot
+  // an older brain answers with: no recents are offered.
+  recentCwd?: string[];
   // The directory the shell captured at creation — the app's own start — beside the one
   // it ended up in (`shellCwd`): the start-up note is about the captured one.
   shellStart?: string;
@@ -655,6 +659,7 @@ export interface EngineState {
   queue: string[];
   autoMode: import('../assistant/auto.js').AutoMode;
   shellCwd: string;
+  recentCwd: string[];
 }
 
 // How full the model's context is, as `/context` draws it: the reading (used, window,

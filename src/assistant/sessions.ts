@@ -144,6 +144,7 @@ export interface Session {
   draft: string;                       // what was typed and not sent
   subject?: string | null;             // written by older hosts (what the screen was about); read, no longer written or used
   shellCwd?: string | null;            // where `!command` / run_command were last left (null — the default)
+  recentCwd?: string[];                // the directories the shell has been in this session, newest first (what `/cd` completes against); absent in older sessions
   tools?: string[];                    // the tools the model loaded (tools on demand); absent in older sessions
   images?: ImageRef[];                 // what each `[Image #N]` of the conversation stands for; absent in older sessions
   imageSeq?: number;                   // the last N given out — numbering goes on from it
@@ -549,6 +550,7 @@ export function loadSession(dir: string, id: string): Session | null {
       // Checked again when it is used: a directory that has gone or left the roots
       // since reads as the default (`createShellState`).
       shellCwd: typeof s.shellCwd === 'string' ? s.shellCwd : null,
+      recentCwd: Array.isArray(s.recentCwd) ? s.recentCwd.filter((n): n is string => typeof n === 'string') : [],
       // A tool not currently offered (its plugin missing or removed) stays in the
       // list and is simply never sent — the request is built from what exists.
       tools: Array.isArray(s.tools) ? s.tools.filter((n): n is string => typeof n === 'string') : [],
