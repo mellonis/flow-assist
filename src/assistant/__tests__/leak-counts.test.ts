@@ -35,12 +35,10 @@ describe('leak-counts', () => {
     const reading = globalThis.__leakCounts!() as {
       pid: number;
       memory: { heapUsed: number };
-      heap: { used_heap_size: number };
       counts: Record<string, { entries?: number; bytes?: number; conversations?: unknown }>;
     };
     expect(reading.pid).toBe(process.pid);
     expect(reading.memory.heapUsed).toBeGreaterThan(0);
-    expect(reading.heap.used_heap_size).toBeGreaterThan(0);
     expect(reading.counts['test.per']?.conversations).toBe(1);
     // The tracked map is read live: what it holds at the reading is what is reported.
     map.set('conv-2', { rows: ['ccc'] });
@@ -60,6 +58,8 @@ describe('leak-counts', () => {
     expect((seen() as { entries: number }).entries).toBe(0);
   });
 
+  // The snapshot write walks the whole heap: on a shared `bun test` process that has
+  // churned through the host suite it is seconds of work, and the budget says so.
   test('the snapshot hook writes a real V8 heap snapshot', () => {
     process.env.FLOW_ASSIST_LEAK_COUNTS = '1';
     installLeakHooks();
@@ -78,5 +78,5 @@ describe('leak-counts', () => {
       delete (globalThis as Record<string, unknown>).snapshotProbe;
       fs.rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 120_000);
 });

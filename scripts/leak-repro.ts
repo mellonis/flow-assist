@@ -292,7 +292,6 @@ interface Reading {
   at: string;
   pid: number;
   memory: { heapUsed: number; heapTotal: number };
-  heap: { used_heap_size: number; total_heap_size: number };
   counts: Record<string, unknown>;
 }
 

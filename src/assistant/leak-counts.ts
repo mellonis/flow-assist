@@ -88,7 +88,9 @@ export function installLeakHooks(): void {
       const reading = trackedReading(item);
       if (reading) counts[reading.name] = reading;
     }
-    return { pid: process.pid, memory: process.memoryUsage(), heap: v8.getHeapStatistics(), counts };
+    // `process.memoryUsage()` only — the reading must stay cheap on a big heap; a
+    // V8-wide statistic would cost a collection on the process it measures.
+    return { pid: process.pid, memory: process.memoryUsage(), counts };
   };
   globalThis.__leakSnapshot = (file: string) => v8.writeHeapSnapshot(file);
 }
