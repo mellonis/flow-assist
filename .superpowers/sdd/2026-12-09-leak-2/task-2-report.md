@@ -101,7 +101,7 @@ filter to Bun and matches nothing):
 
 | path | result |
 |---|---|
-| `src/__tests__/display-window.rig.test.ts` | 6 pass / 0 fail |
+| `src/__tests__/display-window.rig.test.ts` | 11 pass / 0 fail (5 added in fix round 1) |
 | `src/__tests__/images.e2e.test.ts` | 13 / 0 |
 | `src/__tests__/recall.e2e.test.ts` | 8 / 0 |
 | `src/__tests__/sessions-per-project.e2e.test.ts` | 10 / 0 |
@@ -135,7 +135,7 @@ filter to Bun and matches nothing):
 | `src/config` | 122 / 0 |
 | `src/cli` | 21 / 0 |
 | `packages` | 45 / 0 |
-| `src/assistant/__tests__/tool-results.test.ts` | 16 / 0 |
+| `src/assistant/__tests__/tool-results.test.ts` | 20 / 0 (4 added in fix round 1) |
 | `src/assistant/__tests__/sessions.test.ts` | 73 / 0 |
 | `src/assistant/__tests__/conversation-session.test.ts` | 28 / 0 |
 | `src/assistant/__tests__/conversation-rows.test.ts` | 3 / 0 |
@@ -193,11 +193,11 @@ Base: `6f11c32` (Task 1's record plus the design's scope amendment).
 4. **The saved copy follows the live list** — the shed rows are what
    `saveSession` writes (trimScreen itself is untouched), so a restart does not
    load the data back. A record's `shed` mark rides the session file.
-5. **A `!command`'s block** is a view record like any other and its data is
-   windowed with the turn it belongs to: after the window its drawn block is the
-   stub. Its text is still in the row's `content` and the journal's `shell-out`
-   lines. This follows the design's "a view record's data" without a special
-   case; a reviewer who wants the person's own commands exempt would say so.
+5. **A `!command`'s block** is EXEMPT from the window (the person's ruling in fix
+   round 1): its output is the scrollback the design's anti-goal protects, so
+   `shedViews` leaves every `role: 'shell'` row's records alone. A `!command` is
+   also not a turn for the window's clock, on the live ring and on the read-in
+   alike.
 6. **A run of `!command`s between turns** shares the newest turn's key, so it is
    kept with that turn (the window is counted in turns, not in commands).
 7. **`journalRaw` reads through `journalRows`**, i.e. the `journalWalked` cache
@@ -215,3 +215,205 @@ Base: `6f11c32` (Task 1's record plus the design's scope amendment).
   brief). The window's effect is pinned by shape in the tests: a 10-turn
   conversation keeps three turns' `raw` (≤ 3 × `RAW_MAX`) and three blocks'
   data (≤ 3 × `VIEW_DATA_MAX`) instead of ten.
+
+---
+
+# Fix round 1 (review: 1 Critical + 4 Important; findings 2–4 and the ruled extensions here)
+
+Ruled to Task 3, not touched: "the named retainer (`journalWalked`) is not
+fixed".
+
+## Critical — `journalRaw` could pipe a child task's bytes
+
+**Fixed.** The journal read-back is `journalCallRaw(rows, id, own)`
+(`src/assistant/tool-results.ts`): it takes the conversation's OWN `call` line
+alone. A session takes only untagged rows (a task's or a file-less subagent's
+lines ride the same file tagged `task`/`subagent`); a task takes only its own
+tag. Another conversation's line with the same provider id is skipped and the
+scan goes on to an older line of our own. The port at
+`src/assistant/conversation-turn.ts` passes the task tag
+(`c.kind === 'task' ? { task: c.label } : null`). The same function carries
+finding 4's guard (below).
+
+**Covering tests** (`src/assistant/__tests__/tool-results.test.ts`):
+"a child's call row is never read as this conversation's data" (the child's line
+stands later with the same id; our line wins; a child-only file answers null),
+"a task reads its own tagged lines alone",
+"a shed result pipes only the conversation's own line; a child's is refused in
+words" (a `findToolResult` with a `journalRaw` over a child-only file refuses;
+the words are checked for no child bytes).
+
+**Command:** `bun test ./src/assistant/__tests__/tool-results.test.ts`
+
+```
+ 20 pass
+ 0 fail
+ 46 expect() calls
+Ran 20 tests across 1 file. [38.00ms]
+```
+
+Proven on the bug (the tag/omission guards removed, then restored):
+
+```
+(fail) journalCallRaw > a child's call row is never read as this conversation's data [0.60ms]
+(fail) journalCallRaw > a task reads its own tagged lines alone [0.14ms]
+(fail) journalCallRaw > a line whose data the journal dropped is not the omission note [0.15ms]
+(fail) journalCallRaw > a shed result pipes only the conversation's own line; a child's is refused in words [0.16ms]
+ 16 pass
+ 4 fail
+```
+
+Residual (named in the concerns): two sibling tasks that share one label and
+reuse one provider id could still match each other's tag; the session case the
+finding reports is exact.
+
+## Important 2 — the window's cut went stale whenever `c.api` was replaced or restored
+
+**Fixed.**
+
+- `applySession` seeds the ring from the file's own messages:
+  `c.apiStarts = historyTurnStarts(c.api)` (the places the newest
+  `HEAVY_KEEP_TURNS + 1` turns begin at), then sheds. The next turn's end pushes
+  one place and drops the oldest, so the window moves by one turn instead of
+  shedding the whole restored tail.
+- Both places that replace the history reset the places: automatic compaction
+  (`conversation-turn.ts`'s `beforeRequest`) and `/compact`. `shedHeavy` derives
+  the cut from the list when the ring is empty
+  (`this.apiStarts[0] ?? historyTurnStarts(this.api)[0] ?? 0`).
+- The ruled extension: a carried conversation's `drawnRows` (what its save
+  writes until the chat draws it) is the shed list after the read-in
+  (`if (c.drawnRows) c.drawnRows = c.messages`).
+
+**Covering tests** (`src/__tests__/display-window.rig.test.ts`):
+"a restored window keeps its newest turns through the next turn" (a whole file
+reopened, then one more heavy turn: exactly `HEAVY_KEEP_TURNS + 1` results keep
+their raw — the restored tail is not shed whole),
+"a compaction does not move the window onto the live turn" (three turns,
+`/compact`, one heavy turn: the live turn's result keeps its raw and its block
+its data).
+
+**Commands:** `bun test ./src/__tests__/display-window.rig.test.ts`
+
+```
+ 11 pass
+ 0 fail
+ 115 expect() calls
+Ran 11 tests across 1 file. [595.00ms]
+```
+
+Proven on each bug (patched, run, restored):
+
+```
+# seeding removed at the read-in (the ring emptied, the cut passed explicitly)
+(fail) a restored window keeps its newest turns through the next turn [34.31ms]
+ 10 pass
+ 1 fail
+
+# the /compact reset removed
+(fail) a compaction does not move the window onto the live turn [52.73ms]
+ 10 pass
+ 1 fail
+```
+
+The automatic-compaction reset is the same statement in the same shape; the
+explicit `/compact` is the one the test pins.
+
+## Important 3 — `shedViews` keyed by the `turn` value, not the turn's place
+
+**Fixed.** A turn is now a RUN of view records that share one `turn`, counted
+from the end of the list; a record with no `turn` is a run of its own. A
+restored session's counter restarting cannot widen the window — a new turn 1 and
+a saved turn 1 are different runs because they do not stand together. The
+module's header says this (it claimed the value was the key).
+
+**Covering test:** "a turn number that restarts after a restore does not widen
+the window" — three saved turns, reopened (counter restarts), one new heavy turn
+stamped `turn 1`: exactly `HEAVY_KEEP_TURNS + 1` blocks keep their data, the
+saved first turn is shed.
+
+**Command / output:** as above — 11 pass. Proven on the bug (value-keying
+restored):
+
+```
+(fail) a turn number that restarts after a restore does not widen the window [26.55ms]
+ 10 pass
+ 1 fail
+```
+
+## Important 4 — a journal line over `JOURNAL_LINE_MAX` yielded the omission note as `raw`
+
+**Fixed** in `journalCallRaw`: a `call` line whose `omitted` map names `raw` has
+the data no more and answers null, never the note. A note on another field says
+nothing about the data and still pipes.
+
+**Covering test:** "a line whose data the journal dropped is not the omission
+note" (both sides). Proven with the guards removed (the same four-fail run as
+the Critical above).
+
+## Ruled extension — one rule for "turn" on both clocks
+
+**Fixed.** `beginsTurn` is the person's message or a background result
+(`user`/`bg`); a `!command` is not a turn. The restore rule
+(`historyTurnStarts`) and the live ring (`noteTurnStart`, one entry per
+`runTurn`) now agree: a command begins no turn either way. Pinned with one test.
+
+**Covering test:** "a !command is not a turn for the window, on either side" —
+three heavy turns, a `!command`, a fourth turn: the live window keeps three
+turns' data; saved and reopened, the second turn's raw is still inside the
+window (counting the command as a turn would have cut it away).
+
+**Command / output:** as above — 11 pass. Proven on the bug (`shell` added to
+`beginsTurn`):
+
+```
+(fail) a !command is not a turn for the window, on either side [57.99ms]
+ 10 pass
+ 1 fail
+```
+
+Residual (concern): in a restored history a mid-turn steered `user` message is
+indistinguishable from a turn's first message, so the read-in may count it as a
+turn and shed one turn earlier than the live ring had. Bounded by the number of
+steered messages.
+
+## Ruled extension — the person's own `!command`/`!!command` block is exempt
+
+**Fixed.** `shedViews` returns every `role: 'shell'` row untouched (a `!command`
+and a `!!command` are the same row): the output is the scrollback the design's
+anti-goal protects, and the save keeps it too.
+
+**Covering test:** "the person's own !command block is never shed" — a command,
+then enough turns to move the window far past it: its block still holds its
+output and carries no mark, while a model's block beside it is shed.
+
+**Command / output:** as above — 11 pass. Proven on the bug (the exemption
+removed):
+
+```
+(fail) the person's own !command block is never shed [54.34ms]
+ 10 pass
+ 1 fail
+```
+
+## Round 1 — other runs
+
+`bun run typecheck` clean. Re-run after the fixes, all green:
+`src/assistant` 1358 pass / 0 fail (94 files); `src/views` 188 / 0;
+`src/server` 196 / 0; `src/__tests__/journal.rig.test.ts` 21 / 0;
+`stdin-from.e2e` 4 / 0; `recall.e2e` 8 / 0; `images.e2e` 13 / 0;
+`live-views.e2e` 15 / 0; `sessions-per-project.e2e` 10 / 0;
+`chat.e2e` 28 / 0; `brain-daemon.rig` 87 / 0.
+
+The whole e2e path (`bun test ./src/__tests__`) on this round is recorded
+below.
+
+### The whole e2e path, round 1
+
+`bun test ./src/__tests__` — **2213 pass, 1 skip, 2 fail** across 216 files
+(857 s, one process). The two reds are the ones the branch already carries, not
+this round's:
+
+- `plugin-chat-command.e2e` — the wave's known #156 red (27 pass / 1 fail
+  standing alone).
+- `pager.e2e` — "the pager is a reader…", green standing alone (16 pass / 0
+  fail); the load flake of a single-process run recorded in round 1.
