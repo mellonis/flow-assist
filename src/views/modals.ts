@@ -2023,7 +2023,7 @@ function sameRow(a: ChatRow, b: ChatRow): boolean {
 // A row of the conversation, drawn again only when the row itself, its place or the
 // renderer changed: a keystroke, a wheel step or a new message leaves every row already
 // in view alone. `sameRow` is the comparison — over the fields and their place, never
-// over the row object's identity (`spans`, `group`, `runs` hold still with the cache).
+// over the row object's identity (`spans`, `runs` hold still with the cache).
 const ChatRowItem = memo(function ChatRowItem({ row, i, draw }: { row: ChatRow; i: number; draw: (row: ChatRow, i: number) => ReactNode }) {
   return draw(row, i) as ReturnType<typeof h>;
 }, (a, b) => a.i === b.i && a.draw === b.draw && sameRow(a.row, b.row));
