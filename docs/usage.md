@@ -21,8 +21,9 @@ before it, and in a project with none yet a note says where the others are.
 ### The session picker
 
 `/sessions` — or Ctrl+S from any screen (`config set
-keys.sessions <key>` moves it) — lists the current project's saved sessions, newest
-first, with their titles, when each was last used, its size, and what it is doing —
+keys.sessions <key>` moves it) — lists every saved session, grouped under each project's
+path with the current project's group first and the newest first inside each, with their
+titles, when each was last used, its size, and what it is doing —
 `this chat · working` while an answer or a command runs, `here · working` for a session
 you left while its background tasks run (it stays open in this process until they end,
 and the row changes to the file's status by itself when it is put away; a session you left
@@ -48,7 +49,8 @@ the summary's first words. The declaration is not a terminal state: while the ro
 status is `working`, the cell says `working —` first, so `done` never reads as
 "finished now" over a run that still works. The column is what the session says, not an
 action: the picker's keys are unchanged. Tab shows
-every session, grouped under each project's path. Type to filter by the title
+the current project's sessions only, and Tab again brings every session back. The
+session you are in carries its own ground wherever its row sits. Type to filter by the title
 or by any word of the conversation; ⏎ opens one (the session you are in is saved first;
 a `here` one is taken back as you left it: its draft with the caret, unfolded blocks,
 notes mode and place in the list; one already put away opens as any saved session does,
@@ -77,7 +79,7 @@ open.
 the session's background tasks, and marks the old session closed — `/resume` still opens
 it. `/resume` lists the current
 project's saved sessions (the top level's when there is no project) and `/resume <n>`
-opens one; the others are a Tab away in `/sessions`.
+opens one; the others are in `/sessions`, which opens on every session.
 
 `/fork` branches the conversation from here: what is said and sent so far is copied
 into a session of its own — `… (fork)` in its title, `Forked from "…"` as its newest

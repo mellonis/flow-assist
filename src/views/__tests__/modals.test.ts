@@ -1473,13 +1473,46 @@ test('the session picker draws one row per session — title, whose it is, size,
   const backend = new TestBackend(100, 24);
   const handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: pickerStart(PICKER_ROWS) }), backend);
   const frame = backend.lastFrame;
-  expect(frame).toContain('Sessions · 3');
+  expect(frame).toContain('Sessions · all · 3');
   expect(frame).toMatch(/› The current one\s+this chat\s+.*2 KB · 3 msgs/);
   expect(frame).toMatch(/Held elsewhere\s+in use elsewhere\s+.*500 B · 1 msg\b/);
   expect(frame).toContain('3.0 MB · 2 msgs');
   expect(frame).toContain('filter ❯');
-  expect(frame).toContain('↑↓ pick · ⏎ open · Esc close · ⇥ all · ^n new · ^r rename · ^p move · ^x delete');
+  expect(frame).toContain('↑↓ pick · ⏎ open · Esc close · ⇥ project · ^n new · ^r rename · ^p move · ^x delete');
   handle.unmount();
+});
+
+// The session this chat is in sits on its own ground — the person's, `userBg` — with its
+// own ink, and the cursor's `›` looks after itself whatever row it is on.
+test('the row this chat sits in is drawn on its own ground, cursor or no cursor', async () => {
+  const theme = { chat: { userBg: '#123456', text: '#fedcba' } };
+  type Painted = { toString(): string; get(x: number, y: number): { style: { bg?: string; fg?: string } } };
+  const drawRows = async (cursor: number) => {
+    const backend = new TestBackend(100, 24);
+    let buf: Painted | null = null;
+    const real = backend.draw.bind(backend);
+    backend.draw = ((b: never) => { buf = b as Painted; real(b); }) as typeof backend.draw;
+    const handle = await render(h(renderChatModal, { ...baseChat, width: 100, theme, picker: { ...pickerStart(PICKER_ROWS), cursor } }), backend);
+    const lines = buf!.toString().split('\n');
+    return { lines, cell: (text: string) => { const y = lines.findIndex((r) => r.includes(text)); return buf!.get(lines[y].indexOf(text), y); }, unmount: () => handle.unmount() };
+  };
+  {
+    // The cursor is on this chat's own row: the mark keeps its look, the ground under it.
+    const { lines, cell, unmount } = await drawRows(0);
+    expect(lines.find((r) => r.includes('The current one'))).toContain('› ');
+    expect(cell('The current one').style.bg).toBe('#123456');
+    expect(cell('this chat').style.bg).toBe('#123456');
+    expect(cell('this chat').style.fg).toBe('#fedcba');
+    expect(cell('An idle one').style.bg).toBeUndefined();
+    unmount();
+  }
+  {
+    // The cursor elsewhere: the mark serves all the same.
+    const { cell, unmount } = await drawRows(2);
+    expect(cell('The current one').style.bg).toBe('#123456');
+    expect(cell('An idle one').style.bg).toBeUndefined();
+    unmount();
+  }
 });
 
 test("each row says its status in a word: this chat's while it works or waits, done for an answer not seen, nothing when idle", async () => {
@@ -1509,7 +1542,7 @@ test('the picker counts what the filter shows, says when nothing matches, and as
   const backend = new TestBackend(100, 24);
   const filtered = { ...pickerStart(PICKER_ROWS), filter: 'zebra', caret: 5 };
   let handle = await render(h(renderChatModal, { ...baseChat, width: 100, picker: filtered }), backend);
-  expect(backend.lastFrame).toContain('Sessions · 1 of 3');
+  expect(backend.lastFrame).toContain('Sessions · all · 1 of 3');
   expect(backend.lastFrame).toContain('Held elsewhere');
   expect(backend.lastFrame).not.toContain('An idle one');
   handle.unmount();

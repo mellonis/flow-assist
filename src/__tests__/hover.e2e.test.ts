@@ -233,7 +233,7 @@ test('the session picker\'s rows: the one under the pointer is underlined, and a
   await ui.type('/sessions');
   await ui.press('return');
   await settle(4);
-  expect(ui.backend.lastFrame).toContain('Sessions · 2');
+  expect(ui.backend.lastFrame).toContain('Sessions · all · 2');
   const cursorOn = (title: string) => rows(ui).find((l) => l.includes(title))!.includes(`› ${title}`);
   expect(cursorOn('beta question')).toBe(true);
   const alpha = at(ui, 'alpha question');
@@ -246,7 +246,7 @@ test('the session picker\'s rows: the one under the pointer is underlined, and a
   await settle(4);
   // The cursor moved; nothing was opened — ⏎ still does that.
   expect(cursorOn('alpha question')).toBe(true);
-  expect(ui.backend.lastFrame).toContain('Sessions · 2');
+  expect(ui.backend.lastFrame).toContain('Sessions · all · 2');
   ui.app.unmount();
 });
 

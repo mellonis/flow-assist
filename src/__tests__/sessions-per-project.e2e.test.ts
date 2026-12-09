@@ -1,7 +1,7 @@
 // Sessions per project: a session's files live under a mirror of the project it started
 // in; a fresh run's first chat is a clean session and the old ones are reached through
-// /resume and the picker, which open on the current project and show every session on
-// Tab. A flat file from an older host loads where it is and stays there.
+// /resume (this project's) and the picker, which opens on every session. A flat file
+// from an older host loads where it is and stays there.
 import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -62,7 +62,6 @@ test('a flat file from an older host still loads — as a session with no projec
   await t.ui.press('F');
   expect(t.ui.backend.lastFrame).not.toContain('an old flat question'); // another project's: not continued
   await t.chord('s');
-  await t.ui.press('tab');
   expect(rowOf(t.ui.backend.lastFrame!, 'no project')).toContain('no project');
   await t.ui.press('return');
   await settle(4);
@@ -98,7 +97,7 @@ test("a fresh run's first chat is a clean session — the current project's old 
   t.ui.app.unmount();
   const fresh = tmp('fa-proj-fresh-');
   const u = await boot(dir, [fresh]);
-  expect(u.ui.backend.lastFrame).toContain('No session in this project yet — ^s, then ⇥ for all');
+  expect(u.ui.backend.lastFrame).toContain('No session in this project yet — ^s shows every session');
   await u.ui.press('F');
   expect(u.ui.backend.lastFrame).not.toContain('the other question');
   expect(u.ui.backend.lastFrame).not.toContain('the app question');
@@ -189,7 +188,7 @@ test('the project is decided at the first message: a cd into another root later 
   t.ui.app.unmount();
 });
 
-test('the picker opens on the current project; Tab shows every session under its project, the current one first', async () => {
+test('the picker opens on every session under its project, the current one first; Tab shows the current project only', async () => {
   const dir = tmp('fa-proj-sessions-');
   const app = tmp('fa-proj-app-');
   const other = tmp('fa-proj-other-');
@@ -202,15 +201,6 @@ test('the picker opens on the current project; Tab shows every session under its
   await t.ask('app newer');
   await t.chord('s');
   let frame = t.ui.backend.lastFrame!;
-  expect(frame).toContain('Sessions · 2 ·');
-  expect(frame).toContain('app newer');
-  expect(frame).toContain('app older');
-  expect(frame).not.toContain('other newest');
-  expect(frame).not.toContain('loose flat one');
-  expect(frame).toContain('⇥ all');
-
-  await t.ui.press('tab');
-  frame = t.ui.backend.lastFrame!;
   expect(frame).toContain('Sessions · all · 4');
   const rows = frame.split('\n');
   const at = (s: string) => rows.findIndex((r) => r.includes(s));
@@ -223,9 +213,20 @@ test('the picker opens on the current project; Tab shows every session under its
   expect(otherHead).toBeLessThan(at('other newest'));
   expect(at('no project')).toBeLessThan(at('loose flat one'));
   expect(at('other newest')).toBeLessThan(at('no project')); // groups follow their newest
-  expect(frame).toContain('⇥ this project');
+  expect(frame).toContain('⇥ project');
+
+  // Tab lands on this project only.
+  await t.ui.press('tab');
+  frame = t.ui.backend.lastFrame!;
+  expect(frame).toContain('Sessions · 2 ·');
+  expect(frame).toContain('app newer');
+  expect(frame).toContain('app older');
+  expect(frame).not.toContain('other newest');
+  expect(frame).not.toContain('loose flat one');
+  expect(frame).toContain('⇥ all');
 
   // The filter works here too; ⏎ opens a session of another project.
+  await t.ui.press('tab'); // every session again
   await t.ui.type('other');
   frame = t.ui.backend.lastFrame!;
   expect(frame).toContain('Sessions · all · 1 of 4');
@@ -267,7 +268,6 @@ test('a delete from the picker removes a mirror directory it leaves empty', asyn
   await t.ui.press('F');
   await t.ask('here');
   await t.chord('s');
-  await t.ui.press('tab');
   await t.ui.press('down');
   await t.chord('x');
   await t.ui.press('y');

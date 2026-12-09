@@ -1563,7 +1563,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // Sessions of other projects, and none here: say where the others are —
                 // one key and Tab away.
                 const key = firstGlyph(host.keys.sessions ?? []);
-                (host.services as Record<string, any>).showMessage?.(`No session in this project yet — ${key ? `${key}, then ` : '/sessions, then '}${keyGlyph('tab')} for all`);
+                (host.services as Record<string, any>).showMessage?.(`No session in this project yet — ${key || '/sessions'} shows every session`);
               }
               host.notify();
             }, () => { /* a read; the next opening of the picker says it */ });
@@ -3559,7 +3559,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const n = Number(arg.trim());
                 if (!arg.trim()) {
                   const lines = list.slice(0, 15).map((s, i) => `${i + 1}. ${s.title || '(untitled)'} — ${sessionWhen(s.updatedAt)}, ${s.turns} message${s.turns === 1 ? '' : 's'}${s.id === snap.sessionId ? ' · this one' : ''}`);
-                  void target().note(lines.length ? `Sessions (newest first) — /resume <number> opens one:\n${lines.join('\n')}` : `No saved sessions in this project yet — ${firstGlyph(host.keys.sessions ?? []) || '/sessions'}, then ${keyGlyph('tab')} for all`);
+                  void target().note(lines.length ? `Sessions (newest first) — /resume <number> opens one:\n${lines.join('\n')}` : `No saved sessions in this project yet — ${firstGlyph(host.keys.sessions ?? []) || '/sessions'} shows every session`);
                   setField('');
                   host.notify();
                   return;

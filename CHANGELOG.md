@@ -5,6 +5,11 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **The session picker opens on every project's sessions.** Grouped under each
+  project's path, the current project's group first and the newest first inside each;
+  Tab shows the current project's sessions only, and Tab again brings every session
+  back. The session you are in carries its own ground wherever its row sits in the
+  list — its `this chat` word stays in the status cell.
 - **The tree of what runs beside the conversation is `/status` now.** Same panel — the
   live subagents and tasks with their state, time and model, the shells, the last twenty
   that ended — under its new name; `/agents` opens it no more. The name is kept for a

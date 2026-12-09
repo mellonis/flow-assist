@@ -333,10 +333,11 @@
   first chat starts a NEW session and never resumes one silently — continuation is
   explicit: `/resume` and the picker (`/resume` numbers only the current project's
   sessions, the top level's when there is no project — `projectSessions`;
-  `/resume <n>` opens one; the others are reached through the picker's Tab). `/clear`
+  `/resume <n>` opens one; the others are reached in the picker, which opens on every
+  session). `/clear`
   starts a new one and keeps the old on `/resume`, and when other sessions exist and
   this project has none a start-up message says where they are
-  (`No session in this project yet — ^s, then ⇥ for all`).
+  (`No session in this project yet — ^s shows every session`).
   `/new` starts a new one the same way and leaves the old one OPEN (not closed) — on the
   picker's list, its own lock in its own project. Both give the chat
   a fresh `Conversation` (`renew` in `src/plugins/assistant.ts`): everything this file
@@ -583,15 +584,18 @@
   not followed (`its journal is nested too deep to show`). A start line with no `id`, or
   an export with no reader, is drawn as the two lines alone.
   **The picker** (`/sessions`, and the assistant's `sessions` key — `^s`, `config.keys.sessions`
-  moves it) opens on the current project's sessions (`scope: 'project'`; no project is
-  the top level's) and Tab switches to every session (`all`), grouped by project — the
-  current one first, then each other by its newest session — under a dim, bold header
-  row with the project's path (cut from the left, `no project` for the top level);
+  moves it) opens on every session (`scope: 'all'`), grouped by project — the current
+  project's group first, then each other by its newest session — under a dim, bold header
+  row with the project's path (cut from the left, `no project` for the top level); Tab
+  switches to the current project's sessions (`scope: 'project'`; no project is the top
+  level's) and Tab again back;
   headers are drawn only, never a cursor stop, and the list's offset counts them
   (`pickerGroups`). The title says the scope: `Sessions · N · <project>` or
   `Sessions · all · N`. The filter works in both, and a scope with nothing in it says
   Tab shows all. Newest first, one row each: the title, its status in a word,
-  `sessionWhen`, the file's size (`formatBytes`), the messages. **The status**
+  `sessionWhen`, the file's size (`formatBytes`), the messages. The row that is this
+  chat's sits on the person's ground (`userBg`) with its own ink (`text`), whichever
+  view stands. **The status**
   (`SessionStatus`) comes from what is on disk and in this process: `working` — this
   chat's session while a turn or a `!command` runs (drawn `this chat · working`), or a
   session this process holds for its background tasks while they run (drawn
