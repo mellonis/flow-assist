@@ -532,8 +532,9 @@ test('a click where the pin just was lands on the row under it', async () => {
   // (`jobEndParts`), and the output it printed stays folded under it.
   await ui.type('!echo alpha; echo beta &');
   await ui.press('return');
-  // The job's end lands at once while the conversation is idle — its row is below the
-  // fold here, and every stage below reads the rows in their order.
+  // The job's end lands at once while the conversation is idle — one `◆` job line,
+  // the fold's summary row standing for the output folded under it — and every stage
+  // below reads the rows in their order.
   await settle(30);
   // Rows under the job line, so the line can meet the viewport top while the list is
   // away from its end.

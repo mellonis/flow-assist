@@ -3,19 +3,21 @@
 ## Intent
 
 The pin captions the rows on screen with the question whose answer they are
-(#169). Its notion of "a question" is every `role === 'user'` first row — so an
-authored `◆` result or a dim `hostAsk` pins as the person's own question, and
+(#169). Reading "a question" as every `role === 'user'` first row pins an
+authored `◆` result or a dim `hostAsk` as the person's own question, and
 typed commands (`shell`), background jobs (`bg`), asks and notes neither pin nor
 shield: an older question's words cover a command's own row and caption output
-they do not answer. The person ruled: **the pin shows only `❯`** — the rows whose
-face is the question prompt — and never anything else (issue #170).
+they do not answer. The person ruled: **the pin shows only `❯`** — the question
+prompt face, which only the person's typed question and `hostAsk` wear — and
+never anything else (issue #170).
 
 ## Goals
 
-- The pin's candidates are exactly the rows drawn `❯ ` — the person's typed
-  questions (bold) and `hostAsk` (dim). An `authored`, `shell`, `bg`, `ask` or
-  `note` first row never becomes the pin and is never folded into it with the
-  `❯ ` mark on the person's ground.
+- The pin's candidates are picked by role, never by glyph — the person's typed
+  question (`user`, un-authored, bold `❯ `) and `hostAsk` (its dim `❯ `). The
+  `btw` aside's question draws `❯ ` and is not a candidate. An `authored`,
+  `shell`, `bg`, `ask` or `note` first row never becomes the pin and is never
+  folded into it with the `❯ ` mark on the person's ground.
 - A question's caption ends where the person's NEXT topic begins: the start of
   a typed `❯` question, a `!`/`‼` command (`shell`), a `bg` job, a confirmed
   `view` command block, or a `?` ask. Such a topic's rows are never captioned by
@@ -26,8 +28,8 @@ face is the question prompt — and never anything else (issue #170).
   `·` notes.
 - The pin's own behavior is otherwise untouched: one folded row, the same fold
   and cut, the same overlay geometry, `MIN_ROWS_TO_PIN`, the click semantics. A
-  `hostAsk` pin keeps that row's dim face (a dim `❯ ` and the quiet ground), so
-  the pin's face always matches the row it names.
+  `hostAsk` pin keeps that row's dim face (a dim `❯ ` on the person's ground,
+  quiet or not), so the pin's face always matches the row it names.
 - New tests: the rule above (candidates, boundaries, silence) and the missing
   second direction of the click fix — after a scroll that takes the pin away, a
   click on where it was must not eat the row under it.
@@ -45,8 +47,9 @@ face is the question prompt — and never anything else (issue #170).
 - The row vocabulary is the one the code already keeps: a "topic start" is the
   person's own act, the same line-starts the conversation treats as the person's
   side (`user`, `shell`, `bg`) plus `view` (a command the person confirmed) and
-  `ask` (its own exchange). The scan, the `rows[view.top]` guard and the drawn
-  face must read that vocabulary the same way — one notion, three readers.
+  `ask` (its own exchange). The scan, the `rows[view.top]` guard, the flag a fold
+  stamps on its summary or record line and the drawn face must read that
+  vocabulary the same way — one notion, one reading.
 - Paint only; comments and tests in English, present tense.
 
 ## Approaches

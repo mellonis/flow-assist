@@ -763,14 +763,24 @@ that the window is gone.
   (`onMetrics`) through `onViewport`, and the chat asks `chatRows(...)` — cached per
   message — which row carries which `fold` id. The pinned question is painted over
   the top row, so a click there is the pin's and not the row beneath it.
-  - **Where the eye is left.** The pin captions the rows on screen: it shows only `❯`
-    questions (typed, and `hostAsk` in its dim face); the newest one whose rows have
-    left the top and whose topic still owns the rows on screen; any other topic
-    (`!`-command, `bg`, `view`, `ask`) ends the caption and is met with silence; nothing
-    covers a topic's own first row. The work of the question under way keeps the
-    caption — `ƒ`/`→` answers, `◆` deliveries and every `authored` row, `·` notes,
-    `btw` asides, `✎` change rows — never a topic of their own. With no question above
-    the viewport — the opening of the conversation — no pin is painted.
+  - **Where the eye is left.** The pin captions the rows on screen. Its candidates are
+    picked by role, never by glyph: the person's typed question (`user`, un-authored)
+    and a `hostAsk` line (its dim `❯ `) — an aside's (`btw`) `❯` question draws the
+    prompt face and is never the pin. It is the newest candidate whose own first row is
+    above the viewport top. The caption holds until any other topic's first row reaches
+    the TOP row — below the eye, another topic's rows are still the question's — and at
+    the top row it is met with silence: nothing over wrong words, and no pin over a
+    topic's first row, which captions itself. A topic start is the person's own act: a
+    typed `!`/`‼` command (`shell`), a `bg` job, a confirmed `view` command block, an
+    `ask` — and a stretch's summary or record line, which stands where its stretch
+    began (`coversTopicStart`), so a command folded into a stretch ends the caption
+    exactly as its `view` first row does. The work of the topic under way keeps the
+    caption — `ƒ`/`→` answer rows, `authored` `◆` rows (a delivery: another agent's
+    words), `·` notes, a `btw` pair (its question and answer rows), `✎` change rows —
+    never a topic of their own. Gutter glyphs are a family vocabulary, not the pin's
+    key: a job's own `◆` is a topic's first row and ends the caption, a delivery's `◆`
+    is the topic's work and keeps it. With no question above the viewport — the opening
+    of the conversation — no pin is painted.
     Opening a block scrolls so its FIRST row lands right under the pinned question
     (never behind it — landing on its LAST line instead
     would show the end of the thing the person opened it to read, past where they
