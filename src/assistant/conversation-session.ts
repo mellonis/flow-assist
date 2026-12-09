@@ -174,6 +174,12 @@ function restoreNode(parent: Conversation, row: SavedChild, journalId: string): 
   if ('refused' in started) { parent.deps.pushLog(`[session] child not restored: «${row.label}» — ${started.refused}`); return; }
   if (row.kind === 'subagent' && !row.subJournalId) parent.deps.pushLog(`[session] no saved journal id for «${row.label}» — its lines start a file of their own`);
   started.child.api = row.messages.slice();
+  // A child's history is read in under the same heavy window as the session's: the places
+  // its newest turns begin at are seeded from its own messages, and the data past the
+  // window is let go here rather than at the child's first turn's end — a restored child
+  // is never an unbounded tail of heavy fields (./heavy-window.ts `historyTurnStarts`).
+  started.child.apiStarts = historyTurnStarts(started.child.api);
+  started.child.shedHeavy();
   if (row.queue.length) started.child.queue = row.queue.map((q) => ({ text: q.text, by: q.by }));
   for (const kid of row.children ?? []) restoreNode(started.child, kid, journalId);
   started.child.rest();

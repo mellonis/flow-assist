@@ -9,6 +9,7 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { closeRigs, conversationRig } from './helpers/conversation';
+import { keepPersonWork } from '../assistant/conversation-session.ts';
 import { homeIn } from './helpers/session-files';
 import { ScriptedModel, handoff } from './helpers/scripted';
 import { HEAVY_KEEP_TURNS, SHED, type ShedMark } from '../assistant/conversation-types.ts';
@@ -228,6 +229,46 @@ test('heavy fields stop at HEAVY_KEEP_TURNS', async () => {
       expect(rec.shed).toBeUndefined();
     }
   }
+});
+
+test("a restored child keeps its finished turns' heavy fields", async () => {
+  const model = new ScriptedModel();
+  const kid = model.when((req) => String(req.messages.find((m) => m.role === 'system')?.content ?? '').includes("The person's task: weigh things"));
+  // Two finished turns, each with a framed result whose data rides beside it, then the wake.
+  kid.script(
+    [{ tool: 'heavy_result', args: { n: 1 } }], [{ text: 'weighed 1' }],
+    [{ tool: 'heavy_result', args: { n: 2 } }], [{ text: 'weighed 2' }],
+    [{ text: 'woke' }],
+  );
+  const rig = conversationRig(model, { inbox: true, guests: (make) => [heavy(make)], ai: { autoCompact: { enabled: false }, backgroundFollowUp: false } });
+  keepPersonWork(rig.conv, 'go');
+  const began = rig.conv.startChild({ kind: 'subagent', label: 'weigher', prompt: 'weigh things', by: 'model' }, rig.conv.ensureSessionId());
+  if ('refused' in began) throw new Error(`refused: ${began.refused}`);
+  const first = began.run();
+  await rig.until(() => toolRows(began.child.api).length === 1 && began.child.idle, 5_000);
+  await first;
+  // A second turn of its own, so two finished turns stand beside the wake's.
+  began.child.receive('weigh it again');
+  await rig.until(() => toolRows(began.child.api).length === 2 && began.child.idle, 5_000);
+  expect(toolRows(began.child.api)).toHaveLength(2);
+  // The child rides the state file whole, and opening the session rebuilds it under the
+  // same heavy window a session's own history is read in with: its two finished turns are
+  // inside the window, so their data is here — and the window's seed says where the cut is.
+  rig.conv.save();
+  const opened = rig.open(rig.conv.sessionId!);
+  const restored = [...opened.children][0]!;
+  const restoredRows = toolRows(restored.api);
+  expect(restoredRows).toHaveLength(2);
+  for (const row of restoredRows) { expect(typeof row[RAW_RESULT]).toBe('string'); expect(row[SHED]).toBeUndefined(); }
+  // The window's places are seeded from the child's own history: both of its turns begin
+  // in the ring, so the first turn after the open moves the cut by one turn.
+  expect(restored.apiStarts).toHaveLength(2);
+  // The next turn's end moves the window by ONE turn: the restored turns keep their data
+  // instead of being let go whole at the first turn's end.
+  restored.receive('go on');
+  await rig.until(() => restored.idle, 5_000);
+  expect(toolRows(restored.api)).toHaveLength(2);
+  for (const row of toolRows(restored.api)) { expect(typeof row[RAW_RESULT]).toBe('string'); expect(row[SHED]).toBeUndefined(); }
 });
 
 test('a session file that holds every turn is read in with its window', async () => {
