@@ -2,17 +2,17 @@
 // Pure: the App lays the screen out with it, the chat reads the result (its side,
 // its place for a click), and a test can ask it without drawing anything.
 //
-// Three modes (`plugins.assistant.mode`, `/mode` for the session):
+// Two modes (`plugins.assistant.mode`, `/mode` for the session):
 //   - `panel` (the default) — docked beside the plugin's screen, both visible. The
 //     plugin's screen is laid out in what remains, as on a smaller terminal.
-//   - `window` — a window over the plugin's screen, which steps back behind it.
-//   - `full` — the whole terminal.
+//   - `full` — the whole terminal is the chat's.
 // A config written before the modes existed says `fullscreen: true`; it reads as `full`.
+// A config file that still says `window` reads as `panel`.
 
-export type ChatMode = 'panel' | 'window' | 'full';
+export type ChatMode = 'panel' | 'full';
 export type PanelSide = 'right' | 'bottom';
 
-export const CHAT_MODES: readonly ChatMode[] = ['panel', 'window', 'full'];
+export const CHAT_MODES: readonly ChatMode[] = ['panel', 'full'];
 
 // Below this many columns a right panel would leave either side a sliver, so it goes
 // to the bottom by itself.
@@ -35,7 +35,7 @@ export const TITLE_ROWS = 3;
 export const FOOTER_ROWS = 3;
 // The least a plugin's side can be and still be one: its title bar, its footer and one
 // row of its own between them. A terminal that cannot give the panel its least AND the
-// plugin this is too small to dock on: the chat is drawn as a window there (`fits`).
+// plugin this has no room to dock on: the chat has the whole terminal there (`fits`).
 export const PLUGIN_MIN_ROWS = TITLE_ROWS + FOOTER_ROWS + 1;
 
 export interface AssistantLayoutConfig {
@@ -44,11 +44,12 @@ export interface AssistantLayoutConfig {
   panel?: { side?: unknown; size?: unknown } | null;
 }
 
-// The mode a conversation starts in: the config's `mode`, else an old `fullscreen: true`
-// as `full`, else the panel.
+// The mode a conversation starts in: the config's `mode` (a `window` there reads as
+// `panel`), else an old `fullscreen: true` as `full`, else the panel.
 export function chatModeOf(cfg: AssistantLayoutConfig | undefined): ChatMode {
   const mode = cfg?.mode;
-  if (mode === 'panel' || mode === 'window' || mode === 'full') return mode;
+  if (mode === 'window') return 'panel';
+  if (mode === 'panel' || mode === 'full') return mode;
   return cfg?.fullscreen === true ? 'full' : 'panel';
 }
 
@@ -63,9 +64,9 @@ export interface PanelLayout {
   panel: Rect;
   collapsed: boolean;
   // Whether the terminal has room to dock at all — the panel's least beside the
-  // plugin's (`PLUGIN_MIN_ROWS`). When it has not, the App draws the chat as a window
-  // for this size (the config still says panel; a terminal grown back docks it again),
-  // and the rects above are not used. Collapsed or not, the size alone decides it.
+  // plugin's (`PLUGIN_MIN_ROWS`). When it has not, the App gives the chat the whole
+  // terminal for this size (the config still says panel; a terminal grown back docks
+  // it again), and the rects above are not used. Collapsed or not, the size alone decides it.
   fits: boolean;
 }
 
@@ -73,8 +74,8 @@ const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n
 
 // `need`: the rows the open chat needs right now — a question or a y/n it must show
 // whole (0 otherwise). A bottom panel grows to it, as far as the plugin's least allows;
-// past that, or past a right panel's whole height, it does not fit, and the chat is a
-// window until the question is answered.
+// past that, or past a right panel's whole height, it does not fit, and the chat has
+// the terminal until the question is answered.
 export function panelLayout({ width, height, side, size, collapsed = false, need = 0 }: {
   width: number;
   height: number;

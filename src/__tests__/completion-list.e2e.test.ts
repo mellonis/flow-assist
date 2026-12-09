@@ -31,7 +31,9 @@ test('the field\'s list opens at one candidate and up, each row saying what it i
   expect(ui.backend.lastFrame).toMatch(/compact +fold the conversation/);
   expect(ui.backend.lastFrame).toMatch(/context +what fills the model/);
   expect(ui.backend.lastFrame).toMatch(/copy +copy an answer/);
-  expect(ui.backend.lastFrame).not.toContain('⇥');
+  // No `⇥ …` cue among them — nor on the field. The standing hint row's `⇧⇥ auto` is
+  // neither a candidate row nor one of its keys.
+  expect(rows(ui).filter((r) => !r.includes('⇧⇥ auto')).join('\n')).not.toContain('⇥');
   expect(fieldRow(ui)).toContain('❯ /compact');
   await ui.type('nt');
   // One candidate left: its row stays and still says what `context` is.

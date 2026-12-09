@@ -10,6 +10,12 @@ afterEach(() => { globalThis.fetch = realFetch; });
 
 const ITEMS = [{ label: 'Frontend', value: 'fe' }, { label: 'Backend', value: 'be' }, { label: 'Design', value: 'ds' }];
 
+// What "the host opened the chat" is on screen: while a plugin's screen is up the chat
+// is docked beside it and what shows of it closed is its one strip line
+// (`ƒ Flow Assist · ^] chat`); opening it draws the panel's frame around the
+// conversation.
+const chatOpen = (frame: string) => frame.includes('╭─ ƒ Flow Assist');
+
 // A guest whose surface draws one picker, focused while the plugin side has the keyboard.
 function guest(which: 'Select' | 'ListSelect' | 'ListMultiSelect') {
   const chosen: unknown[] = [];
@@ -59,7 +65,7 @@ test('ui.Select\'s popup closes on Esc with nothing changed', async () => {
   await ui.type('F');
   expect(ui.backend.lastFrame).toContain('Frontend');
   expect(ui.backend.lastFrame).not.toContain('Design');
-  expect(ui.backend.lastFrame).not.toContain('Flow Assist');
+  expect(chatOpen(ui.backend.lastFrame)).toBe(false);
   await ui.press('escape');
   expect(ui.backend.lastFrame).not.toContain('Design');
   expect(ui.backend.lastFrame).toContain('pick a board');
@@ -137,7 +143,7 @@ test('a focused list in a surface mounted after boot takes F; the host does not 
   expect(ui.backend.lastFrame).toContain('BOARD');
   await ui.type('F');
   expect(ui.backend.lastFrame).toContain('filter: F');
-  expect(ui.backend.lastFrame).not.toContain('Flow Assist');
+  expect(chatOpen(ui.backend.lastFrame)).toBe(false);
   ui.app.unmount();
 });
 
@@ -152,11 +158,11 @@ test('after a dropdown opened and closed, the focused list still takes F before 
   await ui.press('right');
   await ui.type('F');
   expect(ui.backend.lastFrame).toContain('filter: F');
-  expect(ui.backend.lastFrame).not.toContain('Flow Assist');
+  expect(chatOpen(ui.backend.lastFrame)).toBe(false);
   // And the host still hears what nothing on screen takes.
   await ui.press('right');
   await ui.type('F');
-  expect(ui.backend.lastFrame).toContain('Flow Assist');
+  expect(chatOpen(ui.backend.lastFrame)).toBe(true);
   ui.app.unmount();
 });
 
@@ -165,7 +171,7 @@ test('a focused ListSelect takes what is typed as its filter; Ctrl+] still reach
   const ui = await bootApp(new ScriptedModel(), 100, 28, g.make as never);
   // `F` would open the chat; the focused list takes it for its filter.
   await ui.type('F');
-  expect(ui.backend.lastFrame).not.toContain('Flow Assist');
+  expect(chatOpen(ui.backend.lastFrame)).toBe(false);
   expect(ui.backend.lastFrame).toContain('Frontend');
   expect(ui.backend.lastFrame).not.toContain('Design');
   // The host's chord is not the list's: the chat opens, and the list, no longer
@@ -173,7 +179,7 @@ test('a focused ListSelect takes what is typed as its filter; Ctrl+] still reach
   ui.backend.press({ name: ']', ctrl: true });
   await ui.press();
   await ui.type('De');
-  expect(ui.backend.lastFrame).toContain('Flow Assist');
+  expect(chatOpen(ui.backend.lastFrame)).toBe(true);
   expect(ui.backend.lastFrame).toContain('❯ De');
   ui.app.unmount();
 });
@@ -198,12 +204,12 @@ test('whatever the history of mounts and dropdowns, a key is delivered once; Ctr
   await ui.press('down');
   ui.backend.press({ name: ']', ctrl: true });
   await ui.press();
-  expect(ui.backend.lastFrame).not.toContain('Flow Assist');
+  expect(chatOpen(ui.backend.lastFrame)).toBe(false);
   await ui.press('escape');
   // Closed, it is.
   ui.backend.press({ name: ']', ctrl: true });
   await ui.press();
-  expect(ui.backend.lastFrame).toContain('Flow Assist');
+  expect(chatOpen(ui.backend.lastFrame)).toBe(true);
   ui.app.unmount();
 });
 

@@ -323,9 +323,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
       diffMarkReviewed: 'm', diffSinglePatch: 's', diffSource: 'd', diffFullscreen: 'f', diffHelp: '?', diffClose: 'q',
     },
     // config.plugins.assistant: `mode` — where the chat is (src/runtime/panel-layout.ts):
-    // `panel` beside the plugin's screen (the default), `window` over it, `full` the
-    // whole terminal; `/mode` switches it for the session, and an old `fullscreen: true`
-    // reads as `full`. `panel.side` (`right`, or `bottom`; a right panel goes to the
+    // `panel` divides the terminal with the plugin's screen (the default), `full` gives
+    // the chat the whole terminal while nothing sits on the plugin's side; `/mode`
+    // switches it for the session, and an old `fullscreen: true` reads as `full`.
+    // `panel.side` (`right`, or `bottom`; a right panel goes to the
     // bottom by itself on a terminal under 120 columns) and `panel.size` (percent of the
     // width on the right, of the height at the bottom). `notes` — how the
     // text the model writes between tool calls is drawn (`/notes` switches it for the
@@ -336,7 +337,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
     // layout the person undoes with one command. `mode` is read when the chat mounts
     // (`/mode` moves it for the run); `panel.side` on every draw.
     configSchema: z.object({
-      mode: z.enum(['panel', 'window', 'full'])
+      // A config file that still says `window` is read as `panel`.
+      mode: z.enum(['panel', 'full'])
         .register(modelMaySet, { reason: 'where the chat opens — a layout, undone with one command' })
         .register(modelMaySave, { reason: 'where the chat opens — a layout, undone with one command' })
         .register(appliesOnRestart, {})
@@ -408,7 +410,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The room the chat has: its panel when docked, the terminal otherwise (the App
           // gives each side of the screen its own area).
           const { width, height } = host.useTerminalSize();
-          // Open: shown — a window, the whole terminal, or a panel expanded. A docked
+          // Open: shown — with the whole terminal, or as a panel expanded. A docked
           // chat that is not open is COLLAPSED: out of the way on the right (its turn's
           // status on the plugin's bottom row), one row at the bottom.
           const [open, setOpen] = ui.useState(false);
@@ -425,21 +427,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // a press tells which pane it landed in (`pointer`, below) and the keyboard
           // follows it. Filled by every draw of the chat.
           const chatRectRef = ui.useRef<Rect | null>(null);
-          // How the chat is DRAWN, which is the mode — except a panel on a terminal too
-          // small to dock on (src/runtime/panel-layout.ts, `fits`): the App gives it no
-          // dock, and it is a window for as long as the terminal stays that small. Every
-          // check of how the chat behaves reads this; `mode` stays what was asked for.
-          const layout: ChatMode = mode === 'panel' && !dock ? 'window' : mode;
+          // How the chat is DRAWN: beside the plugin's side whenever the App hands over a
+          // dock (src/runtime/panel-layout.ts) — the mode's request, or a plugin screen up
+          // that the chat never covers — and the whole terminal otherwise. Every check of
+          // how the chat behaves reads this; `mode` stays what was asked for.
+          const layout: ChatMode = dock ? 'panel' : 'full';
           const layoutRef = ui.useRef(layout); layoutRef.current = layout;
-          // Which side has the keyboard while the chat is docked and open. In the other
-          // modes an open chat has it, as a window over the screen always had.
+          // Which side has the keyboard while the chat is docked and open. With the whole
+          // terminal the chat always has it.
           const focused = open && (layout !== 'panel' || focus === 'chat');
           const focusedRef = ui.useRef(focused); focusedRef.current = focused;
-          // The window fills its area — the panel, or the whole terminal — rather than a
-          // centred window over the screen. The ref is for the key handler (the field's
-          // width decides up/down across wrapped rows).
-          const fullscreen = layout !== 'window';
-          const fullscreenRef = ui.useRef(fullscreen); fullscreenRef.current = fullscreen;
           // The wheel over the conversation while the plugin has the keys (the list does
           // not hear its own keys then) — ChatMessages fills it. `count` is the run
           // length a flick over one read carries (TtyBackend collapses it into one key).
@@ -1223,7 +1220,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // chat's whole width otherwise. The render sets it, the keys and the pager measure by it.
           const chatWrapRef = ui.useRef(0);
           const rowOpts = (state: FoldState): RowOpts => ({
-            wrap: chatWrapRef.current || chatWrapWidth(width, fullscreenRef.current),
+            wrap: chatWrapRef.current || chatWrapWidth(width),
             folds: state,
             viewLines: Number((host.config.plugins as Record<string, { runOutputLines?: unknown }> | undefined)?.assistant?.runOutputLines) || VIEW_CAPS.folded,
             notes: notesRef.current,
@@ -1299,13 +1296,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             const down = pressRef.current;
             pressRef.current = null;
             if (!down || down.x !== Number(key.x) || down.y !== Number(key.y) || Date.now() - down.at > CLICK_MS) return false;
-            // A CLICK outside a window's frame takes the window away (the screen it
-            // steps back is what the press meant) — the same verb Ctrl+] has here. A
-            // drag never is this: it is a selection, and it may start outside the frame.
-            if (layoutRef.current === 'window' && chatRectRef.current && !inRect(chatRectRef.current, down.x, down.y)) {
-              closeChat();
-              return true;
-            }
             const row = foldRow(down.x, down.y);
             const id = row?.fold;
             if (id == null) return false;
@@ -2158,14 +2148,18 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // panel for another reason and the way out is its own key.
           ui.useEffect(() => {
             if (!diffOpen || !open || diffShownRef.current) return;
-            (host.services as Record<string, any>).showMessage?.(layout === 'panel'
-              ? 'no room for the diff panel here — /mode window'
+            // Said in the chat, not as a toast: a chat with the whole terminal covers the
+            // line a toast is drawn on, so it would answer `/diff` with nothing. The
+            // terminal is the chat's only where nothing sits on the plugin's side (the
+            // give-way rule), so the way out names the condition, not the mode alone.
+            void target().note(layout === 'panel'
+              ? 'no room for the diff panel here — /mode full with no plugin\'s screen up'
               : 'the terminal is too small for the diff panel');
           }, [diffOpen, open, layout]);
           // A tree that changes while the panel is open is read again: once a second, so a
           // write lands in the panel as it happens, and after every round of a turn.
-          // A panel nobody can see costs no git call: collapsed in panel mode or closed in
-          // window/full, the chat is not drawn and the interval rests. The 300 ms refresh a
+          // A panel nobody can see costs no git call: collapsed where it is a panel or
+          // closed where it has the terminal, the chat is not drawn and the interval rests. The 300 ms refresh a
           // turn's events ask for still keeps it warm, and opening or expanding the chat
           // starts the interval again.
           ui.useEffect(() => {
@@ -3241,16 +3235,31 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 return;
               }
               case 'mode': {
-                // For the person; nothing is sent. `/mode panel|window|full` moves the
+                // For the person; nothing is sent. `/mode panel|full` moves the
                 // chat now, gives it the keyboard and remembers the choice; `/mode` alone says
                 // where it is — in the chat, as a note (display only, like /memory's
                 // list): a toast is drawn under a chat that covers the whole terminal.
                 const v = arg.trim().toLowerCase();
+                // `window` is answered with what happened, and nothing is saved: the word
+                // stands for a drawing the two modes take on their own.
+                if (v === 'window') {
+                  setField('');
+                  void target().note(`window is gone — the chat never covers a plugin's screen · /mode ${CHAT_MODES.join('|')}`);
+                  host.notify();
+                  return;
+                }
                 if (v && !(CHAT_MODES as readonly string[]).includes(v)) { setError(`/mode takes ${CHAT_MODES.join(', ')} — or nothing to say which is on`); return; }
                 setField('');
                 if (!v) {
-                  const small = modeRef.current === 'panel' && layoutRef.current !== 'panel' ? ' (drawn as a window: the terminal is too small for a panel)' : '';
-                  void target().note(`the chat is in ${modeRef.current} mode${small} · /mode ${CHAT_MODES.join('|')}`);
+                  // The mode says what was asked for and the drawing says the rest: `full`
+                  // beside a plugin's screen it never covers, `panel` on a terminal with no
+                  // room to divide.
+                  const drawn = modeRef.current === 'panel' && layoutRef.current === 'full'
+                    ? ' (no room for a panel — the chat has the terminal)'
+                    : modeRef.current === 'full' && layoutRef.current === 'panel'
+                      ? ' (sharing the terminal with the plugin\'s screen)'
+                      : '';
+                  void target().note(`the chat is in ${modeRef.current} mode${drawn} · /mode ${CHAT_MODES.join('|')}`);
                   host.notify();
                   return;
                 }
@@ -4129,12 +4138,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // Ctrl+] (`chatFocus`) and the collapse key (`chatCollapse`), taken by the App
           // before any handler. Docked: Ctrl+] brings a collapsed panel back with the
           // keyboard, else moves the keyboard to the other side; the collapse key folds
-          // the panel away (the plugin gets the keys) and brings it back. In a window or
-          // the whole terminal Ctrl+] opens the chat or closes it — the plugin has the
-          // keyboard whenever the chat is not over it — and the collapse key is nobody's.
-          // A panel drawn as a window on a terminal too small to dock on answers both keys
-          // the way a window answers Ctrl+] — the person asked for a panel, and the key
-          // that collapses one must not go dead.
+          // the panel away (the plugin gets the keys) and brings it back. With the whole
+          // terminal Ctrl+] opens the chat or closes it — the plugin has the keyboard
+          // whenever the chat is not over it — and the collapse key is nobody's. A panel
+          // asked for on a terminal with no room to divide answers both keys: the person
+          // asked for a panel, and the key that folds one must not go dead.
           const panelKey = (which: 'focus' | 'collapse'): boolean => {
             if (layoutRef.current !== 'panel') {
               if (which === 'collapse' && modeRef.current !== 'panel') return false;
@@ -4148,12 +4156,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           };
           // A press on the screen tells the chat which pane it landed in: a docked
           // panel's keys follow it — inside the panel the chat's, outside it the
-          // plugin's. A window over the screen has no such handoff: its frame is the
-          // whole of it, and a CLICK outside takes the window away (`mouse`, below).
+          // plugin's. With the whole terminal the chat IS the screen: no handoff.
           const pointer = (x: number, y: number) => {
             const at = chatRectRef.current;
             if (!openRef.current || !at || layoutRef.current !== 'panel') {
-              const why = !openRef.current ? 'the chat is closed' : !at ? 'no dock' : `drawn as a ${layoutRef.current}`;
+              const why = !openRef.current ? 'the chat is closed' : !at ? 'no dock' : 'the chat has the terminal';
               (host.services as Record<string, any>).pushLog?.(`[pointer] (${x},${y}) ignored: ${why}`);
               return;
             }
@@ -4242,9 +4249,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // What the collapsed panel says of the running turn — on the plugin's bottom row
           // (the App draws it there) or on the one row a bottom panel keeps. The key that
           // brings the panel back, from its binding.
-          // A y/n or a question left pending when the chat was closed says so in every
-          // mode — on the footer row in a window or the whole terminal too (Ctrl+] closes
-          // those, and the question must not be forgotten behind them).
+          // A y/n or a question left pending when the chat was closed says so wherever the
+          // chat was — on the footer row where it had the terminal too (Ctrl+] closes
+          // there, and the question must not be forgotten behind it).
           const focusCap = bindingGlyph(host.keys.chatFocus);
           const waiting = !open && !!snap.ask;
           const statusRow = !open && (layout === 'panel' || waiting)
@@ -4352,7 +4359,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             return `no room for ${label}'s ${ask ? 'question' : 'y/n'}; /subagent stop ${label} declines it`;
           };
           // The rows a pending question or y/n needs at a panel's width (the App grows a
-          // bottom panel to it, or draws the chat as a window while it waits — see
+          // bottom panel to it, or gives the chat the terminal while it waits — see
           // `pendingChatRows`). Read from the refs: the App asks before this re-renders.
           const needRows = (w: number): number => {
             const asked = watchAskNow();
@@ -4366,7 +4373,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             if (child) {
               // A block the grace holds back needs the field and the strip, as a notice does.
               const block = childShape(w) === 'block' && !childHeldNow(child, w);
-              const draft = inputVisualRows(inputRef.current, cursorRef.current, chatFieldWidth(w, true)).length;
+              const draft = inputVisualRows(inputRef.current, cursorRef.current, chatFieldWidth(w)).length;
               // With the plan when the block fits beside it, else the plan gives way.
               const plan = !block || childBlockRows(child, w, true) <= dockLimit();
               return pendingChatRows({
@@ -4384,7 +4391,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // grace holds it, and the keys go to the y/n — so `pendingChatRows` counts its
             // block and drops this notice, which is the shape the render draws.
             const held = !!nowDraw.pendingQuestion && ownHeld();
-            const draft = held ? Math.min(5, inputVisualRows(inputRef.current, cursorRef.current, chatFieldWidth(w, true)).length) : 0;
+            const draft = held ? Math.min(5, inputVisualRows(inputRef.current, cursorRef.current, chatFieldWidth(w)).length) : 0;
             return pendingChatRows({
               width: w,
               question: held ? null : nowDraw.pendingQuestion,
@@ -4594,7 +4601,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     // The wizard the ask carries, stepped with the chat's own key machine
                     // and taken back to the brain in one verb.
                     if (refusedGone()) return true;
-                    answered(w.node, offeredAskId(asked), client.stepParentAsk(convId(), askKey(asked.request.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current))), { node: w.node, ...(offeredAskId(asked) ? { askId: offeredAskId(asked) } : {}) }));
+                    answered(w.node, offeredAskId(asked), client.stepParentAsk(convId(), askKey(asked.request.state, key, askFieldWidth(chatWrapWidth(width))), { node: w.node, ...(offeredAskId(asked) ? { askId: offeredAskId(asked) } : {}) }));
                   }
                   return true;
                 }
@@ -4646,7 +4653,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 if (questionArmedAt.current !== null && askClock.now() - questionArmedAt.current < ASK_ARM_MS) return true;
                 // The same width the block draws its field in, so the caret moves the
                 // way it is shown to move.
-                const next = askKey(snap.pendingQuestion, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current)));
+                const next = askKey(snap.pendingQuestion, key, askFieldWidth(chatWrapWidth(width)));
                 // The wizard's own verbs over the client: a step redraws the block where
                 // the brain keeps it, a submit settles it — the first one (a later is
                 // refused `stale` at the wire and records nothing).
@@ -4689,7 +4696,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // the wait — through the client. A submit carries the person's own words,
                 // one line (`answerAsk`); a step or a dismissal carries the state itself.
                 if (refusedGone()) return true;
-                const next = askKey(childAsk.request.state, key, askFieldWidth(chatWrapWidth(width, fullscreenRef.current)));
+                const next = askKey(childAsk.request.state, key, askFieldWidth(chatWrapWidth(width)));
                 const askId = offeredAskId(childAsk);
                 if (next.done && !next.cancelled) answered(convId(), askId, client.answerAsk(convId(), (next.answers[0]?.other ?? '').trim(), { ...(askId ? { askId } : {}) }));
                 else answered(convId(), askId, client.stepParentAsk(convId(), next, { ...(askId ? { askId } : {}) }));
@@ -4734,7 +4741,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // y/n, which are drawn over it and answered first.
               if (pickerRef.current) {
                 setError(null); // a new key makes the last error stale; the action may set another
-                const step = pickerKey(pickerRef.current, key, chatWrapWidth(width, fullscreenRef.current));
+                const step = pickerKey(pickerRef.current, key, chatWrapWidth(width));
                 setPicker(step.state);
                 if (step.action) pickerAction(step.action);
                 return true;
@@ -5090,7 +5097,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               const act = editorReducer(
                 { value: inputRef.current, cursor: cursorRef.current },
                 key as unknown as Parameters<typeof editorReducer>[1],
-                { multiline: true, width: chatFieldWidth(width, fullscreenRef.current) },
+                { multiline: true, width: chatFieldWidth(width) },
               );
               if (act.kind === 'submit') {
                 // The sentence went, and so did the field's text: a question that parked
@@ -5287,7 +5294,6 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // attachments — and whether attaching is on (the hint names Ctrl+V then).
             imageNumbers: [...imageNumbers()],
             imagesOn: imageLimits(host.config.ai).enabled,
-            fullscreen,
             pager: pagerShown && pager ? { rows: pagerRows, title: pagerTitle(pagerRows, pager) } : null,
             watch: watchView,
             // Docked beside the plugin's screen: the frame marks which side has the keys.
@@ -5466,9 +5472,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The chat's frame in terminal coordinates, for the pointer's press (above).
           chatRectRef.current = layout === 'panel'
             ? (dock && !dock.collapsed ? dock.panel : null)
-            : layout === 'window'
-              ? { left: Math.max(0, Math.round((width - room.boxW) / 2)), top: Math.max(0, Math.round((height - room.boxH) / 2)), width: room.boxW, height: room.boxH }
-              : { left: 0, top: 0, width, height };
+            : { left: 0, top: 0, width, height };
           // Whether the panel is drawn: the split the layout gave, which the key handlers read.
           diffShownRef.current = !!room.split && (room.split.mode === 'side' || room.split.diff.height > 0);
           // The rows the panel's body draws in this layout — the pane's height less its
@@ -5481,7 +5485,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // screen shows.
           chatWrapRef.current = room.split && room.split.mode === 'side'
             ? chatSplitWrap(room.split.chat.width)
-            : chatWrapWidth(width, fullscreenRef.current);
+            : chatWrapWidth(width);
           const chatNode = (host.viewRegistry.chat as (p: Record<string, unknown>) => unknown)(chatProps);
           // A draw slower than a frame's worth of work says where its time went: the
           // screens' contexts and the context reading are the chat's own per-draw costs,
@@ -5513,8 +5517,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // pixel (the dim backdrop flags cells; two draws of it darken nothing twice).
           // Docked (`panel`) the chat's slot holds only its panel and the host's own help
           // is fully visible beside it — drawing this copy there would put a SECOND help
-          // window over the chat. So it is drawn only where the slot covers the screen:
-          // the window and the whole terminal (`layout`, src/runtime/panel-layout.ts).
+          // window over the chat. So it is drawn only where the slot covers the whole
+          // screen (`layout`, src/runtime/panel-layout.ts).
           const helpOpen = layout !== 'panel' && !!(host.store as { help?: { helpModal?: boolean } }).help?.helpModal;
           if (!diffFullDrawn && !helpOpen && !btwDialog) return chatNode;
           return ui.h(ui.Fragment, undefined,

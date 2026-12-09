@@ -279,7 +279,10 @@ test('Esc Esc armed, then ↓ opens the work panel: the door disarms, and one Es
   const model = new ScriptedModel();
   const child = model.when((req) => firstUser(req).includes('DISARM'));
   child.script([{ hold: true as const }, { text: 'working.' }]);
-  const ui = await bootApp(model, 110, 30);
+  // Docked on the right (a right panel needs 120 columns): a chat with the whole
+  // terminal covers the line a toast draws on, and the subagent's start notice is a
+  // toast — the label this waits for.
+  const ui = await bootApp(model, 140, 30, undefined, { plugins: { assistant: { mode: 'panel', panel: { side: 'right' } } } });
   await ui.press('F');
   await ui.type('/subagent DISARM do it');
   await ui.press('return');
@@ -287,14 +290,15 @@ test('Esc Esc armed, then ↓ opens the work panel: the door disarms, and one Es
 
   await ui.press('escape');
   await settle(2);
-  expect(ui.backend.lastFrame).toContain('again to exit');
+  // Docked, the door the arm holds is the chat's own collapse door (`escWord`).
+  expect(ui.backend.lastFrame).toContain('again to collapse');
 
   // ↓ hands the keys to the work panel (the field empty, nothing shown in history): the
   // key was the person's, so the Esc-Esc arm goes with it — and the hint is the panel's
-  // own keys, where one Esc closes the panel rather than exiting.
+  // own keys, where one Esc closes the panel rather than firing the armed door.
   await ui.press('down');
   await settleUntil(() => ui.backend.lastFrame.includes('Flow Assist · Work'));
-  expect(ui.backend.lastFrame).not.toContain('again to exit');
+  expect(ui.backend.lastFrame).not.toContain('again to collapse');
   expect(ui.backend.lastFrame).toContain('Esc close');
   await ui.press('escape');
   await settleUntil(() => !ui.backend.lastFrame.includes('Flow Assist · Work'));

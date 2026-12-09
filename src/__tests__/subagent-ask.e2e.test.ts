@@ -33,7 +33,7 @@ const touch = (root: string, name: string): Turn => [{ tool: 'run_command', args
 
 // A booted chat; one scripted child for each mark, each asking for one write and then
 // saying what came of it.
-async function boot(marks: string[], opts: { cols?: number; rows?: number; mode?: 'window' | 'panel'; guest?: (make: never) => never; hold?: boolean; toastMs?: number; autoRun?: boolean } = {}) {
+async function boot(marks: string[], opts: { cols?: number; rows?: number; mode?: 'full' | 'panel'; guest?: (make: never) => never; hold?: boolean; toastMs?: number; autoRun?: boolean } = {}) {
   clock.t = 10_000;
   askClock.now = () => clock.t;
   const d = dirs();
@@ -322,11 +322,9 @@ test('/subagent lists a subagent that waits for the answer as waiting', async ()
 });
 
 test('the notice line is a row of the field\'s place: a plan that fit whole gives way to one line when it stands', async () => {
-  // 18 rows: the whole plan fits, and the notice row is what tips it to one line. (The
-  // world previously stood at 17 rows; the "where it is" note at the top of the
-  // transcript takes one of them, and the same world — plan whole in the field's place,
-  // the answer's last row drawn — stands one row taller.)
-  const { model, children: [a], ui } = await boot(['PLAN-ONE'], { hold: true, rows: 18, cols: 100 });
+  // 14 rows: the whole plan fits, and the notice row is what tips it to one line (the
+  // "where it is" note at the top of the transcript takes one of them).
+  const { model, children: [a], ui } = await boot(['PLAN-ONE'], { hold: true, rows: 14, cols: 100 });
   model.script([{ tool: 'todo', args: { action: 'add', items: [{ text: 'read the diff', source: '<no source>' }, { text: 'run the tests', source: '<no source>' }, { text: 'write the summary', source: '<no source>' }] } }], [{ text: 'Planned.' }]);
   await ask(ui, '/subagent PLAN-ONE do it');
   await settleUntil(() => a!.child.held);

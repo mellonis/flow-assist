@@ -12,15 +12,23 @@
 > panels, the message order, keys and bindings, folds and clicks, the mouse,
 > `/model`, plugin commands through the chat, the field, and the modals.
 
-### Where the chat is: panel, window, full
+### Where the chat is: panel or full
 
-`panel` docks the chat beside the plugin's screen, so the board the model is told
-about (`chatContext`) stays visible to the person typing about it. Three modes
-(`src/runtime/panel-layout.ts`, pure): `panel` — the default — docks it beside the
-plugin's screen, `window` floats it over the plugin's screen, `full` takes the whole
-terminal. `plugins.assistant.mode` says where a conversation starts, `/mode` moves it
-for the session (never saved); `fullscreen: true` reads as `full` (`chatModeOf`), and
-there is no `/fullscreen`.
+Two modes (`src/runtime/panel-layout.ts`, pure): `panel` — the default — divides the
+terminal with the plugin's screen, so the board the model is told about (`chatContext`)
+stays visible to the person typing about it; `full` gives the chat the terminal. The
+chat never covers a plugin's screen: while one is up (its context active) the terminal
+DIVIDES whatever the mode says, and `full` is the whole terminal only while nothing sits
+on the plugin's side. The mode itself is never rewritten by that — `/mode` says which
+it is — and what is DRAWN is `layout` in the chat: `panel` whenever the App hands over a
+dock (`host.services.chatDock`), `full` (the whole terminal) otherwise, published as
+`store.chat.layout`, which every behaviour check reads. `plugins.assistant.mode` says
+where a conversation starts, `/mode` moves it for the session (never saved); a `window`
+in the config reads as `panel`, `fullscreen: true` reads as `full` (`chatModeOf`), and
+there is no `/fullscreen`. The bare `/mode` names the mode and, where the drawing
+differs, says why — `(sharing the terminal with the plugin's screen)`, `(no room for a
+panel — the chat has the terminal)`; `window` given to `/mode` is answered with a line
+that the window is gone.
 
 - **The layout is the App's** (`runtime/app.tsx`). The terminal is split into the
   plugin's SIDE — title bar, surface, footer, always from the top-left corner — and the
@@ -33,24 +41,25 @@ there is no `/fullscreen`.
   from the root, and the side starts at it). flowtty's own size context is not exported:
   a plugin that calls flowtty's `useTerminalSize` directly still sees the whole
   terminal. The chat is drawn in the panel as a plain box (`docked`), not an overlay.
-- **Too small to dock, it is a window.** `panelLayout` says `fits: false` when the
-  terminal cannot give the panel its least (12 rows) AND the plugin's side its own
-  (`PLUGIN_MIN_ROWS`: title bar + footer + one row — both floors must hold, or docking
-  would squeeze the plugin's side down to a few rows or none). The App then gives the chat no dock
-  (`chatDock` null) and it is laid out and behaves as a `window` — `layout` in the chat,
-  published as `store.chat.layout`, which every behaviour check reads while `mode` stays
-  what was asked for — until the terminal grows back. Both Ctrl+] and the collapse key
-  open and close it then. A right panel needs its 12 rows of height the same way.
+- **Too small to divide, the chat has the terminal.** `panelLayout` says `fits: false`
+  when the terminal cannot give the panel its least (12 rows) AND the plugin's side its
+  own (`PLUGIN_MIN_ROWS`: title bar + footer + one row — both floors must hold, or
+  docking would squeeze the plugin's side down to a few rows or none). The App then
+  gives the chat no dock (`chatDock` null) and `layout` is `full`: the chat fills the
+  terminal, `mode` still what was asked for, until the terminal grows back. Ctrl+] opens
+  and closes it then, and so does the collapse key when the mode is `panel` (the person
+  asked for a panel). A right panel needs its 12 rows of height the same way.
 - **A pending question is shown whole.** While a question or a y/n is up in the open
   chat, the App asks it for the rows it needs at the panel's width
   (`store.chat.needRows` → `pendingChatRows` in `views/modals.ts`, counted from the same
   pieces `renderAsk` and the confirm block draw) and passes them to `panelLayout` as
   `need`: a bottom panel GROWS to it as long as the plugin keeps `PLUGIN_MIN_ROWS`, and
-  past that — or past a right panel's whole height — `fits` is false and the chat is a
-  window until it is answered. Growing first keeps the plugin's screen in view (what the
-  question is usually about) and moves the layout by a few rows; the window is for the
-  terminal where no growth can hold it (100×22: the default panel is 12 rows, the
-  question 17). Collapsed, nothing is needed (the strip says it waits).
+  past that — or past a right panel's whole height — `fits` is false and the chat has
+  the terminal until it is answered. Growing first keeps the plugin's screen in view
+  (what the question is usually about) and moves the layout by a few rows; only a
+  terminal where no growth can hold it gives the chat the whole of it (100×22: the
+  default panel is 12 rows, the question 17). Collapsed, nothing is needed (the strip
+  says it waits).
 - **A call with several questions is a wizard.** `ask_user`'s block (`renderAsk` and
   `askBlockRows` in `src/views/modals.ts`; the machine is `src/assistant/ask.ts`) opens
   on the first question. With more than one it carries ONE tab strip row under its
@@ -60,7 +69,7 @@ there is no `/fullscreen`.
   the strip onto a second line. The page after the last is the submit page: it draws no
   options and each question's title with the answer ⏎ will send under it — quiet and
   `(not answered)` when the draft holds nothing. `askBlockRows` counts the strip and the
-  submit rows the render draws, so `pendingChatRows` and the window/panel arithmetic
+  submit rows the render draws, so `pendingChatRows` and the panel/terminal arithmetic
   agree with the screen. A single question draws no strip and no submit page: a
   single-select row answers in one key, and a multi-select's digits and Space toggle its
   option rows with ⏎ sending the picks. The hint names the keys of the page it is on
@@ -75,7 +84,7 @@ there is no `/fullscreen`.
   rows counted from the same pieces the blocks draw). Past even that it is not drawn.
 - **Two slots, in every mode, in the same order** — the plugin's side, then the panel;
   only their props change (the row/column direction, a width, `position: 'absolute'`
-  over the whole terminal for `window`/`full`). A component moved to another parent is
+  over the whole terminal when the chat has it). A component moved to another parent is
   mounted anew: `/mode` would lose the turn being written, the draft and the queue,
   and a plugin's screen its state. A third place holds what floats over everything,
   the chat included — the reminder and the keycaps panel
@@ -83,9 +92,9 @@ there is no `/fullscreen`.
   size of their own at the corner each piece places itself from, because a box that
   covered the screen would be what every drag starts in, and no pane's selection
   bounds would hold.
-- **"Closed" in panel mode is COLLAPSED.** Open = expanded; opening (`F`, `:ask`,
-  Ctrl+]) expands and brings the keyboard; Esc Esc and `/exit` collapse and hand the
-  keyboard to the plugin (in `window`/`full` they close). Collapsed on the
+- **"Closed" where the chat is a panel is COLLAPSED.** Open = expanded; opening (`F`,
+  `:ask`, Ctrl+]) expands and brings the keyboard; Esc Esc and `/exit` collapse and hand
+  the keyboard to the plugin (with the whole terminal they close). Collapsed on the
   right the panel has no width, and a running turn's status (spinner, seconds, word,
   `^] chat`) is drawn on the plugin's bottom row — the App reads `store.chat.statusRow`,
   an element the chat hands over (`liveChatStatus` in `views/modals.ts`): a component
@@ -98,8 +107,8 @@ there is no `/fullscreen`.
   is collapsed or closed by Ctrl+] / Ctrl+\ stays pending (`closeChat` settles
   nothing), in every mode: the closed chat's `statusRow` becomes `? waiting for you ·
   ^] chat` in the chat's `warn` colour — on the plugin's bottom row (collapsed on the
-  right, or a closed window / full chat) or on a bottom panel's strip — and opening
-  the chat shows the block again. Esc keeps its meaning: it declines or dismisses first,
+  right, or a closed chat with the whole terminal) or on a bottom panel's strip — and
+  opening the chat shows the block again. Esc keeps its meaning: it declines or dismisses first,
   in the chat's handler, so Esc Esc never closes over one; `/exit` cannot be typed
   while one is up. Ctrl+C with a turn running still declines and stops. **A dismissal is
   not consent**: the question's Esc on the list — the answer field's Esc leaves the
@@ -122,9 +131,10 @@ there is no `/fullscreen`.
   `isActive: false`, so PgUp/PgDn are the plugin's; Ctrl+C / Ctrl+D are the plugin
   side's too (`ctrlKey` answers nothing). The focused side is marked: the panel's frame
   in `accent`, `idleBorder` when not; the title bar in `accent` when the plugin has it.
-  The whole terminal is the chat's alone, so in `full` its frame keeps the accent; a
-  `window` wears the same accent while it is open.
-  Ctrl+] in `window`/`full` opens or closes the chat, and the collapse key is nobody's.
+  With the whole terminal the chat is alone there, so its frame keeps the accent.
+  Ctrl+] with the whole terminal opens or closes the chat; the collapse key is nobody's
+  there — unless the mode is `panel` with no room to divide, where both keys answer (the
+  person asked for a panel).
   Ctrl+] arrives as `{ name: ']', ctrl: true }` — the decoder names the control bytes
   0x1c–0x1f as chords.
 - **The mouse goes by the pointer.** A press anywhere tells the chat which pane it
@@ -139,8 +149,8 @@ there is no `/fullscreen`.
   its usual path — the chat's `mouse: true` handler folds by the conversation's own rect, so
   a click on a fold in the panel works whichever side has the keys. The pane is the
   frame's own wherever the chat is: a docked panel's — outside it the screen behind has
-  the keys — a `window`'s frame, outside which the window is taken away as Ctrl+] takes
-  it, and the whole terminal in `full`, which has no outside. A press on a box with
+  the keys, and a press out there closes nothing — and the whole terminal when the chat
+  has it, which has no outside. A press on a box with
   `onClick` — flowtty's pickers, checkboxes and fields declare one on their own box — is
   taken by flowtty's mouse controller before any input handler, `HostChords` included,
   and never reaches step 1: `hostKeyed` tells the chat where it landed all the same
@@ -152,8 +162,10 @@ there is no `/fullscreen`.
   it, and the chat's handler reads `key.count ?? 1` for its own. Plugins get no mouse buttons
   through `useInputHandler`; flowtty's own components in `ui` take their clicks
   themselves.
-- `bootApp` opens the chat as a WINDOW unless a test says otherwise (`opts.chatMode`,
-  `null` for a fresh config): most e2e tests are about what the chat draws.
+- `bootApp` opens the chat in `full` unless a test says otherwise (`opts.chatMode`,
+  `null` for a fresh config): most e2e tests are about what the chat draws. A guest
+  whose surface is up makes the chat share the terminal whatever the mode says (it never
+  covers a plugin's screen), so a guest's frames are the docked ones.
   `chat-modes.e2e.test.ts` holds the modes, the keys, the layout and a row check at a
   panel's width.
 
@@ -811,9 +823,9 @@ there is no `/fullscreen`.
     comes first**: one arriving closes the pager (where the `/context` panel closes
     too).
     The pager is drawn in the conversation's place inside the chat's own frame, as the
-    session picker is — so it is the same docked, as a window and full, and a docked
-    chat's pager leaves the plugin's screen in view beside it; only in `full` mode,
-    where the frame is the terminal, does it fill the terminal. `renderChatModal`
+    session picker is — the same wherever the chat is, and a docked chat's pager leaves
+    the plugin's screen in view beside it; only where the frame is the terminal does it
+    fill the terminal. `renderChatModal`
     takes it as `pager` (`PagerView`: the rows and the title): the frame's title names
     the shell (`sh-1 · <command>`, …), its rows are drawn
     by the conversation's own row renderer (`chatRowRenderer`, so a drag copies the
@@ -1118,7 +1130,7 @@ there is no `/fullscreen`.
   tail of the transcript underneath it, covered until the strip drops. It is 12 rows capped
   to the chat box's height (a shorter box gives the strip its whole height and the list
   window shrinks), no padding and no gaps, the chat's width; its bottom border sits on the
-  chat box's bottom border row (the area's bottom in full mode). Its rows are the frame,
+  chat box's bottom border row (the area's bottom when the chat has the terminal). Its rows are the frame,
   the tab strip, the list window and the hint: `boxH - 4` list rows with tabs, `boxH - 3`
   without. The tab row is dropped once it would leave fewer than two list rows. With no
   `tabs()` (or an empty one) there is no tab row and the list window takes it — 9 rows at
@@ -1147,7 +1159,7 @@ there is no `/fullscreen`.
   walking the rest. What is offered is `chatComplete`'s (`src/config/fieldcomplete.ts`,
   pure): a `/command`'s name in the declared order (a bare `/` lists them all), then
   its argument from `CHAT_COMMAND_DEFS`' `values` — `/auto reads|all|off`, `/notes
-  step|open`, `/mode panel|window|full`, `/model` the names the config knows (the panel's
+  step|open`, `/mode panel|full`, `/model` the names the config knows (the panel's
   own rows, read when the field is drawn), `/memory project|global|forget|accept`, and `/resume` the saved sessions by number,
   newest first, each labelled with its title (`chatCommandDefs`, bound where `sessDir`
   is known and read when the field is drawn) — the picker (`/sessions`) is the way to
@@ -1261,7 +1273,7 @@ there is no `/fullscreen`.
   `src/views/modals.ts`, which carries `backdrop: 'dim'`: the screen behind a modal
   keeps its characters and colours and steps back. A new modal uses `overlay()` —
   do not rebuild the absolute box by hand (there were four copies of it). The one
-  exception is the docked chat, a plain box in its panel (see "Where the chat is").
+  exception is the chat, which fills the area it is given (see "Where the chat is").
   - Rows are cached per message OBJECT (`rowCache`, a WeakMap). It is correct only
     because the chat replaces a message and never mutates one — keep every
     `setRows` that way.

@@ -48,7 +48,7 @@ const COLLAPSE_KEY = { name: '\\', ctrl: true };
 
 // A chat whose first turn is held before it asks: a test types into the field and lets
 // the question park while the person is still in the sentence.
-async function booted(mode: 'window' | 'panel' = 'window') {
+async function booted(mode: 'full' | 'panel' = 'full') {
   clock.t = 10_000;
   askClock.now = () => clock.t;
   guestApi = null;

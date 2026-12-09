@@ -31,8 +31,8 @@ function fixtures() {
   return { dir, one, two };
 }
 
-async function boot(model: ScriptedModel, extra: Record<string, unknown> = {}, opts: { clipboardImage?: () => ClipboardImage } = {}) {
-  const ui = await bootApp(model, 110, 34, undefined, extra, opts);
+async function boot(model: ScriptedModel, extra: Record<string, unknown> = {}, opts: { clipboardImage?: () => ClipboardImage } = {}, cols = 110) {
+  const ui = await bootApp(model, cols, 34, undefined, extra, opts);
   await ui.press('F');
   return ui;
 }
@@ -322,7 +322,9 @@ test('Ctrl+V and an empty paste take the clipboard image; a text paste stays tex
   let clip: ClipboardImage = { ok: true, path: one };
   const model = new ScriptedModel();
   model.script([{ text: 'ok' }]);
-  const ui = await boot(model, {}, { clipboardImage: () => clip });
+  // Docked on the right (a right panel needs 120 columns): a chat with the whole
+  // terminal covers the line a toast draws on, and the empty-clipboard hint is a toast.
+  const ui = await boot(model, { plugins: { assistant: { mode: 'panel', panel: { side: 'right' } } } }, { clipboardImage: () => clip }, 140);
   ui.backend.press({ name: 'v', ctrl: true });
   await settle();
   expect(ui.backend.lastFrame).toContain('❯ [Image #1]');

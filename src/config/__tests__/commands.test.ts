@@ -34,13 +34,13 @@ test('a command that declares values has its first argument completed from them'
   const got: string[] = [];
   const cmds = [
     ...BASE_COMMANDS,
-    { name: 'mode', usage: 'mode <where>', minArgs: 1, maxArgs: 1, description: 'Move', values: ['panel', 'window', 'full'] },
+    { name: 'mode', usage: 'mode <where>', minArgs: 1, maxArgs: 1, description: 'Move', values: ['panel', 'full'] },
     // A function is read when the line is drawn — for a list that changes — and a
     // value may carry a label, shown beside its word.
     { name: 'open', usage: 'open <n>', minArgs: 1, maxArgs: 1, description: 'Open', values: () => { got.push('asked'); return [{ value: '1', label: 'first' }, '2']; } },
   ];
-  expect(completeCommand('mode ', cmds)).toMatchObject({ head: '', hasSpace: true, best: 'panel', candidates: ['panel', 'window', 'full'] });
-  expect(completeCommand('mode wi', cmds)).toMatchObject({ head: 'wi', best: 'window', candidates: ['window'] });
+  expect(completeCommand('mode ', cmds)).toMatchObject({ head: '', hasSpace: true, best: 'panel', candidates: ['panel', 'full'] });
+  expect(completeCommand('mode fu', cmds)).toMatchObject({ head: 'fu', best: 'full', candidates: ['full'] });
   // Typed whole: nothing is left to offer (the walk from `mode ` is how the values
   // are stepped through).
   expect(completeCommand('mode panel', cmds)).toMatchObject({ head: 'panel', best: 'panel', candidates: ['panel'] });

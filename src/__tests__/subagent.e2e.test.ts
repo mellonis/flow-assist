@@ -30,15 +30,19 @@ async function ask(ui: UI, text: string) { await ui.type(text); await ui.press('
 async function wipe(ui: UI, text: string) { for (let i = 0; i < text.length; i++) ui.backend.press({ name: 'backspace' }); await settle(); }
 const dirOf = () => fs.mkdtempSync(path.join(os.tmpdir(), 'fa-subagent-'));
 
-// A booted chat, open, wide enough that the hint row keeps its last cell. The model's own
-// script answers the session; `child` takes the requests whose first user message holds
-// `mark`. No follow-up turn reads a result, so the session's script stays what the test wrote.
+// A booted chat, open, docked on the right of a terminal 60 columns wider: a chat with
+// the whole terminal covers the line a toast draws on, and these tests read the notices
+// a `/subagent` start and stop toast there. The panel is clamped to 140 columns, so the
+// chat keeps the area its rows and the hint row (its last cell) were written against.
+// The model's own script answers the session; `child` takes the requests whose first
+// user message holds `mark`. No follow-up turn reads a result, so the session's script
+// stays what the test wrote.
 async function chat(mark: string, ...turns: Parameters<ScriptedModel['script']>) {
   const dir = dirOf();
   const model = new ScriptedModel();
   const child = model.when((req) => firstUser(req).includes(mark));
   child.script(...turns);
-  const ui = await bootApp(model, 140, 34, undefined, { sessions: { dir }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 200, 34, undefined, { sessions: { dir }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false }, plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 80 } } } }, { toastMs: 10_000 });
   await ui.press('F');
   return { dir, model, child, ui };
 }
@@ -52,7 +56,7 @@ async function chatWith(marks: string[]) {
     child.script([{ hold: true }, { text: `${mark} said it` }]);
     return child;
   });
-  const ui = await bootApp(model, 140, 34, undefined, { sessions: { dir }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 200, 34, undefined, { sessions: { dir }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false }, plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 80 } } } }, { toastMs: 10_000 });
   await ui.press('F');
   return { dir, model, children, ui };
 }

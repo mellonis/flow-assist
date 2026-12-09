@@ -1575,25 +1575,35 @@ export async function renderApp(
     // comes from `apiMap`, built by `overlayComps`; its services and store are mutated
     // live, so reading them here each render stays fresh.
     const { width: termWidth, height: termHeight } = useTerminalSize();
-    // Where the chat is. Docked (`panel`), the terminal is split between the plugin's
+    // Where the chat is. Divided (`panel`), the terminal splits between the plugin's
     // side — title bar, surface, footer, always at the top-left corner — and the
-    // chat's; in `window` and `full` the chat is drawn over the whole terminal while it
-    // is open, and the plugin's side is all of it.
+    // chat's panel. The chat never covers what is on screen: while a plugin's surface
+    // is up the terminal divides, whatever the mode says — `full` is the whole terminal
+    // only while nothing sits on the plugin's side.
+    const surfaceActive = (p: PluginShape): boolean => {
+      const kc = (p as Plugin).keycaps;
+      const api = apiMap[p.name];
+      // Through the guarded ask, not the raw hook: a keycaps that throws gives nothing —
+      // its surface simply stays unmounted — and never takes the render down.
+      return !kc || !api ? true : keycapAsks.of(p).length > 0;
+    };
+    const atHome = !overlayComps.some((c) => c.surface && surfaceActive(c.plugin));
     const chat = chatStore();
     const assistantCfg = (config.plugins as Record<string, Record<string, unknown> | undefined> | undefined)?.assistant;
     const mode: ChatMode | null = chat ? chat.mode ?? chatModeOf(assistantCfg) : null;
     const panelCfg = (assistantCfg?.panel as { side?: unknown; size?: unknown } | undefined) ?? {};
-    let layout: PanelLayout | null = mode === 'panel'
+    const share = !!chat && (mode === 'panel' || !atHome);
+    let layout: PanelLayout | null = share
       ? panelLayout({ width: termWidth, height: termHeight, ...panelCfg, collapsed: !chat?.open })
       : null;
     // A question or a y/n the open chat must show whole: the panel is given the rows it
     // needs at the width it has — or, when that would leave the plugin less than its
-    // least, the chat is a window until it is answered.
+    // least, the chat has the terminal until it is answered.
     const need = layout && chat?.open ? chat.needRows?.(layout.panel.width) ?? 0 : 0;
     if (layout && need > layout.panel.height) layout = panelLayout({ width: termWidth, height: termHeight, ...panelCfg, collapsed: false, need });
-    // A terminal too small for the panel's least and the plugin's is laid out as for a
-    // window, for as long as it is that small: `chatDock` is null, and the chat reads
-    // that as being drawn as a window (src/runtime/panel-layout.ts, `fits`).
+    // A terminal too small for the panel's least and the plugin's has no room to divide
+    // at all: `chatDock` is null for as long as it is that small, and the chat reads
+    // that as having the terminal (src/runtime/panel-layout.ts, `fits`).
     const dock: PanelLayout | null = layout?.fits ? layout : null;
     (services as unknown as HostServices).chatDock = dock;
     const region = dock ? dock.region : { width: termWidth, height: termHeight };
@@ -1606,14 +1616,6 @@ export async function renderApp(
     // terminal — so `ui.theme` reaches the start screen and the `:` line too.
     const base = baseInk(config.theme as ResolvedTheme | undefined);
     const hints = keycapAsks.footer().join(' · ');
-    const surfaceActive = (p: PluginShape): boolean => {
-      const kc = (p as Plugin).keycaps;
-      const api = apiMap[p.name];
-      // Through the guarded ask, not the raw hook: a keycaps that throws gives nothing —
-      // its surface simply stays unmounted — and never takes the render down.
-      return !kc || !api ? true : keycapAsks.of(p).length > 0;
-    };
-    const atHome = !overlayComps.some((c) => c.surface && surfaceActive(c.plugin));
 
     const title = String((config.app as { title?: string } | undefined)?.title ?? 'flow-assist');
     // `bottom` is the command-line buffer (with a leading `: `), the active toast,
@@ -1623,7 +1625,7 @@ export async function renderApp(
     // status line instead.
     const armed = chat?.open && !pluginFocused ? '' : (services as unknown as HostServices).armedHint;
     // Collapsed on the right, the chat's running turn says what it is doing here; so does
-    // a closed window's (or full chat's) y/n or question left waiting. A bottom panel
+    // a closed chat's y/n or question left waiting. A bottom panel
     // says it on its own strip.
     const status = chat && !chat.open && (dock ? dock.side === 'right' : true) && !armed && !toast.message ? chat.statusRow : null;
     const bottom = armed || toast.message || hints;

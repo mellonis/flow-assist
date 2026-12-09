@@ -1,14 +1,19 @@
 import { expect, test } from 'bun:test';
-import { PLUGIN_MIN_ROWS, chatModeOf, diffPanelLayout, inRect, panelLayout } from '../panel-layout';
+import { CHAT_MODES, PLUGIN_MIN_ROWS, chatModeOf, diffPanelLayout, inRect, panelLayout } from '../panel-layout';
 
-test('the mode: the config says it, an old fullscreen reads as full, else the panel', () => {
+test('the chat\'s modes are panel and full', () => {
+  expect([...CHAT_MODES]).toEqual(['panel', 'full']);
+});
+
+test('the mode: the config says it, a mode from a config file written by an older host is read into the two that remain, an old fullscreen reads as full', () => {
   expect(chatModeOf(undefined)).toBe('panel');
   expect(chatModeOf({})).toBe('panel');
-  expect(chatModeOf({ mode: 'window' })).toBe('window');
+  expect(chatModeOf({ mode: 'window' })).toBe('panel');
   expect(chatModeOf({ fullscreen: true })).toBe('full');
   expect(chatModeOf({ fullscreen: false })).toBe('panel');
   // A mode that is said wins over the old key.
-  expect(chatModeOf({ mode: 'window', fullscreen: true })).toBe('window');
+  expect(chatModeOf({ mode: 'window', fullscreen: true })).toBe('panel');
+  expect(chatModeOf({ mode: 'full', fullscreen: false })).toBe('full');
   expect(chatModeOf({ mode: 'sideways' })).toBe('panel');
 });
 
@@ -37,7 +42,7 @@ test('neither side is left a sliver', () => {
   expect(panelLayout({ width: 130, height: 40, size: 90 }).region.width).toBe(60);
 });
 
-test('a terminal too small for the panel and the plugin\'s least does not dock: it is drawn as a window', () => {
+test('a terminal too small for the panel and the plugin\'s least does not dock: the chat has the terminal', () => {
   // The plugin's least is its title bar, its footer and one row of its own.
   expect(PLUGIN_MIN_ROWS).toBe(7);
   // 12 rows of panel + 7 of plugin: 19 is the least that docks at the bottom.
@@ -56,7 +61,7 @@ test('a terminal too small for the panel and the plugin\'s least does not dock: 
   expect(panelLayout({ width: 160, height: 11 }).fits).toBe(false);
 });
 
-test('what a pending question needs: a bottom panel grows to it while the plugin keeps its least; past that it is a window', () => {
+test('what a pending question needs: a bottom panel grows to it while the plugin keeps its least; past that the chat has the terminal', () => {
   const grown = panelLayout({ width: 100, height: 40, need: 17 });
   expect(grown.fits).toBe(true);
   expect(grown.panel).toEqual({ left: 0, top: 23, width: 100, height: 17 });

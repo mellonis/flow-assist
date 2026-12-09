@@ -11,6 +11,11 @@ import { MODEL_SHELL_ENV } from '../config/load';
 const systemOf = (model: ScriptedModel) => JSON.stringify(model.requests.at(-1)!.messages.filter((m) => m.role === 'system'));
 const globalMemory = (root: string) => join(root, '_global', '_workspace', 'memory');
 const fact = (name: string, description: string, text: string) => `---\nname: ${name}\ndescription: ${description}\ntype: fact\n---\n${text}\n`;
+// Everything on screen as one line: a note that wraps across rows is one sentence to a
+// test (the rows join, box-drawing is left out).
+const screenText = (frame: string) => frame.split('\n')
+  .map((l) => l.replace(/[╭-╯│]/g, ' ').trim())
+  .filter(Boolean).join(' ');
 
 afterEach(() => { delete process.env[MODEL_SHELL_ENV]; });
 
@@ -154,12 +159,13 @@ test('a memory.json that turns up after the first look is moved into files, but 
   const ui2 = await bootApp(model, 120, 32, undefined, { workspace: { dir }, memory: { file } });
   await ui2.press('F');
   await settle(10);
-  expect(ui2.backend.lastFrame).toContain('Moved 1 memory');
-  expect(ui2.backend.lastFrame).toContain('It is not sent until you accept');
+  // The note wraps over its rows — one sentence to the person, and to `screenText`.
+  expect(screenText(ui2.backend.lastFrame)).toContain('Moved 1 memory');
+  expect(screenText(ui2.backend.lastFrame)).toContain('It is not sent until you accept');
   await say(ui2, 'hello');
   expect(systemOf(model)).not.toContain('LEGACYPLANT');
   await say(ui2, '/memory', 10);
-  expect(ui2.backend.lastFrame).toContain('[changed outside flow-assist] LEGACYPLANT');
+  expect(screenText(ui2.backend.lastFrame)).toContain('[changed outside flow-assist] LEGACYPLANT');
   ui2.app.unmount();
 });
 

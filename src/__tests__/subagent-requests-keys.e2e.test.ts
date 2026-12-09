@@ -356,7 +356,12 @@ test('a draft that stays after the question came: the run that erases it keeps t
 
 // ─── commands typed beside a question ────────────────────────────────────────────────
 test('with a draft, a /subagent tell typed beside a waiting question is a command of the field: it is sent and the question still waits', async () => {
-  const rig = await boot([{ mark: 'CMDA', kind: 'ask' }, { mark: 'CMDB', kind: 'idle' }]);
+  // The tell's toast draws on the screen's own bottom line beside the chat's area, and a
+  // chat with the whole terminal covers that line — so the chat docks here as a bottom
+  // panel, leaving the line on screen beside it.
+  const rig = await boot([{ mark: 'CMDA', kind: 'ask' }, { mark: 'CMDB', kind: 'idle' }], {
+    extra: { plugins: { assistant: { mode: 'panel', panel: { side: 'bottom', size: 60 } } } },
+  });
   await spawn(rig, 0);
   await rig.ui.type(`/subagent tell ${labelOf('CMDA')} hello there`);
   await released(rig, 0);

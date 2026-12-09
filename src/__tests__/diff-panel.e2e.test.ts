@@ -324,17 +324,17 @@ test('the hint offers no fold while /context takes the field', async () => {
   ui.app.unmount();
 });
 
-test('a terminal too small for either shape says so, not /mode window', async () => {
+test('a terminal too small for either shape says so, and names no mode', async () => {
   const root = scratchTree();
-  // Twelve rows of a chat in a window: the field's strip leaves the split fewer rows than
-  // the conversation's least, in the one mode `/mode window` already is.
+  // Twelve rows of terminal: the field's strip leaves the split fewer rows than the
+  // conversation's least, and the chat already has all of it.
   const ui = await bootApp(new ScriptedModel(), 80, 12, undefined, { shell: { roots: [root] } }, { startDir: root });
   await ui.press('F');
   await ui.type('/diff');
   await ui.press('return');
   await settle(6);
   expect(ui.backend.lastFrame).toContain('the terminal is too small for the diff panel');
-  expect(ui.backend.lastFrame).not.toContain('/mode window');
+  expect(ui.backend.lastFrame).not.toContain('/mode');
   ui.app.unmount();
 });
 
@@ -348,7 +348,7 @@ test('a docked chat with no rows for the panel says where it can be shown', asyn
   await ui.type('/diff');
   await ui.press('return');
   await settle(6);
-  expect(ui.backend.lastFrame).toContain('no room for the diff panel here — /mode window');
+  expect(ui.backend.lastFrame).toContain('no room for the diff panel here — /mode full');
   expect(ui.backend.lastFrame).not.toContain('diff ·');
   ui.app.unmount();
 });
@@ -649,12 +649,12 @@ test('a refresh that keeps the cursor leaves the panel where the person reads', 
   // The cursor rests on the second file's row and the view follows it there…
   await ui.press('down');
   await settleUntil(() => ui.backend.lastFrame.includes('b.txt'));
-  // …then the person scrolls away from it: the rows they read are up in the first
-  // file's changes (`-a27` at their top) and the cursor's own row is off screen.
+  // …then the person scrolls away from it: the rows they read are the first file's
+  // second hunk (`a19` at its top) and the cursor's own row is off screen.
   await ui.press('k');
   expect(litInPanel(ui)).toBe('');
   const top = bodyTop(ui);
-  expect(top).toContain('-a27');
+  expect(top).toContain('a19');
   // The file ABOVE the cursor grows under the live walk — its rewritten block now
   // covers `a34`…`a36` too, three rows that only this growth draws — and every row
   // below it moves down, the cursor's row among them, while the cursor itself is the

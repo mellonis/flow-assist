@@ -259,15 +259,18 @@ past incident may motivate a rule; keep the rule, drop the incident.
   plugin of the same app; `host.store.get`/`set` refuse `__proto__`,
   `constructor`, `prototype` as keys. `hello.locale` follows gettext's order:
   `FLOW_ASSIST_LOCALE`, `LC_ALL`, `LC_MESSAGES`, `LANG`.
-- **Where the chat is: panel, window, full.** `panel` docks the chat beside
-  the plugin's screen (so what the model is told about stays visible to the
-  person typing about it), `window` floats it, `full` takes the terminal.
+- **Where the chat is: panel or full.** `panel` divides the terminal with the
+  plugin's screen (so what the model is told about stays visible to the
+  person typing about it); `full` gives the chat the terminal — and never
+  covers a plugin's screen: while one is up the terminal divides, and the chat
+  is the panel, for as long as it is up.
   The layout is the App's: the terminal splits into the plugin's SIDE and the
   chat's panel, each side given its size through a host context
   (`AreaContext`), so a plugin lays out as on a smaller terminal. Too small to
-  dock → the chat is a `window` until the terminal grows (both floors must
+  dock → the chat has the terminal (both floors must
   hold: the panel's 12 rows AND `PLUGIN_MIN_ROWS` for the plugin's side). A
-  pending question may grow a bottom panel but never past the plugin's least.
+  pending question may grow a bottom panel but never past the plugin's least;
+  past it the chat has the terminal, whole, until the question is answered.
   "Closed" in panel mode is COLLAPSED: opening brings the keyboard; Esc Esc /
   `/exit` collapse and hand the keyboard to the plugin. **Closing is not an
   answer** — a y/n or question pending when the chat is closed stays pending
