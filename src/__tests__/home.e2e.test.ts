@@ -350,9 +350,11 @@ test('no letter acts on the start screen — q included; :q quits', async () => 
   ui.app.unmount();
 });
 
-// The keycaps panel floats at the bottom right, over the row the footer uses. It is
+// The keycaps panel floats at the bottom right, over the rows the footer uses. It is
 // drawn ABOVE the footer: the footer, a later sibling one level up, would otherwise run its
-// text across the panel's frame whatever the panel's own zIndex.
+// text across the panel's frame whatever the panel's own zIndex. The chat's collapsed
+// strip takes the terminal's last row, so the panel's bottom frame lands one row below
+// the footer's text row and its frame column crosses that row.
 test('the keycaps panel is drawn over the footer, not under it', async () => {
   const state = { open: false };
   const wide = (make: any) => [make('boards', {
@@ -375,8 +377,13 @@ test('the keycaps panel is drawn over the footer, not under it', async () => {
   const rows = ui.backend.lastFrame.split('\n');
   const footer = rows.findIndex((r) => r.includes(': commands'));
   expect(footer).toBeGreaterThan(-1);
-  // The panel's bottom frame sits on the footer row, and it is whole there.
-  expect(rows[footer]).toMatch(/╰─+╯/);
+  // The panel's row over the footer's is whole, and the footer's text stops at the
+  // panel's left border: nothing of the footer runs through the panel's columns.
+  const over = rows[footer]!.trimEnd().slice(rows[footer]!.indexOf('│'));
+  expect(over).toMatch(/^│[^│]*│$/);
+  expect(over.replace(/[│┌┐└┘─\s]/g, '')).toBe('');
+  // The panel's own bottom frame is whole on the row below the footer's.
+  expect(rows[footer + 1]).toMatch(/^\s*╰─+╯/);
   expect(rows.slice(0, footer).join('\n')).toMatch(/╭─ key/); // its title (shortened when narrow)
   ui.app.unmount();
 });
