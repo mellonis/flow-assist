@@ -13,6 +13,7 @@ import { imagesInText, isImageRefusal, wireMessages, type ImageRef } from './ima
 import { callEndEvent, callStartEvent, outputJournal } from './journal.js';
 import { journalReceipts } from './receipts.js';
 import { journalCallRaw } from './tool-results.js';
+import { historyTurnStarts } from './heavy-window.js';
 import { answerCeiling, llmOpts, withModel } from './llm-endpoint.js';
 import { thinkingOf } from './thinking.js';
 import { baseModel, modelWindow, roleStart } from './model-roles.js';
@@ -836,9 +837,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         c.summary = result.summary;
         c.usage = null; // the measured size was of the history just replaced
         c.api = [opts.fromInbox ? { ...resumed, role: 'bg' } : resumed];
-        // The window's places were the old history's: the summary is the only turn here,
-        // and the turn's end derives the cut from the list itself (./heavy-window.ts).
-        c.apiStarts = [];
+        // The window's places were the old history's: the summary is the only turn here, and
+        // the cut is derived from the list itself, one rule for a history read in as for one
+        // a compaction made (./heavy-window.ts `historyTurnStarts`).
+        c.apiStarts = historyTurnStarts(c.api);
         markCompacted(c, next, result.summary, result.incomplete, true);
         c.persist();
         const sysNow = sysParts ? chatSystem(sysParts, true) : shape.system === 'subagent' ? workerSystem() : '';
@@ -1540,8 +1542,9 @@ export function compact(c: Conversation): void {
     c.summary = summary;
     c.usage = null; // the measured size was of the history just replaced
     c.api = [];
-    // No turn of the old history begins here any more (./heavy-window.ts).
-    c.apiStarts = [];
+    // The old history's turn places are gone with it: the cut is the one its own list gives
+    // (./heavy-window.ts `historyTurnStarts`), the same rule a read-in follows.
+    c.apiStarts = historyTurnStarts(c.api);
     // The loaded tools stay (`toolSet`): the work the summary describes goes on
     // with them, and loading them again would spend a round for nothing.
     markCompacted(c, before, summary, incomplete, false);
