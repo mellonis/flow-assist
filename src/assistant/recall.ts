@@ -38,7 +38,6 @@ import { contentText, type ImageRef, type ResolvedImage } from './images.js';
 import { RUN_MARK, runMark } from './shell.js';
 import { formatDuration } from './duration.js';
 import { SKILL_TOOL } from './skill-file.js';
-import { resultData } from './tool-results.js';
 import { toolResultCapFromConfig } from './tool-result-cap.js';
 
 // ─── Config ───────────────────────────────────────────────────────────────────
@@ -84,12 +83,14 @@ export function isStubbed(item: BulkyItem, stubbed: ReadonlySet<string>, ai?: un
 export type BulkyKind = 'img' | 'out' | 'res';
 export interface BulkyItem {
   id: string; // `<kind>:<8 hex>`
-  hash: string; // the whole sha256 the id is cut from — what a message is matched by
+  hash: string; // the whole sha256 the id is cut from — a `res` item's DATA hash
   kind: BulkyKind;
   stub: string; // what is sent in the item's place — a pure function of the item
   chars: number;
   lines: number;
   content?: string; // `out` / `res`: the text `recall` returns — a result's kept data
+  contentHash?: string; // `res`: the hash of the message's CONTENT, what `applyRecall` matches
+  contentChars?: number; // `res`: that content's length — the prefilter before hashing
   ref?: ImageRef; // `img`: what `recall` sends again as an image
   callId?: string; // `res`: the call whose result it is — its first, when several share the content
 }
@@ -152,9 +153,11 @@ function shellMetaOf(v: unknown): ShellMeta | null {
 
 // Every bulky item the model's history (`Conversation.api`, the host's own shape — a `!command`
 // is still role `shell` there) holds, in order of first appearance, each id once. A
-// tool result is bulky over `minChars` of its data; an image — the person's, or one a
-// tool returned beside its result — and a `!command`'s output always are.
-export function bulkyItems(api: ChatMessage[], minChars: number): BulkyItem[] {
+// tool result is bulky over `minChars` of its data, read by `dataOf` (`resultData` in
+// ./tool-results.ts — the caller supplies it, so this module never imports that one);
+// an image — the person's, or one a tool returned beside its result — and a `!command`'s
+// output always are.
+export function bulkyItems(api: ChatMessage[], minChars: number, dataOf: (m: ChatMessage) => string): BulkyItem[] {
   const out = new Map<string, BulkyItem>();
   const add = (item: BulkyItem) => { if (!out.has(item.id)) out.set(item.id, item); };
   // A result's call, by id — the assistant message just before names the tool.
@@ -180,11 +183,11 @@ export function bulkyItems(api: ChatMessage[], minChars: number): BulkyItem[] {
     }
     // A loaded skill is never bulky: the model is told to follow it for the whole task.
     if (m.role === 'tool' && typeof m.content === 'string' && calls.get(String(m.tool_call_id))?.name !== SKILL_TOOL) {
-      const data = resultData(m);
+      const data = dataOf(m);
       if (data.length >= minChars) {
         const hash = hashOf(data);
         const id = itemId('res', hash);
-        add({ id, hash, kind: 'res', stub: resultStub(id, data, calls.get(String(m.tool_call_id)) ?? null), chars: data.length, lines: countLines(data), content: data, ...(typeof m.tool_call_id === 'string' ? { callId: m.tool_call_id } : {}) });
+        add({ id, hash, kind: 'res', stub: resultStub(id, data, calls.get(String(m.tool_call_id)) ?? null), chars: data.length, lines: countLines(data), content: data, contentHash: hashOf(m.content), contentChars: m.content.length, ...(typeof m.tool_call_id === 'string' ? { callId: m.tool_call_id } : {}) });
       }
     }
   }
@@ -233,33 +236,31 @@ export function decideBatch(state: RecallState, items: BulkyItem[], ratio: numbe
 // result a tool message — and comes back with every stubbed item replaced: an image
 // taken off its message (the person's, or a tool result's) and named in its text, an
 // output or a result replaced by its stub. What is stubbed is the state's say and the
-// hard bound (`isStubbed`) — the bound alone stubs with an empty set. A result is
-// matched by its data (`resultData`), an output by its content: the hash is the id, so a
-// message is looked up only when its length is one of the stubbed items' (a hash for
-// every message on every render would be waste). A tool result that is both bulky text
-// and carries images takes both: its stub, with the images' stubs after it. Messages not
-// touched are the same objects.
+// hard bound (`isStubbed`) — the bound alone stubs with an empty set. A `res` item is
+// matched by the hash and length of the message's CONTENT (`contentHash`/`contentChars`),
+// never by its data: the request's history (`apiHistory`) carries no `raw`, so the data
+// hash names the item but cannot find its message. An output is matched by its content
+// the same way. The prefilter keeps a hash for every message off every render. A tool
+// result that is both bulky text and carries images takes both: its stub, with the
+// images' stubs after it. Messages not touched are the same objects.
 export function applyRecall(messages: ChatMessage[], items: BulkyItem[], stubbed: ReadonlySet<string>, ai?: unknown): ChatMessage[] {
   const byImage = new Map<string, BulkyItem>();
-  const byData = new Map<string, BulkyItem>();
+  const byContent = new Map<string, BulkyItem>();
   const byOutput = new Map<string, BulkyItem>();
-  const dataLengths = new Set<number>();
+  const contentLengths = new Set<number>();
   const outputLengths = new Set<number>();
   for (const item of items) {
     if (!isStubbed(item, stubbed, ai)) continue;
     if (item.kind === 'img') byImage.set(item.hash, item);
-    else if (item.kind === 'res') { byData.set(item.hash, item); dataLengths.add(item.chars); }
+    else if (item.kind === 'res') { byContent.set(item.contentHash ?? item.hash, item); contentLengths.add(item.contentChars ?? item.chars); }
     else { byOutput.set(item.hash, item); outputLengths.add(item.chars); }
   }
-  if (!byImage.size && !byData.size && !byOutput.size) return messages;
+  if (!byImage.size && !byContent.size && !byOutput.size) return messages;
   return messages.map((m) => {
     let out = m;
-    if (m.role === 'tool') {
-      const data = resultData(m);
-      if (dataLengths.has(data.length)) {
-        const item = byData.get(hashOf(data));
-        if (item) out = { ...m, content: item.stub };
-      }
+    if (m.role === 'tool' && typeof m.content === 'string' && contentLengths.has(m.content.length)) {
+      const item = byContent.get(hashOf(m.content));
+      if (item) out = { ...m, content: item.stub };
     }
     if (m.role === 'user' && typeof m.content === 'string' && outputLengths.has(m.content.length)) {
       const item = byOutput.get(hashOf(m.content));

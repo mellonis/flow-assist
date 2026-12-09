@@ -12,6 +12,7 @@ import {
   recallLimits, recallLine, recallResult, saveRecallState,
 } from '../recall';
 import { TOOL_RESULT_MAX_CHARS_DEFAULT } from '../tool-result-cap';
+import { resultData } from '../tool-results';
 
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 const image = (over: Partial<ImageRef> = {}): ImageRef => ({ n: 1, name: 'shot.png', path: '/tmp/shot.png', sha256: 'a'.repeat(64), mime: 'image/png', bytes: 100, width: 3384, height: 2078, ...over });
@@ -49,7 +50,7 @@ test('bulky items: each image, each !command output, each tool result over the s
     { role: 'user', content: 'again [Image #1]', images: [ref] },
     { role: 'shell', content: out, shell: { command: 'brew update', outcome: 'exit 0', ms: 24_700, lines: 120 } },
   ];
-  const items = bulkyItems(api, 4096);
+  const items = bulkyItems(api, 4096, resultData);
   expect(items.map((i) => i.kind)).toEqual(['img', 'out', 'res']);
   const [img, sh, tool] = items;
   expect(img!.id).toBe(`img:${'a'.repeat(8)}`);
@@ -62,7 +63,7 @@ test('bulky items: each image, each !command output, each tool result over the s
   expect(tool!.stub).toBe(`[read_file src/app.ts — 500 lines — recall("${tool!.id}")]`);
   expect(tool!.content).toBe(resData);
   // A stub carries nothing that changes between requests — the same input, the same text.
-  expect(bulkyItems(api, 4096).map((i) => i.stub)).toEqual(items.map((i) => i.stub));
+  expect(bulkyItems(api, 4096, resultData).map((i) => i.stub)).toEqual(items.map((i) => i.stub));
 });
 
 test('a stub is deterministic where the meta is missing, and an image without a size says its name alone', () => {
@@ -73,7 +74,7 @@ test('a stub is deterministic where the meta is missing, and an image without a 
     { role: 'shell', content: 'The person ran a shell command in /w:\n$ ls\n(exit 0 · 0.1 s)\n```\na\nb\n```' },
     { role: 'tool', tool_call_id: 'orphan', content: `OK: ${big(5000)}` }, // its call is not in the history
   ];
-  const [img, sh, res] = bulkyItems(api, 4096);
+  const [img, sh, res] = bulkyItems(api, 4096, resultData);
   expect(img!.stub).toBe('[image shot.png — recall("img:aaaaaaaa")]');
   expect(sh!.stub).toBe(`[! ls — 7 lines — recall("${sh!.id}")]`);
   expect(res!.stub).toBe(`[tool result — 500 lines — recall("${res!.id}")]`);
@@ -84,7 +85,7 @@ test('a recall\'s own result is stubbed as a pointer back to the item it recalle
     { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'recall', arguments: '{"id":"out:7d41e0aa"}' } }] },
     { role: 'tool', tool_call_id: 'c1', content: `OK: [recalled out:7d41e0aa — 120 lines]\n${big(5000)}` },
   ];
-  const [res] = bulkyItems(api, 4096);
+  const [res] = bulkyItems(api, 4096, resultData);
   // The count is this result's own — the header and the content it carried.
   expect(res!.stub).toBe('[recalled out:7d41e0aa — 501 lines — recall("out:7d41e0aa")]');
 });
@@ -136,7 +137,7 @@ test('applyRecall: a stubbed image leaves its message as text, a stubbed output 
     { role: 'tool', tool_call_id: 'c1', content: res },
     { role: 'assistant', content: 'Done.' },
   ];
-  const items = bulkyItems(api, 4096);
+  const items = bulkyItems(api, 4096, resultData);
   const history = apiHistory(api);
   // Nothing stubbed: what apiHistory gave, as it was (the same objects).
   expect(applyRecall(history, items, new Set())).toEqual(history);
@@ -159,7 +160,7 @@ test('applyRecall: a stubbed image leaves its message as text, a stubbed output 
 test('applyRecall: a message with two images keeps the one that is not stubbed as an image', () => {
   const a = image({ n: 1, sha256: 'a'.repeat(64) }), b = image({ n: 2, name: 'two.png', sha256: 'b'.repeat(64), width: 10, height: 5 });
   const api: ChatMessage[] = [{ role: 'user', content: '[Image #1] [Image #2]', images: [a, b] }];
-  const items = bulkyItems(api, 4096);
+  const items = bulkyItems(api, 4096, resultData);
   const [m] = applyRecall(apiHistory(api), items, new Set([items[1]!.id]));
   expect(m).toEqual({ role: 'user', content: '[Image #1] [Image #2]\n[image two.png · 10×5 — recall("img:bbbbbbbb")]', images: [a] });
 });
@@ -186,10 +187,10 @@ test('findItem: the id, any unique prefix, the hash alone; an ambiguous prefix n
 
 test('recallResult: text comes back whole under a header; an image comes back as an image, or says why not', () => {
   const out = 'The person ran a shell command in /w:\n! ls\n(exit 0 · 0.1 s)\n```\na\nb\n```';
-  const [sh] = bulkyItems([{ role: 'shell', content: out, shell: { command: 'ls', outcome: 'exit 0', ms: 100, lines: 2 } }], 10);
+  const [sh] = bulkyItems([{ role: 'shell', content: out, shell: { command: 'ls', outcome: 'exit 0', ms: 100, lines: 2 } }], 10, resultData);
   expect(recallResult(sh!, {})).toEqual({ ok: true, text: `[recalled ${sh!.id} — 7 lines]\n${out}` });
   const ref = image();
-  const [img] = bulkyItems([{ role: 'user', content: 'x', images: [ref] }], 10);
+  const [img] = bulkyItems([{ role: 'user', content: 'x', images: [ref] }], 10, resultData);
   expect(recallResult(img!, { resolveImage: () => ({ ok: true, url: 'data:image/png;base64,AAAA' }) })).toEqual({
     ok: true, text: `[recalled ${img!.id} — shot.png · 3384×2078 — sent as an image beside this result, for this turn]`, image: { ref, url: 'data:image/png;base64,AAAA' },
   });
@@ -226,7 +227,7 @@ test('a result at or over the hard bound goes out as a stub at once; one under i
     { role: 'tool', tool_call_id: id, content: 'OK: ' + 'x'.repeat(chars) },
   ];
   const api = [...call('c1', bound), ...call('c2', bound - 1)];
-  const items = bulkyItems(api, 4096);
+  const items = bulkyItems(api, 4096, resultData);
   const huge = items.find((i) => i.chars === bound)!;
   const calm = items.find((i) => i.chars === bound - 1)!;
   const history = apiHistory(api);
@@ -256,7 +257,7 @@ describe('a cut result holds its data', () => {
     { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_report', arguments: '{"path":"big.txt"}' } }] },
     { role: 'tool', tool_call_id: 'c1', content: copy, raw: data },
   ];
-  const items = bulkyItems(h, 4096);
+  const items = bulkyItems(h, 4096, resultData);
   const item = items[0]!;
   const ai = { toolResultMaxChars: 40_000 };
   const out = 'The person ran a shell command in /w:\n! ls\n(exit 0 · 0.1 s)\n```\na\nb\n```';
@@ -266,8 +267,8 @@ describe('a cut result holds its data', () => {
     expect(recallResult(item, {}).text).toBe(`[recalled ${item.id} — ${item.lines} lines]\n${data}`);
   });
 
-  test('applyRecall stubs a cut result: message content is the copy, the item counts the data', () => {
-    const out = applyRecall(h, items, new Set([items[0]!.id]), ai);
+  test('applyRecall stubs a cut result through the real path — `apiHistory(h)` (no raw) then applyRecall', () => {
+    const out = applyRecall(apiHistory(h), items, new Set([items[0]!.id]), ai);
     expect(out[1]!.content).toBe(items[0]!.stub);
   });
 
@@ -276,7 +277,7 @@ describe('a cut result holds its data', () => {
   });
 
   test('a shell item id stays its content hash — an old out: id remains recallable', () => {
-    const [sh] = bulkyItems([{ role: 'shell', content: out, shell: meta }], 10);
+    const [sh] = bulkyItems([{ role: 'shell', content: out, shell: meta }], 10, resultData);
     expect(sh!.id).toBe(`out:${hashOf(out).slice(0, 8)}`);
   });
 });

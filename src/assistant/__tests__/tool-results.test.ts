@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChatMessage } from '../agent';
 import { bulkyItems, hashOf, isStubbed } from '../recall';
-import { findToolResult, keptRaw, RAW_MAX, RAW_OMITTED, RAW_RESULT, toolReturn } from '../tool-results';
+import { findToolResult, keptRaw, RAW_MAX, RAW_OMITTED, RAW_RESULT, resultData, toolReturn } from '../tool-results';
 
 const call = (id: string, name: string, args: unknown = {}): ChatMessage => ({ role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
 const result = (id: string, content: string, extra: Record<string, unknown> = {}): ChatMessage => ({ role: 'tool', tool_call_id: id, content, ...extra });
@@ -64,7 +64,7 @@ describe('findToolResult', () => {
   test('a recall item id is an alias for the call it stubs', () => {
     const big = `OK: ${'x'.repeat(5000)}`;
     const h = [call('c1', 'get_poem'), result('c1', big)];
-    const items = bulkyItems(h, 4096);
+    const items = bulkyItems(h, 4096, resultData);
     const id = items[0]!.id;
     expect(id.startsWith('res:')).toBe(true);
     expect(findToolResult(h, id, { items })).toMatchObject({ ok: true, id: 'c1', tool: 'get_poem' });
@@ -74,7 +74,7 @@ describe('findToolResult', () => {
   test('a recall alias reads the result whose content is the item\'s, not the latest with its id', () => {
     const big = `OK: ${'x'.repeat(5000)}`;
     const h = [call('call_0', 'get_text'), result('call_0', big), call('call_0', 'git_status'), result('call_0', 'OK: clean')];
-    const items = bulkyItems(h, 4096);
+    const items = bulkyItems(h, 4096, resultData);
     expect(findToolResult(h, items[0]!.id, { items })).toMatchObject({ ok: true, tool: 'get_text', text: 'x'.repeat(5000) });
   });
 
@@ -108,7 +108,7 @@ describe('a cut result holds its data', () => {
     call('c1', 'get_report'),
     result('c1', 'OK: head\n… [cut: 60000 characters in all — ask the tool for less: filters, a limit, one item]\ntail', { [RAW_RESULT]: data }),
   ];
-  const items = bulkyItems(h, 4096);
+  const items = bulkyItems(h, 4096, resultData);
 
   test('a res item holds the data, not the cut copy, and is hashed on the data', () => {
     expect(items[0]!.content).toBe(data);
@@ -127,7 +127,7 @@ describe('a cut result holds its data', () => {
   test('the early stub fires on the data size, not the cut copy', () => {
     const ai = { toolResultMaxChars: 40_000 }; // bound 80_000
     expect(isStubbed(items[0]!, new Set(), ai)).toBe(false);            // 60k of data, 40k copy
-    const bigger = bulkyItems([{ ...h[1], raw: 'x'.repeat(100_000) }], 4096);
+    const bigger = bulkyItems([{ ...h[1], raw: 'x'.repeat(100_000) }], 4096, resultData);
     expect(isStubbed(bigger[0]!, new Set(), ai)).toBe(true);
   });
 });

@@ -35,6 +35,7 @@ export const MAX_WAKES = 3;
 import { baseStatic, memoryBlock, planBlock, projectBlock, summaryBlock } from './system-prompt.js';
 import { thinkingOf } from './thinking.js';
 import { createToolSet, toolLoadingMode, type ToolSet } from './tool-loading.js';
+import { resultData } from './tool-results.js';
 import { pickVerb, verbList } from './verbs.js';
 import type { ViewRecord } from './views.js';
 import type { ToolDef } from '../loader/tools.js';
@@ -2593,7 +2594,7 @@ export class Conversation {
   recallItems(): BulkyItem[] {
     const api = this.api;
     let items = this.itemsCache.get(api);
-    if (!items) { items = bulkyItems(api, recallLimits(this.deps.config().ai).minChars); this.itemsCache.set(api, items); }
+    if (!items) { items = bulkyItems(api, recallLimits(this.deps.config().ai).minChars, resultData); this.itemsCache.set(api, items); }
     return items;
   }
   // The model's history as it is SENT: `apiHistory`'s shape with every stubbed item
