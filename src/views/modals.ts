@@ -160,7 +160,7 @@ interface Line {
 }
 // Where the conversation is on the terminal and how far it is scrolled: the cells a
 // mouse key is reported in, so a click can be turned into the row under it. `pinned`
-// says the last question is painted over the top row, which a click must not read as
+// says the pinned question is painted over the top row, which a click must not read as
 // the row beneath it.
 export interface Viewport {
   top: number;
@@ -186,6 +186,8 @@ export type GroupCounts = Record<GroupKind, number>;
 // A flattened chat row (one visual line / a label / a fold header / a gap).
 interface ChatRow {
   role?: string;
+  // The message the row came from (`messages`' index) — what the pin reads its text from.
+  n?: number;
   // The foldable block this row belongs to (src/assistant/folds.ts), when a click on
   // it acts: the fold line of a folded block opens it, and any row of an OPEN block
   // closes it. A row without one is not clickable — a plain answer, the person's own
@@ -877,7 +879,16 @@ function rowsPerDrawn(messages: ChatMsg[], o: RowOpts): ChatRow[][] {
 // either: it is unshifted onto the list again with every question, and an id that
 // moved with it would carry a click's exception to another message.
 export function chatRows(messages: ChatMsg[], o: RowOpts): ChatRow[] {
-  return rowsPerDrawn(messages, o).flat();
+  const per = rowsPerDrawn(messages, o);
+  // Every row is stamped with the message it came from, by `messages`' own index (the
+  // system prompt counted). The row objects are cached per message and a message's index
+  // moves as the system prompt is unshifted on again, so the stamp goes on the rows of
+  // THIS list, per call.
+  const drawnAt: number[] = [];
+  messages.forEach((m, n) => { if (m.role !== 'system') drawnAt.push(n); });
+  const flat: ChatRow[] = [];
+  per.forEach((rows, at) => { for (const row of rows) flat.push({ ...row, n: drawnAt[at] }); });
+  return flat;
 }
 
 // The fold key's next state — ONE level down from where the screen is, never the whole
@@ -2168,8 +2179,6 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
     // late answer bumps `viewRevision()` (views.ts) and changes nothing else.
     [messages, wrap, rowOpts.folds, viewLines, notes, rowOpts.detailsKey, renderers, liveSeconds, rowPaletteKey, new Date(rowOpts.now).toDateString(), viewRevision()],
   );
-  let lastUserKey = -1;
-  for (let i = 0; i < rows.length; i++) if (rows[i]!.role === 'user' && rows[i]!.first) lastUserKey = i;
   // The first row of the answer to what the person last sent: the round streaming now,
   // else the answer's own first row. Only for a turn this list saw being written — a
   // whole answer can arrive in the very render that ends its turn, while a session
@@ -2191,18 +2200,25 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
       if (r.liveMark || (r.role === 'assistant' && r.first && !r.limit)) { answerRow.current = i; break; }
     }
   }
-  let lastUserText = '';
-  for (let mi = messages.length - 1; mi >= 0; mi--) {
-    // The pin is one row: a question typed over several lines is shown on one there,
-    // with every whitespace and control character (NEL among them) folded to one space,
-    // as a label is.
-    if (messages[mi]?.role === 'user') { lastUserText = String(messages[mi]!.content ?? '').replace(/[\s\p{Cc}]+/gu, ' ').trim(); break; }
+  // The question pinned over the box's top row is the one the visible rows are: the
+  // newest question whose own first row is already above the viewport. Every row is one
+  // terminal line, so a row's index is its line in the content.
+  let pinKey = -1;
+  // The bound is the rows there are: the metrics are one render behind a list that
+  // shrank (a fold closing, a conversation replaced).
+  for (let i = Math.min(view ? view.top : 0, rows.length) - 1; i >= 0; i--) {
+    const r = rows[i]!;
+    if (r.role === 'user' && r.first) { pinKey = i; break; }
   }
-  // Every row is one terminal line, so a row's index is its line in the content. The
-  // last question is pinned over the box's top row while it is scrolled out of view —
-  // but only while the conversation has rows to spare: on a short screen the pin
-  // would cover the one row the newest answer has.
-  const pinned = !!view && view.height >= MIN_ROWS_TO_PIN && lastUserKey >= 0 && (lastUserKey < view.top || lastUserKey >= view.top + view.height);
+  // The pin is one row: a question typed over several lines is shown on one there,
+  // with every whitespace and control character (NEL among them) folded to one space,
+  // as a label is.
+  const pinText = pinKey < 0 ? '' : String(messages[rows[pinKey]!.n!]?.content ?? '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
+  // Pinned over the box's top row while the question's own rows are scrolled out of
+  // view — but only while the conversation has rows to spare: on a short screen the pin
+  // would cover the one row the newest answer has. A question's own row at the top is
+  // its own caption and takes no pin over it.
+  const pinned = !!view && view.height >= MIN_ROWS_TO_PIN && pinKey >= 0 && rows[view.top]?.role !== 'user';
   // The pin is painted OVER the box's top row, so a click there lands on the pin and
   // not on the row under it — what the chat is told, so it leaves that row alone.
   pinnedRef.current = pinned;
@@ -2220,8 +2236,8 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
   // under it, so pinning does not shift what the person is reading. Needs flowtty
   // ≥ 1.0.0-alpha.9 — before it an overlay vanished under a padded ancestor (this
   // modal has padding).
-  const stickyHead = pinned ? headClusters(lastUserText, 60) : '';
-  const stickyText = pinned ? (stickyHead !== lastUserText ? `${stickyHead}…` : lastUserText || '…') : null;
+  const stickyHead = pinned ? headClusters(pinText, 60) : '';
+  const stickyText = pinned ? (stickyHead !== pinText ? `${stickyHead}…` : pinText || '…') : null;
   const sticky = useMemo(() => stickyText === null ? null
     // Painted over the rows, so a drag would pick it up in place of the row under it.
     : h(Box, { key: 'chat-sticky', position: 'absolute', top: 0, left: 0, width: '100%', flexDirection: 'row', backgroundColor: m.userBg ?? m.bg, selectable: false },

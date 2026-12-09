@@ -279,6 +279,101 @@ test('a session resumed with a long last answer opens at its end — no answer i
   ui.app.unmount();
 });
 
+// Two turns of one conversation — the pin's world. The rows run: the older question,
+// a gap, its forty answer lines, a gap, the newer question, a gap, its seventy-five
+// answer lines. From the resting end, the pages land on named rows: five pageups put
+// the viewport inside the older answer's rows, four put it where one pagedown carries
+// the newer question's own row to the screen's top, six reach the very start.
+const pinWorld = async (model: ScriptedModel) => {
+  model.script([{ text: items('first', 1, 40) }], [{ text: items('second', 1, 75) }]);
+  const ui = await bootApp(model, 100, ROWS);
+  await ui.press('F');
+  await ui.type('what is the first thing');
+  await ui.press('return');
+  await drawn(ui, 'first 01');
+  await ui.type('and the second');
+  await ui.press('return');
+  await drawn(ui, 'second 75');
+  await turnOver(ui);
+  return ui;
+};
+
+// The question the pin names is the one the visible rows answer: the NEWEST question
+// whose own rows are already above the top — never the newest question as such. The
+// pin is one folded row over the top one.
+test('the pin names the question whose answer the visible rows are', async () => {
+  const model = new ScriptedModel();
+  const ui = await pinWorld(model);
+  await ui.press('pageup');
+  await ui.press('pageup');
+  await ui.press('pageup');
+  await ui.press('pageup');
+  await ui.press('pageup');
+  const rows = conversation(ui.backend.lastFrame);
+  expect(rows[0]).toContain('❯ what is the first thing');
+  // The newer question is neither pinned nor on screen — the rows are the older answer's.
+  expect(rows.join('\n')).not.toContain('and the second');
+  expect(rows[1]).toContain('first 05');
+  // One row of pin, over the top row only: the row under it reads on.
+  expect(rows[1]).not.toContain('❯');
+  expect(rows.filter((r) => r.includes('❯'))).toHaveLength(1);
+  ui.app.unmount();
+});
+
+// The pin flips where a question's own rows reach the top: there the question captions
+// itself and the pin is gone; one page into the answer under it, the pin is that
+// question again.
+test("the pin flips at a question's boundary and goes where the question itself is on screen", async () => {
+  const model = new ScriptedModel();
+  const ui = await pinWorld(model);
+  await ui.press('pageup');
+  await ui.press('pageup');
+  await ui.press('pageup');
+  await ui.press('pageup');
+  // Inside the older answer, the pin names the older question.
+  let rows = conversation(ui.backend.lastFrame);
+  expect(rows[0]).toContain('❯ what is the first thing');
+  expect(rows.join('\n')).not.toContain('and the second');
+  // One page down: the newer question's own row is the screen's top row. No pin is
+  // painted over it — the question captions itself and its answer follows at once.
+  await ui.press('pagedown');
+  rows = conversation(ui.backend.lastFrame);
+  expect(rows[0]).toContain('❯ and the second');
+  expect(rows[0]).not.toContain('what is the first thing');
+  expect(rows[1]).not.toContain('❯');
+  expect(rows[2]).toContain('second 01');
+  // One page further into the answer: the pin is the newer question again.
+  await ui.press('pagedown');
+  rows = conversation(ui.backend.lastFrame);
+  expect(rows[0]).toContain('❯ and the second');
+  expect(rows[0]).not.toContain('what is the first thing');
+  expect(rows[1]).toContain('second 19');
+  expect(rows.filter((r) => r.includes('❯'))).toHaveLength(1);
+  ui.app.unmount();
+});
+
+// A question's own row is its own caption: scrolled so one is the screen's top row, the
+// pin leaves it alone — no `❯ ` over it, and nothing it says is covered.
+test("the top row of a question leaves no pin over it", async () => {
+  const model = new ScriptedModel();
+  const ui = await pinWorld(model);
+  await ui.press('pageup');
+  await ui.press('pageup');
+  await ui.press('pageup');
+  await ui.press('pageup');
+  await ui.press('pageup');
+  await ui.press('pageup');
+  const rows = conversation(ui.backend.lastFrame);
+  // The older question's own row is the top row and says it itself — the newer question,
+  // off screen below, never pins over it.
+  expect(rows[0]).toContain('❯ what is the first thing');
+  expect(rows[0]).not.toContain('and the second');
+  expect(rows[2]).toContain('first 01');
+  expect(rows[1]).not.toContain('❯');
+  expect(rows.filter((r) => r.includes('❯'))).toHaveLength(1);
+  ui.app.unmount();
+});
+
 // The list holds a row by keeping the box's own scroll position once it is off the
 // end; a round that turned out to carry a call keeps its rows where they were drawn, so
 // the reader's row stays where the turn began while the next round arrives below.
