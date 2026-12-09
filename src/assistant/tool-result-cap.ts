@@ -50,7 +50,7 @@ export type CutRoute =
 // (90% of `max`) and a short tail (the rest), with a note between them naming how much
 // is kept of how much and the routes back to the rest (`route`). The note rides OUTSIDE
 // `max`, so the caller gets at most `max` characters of the result plus the note itself.
-export function capToolResult(text: string, max: number, route: CutRoute = { kind: 'pipe' }): string {
+export function capToolResult(text: string, max: number, route: CutRoute = { kind: 'no-data' }): string {
   if (!isPositiveInt(max) || text.length <= max) return text;
   const headLen = Math.max(0, Math.floor(max * HEAD_RATIO));
   const tailLen = Math.max(0, max - headLen);

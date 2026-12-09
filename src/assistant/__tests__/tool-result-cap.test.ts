@@ -11,13 +11,20 @@ test('a short result is untouched', () => {
 
 test('a long result is cut to the head and a short tail, with a note saying how much is kept of how much', () => {
   const text = 'H'.repeat(9000) + 'T'.repeat(1000); // 10000 chars total
-  const cut = capToolResult(text, 1000);
+  const cut = capToolResult(text, 1000, { kind: 'pipe' });
   const note = '\n… [cut: 1000 of 10000 characters — the whole text is kept: pipe this call\'s data to a command (stdinFrom) and take the part you need]\n';
   expect(cut).toContain(note);
   // Head kept (90% of the cap), tail kept (the rest), nothing between but the note.
   expect(cut).toBe('H'.repeat(900) + note + 'T'.repeat(100));
   // At most the cap PLUS the note — the note itself is not squeezed into the cap.
   expect(cut.length).toBe(1000 + note.length);
+});
+
+test('capToolResult without a route promises nothing', () => {
+  const cut = capToolResult('x'.repeat(2000), 100);
+  expect(cut).toContain('the tool kept no data beside its text: run the tool again if you need the rest');
+  expect(cut).not.toContain('recall(');
+  expect(cut).not.toContain('stdinFrom');
 });
 
 test('a non-positive or missing cap leaves the text alone', () => {

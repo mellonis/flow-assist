@@ -38,7 +38,7 @@ import { contentText, type ImageRef, type ResolvedImage } from './images.js';
 import { RUN_MARK, runMark } from './shell.js';
 import { formatDuration } from './duration.js';
 import { SKILL_TOOL } from './skill-file.js';
-import { toolResultCapFromConfig } from './tool-result-cap.js';
+import { toolResultCapFromConfig, wasCut } from './tool-result-cap.js';
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 // `ai.recall`: on by default. `threshold` is the share of the window in use past which
@@ -152,14 +152,19 @@ function shellMetaOf(v: unknown): ShellMeta | null {
 }
 
 // Every bulky item the model's history (`Conversation.api`, the host's own shape — a `!command`
-// is still role `shell` there) holds, in order of first appearance, each id once. A
-// tool result is bulky over `minChars` of its data, read by `dataOf` (`resultData` in
+// is still role `shell` there) holds, in order of first appearance: an image and an
+// output once per id, a result once per message shape of its data (the same data in a
+// whole result and a cut copy is two items, one stub for each message). A
+// tool result is bulky at or over `minChars` of its data, read by `dataOf` (`resultData` in
 // ./tool-results.ts — the caller supplies it, so this module never imports that one);
 // an image — the person's, or one a tool returned beside its result — and a `!command`'s
 // output always are.
 export function bulkyItems(api: ChatMessage[], minChars: number, dataOf: (m: ChatMessage) => string): BulkyItem[] {
   const out = new Map<string, BulkyItem>();
-  const add = (item: BulkyItem) => { if (!out.has(item.id)) out.set(item.id, item); };
+  // The key is the item's identity: an image or an output is unique by its id, a result
+  // keeps one item per message shape of the same data (`contentHash`) so each message
+  // gets its own stub.
+  const add = (key: string, item: BulkyItem) => { if (!out.has(key)) out.set(key, item); };
   // A result's call, by id — the assistant message just before names the tool.
   const calls = new Map<string, { name: string; args: unknown }>();
   for (const m of api) {
@@ -171,14 +176,15 @@ export function bulkyItems(api: ChatMessage[], minChars: number, dataOf: (m: Cha
     if ((m.role === 'user' || m.role === 'tool') && Array.isArray(m.images)) {
       for (const ref of m.images as ImageRef[]) {
         if (!ref || typeof ref.sha256 !== 'string') continue;
-        add({ id: itemId('img', ref.sha256), hash: ref.sha256, kind: 'img', stub: imageStub(ref), chars: 0, lines: 0, ref });
+        const id = itemId('img', ref.sha256);
+        add(id, { id, hash: ref.sha256, kind: 'img', stub: imageStub(ref), chars: 0, lines: 0, ref });
       }
       if (m.role === 'user') continue;
     }
     if (m.role === 'shell' && typeof m.content === 'string' && m.content) {
       const hash = hashOf(m.content);
       const id = itemId('out', hash);
-      add({ id, hash, kind: 'out', stub: shellStub(id, shellMetaOf(m.shell), m.content), chars: m.content.length, lines: countLines(m.content), content: m.content });
+      add(id, { id, hash, kind: 'out', stub: shellStub(id, shellMetaOf(m.shell), m.content), chars: m.content.length, lines: countLines(m.content), content: m.content });
       continue;
     }
     // A loaded skill is never bulky: the model is told to follow it for the whole task.
@@ -187,7 +193,8 @@ export function bulkyItems(api: ChatMessage[], minChars: number, dataOf: (m: Cha
       if (data.length >= minChars) {
         const hash = hashOf(data);
         const id = itemId('res', hash);
-        add({ id, hash, kind: 'res', stub: resultStub(id, data, calls.get(String(m.tool_call_id)) ?? null), chars: data.length, lines: countLines(data), content: data, contentHash: hashOf(m.content), contentChars: m.content.length, ...(typeof m.tool_call_id === 'string' ? { callId: m.tool_call_id } : {}) });
+        const contentHash = hashOf(m.content);
+        add(`${id}\u0000${contentHash}`, { id, hash, kind: 'res', stub: resultStub(id, data, calls.get(String(m.tool_call_id)) ?? null), chars: data.length, lines: countLines(data), content: data, contentHash, contentChars: m.content.length, ...(typeof m.tool_call_id === 'string' ? { callId: m.tool_call_id } : {}) });
       }
     }
   }
@@ -302,8 +309,12 @@ export function findItem(items: BulkyItem[], query: string): Found {
   const exact = items.find((i) => i.id === q);
   if (exact) return { ok: true, item: exact };
   const hits = items.filter((i) => i.id.startsWith(q) || i.id.slice(i.id.indexOf(':') + 1).startsWith(q));
-  if (hits.length === 1) return { ok: true, item: hits[0]! };
-  if (hits.length > 1) return { ok: false, error: `"${q}" matches more than one item: ${hits.map((i) => `${i.id} ${i.stub.replace(/ — recall\("[^"]*"\)\]$/, ']')}`).join('; ')} — give more of the id` };
+  // Ambiguity counts distinct ids, never item rows: two items of one id are one answer.
+  const byId = new Map<string, BulkyItem>();
+  for (const i of hits) if (!byId.has(i.id)) byId.set(i.id, i);
+  const found = [...byId.values()];
+  if (found.length === 1) return { ok: true, item: found[0]! };
+  if (found.length > 1) return { ok: false, error: `"${q}" matches more than one item: ${found.map((i) => `${i.id} ${i.stub.replace(/ — recall\("[^"]*"\)\]$/, ']')}`).join('; ')} — give more of the id` };
   return { ok: false, error: `nothing in the conversation matches "${q}" — an item that was stubbed names its id in its stub, e.g. recall("out:7d41e0aa"); after /compact the items it summarised are gone` };
 }
 
@@ -313,7 +324,12 @@ export type Recalled = { ok: true; text: string; image?: { ref: ImageRef; url: s
 // image — a sentence and the image itself, resolved by the caller (the chat reads the
 // file again and checks its hash) to go beside the result as an image part.
 export function recallResult(item: BulkyItem, deps: { resolveImage?: (ref: ImageRef) => ResolvedImage }): Recalled {
-  if (item.kind !== 'img') return { ok: true, text: `[recalled ${item.id} — ${item.lines} lines]\n${item.content ?? ''}` };
+  if (item.kind !== 'img') {
+    // The content is a cut copy when the host kept no whole data beside it: say so in the
+    // header, so the plain `[recalled …]` line never reads as whole-ness.
+    const cut = wasCut(item.content ?? '') ? ' — a cut copy; its note says what is missing' : '';
+    return { ok: true, text: `[recalled ${item.id} — ${item.lines} lines${cut}]\n${item.content ?? ''}` };
+  }
   const ref = item.ref!;
   if (!deps.resolveImage) return { ok: false, error: 'no image can be sent from here' };
   const r = deps.resolveImage(ref);

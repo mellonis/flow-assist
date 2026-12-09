@@ -403,7 +403,7 @@ past incident may motivate a rule; keep the rule, drop the incident.
   The person attaches; the model can never make the host read a file as an
   image.
 - **Bulky content is sent once, then as a stub the model recalls**
-  (`recall.ts`): an image, a `!`/`!!` output, a tool result whose data is over
+  (`recall.ts`): an image, a `!`/`!!` output, a tool result whose data is at or over
   `ai.recall.minChars` (4096) become stubs in BATCHES at the end of a turn
   (`decideBatch`: past `ai.recall.threshold` (0.5) or every
   `ai.recall.everyTurns` (10) turns) — replacing old content costs a

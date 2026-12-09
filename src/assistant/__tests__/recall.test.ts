@@ -186,6 +186,54 @@ test('findItem: the id, any unique prefix, the hash alone; an ambiguous prefix n
   expect(findItem(items, '').ok).toBe(false);
 });
 
+test('bulkyItems keeps one item per message shape of the same data', () => {
+  const data = 'z'.repeat(6000);
+  const cutCopy = `OK: head\n… [cut: 4000 of 6000 characters — the whole result is kept: recall("${itemId('res', hashOf(data))}") returns it for one turn, or pipe this call's data to a command (stdinFrom)]\ntail`;
+  const api: ChatMessage[] = [
+    { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_report', arguments: '{"path":"a"}' } }] },
+    { role: 'tool', tool_call_id: 'c1', content: `OK: ${data}` },
+    { role: 'assistant', content: null, tool_calls: [{ id: 'c2', type: 'function', function: { name: 'get_report', arguments: '{"path":"b"}' } }] },
+    { role: 'tool', tool_call_id: 'c2', content: cutCopy, raw: data },
+  ];
+  const items = bulkyItems(api, 4096, resultData);
+  expect(items.length).toBe(2);
+  expect(items[0]!.id).toBe(items[1]!.id);
+  expect(items[0]!.contentHash).not.toBe(items[1]!.contentHash);
+});
+
+test('findItem answers once for an id shared by two items', () => {
+  const shared = 'res:aaaaaaaa';
+  const other = 'res:bbbbbbbb';
+  const items = [
+    { id: shared, hash: 'a', kind: 'res' as const, stub: '[a]', chars: 1, lines: 1 },
+    { id: shared, hash: 'a', kind: 'res' as const, stub: '[b]', chars: 1, lines: 1 },
+    { id: other, hash: 'b', kind: 'res' as const, stub: '[c]', chars: 1, lines: 1 },
+  ];
+  // The whole id answers with one item — the first of that id, never "matches more than one".
+  expect(findItem(items, shared)).toEqual({ ok: true, item: items[0] });
+  // A prefix matching only that id (both of its rows) still answers once.
+  expect(findItem(items, 'res:aaa')).toEqual({ ok: true, item: items[0] });
+  // Ambiguity counts distinct ids, never rows: one candidate per id.
+  const amb = findItem(items, 'res:');
+  expect(amb.ok).toBe(false);
+  if (!amb.ok) expect(amb.error).toBe('"res:" matches more than one item: res:aaaaaaaa [a]; res:bbbbbbbb [c] — give more of the id');
+});
+
+test('applyRecall stubs both shapes of the same data', () => {
+  const data = 'z'.repeat(6000);
+  const cutCopy = `OK: head\n… [cut: 4000 of 6000 characters — the whole result is kept: recall("${itemId('res', hashOf(data))}") returns it for one turn, or pipe this call's data to a command (stdinFrom)]\ntail`;
+  const api: ChatMessage[] = [
+    { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_report', arguments: '{"path":"a"}' } }] },
+    { role: 'tool', tool_call_id: 'c1', content: `OK: ${data}` },
+    { role: 'assistant', content: null, tool_calls: [{ id: 'c2', type: 'function', function: { name: 'get_report', arguments: '{"path":"b"}' } }] },
+    { role: 'tool', tool_call_id: 'c2', content: cutCopy, raw: data },
+  ];
+  const items = bulkyItems(api, 4096, resultData);
+  const out = applyRecall(apiHistory(api), items, new Set([items[0]!.id]));
+  expect(out[1]!.content).toBe(items[0]!.stub);
+  expect(out[3]!.content).toBe(items[1]!.stub);
+});
+
 test('recallResult: text comes back whole under a header; an image comes back as an image, or says why not', () => {
   const out = 'The person ran a shell command in /w:\n! ls\n(exit 0 · 0.1 s)\n```\na\nb\n```';
   const [sh] = bulkyItems([{ role: 'shell', content: out, shell: { command: 'ls', outcome: 'exit 0', ms: 100, lines: 2 } }], 10, resultData);
@@ -199,6 +247,20 @@ test('recallResult: text comes back whole under a header; an image comes back as
   expect(recallResult(img!, { resolveImage: () => ({ ok: false, why: 'changed' }) })).toEqual({ ok: false, error: 'the image shot.png has changed on disk since it was attached' });
   expect(recallResult(img!, { resolveImage: () => ({ ok: false, why: 'off' }) })).toEqual({ ok: false, error: 'images are off on this machine (ai.images.enabled is false)' });
   expect(recallResult(img!, {})).toEqual({ ok: false, error: 'no image can be sent from here' });
+});
+
+test('a recalled cut copy says it is', () => {
+  const data = 'q'.repeat(6000);
+  const copy = capToolResult(`OK: ${data}`, 1000, { kind: 'pipe' });
+  const item: BulkyItem = { id: 'res:deadbeef', hash: 'h', kind: 'res', stub: '', chars: copy.length, lines: 1, content: copy };
+  const recalled = recallResult(item, {});
+  if (!recalled.ok) throw new Error(recalled.error);
+  expect(recalled.text).toContain('— a cut copy; its note says what is missing]');
+  // Content without a cut note keeps the plain header.
+  const whole: BulkyItem = { ...item, content: data };
+  const plain = recallResult(whole, {});
+  if (!plain.ok) throw new Error(plain.error);
+  expect(plain.text).not.toContain('a cut copy');
 });
 
 test('the /context line: counts, singular and plural, nothing when there is nothing to say', () => {

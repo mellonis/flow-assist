@@ -162,7 +162,7 @@ test('a !command output and a large run_command result are stubbed the same way,
   await ui.press('return');
   await settleUntil(() => /seq 1 30 · ✓/.test(ui.backend.lastFrame));
   // The command's output rides the next turn in full — and the model's own command,
-  // confirmed, leaves a result over minChars.
+  // confirmed, leaves a result at or over minChars.
   model.script([{ tool: 'run_command', args: { command: 'seq 1 200' } }], [{ text: 'Counted.' }], [{ text: 'Yes.' }]);
   await ui.type('count on');
   await ui.press('return');

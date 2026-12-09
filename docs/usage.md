@@ -1191,7 +1191,8 @@ URL as an image. A model that cannot take images: `config set ai.images.enabled 
 ## Bulky content
 
 Bulky things — an image, a `!command`'s output, a large tool result — are sent to the
-model in full in the turn they arrive in, and later as a one-line stub naming an id
+model in full in the turn they arrive in (a tool result past `ai.toolResultMaxChars`
+excepted — see the cut below), and later as a one-line stub naming an id
 (`[! brew update — exit 0 · 24s · 120 lines — recall("out:7d41e0aa")]`) that the
 assistant reads again with its `recall` tool when it needs the content; the screen and
 the session keep everything.
@@ -1202,7 +1203,8 @@ and a note between them — `… [cut: 40000 of 91376 characters — the whole r
 recall("res:…") returns it for one turn, or pipe this call's data to a command
 (stdinFrom)]`. The note says how much is kept of how much and how to read the rest:
 `recall` of the `res:` id returns the tool's own data while the host kept one (not over
-1 MiB, not a tool that kept none) — otherwise the cut copy — and piping the
+1 MiB, not a tool that kept none) — whole while it fits the recall ceiling (200 000);
+past it the note names the pipe — otherwise the cut copy — and piping the
 call's data hands a command that same data. Data over 1 MiB is not kept, and a tool that
 kept no data beside its text says so — either note says the rest is gone, so running the
 tool again is the way to it. `recall`'s own result is never re-cut at the default cap;
