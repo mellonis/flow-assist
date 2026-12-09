@@ -193,6 +193,29 @@ describe('the tool group', () => {
     expect(n).toMatch(/^[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$/);
   });
 
+  // A result over a cap is cut by the host; the plugin says only which cap a tool gets,
+  // per server or per tool. A value that names no cap is refused in the log, naming the
+  // key and the rule that then stands — never silently left to something else.
+  test('an invalid cap is refused naming the key and the rule that stands', () => {
+    const [wiki] = parseServers({ wiki: { url: 'http://x', maxResultChars: 120000, tools: { wiki_get: { maxResultChars: 'x' } } } });
+    expect(wiki!.warnings).toEqual(['wiki: "tools.wiki_get.maxResultChars" is not a positive integer — the server\'s own cap applies']);
+    expect(wiki!.spec.maxResultChars).toBe(120000);
+    expect(wiki!.spec.tools).toEqual({ wiki_get: {} }); // the bad value dropped, the entry kept
+    for (const bad of [0, -5, '1000']) {
+      const [server] = parseServers({ wiki: { url: 'http://x', maxResultChars: bad } });
+      expect(server!.warnings).toEqual(['wiki: "maxResultChars" is not a positive integer — the host\'s ai.toolResultMaxChars applies']);
+      expect('maxResultChars' in server!.spec).toBe(false);
+    }
+  });
+
+  // `tools.<tool>` is a record keyed by the name the server gives — a dot is part of
+  // that name, not a separator: `wiki.get_article` is one tool.
+  test('a tool name with a dot stays one name', () => {
+    const [wiki] = parseServers({ wiki: { url: 'http://x', tools: { 'wiki.get_article': { maxResultChars: 150000 } } } });
+    expect(wiki!.spec.tools?.['wiki.get_article']?.maxResultChars).toBe(150000);
+    expect(wiki!.warnings).toEqual([]);
+  });
+
   test('a server\'s instructions become the group\'s own description; a server with none leaves it unset', () => {
     const c = createMcpClient({ url: 'http://x', fetch: fakeServer().fetch });
     const withInstructions = toolGroup('webstorm', { url: 'http://x' }, c, tools, 'Statuses are numeric ids: 1 open, 2 done.');

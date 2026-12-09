@@ -46,6 +46,10 @@ export type ServerSpec = {
   env?: Record<string, string>;
   trusted?: boolean;
   readOnly?: string[];
+  // A result cap for this server's tools, and one tool's own, in characters. The host's
+  // `resolveToolResultCap` keeps the ceiling: the plugin names a cap and never clamps it.
+  maxResultChars?: number;
+  tools?: Record<string, { maxResultChars?: number }>;
   enabled?: boolean;
   timeoutMs?: number;
   connectTimeoutMs?: number;
@@ -84,6 +88,43 @@ export function unknownReadOnly(spec: ServerSpec, tools: McpTool[]): string[] {
   return [...claimedReadOnly(spec)].filter((n) => !offered.has(n));
 }
 
+// A cap is a positive integer: the host ignores 0 and reads nothing else, so a value
+// that names no cap is refused here rather than left to do nothing. The host's
+// `resolveToolResultCap` is the one clamp — a cap above its ceiling is its business.
+const isPositiveInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1;
+const toolsOf = (spec: ServerSpec): Record<string, { maxResultChars?: number }> =>
+  (spec.tools && typeof spec.tools === 'object' ? spec.tools : {});
+
+// One line per cap that is not a positive integer, naming the server, the key and the
+// rule that stands in its place: a bad tool cap falls to the server's own, a bad
+// server cap to `ai.toolResultMaxChars`.
+export function capWarnings(name: string, spec: ServerSpec): string[] {
+  const lines: string[] = [];
+  const serverCap = isPositiveInt(spec.maxResultChars) ? spec.maxResultChars : undefined;
+  if (spec.maxResultChars !== undefined && serverCap === undefined)
+    lines.push(`${name}: "maxResultChars" is not a positive integer — the host's ai.toolResultMaxChars applies`);
+  for (const [tool, entry] of Object.entries(toolsOf(spec))) {
+    const cap = (entry as { maxResultChars?: unknown } | null)?.maxResultChars;
+    if (cap !== undefined && !isPositiveInt(cap))
+      lines.push(`${name}: "tools.${tool}.maxResultChars" is not a positive integer — ${serverCap === undefined ? "the host's ai.toolResultMaxChars applies" : "the server's own cap applies"}`);
+  }
+  return lines;
+}
+
+// The spec with every cap that is not a positive integer taken out — what is left is
+// what applies. A tool's entry stays; only its bad cap goes.
+export function cleanCaps(spec: ServerSpec): ServerSpec {
+  const clean: ServerSpec = { ...spec };
+  if (clean.maxResultChars !== undefined && !isPositiveInt(clean.maxResultChars)) delete clean.maxResultChars;
+  if (clean.tools && typeof clean.tools === 'object') {
+    clean.tools = Object.fromEntries(Object.entries(clean.tools).map(([tool, entry]) => {
+      const cap = (entry as { maxResultChars?: unknown } | null)?.maxResultChars;
+      return [tool, cap !== undefined && !isPositiveInt(cap) ? {} : entry];
+    }));
+  }
+  return clean;
+}
+
 const MAX_RESULT = 20_000;
 const expand = (s: string, env: Record<string, string | undefined>) => s.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, v: string) => env[v] ?? '');
 const safe = (s: string) => s.replace(/[^A-Za-z0-9_-]/g, '_');
@@ -95,13 +136,17 @@ export function toolName(server: string, tool: string): string {
   return `${s}:${safe(tool).slice(0, 64 - s.length - 2)}`;
 }
 
-export function parseServers(raw: unknown): Array<{ name: string; spec: ServerSpec }> {
+export type ParsedServer = { name: string; spec: ServerSpec; warnings: string[] };
+
+// A spec as the plugin uses it: its caps are the positive integers it names, and one
+// `warnings` line says every cap that was dropped and what stands instead.
+export function parseServers(raw: unknown): ParsedServer[] {
   if (!raw || typeof raw !== 'object') return [];
   return Object.entries(raw as Record<string, unknown>)
     // An entry that names no way to reach it is kept: `connectServers` says in the log
     // what is wrong with it, rather than the server silently never appearing.
     .filter(([, v]) => v && typeof v === 'object' && (v as ServerSpec).enabled !== false)
-    .map(([name, v]) => ({ name, spec: v as ServerSpec }));
+    .map(([name, v]) => ({ name, spec: cleanCaps(v as ServerSpec), warnings: capWarnings(name, v as ServerSpec) }));
 }
 
 export function frame(server: string, tool: string, text: string, isError: boolean): string {
@@ -242,6 +287,10 @@ export function configSchema(z: any) {
     // they checked, by the name the server gives them.
     trusted: z.boolean().optional(),
     readOnly: z.array(z.string()).optional(),
+    // A result cap for this server's tools, and one tool's own (`tools.<tool>`, the
+    // name the server gives it, a dot included). Characters; the host clamps.
+    maxResultChars: z.number().int().positive().optional(),
+    tools: z.record(z.string(), z.object({ maxResultChars: z.number().int().positive().optional() })).optional(),
     enabled: z.boolean().optional(),
     timeoutMs: z.number().int().positive().optional(),
     connectTimeoutMs: z.number().int().positive().optional(),
@@ -250,11 +299,11 @@ export function configSchema(z: any) {
 }
 
 // Every configured server, a disabled one too — `/mcp` lists it, and `enable` needs it.
-export function allServers(raw: unknown): Array<{ name: string; spec: ServerSpec }> {
+export function allServers(raw: unknown): ParsedServer[] {
   if (!raw || typeof raw !== 'object') return [];
   return Object.entries(raw as Record<string, unknown>)
     .filter(([, v]) => v && typeof v === 'object')
-    .map(([name, v]) => ({ name, spec: v as ServerSpec }));
+    .map(([name, v]) => ({ name, spec: cleanCaps(v as ServerSpec), warnings: capWarnings(name, v as ServerSpec) }));
 }
 
 // How long until a time, said in whole seconds (`12 s`).
@@ -349,6 +398,8 @@ export function buildMcpPlugin({ make, config, z, toolsChanged, retry, timers }:
   };
   managers.add(manager);
   if (!exitHooked) { exitHooked = true; process.once('exit', stopManagers); }
+  // A cap that names no cap is said once, at start, where the person can see it.
+  for (const { warnings } of servers) for (const line of warnings) log(line);
   // A server turned off in the config is never tried; the log says so once.
   for (const v of manager.list()) if (v.state === 'disabled') log(statusLine(v, clock.now()));
   const built = make('mcp', {
