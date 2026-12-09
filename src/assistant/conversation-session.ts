@@ -299,11 +299,25 @@ export function journalToOwnFile(c: Conversation, ev: JournalEvent | null): void
 // a `todo` call's every claim check would otherwise re-parse the whole record. A file
 // that shrank (rewritten) is read whole again. The rows returned are a copy — the cache
 // is not the caller's to change.
-const journalWalked = new WeakMap<Conversation, Map<string, { size: number; rows: JournalEvent[] }>>();
+//
+// The walk keeps a TAIL of the file: a session left open all day appends without bound,
+// and the whole walked record was the measured retainer — the journal's tool output, in
+// the rows' `text`, held in RAM for the life of the conversation
+// (docs/internal/agents/leak-2-measurement.md). The newest rows answer the calls and
+// receipts of recent work; a caller that needs an older row has it read from the file
+// whole (`journalRowsWholeTo`), so nothing on disk is ever answered as nothing.
+export const JOURNAL_WALK_TAIL = 2000;
+// The tail's other half. Rows are not a byte bound: one `call-out` row carries up to
+// JOURNAL_LINE_MAX, and the measured three heavy turns held 50 883 878 B in 606 rows —
+// every one of them under JOURNAL_WALK_TAIL, so a row count alone bounds none of what a
+// heavy session produces. The tail is bounded in bytes too.
+export const JOURNAL_WALK_MAX_BYTES = 8 * 1024 * 1024;
+type Walk = { size: number; rows: JournalEvent[]; sizes: number[]; bytes: number };
+const journalWalked = new WeakMap<Conversation, Map<string, Walk>>();
 // The counted reading's handle on the maps above (`FLOW_ASSIST_LEAK_COUNTS=1`,
 // src/assistant/leak-counts.ts): the WeakMap cannot be walked from outside, so each map it
 // makes is registered here weakly as it appears and the reading counts it per file.
-const journalWalkedSeen = new Set<WeakRef<Map<string, { size: number; rows: JournalEvent[] }>>>();
+const journalWalkedSeen = new Set<WeakRef<Map<string, Walk>>>();
 function journalWalkedReading(): unknown {
   const per: Array<{ file: string; rows: number; walkedBytes: number; fileBytes: number }> = [];
   for (const ref of journalWalkedSeen) {
@@ -318,17 +332,51 @@ function journalWalkedReading(): unknown {
     per,
   };
 }
+// A row's size as the walk counts it — the JSON the reading counts, in bytes.
+function rowBytes(row: JournalEvent): number {
+  try { return Buffer.byteLength(JSON.stringify(row) ?? '', 'utf8'); } catch { return 0; }
+}
+// Oldest dropped first: over the row tail or over the byte ceiling, the front goes. The
+// newest row is always kept, however large — the walk answers what just arrived.
+function trimWalk(w: Walk): void {
+  let drop = 0;
+  while (w.rows.length - drop > 1 && (w.rows.length - drop > JOURNAL_WALK_TAIL || w.bytes > JOURNAL_WALK_MAX_BYTES)) {
+    w.bytes -= w.sizes[drop]!;
+    drop++;
+  }
+  if (!drop) return;
+  w.rows.splice(0, drop);
+  w.sizes.splice(0, drop);
+}
+// The walk of a file read whole.
+function walked(rows: JournalEvent[], size: number): Walk {
+  const sizes = rows.map(rowBytes);
+  const w: Walk = { size, rows, sizes, bytes: sizes.reduce((n, b) => n + b, 0) };
+  trimWalk(w);
+  return w;
+}
+// The rows a file gained since the walk last read it.
+function appended(w: Walk, delta: JournalEvent[], size: number): void {
+  for (const row of delta) {
+    const b = rowBytes(row);
+    w.rows.push(row);
+    w.sizes.push(b);
+    w.bytes += b;
+  }
+  w.size = size;
+  trimWalk(w);
+}
+// A journal read as it stands; a read that fails says so in the log, as a write that
+// fails does. A journal that is simply not there yet is nothing to report.
+function journalFileRows(c: Conversation, file: string | null, read: () => JournalEvent[] | null): JournalEvent[] {
+  const rows = read();
+  if (rows === null && file && fs.existsSync(file)) c.deps.pushLog(`[session] journal not read: ${file}`);
+  return rows ?? [];
+}
 export function journalRowsTo(c: Conversation, from: string): JournalEvent[] {
   try {
     const file = journalFileOf(c, from);
-    const fileRows = (read: () => JournalEvent[] | null): JournalEvent[] => {
-      // `readJournal` answers null only when the read failed; a journal that is simply
-      // not there yet is nothing to report. A read that fails says so in the log, as a
-      // write that fails does.
-      const rows = read();
-      if (rows === null && file && fs.existsSync(file)) c.deps.pushLog(`[session] journal not read: ${file}`);
-      return rows ?? [];
-    };
+    const fileRows = (read: () => JournalEvent[] | null): JournalEvent[] => journalFileRows(c, file, read);
     if (!file) return [];
     // The measurement's carrier switch (`leakNoJournalWalk`, src/assistant/leak-counts.ts):
     // the rows go straight from the file to the caller and nothing is kept. The run beside
@@ -346,13 +394,24 @@ export function journalRowsTo(c: Conversation, from: string): JournalEvent[] {
     const hit = byFile.get(file);
     if (hit?.size === size) return [...hit.rows];
     if (hit && size > hit.size) {
-      hit.rows.push(...fileRows(() => readJournalSince(file, hit.size)));
-      hit.size = size;
+      appended(hit, fileRows(() => readJournalSince(file, hit.size)), size);
       return [...hit.rows];
     }
-    const rows = fileRows(() => readJournal(file));
-    byFile.set(file, { size, rows });
-    return [...rows];
+    const kept = walked(fileRows(() => readJournal(file)), size);
+    byFile.set(file, kept);
+    return [...kept.rows];
+  } catch (e) { c.deps.pushLog(`[session] journal not read: ${(e as Error).message}`); return []; }
+}
+
+// A conversation's journal file read whole, for a caller the walk's tail did not answer:
+// the rows go to the caller and are kept nowhere, so what stays in memory is the tail's.
+// A row that is on disk is answered, however old — a receipt or a shed call's data past
+// JOURNAL_WALK_TAIL reads here.
+export function journalRowsWholeTo(c: Conversation, from: string): JournalEvent[] {
+  try {
+    const file = journalFileOf(c, from);
+    if (!file) return [];
+    return journalFileRows(c, file, () => readJournal(file));
   } catch (e) { c.deps.pushLog(`[session] journal not read: ${(e as Error).message}`); return []; }
 }
 

@@ -859,7 +859,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // A claim's evidence answers against the journal's rows as they stand at the
         // call (./receipts.ts): the turn journals its tool calls while it runs, and a
         // `todo` claim of `done` must see the one it names.
-        receipts: () => journalReceipts(c.journalRows(journalId)),
+        receipts: () => journalReceipts(c.journalRows(journalId), () => c.journalRowsWhole(journalId)),
         // The background shells of this conversation: started, read and ended by the model's
         // tools (src/loader/tools-shell.ts), and by no other conversation's.
         jobs: c.jobPort(),
@@ -874,7 +874,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // (./tool-results.ts, `journalCallRaw`) instead of answering "gone" over data the
         // session holds. The conversation's own lines alone — a task's ride the same file
         // tagged, and provider ids repeat.
-        journalRaw: (id: string) => journalCallRaw(c.journalRows(journalId), id, c.kind === 'task' ? { task: c.label } : null),
+        journalRaw: (id: string) => journalCallRaw(c.journalRows(journalId), id, c.kind === 'task' ? { task: c.label } : null, () => c.journalRowsWhole(journalId)),
         // The daemon's loader facts (src/server/screen-broker.ts) — the host's own
         // diagnostics, carried for the loop's `tools_load` read alone and kept out of
         // every tool's ctx (./agent.ts). Absent where the host is not a daemon.

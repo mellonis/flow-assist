@@ -46,7 +46,7 @@ import { outcomeInput } from './outcome.js';
 import { rowStatus } from './session-picker.js';
 import { verdictOf, type RecordedVerdict } from './reviews.js';
 import {
-  applySession, closeOwnFile, currentProject, ensureSessionId, journal, journaledChatLLM, journalRowsTo, journalTo, journalToOwnFile, keepPersonWork, markRead, markSeen, newSubJournalId, persist, pushNote,
+  applySession, closeOwnFile, currentProject, ensureSessionId, journal, journaledChatLLM, journalRowsTo, journalRowsWholeTo, journalTo, journalToOwnFile, keepPersonWork, markRead, markSeen, newSubJournalId, persist, pushNote,
   releaseLockOf, writeSession, NO_FILE,
 } from './conversation-session.js';
 import { agentsNowOf, askConfigChanges, compact, runTurn, skillsNowOf, systemPromptOf, turnShape, WRITE_TOOLS_WITHHELD } from './conversation-turn.js';
@@ -1310,6 +1310,7 @@ export class Conversation {
   journal(ev: JournalEvent, opts?: { person?: boolean }): string { return journal(this, ev, opts); }
   journalTo(from: string, ev: JournalEvent): void { journalTo(this, from, ev); }
   journalRows(from: string): JournalEvent[] { return journalRowsTo(this, from); }
+  journalRowsWhole(from: string): JournalEvent[] { return journalRowsWholeTo(this, from); }
   journaledChatLLM(from: string) { return journaledChatLLM(this, from); }
   pushNote(content: string): void { pushNote(this, content); }
   save(opts?: { silent?: boolean }): void { writeSession(this, opts); }

@@ -69,7 +69,20 @@ export interface JournalOwn { task?: string; subagent?: string }
 // conversation with the same id is never this call's data — it is skipped, and the scan
 // goes on to an older line of our own. A line whose `raw` the journal replaced with its
 // omission note (over `JOURNAL_LINE_MAX`) has the data no more: null, never the note.
-export function journalCallRaw(rows: readonly JournalEvent[], id: string, own: JournalOwn | null = null): string | null {
+//
+// The rows handed in may be a TAIL of the file (a walk cache keeps a bound,
+// ./conversation-session.ts): `older` is the same journal read whole, and it is scanned
+// only when the given rows hold no line of this call — a shed call older than the tail
+// still pipes its bytes.
+export function journalCallRaw(rows: readonly JournalEvent[], id: string, own: JournalOwn | null = null, older?: () => readonly JournalEvent[]): string | null {
+  const hit = findCallRaw(rows, id, own);
+  if (hit.found) return hit.raw;
+  return older ? findCallRaw(older(), id, own).raw : null;
+}
+
+// The line a call's data was read from: `found` says these rows hold the call at all (a
+// call found with no data answers `raw: null`, and is not looked for in the file again).
+function findCallRaw(rows: readonly JournalEvent[], id: string, own: JournalOwn | null): { found: boolean; raw: string | null } {
   for (let i = rows.length - 1; i >= 0; i--) {
     const ev = rows[i]!;
     if (ev.t !== 'call' || ev.id !== id) continue;
@@ -77,10 +90,10 @@ export function journalCallRaw(rows: readonly JournalEvent[], id: string, own: J
     // A session takes the untagged lines alone; a child takes its own tag alone.
     if (own ? !mine : ev.task != null || ev.subagent != null) continue;
     const omitted = ev.omitted as Record<string, unknown> | undefined;
-    if (omitted && typeof omitted === 'object' && 'raw' in omitted) return null;
-    return typeof ev.raw === 'string' ? ev.raw : null;
+    if (omitted && typeof omitted === 'object' && 'raw' in omitted) return { found: true, raw: null };
+    return { found: true, raw: typeof ev.raw === 'string' ? ev.raw : null };
   }
-  return null;
+  return { found: false, raw: null };
 }
 
 // The call's own id as the model reads it: one line after the result. The id rides on

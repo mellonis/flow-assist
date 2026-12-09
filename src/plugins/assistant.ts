@@ -144,6 +144,25 @@ export { STOPPED_TURN, failedTurn, loopTurn, roundCapTurn } from '../assistant/s
 export { allServices } from '../assistant/conversation-turn.js';
 export { configLineOf, shellCommandOf } from '../assistant/confirm-policy.js';
 
+// What the loaded-list projection keeps for a conversation the brain no longer lists:
+// nothing. The map is a projection of the conversations the brain runs now — one entry
+// each, behind the synchronous menus — and a conversation that left it (closed, parked,
+// cleared) takes its entry with it.
+export const LOADED_CACHE_OVERFLOW = 0;
+
+// Drops every entry of the projection whose conversation is not in `live` — the names
+// the brain lists now, a conversation's own id and its session's alike — keeping at most
+// `keepLeft` of the newest others (LOADED_CACHE_OVERFLOW: none).
+export function pruneLoaded<T>(cache: Map<string, T>, live: Iterable<string>, keepLeft = LOADED_CACHE_OVERFLOW): void {
+  const keep = new Set(live);
+  let excess = [...cache.keys()].filter((id) => !keep.has(id)).length - Math.max(0, keepLeft);
+  for (const id of [...cache.keys()]) {
+    if (keep.has(id) || excess <= 0) continue;
+    cache.delete(id);
+    excess--;
+  }
+}
+
 // What waits for the person, as the screen draws it: the same two kinds the conversation
 // carried, with the asking node named by its id and label (the live objects stay behind
 // the door).
@@ -1440,6 +1459,18 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             loadedCache.current.delete(id);
             void loadedFresh(id).catch(() => { /* the next run says so */ });
           };
+          // A conversation that left the brain's list — closed, parked, cleared — takes
+          // its projection with it: the map keeps the conversations the brain runs now
+          // (`pruneLoaded`). A name answers under the pinned id and the session's alike.
+          ui.useEffect(() => client.subscribe(() => {
+            if (!loadedCache.current.size) return;
+            const live: string[] = [];
+            for (const c of client.snapshot().conversations) {
+              live.push(c.id);
+              if (c.sessionId) live.push(c.sessionId);
+            }
+            pruneLoaded(loadedCache.current, live);
+          }), []);
           // The warm read: a conversation and its shell's directory decide the world the
           // daemon lists, so either changing asks again.
           ui.useEffect(() => { void loadedFresh().catch(() => { /* the runs ask again */ }); }, [convId(), snap.shellCwd]);
