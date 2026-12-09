@@ -96,6 +96,10 @@ export type ManagerDeps = {
   timers?: Timers;
   // Something changed that the tool index or the list shows.
   onChange?: (event?: ServerEvent) => void;
+  // The server's entry as the plugin's config has it NOW. `restart` and `enable` read
+  // it before they connect, so a setting changed since build applies on that attempt;
+  // absent (an older host), the entry the manager was built with stands.
+  reread?: (name: string) => ServerSpec | undefined;
 };
 
 const expand = (s: string, env: Record<string, string | undefined>) => s.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, v: string) => env[v] ?? '');
@@ -286,6 +290,12 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
   }
 
   const get = (name: string) => entries.get(name);
+  // The entry the config has now, taken on by a restart or an enable — the transport
+  // label follows it, so the list never says `http` for a server now run as a command.
+  const adopt = (e: Entry, spec: ServerSpec): void => {
+    e.spec = spec;
+    e.transport = spec.command !== undefined ? 'stdio' : 'http';
+  };
 
   return {
     // The first attempt at every server not turned off, all at once; it settles once
@@ -318,19 +328,25 @@ export function createServerManager(servers: Array<{ name: string; spec: ServerS
       changed();
       return true;
     },
-    // On again: connected now, and tried again as ever when it does not answer.
+    // On again: connected now, and tried again as ever when it does not answer. The
+    // server's entry is read again from the config, so a cap changed since start applies.
     enable(name: string): Promise<void> | null {
       const e = get(name);
       if (!e) return null;
       e.attempt = 0;
+      const now = deps.reread?.(name);
+      if (now) adopt(e, now);
       e.spec = { ...e.spec, enabled: true };
       return connect(e, true);
     },
-    // Now, whatever it is doing — the backoff starts over.
+    // Now, whatever it is doing — the backoff starts over, and the entry is read again
+    // from the config so a cap changed since start applies.
     restart(name: string): Promise<void> | null {
       const e = get(name);
       if (!e || e.state === 'disabled') return null;
       e.attempt = 0;
+      const now = deps.reread?.(name);
+      if (now) adopt(e, now);
       return connect(e, true);
     },
     add(name: string, spec: ServerSpec): Promise<void> {

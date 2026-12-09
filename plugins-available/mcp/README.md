@@ -62,7 +62,7 @@ log too).
     /command mcp add <name> <url>              a new HTTP server
     /command mcp add <name> <command> [args…]  a new server started as a command (split on spaces, no shell)
     /command mcp remove <name>                 out of config.local.json and this run
-    /command mcp tools <name>                  its tools, the read-only ones and each cap marked
+    /command mcp tools <name>                  its tools; in the chat panel the read-only ones and each cap marked
 
 `disable`, `enable`, `add` and `remove` write `config.local.json` as `config set`
 does (`plugins.mcp.servers.<name>.enabled`, the server's whole entry); `--session`
@@ -100,12 +100,16 @@ into an argument nobody wrote.
 
 A result cap is a positive integer, in characters. A tool takes its own
 (`tools.<tool>.maxResultChars`), else its server's (`maxResultChars`), else the
-machine-wide `ai.toolResultMaxChars`; the host clamps every cap to its own ceiling.
-A value that is not a positive integer is refused in the log at start, naming the key
-and what stands in its place — a tool's bad cap falls to the server's, a server's to
-the default. A cap applies where a server's tools declare each other: restart the
-server (`/command mcp restart <name>`, `:mcp restart <name>`), enable it again, or
-start the assistant anew. `/command mcp tools <name>` says each tool's effective cap.
+machine-wide `ai.toolResultMaxChars`; the host clamps every cap to its own ceiling and
+the host is the only one that cuts a result — the plugin's frame never does, so a result
+past its cap is the host's cut, with its note and the data kept for `recall` /
+`stdinFrom`. A value that names no cap is refused in the log at start, naming the key and
+what stands in its place; that covers a value that is not a positive integer, a `tools`
+that is not a record of tool names, and a tool's entry that is not an object. A tool's
+bad cap falls to the server's, a server's to the default. A cap applies where a server's
+tools declare each other: restart the server (`/command mcp restart <name>`,
+`:mcp restart <name>`), enable it again, or start the assistant anew. `/command mcp tools
+<name>` says each tool's effective cap — in the chat panel, beside the read-only mark.
 
 ## A server that is a command: its process
 

@@ -46,7 +46,7 @@ async function boot(servers: Record<string, unknown>, mode = { status: 'ok' as n
   let panel: any = null;
   const chat = { surface: 'chat', say: (t: string) => said.push(t), error: (t: string) => errors.push(t), openPanel: (p: unknown) => { panel = p; } };
   const line = { surface: 'line', showMessage: (t: string) => said.push(t) };
-  return { plugin, cmd, set, unset, notes, said, errors, chat, line, panel: () => panel, changed: () => changed };
+  return { plugin, cmd, config, set, unset, notes, said, errors, chat, line, panel: () => panel, changed: () => changed };
 }
 
 describe('what /mcp says', () => {
@@ -182,6 +182,30 @@ describe('/mcp', () => {
       'Read a file · cap 150000',
       'Edit a file · cap 120000',
     ]);
+  });
+
+  // A restart is where a server's tools declare each other again, so it reads the
+  // server's entry from the config as it is NOW: a cap changed since start applies.
+  test('restart reads the config again — a cap changed since start reaches the new defs', async () => {
+    const b = await boot({ ide: { url: 'http://x', maxResultChars: 1000 } });
+    const cap = () => (b.plugin.tools.find((g: { id: string }) => g.id === 'mcp:ide') as { tools: Array<{ maxResultChars?: number }> }).tools[0]!.maxResultChars;
+    expect(cap()).toBe(1000);
+    // What `config set` does to the running config: the value lies on the object the plugin reads.
+    (b.config.plugins.mcp.servers as Record<string, any>).ide.maxResultChars = 150000;
+    b.cmd.run(b.chat, 'restart ide');
+    await Bun.sleep(20);
+    expect(cap()).toBe(150000);
+  });
+
+  // An enable is the same kind of moment: the entry is read again while the server is off.
+  test('enable reads the config again too — a cap changed while off applies on enable', async () => {
+    const b = await boot({ ide: { url: 'http://x', maxResultChars: 1000 } });
+    b.cmd.run(b.chat, 'disable ide');
+    (b.config.plugins.mcp.servers as Record<string, any>).ide.maxResultChars = 150000;
+    b.cmd.run(b.chat, 'enable ide --session');
+    await Bun.sleep(20);
+    const group = b.plugin.tools.find((g: { id: string }) => g.id === 'mcp:ide') as { tools: Array<{ maxResultChars?: number }> };
+    expect(group.tools[0]!.maxResultChars).toBe(150000);
   });
 
   test('completion: the actions, then the servers\' names, then --session', async () => {
