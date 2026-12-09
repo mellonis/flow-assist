@@ -138,8 +138,8 @@ export function toolName(server: string, tool: string): string {
 
 export type ParsedServer = { name: string; spec: ServerSpec; warnings: string[] };
 
-// A spec as the plugin uses it: its caps are the positive integers it names, and one
-// `warnings` line says every cap that was dropped and what stands instead.
+// A spec as the plugin uses it: its caps are the positive integers it names, and
+// `warnings` says every cap that was dropped and what stands instead.
 export function parseServers(raw: unknown): ParsedServer[] {
   if (!raw || typeof raw !== 'object') return [];
   return Object.entries(raw as Record<string, unknown>)
@@ -167,6 +167,14 @@ export function frame(server: string, tool: string, text: string, isError: boole
 // once the group has left its registry — null while the server is connected (it came
 // back without that tool), so the host's own `is gone` answers.
 export type GroupHooks = { onFail?: (e: unknown) => Promise<unknown> | unknown; status?: () => string | null; gone?: () => string | null };
+
+// The cap a tool's def carries: its own, else the server's, else nothing. An absent key
+// leaves the host's `ai.toolResultMaxChars` in force — the def never names a clamp.
+const capOf = (spec: ServerSpec, tool: string): { maxResultChars?: number } => {
+  const cap = spec.tools?.[tool]?.maxResultChars ?? spec.maxResultChars;
+  return cap === undefined ? {} : { maxResultChars: cap };
+};
+
 export function toolGroup(name: string, spec: ServerSpec, client: McpClient, tools: McpTool[], instructions?: string, hooks: GroupHooks = {}) {
   const byWire = new Map<string, string>();
   const personSays = claimedReadOnly(spec);
@@ -185,6 +193,7 @@ export function toolGroup(name: string, spec: ServerSpec, client: McpClient, too
       // server's `readOnly` list. Either alone is enough — the second stands on its
       // own, since a server may carry no hints for the first to believe.
       write: !(spec.trusted === true && t.annotations?.readOnlyHint === true) && !personSays.has(t.name),
+      ...capOf(spec, t.name),
     };
   });
   return {

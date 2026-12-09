@@ -216,6 +216,25 @@ describe('the tool group', () => {
     expect(wiki!.warnings).toEqual([]);
   });
 
+  // The cap the host reads off a def: the tool's own, else the server's, else absent —
+  // an absent key leaves the host's `ai.toolResultMaxChars` in force.
+  test('the def carries the tool cap over the server cap over nothing', () => {
+    const c = createMcpClient({ url: 'http://x', fetch: fakeServer().fetch });
+    const both = [{ name: 'own' }, { name: 'inherited' }];
+    const capped = toolGroup('wiki', { url: 'http://x', maxResultChars: 120000, tools: { own: { maxResultChars: 150000 } } }, c, both);
+    expect(capped.tools.map((t) => t.maxResultChars)).toEqual([150000, 120000]);
+    const plain = toolGroup('other', { url: 'http://x' }, c, both);
+    expect(plain.tools.map((t) => 'maxResultChars' in t)).toEqual([false, false]);
+  });
+
+  // The number goes on the def as configured: the ceiling belongs to the host's
+  // `resolveToolResultCap`, and a second clamp here would be a second truth.
+  test('the def carries the raw number — the host clamps', () => {
+    const c = createMcpClient({ url: 'http://x', fetch: fakeServer().fetch });
+    const g = toolGroup('wiki', { url: 'http://x', maxResultChars: 500000 }, c, [{ name: 'get' }]);
+    expect(g.tools[0]!.maxResultChars).toBe(500000);
+  });
+
   test('a server\'s instructions become the group\'s own description; a server with none leaves it unset', () => {
     const c = createMcpClient({ url: 'http://x', fetch: fakeServer().fetch });
     const withInstructions = toolGroup('webstorm', { url: 'http://x' }, c, tools, 'Statuses are numeric ids: 1 open, 2 done.');
