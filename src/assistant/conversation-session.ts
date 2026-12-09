@@ -18,7 +18,7 @@ import { emptyProject } from './project-instructions.js';
 import type { RetryInfo } from './llm-retry.js';
 import { autoRestored } from './auto.js';
 import { shellAutoRun, shellRoots } from './shell.js';
-import { leakBytes, leakCountsOn, leakRegister } from './leak-counts.js';
+import { leakBytes, leakCountsOn, leakNoJournalWalk, leakRegister } from './leak-counts.js';
 import { stripToolMarkup } from './tool-markup.js';
 import type { ChatMessage } from './agent.js';
 import { NESTED_WITHHELD, type ChatMsg, type ChildSpec } from './conversation-types.js';
@@ -329,6 +329,10 @@ export function journalRowsTo(c: Conversation, from: string): JournalEvent[] {
       return rows ?? [];
     };
     if (!file) return [];
+    // The measurement's carrier switch (`leakNoJournalWalk`, src/assistant/leak-counts.ts):
+    // the rows go straight from the file to the caller and nothing is kept. The run beside
+    // one without the switch is what attributes retention to the walk above.
+    if (leakNoJournalWalk()) return fileRows(() => readJournal(file));
     const size = fs.statSync(file).size;
     let byFile = journalWalked.get(c);
     if (!byFile) {

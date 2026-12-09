@@ -12,6 +12,9 @@
 //   --payload N      bytes one call prints (default 300000); a result keeps up to RAW_MAX (1 MiB)
 //   --tag NAME       name the run directory carries
 //   --keep           keep the run directory (it is always kept; this only says so on the console)
+//   --no-journal-walk  the measurement's carrier switch: the journal walk reads its file
+//                    on every call and keeps no rows (FLOW_ASSIST_LEAK_NO_JOURNAL_WALK),
+//                    so a run beside one without it attributes retention to the walk
 //
 // Isolation: every child runs with `XDG_CONFIG_HOME` pointed at a fresh directory of the
 // run, so the config, the daemon socket, the sessions and the journals are the run's own
@@ -596,10 +599,10 @@ function analyze(before: Snapshot, after: Snapshot): string {
 
 // ─── the run ─────────────────────────────────────────────────────────────────
 
-interface Options { turns: number; calls: number; payload: number; tag: string; keep: boolean }
+interface Options { turns: number; calls: number; payload: number; tag: string; keep: boolean; noJournalWalk: boolean }
 
 function parseOptions(argv: string[]): Options {
-  const opts: Options = { turns: 2, calls: 20, payload: 300_000, tag: 'run', keep: false };
+  const opts: Options = { turns: 2, calls: 20, payload: 300_000, tag: 'run', keep: false, noJournalWalk: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     const value = (): string => {
@@ -612,6 +615,8 @@ function parseOptions(argv: string[]): Options {
     else if (arg === '--payload') opts.payload = Number(value());
     else if (arg === '--tag') opts.tag = value();
     else if (arg === '--keep') opts.keep = true;
+    // The one-carrier switch: the journal walk keeps no rows (FLOW_ASSIST_LEAK_NO_JOURNAL_WALK).
+    else if (arg === '--no-journal-walk') opts.noJournalWalk = true;
     else throw new Error(`unknown option: ${arg}`);
   }
   if (!(opts.turns >= 1) || !(opts.calls >= 1) || !(opts.payload >= 1)) throw new Error('turns, calls and payload must be positive');
@@ -654,9 +659,11 @@ async function run(opts: Options): Promise<void> {
     XDG_CONFIG_HOME: path.join(runRoot, 'state'),
     LLM_TOKEN: 'sk-leak-repro-stub-token-1234',
     FLOW_ASSIST_LEAK_COUNTS: '1',
+    ...(opts.noJournalWalk ? { FLOW_ASSIST_LEAK_NO_JOURNAL_WALK: '1' } : {}),
     TERM: 'xterm-256color',
     LANG: 'C.UTF-8',
   };
+  if (opts.noJournalWalk) console.log('[run] the journal walk keeps no rows (FLOW_ASSIST_LEAK_NO_JOURNAL_WALK=1)');
 
   const cdpPort = 9300 + (process.pid % 500);
   const daemonErr = path.join(runRoot, 'daemon.err');
@@ -746,9 +753,9 @@ async function run(opts: Options): Promise<void> {
     // ── the turn ──
     // First through the TUI's own field, where a person types it. The start screen takes
     // `F` (the chat) before the field hears anything; then one prompt and Enter — the
-    // same keys a person types. A typed line that does not reach a conversation is said
-    // on the console and the wire carries every turn instead: the daemon works the same
-    // turns either way, and what the TUI made of the keys goes in the report.
+    // same keys a person types. The typed turn is REQUIRED: a run whose keys do not reach
+    // the chat measures a client that never opened a conversation, and that is not what
+    // this run is about — it fails rather than quietly drive everything over the wire.
     let typed = true;
     try {
       ui.stdin?.write('F');
@@ -759,8 +766,8 @@ async function run(opts: Options): Promise<void> {
       await until(() => model.requests.length > 0, 10_000, 'the typed prompt to reach the model');
     } catch (e) {
       typed = false;
-      console.log(`[run] the typed prompt did not start a turn (${(e as Error).message}); the wire carries every turn`);
       log(`typed prompt failed: ${(e as Error).message}`);
+      throw new Error(`the typed turn did not start (${(e as Error).message}) — the run's turn must go through the TUI's field, so this run fails instead of measuring something else`);
     }
     // The wire's turns go to one conversation of their own, made whole here — the typed
     // prompt's turn is whatever chat the TUI's field opened. A turn is sent only after
@@ -780,7 +787,7 @@ async function run(opts: Options): Promise<void> {
         await sleep(250);
       }
     };
-    const wireTurns = typed ? opts.turns : opts.turns + 1;
+    const wireTurns = opts.turns;
     const { id: wireId } = await client.newSession();
     for (let turn = 0; turn < wireTurns; turn++) {
       const text = `Read the log again, one pass at a time — turn ${turn + 1}.`;
