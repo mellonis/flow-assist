@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - English for code, comments, docs and test names; comments in the present tense; the CHANGELOG entry in the same commit as the behavior (`CHANGELOG.md`, `## Unreleased` top).
-- Commits: `Ruslan Gilmullin <mellonis@yandex.ru>`, no attribution trailers; src imports end `.js`, tests import `.ts` (the established style).
+- Commits: `Ruslan Gilmullin <mellonis@yandex.ru>`, no attribution trailers; src imports end `.js`; a test file matches the import spelling of the file it edits (the repo's test tree is mixed).
 - No `HOST_API` change (`src/version.ts` untouched); `maxResultChars` (`src/loader/tools.ts`) keeps its meaning and its ceiling.
 - The note wording is contract: `wasCut`'s regex and every test quoting the note move together; the run gate is `grep -rn "ask the tool for less" src docs AGENTS.md` → no hits.
 - The suite runs green with `plugins-available/` empty: `bun run typecheck && bun test ./src ./scripts ./packages` — **run once, at Task 4's Step 3 (the end)**; per task, run only the tests the task names (`bun test <files>`), by the human partner's call.
