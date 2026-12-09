@@ -421,6 +421,89 @@ test('a click on the pin lands on the pin, and the row under it is left alone', 
   ui.app.unmount();
 });
 
+// One question with a long answer, then a typed `!`-command (its text one line) with
+// long output under its own `! ` row — the block opened to its head row, the row that
+// counts what the tail left out, and the output's kept tail. From the open block's
+// resting rows: one pageup lands where the command's rows enter at the screen's bottom,
+// one pagedown from there carries the eye past the command's own first row, and one
+// wheel notch up from the rest lands that first row at the top.
+const commandWorld = async (model: ScriptedModel) => {
+  model.script([{ text: items('answer line', 1, 40) }]);
+  const ui = await bootApp(model, 100, ROWS);
+  await ui.press('F');
+  await ui.type('what is the first thing');
+  await ui.press('return');
+  await drawn(ui, 'answer line 01');
+  await turnOver(ui);
+  await ui.type('!seq 1 55');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('seq 1 55 ·'), 400, 'the command ran');
+  // A click on the block's own fold line opens it where it is (a block taller than the
+  // conversation), leaving the eye in its rows.
+  const lines = ui.backend.lastFrame.split('\n');
+  const fold = lines.findIndex((l) => l.includes('seq 1 55 ·'));
+  const x = lines[fold]!.indexOf('seq');
+  ui.backend.mouse('down', x, fold);
+  ui.backend.mouse('up', x, fold);
+  await settle();
+  return ui;
+};
+
+// A command's output is its own topic's rows: an older question's words never caption
+// them, and none is painted where the output speaks for itself.
+test('the pin is silent over a command’s output', async () => {
+  const model = new ScriptedModel();
+  const ui = await commandWorld(model);
+  await ui.press('pagedown');
+  await settle();
+  const rows = conversation(ui.backend.lastFrame);
+  // Scrolled into the command's output: the rows on screen are the kept tail's.
+  expect(rows[0]).toContain('│');
+  expect(rows[0]).not.toContain('❯');
+  expect(rows.join('\n')).not.toContain('what is the first thing');
+  ui.app.unmount();
+});
+
+// The question's caption runs to its topic's end: while the command's rows only enter
+// at the screen's bottom the question still captions the answer rows on screen — and
+// one page past the boundary the pin is silent.
+test('the pin keeps its question while the command’s rows are below the eye', async () => {
+  const model = new ScriptedModel();
+  const ui = await commandWorld(model);
+  await ui.press('pageup');
+  await settle();
+  let rows = conversation(ui.backend.lastFrame);
+  expect(rows[0]).toContain('❯ what is the first thing');
+  expect(rows[1]).toContain('answer line');
+  // The command's own rows arrive at the screen's bottom, under the caption.
+  expect(rows[16]).toContain('! seq 1 55');
+  expect(rows[18]).toContain('│');
+  await ui.press('pagedown');
+  await settle();
+  rows = conversation(ui.backend.lastFrame);
+  // Past the boundary — the command's rows own the top — the pin says nothing.
+  expect(rows[0]).toContain('│');
+  expect(rows[0]).not.toContain('❯');
+  expect(rows[0]).not.toContain('what is the first thing');
+  ui.app.unmount();
+});
+
+// A topic's own first row captions itself: scrolled so the command's `! ` row is the
+// screen's top row, the pin leaves it alone.
+test('a command’s own first row is never covered by the pin', async () => {
+  const model = new ScriptedModel();
+  const ui = await commandWorld(model);
+  const rows = conversation(ui.backend.lastFrame);
+  expect(rows[18]).toContain('│ 55'); // resting in the block's rows
+  ui.backend.wheel('up', 20, 8);
+  await settle();
+  const top = conversation(ui.backend.lastFrame);
+  expect(top[0]).toContain('! seq 1 55');
+  expect(top[0]).not.toContain('❯');
+  expect(top[0]).not.toContain('what is the first thing');
+  ui.app.unmount();
+});
+
 // The list holds a row by keeping the box's own scroll position once it is off the
 // end; a round that turned out to carry a call keeps its rows where they were drawn, so
 // the reader's row stays where the turn began while the next round arrives below.

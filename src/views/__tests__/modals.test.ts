@@ -5,7 +5,7 @@ import { TestBackend } from '@flowtty/core/testing';
 import { buildModels, resolveAppTheme } from '../../playback/theme.js';
 import { CHAT_KEYS } from '../../playback/palette-defaults.js';
 import { toggleFold } from '../../assistant/folds.js';
-import { blockRows, COMPLETION_MIN_WIDTH, chatMarkdownOptions, chatRows, completionListBox, condenseRuns, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelBody, diffPanelFileKeys, diffPanelItems, helpEntries, logTitle, toolSummary, inputVisualRows, mdLines, chatRoom, nextFoldLevel, pagerTitle, pendingChatRows, renderChatModal, renderCommandPanel, renderCompletionList, renderDiffPanel, renderHelp, renderLogModal, renderReminder, typedLines, type CommandPanelView, type DiffCursor, type RowOpts } from '../modals.js';
+import { blockRows, COMPLETION_MIN_WIDTH, chatMarkdownOptions, chatRows, completionListBox, condenseRuns, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelBody, diffPanelFileKeys, diffPanelItems, helpEntries, logTitle, pinRow, toolSummary, inputVisualRows, mdLines, chatRoom, nextFoldLevel, pagerTitle, pendingChatRows, renderChatModal, renderCommandPanel, renderCompletionList, renderDiffPanel, renderHelp, renderLogModal, renderReminder, typedLines, type CommandPanelView, type DiffCursor, type RowOpts } from '../modals.js';
 import { renderConsole } from '../../assistant/console-view.js';
 import { changeView, unifiedDiff, CHANGE_DIFF_MAX_BYTES, CHANGE_DRAW_MAX_LINES, fileDiffCounts, type ChangeView } from '../../assistant/diff.js';
 import { diffFileKey, type DiffSection, type FileDiff } from '../../assistant/working-tree.js';
@@ -1461,6 +1461,103 @@ test("the row cache drops a live view's past seconds and keeps the current layou
   expect(again.spans).not.toBe(first.spans); // the layout of a second long past is gone: laid out again
   expect(again).toEqual(first); // …and rebuilding it changes nothing on screen
   expect(rowAt(0)!.spans).toBe(again.spans); // the rebuilt one is remembered in its place
+});
+
+// ─── the pinned question ────────────────────────────────────────────────────────
+
+// The vocabulary `pinRow` reads, one small world per case: the rows as `chatRows`
+// stamps them (role, `first`, `quiet` a hostAsk's dim line, `authored` another agent's
+// words) and the viewport top the pin is read at. `pinRow` names the row to pin over
+// the box's top row, or −1 for silence.
+const vrow = (role: string, first: boolean, marks: { quiet?: boolean; authored?: boolean } = {}) => ({ role, first, spans: [], ...marks });
+
+test('pinRow names the newest ❯ question above the viewport top', () => {
+  expect(pinRow([vrow('user', true), vrow('assistant', true), vrow('user', true), vrow('assistant', true)], 3)).toBe(2);
+});
+
+test('pinRow pins a hostAsk line the same as a typed question', () => {
+  expect(pinRow([vrow('user', true, { quiet: true }), vrow('assistant', true)], 1)).toBe(0);
+});
+
+// The core case: the question rolls up over its own answer — the answer's `ƒ` first
+// row at the top is inside the question's topic and takes no pin off it.
+test("the answer's ƒ first row at the viewport top never silences its question's pin", () => {
+  expect(pinRow([vrow('user', true), vrow('assistant', true)], 1)).toBe(0);
+});
+
+test('pinRow passes over an authored ◆ delivery and keeps the question above it', () => {
+  expect(pinRow([vrow('user', true), vrow('user', true, { authored: true }), vrow('assistant', true)], 2)).toBe(0);
+});
+
+test('pinRow keeps the caption over a ◆ delivery at the viewport top', () => {
+  expect(pinRow([vrow('user', true), vrow('user', true, { authored: true })], 1)).toBe(0);
+});
+
+test('pinRow keeps the caption over a steered → row', () => {
+  expect(pinRow([vrow('user', true), { role: 'assistant', first: true, steerAnswer: true, spans: [] }], 1)).toBe(0);
+});
+
+test('pinRow keeps the caption over a · note row at the viewport top', () => {
+  expect(pinRow([vrow('user', true), vrow('note', true)], 1)).toBe(0);
+});
+
+test("pinRow keeps the caption over a btw aside's rows", () => {
+  expect(pinRow([vrow('user', true), vrow('btw', true), vrow('btw-answer', true)], 2)).toBe(0);
+});
+
+test('pinRow keeps the caption over a ✎ change row', () => {
+  expect(pinRow([vrow('user', true), { role: 'assistant', first: true, changeTitle: true, spans: [] }], 1)).toBe(0);
+});
+
+// Every other topic starts one of its own and ends the caption: above its rows the
+// pin is silent, whatever question stands above it.
+test("pinRow goes silent over a shell command's rows", () => {
+  expect(pinRow([vrow('user', true), vrow('shell', true), vrow('shell', false)], 2)).toBe(-1);
+});
+
+test("pinRow goes silent over a confirmed command's view rows", () => {
+  expect(pinRow([vrow('user', true), vrow('view', true), vrow('view', false)], 2)).toBe(-1);
+});
+
+test("pinRow goes silent over a background job's rows", () => {
+  expect(pinRow([vrow('user', true), vrow('bg', true), vrow('bg', false)], 2)).toBe(-1);
+});
+
+test("pinRow goes silent over an ask's rows", () => {
+  expect(pinRow([vrow('user', true), vrow('ask', true), vrow('ask', false)], 2)).toBe(-1);
+});
+
+// A topic's own first row at the viewport top is its own caption: no pin covers it.
+test("a question's own first row at the viewport top takes no pin over it", () => {
+  expect(pinRow([vrow('user', true), vrow('assistant', true), vrow('user', true)], 2)).toBe(-1);
+});
+
+test("a shell command's own first row at the viewport top takes no pin over it", () => {
+  expect(pinRow([vrow('user', true), vrow('assistant', true), vrow('shell', true)], 2)).toBe(-1);
+});
+
+test("a confirmed command's own first row at the viewport top takes no pin over it", () => {
+  expect(pinRow([vrow('user', true), vrow('assistant', true), vrow('view', true)], 2)).toBe(-1);
+});
+
+test("a background job's own first row at the viewport top takes no pin over it", () => {
+  expect(pinRow([vrow('user', true), vrow('assistant', true), vrow('bg', true)], 2)).toBe(-1);
+});
+
+test("an ask's own first row at the viewport top takes no pin over it", () => {
+  expect(pinRow([vrow('user', true), vrow('assistant', true), vrow('ask', true)], 2)).toBe(-1);
+});
+
+// A later row of the question's own text at the viewport top keeps its rows as their
+// own caption: the question is on screen, so it needs no pin over it.
+test("a question's later row at the viewport top leaves no pin over its own words", () => {
+  expect(pinRow([vrow('user', true), vrow('user', false)], 1)).toBe(-1);
+});
+
+// The question whose answer the visible rows are: a newer question below the eye is
+// neither pinned nor captioning — the older question above the top is the pin.
+test('pinRow names the question the visible rows answer, never the newest question as such', () => {
+  expect(pinRow([vrow('user', true), vrow('assistant', true), vrow('user', true), vrow('assistant', true)], 1)).toBe(0);
 });
 
 // ─── the session picker ──────────────────────────────────────────────────────────

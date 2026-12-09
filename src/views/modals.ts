@@ -1441,6 +1441,47 @@ export function anchorRow(messages: ChatMsg[], o: RowOpts, anchor: { at: number;
   return seen;
 }
 
+// The vocabulary the pin's rule reads: which rows start a topic of their own and which
+// of those are the person's own question (the rows drawn `❯ `). One notion, read three
+// ways — the scan below, the `rows[viewTop]` guard and the drawn face — so they can
+// never disagree. A topic start is the person's own act on the person's side of the
+// conversation (`user`, `shell`, `bg`), plus `view` (a command the person confirmed)
+// and `ask` (its own exchange). An `assistant` row (`ƒ`, `→`), an authored `◆`
+// delivery, a `note` (`·`), a `btw` aside or a `✎` change row is the work of the topic
+// under way: it keeps the caption above it and never ends one.
+function topicStart(r: ChatRow): boolean {
+  return !!r.first && (r.role === 'shell' || r.role === 'view' || r.role === 'bg' || r.role === 'ask' || (r.role === 'user' && !r.authored));
+}
+// A `❯` candidate: a typed question and a dim `hostAsk` line alike (its `quiet` face),
+// never an authored row — another agent's words draw `◆`, never the person's prompt.
+function questionRow(r: ChatRow): boolean {
+  return !!r.first && r.role === 'user' && !r.authored;
+}
+
+// The row the pinned question stands over the box's top row for: the newest `❯`
+// question whose own first row is already above the viewport and whose topic owns the
+// rows on screen. Every row is one terminal line, so a row's index is its line in the
+// content. Silence (−1) whenever no question may caption what the reader sees: a newer
+// topic start above the top ends the caption (its rows are never an older question's
+// words), and two rows at the top silence it outright — a topic's own first row there
+// (it captions itself) and any later row of the question's own text (its rows are on
+// screen and speak for themselves).
+export function pinRow(rows: ChatRow[], viewTop: number): number {
+  // The guard reads the row the pin would paint over — `ƒ`, `◆` and `note` rows here
+  // are inside the question's topic and never silence it (the question rolls up over
+  // its own answer).
+  const at = rows[viewTop];
+  if (at && (topicStart(at) || (at.role === 'user' && !at.authored))) return -1;
+  // The bound is the rows there are: the metrics are one render behind a list that
+  // shrank (a fold closing, a conversation replaced).
+  for (let i = Math.min(viewTop, rows.length) - 1; i >= 0; i--) {
+    const r = rows[i]!;
+    if (!topicStart(r)) continue;
+    return questionRow(r) ? i : -1;
+  }
+  return -1;
+}
+
 // A thought is done once the turn has moved on from it: the turn ended, text is being
 // written after it, a later part follows it, or another message does. Whichever way the
 // thought was sent, one rule.
@@ -2212,24 +2253,19 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
     }
   }
   // The question pinned over the box's top row is the one the visible rows are: the
-  // newest question whose own first row is already above the viewport. Every row is one
-  // terminal line, so a row's index is its line in the content.
-  let pinKey = -1;
-  // The bound is the rows there are: the metrics are one render behind a list that
-  // shrank (a fold closing, a conversation replaced).
-  for (let i = Math.min(view ? view.top : 0, rows.length) - 1; i >= 0; i--) {
-    const r = rows[i]!;
-    if (r.role === 'user' && r.first) { pinKey = i; break; }
-  }
+  // newest `❯` question whose topic owns the rows on screen, or nothing (`pinRow`)
+  // — its own rule, which the click path reads the same way through `Viewport.pinned`.
+  const pinKey = view ? pinRow(rows, view.top) : -1;
+  const pinFace = pinKey < 0 ? null : rows[pinKey]!;
   // The pin is one row: a question typed over several lines is shown on one there,
   // with every whitespace and control character (NEL among them) folded to one space,
   // as a label is.
-  const pinText = pinKey < 0 ? '' : String(messages[rows[pinKey]!.n!]?.content ?? '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
+  const pinText = !pinFace ? '' : String(messages[pinFace.n!]?.content ?? '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
   // Pinned over the box's top row while the question's own rows are scrolled out of
   // view — but only while the conversation has rows to spare: on a short screen the pin
-  // would cover the one row the newest answer has. A question's own row at the top is
-  // its own caption and takes no pin over it.
-  const pinned = !!view && view.height >= MIN_ROWS_TO_PIN && pinKey >= 0 && rows[view.top]?.role !== 'user';
+  // would cover the one row the newest answer has. A row at the top that captions
+  // itself takes no pin over it (`pinRow`'s guard).
+  const pinned = !!view && view.height >= MIN_ROWS_TO_PIN && pinKey >= 0;
   // The pin is painted OVER the box's top row, so a click there lands on the pin and
   // not on the row under it — what the chat is told, so it leaves that row alone. A
   // report from `see` or `layout` carries the pin as it stood at the last render, so a
@@ -2255,13 +2291,16 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
   // modal has padding).
   const stickyHead = pinned ? headClusters(pinText, 60) : '';
   const stickyText = pinned ? (stickyHead !== pinText ? `${stickyHead}…` : pinText || '…') : null;
+  // The pin's face is the marker of the row it names (`marker()`, quiet as dim `❯ `,
+  // else bold) on the person's ground — a `hostAsk` pins on its dim face.
+  const pinQuiet = !!pinFace?.quiet;
   const sticky = useMemo(() => stickyText === null ? null
     // Painted over the rows, so a drag would pick it up in place of the row under it.
     : h(Box, { key: 'chat-sticky', position: 'absolute', top: 0, left: 0, width: '100%', flexDirection: 'row', backgroundColor: m.userBg ?? m.bg, selectable: false },
-        h(Text, { bold: true, dim: true, color: m.accent }, '❯ '),
+        h(Text, { ...(pinQuiet ? { dim: true } : { bold: true }), color: m.accent }, '❯ '),
         h(Text, { dim: true, wrap: 'truncate' }, stickyText)),
   // The palette by its values.
-  [stickyText, m.userBg ?? m.bg, m.accent]);
+  [stickyText, pinQuiet, m.userBg ?? m.bg, m.accent]);
   // Away from the end — scrolled up, or a long answer resting at its first line — a
   // control at the bottom-right corner brings the list back there: `↓`, or `↓ new`
   // once something arrived since the list left the end (a message, or more of the one
