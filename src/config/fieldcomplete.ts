@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { unescape, within } from '../assistant/shell.js';
+import { tildePath, unescape, within } from '../assistant/shell.js';
 import { completeValues, completeWords, type ArgComplete, type ArgValues, type CompleteResult } from './commands.js';
 
 const NONE = (head = ''): CompleteResult => ({ head, hasSpace: true, best: '', candidates: [] });
@@ -98,8 +98,11 @@ export function completePath(text: string, deps: PathDeps): CompleteResult {
   const base = unescape(word.slice(slash + 1));
   const expanded = unescape(dirPart).replace(/^~(?=\/|$)/, home);
   const absDir = path.resolve(deps.cwd, expanded || '.');
-  if (!allowed(deps.real(absDir), deps.roots)) return NONE(word);
-  const entries = deps.list(absDir);
+  const realDir = deps.real(absDir);
+  // The listing answers only for a directory inside the roots. What was walked is
+  // filtered by its own roots rule and never loses to the listing's gate — a word on
+  // its way INTO a root finds the walks under it even before the dirname reads well.
+  const entries = allowed(realDir, deps.roots) ? deps.list(absDir) : null;
   // What this session's shell has been, above the listing: the word filters them by
   // their path, their `~`-form or their tail; each is DRAWN as its directory's own name
   // (the popup cuts a long row from the right, and the tail is what tells rows apart)
@@ -111,8 +114,10 @@ export function completePath(text: string, deps: PathDeps): CompleteResult {
   const byValue = new Map<string, string>(); // the path it takes → the name it draws
   for (const abs of source) {
     if (!walkedAbs.has(abs)) continue;
-    const value = escapeName(abs.startsWith(home) ? `~${abs.slice(home.length)}` : abs);
-    if (!(abs.startsWith(where) || value.startsWith(where) || path.basename(abs).startsWith(where))) continue;
+    const shown = tildePath(abs, home); // `~` at a directory's boundary, never at a bare prefix
+    // The word matches the UNESCAPED spellings; the escape belongs to what a take writes.
+    if (!(abs.startsWith(where) || shown.startsWith(where) || path.basename(abs).startsWith(where))) continue;
+    const value = escapeName(shown);
     if (!byValue.has(value)) byValue.set(value, `${escapeName(path.basename(abs))}/`);
   }
   if (!entries) {
@@ -131,13 +136,15 @@ export function completePath(text: string, deps: PathDeps): CompleteResult {
   // directory keeps — while the value is the full path under the typed word, what a
   // take inserts (`CompleteResult.names` holds why that name is never ambiguous, and
   // who leaves the map off). A directory the walk already offers in the same place is
-  // one row, not two (string-level: the join of the listing's own directory).
+  // one row, not two: the join is taken through the listing's REAL directory, the
+  // vocabulary the walk's records live in — a symlinked ancestor names the walk's row
+  // as its own.
   const names: Record<string, string> = { ...Object.fromEntries(byValue) };
   const listed = entries
     .filter((e) => e.name.startsWith(base) && (base.startsWith('.') || !e.name.startsWith('.')))
     .filter((e) => !deps.dirsOnly || e.dir)
     .filter((e) => !e.link || allowed(deps.real(path.join(absDir, e.name)), deps.roots))
-    .filter((e) => !walkedAbs.has(path.join(absDir, e.name)))
+    .filter((e) => !walkedAbs.has(path.join(realDir, e.name)))
     // Plain code-unit order, as `ls` sorts in the C locale — the same on every machine.
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     .map((e) => {

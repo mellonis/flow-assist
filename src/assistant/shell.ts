@@ -194,8 +194,7 @@ export function createShellState(config: () => RootsConfig, initial: string | nu
   const effective = () => (dir && dirAllowed(config(), dir) ? dir : shellCwd(config(), start));
   let recent: string[] = [];
   const remember = (d: string) => {
-    let key = d;
-    try { key = realOf(d); } catch { /* a directory that has gone: its spelling stands */ }
+    const key = realOf(d); // never throws — it resolves through the nearest existing parent
     recent = [key, ...recent.filter((r) => r !== key)].slice(0, RECENT_CWD_MAX);
   };
   remember(effective());

@@ -56,6 +56,31 @@ test('an escaped recent round-trips through /cd’s own resolution', () => {
   expect(cdChatTarget({ shell: { roots: [root] } }, taken, root)).toBe(path.join(root, 'a b'));
 });
 
+test('a word for a walk inside the roots offers it — even while the dirname typed so far is not', () => {
+  const d = { ...rdeps, cwd: '/home/me/work', roots: ['/home/me/work'], list: () => null, real: (p: string) => p, recent: ['/home/me/work/sub'] };
+  expect(completePath('/cd ~/wor', d).candidates).toEqual(['~/work/sub']);
+  expect(completePath('/cd /home/me/wor', d).candidates).toEqual(['~/work/sub']);
+});
+
+test('the ~-form matches past an escaped space', () => {
+  const d = { ...rdeps, recent: ['/home/me/my project/src'] };
+  expect(completePath('/cd ~/my\\ pro', d).candidates).toEqual(['~/my\\ project/src']);
+});
+
+test('one directory, one row — whatever spelling the listing joins it under', () => {
+  const d: PathDeps = {
+    cwd: '/w', roots: ['/real'], home: '/home/me', dirsOnly: true, recent: ['/real/w/y'],
+    list: (dir) => (dir === '/w' ? [{ name: 'y', dir: true }] : null),
+    real: (p) => (p === '/w' ? '/real/w' : p),
+  };
+  expect(completePath('/cd ', d).candidates).toEqual(['/real/w/y']);
+});
+
+test('~ shortens at a directory boundary, never at a bare prefix', () => {
+  const d = { ...rdeps, home: '/data/me', cwd: '/data/melbourne', roots: ['/data'], list: () => null, real: (p: string) => p, recent: ['/data/melbourne/notes'] };
+  expect(completePath('/cd ', d).candidates).toEqual(['/data/melbourne/notes']);
+});
+
 test('a path completes the last word, relative to the shell directory; a directory gets a trailing slash', () => {
   const c = completePath('cd sn', deps);
   expect(c).toMatchObject({ head: 'sn', best: 'snake-project/', candidates: ['snake-project/'] });
