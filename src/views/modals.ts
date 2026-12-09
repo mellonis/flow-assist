@@ -160,7 +160,7 @@ interface Line {
 }
 // Where the conversation is on the terminal and how far it is scrolled: the cells a
 // mouse key is reported in, so a click can be turned into the row under it. `pinned`
-// says the last question is painted over the top row, which a click must not read as
+// says the pinned question is painted over the top row, which a click must not read as
 // the row beneath it.
 export interface Viewport {
   top: number;
@@ -186,6 +186,8 @@ export type GroupCounts = Record<GroupKind, number>;
 // A flattened chat row (one visual line / a label / a fold header / a gap).
 interface ChatRow {
   role?: string;
+  // The message the row came from (`messages`' index) — what the pin reads its text from.
+  n?: number;
   // The foldable block this row belongs to (src/assistant/folds.ts), when a click on
   // it acts: the fold line of a folded block opens it, and any row of an OPEN block
   // closes it. A row without one is not clickable — a plain answer, the person's own
@@ -877,7 +879,16 @@ function rowsPerDrawn(messages: ChatMsg[], o: RowOpts): ChatRow[][] {
 // either: it is unshifted onto the list again with every question, and an id that
 // moved with it would carry a click's exception to another message.
 export function chatRows(messages: ChatMsg[], o: RowOpts): ChatRow[] {
-  return rowsPerDrawn(messages, o).flat();
+  const per = rowsPerDrawn(messages, o);
+  // Every row is stamped with the message it came from, by `messages`' own index (the
+  // system prompt counted). The row objects are cached per message and a message's index
+  // moves as the system prompt is unshifted on again, so the stamp goes on the rows of
+  // THIS list, per call.
+  const drawnAt: number[] = [];
+  messages.forEach((m, n) => { if (m.role !== 'system') drawnAt.push(n); });
+  const flat: ChatRow[] = [];
+  per.forEach((rows, at) => { for (const row of rows) flat.push({ ...row, n: drawnAt[at] }); });
+  return flat;
 }
 
 // The fold key's next state — ONE level down from where the screen is, never the whole
@@ -2000,13 +2011,22 @@ function HoveredJump({ box, label, color }: { box: Record<string, unknown>; labe
 // chat was one more term to forget, and twice was.
 // Below this many rows the conversation keeps every row for itself.
 const MIN_ROWS_TO_PIN = 4;
+// Two rows are one when every field is the same one. A rebuilt list hands each row as
+// its own object (it carries the message it came from), while the fields are the row
+// cache's own references — a spread copies references, not values — so equal fields are
+// the same layout of the same message and its draw can be skipped.
+function sameRow(a: ChatRow, b: ChatRow): boolean {
+  if (a === b) return true;
+  const ka = Object.keys(a) as (keyof ChatRow)[];
+  return ka.length === Object.keys(b).length && ka.every((k) => Object.is(a[k], b[k]));
+}
 // A row of the conversation, drawn again only when the row itself, its place or the
 // renderer changed: a keystroke, a wheel step or a new message leaves every row already
-// in view alone. The rows are the row cache's own objects, the same while their
-// message and the layout are.
+// in view alone. `sameRow` is the comparison — over the fields and their place, never
+// over the row object's identity (`spans`, `runs` hold still with the cache).
 const ChatRowItem = memo(function ChatRowItem({ row, i, draw }: { row: ChatRow; i: number; draw: (row: ChatRow, i: number) => ReactNode }) {
   return draw(row, i) as ReturnType<typeof h>;
-});
+}, (a, b) => a.i === b.i && a.draw === b.draw && sameRow(a.row, b.row));
 const chatRowKey = (_row: ChatRow, i: number) => `chat-${i}`;
 // The conversation's list, rendered again only when a prop changed — its own scroll
 // state aside. A keystroke in the field changes none of them (`ChatMessages` keeps the
@@ -2168,8 +2188,6 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
     // late answer bumps `viewRevision()` (views.ts) and changes nothing else.
     [messages, wrap, rowOpts.folds, viewLines, notes, rowOpts.detailsKey, renderers, liveSeconds, rowPaletteKey, new Date(rowOpts.now).toDateString(), viewRevision()],
   );
-  let lastUserKey = -1;
-  for (let i = 0; i < rows.length; i++) if (rows[i]!.role === 'user' && rows[i]!.first) lastUserKey = i;
   // The first row of the answer to what the person last sent: the round streaming now,
   // else the answer's own first row. Only for a turn this list saw being written — a
   // whole answer can arrive in the very render that ends its turn, while a session
@@ -2191,21 +2209,34 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
       if (r.liveMark || (r.role === 'assistant' && r.first && !r.limit)) { answerRow.current = i; break; }
     }
   }
-  let lastUserText = '';
-  for (let mi = messages.length - 1; mi >= 0; mi--) {
-    // The pin is one row: a question typed over several lines is shown on one there,
-    // with every whitespace and control character (NEL among them) folded to one space,
-    // as a label is.
-    if (messages[mi]?.role === 'user') { lastUserText = String(messages[mi]!.content ?? '').replace(/[\s\p{Cc}]+/gu, ' ').trim(); break; }
+  // The question pinned over the box's top row is the one the visible rows are: the
+  // newest question whose own first row is already above the viewport. Every row is one
+  // terminal line, so a row's index is its line in the content.
+  let pinKey = -1;
+  // The bound is the rows there are: the metrics are one render behind a list that
+  // shrank (a fold closing, a conversation replaced).
+  for (let i = Math.min(view ? view.top : 0, rows.length) - 1; i >= 0; i--) {
+    const r = rows[i]!;
+    if (r.role === 'user' && r.first) { pinKey = i; break; }
   }
-  // Every row is one terminal line, so a row's index is its line in the content. The
-  // last question is pinned over the box's top row while it is scrolled out of view —
-  // but only while the conversation has rows to spare: on a short screen the pin
-  // would cover the one row the newest answer has.
-  const pinned = !!view && view.height >= MIN_ROWS_TO_PIN && lastUserKey >= 0 && (lastUserKey < view.top || lastUserKey >= view.top + view.height);
+  // The pin is one row: a question typed over several lines is shown on one there,
+  // with every whitespace and control character (NEL among them) folded to one space,
+  // as a label is.
+  const pinText = pinKey < 0 ? '' : String(messages[rows[pinKey]!.n!]?.content ?? '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
+  // Pinned over the box's top row while the question's own rows are scrolled out of
+  // view — but only while the conversation has rows to spare: on a short screen the pin
+  // would cover the one row the newest answer has. A question's own row at the top is
+  // its own caption and takes no pin over it.
+  const pinned = !!view && view.height >= MIN_ROWS_TO_PIN && pinKey >= 0 && rows[view.top]?.role !== 'user';
   // The pin is painted OVER the box's top row, so a click there lands on the pin and
-  // not on the row under it — what the chat is told, so it leaves that row alone.
-  pinnedRef.current = pinned;
+  // not on the row under it — what the chat is told, so it leaves that row alone. A
+  // report from `see` or `layout` carries the pin as it stood at the last render, so a
+  // change of it is told again right here: a click just after a scroll that flipped the
+  // pin answers the pin as it is painted.
+  if (pinnedRef.current !== pinned) {
+    pinnedRef.current = pinned;
+    tell(view?.top ?? 0, view?.atEnd ?? true);
+  }
 
   // One renderer while nothing it draws with changes, so a row in view whose data did
   // not change is not drawn again (`ChatRowItem`).
@@ -2220,8 +2251,8 @@ function ChatMessages({ messages, rowOpts, palette: m, errorColor, onViewport, s
   // under it, so pinning does not shift what the person is reading. Needs flowtty
   // ≥ 1.0.0-alpha.9 — before it an overlay vanished under a padded ancestor (this
   // modal has padding).
-  const stickyHead = pinned ? headClusters(lastUserText, 60) : '';
-  const stickyText = pinned ? (stickyHead !== lastUserText ? `${stickyHead}…` : lastUserText || '…') : null;
+  const stickyHead = pinned ? headClusters(pinText, 60) : '';
+  const stickyText = pinned ? (stickyHead !== pinText ? `${stickyHead}…` : pinText || '…') : null;
   const sticky = useMemo(() => stickyText === null ? null
     // Painted over the rows, so a drag would pick it up in place of the row under it.
     : h(Box, { key: 'chat-sticky', position: 'absolute', top: 0, left: 0, width: '100%', flexDirection: 'row', backgroundColor: m.userBg ?? m.bg, selectable: false },

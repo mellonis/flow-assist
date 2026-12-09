@@ -763,8 +763,12 @@ that the window is gone.
   (`onMetrics`) through `onViewport`, and the chat asks `chatRows(...)` — cached per
   message — which row carries which `fold` id. The pinned question is painted over
   the top row, so a click there is the pin's and not the row beneath it.
-  - **Where the eye is left.** Opening a block scrolls so its FIRST row lands right
-    under the pinned question (never behind it — landing on its LAST line instead
+  - **Where the eye is left.** The pin captions the rows on screen: it names the newest
+    question whose first row is entirely above the viewport top (the question whose
+    answer the visible rows are). With no question above the viewport — the opening of
+    the conversation — or with the top row a question's own row, no pin is painted.
+    Opening a block scrolls so its FIRST row lands right under the pinned question
+    (never behind it — landing on its LAST line instead
     would show the end of the thing the person opened it to read, past where they
     meant to start); closing keeps the clicked block's first row exactly where it was
     on screen, pin or no pin — a screen position, not a thing to read, so it is never

@@ -1439,8 +1439,10 @@ test('a message with no views keeps its cached rows across a view-revision bump:
   const second = chatRows([plain, withView] as never, o);
   const plainRow = (rows: typeof first) => rows.find((r) => (r.spans ?? []).some((s) => String(s.text).includes('plain words')));
   const viewRow = (rows: typeof first) => rows.find((r) => (r.spans ?? []).some((s) => String(s.text).includes('card')));
-  expect(plainRow(second)).toBe(plainRow(first)!); // the same row object: a cache hit
-  expect(viewRow(second)).not.toBe(viewRow(first)!); // laid out again: a miss
+  // The row shells are rebuilt for every list (a row carries the message it came
+  // from), so a cache hit shows as the row cache's OWN references carrying over.
+  expect(plainRow(second)!.spans).toBe(plainRow(first)!.spans); // the same layout: a cache hit
+  expect(viewRow(second)!.spans).not.toBe(viewRow(first)!.spans); // laid out again: a miss
 });
 
 // A live view's seconds are in the cache key, so a message with a live view is laid out
@@ -1454,11 +1456,11 @@ test("the row cache drops a live view's past seconds and keeps the current layou
   const first = rowAt(0)!;
   for (let s = 1000; s <= 30_000; s += 1000) rowAt(s);
   const current = rowAt(30_000)!;
-  expect(rowAt(30_000)).toBe(current); // the current second's layout stays cached
+  expect(rowAt(30_000)!.spans).toBe(current.spans); // the current second's layout stays cached
   const again = rowAt(0)!;
-  expect(again).not.toBe(first); // the layout of a second long past is gone: laid out again
+  expect(again.spans).not.toBe(first.spans); // the layout of a second long past is gone: laid out again
   expect(again).toEqual(first); // …and rebuilding it changes nothing on screen
-  expect(rowAt(0)).toBe(again); // the rebuilt one is remembered in its place
+  expect(rowAt(0)!.spans).toBe(again.spans); // the rebuilt one is remembered in its place
 });
 
 // ─── the session picker ──────────────────────────────────────────────────────────

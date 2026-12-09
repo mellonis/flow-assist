@@ -5,6 +5,7 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **The pinned question follows the reading** — it names the question whose answer the visible rows are.
 - **A cut tool result can be read whole.** What a tool returned past `ai.toolResultMaxChars` is kept beside its result, and `recall` now brings THAT back — the data, not the cut copy, while the host kept one; `recall`'s own answer is never re-cut at the default cap. The cut note says how much is kept of how much and how to read the rest: `recall("<id>")`, or pipe the call's data (`stdinFrom`).
 - **`/cd` remembers where you have been.** Its Tab completion offers the directories
   this session's shell has visited — newest first, a dozen deep — above the listing's
