@@ -249,6 +249,20 @@ test('recallResult: text comes back whole under a header; an image comes back as
   expect(recallResult(img!, {})).toEqual({ ok: false, error: 'no image can be sent from here' });
 });
 
+test('a recalled cut copy says it is', () => {
+  const data = 'q'.repeat(6000);
+  const copy = capToolResult(`OK: ${data}`, 1000, { kind: 'pipe' });
+  const item: BulkyItem = { id: 'res:deadbeef', hash: 'h', kind: 'res', stub: '', chars: copy.length, lines: 1, content: copy };
+  const recalled = recallResult(item, {});
+  if (!recalled.ok) throw new Error(recalled.error);
+  expect(recalled.text).toContain('— a cut copy; its note says what is missing]');
+  // Content without a cut note keeps the plain header.
+  const whole: BulkyItem = { ...item, content: data };
+  const plain = recallResult(whole, {});
+  if (!plain.ok) throw new Error(plain.error);
+  expect(plain.text).not.toContain('a cut copy');
+});
+
 test('the /context line: counts, singular and plural, nothing when there is nothing to say', () => {
   expect(recallLine(0, 0)).toBe('');
   expect(recallLine(1, 0)).toBe('recall: 1 item stubbed · none recalled this turn');

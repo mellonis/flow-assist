@@ -38,7 +38,7 @@ import { contentText, type ImageRef, type ResolvedImage } from './images.js';
 import { RUN_MARK, runMark } from './shell.js';
 import { formatDuration } from './duration.js';
 import { SKILL_TOOL } from './skill-file.js';
-import { toolResultCapFromConfig } from './tool-result-cap.js';
+import { toolResultCapFromConfig, wasCut } from './tool-result-cap.js';
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 // `ai.recall`: on by default. `threshold` is the share of the window in use past which
@@ -324,7 +324,12 @@ export type Recalled = { ok: true; text: string; image?: { ref: ImageRef; url: s
 // image — a sentence and the image itself, resolved by the caller (the chat reads the
 // file again and checks its hash) to go beside the result as an image part.
 export function recallResult(item: BulkyItem, deps: { resolveImage?: (ref: ImageRef) => ResolvedImage }): Recalled {
-  if (item.kind !== 'img') return { ok: true, text: `[recalled ${item.id} — ${item.lines} lines]\n${item.content ?? ''}` };
+  if (item.kind !== 'img') {
+    // The content is a cut copy when the host kept no whole data beside it: say so in the
+    // header, so the plain `[recalled …]` line never reads as whole-ness.
+    const cut = wasCut(item.content ?? '') ? ' — a cut copy; its note says what is missing' : '';
+    return { ok: true, text: `[recalled ${item.id} — ${item.lines} lines${cut}]\n${item.content ?? ''}` };
+  }
   const ref = item.ref!;
   if (!deps.resolveImage) return { ok: false, error: 'no image can be sent from here' };
   const r = deps.resolveImage(ref);
