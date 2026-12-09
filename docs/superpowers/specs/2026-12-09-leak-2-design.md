@@ -71,7 +71,10 @@ by disabling one carrier at a time; the evidence standard does not change.
   current turn and a bounded tail of recent turns, and shed after that. The
   model never reads them from display rows (the model's own history is its
   `api` list, already bounded by compaction and recall); a shed field reads
-  as its framed stub on the screen, as a recalled item does. The window's size
+  as its framed stub on the screen, as a recalled item does. A shed `raw` is
+  not lost: `stdinFrom` on a shed call reads the bytes back from the journal,
+  which keeps `raw` whole (`journal.ts:32`), and only bytes the journal lacks
+  are answered in words. The window's size
   is a named constant; a test asserts rows older than the window carry no
   heavy fields.
 - **`journalWalked`** keeps a bounded tail per conversation (a named
