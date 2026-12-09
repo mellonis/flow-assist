@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { ChatMessage } from '../agent';
 import { bulkyItems, hashOf, itemId, isStubbed } from '../recall';
 import { findToolResult, cutRouteFor, keptRaw, RAW_MAX, RAW_OMITTED, RAW_RESULT, resultData, toolReturn } from '../tool-results';
+import { TOOL_RESULT_MAX_CHARS_CEILING } from '../tool-result-cap';
 
 const call = (id: string, name: string, args: unknown = {}): ChatMessage => ({ role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
 const result = (id: string, content: string, extra: Record<string, unknown> = {}): ChatMessage => ({ role: 'tool', tool_call_id: id, content, ...extra });
@@ -140,11 +141,22 @@ test('cutRouteFor: over RAW_MAX — omitted; the recall tool itself — pipe onl
   expect(cutRouteFor('get_report', data)).toEqual({ kind: 'recall', recallId: `res:${hashOf(data).slice(0, 8)}` });
 });
 
+test('cutRouteFor: past the recall ceiling the pipe is the route, since recall would cut it again', () => {
+  expect(cutRouteFor('get_report', 'x'.repeat(TOOL_RESULT_MAX_CHARS_CEILING + 1))).toEqual({ kind: 'pipe' });
+});
+
 test("the reminder seam's raw keeps the note's id — the id is the data hash however the content grew", () => {
   const data = 'x'.repeat(60_000);
   const m: ChatMessage = { role: 'tool', tool_call_id: 'c1', content: `OK: ${data}\n\nPLAN REMINDER`, raw: data };
   const [item] = bulkyItems([call('c1', 'get_report'), m], 4096, resultData);
   expect(item!.id).toBe(`res:${hashOf(data).slice(0, 8)}`);
+});
+
+test('resultData falls back to the content minus its tag when no data was kept', () => {
+  const noData = result('c1', 'OK: the answer in words', { [RAW_RESULT]: null });
+  expect(resultData(noData)).toBe('the answer in words');
+  const omitted = result('c1', 'OK: head\ntail', { [RAW_OMITTED]: 2_000_000 });
+  expect(resultData(omitted)).toBe('head\ntail');
 });
 
 describe('toolReturn and keptRaw', () => {

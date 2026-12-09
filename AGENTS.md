@@ -362,8 +362,10 @@ past incident may motivate a rule; keep the rule, drop the incident.
   `ai.toolResultMaxChars` (40 000) is cut before it joins the history — head
   90%, tail the rest, a `… [cut: N of M characters — …]` note naming how much is
   kept of how much and the routes back: `recall("<res id>")` returns the kept
-  data, or pipe this call's data (`stdinFrom`); a result whose data is over
-  `RAW_MAX`, or whose tool kept none, says the rest is gone. Only what is SENT is
+  data while it fits the recall ceiling (200 000; past it the pipe is the route),
+  or pipe this call's data (`stdinFrom`); a result whose data is over `RAW_MAX`,
+  whose tool kept none, or that failed or was declined, says the rest is gone.
+  Only what is SENT is
   capped, and `recall`'s own result is never re-cut at the default cap; past its
   ceiling the note names the pipe alone while its data fits in `RAW_MAX`, since a
   recall of a recall would loop back to the same cut. The data behind a cut or

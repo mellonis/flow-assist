@@ -39,7 +39,7 @@ import {
   TOOLS_LOAD, TOOLS_LOAD_PARAMETERS, createToolSet, deferredTools, notLoadedError, runToolsLoad, toolsToSend,
   type CatalogEntry, type ToolLoading, type ToolSet,
 } from './tool-loading.js';
-import { TOOL_RESULT_MAX_CHARS_DEFAULT, capToolResult, resolveToolResultCap } from './tool-result-cap.js';
+import { TOOL_RESULT_MAX_CHARS_DEFAULT, capToolResult, resolveToolResultCap, type CutRoute } from './tool-result-cap.js';
 import { SKILL_TOOL } from './skill-file.js';
 import { toolArgsError } from './tool-args.js';
 import { planReminder, type Plan } from './plan.js';
@@ -1562,10 +1562,13 @@ export async function agentChat(
         // by the tool itself, so the model never gets half the instructions.
         // The data the cut note names: what `keptRaw` keeps beside the content — the
         // tool's own data when it gave one, `null` when it said there is none (the note
-        // then says no data is kept), else the result's own text.
+        // then says no data is kept), else the result's own text. A failed or declined
+        // result keeps nothing, so its note says the same.
         const data = whole === undefined ? detailStr : whole;
-        const sent = tc.name === SKILL_TOOL ? modelToolResult(outcome, detailStr) : capToolResult(modelToolResult(outcome, detailStr), resultCap, cutRouteFor(tc.name, data));
-        const kept = outcome === 'ok' || outcome === 'applied' ? keptRaw(sent, whole === undefined ? detailStr : whole) : {};
+        const keptOk = outcome === 'ok' || outcome === 'applied';
+        const route: CutRoute = keptOk ? cutRouteFor(tc.name, data) : { kind: 'no-data' };
+        const sent = tc.name === SKILL_TOOL ? modelToolResult(outcome, detailStr) : capToolResult(modelToolResult(outcome, detailStr), resultCap, route);
+        const kept = keptOk ? keptRaw(sent, whole === undefined ? detailStr : whole) : {};
         current.push({ role: 'tool', tool_call_id: tc.id, content: sent, ...(outcome !== 'error' && attached.length ? { images: attached } : {}), ...kept });
         if ((outcome === 'ok' || outcome === 'applied') && tc.name !== 'todo' && tc.name !== 'set_outcome') workAt = current.length - 1;
         logRun({ name: tc.name, write, outcome, detail: detailStr, args: parsed });

@@ -184,7 +184,7 @@ test('a tool returning 400k characters is cut to at most the cap plus the note b
 
   const rawSent = `OK: ${big}`; // what the tool result becomes before capping
   expect(rawSent.length).toBe(400_004);
-  const note = `\n… [cut: ${TOOL_RESULT_MAX_CHARS_DEFAULT} of ${rawSent.length} characters — the whole result is kept: recall("res:${hashOf(big).slice(0, 8)}") returns it for one turn, or pipe this call's data to a command (stdinFrom)]\n`;
+  const note = `\n… [cut: ${TOOL_RESULT_MAX_CHARS_DEFAULT} of ${rawSent.length} characters — the whole text is kept: pipe this call's data to a command (stdinFrom) and take the part you need]\n`;
   // At most the DEFAULT cap plus the note.
   expect(sent.length).toBeLessThanOrEqual(TOOL_RESULT_MAX_CHARS_DEFAULT + note.length + '\n[call id: 1]'.length);
   expect(sent).toContain(note);
@@ -207,7 +207,7 @@ test('a per-tool maxResultChars overrides the conversation default, clamped to t
 
   const rawLen = `OK: ${huge}`.length;
   expect(rawLen).toBe(250_004);
-  const note = `\n… [cut: ${TOOL_RESULT_MAX_CHARS_CEILING} of ${rawLen} characters — the whole result is kept: recall("res:${hashOf(huge).slice(0, 8)}") returns it for one turn, or pipe this call's data to a command (stdinFrom)]\n`;
+  const note = `\n… [cut: ${TOOL_RESULT_MAX_CHARS_CEILING} of ${rawLen} characters — the whole text is kept: pipe this call's data to a command (stdinFrom) and take the part you need]\n`;
   expect(sent.length).toBeLessThanOrEqual(TOOL_RESULT_MAX_CHARS_CEILING + note.length + '\n[call id: 1]'.length);
   expect(sent.length).toBeGreaterThan(100); // NOT capped at the conversation's tiny default
   expect(sent).toContain(note);
@@ -261,6 +261,17 @@ test('a cut result the tool kept no data for says so and names no recall', async
   // The result carries the "no data" marker, not a copy of the text.
   const tool = res.transcript.find((m) => m.role === 'tool')!;
   expect(tool.raw).toBeNull();
+});
+
+test('a cut failed result says no data is kept, not recall', async () => {
+  const big = 'E'.repeat(60_000);
+  const def = { type: 'function', function: { name: 't:fail', description: 'f', parameters: { type: 'object', properties: {} } } };
+  // The extra def wins the name and throws: the catch path leaves `whole` undefined,
+  // and `keptRaw` keeps nothing for an error outcome.
+  const extraTools = [{ ...def, run: async () => { throw new Error(big); } }];
+  const { sent } = await runToolTurnWithResult(def, 'unused', { toolResultMaxChars: 1000, extraTools });
+  expect(sent).toContain('the tool kept no data beside its text');
+  expect(sent).not.toContain('recall(');
 });
 
 test('a turn hands back its full transcript, so the next turn replays the tool calls and their results', async () => {

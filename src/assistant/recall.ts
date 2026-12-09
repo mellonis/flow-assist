@@ -8,10 +8,10 @@
 // naming an id: `[! brew update — exit 0 · 24s · 120 lines — recall("out:7d41e0aa")]`.
 // The `recall` core tool brings the item back for one turn — an image as an image.
 //
-// An id is a CONTENT HASH, `<kind>:<first 8 hex of sha256>` — `img:` an image (the
-// sha256 its ref already carries), `out:` a `!command`'s message, `res:` the data a
-// tool result kept (`resultData`, ./tool-results.ts), which is the result's content
-// when nothing was cut.
+// An id is a hash of what the item holds, `<kind>:<first 8 hex of sha256>` — `img:` an
+// image (the sha256 its ref already carries), `out:` a `!command`'s message, `res:` the
+// data a tool result kept (`resultData`, ./tool-results.ts), which is the result's
+// content when nothing was cut.
 // So it survives /compact, /resume and deletions, identical content shares one id and
 // one stored item, and `recall` takes any unique prefix.
 //

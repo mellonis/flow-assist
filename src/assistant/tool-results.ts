@@ -21,7 +21,7 @@
 import type { ChatMessage } from './agent.js';
 import { contentText } from './images.js';
 import { findItem, hashOf, itemId, type BulkyItem } from './recall.js';
-import { wasCut, type CutRoute } from './tool-result-cap.js';
+import { TOOL_RESULT_MAX_CHARS_CEILING, wasCut, type CutRoute } from './tool-result-cap.js';
 
 // The field on a tool message that holds the data when its content is not the data
 // plus the tag; `null` — the tool said there is none.
@@ -34,11 +34,13 @@ export const RAW_MAX = 1024 * 1024;
 // The route a cut result's note names. `null` is the tool saying it kept no data beside
 // its text, so the note says that; data over `RAW_MAX` is not kept for piping, so the
 // note says so; a `recall` result pipes only (recalling a recall loops back to the same
-// cut); any other result's data is the `res` item hashed on it.
+// cut), and so does any data past the recall ceiling (a recall of it would be cut again);
+// any other result's data is the `res` item hashed on it.
 export function cutRouteFor(tool: string, data: string | null): CutRoute {
   if (data === null) return { kind: 'no-data' };
   if (data.length > RAW_MAX) return { kind: 'omitted' };
   if (tool === 'recall') return { kind: 'pipe' };
+  if (data.length > TOOL_RESULT_MAX_CHARS_CEILING) return { kind: 'pipe' };
   return { kind: 'recall', recallId: itemId('res', hashOf(data)) };
 }
 
@@ -88,7 +90,7 @@ export const callIdNote = (id: unknown): string => {
 };
 // The result of the call `ref` names: a tool call id of this conversation, or — where
 // the result goes to the model as a stub — the recall item id the stub names (`res:…`,
-// any unique prefix), which reads the result whose content is the item's. A reused id
+// any unique prefix), which reads the result whose kept data is the item's. A reused id
 // (a provider's ids are not unique across rounds) reads the latest result. Refused,
 // naming the id: nothing by that id, a call that failed or was declined, a result with
 // no data to pipe, one that is images and no text, one too large to have been kept, one
