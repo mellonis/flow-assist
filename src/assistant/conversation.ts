@@ -12,6 +12,7 @@ import { readContext, type ContextReading } from './context-meter.js';
 import { dataUrl, imageLimits, imagesInText, readImageData, type ImageRef, type LoadedOk, type ResolvedImage } from './images.js';
 import { queueWait } from './queue-wait.js';
 import { outputJournal, type JournalEvent } from './journal.js';
+import { historyKeepFrom, shedHistory, shedViews } from './heavy-window.js';
 import { llmOpts, withModel } from './llm-endpoint.js';
 import { keptAfterClear, type MemoryLists } from './memory-command.js';
 import { readFacts } from './memory-store.js';
@@ -40,7 +41,7 @@ import type { ViewRecord } from './views.js';
 import type { ToolDef } from '../loader/tools.js';
 import { workspaceFor } from './workspace.js';
 import { asBackgroundWork, asConversationWork, asForegroundWork, outsideWork, workOwner } from '../runtime/background-work.js';
-import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, peerCapRefused, peerClosedRefused, peerHeldRefused, PEER_SELF_REFUSED, PEER_SEND_MAX, pluginItem, sendToPeer, type PeerControl, type PeerSeat, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type InteractiveRun, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type ReceiveFrom, type SendOptions, type TurnEnd, type TreeNode, type ViewPort, type WriteOrigin } from './conversation-types.js';
+import { callOf, childResultText, frameAnswer, frameItem, lastAnswerOf, peerCapRefused, peerClosedRefused, peerHeldRefused, PEER_SELF_REFUSED, PEER_SEND_MAX, pluginItem, sendToPeer, HEAVY_KEEP_TURNS, type PeerControl, type PeerSeat, type BusyKind, type AgentRef, type ChatMsg, type ChildQuestion, type ChildResult, type EndedChild, type RunningChild, type ChildSpec, type ChildStart, type CloseReason, type Outcome, type OutcomeInput, type StoppedBy, type JournalRoute, type ConversationDeps, type ConversationEvent, type ConversationKind, type ConversationSnapshot, type ConversationStatus, type InboxItem, type InteractiveRun, type JobPort, type LaterTurn, type Offered, type ParentAskInfo, type PendingConfirm, type Queued, type QueueWait, type ReceiveFrom, type SendOptions, type TurnEnd, type TreeNode, type ViewPort, type WriteOrigin } from './conversation-types.js';
 import { outcomeInput } from './outcome.js';
 import { rowStatus } from './session-picker.js';
 import { verdictOf, type RecordedVerdict } from './reviews.js';
@@ -276,6 +277,10 @@ export class Conversation {
   // the chat's whole history, and a conversation that replaces another in the chat
   // counts on from it.
   turn = 0;
+  // Where each of the last HEAVY_KEEP_TURNS + 1 turns began in `api` — the heavy window's
+  // cut (`shedHeavy`). The conversation's own, like the turn counter; a history read from
+  // a file is cut by the save's own turn rule instead (./heavy-window.ts).
+  apiStarts: number[] = [];
   abort: AbortController | null = null;
   // A terminal's `!!` the brain is holding busy while its program runs: its command, the
   // world it was handed, and the abort `stop` reaches. One at a time.
@@ -2743,6 +2748,27 @@ export class Conversation {
       notes.push(`${ref.n ? `Image #${ref.n} (${ref.name})` : `The image ${ref.name} a tool returned`} ${r.why === 'missing' ? `is no longer at ${ref.path}` : 'has changed on disk since it was attached'} — the model gets the text of that message without it.`);
     }
     return { ok: false, why: r.why };
+  }
+
+  // ── The heavy window (./heavy-window.ts) ── what a live conversation keeps BESIDE the
+  // text. A tool result's data and a view record's data stay for the turn they arrived in
+  // and HEAVY_KEEP_TURNS finished ones; the text the person reads is never part of it.
+  // The shed runs at the turn's boundary — the house's moment, beside the save its end
+  // makes — and when a saved history is read in.
+  // A turn begins: its place in `api` is the window's next cut.
+  noteTurnStart(): void {
+    this.apiStarts.push(this.api.length);
+    while (this.apiStarts.length > HEAVY_KEEP_TURNS + 1) this.apiStarts.shift();
+  }
+  // The rows past the window lose their heavy fields: the lists are REPLACED and a shed
+  // row is a new object, so a drawn layout keeps every field it was handed. `keepFrom` is
+  // where the oldest kept turn begins in `api` — the conversation's own ring while it
+  // lives, the save's turn rule for a history read in (`historyKeepFrom`).
+  shedHeavy(keepFrom: number = this.apiStarts[0] ?? 0): void {
+    const api = shedHistory(this.api, keepFrom);
+    if (api !== this.api) this.api = api;
+    const messages = shedViews(this.messages);
+    if (messages !== this.messages) this.setRows(messages);
   }
 
   // ── Live views (src/assistant/views.ts) ── placing what `turn`/`liveBuf`/`liveSeen`

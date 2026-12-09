@@ -420,6 +420,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // idle could double-fire.
   c.busy = true;
   c.busyKind = 'turn';
+  // The heavy window's next cut is this turn's place in the history (./heavy-window.ts):
+  // recorded before the question joins it, so a turn's own results are never past it.
+  c.noteTurnStart();
   const cfg = c.deps.config();
   const shape = turnShape(c.kind);
   // System context is assembled WITHOUT network on every message: replace the
@@ -862,6 +865,17 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // where an earlier call's result is found by its id (run_command's
         // stdinFrom, src/assistant/tool-results.ts).
         toolResultHistory: () => c.api,
+        // A result the heavy window let go is the journal's still: its `call` line keeps
+        // the data whole, so a later `stdinFrom` reads the bytes back from there
+        // (./tool-results.ts) instead of answering "gone" over data the session holds.
+        journalRaw: (id: string) => {
+          const rows = c.journalRows(journalId);
+          for (let i = rows.length - 1; i >= 0; i--) {
+            const ev = rows[i] as { t?: unknown; id?: unknown; raw?: unknown };
+            if (ev.t === 'call' && ev.id === id) return typeof ev.raw === 'string' ? ev.raw : null;
+          }
+          return null;
+        },
         // The daemon's loader facts (src/server/screen-broker.ts) — the host's own
         // diagnostics, carried for the loop's `tools_load` read alone and kept out of
         // every tool's ctx (./agent.ts). Absent where the host is not a daemon.
@@ -1381,6 +1395,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         c.deps.pushLog(`[recall] ${c.recall.stubbed.size} bulky item${c.recall.stubbed.size === 1 ? '' : 's'} now go as stubs`);
       }
     }
+    // The turn's end is the heavy window's moment: what the turns behind it kept beside
+    // their text — a result's data, a block's data — is let go before the save the end
+    // makes (./heavy-window.ts).
+    if (!c.closed) c.shedHeavy();
     c.persist();
     c.lastEnd = {
       kind: 'turn',

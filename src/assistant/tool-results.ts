@@ -22,6 +22,7 @@ import type { ChatMessage } from './agent.js';
 import { contentText } from './images.js';
 import { findItem, hashOf, type BulkyItem } from './recall.js';
 import { wasCut } from './tool-result-cap.js';
+import { HEAVY_KEEP_TURNS, SHED, type ShedMark } from './conversation-types.js';
 
 // The field on a tool message that holds the data when its content is not the data
 // plus the tag; `null` — the tool said there is none.
@@ -70,11 +71,19 @@ export const callIdNote = (id: unknown): string => {
 // (a provider's ids are not unique across rounds) reads the latest result. Refused,
 // naming the id: nothing by that id, a call that failed or was declined, a result with
 // no data to pipe, one that is images and no text, one too large to have been kept, one
-// cut before it was kept.
+// cut before it was kept, and one the heavy window let go with no journal to read it
+// back from.
+//
+// The data of a call the heavy window shed (./heavy-window.ts) is READ BACK from the
+// journal through `journalRaw` — the `call` line keeps it whole — so the window costs the
+// session nothing and a later pipe still gets the bytes it asked for. `journalRaw` reads
+// one call's data from the conversation's journal; null when the journal has none to give
+// (no journal at all, a line written without the data), and absent where the caller keeps
+// no journal to read.
 export function findToolResult(
   history: ChatMessage[],
   ref: unknown,
-  { items = [], nameOf = (n: string) => n }: { items?: BulkyItem[]; nameOf?: (wire: string) => string } = {},
+  { items = [], nameOf = (n: string) => n, journalRaw }: { items?: BulkyItem[]; nameOf?: (wire: string) => string; journalRaw?: (id: string) => string | null } = {},
 ): FoundResult {
   const asked = typeof ref === 'string' ? ref.trim() : '';
   if (!asked) return { ok: false, error: 'empty — give the id of an earlier tool call' };
@@ -97,6 +106,14 @@ export function findToolResult(
     if (c) { wire = String(c.function?.name ?? 'tool'); break; }
   }
   const tool = nameOf(wire);
+  // A result the heavy window let go: the journal's copy pipes unchanged, and a journal
+  // with none says what is missing rather than piping nothing or something else.
+  const shed = m[SHED] as ShedMark | undefined;
+  if (typeof shed?.raw === 'number') {
+    const back = journalRaw?.(id);
+    if (typeof back === 'string') return { ok: true, id, tool, text: back };
+    return { ok: false, error: `the data of "${asked}" (${tool}) was let go — a live conversation keeps a result's data for the turn it arrived in and ${HEAVY_KEEP_TURNS} finished ones, and the journal has none of it to read back — call ${tool} again to pipe a fresh result` };
+  }
   const content = contentText(m.content);
   if (/^ERROR:/.test(content)) return { ok: false, error: `the call "${asked}" (${tool}) failed — it has no result to pipe` };
   if (/^DECLINED:/.test(content)) return { ok: false, error: `the call "${asked}" (${tool}) was declined — it has no result to pipe` };

@@ -14,6 +14,7 @@ import {
 import { retryWait } from './conversation-turn.js';
 import { SLEEPING_MAX } from './child-schedule.js';
 import { wholeOrDefault } from './rounds.js';
+import { historyKeepFrom } from './heavy-window.js';
 import { emptyProject } from './project-instructions.js';
 import type { RetryInfo } from './llm-retry.js';
 import { autoRestored } from './auto.js';
@@ -562,6 +563,12 @@ export function applySession(c: Conversation, s: Session, fingerprint: SessionFi
   c.prompts = s.prompts.slice();
   if (c.drawnRows) c.drawnRows = s.messages as ChatMsg[];
   c.setRows(s.messages as ChatMsg[]);
+  // The heavy window holds for a history read in as for one lived: data beside the text
+  // that is older than the newest kept turns is let go now, by the save's own turn rule
+  // (./heavy-window.ts `historyKeepFrom`). It is the live conversation's only cut after a
+  // restore until its next turn ends.
+  c.apiStarts = [];
+  c.shedHeavy(historyKeepFrom(c.api));
   // After the list is replaced, so the note the directory brings lands in it (said once
   // — a session that ends in the same note is left as it is). No note waits for a turn's
   // end: none runs.

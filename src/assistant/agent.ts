@@ -1027,10 +1027,18 @@ export async function agentChat(
     if (typeof h === 'function') { try { const got = h(); if (Array.isArray(got)) before = got as ChatMessage[]; } catch { /* the caller's trouble: fall back */ } }
     return [...before, ...current.slice(turnStart)];
   };
+  // Where a result the heavy window shed is read back from: the conversation's journal,
+  // whose `call` line keeps the data whole (src/assistant/tool-results.ts). A caller with
+  // no journal answers none.
+  const journalRaw = (id: string): string | null => {
+    const f = (toolCtx as { journalRaw?: unknown }).journalRaw;
+    if (typeof f !== 'function') return null;
+    try { const got = (f as (id: string) => unknown)(id); return typeof got === 'string' ? got : null; } catch { return null; }
+  };
   // What a tool's ctx carries: the caller's, less the history handed in for the
-  // lookup above and the daemon's loader facts read below — the host's own, not a
-  // tool's to read.
-  const { toolResultHistory: _history, daemonSkips: daemonSkipsIn, ...toolCtxForTools } = toolCtx as Record<string, unknown>;
+  // lookup above (and the journal it reads a shed result back from) and the daemon's
+  // loader facts read below — the host's own, not a tool's to read.
+  const { toolResultHistory: _history, journalRaw: _journalRaw, daemonSkips: daemonSkipsIn, ...toolCtxForTools } = toolCtx as Record<string, unknown>;
   const recallItems = () => { try { return (toolCtx as { recall?: RecallSource }).recall?.items() ?? []; } catch { return []; } };
   const say = (line: string) => { const f = (toolCtx as { pushLog?: unknown }).pushLog; if (typeof f === 'function') { try { (f as (l: string) => void)(line); } catch { /* the log's trouble */ } } };
   // The daemon's own loader facts (src/server/screen-broker.ts), carried on the host's
@@ -1373,7 +1381,7 @@ export async function agentChat(
         const inputArg = !notLoaded && !argsError && def?.resultInput && parsed[def.resultInput] != null ? def.resultInput : null;
         let input: Extract<FoundResult, { ok: true }> | null = null;
         if (inputArg) {
-          const found = findToolResult(resultHistory(), parsed[inputArg], { items: recallItems(), nameOf: (w) => realName.get(w) ?? w });
+          const found = findToolResult(resultHistory(), parsed[inputArg], { items: recallItems(), nameOf: (w) => realName.get(w) ?? w, journalRaw });
           if (found.ok) input = found;
           else argsError = `${tc.name}: ${inputArg} — ${found.error}`;
         }
