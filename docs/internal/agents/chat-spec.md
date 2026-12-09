@@ -767,8 +767,10 @@ that the window is gone.
     questions (typed, and `hostAsk` in its dim face); the newest one whose rows have
     left the top and whose topic still owns the rows on screen; any other topic
     (`!`-command, `bg`, `view`, `ask`) ends the caption and is met with silence; nothing
-    covers a topic's own first row. With no question above the viewport — the opening of
-    the conversation — no pin is painted.
+    covers a topic's own first row. The work of the question under way keeps the
+    caption — `ƒ`/`→` answers, `◆` deliveries and every `authored` row, `·` notes,
+    `btw` asides, `✎` change rows — never a topic of their own. With no question above
+    the viewport — the opening of the conversation — no pin is painted.
     Opening a block scrolls so its FIRST row lands right under the pinned question
     (never behind it — landing on its LAST line instead
     would show the end of the thing the person opened it to read, past where they
