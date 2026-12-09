@@ -47,7 +47,7 @@ describe('leak-counts', () => {
     expect(again.counts['test.rows']?.bytes).toBe(leakBytes([...map.values()]));
   });
 
-  test('a collection that dies stops being reported', () => {
+  test('a cleared collection keeps its counted entry and reports it empty', () => {
     process.env.FLOW_ASSIST_LEAK_COUNTS = '1';
     const doomed = new Map<number, string>([[1, 'x']]);
     leakTrack('test.doomed', doomed);
