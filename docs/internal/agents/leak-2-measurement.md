@@ -22,7 +22,10 @@ One heavy turn is `run_command` rounds in a conversation — each call prints
 item (a completion carrying evidence is what walks the journal), and a closing
 answer. The first turn is typed into the TUI's own field (`F`, then the prompt
 and Enter); the rest go over the wire (`send`), as the chat sends them. The
-driver answers the y/n each command parks (`answerConfirm`), as the person
+typed turn is REQUIRED — the driver fails the run when the keys do not reach
+the chat (`typed: true` in every recorded run below), because a run whose turn
+goes only over the wire measures a client that never opened a conversation.
+The driver answers the y/n each command parks (`answerConfirm`), as the person
 would. Turn boundaries are the daemon's own `turn-end` events.
 
 Both processes carry `FLOW_ASSIST_LEAK_COUNTS=1`; before and after the turns
@@ -55,16 +58,26 @@ the TUI that raised it — the rendezvous needs one state dir both sides resolve
 
 ## The runs
 
-Two runs, one heavy and one where the payload carrier is off (the sanctioned
-one-carrier-disabled run):
+Three runs. The **light** run shrinks the payload (200 B instead of 800 000)
+while every carrier stays on — it shows the walk's bytes following the output,
+not a carrier switched off. The **nowalk** run is the one-carrier-disabled run:
+the same heavy shape with `FLOW_ASSIST_LEAK_NO_JOURNAL_WALK=1`, the switch that
+makes the journal walk read its file on every call and keep no rows
+(`journalRowsTo` bypasses the cache).
 
-| | heavy | light |
-|---|---|---|
-| invocation | `--turns 2 --calls 25 --payload 800000` | `--turns 2 --calls 25 --payload 200` |
-| turns driven (typed + wire) | 3 | 3 |
-| model requests | 88 | 87 |
-| tool calls with data | 75 × 800 000 B | 75 × 200 B |
-| run directory | `/var/folders/…/leak-repro-heavy-bw0zil` | `/var/folders/…/leak-repro-light-IETGlO` |
+| | heavy | light | nowalk |
+|---|---|---|---|
+| invocation | `--turns 2 --calls 25 --payload 800000` | `--turns 2 --calls 25 --payload 200` | `--turns 2 --calls 25 --payload 800000 --no-journal-walk` |
+| typed turn | true | true | true |
+| turns driven (typed + wire) | 3 | 3 | 3 |
+| model requests | 88 | 87 | 88 |
+| command rounds scripted / completed in the journal | 75 / 58 | 75 / 75 | 75 / 65 |
+| run directory | `/var/folders/…/leak-repro-heavy-bw0zil` | `/var/folders/…/leak-repro-light-IETGlO` | `/var/folders/…/leak-repro-nowalk-VVJBcN` |
+
+"completed in the journal" counts `call` rows named `run_command` (plus 6–9
+`todo` calls per run); the gap is the conversations' AUTOMATIC COMPACTION
+attempts eating scripted rounds — see the reconciliation below. Every figure in
+this record is over what the journals record.
 
 Each run writes `readings.json` (both processes, before/after), four
 `.heapsnapshot` files and `analysis-{client,daemon}.txt` (the analyzer's full
@@ -80,11 +93,17 @@ below are the record.
 |---|---|---|---|---|---|---|---|
 | TUI client | heavy | 45.6 MiB | 62.8 MiB | 44.10 MiB / 104 843 nodes | 49.02 MiB / 111 284 nodes | 44.01 MiB | 48.58 MiB (+4.57) |
 | TUI client | light | 45.6 MiB | 67.3 MiB | 44.09 MiB | 49.25 MiB | 44.00 MiB | 49.06 MiB (+5.07) |
+| TUI client | nowalk | 45.6 MiB | 74.0 MiB | 44.11 MiB | 49.58 MiB | 44.01 MiB | 49.21 MiB (+5.19) |
 | daemon | heavy | 9.2 MiB | 108.8 MiB | 24.36 MiB / 82 146 nodes | 123.20 MiB / 94 006 nodes | 24.26 MiB | 29.76 MiB (+5.50) |
 | daemon | light | 9.2 MiB | 32.9 MiB | 24.34 MiB | 30.04 MiB | 24.24 MiB | 29.62 MiB (+5.38) |
+| daemon | nowalk | 9.2 MiB | 128.9 MiB | 24.36 MiB / 82 142 nodes | 31.98 MiB / 91 563 nodes | 24.26 MiB | 30.69 MiB (+6.43) |
 
 The two snapshots of every run differ measurably — both the node counts and
-both size sums move — which is the run's proof of life.
+both size sums move — which is the run's proof of life. `heapUsed` is the least
+of these numbers: it counts garbage no collection has taken yet and its
+after-value moves with collection timing (the nowalk daemon reads 128.9 MiB
+against 108.8 for the same work done); the self sums and the counted readings
+are the measure.
 
 `reachability` is the analyzer's walk from the snapshot's roots, following
 every edge kind: what a collection keeps — an upper bound for liveness as it
@@ -97,19 +116,24 @@ read it.
 
 ### Counted readings (the suspect maps, per collection)
 
-| collection | holder | heavy before → after | light before → after |
-|---|---|---|---|
-| `rowsById` (transcript mirror) | TUI client (SocketBrainClient) | 0 rows / 2 B → **124 rows / 238 480 B** (2 conversations) | 0 rows / 2 B → 158 rows / 52 177 B |
-| `draws` (kept draws, shares rows) | TUI client | 1 178 B → **56 255 B** (2 entries) | 1 178 B → 27 931 B |
-| `screens` (last screen per name) | TUI client | 0 entries → 0 entries | 0 entries → 0 entries |
-| `loadedCache` (assistant plugin UI) | TUI client | 1 entry / 629 B → 629 B | 629 B → 629 B |
-| `journalWalked` (journal walk cache) | daemon | — → **50 883 878 B** (606 rows, 2 files) | — → 156 169 B (323 rows, 2 files) |
-| `screens`/`draws` of the in-process door | daemon (LocalBrainClient) | 0 → 0 entries | 0 → 0 entries |
+| collection | holder | heavy before → after | light before → after | nowalk (walk off) |
+|---|---|---|---|---|
+| `rowsById` (transcript mirror) | TUI client (SocketBrainClient) | 0 rows / 2 B → **124 rows / 238 480 B** (2 conversations) | 0 rows / 2 B → 158 rows / 52 177 B | 0 rows → 138 rows / 266 546 B |
+| `draws` (kept draws, shares rows) | TUI client | 1 178 B → **56 255 B** (2 entries) | 1 178 B → 27 931 B | → 2 entries |
+| `screens` (last screen per name) | TUI client | 0 entries → 0 entries | 0 entries → 0 entries | 0 entries |
+| `loadedCache` (assistant plugin UI) | TUI client | 1 entry / 629 B → 629 B | 629 B → 629 B | 1 entry / 633 B |
+| `journalWalked` (journal walk cache) | daemon | — → **50 883 878 B** (606 rows, 2 files) | — → 156 169 B (323 rows, 2 files) | **absent — the map never fills (0 B kept)** |
+| `screens`/`draws` of the in-process door | daemon (LocalBrainClient) | 0 → 0 entries | 0 → 0 entries | 0 entries |
 
-The heavy figure for `journalWalked` is measured by walking the map's live
-values (JSON bytes of the rows it holds) — the walk cache's size follows the
-tool results' size, exactly: 800 000-byte results leave 50.9 MB in the cache,
-200-byte results leave 156 KB, the same number of turns and calls.
+The `journalWalked` figure is measured by walking the map's live values (JSON
+bytes of the rows it holds) — and the walk cache's size follows the output's
+size in the measured ratios: 46 400 000 characters of recorded output leave
+50 883 878 counted bytes in the heavy run (15 000 characters leave 156 169 in
+the light run), and the heavy count stands 311 bytes from the run's whole
+journal on disk (50 884 189 B) — the walk caches what the file holds. The
+nowalk run is the carrier switch: with the walk keeping nothing, the daemon's
+whole `«string»` growth falls from **+98 722 550 B** to **+2 997 218 B** and the
+payload strings' section of its analysis is empty.
 
 ### Retained size by constructor — the top of the growth (heavy run)
 
@@ -127,9 +151,11 @@ above) is nothing. `FunctionCodeBlock` +4 015 767, `Object` + 88 971.
 
 ### Top retainers and their paths (heavy run, daemon's after snapshot)
 
-The five largest new strings are five copies of the run's tool output
-(524 304 bytes each — one `head -c 800000` answer per line shown), and every
-one of them walks up the same way:
+The five largest new strings are the run's tool output — 524 304 bytes each:
+524 288 payload characters (two of the 262 144-character output chunks one
+`call-out` row carries, joined into one string somewhere between the stream and
+the record — the join site is not what this measurement pins) plus the string
+header. Every one of them walks up the same way:
 
 ```
 — string "0123456789abcdef\n…" (524 304 bytes)
@@ -150,26 +176,66 @@ piping), `content` (203, `Conversation` + message objects), `views` (121),
 (1, held by the module environment), `draws` (1, `LocalBrainClient`), and in
 the client `rowsById`/`rowsSeq`/`draws`/`screens` (1 each, `SocketBrainClient`).
 
+### The sizes reconcile — what each row holds (heavy run)
+
+The heavy run offered 75 command rounds of 800 000 bytes (60 000 000 in all).
+The journals record 58 completed commands (13 in the typed conversation, 45 in
+the wire one) plus 6 `todo` calls. The other rounds' calls never started, and
+the daemon's log says why: 21 of the run's 88 model requests were the
+conversations' AUTOMATIC COMPACTION attempts (`[compact] the automatic
+compaction failed … JSON Parse error: Unexpected identifier "data"`), each of
+which consumes a scripted round and cannot be answered by a tool call. The
+light run's history never grew enough to trigger compaction and all 75 of its
+commands completed; the nowalk run records 65.
+
+What the completed heavy-run calls leave behind, counted in the journal's own
+rows:
+
+- **46 400 000 characters in `call-out` rows** — one call's whole output as it
+  arrived, chunked at the stream's own cuts (one row up to 262 144 characters;
+  each call's chunks sum to its 800 000 exactly: 13 × 800 000 in one
+  conversation's journal, 45 × 800 000 in the other's).
+- **1 182 815 characters in `call` rows' `result`** — the framed text the tool
+  returned (the output's head, the exit line, ~20 400 a call), not the whole.
+  The `call` rows carry no `raw` field in this run: the whole output is in the
+  `call-out` rows already.
+- a few thousand in `start`/`confirm`/`answer`/`end` rows and the calls' args.
+
+JSON escaping adds about one byte per newline — the 46 400 000 output
+characters hold 2 729 411 newlines — so the walk cache's counted **50 883 878
+bytes** reads as 46 400 000 + 1 182 815 + 2 729 411 + the small rows and the
+JSON keys: within a percent of the count, and 311 bytes from the two journal
+files on disk (50 884 189 B). The ratio to the nominal 60 000 000 is 85%
+because 58 of 75 commands completed (77%): every figure here is over what the
+record holds.
+
 ### What the numbers say, in one line per holder
 
 1. **`journalWalked` (daemon) is the run's measured retainer**: the whole
-   walked rows of each journal file are kept in RAM per conversation — 50.9 MB
-   after three heavy turns here, and the journal's `call`/`call-out` rows carry
-   each tool result and its `raw` whole (that is the journal's own contract:
-   the call is recorded "before the cap and before any stub"). This is where
-   the payload strings live: `text` on the rows it walked. The design already
-   plans its bound — the measurement says the bound is worth its cost.
+   walked rows of each journal file are kept in RAM per conversation — 50 883 878
+   counted bytes after three heavy turns here, and the journal's `call-out`
+   rows carry each command's output whole (chunked at the stream's cuts, one
+   row up to 262 144 characters) while its `call` rows carry the framed result
+   (~20 400 characters a call; the rows' documented `raw` field is absent in
+   this run). This is where the payload strings live: `text` on the rows it
+   walked. The nowalk run turns the carrier off and the growth goes with it —
+   the daemon's `«string»` delta falls from +98.7 MB to +3.0 MB. The design
+   already plans this cache's bound — the measurement says the bound is worth
+   its cost.
 2. **The live transcript in the TUI client (`rowsById`) grows with the
    conversation and keeps whole what it mirrors** — 238 480 B across 124 rows
-   in three turns here, and the light run shows the payload share of it
+   in three turns here, and the light run shows the output share of it
    (52 177 B at 200-byte outputs vs 238 480 B at 800 000 — the display rows
    keep view data and call detail beside the text). `draws` shares those rows
    (56 255 B for 2 entries). Bounded by nothing today; the window the design
    decided goes here.
-3. **The model history's `raw` (`RAW_RESULT` on tool messages in
-   `Conversation.api`) and the journal's own copies of it are the payload
-   bytes' other seats** — the property scan finds `api`/`content`/`raw` on the
-   Conversation and the jump in the daemon's strings with the payload on.
+3. **The model history (`Conversation.api`) and the recall store are the
+   payload's other seats on the model side** — the property scan finds
+   `api`/`content`/`raw` on the Conversation. In these runs their share is
+   small: with the walk off the whole daemon's `«string»` growth is +3.0 MB
+   over 58–65 completed 800 000-byte calls (the bulky results go out as recall
+   stubs — the daemon logs `[recall] 2 bulky items now go as stubs`), so the
+   journal walk is where this workload's bytes sit.
 4. **`loadedCache`, the client's `screens` and the in-process door's `screens`
    and `draws` held nothing this run grows**: 629 B, 0 entries, 0 entries.
    They are cheap here and still worth the bounds the design assigns them —
@@ -198,6 +264,15 @@ thing this run cannot speak for: the gap between `heapUsed` and the snapshot's
 self sums (the heavy client reads 62.8 MiB against 49.02 MiB of node self
 sizes) is V8's own overhead and garbage the snapshot does not decide for us.
 
+The tool has a size limit of its own, and it falls exactly where the person
+would most want it: `loadSnapshot` reads and `JSON.parse`s the whole
+`.heapsnapshot` into one value, and the analyzer builds per-node maps over it.
+That is fine for the hundreds-of-megabyte snapshots of these runs and is not
+possible for a snapshot of the issue's ~16 GB client — multi-gigabyte JSON
+cannot be held that way. Reading that client's snapshot needs the analyzer to
+stream the `nodes`/`edges`/`strings` arrays (out of this task's scope), or the
+counted readings, which cost the measured process nothing.
+
 ## Where to look next (tasks 2 and 3)
 
 - `src/server/client.ts` — `rowsById`, `rowsSeq`, `draws`, `screens`
@@ -215,6 +290,7 @@ sizes) is V8's own overhead and garbage the snapshot does not decide for us.
 ```
 bun scripts/leak-repro.ts --tag heavy --turns 2 --calls 25 --payload 800000 --keep
 bun scripts/leak-repro.ts --tag light --turns 2 --calls 25 --payload 200 --keep
+bun scripts/leak-repro.ts --tag nowalk --turns 2 --calls 25 --payload 800000 --no-journal-walk --keep
 bun scripts/leak-repro.ts analyze <before.heapsnapshot> <after.heapsnapshot>
 ```
 
