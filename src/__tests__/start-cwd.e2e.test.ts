@@ -18,6 +18,11 @@ afterEach(() => { globalThis.fetch = realFetch; });
 
 const tmp = (p: string) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 const settleUntil = async (cond: () => boolean, ms = 3000) => settleUntilShared(cond, { ms });
+// Everything on screen as one line: the start-up note is a toast on the host's bottom
+// row, and on a host too narrow for it it wraps over its rows — one sentence to a test.
+const screenText = (frame: string) => frame.split('\n')
+  .map((l) => l.replace(/[╭-╯│]/g, ' ').trim())
+  .filter(Boolean).join(' ');
 
 test('started inside a root\'s repo: !pwd runs there, its AGENTS.md is picked up, and the session files under its mirror', async () => {
   const root = tmp('fa-start-root-');
@@ -60,10 +65,14 @@ test('started outside every root: the first one takes over, and the chat says so
   const root = tmp('fa-start-root-');
   const outside = tmp('fa-start-outside-');
   const model = new ScriptedModel();
-  const ui = await bootApp(model, 140, 32, undefined, { shell: { roots: [root] } }, { startDir: outside, toastMs: 10_000 });
+  // Docked on the right: a chat with the whole terminal covers the line a toast draws
+  // on, and the start-up note is a toast. The panel takes 45% of the width — 108
+  // columns, so the `! pwd` row (command, outcome and its whole directory) is one row
+  // of the chat — and the host keeps 132, where the note wraps and is read joined.
+  const ui = await bootApp(model, 240, 32, undefined, { shell: { roots: [root] }, plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 45 } } } }, { startDir: outside, toastMs: 10_000 });
   await ui.press('F');
-  await settleUntil(() => ui.backend.lastFrame.includes('outside shell.roots'));
-  expect(ui.backend.lastFrame).toContain('outside shell.roots');
+  await settleUntil(() => screenText(ui.backend.lastFrame).includes('outside shell.roots'));
+  expect(screenText(ui.backend.lastFrame)).toContain('outside shell.roots');
   await ui.type('!pwd');
   await ui.press('return');
   await settleUntil(() => /pwd · (?:✓|✗)/.test(ui.backend.lastFrame));
@@ -79,7 +88,9 @@ test('the start-up note repeats on every restart from outside the roots, but is 
   const root = tmp('fa-start-root-');
   const outside = tmp('fa-start-outside-');
   const sessDir = tmp('fa-start-sessions-');
-  const config = { shell: { roots: [root] }, sessions: { dir: sessDir } };
+  // Docked on the right: a chat with the whole terminal covers the line a toast draws
+  // on, and the start-up note is a toast.
+  const config = { shell: { roots: [root] }, sessions: { dir: sessDir }, plugins: { assistant: { mode: 'panel', panel: { side: 'right' } } } };
   const noteText = (m: { role: string; content: unknown }) => m.role === 'note' && String(m.content).includes('outside shell.roots');
 
   const model1 = new ScriptedModel();
@@ -87,7 +98,7 @@ test('the start-up note repeats on every restart from outside the roots, but is 
   const ui1 = await bootApp(model1, 140, 32, undefined, config, { startDir: outside });
   await ui1.press('F');
   await settle(6);
-  expect(ui1.backend.lastFrame).toContain('outside shell.roots'); // a toast — seen, not a chat row
+  expect(screenText(ui1.backend.lastFrame)).toContain('outside shell.roots'); // a toast — seen, not a chat row
   await ui1.type('question one');
   await ui1.press('return');
   await settle(20);
@@ -108,7 +119,7 @@ test('the start-up note repeats on every restart from outside the roots, but is 
   const ui2 = await bootApp(model2, 140, 32, undefined, config, { startDir: outside });
   await ui2.press('F');
   await settle(10);
-  expect(ui2.backend.lastFrame).toContain('outside shell.roots'); // said again — every launch
+  expect(screenText(ui2.backend.lastFrame)).toContain('outside shell.roots'); // said again — every launch
   await ui2.type('/resume 1');
   await ui2.press('return');
   await settle(6);
