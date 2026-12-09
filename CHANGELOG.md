@@ -5,6 +5,7 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **The pinned question follows the reading** — it names the question whose answer the visible rows are.
 - **`/cd` remembers where you have been.** Its Tab completion offers the directories
   this session's shell has visited — newest first, a dozen deep — above the listing's
   entries; the word finds one by its path, its `~`-form or its tail. The list rides the
