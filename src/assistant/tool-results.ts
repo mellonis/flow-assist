@@ -35,7 +35,9 @@ export const RAW_MAX = 1024 * 1024;
 // its text, so the note says that; data over `RAW_MAX` is not kept for piping, so the
 // note says so; a `recall` result pipes only (recalling a recall loops back to the same
 // cut), and so does any data past the recall ceiling (a recall of it would be cut again);
-// any other result's data is the `res` item hashed on it.
+// any other result's data is the `res` item hashed on it. The route is claimed by the bare
+// name `recall` — the core tool's identity — so a different tool registered under that
+// bare word would take the route without the ceiling's promise.
 export function cutRouteFor(tool: string, data: string | null): CutRoute {
   if (data === null) return { kind: 'no-data' };
   if (data.length > RAW_MAX) return { kind: 'omitted' };
