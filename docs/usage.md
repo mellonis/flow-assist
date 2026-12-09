@@ -1194,13 +1194,27 @@ Bulky things — an image, a `!command`'s output, a large tool result — are se
 model in full in the turn they arrive in, and later as a one-line stub naming an id
 (`[! brew update — exit 0 · 24s · 120 lines — recall("out:7d41e0aa")]`) that the
 assistant reads again with its `recall` tool when it needs the content; the screen and
-the session keep everything. Stubbing happens in batches, once the context passes
+the session keep everything.
+
+A tool result longer than `ai.toolResultMaxChars` (40 000, or a tool's own higher cap up
+to 200 000) is cut before it joins the conversation: the head is kept, a short tail too,
+and a note between them — `… [cut: 40000 of 91376 characters — the whole result is kept:
+recall("res:…") returns it for one turn, or pipe this call's data to a command
+(stdinFrom)]`. The note says how much is kept of how much and how to read the rest:
+`recall` of the `res:` id returns the tool's own data, never the cut copy, and piping the
+call's data hands a command that same data. Data over 1 MiB is not kept, and a tool that
+kept no data beside its text says so — either note says the rest is gone, so running the
+tool again is the way to it. `recall`'s own result is never re-cut at the default cap;
+past its 200 000-character ceiling it is cut like any result — the note names `stdinFrom`
+while its data fits in the 1 MiB the host keeps.
+
+Stubbing happens in batches, once the context passes
 `ai.recall.threshold` of the window the conversation measures against — half by default —
 or every ten turns (`ai.recall.everyTurns`), so the
 provider's prompt cache is missed rarely; `/context` says how many items are stubbed.
-One bound sits outside the batches: a tool result twice `ai.toolResultMaxChars` long is
-whole in the turn the call works in and a stub from the next turn on, instead of riding
-whole until a batch decides.
+One bound sits outside the batches: a tool result whose data is twice
+`ai.toolResultMaxChars` long is whole in the turn the call works in and a stub from the
+next turn on, instead of riding whole until a batch decides.
 `config set ai.recall.enabled false` sends everything in full every time.
 
 ## Compaction

@@ -360,10 +360,17 @@ past incident may motivate a rule; keep the rule, drop the incident.
   body" when it is empty, a time limit instead of a hung turn.
 - **A tool's result is what the model will tell the person.** A result over
   `ai.toolResultMaxChars` (40 000) is cut before it joins the history — head
-  90%, tail the rest, a `… [cut: …]` note the model reads in place of what was
-  cut; only what is SENT is capped. Data behind a framed result rides beside
-  as `raw` (never sent, what `stdinFrom` reads) and over `RAW_MAX` (1 MiB) is
-  not kept — piping it answers `too large to pipe`, never "call again".
+  90%, tail the rest, a `… [cut: N of M characters — …]` note naming how much is
+  kept of how much and the routes back: `recall("<res id>")` returns the kept
+  data, or pipe this call's data (`stdinFrom`); a result whose data is over
+  `RAW_MAX`, or whose tool kept none, says the rest is gone. Only what is SENT is
+  capped, and `recall`'s own result is never re-cut at the default cap; past its
+  ceiling the note names the pipe alone, since a recall of a recall would loop
+  back to the same cut. The data behind a cut or framed result rides beside as
+  `raw` (never sent, what `stdinFrom` reads) and over `RAW_MAX` (1 MiB) is not
+  kept — piping it answers `too large to pipe`, never "call again". A `res:` item
+  holds that data and is hashed on it (`resultData`), so `recall` brings back the
+  data, never the cut copy.
   **Every result the model reads ends with its call's id** (`[call id: …]`,
   `withCallId`), added on the way OUT only: the stored history, the trail and
   `raw` hold what the tool returned. It is the one name a call can be cited by —
@@ -392,15 +399,16 @@ past incident may motivate a rule; keep the rule, drop the incident.
   The person attaches; the model can never make the host read a file as an
   image.
 - **Bulky content is sent once, then as a stub the model recalls**
-  (`recall.ts`): an image, a `!`/`!!` output, a result over `ai.recall.minChars`
-  (4096) become stubs in BATCHES at the end of a turn (`decideBatch`: past
-  `ai.recall.threshold` (0.5) or every `ai.recall.everyTurns` (10) turns) —
-  replacing old content costs a prompt-cache miss, so between batches the
-  prefix is byte-stable. One bound sits outside the batches: a tool result at
-  or over twice `ai.toolResultMaxChars` is stubbed where it stands
-  (`EARLY_STUB_FACTOR`) — whole in its own call's turn, a stub on every request
-  after — and a batch has no say in it. `recall(id)` brings an item back for ONE
-  turn, beside its result — never back in place.
+  (`recall.ts`): an image, a `!`/`!!` output, a tool result whose data is over
+  `ai.recall.minChars` (4096) become stubs in BATCHES at the end of a turn
+  (`decideBatch`: past `ai.recall.threshold` (0.5) or every
+  `ai.recall.everyTurns` (10) turns) — replacing old content costs a
+  prompt-cache miss, so between batches the prefix is byte-stable. One bound sits
+  outside the batches: a tool result at or over twice `ai.toolResultMaxChars` is
+  stubbed where it stands (`EARLY_STUB_FACTOR`) — whole in its own call's turn, a
+  stub on every request after — and a batch has no say in it. An id is a hash of
+  what the item holds — a `res:` item the data its result kept. `recall(id)`
+  brings an item back for ONE turn, beside its result — never back in place.
 - **A request carries the core tools and an INDEX of the rest** (tools on
   demand): `tools_load`'s description is the index per group. The index does
   not change as tools load (a stable prefix) — only when the registry does. A

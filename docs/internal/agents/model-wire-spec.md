@@ -127,13 +127,16 @@
   on, as a one-line stub naming an id: `[! brew update — exit 0 · 24s · 120 lines —
   recall("out:7d41e0aa")]`, `[image shot.png · 3384×2078 — recall("img:3f9a2c1b")]`,
   `[read_file src/app.ts — 412 lines — recall("res:c02b9f15")]`. An id is
-  `<kind>:<first 8 hex of sha256>` of the content (an image's the sha256 its ref
-  carries), so it survives `/compact`, `/resume` and deletions, identical content
-  shares one id and one stored item, and `recall` takes any unique prefix or the hash
+  `<kind>:<first 8 hex of sha256>` of what the item holds — an image's the sha256
+  its ref carries, an `out:` item's its output, a `res:` item's the DATA its tool
+  result kept (`resultData`, `src/assistant/tool-results.ts`) — so it survives
+  `/compact`, `/resume` and deletions, identical content (for a `res:` item, the
+  same data) shares one id and one stored item, and `recall` takes any unique prefix or the hash
   alone (an ambiguous one answers with the candidates). **What the host keeps never
   changes shape**: the conversation's `api` and the session hold the full content; the stubs are
   applied on the way OUT — the conversation's `sentHistory()`, `applyRecall` over
-  `apiHistory`'s output, matched by content hash — for the request, the context meter
+  `apiHistory`'s output, a `res` item matched by the hash of the message's content
+  (`contentHash`/`contentChars`, since the request carries no `raw`) — for the request, the context meter
   (a stubbed item counts as its stub) and `/compact` alike. Which items are stubbed is
   conversation state, the conversation's `recall` (`RecallState`: the ids, this turn's recalls, turns
   since the last batch), saved as the session's `recall`, reset by `/clear`, never
@@ -155,9 +158,14 @@
   place.** The tool reads the conversation's items through `ctx.recall`
   (`RecallSource`: `items`, `resolveImage`, `onRecalled` — supplied by the chat; a
   background task and the one-shot prompt have none and the tool says so). Text comes
-  back whole as `[recalled out:… — N lines]\n<content>` (a result with its own `OK:`
-  tag, as the history holds it); its stub, when that result is itself stubbed later,
-  points back at the item recalled. An image goes through `ctx.attachImage({ ref, url
+  back whole as `[recalled out:… — N lines]\n<content>`; for a `res:` item the
+  content is the DATA its tool result kept — the tool's return, no `OK:` tag and no
+  cut note, never the cut copy the history holds. Its stub, when that result is itself
+  stubbed later, points back at the item recalled. A result past the ceiling is cut by
+  the same path — the pipe note alone while its data fits in `RAW_MAX`, since recalling
+  a recall loops back to the same cut — so a result whose data is kept still pipes as
+  `raw`; the `recall` def declares `maxResultChars: TOOL_RESULT_MAX_CHARS_CEILING`, so
+  it is never re-cut at the conversation's default cap. An image goes through `ctx.attachImage({ ref, url
   })` (`agentChat` gives every call one): the tool result keeps the REF (`images`,
   never bytes — the session stays base64-free), the turn keeps the `data:` URL, and
   `withAttachedImages` puts the image on the round's copy of that tool message as
@@ -331,9 +339,13 @@
   it, and the model would misread a transition title
   next to an issue key for the issue's own status. The cut keeps the head (90% of the
   cap) and a short tail (the rest), with a note between them the model reads in place
-  of what was cut: `… [cut: <N> characters in all — ask the tool for less: filters, a
-  limit, one item]` — the note rides outside the cap, so the caller gets at most the
-  cap plus the note. Only what is SENT is capped: a view (`ctx.liveView`/
+  of what was cut: `… [cut: <kept> of <total> characters — <route>]` — the note rides
+  outside the cap, so the caller gets at most the cap plus the note. Its route is one
+  of four, `cutRouteFor(tool, data)` (`CutRoute`): `omitted` when the data is over
+  `RAW_MAX` (it is not kept); `no-data` when the tool kept no data beside its text;
+  the pipe note alone for a `recall` result (recalling a recall loops back to the same
+  cut); and otherwise `recall("<res id>")`, with pipe as the second way.
+  Only what is SENT is capped: a view (`ctx.liveView`/
   `reportView`), the tool trail and `ctx.reportChange`'s diff are display and
   untouched — `run.detail` (the trail's, the log's, the session's) keeps the result
   whole — and so does the tool message itself when its content is not the data plus the
@@ -351,6 +363,10 @@
   raise its OWN cap — for one whose result is large and worth the tokens — clamped to
   a hard ceiling (200000) so a plugin cannot flood the history by declaring a bigger
   number; it is stripped before the def reaches the wire, like `write`/`run`.
+  `recall` declares the ceiling itself, so a recalled item is never re-cut at the
+  conversation's default cap; above it the result is cut by the same path — the pipe
+  note while its data fits in `RAW_MAX`, the omitted one past it — and kept data still
+  rides as `raw` for `stdinFrom`.
   `run_command` already keeps only the tail of its own output (`shell.maxChars`,
   default 20000) before this cap ever sees it, so the smaller of the two numbers
   wins without either needing to know about the other. `services.chatLLM` — the
