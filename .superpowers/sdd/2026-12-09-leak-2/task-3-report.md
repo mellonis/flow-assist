@@ -65,7 +65,10 @@ documents.
 - `SCREENS_OVERFLOW = 64` (names).
 - `pruneScreens()` keeps every name a live conversation answers to as a screen id — the
   pinned id, its `sessionId` and its process key, the same three `screenItems` reads —
-  plus the newest 64 names no live conversation holds; the oldest of those goes first.
+  plus the 64 names that left most recently; the name that left longest ago goes first.
+  An upload touches its own key, and `unwatch` re-seats the leaving conversation's screens
+  at the newest end before the drop, so the order is last use and last leave, never first
+  upload.
 - Called from `setScreen` (the only way the map grows) and from `unwatch` (the client's
   close path: the registry's `closed` event reaches it through the watch, and `sync`
   reaches it for a conversation closed before it was watched). The parked-session screen
@@ -92,8 +95,9 @@ documents.
 | 3 | `a shed call older than the walk's tail still pipes its raw whole` | a shed call outside the tail pipes its `raw` from the journal file intact (Review Focus 1 × the tail) |
 | 4 | `the uploaded screens keep the live names and SCREENS_OVERFLOW of the left ones` | `SCREENS_OVERFLOW = 64`; 100 left names → the newest 64 kept, the oldest gone; the live one kept |
 | 5 | `a closed conversation keeps its screen within the overflow, and a reopen uploads again` | close → the screen is an overflow name; reopen under the same name reads it; the next upload reaches the request (Review Focus 5) |
-| 6 | `the loaded-list projection keeps an entry per conversation the brain lists` | `LOADED_CACHE_OVERFLOW = 0` and the prune's rule |
-| 7 | `a closed conversation leaves the loaded-list projection` | the real app: `/new` twice, the counted reading shows one entry, never two or three (Review Focus 5) |
+| 6 | `the screens of the sessions that left last outlive the ones that left first` | the overflow orders by when a session left, never by first upload: the screen uploaded first and left last survives |
+| 7 | `the loaded-list projection keeps an entry per conversation the brain lists` | `LOADED_CACHE_OVERFLOW = 0` and the prune's rule |
+| 8 | `a closed conversation leaves the loaded-list projection` | the real app: `/new` twice, the counted reading shows one entry, never two or three (Review Focus 5) |
 
 ### Failing before the fix (evidence each pin bites)
 
@@ -132,7 +136,7 @@ error: settleUntil: the condition never held in 400 settles: the left conversati
 
 ```
 $ bun test ./src/__tests__/memory-bounds.rig.test.ts
-7 pass, 0 fail, 25 expect() calls — Ran 7 tests across 1 file.
+8 pass, 0 fail, 30 expect() calls — Ran 8 tests across 1 file.
 
 $ bun run typecheck
 $ tsc --noEmit && bun run typecheck:tests   (clean)
@@ -211,3 +215,69 @@ $ bun test ./src/__tests__/plugin-chat-command.e2e.test.ts
    before-ones. A crude expectation from the constants: with the heavy run's two journal
    files the walk now holds ≤ 8 MiB each (≤ 16 MiB total) against the measured
    50 883 878 B, and stays flat however many turns follow.
+
+## Fix round 1/5 (full-gate review)
+
+The review's verdict: spec ✅, quality approved, with 1 Important and 2 convention fixes.
+`JOURNAL_WALK_MAX_BYTES` is blessed and stays.
+
+### Important — `pruneScreens` dropped by first upload, not by when the name left
+
+`Map.set` on an existing key keeps its insertion order, so `screens`' order was the FIRST
+upload: a conversation open since the start held the oldest slot among the left names and
+its screen went first after its close — while the constant's doc promises "the person's
+last few sessions", the ones a reopen is likeliest to read.
+
+Fix, in two places:
+
+- `setScreen` touches its key (`delete` then `set`): an upload is a use, so a live
+  conversation's screen is ordered by last use.
+- `unwatch` re-seats the leaving conversation's screens at the newest end (the names it
+  answered to are collected before `ids.delete(c)`) and then prunes: the overflow orders
+  by when a session LEFT, which is what a reopen reads.
+
+Covering test — `the screens of the sessions that left last outlive the ones that left
+first`: three screens uploaded `x, y, z` and left `y, z, x` with the overflow full; `x`
+must survive and the longest-gone name must not. With the `unwatch` re-seat removed it
+fails on `x` (the upload touch alone is not enough — the review's point):
+
+```
+$ bun test ./src/__tests__/memory-bounds.rig.test.ts -t "left last"
+error: expect(received).toBe(expected)
+Expected: 1
+Received: 0
+(fail) the screens of the sessions that left last outlive the ones that left first
+```
+
+Green with both parts:
+
+```
+$ bun test ./src/__tests__/memory-bounds.rig.test.ts
+8 pass, 0 fail, 30 expect() calls — Ran 8 tests across 1 file.
+```
+
+### Convention 1 — no issue numbers in code comments
+
+The rig test's header cited `(issue #166)`; it now cites the durable page
+`docs/internal/agents/leak-2-measurement.md` instead. A scan of every file this round
+touches finds no `#NNN` and no `issue #`.
+
+### Convention 2 — a comment states the rule, never the history
+
+`JOURNAL_WALK_MAX_BYTES`'s comment narrated what three heavy turns once held, and the
+`JOURNAL_WALK_TAIL` block above said "was the measured retainer". Both now state the rule
+in the present: a session left open all day appends without bound, so the walk keeps a
+tail; a row count is not a byte bound (one `call-out` row carries up to `JOURNAL_LINE_MAX`),
+so the tail is bounded in bytes too — the size the measurement reads it in, with the doc
+link carrying the numbers.
+
+### Round re-runs
+
+```
+$ bun run typecheck                                     clean
+$ bun test ./src/__tests__/memory-bounds.rig.test.ts     8 pass, 0 fail
+$ bun test ./src/server                                196 pass, 0 fail
+$ bun test ./src/assistant                            1358 pass, 0 fail
+$ bun test ./src/plugins                                 2 pass, 0 fail
+$ bun test ./src/__tests__/brain-daemon.rig.test.ts     87 pass, 0 fail
+```
