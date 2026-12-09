@@ -119,8 +119,9 @@ test('a record body taller than the chat: a click opens the rows inline, no page
   const at = rows.findIndex((r) => r.includes('seq 1 200 ·'));
   expect(at).toBeGreaterThan(-1);
   expect(rows.slice(at + 1).some((r) => /│ \d/.test(r))).toBe(true);
-  // The eye lands the record's first row under the pinned question.
-  const pin = rows.findIndex((r) => r.includes('❯ and remark on it'));
+  // The eye lands the record's first row under the pinned question — the question the
+  // record belongs to, whose rows have all left the top.
+  const pin = rows.findIndex((r) => r.includes('❯ count'));
   expect(pin).toBeGreaterThanOrEqual(0);
   expect(rows[pin + 1]).toContain('seq 1 200 ·');
   ui.app.unmount();
