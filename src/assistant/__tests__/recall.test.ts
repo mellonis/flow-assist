@@ -9,10 +9,11 @@ import { apiHistory } from '../agent';
 import type { ImageRef } from '../images';
 import {
   EARLY_STUB_FACTOR, RECALL_DEFAULTS, applyRecall, bulkyItems, createRecallState, decideBatch, earlyStubBound, findItem, hashOf, isStubbed, itemId,
-  recallLimits, recallLine, recallResult, saveRecallState,
+  recallLimits, recallLine, recallResult, saveRecallState, type BulkyItem,
 } from '../recall';
-import { TOOL_RESULT_MAX_CHARS_DEFAULT } from '../tool-result-cap';
-import { resultData } from '../tool-results';
+import { TOOL_RESULT_MAX_CHARS_CEILING, TOOL_RESULT_MAX_CHARS_DEFAULT, capToolResult, resolveToolResultCap } from '../tool-result-cap';
+import { cutRouteFor, resultData } from '../tool-results';
+import { coreTools } from '../../loader/tools-core';
 
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 const image = (over: Partial<ImageRef> = {}): ImageRef => ({ n: 1, name: 'shot.png', path: '/tmp/shot.png', sha256: 'a'.repeat(64), mime: 'image/png', bytes: 100, width: 3384, height: 2078, ...over });
@@ -264,7 +265,9 @@ describe('a cut result holds its data', () => {
   const meta = { command: 'ls', outcome: 'exit 0', ms: 100, lines: 2 };
 
   test('a recalled cut result comes back whole — the data, no tag, no cut note', () => {
-    expect(recallResult(item, {}).text).toBe(`[recalled ${item.id} — ${item.lines} lines]\n${data}`);
+    const recalled = recallResult(item, {});
+    if (!recalled.ok) throw new Error(recalled.error);
+    expect(recalled.text).toBe(`[recalled ${item.id} — ${item.lines} lines]\n${data}`);
   });
 
   test('applyRecall stubs a cut result through the real path — `apiHistory(h)` (no raw) then applyRecall', () => {
@@ -280,4 +283,32 @@ describe('a cut result holds its data', () => {
     const [sh] = bulkyItems([{ role: 'shell', content: out, shell: meta }], 10, resultData);
     expect(sh!.id).toBe(`out:${hashOf(out).slice(0, 8)}`);
   });
+});
+
+// ─── The recall tool's own result ─────────────────────────────────────────────
+// The tool's result is the recalled item's data, so the def declares the ceiling
+// and a recalled item is never re-cut at the conversation's cap; over the ceiling
+// the cut's note says pipe, and the result's own stub points back at the item.
+
+test('the recall def declares the ceiling — a recalled item is never re-cut at the default cap', () => {
+  const def = coreTools({}).tools.find((t) => t.function.name === 'recall')!;
+  expect(def.maxResultChars).toBe(TOOL_RESULT_MAX_CHARS_CEILING);
+  expect(resolveToolResultCap(TOOL_RESULT_MAX_CHARS_DEFAULT, def.maxResultChars)).toBe(200_000);
+});
+
+test('a recall result over the ceiling is cut with the pipe note, and its stub names the recalled item', () => {
+  const call = (cid: string, name: string): ChatMessage =>
+    ({ role: 'assistant', content: null, tool_calls: [{ id: cid, type: 'function', function: { name, arguments: '{"id":"x"}' } }] });
+  const data = 'y'.repeat(250_000);
+  const hash = hashOf(data);
+  const id = itemId('res', hash);
+  const item: BulkyItem = { id, hash, kind: 'res', stub: '', chars: data.length, lines: 1, content: data, callId: 'c1' };
+  const recalled = recallResult(item, {});
+  if (!recalled.ok) throw new Error(recalled.error);
+  const returned = recalled.text; // `[recalled res:… — 1 lines]\n` + the data
+  const cut = capToolResult(`OK: ${returned}`, TOOL_RESULT_MAX_CHARS_CEILING, cutRouteFor('recall', returned));
+  expect(cut).toContain('the whole text is kept: pipe this call\'s data');
+  expect(cut).not.toContain('recall(');
+  const [itsItem] = bulkyItems([call('c2', 'recall'), { role: 'tool', tool_call_id: 'c2', content: cut, raw: returned }], 4096, resultData);
+  expect(itsItem!.stub).toContain(`recall("${id}")`); // back at the recalled item
 });

@@ -632,6 +632,8 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         description: 'Read again a bulky item the conversation shows as a stub — an image the person attached (sent to you again as an image), the output of a command the person ran (`! …`), or a large tool result. A stub names the item\'s id, e.g. [! brew update — exit 0 · 24.7 s · 120 lines — recall("out:7d41e0aa")]; pass that id (a unique prefix is enough). The item comes back whole for THIS turn only — call again in a later turn if it is needed again. Nothing else is recalled: content that was never stubbed is already in the conversation.',
         parameters: { type: 'object', properties: { id: { type: 'string', description: 'The id from the stub — "img:…", "out:…" or "res:…" — or a unique prefix of it.' } }, required: ['id'] },
       },
+      // Its result is the recalled item's data — up to the ceiling — so it is never re-cut at the conversation's cap.
+      maxResultChars: TOOL_RESULT_MAX_CHARS_CEILING,
     },
   // With `ai.recall.enabled` false nothing is ever stubbed, so `recall` could only ever
   // answer "already in the conversation" — a tool that can never work is not offered.
