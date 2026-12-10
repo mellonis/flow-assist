@@ -763,10 +763,24 @@ that the window is gone.
   (`onMetrics`) through `onViewport`, and the chat asks `chatRows(...)` — cached per
   message — which row carries which `fold` id. The pinned question is painted over
   the top row, so a click there is the pin's and not the row beneath it.
-  - **Where the eye is left.** The pin captions the rows on screen: it names the newest
-    question whose first row is entirely above the viewport top (the question whose
-    answer the visible rows are). With no question above the viewport — the opening of
-    the conversation — or with the top row a question's own row, no pin is painted.
+  - **Where the eye is left.** The pin captions the rows on screen. Its candidates are
+    picked by role, never by glyph: the person's typed question (`user`, un-authored)
+    and a `hostAsk` line (its dim `❯ `) — an aside's (`btw`) `❯` question draws the
+    prompt face and is never the pin. It is the newest candidate whose own first row is
+    above the viewport top. The caption holds until any other topic's first row reaches
+    the TOP row — below the eye, another topic's rows are still the question's — and at
+    the top row it is met with silence: nothing over wrong words, and no pin over a
+    topic's first row, which captions itself. A topic start is the person's act family
+    and nothing else: a typed question or `hostAsk` (`user`, un-authored), a typed
+    `!`/`‼` command (`shell`), a `bg` job, an `ask`. A confirmed `view` command block
+    is the topic's work and keeps the caption — the model's run the person confirmed,
+    no ground of its own — its record lines included, folded to a stretch summary or
+    open. The rest of the topic's work keeps it too — `ƒ`/`→` answer rows, `authored`
+    `◆` rows (a delivery: another agent's words), `·` notes, a `btw` pair (its question
+    and answer rows), `✎` change rows — never a topic of its own. Gutter glyphs are a family vocabulary, not the pin's
+    key: a job's own `◆` is a topic's first row and ends the caption, a delivery's `◆`
+    is the topic's work and keeps it. With no question above the viewport — the opening
+    of the conversation — no pin is painted.
     Opening a block scrolls so its FIRST row lands right under the pinned question
     (never behind it — landing on its LAST line instead
     would show the end of the thing the person opened it to read, past where they

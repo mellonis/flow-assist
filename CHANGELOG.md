@@ -5,6 +5,8 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **The pinned question shows only `❯`** — silent over a command's output instead of
+  captioning it with an older question.
 - **An MCP server can cap its tools' results.**
   `plugins.mcp.servers.<name>.maxResultChars` sets a result cap for that server's
   tools and `tools.<tool>.maxResultChars` for one tool, in characters: a tool's own
