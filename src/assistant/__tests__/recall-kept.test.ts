@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { hashOf, itemId } from '../recall';
-import { keptOutputItems, keptResultItems } from '../recall-kept';
+import type { ImageRef } from '../images';
+import { hashOf, imageStub, itemId } from '../recall';
+import { keptImageItems, keptOutputItems, keptResultItems } from '../recall-kept';
 import { SKILL_TOOL } from '../skill-file';
 
 describe('keptResultItems', () => {
@@ -91,5 +92,26 @@ describe('keptOutputItems', () => {
     const items = keptOutputItems(rows, null);
     expect(items).toHaveLength(1);
     expect(items[0]!.content).toBe('x');
+  });
+});
+
+describe('keptImageItems', () => {
+  const ref = (sha: string, name = 'shot.png'): ImageRef =>
+    ({ n: 0, name, path: `/tmp/${name}`, sha256: sha, mime: 'image/png', bytes: 12 });
+
+  test('a ref becomes an img item keyed by its sha, with the stub imageStub makes', () => {
+    const refA = ref('a'.repeat(64));
+    const [item] = keptImageItems([refA]);
+    expect(item).toEqual({ id: itemId('img', refA.sha256), hash: refA.sha256, kind: 'img', stub: imageStub(refA), chars: 0, lines: 0, ref: refA });
+    expect(item!.id).toBe(`img:${'a'.repeat(8)}`);
+  });
+
+  test('the same image from two sources is one item, named by the first ref', () => {
+    const sha = 'b'.repeat(64);
+    const first = ref(sha, 'a.png'), second = ref(sha, 'b.png');
+    const items = keptImageItems([first, first, second]);
+    expect(items).toHaveLength(1);
+    expect(items[0]!.ref).toBe(first);
+    expect(keptImageItems([])).toEqual([]);
   });
 });

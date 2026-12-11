@@ -14,9 +14,16 @@
 // `shell-out` chunks and named by the id its `shell-end` recorded, which hashes the
 // message the run pushed. A run that recorded no id pushed no message.
 //
+// An `img:` item is an image the host still holds a file for — one the person attached,
+// one a tool returned, or a store file read back as a ref. The ref is what `recall`
+// resolves again: the file is read on the way out and checked against its hash, so an
+// item whose file is gone answers as gone. The same image reached by a session's map and
+// by the store is one item.
+//
 // Pure: the caller hands the rows in, and owns them (`rowOwned`).
+import type { ImageRef } from './images.js';
 import type { JournalEvent } from './journal.js';
-import { countLines, hashOf, itemId, resultStub, shellStub, type BulkyItem, type ShellMeta } from './recall.js';
+import { countLines, hashOf, imageStub, itemId, resultStub, shellStub, type BulkyItem, type ShellMeta } from './recall.js';
 import { SKILL_TOOL } from './skill-file.js';
 import { rowOwned, type JournalOwn } from './tool-results.js';
 
@@ -95,6 +102,20 @@ export function keptOutputItems(rows: readonly JournalEvent[], own: JournalOwn |
       }
       run = null;
     }
+  }
+  return [...out.values()];
+}
+
+// One `img` item per image ref, named by its sha256: the stub `imageStub` makes from the
+// ref, no text of its own (`chars`/`lines` 0 — an image is billed by its pixels, not its
+// bytes). A ref without a hash names no item; the first ref of an id is the one kept.
+export function keptImageItems(refs: readonly ImageRef[]): BulkyItem[] {
+  const out = new Map<string, BulkyItem>();
+  for (const ref of refs) {
+    if (!ref || typeof ref.sha256 !== 'string') continue;
+    const id = itemId('img', ref.sha256);
+    if (out.has(id)) continue;
+    out.set(id, { id, hash: ref.sha256, kind: 'img', stub: imageStub(ref), chars: 0, lines: 0, ref });
   }
   return [...out.values()];
 }

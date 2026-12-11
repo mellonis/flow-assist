@@ -6,7 +6,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { IMAGE_DEFAULTS, sha256, type ImageLimits } from '../images';
-import { IMAGE_STORE_KEEP, acceptToolImages, imageMark, markText, pruneImageStore, toolImageResult } from '../tool-images';
+import { itemId } from '../recall';
+import { keptImageItems } from '../recall-kept';
+import { IMAGE_STORE_KEEP, acceptToolImages, imageMark, imageStoreDir, markText, pruneImageStore, storedImageRefs, toolImageResult } from '../tool-images';
 import { png, jpeg } from '../../__tests__/helpers/image-fixtures';
 
 const limits: ImageLimits = { ...IMAGE_DEFAULTS };
@@ -111,6 +113,27 @@ test('the store is bounded: past the keep count the oldest files go, and only im
   expect(left).toContain(`${'0'.repeat(60)}0003.png`);
   // A directory that does not exist is nothing to prune.
   expect(() => pruneImageStore(path.join(dir, 'nope'))).not.toThrow();
+});
+
+test('the store reads back as refs, one img item per file keyed by the sha its name carries', () => {
+  const data = png(2, 2, 9);
+  const sha = sha256(data);
+  const dir = imageStoreDir();
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, `${sha}.png`);
+  fs.writeFileSync(file, data, { mode: 0o600 });
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'not the store\'s');
+  try {
+    const ref = storedImageRefs().find((r) => r.sha256 === sha);
+    expect(ref).toEqual({ n: 0, name: `${sha}.png`, path: fs.realpathSync(file), sha256: sha, mime: 'image/png', bytes: data.length });
+    const item = keptImageItems(storedImageRefs()).find((i) => i.id === itemId('img', sha));
+    expect(item).toMatchObject({ kind: 'img', hash: sha, ref: expect.objectContaining({ sha256: sha, name: `${sha}.png`, path: fs.realpathSync(file) }) });
+    // Only the store's own names are read — a stray file in the directory is not an image.
+    expect(storedImageRefs().some((r) => r.name === 'notes.txt')).toBe(false);
+  } finally {
+    fs.rmSync(file, { force: true });
+    fs.rmSync(path.join(dir, 'notes.txt'), { force: true });
+  }
 });
 
 test('the mark is one row: the glyph, the name and the size when known', () => {

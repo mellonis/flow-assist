@@ -61,6 +61,7 @@ export function isImageMark(v: unknown): v is ImageMark {
 // ─── The store ────────────────────────────────────────────────────────────────
 export const IMAGE_STORE_KEEP = 200;
 const EXT: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
+const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 const STORED = /^[0-9a-f]{64}\.(png|jpg|gif|webp)$/;
 
 // Where returned images live. Resolved on every call: under `bun test` the state dir
@@ -78,6 +79,30 @@ export function pruneImageStore(dir: string, keep = IMAGE_STORE_KEEP): void {
   for (const { name } of dated.slice(0, Math.max(0, dated.length - keep))) {
     try { fs.unlinkSync(path.join(dir, name)); } catch { /* gone already, or not ours to remove */ }
   }
+}
+
+// What the store holds, read back as refs: one per file, named by the sha256 its name
+// carries, typed by its extension, sized by its bytes, at the file's real path. Nothing
+// more is claimed here — no `[Image #N]` token (`n` 0) and no dimensions; the reader of
+// the file checks it against the hash. Names that are not the store's own are left out,
+// and a store that cannot be read holds nothing. Resolved on every call.
+export function storedImageRefs(): ImageRef[] {
+  const dir = imageStoreDir();
+  let names: string[];
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  const out: ImageRef[] = [];
+  for (const name of names.sort()) {
+    if (!STORED.test(name)) continue;
+    let real: string;
+    let bytes: number;
+    try {
+      real = fs.realpathSync(path.join(dir, name));
+      bytes = fs.statSync(real).size;
+    } catch { continue; } // pruned or replaced between the listing and the read
+    const ext = name.slice(name.lastIndexOf('.') + 1);
+    out.push({ n: 0, name, path: real, sha256: name.slice(0, name.length - ext.length - 1), mime: MIME[ext] ?? 'application/octet-stream', bytes });
+  }
+  return out;
 }
 
 // Writes `data` as `<dir>/<hash>.<ext>` unless that file is there already (content-
