@@ -753,6 +753,87 @@ test("a question's rows are counted exactly: at pendingChatRows height the block
   handle.unmount();
 });
 
+// The attachment panel under the field: the files the `[Image #N]` tokens in the draft
+// name, one line while it is closed, one row per file while it is open. The names come
+// as the row builder draws them (`views/attach-panel.ts`) — the frame draws the spans.
+const attachBriefs = [
+  { n: 1, name: 'shot.png', width: 1000, height: 750 },
+  { n: 2, name: 'error.png' },
+];
+const attachChat = { input: '[Image #1] [Image #2] look', imageBriefs: attachBriefs, attachKey: '^t' };
+
+test('the line under the field names the files being sent', async () => {
+  const backend = new TestBackend(80, 24);
+  const handle = await render(h(renderChatModal, { ...baseChat, messages: [], ...attachChat }), backend);
+  expect(backend.lastFrame).toContain('▣ 2 — #1 shot.png, #2 error.png   ^t more');
+  handle.unmount();
+});
+
+test('an open panel spells the tokens and drops the summary', async () => {
+  const backend = new TestBackend(80, 24);
+  const handle = await render(h(renderChatModal, { ...baseChat, messages: [], ...attachChat, attachOpen: true }), backend);
+  expect(backend.lastFrame).toContain('▣ [Image #1] shot.png · 1000×750   ^t less');
+  expect(backend.lastFrame).toContain('▣ [Image #2] error.png');
+  expect(backend.lastFrame).not.toContain('▣ 2 —');
+  handle.unmount();
+});
+
+test('no attachment — no panel', async () => {
+  const backend = new TestBackend(80, 24);
+  const handle = await render(h(renderChatModal, { ...baseChat, messages: [], ...attachChat, input: 'hello' }), backend);
+  expect(backend.lastFrame).not.toContain('▣');
+  handle.unmount();
+});
+
+test("a confirm stands in the field's place and no panel is drawn", async () => {
+  const backend = new TestBackend(80, 24);
+  const handle = await render(h(renderChatModal, {
+    ...baseChat, messages: [], ...attachChat,
+    pendingConfirm: { name: 'write_file', args: '{"path":"a.ts"}' },
+  }), backend);
+  expect(backend.lastFrame).not.toContain('▣');
+  handle.unmount();
+});
+
+test('a brief-less token is not named', async () => {
+  const backend = new TestBackend(80, 24);
+  const handle = await render(h(renderChatModal, { ...baseChat, messages: [], ...attachChat, input: '[Image #9]' }), backend);
+  expect(backend.lastFrame).not.toContain('▣');
+  handle.unmount();
+});
+
+// The panel's rows are reserved where the field's rows are, so on a short box the plan
+// is what gives way — a panel row and the hint are never clipped out of the frame.
+test('the plan gives way before the panel is clipped', async () => {
+  const draw = async (height: number) => {
+    const backend = new TestBackend(80, height);
+    const handle = await render(h(renderChatModal, {
+      ...baseChat, width: 80, height, messages: [], ...attachChat, attachOpen: true,
+      todo: [{ id: 't1', text: 'write it', status: 'pending' }],
+    }), backend);
+    const frame = backend.lastFrame;
+    handle.unmount();
+    return frame;
+  };
+  let full = 0;
+  for (let height = 5; height < 30 && !full; height++) {
+    if ((await draw(height)).includes('▾ plan')) full = height;
+  }
+  expect(full).toBeGreaterThan(0); // the whole plan fits somewhere
+  // One row less: the plan is one line, and the panel's rows and the hint's keys are
+  // both still in the frame.
+  const oneLess = await draw(full - 1);
+  expect(oneLess).toContain('▸ plan');
+  expect(oneLess).toContain('▣ [Image #1]');
+  expect(oneLess).toContain('▣ [Image #2]');
+  expect(oneLess).toContain('history');
+  // At the height found the plan is whole and the panel still stands under the field.
+  const atFull = await draw(full);
+  expect(atFull).toContain('▾ plan');
+  expect(atFull).toContain('▣ [Image #2]');
+  expect(atFull).toContain('history');
+});
+
 // The measures must count every row the render draws: under a watch the bottom row is
 // the notice (when a request waits elsewhere) AND the state row — two rows, not one.
 test('a watched child with a notice beside its block counts the notice row in the measures', () => {

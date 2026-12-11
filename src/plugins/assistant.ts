@@ -5336,8 +5336,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             autoMode,
             autoRun: shellAutoRun(host.config as { shell?: unknown }),
             // The numbers the conversation's images carry — their tokens are drawn as
-            // attachments — and whether attaching is on (the hint names Ctrl+V then).
+            // attachments — what each of them stands for (the panel under the field
+            // names the files), and whether attaching is on (the hint names Ctrl+V then).
             imageNumbers: [...imageNumbers()],
+            imageBriefs: [...imageBriefs()],
             imagesOn: imageLimits(host.config.ai).enabled,
             pager: pagerShown && pager ? { rows: pagerRows, title: pagerTitle(pagerRows, pager) } : null,
             watch: watchView,

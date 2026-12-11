@@ -107,6 +107,28 @@ test('Backspace right after the token takes it whole, and the image is not sent'
   ui.app.unmount();
 });
 
+test('the panel under the field names the files the tokens stand for — a token taken out takes its row with it', async () => {
+  const { one, two } = fixtures();
+  const model = new ScriptedModel();
+  model.script([{ text: 'ok' }]);
+  const ui = await boot(model);
+  ui.backend.paste(`${one.replace(/ /g, '\\ ')} ${two.replace(/ /g, '\\ ')}`);
+  await settle();
+  // One line naming both files under the field, with the tokens' numbers.
+  expect(ui.backend.lastFrame).toContain('▣ 2 — #1');
+  expect(ui.backend.lastFrame).toContain('shot.png');
+  expect(ui.backend.lastFrame).toContain('second shot.png');
+  // The caret to the first token's edge (Home + the token's cells): one backspace there
+  // takes the token whole, and its row leaves the panel with it.
+  await ui.press('home');
+  for (let i = 0; i < '[Image #1]'.length; i++) await ui.press('right');
+  await ui.press('backspace');
+  expect(ui.backend.lastFrame).toContain('▣ 1 — #2');
+  expect(ui.backend.lastFrame).toContain('second shot.png');
+  expect(ui.backend.lastFrame).not.toContain('▣ 2 —');
+  ui.app.unmount();
+});
+
 test('two dropped files keep their order and numbers; numbering goes on across messages and restarts after /clear', async () => {
   const { one, two } = fixtures();
   const model = new ScriptedModel();

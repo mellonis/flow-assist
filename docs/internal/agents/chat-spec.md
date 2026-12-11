@@ -460,6 +460,25 @@ that the window is gone.
   uses): the TTY backend asks for the kitty keyboard protocol, under which a terminal
   tells ⇧⏎ from ⏎, and one without it (Terminal.app) sends ⇧⏎ as a plain ⏎, which
   sends — Alt+⏎ is the key every terminal with an Alt sends as its own.
+- **The attachment panel under the field names what the message is about to send.**
+  The bottom box draws its rows in one order — the field's rows, the panel's rows, the
+  one empty row, the hint row at the frame's edge — so the panel stands between the
+  field's rows and the empty row above the hint. It is drawn while the draft's
+  `[Image #N]` tokens name at least one attachment, in two states. Closed it is ONE
+  line — `▣ 2 — #1 shot.png, #2 error.png   ^t more`: the `▣ ` and each `#n` in the
+  accent (the field's own token colour), the names as typed, the keycap suffix (the
+  toggle's drawn glyph, never a key symbol written by hand) dim. Open it is one row per
+  file — `▣ [Image #1] shot.png · 1000×750   ^t less` — each row spelling its token
+  exactly as the field does, the size dropped where the file has none, the keycap's
+  `less` on the FIRST row only, and the summary line gone. The rows follow the tokens
+  **in the field**: what is seen is what goes, a token deleted takes its row with it on
+  the next draw, and a token with no brief in the snapshot is skipped — the panel never
+  invents a name (`views/attach-panel.ts` builds the rows already redacted, pre-cut to
+  the wrap; a row never wraps). It is drawn only in the field's place: a y/n, a
+  question, `/context` and the pager stand in the field's place with no panel under
+  them, and the rows take their height where the field's rows do (`attachRows` beside
+  `visible` in `chatRoom`), so the plan gives way before the panel is clipped. Every
+  panel row is chrome (`selectable: false`).
 - **The chat draws what its brain client hands it** (`client.draw(id)` —
   `src/server/protocol.ts`; `local.ts` in process, `client.ts` for a daemon) through
   `useSyncExternalStore`: the list, the busy mark, the status line's activity,
