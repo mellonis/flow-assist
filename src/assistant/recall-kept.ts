@@ -3,9 +3,10 @@
 // still holds what a stub named.
 //
 // A `call` row keeps its result as `raw` (a framed or cut result's data) and `result`
-// (the text the model was given). Every kept byte-string the row holds is a candidate
-// for a `res:` id — the data `resultData` (./tool-results.ts) reads for the row, and the
-// sent text itself. A field the journal replaced (its `omitted` mark) is kept no more.
+// (the tool's returned text — `ToolRun.detail`, before the cap; the copy the model reads
+// may be a cut of it). Every kept byte-string the row holds is a candidate for a `res:`
+// id — the data `resultData` (./tool-results.ts) reads for the row, and the result text
+// itself. A field the journal replaced (its `omitted` mark) is kept no more.
 // Matching is by hash, so a candidate that names no message's id is never asked for and
 // keeping both costs nothing.
 //
