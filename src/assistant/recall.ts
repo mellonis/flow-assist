@@ -103,7 +103,7 @@ export interface ShellMeta { command: string; outcome: string; ms: number; lines
 export const hashOf = (text: string): string => crypto.createHash('sha256').update(text).digest('hex');
 export const itemId = (kind: BulkyKind, hash: string): string => `${kind}:${hash.slice(0, 8)}`;
 const RECALL_CALL = (id: string) => `recall("${id}")`;
-const countLines = (text: string): number => (text ? text.split('\n').length : 0);
+export const countLines = (text: string): number => (text ? text.split('\n').length : 0);
 // The head a recall's own result starts with (`recallResult`), read back by the stub
 // of that result so it points at the item recalled rather than offering a second id.
 const RECALLED_HEAD = /^(?:OK: )?\[recalled ((?:img|out|res):[0-9a-f]{8}) — /;
@@ -137,7 +137,9 @@ function firstArg(args: unknown): string {
   }
 }
 
-function resultStub(id: string, content: string, call: { name: string; args: unknown } | null): string {
+// What a tool result is sent as once stubbed: the tool and its first argument, the
+// line count and the id. A recall's own result points at the item it recalled.
+export function resultStub(id: string, content: string, call: { name: string; args: unknown } | null): string {
   const lines = countLines(content);
   const recalled = RECALLED_HEAD.exec(content)?.[1];
   if (recalled) return `[recalled ${recalled} — ${lines} lines — ${RECALL_CALL(recalled)}]`;

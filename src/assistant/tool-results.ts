@@ -109,6 +109,14 @@ export function journalCallRaw(rows: readonly JournalEvent[], id: string, own: J
   return older ? findCallRaw(older(), id, own, name).raw : null;
 }
 
+// Whether a journal row belongs to the conversation asking: a session takes the
+// untagged rows alone, a child takes its own tag alone (`JournalOwn`). One predicate
+// for every reader of the journal, so a child's rows never answer for a session.
+export function rowOwned(ev: JournalEvent, own: JournalOwn | null): boolean {
+  if (!own) return ev.task == null && ev.subagent == null;
+  return (own.task != null && ev.task === own.task) || (own.subagent != null && ev.subagent === own.subagent);
+}
+
 // The line a call's data was read from: `found` says these rows hold the call at all (a
 // call found with no data answers `raw: null`, and is not looked for in the file again).
 // More than one line carrying the id, the owner and the name is a tie nothing in the rows
@@ -118,9 +126,7 @@ function findCallRaw(rows: readonly JournalEvent[], id: string, own: JournalOwn 
   for (let i = rows.length - 1; i >= 0; i--) {
     const ev = rows[i]!;
     if (ev.t !== 'call' || ev.id !== id) continue;
-    const mine = !!own && ((own.task != null && ev.task === own.task) || (own.subagent != null && ev.subagent === own.subagent));
-    // A session takes the untagged lines alone; a child takes its own tag alone.
-    if (own ? !mine : ev.task != null || ev.subagent != null) continue;
+    if (!rowOwned(ev, own)) continue;
     if (name != null && ev.name !== name) continue;
     hits.push(ev);
     if (hits.length > 1) return { found: true, raw: null };
