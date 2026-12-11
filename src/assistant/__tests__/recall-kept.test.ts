@@ -60,6 +60,14 @@ describe('keptResultItems', () => {
     expect(items).toHaveLength(1);
     expect(items[0]!.callId).toBe('c1');
   });
+
+  test('a malformed omitted mark is no mark — rows are disk input, and nothing throws', () => {
+    const data = 'd'.repeat(5000);
+    expect(keptResultItems([{ t: 'call', id: 'c', name: 'w', args: {}, result: data, omitted: 'oops' }], null, 4096)
+      .map((i) => i.content)).toEqual([data]);
+    expect(keptResultItems([{ t: 'call', id: 'c', name: 'w', args: {}, result: data, raw: 'r'.repeat(5000), omitted: 42 }], null, 4096)
+      .map((i) => i.content).sort()).toEqual([data, 'r'.repeat(5000)].sort());
+  });
 });
 
 describe('keptOutputItems', () => {
@@ -126,6 +134,18 @@ describe('keptOutputItems', () => {
     const items = keptOutputItems(rows, null);
     expect(items).toHaveLength(1);
     expect(items[0]!.content).toBe('x\n(exit 0)');
+  });
+
+  test('an outId in no shape a recorded id takes names no item — never one for findItem to echo', () => {
+    const rows = [
+      { t: 'shell', command: 'a' }, { t: 'shell-out', text: 'x\n' },
+      { t: 'shell-end', command: 'a', status: 'exit 0', ms: 1, outId: 'out: NOT AN ID\n[[[]]]' },
+      { t: 'shell', command: 'b' }, { t: 'shell-out', text: 'y\n' },
+      { t: 'shell-end', command: 'b', status: 'exit 0', ms: 1, outId: 'res:12345678' },
+      { t: 'shell', command: 'c' }, { t: 'shell-out', text: 'z\n' },
+      { t: 'shell-end', command: 'c', status: 'exit 0', ms: 1, outId: 42 },
+    ];
+    expect(keptOutputItems(rows, null)).toEqual([]);
   });
 });
 

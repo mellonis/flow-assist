@@ -28,14 +28,16 @@ import { SKILL_TOOL } from './skill-file.js';
 import { rowOwned, type JournalOwn } from './tool-results.js';
 
 // Every kept byte-string of a call row: `raw` (a framed or cut result's data) first, then
-// `result` (its sent text), each unless the journal replaced it. `raw: null` is a tool
-// that returned no data of its own, so the text is what `resultData` reads — still a
-// candidate.
+// `result` (the tool's returned text), each unless the journal replaced it. `raw: null` is
+// a tool that returned no data of its own, so the text is what `resultData` reads — still
+// a candidate. Rows are disk input: `omitted` is a mark object and any other value in its
+// place is no mark (the guard `findCallRaw` keeps, ./tool-results.ts).
 function dataOfCall(ev: JournalEvent): string[] {
-  const omitted = (ev.omitted ?? {}) as Record<string, unknown>;
+  const omitted = ev.omitted as Record<string, unknown> | undefined;
+  const replaced = (field: 'raw' | 'result'): boolean => omitted != null && typeof omitted === 'object' && field in omitted;
   const out: string[] = [];
-  if (typeof ev.raw === 'string' && !('raw' in omitted)) out.push(ev.raw);
-  if (typeof ev.result === 'string' && !('result' in omitted)) out.push(ev.result);
+  if (typeof ev.raw === 'string' && !replaced('raw')) out.push(ev.raw);
+  if (typeof ev.result === 'string' && !replaced('result')) out.push(ev.result);
   return out;
 }
 
@@ -106,7 +108,11 @@ export function keptOutputItems(rows: readonly JournalEvent[], own: JournalOwn |
         run.capped == null ? '' : outputCapNote(run.capped),
         typeof ev.status === 'string' && ev.status ? `(${ev.status})` : '',
       ].filter(Boolean).join('\n');
-      const id = typeof ev.outId === 'string' ? ev.outId : '';
+      // The id `shell-end` recorded, in the one shape `conversation-shell.ts` writes it
+      // (`out:<8 hex>`): rows are disk input, and an id in any other shape is not one a
+      // stub ever named — the row names no item, never one whose id would travel as far
+      // as an error text.
+      const id = typeof ev.outId === 'string' && /^out:[0-9a-f]{8}$/.test(ev.outId) ? ev.outId : '';
       // The journal records the id, not the message bytes it hashes: the digest the id
       // carries is all there is to keep beside it.
       if (id) {
