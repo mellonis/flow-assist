@@ -94,6 +94,7 @@ export interface BulkyItem {
   contentChars?: number; // `res`: that content's length — the prefilter before hashing
   ref?: ImageRef; // `img`: what `recall` sends again as an image
   callId?: string; // `res`: the call whose result it is — its first, when several share the content
+  toolName?: string; // `res`: the tool's wire name — what a kept item's pipe names its source (the journal row's)
 }
 
 // What a `!command`'s message carries beside its text (`ShellMeta` on the `shell`

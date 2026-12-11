@@ -16,8 +16,8 @@
 // content without the tag, so nothing is kept twice.
 //
 // Pure: the caller hands in the history to search (the conversation's `api` and the turn so
-// far — never the stubbed copy a request is built from), the recall items for the
-// `res:` alias, and how a wire name reads as the host's.
+// far — never the stubbed copy a request is built from), the recall items and the kept
+// record (./recall-kept.ts) for the `res:` alias, and how a wire name reads as the host's.
 import type { ChatMessage } from './agent.js';
 import type { JournalEvent } from './journal.js';
 import { contentText } from './images.js';
@@ -164,10 +164,20 @@ export const callIdNote = (id: unknown): string => {
 // one call's data from the conversation's journal by its id and the tool it ran: null when
 // the journal has none to give (no journal at all, a line written without the data), and
 // absent where the caller keeps no journal to read.
+//
+// `kept` is what the host kept of results whose message is gone (./recall-kept.ts): the
+// journal's `call` rows answer a pipe after a compaction emptied the history. Each item
+// keeps the data of the call it names (`callId`), so an exact call id and the item's own
+// `res:` id (whole, prefix or hash) resolve the same bytes — the item's id is cut from
+// their hash, its own check. More than one kept item carrying the id — one call keeping
+// its `raw` and its `result` both, or a provider id reused across rounds — is a tie
+// nothing here can break: refused with the candidates named, never one of their bytes
+// over the other (`findCallRaw` refuses a journal tie the same way). An id nothing here
+// names keeps the refusal above unchanged.
 export function findToolResult(
   history: ChatMessage[],
   ref: unknown,
-  { items = [], nameOf = (n: string) => n, journalRaw }: { items?: BulkyItem[]; nameOf?: (wire: string) => string; journalRaw?: (id: string, name: string) => string | null } = {},
+  { items = [], kept = [], nameOf = (n: string) => n, journalRaw }: { items?: BulkyItem[]; kept?: BulkyItem[]; nameOf?: (wire: string) => string; journalRaw?: (id: string, name: string) => string | null } = {},
 ): FoundResult {
   const asked = typeof ref === 'string' ? ref.trim() : '';
   if (!asked) return { ok: false, error: 'empty — give the id of an earlier tool call' };
@@ -179,6 +189,22 @@ export function findToolResult(
       id = alias.item.callId!;
       const hash = alias.item.hash;
       at = history.findLastIndex((m) => m.role === 'tool' && m.tool_call_id === id && typeof m.content === 'string' && hashOf(resultData(m)) === hash);
+    }
+  }
+  if (at < 0) {
+    // What the host kept answers where the message holds the call no more (./recall-kept.ts).
+    // An exact call id is looked for first, as the history's own lookup above is; the IDs
+    // (`res:…`, whole or prefix or bare hash) name their item directly.
+    const keptRes = kept.filter((i) => i.kind === 'res' && typeof i.content === 'string' && !!i.callId);
+    const byCall = keptRes.filter((i) => i.callId === asked);
+    const byId = keptRes.filter((i) => i.id === asked || i.id.startsWith(asked) || i.id.slice(i.id.indexOf(':') + 1).startsWith(asked));
+    const hits = byCall.length ? byCall : byId;
+    if (hits.length === 1) {
+      const item = hits[0]!;
+      return { ok: true, id: item.callId!, tool: nameOf(item.toolName ?? 'tool'), text: item.content! };
+    }
+    if (hits.length > 1) {
+      return { ok: false, error: `the id "${asked}" is kept as more than one result: ${hits.map((i) => i.id).join(', ')} — give the res id of the one to pipe` };
     }
   }
   if (at < 0) return { ok: false, error: `no tool call "${asked}" in this conversation — give the id of an earlier call that returned text` };

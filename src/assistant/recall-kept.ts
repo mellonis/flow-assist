@@ -58,6 +58,7 @@ export function keptResultItems(rows: readonly JournalEvent[], own: JournalOwn |
         stub: resultStub(id, data, { name: String(ev.name ?? 'tool'), args }),
         chars: data.length, lines: countLines(data), content: data,
         callId: typeof ev.id === 'string' ? ev.id : undefined,
+        toolName: String(ev.name ?? 'tool'),
       });
     }
   }

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { ChatMessage } from '../agent';
 import { bulkyItems, hashOf, itemId, isStubbed } from '../recall';
 import { findToolResult, cutRouteFor, journalCallRaw, keptRaw, RAW_MAX, RAW_OMITTED, RAW_RESULT, resultData, toolReturn } from '../tool-results';
+import { keptResultItems } from '../recall-kept';
 import { TOOL_RESULT_MAX_CHARS_CEILING } from '../tool-result-cap';
 import { SHED } from '../conversation-types';
 import type { JournalEvent } from '../journal';
@@ -254,5 +255,45 @@ describe('journalCallRaw', () => {
       callRow('call_0', 'second bytes', { task: 'worker' }),
     ];
     expect(journalCallRaw(rows, 'call_0', { task: 'worker' }, undefined, 'get_poem')).toBeNull();
+  });
+});
+
+// What the host kept answers where the message is gone — /compact emptied the history
+// (./recall-kept.ts): a kept `res` item's content IS the data of the call it names, so
+// the pipe route a cut note names survives the compaction.
+describe('a kept result pipes after the message is gone', () => {
+  const data = 'k'.repeat(60_000);
+  const kept = keptResultItems([{ t: 'call', id: 'c1', name: 'get_report', args: { path: 'q' }, outcome: 'ok', result: data, raw: data }], null, 4096);
+
+  test('the res id pipes the kept data — an empty history, the kept record alone', () => {
+    expect(findToolResult([], kept[0]!.id, { kept })).toMatchObject({ ok: true, id: 'c1', tool: 'get_report', text: data });
+    expect(findToolResult([], kept[0]!.id.slice(0, 7), { kept })).toMatchObject({ ok: true, id: 'c1' });
+  });
+
+  test("the call id names its kept result too — the cut note's pipe route works after /compact", () => {
+    expect(findToolResult([], 'c1', { kept })).toMatchObject({ ok: true, id: 'c1', tool: 'get_report', text: data });
+  });
+
+  test('the source tool is named as the host names it', () => {
+    const mcp = keptResultItems([{ t: 'call', id: 'c1', name: 'mcp__get', args: {}, outcome: 'ok', result: data }], null, 4096);
+    expect(findToolResult([], 'c1', { kept: mcp, nameOf: (w) => w.replace('__', ':') })).toMatchObject({ tool: 'mcp:get' });
+  });
+
+  test('an id nothing kept names is the standard refusal, byte for byte', () => {
+    expect(findToolResult([], 'call_9', { kept })).toEqual({ ok: false, error: 'no tool call "call_9" in this conversation — give the id of an earlier call that returned text' });
+  });
+
+  test('a call keeping its raw and its result both is a tie by call id: the candidates named, never one of their bytes', () => {
+    const both = keptResultItems([{ t: 'call', id: 'c2', name: 'w', args: {}, outcome: 'ok', result: 'f'.repeat(5000), raw: 'r'.repeat(5000) }], null, 4096);
+    expect(both).toHaveLength(2);
+    const r = findToolResult([], 'c2', { kept: both });
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error).toContain(both[0]!.id);
+    expect(!r.ok && r.error).toContain(both[1]!.id);
+    // The res id of either is exact and pipes its own bytes.
+    const rawItem = both.find((i) => i.content === 'r'.repeat(5000))!;
+    const resultItem = both.find((i) => i.content === 'f'.repeat(5000))!;
+    expect(findToolResult([], rawItem.id, { kept: both })).toMatchObject({ ok: true, text: 'r'.repeat(5000) });
+    expect(findToolResult([], resultItem.id, { kept: both })).toMatchObject({ ok: true, text: 'f'.repeat(5000) });
   });
 });

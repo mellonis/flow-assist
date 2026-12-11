@@ -13,7 +13,8 @@ What each version of flow-assist brought, newest first. The version is the one i
   what is kept of how much), an image read again from the image store and checked
   against its hash. A miss says which it is: content the host never kept or has let go. A
   tool result the heavy window shed pipes its bytes from the journal's `result` line even
-  when the tool framed no `raw`.
+  when the tool framed no `raw` — and `stdinFrom` resolves from that kept record too: a
+  call id or its `res:` id keeps piping after `/compact` emptied the message.
 - **The pinned question shows only `❯`** — silent over a command's output instead of
   captioning it with an older question.
 - **An MCP server can cap its tools' results.**

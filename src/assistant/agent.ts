@@ -1041,6 +1041,9 @@ export async function agentChat(
   // loader facts read below — the host's own, not a tool's to read.
   const { toolResultHistory: _history, journalRaw: _journalRaw, daemonSkips: daemonSkipsIn, ...toolCtxForTools } = toolCtx as Record<string, unknown>;
   const recallItems = () => { try { return (toolCtx as { recall?: RecallSource }).recall?.items() ?? []; } catch { return []; } };
+  // What the host kept of what the history had and lost (./recall-kept.ts): the kept
+  // `res:` record a `stdinFrom` resolves against when a compaction emptied the message.
+  const keptItems = () => { try { return (toolCtx as { recall?: RecallSource }).recall?.kept?.() ?? []; } catch { return []; } };
   const say = (line: string) => { const f = (toolCtx as { pushLog?: unknown }).pushLog; if (typeof f === 'function') { try { (f as (l: string) => void)(line); } catch { /* the log's trouble */ } } };
   // The daemon's own loader facts (src/server/screen-broker.ts), carried on the host's
   // own seam (./conversation-turn.ts): the `tools_load` refusal names a skip only where
@@ -1382,7 +1385,7 @@ export async function agentChat(
         const inputArg = !notLoaded && !argsError && def?.resultInput && parsed[def.resultInput] != null ? def.resultInput : null;
         let input: Extract<FoundResult, { ok: true }> | null = null;
         if (inputArg) {
-          const found = findToolResult(resultHistory(), parsed[inputArg], { items: recallItems(), nameOf: (w) => realName.get(w) ?? w, journalRaw });
+          const found = findToolResult(resultHistory(), parsed[inputArg], { items: recallItems(), kept: keptItems(), nameOf: (w) => realName.get(w) ?? w, journalRaw });
           if (found.ok) input = found;
           else argsError = `${tc.name}: ${inputArg} — ${found.error}`;
         }

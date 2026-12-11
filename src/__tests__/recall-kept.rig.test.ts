@@ -60,6 +60,28 @@ test('recall brings a !command output back after /compact', async () => {
   expect(back.split('\n')).toContain('3000');
 });
 
+test('stdinFrom pipes the kept data after /compact — the call id the cut note names still resolves', async () => {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'config_schema', args: {} }], [{ text: 'Схема на месте.' }], [{ text: handoff('Итог: схема посмотрена.') }]);
+  const rig = conversationRig(model, { ai: { recall: { minChars: 200 } }, policy: { kind: 'allow-writes', say: () => {} } });
+  await rig.conv.send('покажи схему');
+  const item = rig.conv.recallItems().find((i) => i.kind === 'res')!;
+  expect(item.callId).toBeDefined();
+  rig.conv.compact();
+  await rig.idle();
+  // The message the call left is gone with the compaction; only the kept record names it.
+  expect(rig.conv.recallItems()).toHaveLength(0);
+  model.script([{ tool: 'run_command', args: { command: 'cat', stdinFrom: item.callId } }], [{ text: 'Вернул схему.' }]);
+  await rig.conv.send(`пайпни ${item.callId}`);
+  await rig.idle();
+  const calls = rig.journal().filter((e) => e.t === 'call' && e.name === 'run_command');
+  expect(calls).toHaveLength(1);
+  expect(String(calls[0]!.result)).toContain('Ran in'); // the call ran, not a "no tool call" refusal
+  // Its stdin was the kept bytes — the command printed them back (the tool keeps the
+  // end of a long output, so what it kept of them is their tail).
+  expect(String(calls[0]!.result)).toContain(String(item.content).slice(-80));
+});
+
 test('the kept items are built once per journal', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'Ответ.' }], [{ text: handoff('Итог.') }]);
