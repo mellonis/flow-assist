@@ -63,9 +63,11 @@ test('a framed row offers raw and result both; a replaced field is never recalle
   expect(both.map((i) => i.id).sort()).toEqual([itemId('res', hashOf(framed)), itemId('res', hashOf(raw))].sort());
   expect(keptResultItems([{ t: 'call', id: 'c', name: 'w', args: {}, result: framed, raw: '[not kept: 9000 — over the journal\'s 4 MB line bound]', omitted: { raw: 9000 } }], null, 4096)
     .map((i) => i.id)).toEqual([itemId('res', hashOf(framed))]);
-  expect(keptResultItems([{ t: 'call', id: 'c', name: 'w', args: {}, result: framed, raw: null }], null, 4096)).toEqual([]);
+  expect(keptResultItems([{ t: 'call', id: 'c', name: 'w', args: {}, result: framed, raw: null }], null, 4096))
+    .map((i) => i.id)).toEqual([itemId('res', hashOf(framed))]);
 });
 
+(The `raw: null` row still offers `result`: the one definition of a result's data — `resultData` in `tool-results.ts` — falls back to the content under its `OK: ` tag when the tool kept no raw, so the id the stub names is the hash of that text.)
 test('rows of another conversation are not ours', () => {
   const data = 'y'.repeat(5000);
   const rows = [{ t: 'call', id: 'c', name: 'w', args: {}, result: data, task: 'worker' }];
@@ -108,7 +110,7 @@ function dataOfCall(ev: JournalEvent): string[] {
   const omitted = (ev.omitted ?? {}) as Record<string, unknown>;
   const out: string[] = [];
   if (typeof ev.raw === 'string' && !('raw' in omitted)) out.push(ev.raw);
-  if (!('raw' in ev) && typeof ev.result === 'string' && !('result' in omitted)) out.push(ev.result);
+  if (typeof ev.result === 'string' && !('result' in omitted)) out.push(ev.result);
   return out;
 }
 ```
