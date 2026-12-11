@@ -72,9 +72,9 @@ const sameDraw = (a: ConvDraw, b: ConvDraw): boolean =>
   a.messages === b.messages && a.status === b.status && a.busy === b.busy && a.autoMode === b.autoMode
   && a.continueOffer === b.continueOffer && a.emptyAnswer === b.emptyAnswer && a.version === b.version
   && JSON.stringify([a.activity, a.pendingConfirm, a.pendingQuestion, a.queued, a.ask, a.tree, a.plan, a.promises, a.prompts, a.shellCwd,
-    a.shellStart, a.sessionId, a.title, a.project, a.canStop, a.model, a.modelSet, a.effort, a.effortSet, a.summary, a.usage, a.segmentStartedAt, a.images, a.children])
+    a.shellStart, a.sessionId, a.title, a.project, a.canStop, a.model, a.modelSet, a.effort, a.effortSet, a.summary, a.usage, a.segmentStartedAt, a.images, a.imageBriefs, a.children])
     === JSON.stringify([b.activity, b.pendingConfirm, b.pendingQuestion, b.queued, b.ask, b.tree, b.plan, b.promises, b.prompts, b.shellCwd,
-      b.shellStart, b.sessionId, b.title, b.project, b.canStop, b.model, b.modelSet, b.effort, b.effortSet, b.summary, b.usage, b.segmentStartedAt, b.images, b.children]);
+      b.shellStart, b.sessionId, b.title, b.project, b.canStop, b.model, b.modelSet, b.effort, b.effortSet, b.summary, b.usage, b.segmentStartedAt, b.images, b.imageBriefs, b.children]);
 
 // The whole engine state an answer must be: a reply that lacks a field, or carries one of
 // the wrong kind, is a malformed `ok` — refused plainly, never handed to a screen with

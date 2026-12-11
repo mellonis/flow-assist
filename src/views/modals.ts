@@ -24,7 +24,8 @@ import { todoMarker } from '../assistant/plan.js';
 import { cellWidth, cutLeft, cutStep, headClusters } from '../cells.js';
 import { answerText, readParts, reasoningSummary, shownText, trailTone, turnSegments, type NotesMode, type TrailTone } from '../assistant/step.js';
 import { adopt, isClicked, isOpen, isRecordId, foldId, openInFull, toggleFold, type FoldState } from '../assistant/folds.js';
-import { imageTokenRanges, splitTokens } from '../assistant/images.js';
+import { imageTokenRanges, splitTokens, type ImageBrief } from '../assistant/images.js';
+import { attachPanelRows } from './attach-panel.js';
 import { markText, type ImageMark } from '../assistant/tool-images.js';
 import { changeCounts, changeMarkdown, diffRows, diffRowGroups, drawnDiff, fileDiffCounts, type ChangeView } from '../assistant/diff.js';
 import { diffFileKey, type DiffSection, type FileDiff } from '../assistant/working-tree.js';
@@ -2554,6 +2555,14 @@ export interface ChatRoomInput {
   diffPanel?: DiffPanelView | null;
   // Only the completion list's height is read: its rows sit in the field's place.
   completion?: { list?: { height: number } | null } | null;
+  // What each `[Image #N]` token in `input` stands for: the attachment panel under the
+  // field names them (`attachPanelRows`). A token with no brief is skipped.
+  imageBriefs?: ImageBrief[];
+  // The panel is open — one row per file, each spelling its token as the field does;
+  // closed it is one summary line naming every file.
+  attachOpen?: boolean;
+  // The panel toggle's drawn keycap, its `more` / `less` suffix; '' draws no suffix.
+  attachKey?: string;
 }
 
 // The measures of the chat's column, in one place so what is drawn and what a key may
@@ -2565,7 +2574,7 @@ export interface ChatRoomInput {
 // `hidden`: a question, a y/n, `/context`, the pager, a watched child, the picker or a
 // command panel takes the column.
 export function chatRoom(p: ChatRoomInput) {
-  const { width, height, error = null, standing = null, where = '', input, cursor = 0, queued = [], pendingQuestion = null, pendingConfirm = null, askNotice = null, contextPanel = null, contextCacheLine = '', contextRecallLine = '', todo = null, promises = [], pager = null, watch = null, picker = null, panel = null, completion = null, diffPanel = null } = p;
+  const { width, height, error = null, standing = null, where = '', input, cursor = 0, queued = [], pendingQuestion = null, pendingConfirm = null, askNotice = null, contextPanel = null, contextCacheLine = '', contextRecallLine = '', todo = null, promises = [], pager = null, watch = null, picker = null, panel = null, completion = null, diffPanel = null, imageBriefs = [], attachOpen = false, attachKey = '' } = p;
   // The frame fills the area it is given — the panel, or the whole terminal.
   const boxW = width;
   const boxH = height;
@@ -2585,7 +2594,12 @@ export function chatRoom(p: ChatRoomInput) {
   const planPromises = pendingQuestion ? [] : promises;
   const { shown: planShown, summary: planSummary } = planView(planList);
   const confirmAsk = pendingConfirm ? confirmView(pendingConfirm, wrap) : watch?.request ? confirmView(watch.request, wrap) : null;
-  // What the field's place holds: the question, `/context`, the y/n, or the field.
+  // The attachment panel under the field: the files the `[Image #N]` tokens in the
+  // draft name, rows pre-cut to the width the box draws them at. Computed here once —
+  // the field's place reserves what these rows are, and the render draws the same.
+  const attachRows = attachPanelRows(input, imageBriefs, { expanded: attachOpen, cap: attachKey, wrap: boxW - 4 });
+  // What the field's place holds: the question, `/context`, the y/n, or the field and
+  // its attachment panel.
   const fieldPlace = pendingQuestion
     ? askBlockRows(pendingQuestion, wrap)
     : watch?.question
@@ -2594,7 +2608,7 @@ export function chatRoom(p: ChatRoomInput) {
     ? contextPanelRows(contextPanel, wrap, contextCacheLine, contextRecallLine)
     : confirmAsk
     ? confirmBlockRows(confirmAsk, wrap)
-    : visible.length + (askNotice ? 1 : 0) + (completion?.list?.height ?? 0);
+    : visible.length + (askNotice ? 1 : 0) + (completion?.list?.height ?? 0) + attachRows.length;
   // The strip's rows: the field's place, the strip's own gap row and the bottom row, all
   // under one gap from the column above. The render leaves the field's place `null` under
   // the pager and under a plain watch — the gap draws nothing then; the column's gap above
@@ -2623,7 +2637,7 @@ export function chatRoom(p: ChatRoomInput) {
   // brings. `fieldRows: 0`: the field is in that strip, not the split's.
   const stripRows = besides + (planShape === 'full' ? planFull + 1 : planShape === 'line' ? 2 : 0);
   const split = diffPanel ? diffPanelLayout({ width: boxW - 4, height: Math.max(0, boxH - 3 - stripRows - 1), fieldRows: 0, minChatRows: 4 }) : null;
-  return { boxW, boxH, wrap, fieldRows, visible, planList, planShown, planSummary, planPromises, confirmAsk, fieldPlace, besides, planFull, planShape, split, hidden };
+  return { boxW, boxH, wrap, fieldRows, visible, attachRows, planList, planShown, planSummary, planPromises, confirmAsk, fieldPlace, besides, planFull, planShape, split, hidden };
 }
 
 export function renderChatModal({
@@ -2689,6 +2703,9 @@ export function renderChatModal({
   escWord = 'close',
   imageNumbers = [],
   imagesOn = false,
+  imageBriefs = [],
+  attachOpen = false,
+  attachKey = '',
   pager = null,
   watch = null,
   picker = null,
@@ -2857,6 +2874,15 @@ export function renderChatModal({
   imageNumbers?: number[];
   // Attaching is on (`ai.images.enabled`): the hint names the key that pastes an image.
   imagesOn?: boolean;
+  // What each `[Image #N]` token in `input` stands for: the attachment panel under the
+  // field names them (`attachPanelRows` in `src/views/attach-panel.ts`). A token with
+  // no brief is skipped — the panel never invents a name.
+  imageBriefs?: ImageBrief[];
+  // The panel is open — one row per file, each spelling its token as the field does;
+  // closed it is one summary line naming every file.
+  attachOpen?: boolean;
+  // The panel toggle's drawn keycap (its `more` / `less` suffix); '' draws no suffix.
+  attachKey?: string;
   // `/sessions`: the picker, drawn in the conversation's place (null — closed).
   picker?: PickerState | null;
   // A plugin command's panel, drawn in the conversation's place (null — none).
@@ -2875,9 +2901,9 @@ export function renderChatModal({
   // is composed over the chat at the end of this render, so everything above keeps drawing.
   if (panel && panel.look !== 'bottom' && !pendingQuestion && !pendingConfirm) return renderCommandPanel({ width, height, theme, panel, error, fullscreen: true, docked, focused, hover, onPickRow });
   // The column's measures, shared with whoever must know what this draws (`chatRoom`).
-  const props = { width, height, error, standing, where, input, cursor, queued, pendingQuestion, pendingConfirm, askNotice, contextPanel, contextCacheLine, contextRecallLine, todo, promises, pager, watch, picker, panel, completion, diffPanel };
+  const props = { width, height, error, standing, where, input, cursor, queued, pendingQuestion, pendingConfirm, askNotice, contextPanel, contextCacheLine, contextRecallLine, todo, promises, pager, watch, picker, panel, completion, diffPanel, imageBriefs, attachOpen, attachKey };
   const base = chatRoom(props);
-  const { boxW, boxH, wrap, fieldRows, visible, planList, planShown, planSummary, planPromises, confirmAsk, besides } = base;
+  const { boxW, boxH, wrap, fieldRows, visible, attachRows, planList, planShown, planSummary, planPromises, confirmAsk, besides } = base;
   // The completion list starts under the caret: the gutter plus the field text before it
   // on the caret's visual row.
   const caretRow = visible.find((r) => r.caret !== '');
@@ -3166,7 +3192,21 @@ export function renderChatModal({
                       // of it, never the placeholder's dim, or it would grey out whenever
                       // the caret moved back.
                       : row.after ? typed(row.after, caretAt + row.caret.length, 'a') : null);
-                }))),
+                }),
+                // The attachment panel rows, at the end of the field's ground: the files
+                // the tokens in the draft name, under the field's rows and above the
+                // strip's empty row. Spans draw as the builder cut them (a name is
+                // already redacted there) — accent for the `▣ ` and the token anchors,
+                // text for the names, dim for the size and the keycap — and every row is
+                // chrome.
+                attachRows.map((spans, i) => h(Box, { key: `attach-${i}`, flexDirection: 'row', selectable: false },
+                  spans.map((span, j) => h(Text, {
+                    key: j,
+                    wrap: 'none',
+                    selectable: false,
+                    ...(span.tone === 'dim' ? { dim: true } : { color: span.tone === 'accent' ? m.accent : m.text }),
+                  }, span.text)))),
+                )),
         ),
         // The last row of the field strip: the field keeps the keys, this says what they are.
         // The hint on the left, how full the model's context is on the right — it stays

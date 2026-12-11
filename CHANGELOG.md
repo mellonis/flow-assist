@@ -19,6 +19,10 @@ What each version of flow-assist brought, newest first. The version is the one i
   tool result the heavy window shed pipes its bytes from the journal's `result` line even
   when the tool framed no `raw` — and `stdinFrom` resolves from that kept record too: a
   call id or its `res:` id keeps piping after `/compact` emptied the message.
+- **The chat names the images you are sending** — while your message holds one, a line
+  under the field names the files, and the key (Ctrl+T) opens one row per image, each
+  wearing its own `[Image #N]`, folding back into that one line.
+  `config set keys.attachPanel <key>` moves the key.
 - **The pinned question shows only `❯`** — silent over a command's output instead of
   captioning it with an older question.
 - **An MCP server can cap its tools' results.**

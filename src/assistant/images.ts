@@ -36,6 +36,16 @@ export interface ImageRef {
   height?: number;
 }
 
+// What one `[Image #N]` token stands for on a screen that names attachments: its
+// number, its file's name and its pixel size when the ref knows one — never the path
+// or the hash.
+export interface ImageBrief {
+  n: number;
+  name: string;
+  width?: number;
+  height?: number;
+}
+
 // ─── Config ───────────────────────────────────────────────────────────────────
 // `ai.images`: on by default — the models people run here take images, and the API
 // cannot be asked whether one does. `config set ai.images.enabled false` on a

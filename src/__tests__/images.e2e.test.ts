@@ -8,6 +8,7 @@ import path from 'node:path';
 import { ScriptedModel, bootApp, settle, settleUntil as settleUntilShared } from './helpers/scripted';
 import { png } from './helpers/image-fixtures';
 import type { ClipboardImage } from '../assistant/images';
+import type { BrainClient } from '../server/protocol';
 import { sessionFiles } from './helpers/session-files';
 
 import { nativeFetch } from './helpers/test-setup.ts';
@@ -31,10 +32,44 @@ function fixtures() {
   return { dir, one, two };
 }
 
-async function boot(model: ScriptedModel, extra: Record<string, unknown> = {}, opts: { clipboardImage?: () => ClipboardImage } = {}, cols = 110) {
+async function boot(model: ScriptedModel, extra: Record<string, unknown> = {}, opts: { clipboardImage?: () => ClipboardImage; brainClient?: (local: BrainClient) => BrainClient } = {}, cols = 110) {
   const ui = await bootApp(model, cols, 34, undefined, extra, opts);
   await ui.press('F');
   return ui;
+}
+
+// A stand-in for an older brain on the wire: the draw carries the token numbers
+// (`images`) and no `imageBriefs` — the screen's reader falls back to no briefs
+// (`?? []`), the backwards-compat path the design exists to protect. One stable
+// stand-in per real draw, so the screen's memo sees one object per state.
+// `carryBriefs` lets the briefs through and ticks the subscribers the way a push does,
+// so the screen re-reads what a pressed key left behind.
+function olderBrain() {
+  const listeners = new Set<() => void>();
+  let briefless = true;
+  const cut = new WeakMap<ReturnType<BrainClient['draw']>, ReturnType<BrainClient['draw']>>();
+  const brainClient = (local: BrainClient): BrainClient => new Proxy(local, {
+    get(target, key, receiver) {
+      if (key === 'draw') return (id: string) => {
+        const base = target.draw(id);
+        if (!briefless) return base;
+        const held = cut.get(base);
+        if (held) return held;
+        const stripped = { ...base };
+        delete stripped.imageBriefs;
+        cut.set(base, stripped);
+        return stripped;
+      };
+      if (key === 'subscribe') return (fn: () => void) => {
+        listeners.add(fn);
+        const off = target.subscribe(fn);
+        return () => { listeners.delete(fn); off(); };
+      };
+      const value = Reflect.get(target, key, receiver);
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  }) as BrainClient;
+  return { brainClient, carryBriefs: () => { briefless = false; for (const fn of [...listeners]) fn(); } };
 }
 
 test('a dropped path becomes [Image #1] in the field, and goes to the model as a content part', async () => {
@@ -105,6 +140,102 @@ test('Backspace right after the token takes it whole, and the image is not sent'
   await settleUntil(() => model.requests.length === 1);
   expect(userMessages(model, 0)[0]!.content).toBe('just text');
   ui.app.unmount();
+});
+
+test('the panel under the field names the files the tokens stand for — a token taken out takes its row with it', async () => {
+  const { one, two } = fixtures();
+  const model = new ScriptedModel();
+  model.script([{ text: 'ok' }]);
+  const ui = await boot(model);
+  ui.backend.paste(`${one.replace(/ /g, '\\ ')} ${two.replace(/ /g, '\\ ')}`);
+  await settle();
+  // One line naming both files under the field, with the tokens' numbers.
+  expect(ui.backend.lastFrame).toContain('▣ 2 — #1');
+  expect(ui.backend.lastFrame).toContain('shot.png');
+  expect(ui.backend.lastFrame).toContain('second shot.png');
+  // The caret to the first token's edge (Home + the token's cells): one backspace there
+  // takes the token whole, and its row leaves the panel with it.
+  await ui.press('home');
+  for (let i = 0; i < '[Image #1]'.length; i++) await ui.press('right');
+  await ui.press('backspace');
+  expect(ui.backend.lastFrame).toContain('▣ 1 — #2');
+  expect(ui.backend.lastFrame).toContain('second shot.png');
+  expect(ui.backend.lastFrame).not.toContain('▣ 2 —');
+  ui.app.unmount();
+});
+
+test("ctrl+t opens the files' names and folds them again", async () => {
+  const { one, two } = fixtures();
+  const model = new ScriptedModel();
+  model.script([{ text: 'ok' }]);
+  const ui = await boot(model);
+  ui.backend.paste(`${one.replace(/ /g, '\\ ')} ${two.replace(/ /g, '\\ ')}`);
+  await settle();
+  // The folded line under the field: one summary naming both files, its hint drawn
+  // from the key's binding (`host.keyCap`).
+  expect(ui.backend.lastFrame).toContain('▣ 2 — #1');
+  expect(ui.backend.lastFrame).toContain('^t more');
+  // The key opens one row per image, each wearing its `[Image #N]`; the summary leaves.
+  ui.backend.press({ name: 't', ctrl: true });
+  await settle();
+  expect(ui.backend.lastFrame).toContain('▣ [Image #1]');
+  expect(ui.backend.lastFrame).toContain('▣ [Image #2]');
+  expect(ui.backend.lastFrame).not.toContain('▣ 2 —');
+  // Pressed again, the rows fold into the summary line.
+  ui.backend.press({ name: 't', ctrl: true });
+  await settle();
+  expect(ui.backend.lastFrame).toContain('▣ 2 — #1');
+  expect(ui.backend.lastFrame).not.toContain('▣ [Image #1]');
+  ui.app.unmount();
+});
+
+test('the key claims nothing without rows', async () => {
+  const { one } = fixtures();
+  const model = new ScriptedModel();
+  model.script([{ text: 'ok' }]);
+  const ui = await boot(model);
+  // The conversation holds an image, but the field's token-free: the panel has no rows
+  // and the chord is the person's.
+  ui.backend.paste(one);
+  await settle();
+  await ui.press('backspace'); // the space after the token
+  await ui.press('backspace'); // the token, whole
+  await ui.type('just text');
+  const before = ui.backend.lastFrame;
+  ui.backend.press({ name: 't', ctrl: true });
+  await settle();
+  // The chord inserts nothing, deletes nothing, and draws no panel.
+  expect(ui.backend.lastFrame).toBe(before);
+  expect(ui.backend.lastFrame).toContain('just text');
+  expect(ui.backend.lastFrame).not.toContain('▣');
+  ui.app.unmount();
+
+  // Shape two: the field names `[Image #1]` and the conversation holds it, but the
+  // snapshot carries no `imageBriefs` — an older brain on the wire. The panel then
+  // draws no rows, so the chord is the person's here too: it claims nothing.
+  const old = olderBrain();
+  const model2 = new ScriptedModel();
+  model2.script([{ text: 'ok' }]);
+  const ui2 = await boot(model2, {}, { brainClient: old.brainClient });
+  ui2.backend.paste(one);
+  await settle();
+  expect(ui2.backend.lastFrame).toContain('❯ [Image #1]');
+  expect(ui2.backend.lastFrame).not.toContain('▣');
+  const before2 = ui2.backend.lastFrame;
+  ui2.backend.press({ name: 't', ctrl: true });
+  await settle();
+  // The chord inserts nothing, deletes nothing, and draws no panel.
+  expect(ui2.backend.lastFrame).toBe(before2);
+  expect(ui2.backend.lastFrame).toContain('[Image #1]');
+  expect(ui2.backend.lastFrame).not.toContain('▣');
+  // And it latched nothing behind the person's back: when the briefs later reach the
+  // screen the panel arrives folded — a summary line, not rows an invisible press had
+  // opened.
+  old.carryBriefs();
+  await settle();
+  expect(ui2.backend.lastFrame).toContain('▣ 1 — #1 shot.png');
+  expect(ui2.backend.lastFrame).not.toContain('▣ [Image #1]');
+  ui2.app.unmount();
 });
 
 test('two dropped files keep their order and numbers; numbering goes on across messages and restarts after /clear', async () => {

@@ -1859,6 +1859,9 @@ export class LocalBrainClient implements BrainClient {
       usage: c.usage,
       segmentStartedAt: c.segmentStartedAt,
       images: [...c.images.keys()].slice(-IMAGE_TOKENS_MAX),
+      // What each `[Image #N]` token stands for — its file's name and pixel size, the
+      // same window as the numbers above (the size rides only when the ref has one).
+      imageBriefs: [...c.images.values()].slice(-IMAGE_TOKENS_MAX).map((r) => ({ n: r.n, name: r.name, ...(r.width ? { width: r.width, height: r.height } : {}) })),
       btwPending: c.btwPending,
       btwDialog: c.btwDialog ? { ...c.btwDialog } : null,
       lastEnd: c.lastEnd ?? null,

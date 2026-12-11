@@ -1179,8 +1179,13 @@ still `theme` (`config set theme …`), which lays its colours over either schem
 To show the assistant an image — a screenshot, a mock, a diagram — drag the file onto
 the terminal (or paste its path), type `/image <path>`, or press Ctrl+V (Cmd+V where
 the terminal passes it on) for the image on the clipboard. It becomes an `[Image #1]`
-token in your message, and Backspace takes the token away whole. PNG, JPEG, GIF and
-WebP, up to 5 MB (`ai.images.maxBytes`) and 4 a message (`ai.images.maxPerMessage`);
+token in your message, and Backspace takes the token away whole. While your message
+holds one, a line under the field names the files it stands for
+(`▣ 2 — #1 shot.png, #2 plan.png`), and the `^t more` hint opens one row per image,
+each wearing its own `[Image #N]` — Ctrl+T again folds them into that one line.
+`config set keys.attachPanel <key>` moves the key, and the hint follows it. PNG,
+JPEG, GIF and WebP, up to 5 MB (`ai.images.maxBytes`) and 4 a message
+(`ai.images.maxPerMessage`);
 a bigger one is refused, never shrunk. The session keeps the file's path and hash, not
 the picture, and reads it again after a restart. A tool that fetched images itself —
 the screenshots attached to an issue — can show them to the assistant too, under the

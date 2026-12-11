@@ -209,7 +209,8 @@ export interface ChildDraw {
 // lands it at most once per event-loop turn (`LocalBrainClient` coalesces the push).
 export const WATCH_CHILDREN_MAX = 20;
 export const WATCH_ROWS_MAX = 400;
-// How many `[Image #N]` tokens a snapshot names: the most recent ones. The field's own
+// How many `[Image #N]` tokens a snapshot names — the numbers in `images` and the
+// briefs beside them share this window: the most recent ones. The field's own
 // edits touch tokens it just inserted, and an older token stays in the conversation with
 // its number out of this list.
 export const IMAGE_TOKENS_MAX = 100;
@@ -273,6 +274,10 @@ export interface SnapData {
   usage?: import('@flow-assist/wire').TokenUsage | null;
   segmentStartedAt?: number;
   images?: number[];
+  // What each `[Image #N]` stands for: the newest names and sizes, the same order and
+  // window as `images`. Absent is a snapshot from an older brain, never one the screen
+  // fills in.
+  imageBriefs?: import('../assistant/images.js').ImageBrief[];
   // The `/btw` asides that run now, and the dialog an answered one opened: the screen
   // draws both from the push, never from a live conversation.
   btwPending?: number;
