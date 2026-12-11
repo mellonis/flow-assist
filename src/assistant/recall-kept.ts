@@ -2,12 +2,12 @@
 // the model's history, which /compact, shedding and trimming empty while the journal
 // still holds what a stub named.
 //
-// A `call` row keeps its result twice at most: `raw` is a framed or cut result's data
-// (what `resultData`, ./tool-results.ts, reads), and `result` is the text the model was
-// given. Each string the row kept is a candidate for a `res:` id — the same content hash
-// the message's item carries, so a stub's id finds the data it named. A field the
-// journal replaced (its `omitted` mark) is kept no more; `raw: null` is a tool that said
-// there is no data, and such a row yields no unframed candidate.
+// A `call` row keeps its result as `raw` (a framed or cut result's data) and `result`
+// (the text the model was given). Every kept byte-string the row holds is a candidate
+// for a `res:` id — the data `resultData` (./tool-results.ts) reads for the row, and the
+// sent text itself. A field the journal replaced (its `omitted` mark) is kept no more.
+// Matching is by hash, so a candidate that names no message's id is never asked for and
+// keeping both costs nothing.
 //
 // Pure: the caller hands the rows in, and owns them (`rowOwned`).
 import type { JournalEvent } from './journal.js';
@@ -15,15 +15,15 @@ import { countLines, hashOf, itemId, resultStub, type BulkyItem } from './recall
 import { SKILL_TOOL } from './skill-file.js';
 import { rowOwned, type JournalOwn } from './tool-results.js';
 
-// The byte-strings a call row kept: the data (`raw`) first, then the sent text
-// (`result`) — an unframed result's whole text, or the framed text beside a kept raw. A
-// `raw` key that is not a string is the tool's own "no data": the text then is not its
-// data and names no item.
+// Every kept byte-string of a call row: `raw` (a framed or cut result's data) first, then
+// `result` (its sent text), each unless the journal replaced it. `raw: null` is a tool
+// that returned no data of its own, so the text is what `resultData` reads — still a
+// candidate.
 function dataOfCall(ev: JournalEvent): string[] {
   const omitted = (ev.omitted ?? {}) as Record<string, unknown>;
   const out: string[] = [];
   if (typeof ev.raw === 'string' && !('raw' in omitted)) out.push(ev.raw);
-  if ((!('raw' in ev) || typeof ev.raw === 'string') && typeof ev.result === 'string' && !('result' in omitted)) out.push(ev.result);
+  if (typeof ev.result === 'string' && !('result' in omitted)) out.push(ev.result);
   return out;
 }
 

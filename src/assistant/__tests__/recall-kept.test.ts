@@ -19,7 +19,10 @@ describe('keptResultItems', () => {
     expect(both.map((i) => i.id).sort()).toEqual([itemId('res', hashOf(framed)), itemId('res', hashOf(raw))].sort());
     expect(keptResultItems([{ t: 'call', id: 'c', name: 'w', args: {}, result: framed, raw: '[not kept: 9000 — over the journal\'s 4 MB line bound]', omitted: { raw: 9000 } }], null, 4096)
       .map((i) => i.id)).toEqual([itemId('res', hashOf(framed))]);
-    expect(keptResultItems([{ t: 'call', id: 'c', name: 'w', args: {}, result: framed, raw: null }], null, 4096)).toEqual([]);
+    // `raw: null` — the tool said it has no data of its own — leaves the sent text as the
+    // data `resultData` reads, so a bulky "no data" result keeps its id.
+    expect(keptResultItems([{ t: 'call', id: 'c', name: 'w', args: {}, result: framed, raw: null }], null, 4096)
+      .map((i) => i.id)).toEqual([itemId('res', hashOf(framed))]);
   });
 
   test('a row whose result the journal replaced keeps only what is left', () => {
