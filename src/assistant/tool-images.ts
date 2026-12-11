@@ -81,6 +81,13 @@ export function pruneImageStore(dir: string, keep = IMAGE_STORE_KEEP): void {
   }
 }
 
+// The store's freshness as a cache key reads it: the directory's last change — a write
+// renames into it, a prune unlinks out of it (content-addressed files never change in
+// place). null where there is no store yet. Resolved on every call.
+export function imageStoreStamp(): number | null {
+  try { return fs.statSync(imageStoreDir()).mtimeMs; } catch { return null; }
+}
+
 // What the store holds, read back as refs: one per file, named by the sha256 its name
 // carries, typed by its extension, sized by its bytes, at the file's real path. Nothing
 // more is claimed here — no `[Image #N]` token (`n` 0) and no dimensions; the reader of

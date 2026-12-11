@@ -3,9 +3,16 @@
 // and the tool's exec reads it beside the live items. The ids these tests pass come from
 // `recallItems()` — the live record — never recomputed here.
 import { afterEach, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { JournalEvent } from '../assistant/journal';
+import { loadImageFile } from '../assistant/images';
+import { itemId } from '../assistant/recall';
+import { imageStoreDir } from '../assistant/tool-images';
 import { ScriptedModel, handoff } from './helpers/scripted';
 import { closeRigs, conversationRig } from './helpers/conversation';
+import { png } from './helpers/image-fixtures';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -80,6 +87,42 @@ test('stdinFrom pipes the kept data after /compact — the call id the cut note 
   // Its stdin was the kept bytes — the command printed them back (the tool keeps the
   // end of a long output, so what it kept of them is their tail).
   expect(String(calls[0]!.result)).toContain(String(item.content).slice(-80));
+});
+
+// The cache watches every input the build reads, never the journal alone: what the
+// session's images, the image store and `ai.recall.minChars` say joins the journal's
+// stamp in its key (`keptRecallItems`).
+test('the kept cache hears the inputs beside the journal — an image after a build shows up', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'Ответ.' }], [{ text: handoff('Итог.') }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('вопрос');
+  await rig.idle();
+  const first = rig.conv.keptRecallItems();
+  expect(rig.conv.keptRecallItems()).toBe(first);
+  // A person attaches an image: the session's own ref arrives after the build.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-kept-img-'));
+  const shot = path.join(dir, 'shot.png');
+  fs.writeFileSync(shot, png(40, 30));
+  const loaded = loadImageFile(shot, rig.root, 10 * 1024 * 1024);
+  if (!loaded.ok) throw new Error(loaded.error);
+  rig.conv.attachImage(loaded);
+  const second = rig.conv.keptRecallItems();
+  expect(second).not.toBe(first);
+  expect(second.some((i) => i.kind === 'img')).toBe(true);
+  // A tool's image arriving at the store after it: the store's own file.
+  const sha = 'b'.repeat(64);
+  const store = imageStoreDir();
+  fs.mkdirSync(store, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(store, `${sha}.png`), png(2, 2, 9), { mode: 0o600 });
+  try {
+    const third = rig.conv.keptRecallItems();
+    expect(third).not.toBe(second);
+    expect(third.some((i) => i.id === itemId('img', sha))).toBe(true);
+  } finally {
+    fs.rmSync(path.join(store, `${sha}.png`), { force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('the kept items are built once per journal', async () => {
