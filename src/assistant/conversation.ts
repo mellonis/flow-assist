@@ -2625,7 +2625,7 @@ export class Conversation {
     const cached = this.keptCache;
     if (cached && cached.key === key) return cached.items;
     const rows = this.journalRowsWhole(this.sessionId);
-    const own: JournalOwn | null = this.kind === 'task' ? { task: this.label } : null;
+    const own: JournalOwn | null = this.kind === 'task' ? { task: this.label } : this.kind === 'subagent' && !this.subJournalId ? { subagent: this.label } : null;
     const items = [
       ...keptResultItems(rows, own, minChars),
       ...keptOutputItems(rows, own),

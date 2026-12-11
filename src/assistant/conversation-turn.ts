@@ -875,8 +875,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // the data whole, so a later `stdinFrom` reads the bytes back from there
         // (./tool-results.ts, `journalCallRaw`) instead of answering "gone" over data the
         // session holds. The conversation's own lines alone, and the call's tool with the
-        // id: a task's lines ride the same file tagged, and provider ids repeat.
-        journalRaw: (id: string, name: string) => journalCallRaw(c.journalRows(journalId), id, c.kind === 'task' ? { task: c.label } : null, () => c.journalRowsWhole(journalId), name),
+        // id: a task's lines ride the same file tagged, a subagent without a file of its
+        // own tags them the same way, and provider ids repeat.
+        journalRaw: (id: string, name: string) => journalCallRaw(c.journalRows(journalId), id, c.kind === 'task' ? { task: c.label } : c.kind === 'subagent' && !c.subJournalId ? { subagent: c.label } : null, () => c.journalRowsWhole(journalId), name),
         // The daemon's loader facts (src/server/screen-broker.ts) — the host's own
         // diagnostics, carried for the loop's `tools_load` read alone and kept out of
         // every tool's ctx (./agent.ts). Absent where the host is not a daemon.
