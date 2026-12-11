@@ -1211,6 +1211,14 @@ tool again is the way to it. `recall`'s own result is never re-cut at the defaul
 past its 200 000-character ceiling it is cut like any result — the note names `stdinFrom`
 while its data fits in the 1 MiB the host keeps.
 
+An id keeps answering after `/compact` while the host kept the data: a tool result's data
+comes back from the session's journal, a `!command`'s output from the run the journal
+records, and an image from the image store, read again at the call and checked against
+its hash. What the host never kept — a tool that kept no data beside its text, data over
+1 MiB, an image whose file is gone or changed — answers in words, never with an older
+copy: `recall: nothing matches "res:…" — … this id is of content the host never kept or
+has let go`, or the image's own sentence.
+
 Stubbing happens in batches, once the context passes
 `ai.recall.threshold` of the window the conversation measures against — half by default —
 or every ten turns (`ai.recall.everyTurns`), so the

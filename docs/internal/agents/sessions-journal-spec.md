@@ -409,17 +409,20 @@
     MCP server's own text, whole, beside the framed `text`; `null` for a call with no
     data) — the images it returned (names and sizes), what it changed, and the views it
     left in their FINAL phase with the text their renderer draws, so a view is recorded
-    once, never per live update. A call refused before it starts (arguments that do not
+    once, never per live update. `result` and `raw` are the data a `res:` item's `recall`
+    reads back and what `stdinFrom` pipes, so a result the model's history let go still
+    answers from here. A call refused before it starts (arguments that do not
     parse or fit) has only its `call`.
   - `shell` — a `!command`'s line and directory, written when it STARTS; `shell-out` —
     its output WHOLE, streamed from `runShell`'s `onOutput` as it arrives
     (`outputJournal`: held until 64 KiB gather or 200 ms pass, so a crash loses at most
     that moment), up to `OUTPUT_CAP` (8 MiB) per command, then one last `shell-out` with
-    `capped` and the `total` bytes printed; `shell-end` — its exit and duration. All of
-    it goes to the same session whatever reset came meanwhile. The screen and the model
-    keep what they always did — the last `shell.maxChars`; the journal is the only
-    place the rest lives. An interactive `!!command` has no stream: its recording is
-    written when it ends.
+    `capped` and the `total` bytes printed; `shell-end` — its exit, its duration, and
+    `outId`, the `out:` item id of the message the run pushed (the id a `recall` names;
+    absent when it pushed none). All of it goes to the same session whatever reset came
+    meanwhile. The screen and the model keep what they always did — the last
+    `shell.maxChars`; the journal is the only place the rest lives. An interactive
+    `!!command` has no stream: its recording is written when it ends.
   - `call-out` — the same for the model's `run_command`: everything it prints, whole,
     as it prints, under the same cap and note, beside a `result` that stays the capped
     tail the model got. Only the host's own bare `run_command` is handed

@@ -181,6 +181,19 @@
   id is stubbed already, so from the next turn on `applyRecall` sends the recall's
   result with the image's stub under its text and no image. A file gone or changed
   since it was attached is the tool's own answer, not a note.
+  The items a lookup reads are the live ones (`items()`) and, BESIDE them, what the host
+  kept (`RecallSource.kept`, `src/assistant/recall-kept.ts`) — built from the session's
+  journal and the image store, never from the model's history. A `res:` item is a `call`
+  row's `raw` and `result` (each unless the journal replaced it, bulky at
+  `ai.recall.minChars`); an `out:` item is a shell run's `shell-out` chunks under the id
+  its `shell-end` recorded as `outId` (or the `output` an imported `shell` row keeps);
+  an `img:` item is an image ref from the session's map or the store. Built once per
+  journal — the file's stamp (size and last write) is read at every call — so `/compact`,
+  `shedHistory` and a trimmed history leave an id answering while the session keeps its
+  journal; a live item wins a shared id. A miss says what it means: `nothing matches
+  "…" — an item that was stubbed names its id in its stub, e.g. recall("out:7d41e0aa");
+  what the host kept comes back even after /compact, so this id is of content the host
+  never kept or has let go`.
 - **A tool can return images it fetched itself** (`src/assistant/tool-images.ts`; the
   rule stands: nothing the model reads makes the host open a path or a URL as an
   image). A tool answers `{ text, images: [{ bytes | base64, name }] }` instead of a
