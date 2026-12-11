@@ -13,6 +13,7 @@ import {
 } from '../recall';
 import { TOOL_RESULT_MAX_CHARS_CEILING, TOOL_RESULT_MAX_CHARS_DEFAULT, capToolResult, resolveToolResultCap } from '../tool-result-cap';
 import { cutRouteFor, resultData } from '../tool-results';
+import { keptResultItems } from '../recall-kept';
 import { coreTools } from '../../loader/tools-core';
 
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
@@ -399,4 +400,20 @@ test('a recall result over the ceiling is cut with the pipe note, and its stub n
   expect(cut).not.toContain('recall(');
   const [itsItem] = bulkyItems([call('c2', 'recall'), { role: 'tool', tool_call_id: 'c2', content: cut, raw: returned }], 4096, resultData);
   expect(itsItem!.stub).toContain(`recall("${id}")`); // back at the recalled item
+});
+
+test('a kept item over the ceiling is cut with the pipe note exactly as a live one', async () => {
+  const call = (cid: string, name: string): ChatMessage =>
+    ({ role: 'assistant', content: null, tool_calls: [{ id: cid, type: 'function', function: { name, arguments: '{"id":"x"}' } }] });
+  const data = 'y'.repeat(250_000);
+  const [item] = keptResultItems([{ t: 'call', id: 'c1', name: 'read_file', args: { path: 'a.ts' }, outcome: 'ok', result: data }], null, 4096);
+  // The exec's kept path answers the id the same as a live item does.
+  const core = coreTools({});
+  const returned = await core.exec('recall', { id: item!.id }, { recall: { items: () => [], kept: () => [item!] } } as never) as string;
+  expect(returned).toContain(data);
+  const cut = capToolResult(`OK: ${returned}`, TOOL_RESULT_MAX_CHARS_CEILING, cutRouteFor('recall', returned));
+  expect(cut).toContain('the whole text is kept: pipe this call\'s data');
+  expect(cut).not.toContain('recall(');
+  const [itsItem] = bulkyItems([call('c2', 'recall'), { role: 'tool', tool_call_id: 'c2', content: cut, raw: returned }], 4096, resultData);
+  expect(itsItem!.stub).toContain(`recall("${item!.id}")`); // back at the recalled item
 });
