@@ -63,17 +63,51 @@ describe('keptResultItems', () => {
 });
 
 describe('keptOutputItems', () => {
-  test('a shell run becomes an out item from its recorded id and stitched output', () => {
+  test('a shell run becomes an out item from its recorded id and stitched output, ending with its status line', () => {
     const rows = [
       { t: 'shell', command: 'seq 1 3', cwd: '~/w' },
       { t: 'shell-out', text: '1\n2\n3\n' },
       { t: 'shell-end', command: 'seq 1 3', status: 'exit 0', ms: 42, outId: 'out:12345678' },
     ];
     const [item] = keptOutputItems(rows, null);
-    expect(item).toMatchObject({ id: 'out:12345678', kind: 'out', content: '1\n2\n3' });
+    expect(item).toMatchObject({ id: 'out:12345678', kind: 'out', content: '1\n2\n3\n(exit 0)' });
     expect(item!.stub.startsWith('[! seq 1 3 — exit 0')).toBe(true); // shellStub(id, meta, '')
-    expect(item!.stub).toContain('3 lines');
+    expect(item!.stub).toContain('3 lines'); // the meta counts the output it printed
     expect(item!.stub).toContain('recall("out:12345678")');
+  });
+
+  test('a failed run reads as failed — the content carries its own status line', () => {
+    const rows = [
+      { t: 'shell', command: 'make', cwd: '~/w' },
+      { t: 'shell-out', text: 'boom\n' },
+      { t: 'shell-end', command: 'make', status: 'exit 2', ms: 42, outId: 'out:12345678' },
+    ];
+    const [item] = keptOutputItems(rows, null);
+    expect(item!.content).toBe('boom\n(exit 2)');
+    expect(item!.content!.endsWith('(exit 2)')).toBe(true);
+  });
+
+  test('a capped recording says what is kept of how much, the way /export says it', () => {
+    const rows = [
+      { t: 'shell', command: 'big', cwd: '~/w' },
+      { t: 'shell-out', text: 'head\n' },
+      { t: 'shell-out', capped: true, total: 9_000_000 },
+      { t: 'shell-end', command: 'big', status: 'exit 0', ms: 42, outId: 'out:12345678' },
+    ];
+    const [item] = keptOutputItems(rows, null);
+    expect(item!.content).toBe([
+      'head',
+      'the journal keeps the first 8.0 MB of this output — 9000000 bytes in all',
+      '(exit 0)',
+    ].join('\n'));
+    // A marker row without a number to its total names no amount: no claim is made.
+    const starved = keptOutputItems([
+      { t: 'shell', command: 'big', cwd: '~/w' },
+      { t: 'shell-out', text: 'head\n' },
+      { t: 'shell-out', capped: true },
+      { t: 'shell-end', command: 'big', status: 'exit 0', ms: 42, outId: 'out:12345678' },
+    ], null);
+    expect(starved[0]!.content).toBe('head\n(exit 0)');
   });
 
   test('an imported shell row keeps its exact bytes under the same id', () => {
@@ -91,7 +125,7 @@ describe('keptOutputItems', () => {
     ];
     const items = keptOutputItems(rows, null);
     expect(items).toHaveLength(1);
-    expect(items[0]!.content).toBe('x');
+    expect(items[0]!.content).toBe('x\n(exit 0)');
   });
 });
 

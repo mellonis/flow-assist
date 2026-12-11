@@ -8,7 +8,9 @@ What each version of flow-assist brought, newest first. The version is the one i
 - **`recall` brings back what the host kept, past `/compact`.** A stub's id went dead once
   compaction emptied the model's history; it answers while the session keeps its journal —
   a tool result's data read from the journal's `call` record, a `!command`'s output
-  stitched from its recorded chunks, an image read again from the image store and checked
+  stitched from its recorded chunks (its status line at the end — a failed run reads as
+  failed — and, when the journal kept only part of it, the note `/export` says it with:
+  what is kept of how much), an image read again from the image store and checked
   against its hash. A miss says which it is: content the host never kept or has let go. A
   tool result the heavy window shed pipes its bytes from the journal's `result` line even
   when the tool framed no `raw`.

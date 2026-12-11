@@ -22,7 +22,7 @@
 //
 // Pure: the caller hands the rows in, and owns them (`rowOwned`).
 import type { ImageRef } from './images.js';
-import type { JournalEvent } from './journal.js';
+import { outputCapNote, type JournalEvent } from './journal.js';
 import { countLines, hashOf, imageStub, itemId, resultStub, shellStub, type BulkyItem, type ShellMeta } from './recall.js';
 import { SKILL_TOOL } from './skill-file.js';
 import { rowOwned, type JournalOwn } from './tool-results.js';
@@ -66,16 +66,22 @@ export function keptResultItems(rows: readonly JournalEvent[], own: JournalOwn |
 
 // One `out` item per shell run the journal holds, in the order their rows appear: an
 // imported message is its own content, a live run is its stitched output named by the id
-// its `shell-end` recorded. A run whose `shell-end` recorded no id pushed no message and
-// is skipped; rows of another conversation contribute nothing; one id is one item.
+// its `shell-end` recorded. A live run's content is the output the journal kept, then —
+// where its tail is gone — the note saying what is kept of how much (the words /export
+// says it in, ./journal.ts `outputCapNote`), then the `shell-end` status line in the
+// shape `formatShell` writes it (`(exit 0)`): a recalled failed run reads as failed. The
+// id stays what `outId` recorded — the hash of the message the run pushed, never of this
+// content. A run whose `shell-end` recorded no id pushed no message and is skipped; rows
+// of another conversation contribute nothing; one id is one item.
 export function keptOutputItems(rows: readonly JournalEvent[], own: JournalOwn | null): BulkyItem[] {
   const out = new Map<string, BulkyItem>();
   const add = (id: string, hash: string, content: string, meta: ShellMeta | null): void => {
     if (out.has(id)) return;
     out.set(id, { id, hash, kind: 'out', stub: shellStub(id, meta, content), chars: content.length, lines: countLines(content), content });
   };
-  // The run a `shell` row opened: its command, how it ran, and the output as it arrived.
-  let run: { command: string; interactive: boolean; chunks: string[] } | null = null;
+  // The run a `shell` row opened: its command, how it ran, the output as it arrived, and
+  // how much the whole run printed when the journal cut its tail (`capped`).
+  let run: { command: string; interactive: boolean; chunks: string[]; capped: number | null } | null = null;
   for (const ev of rows) {
     if (!rowOwned(ev, own)) continue;
     if (ev.t === 'shell') {
@@ -86,18 +92,26 @@ export function keptOutputItems(rows: readonly JournalEvent[], own: JournalOwn |
         run = null;
         continue;
       }
-      run = { command, interactive: ev.interactive === true, chunks: [] };
+      run = { command, interactive: ev.interactive === true, chunks: [], capped: null };
     } else if (ev.t === 'shell-out' && run) {
       if (typeof ev.text === 'string') run.chunks.push(ev.text);
+      // A row claiming the recording was capped takes its claim only with a number to
+      // name the total — rows are disk input, and a claim with no amount makes no note.
+      if (ev.capped === true && typeof ev.total === 'number' && Number.isFinite(ev.total)) run.capped = ev.total;
     } else if (ev.t === 'shell-end' && run) {
-      const content = run.chunks.join('').replace(/\n+$/, '');
+      const body = run.chunks.join('').replace(/\n+$/, '');
+      const content = [
+        body,
+        run.capped == null ? '' : outputCapNote(run.capped),
+        typeof ev.status === 'string' && ev.status ? `(${ev.status})` : '',
+      ].filter(Boolean).join('\n');
       const id = typeof ev.outId === 'string' ? ev.outId : '';
       // The journal records the id, not the message bytes it hashes: the digest the id
       // carries is all there is to keep beside it.
       if (id) {
         add(id, id.slice(id.indexOf(':') + 1), content, {
           command: run.command, outcome: typeof ev.status === 'string' ? ev.status : '?',
-          ms: Number(ev.ms) || 0, lines: countLines(content), ...(run.interactive ? { interactive: true } : {}),
+          ms: Number(ev.ms) || 0, lines: countLines(body), ...(run.interactive ? { interactive: true } : {}),
         });
       }
       run = null;

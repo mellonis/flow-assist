@@ -205,6 +205,9 @@ export function viewEntry(rec: ViewRecord, renderers: ViewRenderers): Record<str
 // the cap was hit, writes the note with the total.
 export const OUTPUT_CAP = 8 * 1024 * 1024;
 export const OUTPUT_CHUNK = 64 * 1024;
+// How a recording whose tail the journal did not keep says so — /export's note and the
+// content of a kept `out` item alike: what is kept of how much the run printed in all.
+export const outputCapNote = (total: unknown): string => `the journal keeps the first ${formatBytes(OUTPUT_CAP)} of this output — ${String(total)} bytes in all`;
 export function outputJournal(
   write: (ev: JournalEvent) => void,
   opts: { capBytes?: number; chunkBytes?: number; schedule?: (fn: () => void) => void } = {},
@@ -521,7 +524,7 @@ function eventLines(events: JournalEvent[], child: ((id: string) => JournalEvent
         const k = keyOf(ev);
         const c = callOut.get(k) ?? { text: '', note: '' };
         if (typeof ev.text === 'string') c.text += ev.text;
-        if (ev.capped) c.note = `*the journal keeps the first ${formatBytes(OUTPUT_CAP)} of this output — ${String(ev.total)} bytes in all*`;
+        if (ev.capped) c.note = `*${outputCapNote(ev.total)}*`;
         callOut.set(k, c);
         break;
       }
@@ -542,7 +545,7 @@ function eventLines(events: JournalEvent[], child: ((id: string) => JournalEvent
         break;
       case 'shell-out':
         if (typeof ev.text === 'string') output += ev.text;
-        if (ev.capped) outputNote = `*the journal keeps the first ${formatBytes(OUTPUT_CAP)} of this output — ${String(ev.total)} bytes in all*`;
+        if (ev.capped) outputNote = `*${outputCapNote(ev.total)}*`;
         break;
       case 'shell-end':
         flushOutput();
@@ -559,7 +562,7 @@ function eventLines(events: JournalEvent[], child: ((id: string) => JournalEvent
         const j = jobs.get(String(ev.id ?? ''));
         if (!j) break;
         if (typeof ev.text === 'string') j.text += ev.text;
-        if (ev.capped) j.note = `*the journal keeps the first ${formatBytes(OUTPUT_CAP)} of this output — ${String(ev.total)} bytes in all*`;
+        if (ev.capped) j.note = `*${outputCapNote(ev.total)}*`;
         break;
       }
       case 'job-end': {
