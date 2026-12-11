@@ -112,7 +112,7 @@ test('no token named in the field — no rows', () => {
 test('the collapsed line names the files with their numbers, once each, ascending', () => {
   const rows = attachPanelRows('[Image #1] [Image #1] [Image #2] look', briefs, { expanded: false, cap: '^t', wrap: 80 });
   expect(rows.map((r) => r.map((s) => s.text).join(''))).toEqual(['▣ 2 — #1 shot.png, #2 error.png   ^t more']);
-  expect(rows[0]![1]).toEqual({ text: '1 — ', tone: 'text' });
+  expect(rows[0]![1]).toEqual({ text: '2 — ', tone: 'text' });
   expect(rows[0]![2]).toEqual({ text: '#1', tone: 'accent' });
 });
 
@@ -152,6 +152,8 @@ test('a wide name is cut by cells, never pushing the row past the wrap', () => {
 ```
 
 (The secret test needs one in the test's own secret set — the suite's `test-setup`/`secrets` helpers already set one for other tests; use `setSecretValues`-style setup as `src/assistant/__tests__` do, or name the file after the harness's own test token.)
+
+**Erratum:** the span literal `text: '2 — '` is the shipped code's — the collapsed row's count is the listed attachments (2 here), the joined string above is its own witness, and the literal first carried the wrong count `'1 — '`; the code needs no correction, only this line's witness against one being "fixed" back.
 
 - [ ] **Step 2: Run tests to verify they fail**
 
