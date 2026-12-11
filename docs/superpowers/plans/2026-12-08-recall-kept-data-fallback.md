@@ -373,17 +373,19 @@ git commit -m "feat: recall reads what the host kept after compaction"
 **Files:**
 - Modify: `docs/usage.md` (the stub/recall passage, ~:1195-1215)
 - Modify: `docs/internal/agents/sessions-journal-spec.md` (`shell-end` gains `outId`)
+- Modify: `docs/internal/agents/model-wire-spec.md` (the recall passage, ~:128-157: the kept-record fallback and what "survives /compact" means for an id)
 - Modify: `CHANGELOG.md` (`## Unreleased`)
 
 **Interfaces:** none — copy only.
 
 - [ ] **Step 1: Update `docs/usage.md`** — in the recall passage add, in its voice: an id keeps answering after `/compact` while the host kept the data — the journal or the image store is read back; what was never kept says so.
 - [ ] **Step 2: Update `sessions-journal-spec.md`** — the `shell-end` event line gains `outId` (the item id of the output it closes), and one sentence on `call` rows' `result`/`raw` being the data recall and `stdinFrom` read.
+- [ ] **Step 2b: Update `model-wire-spec.md`** — its recall passage (:128-157): what the kept-record fallback changes (an id answers after `/compact` while the host kept the data) and the tool's miss wording.
 - [ ] **Step 3: Add a `CHANGELOG.md` entry under `## Unreleased`** in the file's style (bold lead + prose): recall now brings back what the host kept — a tool result's data, a `!command`'s output, an image — even after the history was compacted; the id answers while the session keeps its journal; a shed unframed result can be piped from the journal `result` line.
 - [ ] **Step 4: Full check** — `bun run typecheck && bun test ./src ./scripts ./packages` — PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add docs/usage.md docs/internal/agents/sessions-journal-spec.md CHANGELOG.md
+git add docs/usage.md docs/internal/agents/sessions-journal-spec.md docs/internal/agents/model-wire-spec.md CHANGELOG.md
 git commit -m "docs: recall of kept data — usage, journal spec, changelog"
 ```
