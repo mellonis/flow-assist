@@ -80,7 +80,7 @@ stores when the conversation's own history no longer holds the item.
 
 ## The seam
 
-`RecallSource` gains one lazy member, `found(): BulkyItem[]` (journal/store-derived,
+`RecallSource` gains one lazy member, `kept(): BulkyItem[]` (journal/store-derived,
 cached per conversation and re-read only when the journal has grown). `findItem` runs
 over live + derived items at once: one matching path, one ambiguity rule, prefix
 matching for free; live items win on the same id. `tools-core.ts`'s `recall` exec
