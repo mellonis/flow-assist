@@ -14,7 +14,7 @@
 // First, before any module that reads the environment as it loads: where this
 // installation lives, and its `.env` (see install.ts).
 import { projectRoot, availableDir, enabledDir } from './install.js';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { TtyBackend, isInteractive } from '@flowtty/tty-backend';
 import { configStartupNotes, guardConfigFiles, inConfigJson, inModelShell, loadConfig, settingsChangedSince, settingsFileHashes } from './config/load.js';
 
@@ -63,6 +63,8 @@ import { randomUUID } from 'node:crypto';
 import { hostVersion } from './version.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from './views/modals.js';
 import { purgePluginMemories } from './runtime/services/memory.js';
+import { completionCandidates, type CompletionData } from './cli/completion.js';
+import { completionScript } from './cli/completion-scripts.js';
 import { mouseOption } from './config/mouse.js';
 
 // The built-in modal renderers. The host knows no domain: these
@@ -109,15 +111,18 @@ export type ParseResult =
   | { cmd: 'prompt'; args: string[]; allowWrites?: true }
   | { cmd: 'usage'; args: string[] }
   | { cmd: 'help'; args: string[] }
-  | { cmd: 'version'; args: string[] };
+  | { cmd: 'version'; args: string[] }
+  | { cmd: 'completion'; args: string[] }
+  | { cmd: 'complete'; args: string[] };
 
 // Maps argv to a subcommand. Pure: no I/O, no config reads — easy to unit-test.
 // `--daemon` is retired: it is never a prompt's text, and it is refused in any spelling
 // (the usage line names what replaced it: `flow-assist` alone). Then the first word,
-// case-insensitively, names `help`/`version`/`config`/`plugins`/`serve` (with
-// `--help`/`-h`/`--version`/`-v` as their short forms); an empty argv starts the
-// interactive TUI; ANY other argv is a prompt. `--allow-writes` counts only before the
-// prompt: once the prompt has begun, it is a word of it.
+// case-insensitively, names `help`/`version`/`config`/`plugins`/`serve`/`completion`
+// (with `--help`/`-h`/`--version`/`-v` as their short forms); `__complete` is the
+// read-only seam the shell's Tab calls (src/cli/completion-scripts.ts); an empty argv
+// starts the interactive TUI; ANY other argv is a prompt. `--allow-writes` counts only
+// before the prompt: once the prompt has begun, it is a word of it.
 export function parseCli(argv: string[]): ParseResult {
   const args = argv ?? [];
   const first = (args[0] ?? '').toLowerCase();
@@ -130,6 +135,8 @@ export function parseCli(argv: string[]): ParseResult {
   if (first === 'serve') return { cmd: 'serve', args: args.slice(1) };
   if (first === 'schedule') return { cmd: 'schedule', args: args.slice(1) };
   if (first === 'pipeline') return { cmd: 'pipeline', args: args.slice(1) };
+  if (first === 'completion') return { cmd: 'completion', args: args.slice(1) };
+  if (first === '__complete') return { cmd: 'complete', args: args.slice(1) };
   if (args.length === 0) return { cmd: 'interactive', args: [] };
   if (args[0] === '--allow-writes') return { cmd: 'prompt', args: args.slice(1), allowWrites: true };
   return { cmd: 'prompt', args };
@@ -175,6 +182,57 @@ export function parseServeArgs(args: string[]): ServeArgs {
   return { kind, force };
 }
 
+// ─── completion subcommand ────────────────────────────────────────────────────
+// `__complete <prior words…> <prefix>` answers the words that may come next after a
+// command line, one per line — the shell's Tab hook (src/cli/completion-scripts.ts)
+// calls it. It is read-only and offline and it exits 0 whatever it answers: a Tab
+// press must never break the shell. `flow-assist completion <shell>` prints that
+// hook's script.
+export type CompleteDeps = {
+  // The loaded config (its keys complete); the real one is read when none is given.
+  config?: unknown;
+  pluginNames?: () => Promise<readonly string[]> | readonly string[];
+  scheduleIds?: () => readonly string[];
+};
+
+// The plugin names on disk — what a Tab needs is the name list, never a plugin's code.
+function localPluginNames(): string[] {
+  const names = new Set<string>();
+  for (const dir of [availableDir, enabledDir]) {
+    try { for (const e of readdirSync(dir, { withFileTypes: true })) if (e.isDirectory() || e.isSymbolicLink()) names.add(e.name); }
+    catch { /* a directory that is not there lists nothing */ }
+  }
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+
+// The schedule registry's ids, in registry order; an unreadable registry lists nothing.
+function localScheduleIds(): string[] {
+  try { return listSchedules().map((s) => s.id); } catch { return []; }
+}
+
+export async function runComplete(args: string[], io: ConfigIo = consoleIo, deps: CompleteDeps = {}): Promise<void> {
+  // Not one word on the line: there is nothing being completed.
+  if (!args.length) return;
+  const prefix = args[args.length - 1]!;
+  const prior = args.slice(0, -1);
+  const data: CompletionData = {
+    config: deps.config ?? loadConfig(),
+    pluginNames: await (deps.pluginNames ? deps.pluginNames() : localPluginNames()),
+    scheduleIds: deps.scheduleIds ? deps.scheduleIds() : localScheduleIds(),
+  };
+  for (const word of completionCandidates(prior, prefix, data)) io.out(word);
+}
+
+export function runCompletionScript(args: string[], io: ConfigIo = consoleIo): void {
+  const script = completionScript(args[0] ?? '');
+  if (script === null) {
+    io.err('usage: flow-assist completion zsh|bash|fish');
+    process.exitCode = 2;
+    return;
+  }
+  for (const line of script.replace(/\n$/, '').split('\n')) io.out(line);
+}
+
 // ─── main ─────────────────────────────────────────────────────────────────────
 export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<void> {
   const parsed = parseCli(argv);
@@ -195,6 +253,12 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
       return;
     case 'version':
       console.log(hostVersion());
+      return;
+    case 'complete':
+      await runComplete(parsed.args, io);
+      return;
+    case 'completion':
+      runCompletionScript(parsed.args, io);
       return;
     case 'usage':
       // A refusal is a failure: the usage text goes to stderr with exit 2, as the serve

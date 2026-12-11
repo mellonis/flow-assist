@@ -1,0 +1,68 @@
+import { expect, test, afterEach } from 'bun:test';
+import { parseCli, runComplete, runCompletionScript } from '../../main';
+
+const io = (): { out: string[]; err: string[]; io: { out: (l: string) => void; err: (l: string) => void } } => {
+  const out: string[] = [];
+  const err: string[] = [];
+  return { out, err, io: { out: (l) => out.push(l), err: (l) => err.push(l) } };
+};
+
+const savedExit = process.exitCode;
+// Bun keeps a previous exit code even when `undefined` is assigned back to it, so the
+// restore targets 0 — the code before this file ever set one.
+afterEach(() => { process.exitCode = savedExit ?? 0; });
+
+test('parseCli classifies the two completion subcommands', () => {
+  expect(parseCli(['completion', 'zsh'])).toEqual({ cmd: 'completion', args: ['zsh'] });
+  expect(parseCli(['__complete', 'config', ''])).toEqual({ cmd: 'complete', args: ['config', ''] });
+  // Anything else is still what it was: the one-shot prompt's text.
+  expect(parseCli(['completionism', 'is', 'a', 'school'])).toEqual({ cmd: 'prompt', args: ['completionism', 'is', 'a', 'school'] });
+});
+
+test('runCompletionScript prints a script per shell and refuses an unknown one', () => {
+  for (const shell of ['zsh', 'bash', 'fish']) {
+    const h = io();
+    runCompletionScript([shell], h.io);
+    expect(h.out.join('\n')).toContain('__complete');
+    expect(h.err).toEqual([]);
+    expect(process.exitCode).toBe(savedExit ?? 0);
+  }
+  const h = io();
+  runCompletionScript(['nu'], h.io);
+  expect(h.out).toEqual([]);
+  expect(h.err.join('\n')).toContain('completion zsh|bash|fish');
+  expect(process.exitCode).toBe(2);
+});
+
+test('runComplete prints one candidate per line and never fails', async () => {
+  const deps = { pluginNames: () => ['mcp'], scheduleIds: () => [] as string[], config: {} };
+  const h = io();
+  await runComplete(['plugins', 'trust', ''], h.io, deps);
+  // The engine also offers `--yes` beside the names (Task 1's contract).
+  expect(h.out).toEqual(['mcp', '--yes']);
+  expect(h.err).toEqual([]);
+  expect(process.exitCode).toBe(savedExit ?? 0);
+  // No word on the line at all: nothing is being completed.
+  const empty = io();
+  await runComplete([], empty.io, deps);
+  expect(empty.out).toEqual([]);
+});
+
+// The real process's: a completion invocation exits 0 whatever it answers — a Tab
+// must never break the shell. The child gets its own `XDG_CONFIG_HOME`, as every
+// test that starts the CLI does.
+test('the spawned CLI answers __complete with exit 0', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const xdg = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-cli-complete-'));
+  try {
+    const cli = path.join(import.meta.dir, '..', '..', 'cli.ts');
+    const env = { ...process.env, XDG_CONFIG_HOME: xdg, NODE_ENV: 'production' };
+    const run = spawnSync('bun', [cli, '__complete', 'plugins', 'trust', ''], { env, encoding: 'utf8' });
+    expect(run.status).toBe(0);
+  } finally {
+    fs.rmSync(xdg, { recursive: true, force: true });
+  }
+});
