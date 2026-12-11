@@ -205,8 +205,18 @@ describe('journalCallRaw', () => {
   test('a line whose data the journal dropped is not the omission note', () => {
     const note = "[not kept: 5 MB — over the journal's 4 MB line bound]";
     expect(journalCallRaw([callRow('call_0', note, { omitted: { raw: 5 * 1024 * 1024 } })], 'call_0')).toBeNull();
-    // A note on another field says nothing about the data.
+    // A note on the result field says nothing about the data of a row whose raw the journal kept.
     expect(journalCallRaw([callRow('call_0', 'our bytes', { omitted: { result: 9 } })], 'call_0')).toBe('our bytes');
+  });
+
+  test('an unframed shed result pipes its bytes from the journal result line', () => {
+    const ours = [{ t: 'call', id: 'call_0', name: 'w', result: 'THE WHOLE DETAIL' }];
+    expect(journalCallRaw(ours, 'call_0', null, undefined, 'w')).toBe('THE WHOLE DETAIL');
+  });
+
+  test('a row whose result the journal replaced is refused, never the note', () => {
+    const ours = [{ t: 'call', id: 'call_0', name: 'w', result: '[not kept: 9000 — over the journal\'s 4 MB line bound]', omitted: { result: 9000 } }];
+    expect(journalCallRaw(ours, 'call_0', null, undefined, 'w')).toBeNull();
   });
 
   test("a shed result pipes only the conversation's own line; a child's is refused in words", () => {

@@ -90,14 +90,16 @@ export type FoundResult = { ok: true; id: string; tool: string; text: string } |
 export interface JournalOwn { task?: string; subagent?: string }
 
 // The data of a call the heavy window shed, read back from the journal: the conversation's
-// OWN `call` line, whose `raw` is kept whole (./journal.ts). Provider ids repeat across
+// OWN `call` line, whose data is kept whole (./journal.ts). Provider ids repeat across
 // rounds and a child's lines ride the same file tagged, so a later line of another
 // conversation with the same id is never this call's data — it is skipped, and the scan
 // goes on to an older line of our own. The call's tool name is the second half of its
 // identity: two children named alike share a tag, and an id reused under it names their
-// calls both — a line of another tool is another call, never its bytes. A line whose
-// `raw` the journal replaced with its omission note (over `JOURNAL_LINE_MAX`) has the
-// data no more: null, never the note.
+// calls both — a line of another tool is another call, never its bytes. The data is a
+// line's `raw` when the line has that key — a string is the bytes, `null` the tool saying
+// it has none — and an unframed call's `result` when the line has no `raw` at all. A field
+// the journal replaced with its omission note (over `JOURNAL_LINE_MAX`) is refused in
+// either shape: null, never the note.
 //
 // The rows handed in may be a TAIL of the file (a walk cache keeps a bound,
 // ./conversation-session.ts): `older` is the same journal read whole, and it is scanned
@@ -134,8 +136,9 @@ function findCallRaw(rows: readonly JournalEvent[], id: string, own: JournalOwn 
   const ev = hits[0];
   if (!ev) return { found: false, raw: null };
   const omitted = ev.omitted as Record<string, unknown> | undefined;
-  if (omitted && typeof omitted === 'object' && 'raw' in omitted) return { found: true, raw: null };
-  return { found: true, raw: typeof ev.raw === 'string' ? ev.raw : null };
+  const replaced = (field: 'raw' | 'result'): boolean => omitted != null && typeof omitted === 'object' && field in omitted;
+  if ('raw' in ev) return { found: true, raw: typeof ev.raw === 'string' && !replaced('raw') ? ev.raw : null };
+  return { found: true, raw: typeof ev.result === 'string' && !replaced('result') ? ev.result : null };
 }
 
 // The call's own id as the model reads it: one line after the result. The id rides on
