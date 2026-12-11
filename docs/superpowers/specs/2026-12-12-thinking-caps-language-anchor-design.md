@@ -32,8 +32,10 @@ direct probes against the configured gateway) drive this change:
 
 - The thinking length cap is configurable per model, with the current
   24 000 as the default.
-- The language directive is a fixed English anchor that keeps the person's
-  language and refuses to follow the language of the context.
+- The language directives become fixed anchors: English replies unless the
+  person explicitly asks for another language; never a language switch to
+  what the context, files or tool output speak; writes follow the reply
+  language.
 - The cache-write figure is read and shown on the OpenAI-compatible wire.
 
 ## Non-goals
@@ -90,18 +92,36 @@ direct probes against the configured gateway) drive this change:
 - **Trip semantics stay exactly as today** (non-goal above): cut at the
   cap, abort the round, `stopped (the thinking ran away (N chars) ...)` and
   the run's kept head stays what the store keeps (`reasoning-cap.ts`).
-- **Language directive becomes a fixed two-sentence anchor** (the person's
-  call: anchor English):
+- **Language directives become fixed anchors** (the person's call: anchor
+  English; writes follow the reply language). Both sentences of the base
+  prompt and the `languageDirective` used in the subagent head:
 
   > Always respond in English unless the user explicitly asks for another
   > language. Never switch to another language because the context, files
   > or tool output are written in it.
 
-  `ai.language` / `ai.assistantLanguage` no longer drive the directive; the
-  keys stay in the schema, and `docs/config.md` records that they no longer
-  steer the assistant's language. This is the builder's point of least
-  surprise in reverse: nothing in `config.local.json` needs editing to pick
-  up the anchor.
+  and the write directive, where `writeLangDirective` stands today:
+
+  > When you write or persist content — memory, config set/unset, fs, or
+  > any write tool — write in the language you are responding in.
+
+  The derivation the person named: with no explicit request for another
+  language the reply is English, so the writes are English too; a reply the
+  person asked to be in Russian carries Russian writes.
+- **`ai.language` / `ai.assistantLanguage` lose all influence** (reading (a)
+  of the builder check). `chatLanguage`/`langCode` (`agent.ts:396-405`) are
+  removed, their tests deleted or rewritten to pin the anchor wording
+  (`system-prompt.test.ts`'s "Always respond in ru" pin becomes the anchor
+  text; the `chatLanguage` pins in `agent.test.ts` and
+  `one-shot-conversation.e2e.test.ts` go). The keys stay in the schema, and
+  `docs/config.md` records that they steer nothing. When either key is set
+  in the person's config, the start log gets one `llmConfigNotes`-style
+  note saying the key no longer steers the assistant's language — a silent
+  flip of reply language on upgrade is the one outcome this avoids (the
+  controller's call, from the builder check).
+- The stale comments that describe the keyed behavior
+  (`agent.ts:2-3`, `agent.ts:397-399`, `src/plugins/assistant.ts:8`) are
+  rewritten in the same wave (comment-accuracy constraint).
 - **Cache figure.** The OpenAI-compatible usage parser also reads
   `prompt_tokens_details.created_cache_tokens` as `cacheWriteTokens`, so
   `contextFootnote` shows "… written to cache" on this wire as it does on
@@ -117,8 +137,12 @@ direct probes against the configured gateway) drive this change:
 - Tests: resolver precedence (model entry over default, default when
   absent); a stream-level test that a long thinking run is cut at the
   configured cap (48 000 under `coder`, 24 000 by default); an usage test
-  that `created_cache_tokens` lands in `cacheWriteTokens`; a system-prompt
-  test pinning the anchor wording. The suite runs as
+  that `created_cache_tokens` lands in `cacheWriteTokens`; system-prompt
+  tests pinning both anchor sentences and the write directive's
+  "in the language you are responding in"; the `chatLanguage` pins coming
+  out (`agent.test.ts`, `system-prompt.test.ts`,
+  `one-shot-conversation.e2e.test.ts`); a `llmConfigNotes` note pinned when
+  `ai.language`/`ai.assistantLanguage` is set. The suite runs as
   `bun run typecheck && bun test ./src ./scripts ./packages` in splits when
   memory is tight.
 - `docs/config.md` entries and a CHANGELOG line.
