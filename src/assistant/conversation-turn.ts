@@ -14,7 +14,7 @@ import { callEndEvent, callStartEvent, outputJournal } from './journal.js';
 import { journalReceipts } from './receipts.js';
 import { journalCallRaw } from './tool-results.js';
 import { historyTurnStarts } from './heavy-window.js';
-import { answerCeiling, llmOpts, withModel } from './llm-endpoint.js';
+import { answerCeiling, llmOpts, thinkingCapFor, withModel } from './llm-endpoint.js';
 import { thinkingOf } from './thinking.js';
 import { baseModel, modelWindow, roleStart } from './model-roles.js';
 import { retryClock, retryLabel, type RetryInfo } from './llm-retry.js';
@@ -648,6 +648,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       // The ceiling this answer may take, over the one `llmOpts` resolved without a
       // model or a measurement to go on.
       maxTokens: answerCeilingFor(c, ai),
+      // How far this conversation's thinking may run before the run guard cuts it: its
+      // own model's entry in `ai.models`, else the host's default.
+      maxThinkingChars: thinkingCapFor(ai, { model: c.model }),
       signal: abort.signal,
       // A request that failed for a reason that passes waits to be made again: a log
       // line, and on a session's status line the countdown.

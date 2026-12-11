@@ -22,6 +22,7 @@ const llm: Parameters<typeof btwAnswer>[1] = {
   token: 'token',
   tokenEnv: 'LLM_TOKEN',
   maxTokens: 1024,
+  maxThinkingChars: 24_000,
   retries: 3,
   retryDelay: 1,
 };

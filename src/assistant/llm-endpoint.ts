@@ -29,6 +29,9 @@ export interface LlmOpts {
   tokenEnv: string;
   // The ceiling on one answer, sent as `max_tokens` on both wires (`answerCeiling`).
   maxTokens: number;
+  // The most thinking one round may keep, in characters (`thinkingCapFor`): the run
+  // guard's length cap for this model.
+  maxThinkingChars: number;
   thinking?: ThinkingConfig;
   // How many times a request that failed for a reason that passes is repeated, and the
   // seconds before each repeat (./llm-retry.ts).
@@ -54,6 +57,11 @@ export function providerOf(ai: unknown): Provider {
   return typeof p === 'string' && p.trim().toLowerCase() === 'anthropic' ? 'anthropic' : 'openai';
 }
 
+// A count a person wrote: a whole number above zero. Anything else is absent, so a
+// hand-edited value never becomes a zero ceiling or a zero cap.
+const positiveInteger = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : undefined;
+
 // The ceiling one answer may take, in tokens — what both wires send as `max_tokens`. The
 // person's `ai.maxTokens` is over everything; else the model's own entry in `ai.models`;
 // else the room its window leaves after what this conversation last sent, kept between
@@ -61,16 +69,28 @@ export function providerOf(ai: unknown): Provider {
 // the whole window's room. Pure: `config.ai` in, a number out.
 export function answerCeiling(ai: unknown, opts: { model?: string; inputTokens?: number } = {}): number {
   const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
-  const positive = (v: unknown): number | undefined =>
-    typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : undefined;
-  const ceiling = positive(a.maxTokens);
+  const ceiling = positiveInteger(a.maxTokens);
   if (ceiling) return ceiling;
   const model = opts.model?.trim() || baseModel(a);
   const models = (a.models && typeof a.models === 'object' ? a.models : {}) as Record<string, { maxTokens?: unknown } | undefined>;
-  const own = positive(model ? models[model]?.maxTokens : undefined);
+  const own = positiveInteger(model ? models[model]?.maxTokens : undefined);
   if (own) return own;
   const room = Math.floor(modelWindow(a, model) * 0.99) - Math.max(0, opts.inputTokens ?? 0) - ANSWER_CEILING_MIN;
   return Math.min(ANSWER_CEILING_MAX, Math.max(ANSWER_CEILING_MIN, room));
+}
+
+// The most thinking one round may keep, in characters — the run guard's length cap
+// (`ai.models.<id>.maxThinkingChars`, src/assistant/agent.ts). The model's own entry
+// wins; every other model and a junk value get the host's default. The guard watches
+// the live stream, where only characters are observable, so the unit is a text length,
+// never a token budget. Pure: `config.ai` in, a number out.
+export const THINKING_CAP_DEFAULT = 24_000;
+
+export function thinkingCapFor(ai: unknown, opts: { model?: string } = {}): number {
+  const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
+  const model = opts.model?.trim() || baseModel(a);
+  const models = (a.models && typeof a.models === 'object' ? a.models : {}) as Record<string, { maxThinkingChars?: unknown } | undefined>;
+  return positiveInteger(model ? models[model]?.maxThinkingChars : undefined) ?? THINKING_CAP_DEFAULT;
 }
 
 // What the log says once at start about `config.ai` — never a refusal to start: the
@@ -110,6 +130,7 @@ export function llmOpts(ai: unknown, env: Record<string, string | undefined> = p
   const tokenEnv = str(a.tokenEnv) ?? (provider === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'LLM_TOKEN');
   const baseUrl = str(a.baseUrl) ?? (provider === 'anthropic' ? ANTHROPIC_BASE_URL : undefined);
   const maxTokens = answerCeiling(a);
+  const maxThinkingChars = thinkingCapFor(a);
   const t = a.thinking as { adaptive?: unknown; budgetTokens?: unknown } | undefined;
   const thinking: ThinkingConfig | undefined = t && typeof t === 'object'
     ? t.adaptive === true
@@ -123,6 +144,7 @@ export function llmOpts(ai: unknown, env: Record<string, string | undefined> = p
     ...(env[tokenEnv] ? { token: env[tokenEnv] } : {}),
     tokenEnv,
     maxTokens,
+    maxThinkingChars,
     ...(thinking ? { thinking } : {}),
     retries: typeof a.retries === 'number' && Number.isInteger(a.retries) && a.retries >= 0 ? a.retries : RETRIES_DEFAULT,
     retryDelay: typeof a.retryDelay === 'number' && Number.isFinite(a.retryDelay) && a.retryDelay >= 0 ? a.retryDelay : RETRY_DELAY_DEFAULT,

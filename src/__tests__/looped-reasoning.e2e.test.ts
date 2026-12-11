@@ -262,3 +262,23 @@ test('a runaway streamed as small deltas over-delivers bounded and the counts dr
   expect(chars).toBeLessThanOrEqual(n);
   expect(n).toBeLessThanOrEqual(chars + LOOP_MIN_RUN - 1);
 });
+
+// (k) The cap is the model's own (`ai.models.<id>.maxThinkingChars`): the same endless
+// thinking, a model configured to 8 000 characters, and the trip lands there — the kept
+// head is exactly the configured cap and the failure line names the streamed count near
+// it, never the host's 24 000 default.
+test("a runaway is cut at the model's own thinking cap", async () => {
+  const salad8k = salad(8_005);
+  const model = new ScriptedModel();
+  model.script([{ thinking: salad8k, signature: 'sig' }, { text: 'The answer.' }]);
+  const rig = conversationRig(model, { ai: { models: { scripted: { maxThinkingChars: 8_000 } } } });
+  await rig.conv.send('go on');
+  const events = journal(rig);
+  const end = endOf(events);
+  // The round aborted at the cap: the answer after the thinking never came.
+  expect(Number.isInteger(Number(end.looped))).toBe(true);
+  expect(JSON.stringify(events) + JSON.stringify(rig.conv.api)).not.toContain('The answer.');
+  // The kept head is exactly 8 000 chars, and the line names the streamed count.
+  expect(String(answerOf(events).reasoning ?? '')).toBe(salad8k.slice(0, 8_000));
+  expect(String(end.failed ?? '')).toMatch(/^the thinking ran away \(8\d{3} chars\) before any answer was written$/);
+});

@@ -34,7 +34,7 @@ import { MAX_ROUNDS_DEFAULT, MAX_TURN_TOKENS_DEFAULT } from './rounds.js';
 
 export { MAX_ROUNDS_DEFAULT, MAX_TURN_TOKENS_DEFAULT, TASK_ROUNDS_DEFAULT, maxRoundsOf, maxTurnTokensOf, taskRoundsOf } from './rounds.js';
 import { estimateTokens } from './context-meter.js';
-import { CEILING_FALLBACK, type ThinkingConfig } from './llm-endpoint.js';
+import { CEILING_FALLBACK, THINKING_CAP_DEFAULT, type ThinkingConfig } from './llm-endpoint.js';
 import {
   TOOLS_LOAD, TOOLS_LOAD_PARAMETERS, createToolSet, deferredTools, notLoadedError, runToolsLoad, toolsToSend,
   type CatalogEntry, type ToolLoading, type ToolSet,
@@ -50,9 +50,11 @@ import type { RecallSource } from './recall.js';
 import type { DaemonSkips } from '../server/screen-broker.js';
 
 // How much thinking one round may keep: a runaway that never exactly repeats is still
-// stopped, at this many characters (./loop-guard.ts watches the repeats; this bounds the
-// slow salad that crosses every unit without ever repeating one).
-export const REASONING_MAX_CHARS = 24_000;
+// stopped, at this many characters by default (`ai.models.<id>.maxThinkingChars` moves
+// it per model, resolved by `thinkingCapFor` in ./llm-endpoint.ts). ./loop-guard.ts
+// watches the repeats; this bounds the slow salad that crosses every unit without ever
+// repeating one.
+export const REASONING_MAX_CHARS = THINKING_CAP_DEFAULT;
 
 // A single chat message. `role` is the OpenAI role; `content` may be null when a
 // message carries tool_calls. Extra fields (tool_calls, tool_call_id) ride along.
@@ -193,6 +195,10 @@ export interface AgentOpts {
   // `maxTurnTokens` tokens spent across them (0 — no budget).
   maxRounds?: number;
   maxTurnTokens?: number;
+  // How far one round's thinking may run before the run guard cuts it, in characters
+  // (`ai.models.<id>.maxThinkingChars` through `thinkingCapFor`, ./llm-endpoint.ts);
+  // absent, `REASONING_MAX_CHARS`.
+  maxThinkingChars?: number;
   onProcess?: (chunk: string) => void;
   extraTools?: ToolDef[];
   logTools?: boolean;
@@ -530,6 +536,9 @@ type RoundOpts = {
   token?: string;
   tokenEnv?: string;
   maxTokens?: number;
+  // The thinking run guard's length cap this round is cut at (`thinkingCapFor`,
+  // ./llm-endpoint.ts); absent, the host's default (`REASONING_MAX_CHARS`).
+  maxThinkingChars?: number;
   // The thinking effort this request asks for (`./thinking.ts`), with the shape the
   // model declared; `undefined` sends no thinking field at all.
   thinking?: Thinking;
@@ -1131,6 +1140,7 @@ export async function agentChat(
       // run's start (or the cap) — except at most `LOOP_MIN_RUN` − 1 code units of a run
       // assembled from many deltas, which are already out before the run reaches the trip
       // length.
+      const cap = opts.maxThinkingChars ?? REASONING_MAX_CHARS;
       const onThink = (d: string) => {
         if (!d) return;
         thinkingStreamed += d.length;
@@ -1140,15 +1150,15 @@ export async function agentChat(
           // The loop's run start is the more specific finding; the cap bounds the kept
           // head whatever the run says, so a run that began before the cap cuts earlier
           // and a run after it is cut at the cap.
-          const capTrips = roundThink.length >= REASONING_MAX_CHARS && !(hit && hit.at < REASONING_MAX_CHARS);
-          const at = capTrips ? REASONING_MAX_CHARS : hit?.at;
+          const capTrips = roundThink.length >= cap && !(hit && hit.at < cap);
+          const at = capTrips ? cap : hit?.at;
           if (at !== undefined) {
             thinkCut = at;
             if (!looped) {
               thinkingTripped = true;
               looped = {
                 channel: 'reasoning',
-                ...(capTrips ? { unit: '(length cap)', at: REASONING_MAX_CHARS } : {}),
+                ...(capTrips ? { unit: '(length cap)', at: cap } : {}),
                 dropped: roundThink.length - at,
                 tail: roundThink.slice(at, at + 2000),
               };

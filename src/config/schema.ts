@@ -81,13 +81,15 @@ export const hostConfigSchema = z.object({
     // `models.<id>.contextWindow` is one model's window — the API cannot be asked for it,
     // and the meter, the automatic compaction and the recall threshold measure against the
     // window of the model a conversation runs; `models.<id>.maxTokens` is that model's own
-    // answer ceiling; `models.<id>.reasoning` is the shape its thinking rides the wire in
-    // ('effort' — one `reasoning_effort` field; 'toggle' — `chat_template_kwargs.enable_thinking`)
-    // and `models.<id>.effort` the level it runs by default (src/assistant/thinking.ts);
+    // answer ceiling; `models.<id>.maxThinkingChars` is how far its thinking may run before
+    // the run guard cuts it (24000 otherwise); `models.<id>.reasoning` is the shape its
+    // thinking rides the wire in ('effort' — one `reasoning_effort` field; 'toggle' —
+    // `chat_template_kwargs.enable_thinking`) and `models.<id>.effort` the level it runs by
+    // default (src/assistant/thinking.ts);
     // `roles.<name>` is the model id an agent file's `model:` or the
     // subagent tool's `model` means here. `ai.contextWindow` is the window of a model the
     // catalogue does not name (200000 otherwise).
-    models: z.record(z.string(), z.object({ contextWindow: z.number().int().positive(), maxTokens: z.number().int().positive(), effort: z.string(), reasoning: z.enum(['effort', 'toggle']) }).partial()).optional(),
+    models: z.record(z.string(), z.object({ contextWindow: z.number().int().positive(), maxTokens: z.number().int().positive(), maxThinkingChars: z.number().int().positive(), effort: z.string(), reasoning: z.enum(['effort', 'toggle']) }).partial()).optional(),
     roles: z.record(z.string(), z.string()).optional(),
     tokenEnv: z.string().register(appliesOnRestart, {}).optional(),
     stream: z.boolean().optional(),
