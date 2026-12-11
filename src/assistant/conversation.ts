@@ -22,6 +22,7 @@ import { LIVE_REDRAW_MS } from './coalesce.js';
 import { createPlan, type Plan } from './plan.js';
 import { emptyProject, findInstructions, instructionsNote, type ProjectInstructions } from './project-instructions.js';
 import { applyRecall, bulkyItems, createRecallState, recallLimits, type BulkyItem, type RecallState } from './recall.js';
+import { keptImageItems, keptOutputItems, keptResultItems } from './recall-kept.js';
 import { screenBlock, type ContextItem } from './screen-context.js';
 import { wholeOrDefault } from './rounds.js';
 import { redactSecrets } from './secrets.js';
@@ -36,7 +37,8 @@ export const MAX_WAKES = 3;
 import { baseStatic, memoryBlock, planBlock, projectBlock, summaryBlock } from './system-prompt.js';
 import { thinkingOf } from './thinking.js';
 import { createToolSet, toolLoadingMode, type ToolSet } from './tool-loading.js';
-import { resultData } from './tool-results.js';
+import { resultData, type JournalOwn } from './tool-results.js';
+import { storedImageRefs } from './tool-images.js';
 import { pickVerb, verbList } from './verbs.js';
 import type { ViewRecord } from './views.js';
 import type { ToolDef } from '../loader/tools.js';
@@ -47,7 +49,7 @@ import { outcomeInput } from './outcome.js';
 import { rowStatus } from './session-picker.js';
 import { verdictOf, type RecordedVerdict } from './reviews.js';
 import {
-  applySession, closeOwnFile, currentProject, ensureSessionId, journal, journaledChatLLM, journalRowsTo, journalRowsWholeTo, journalTo, journalToOwnFile, keepPersonWork, markRead, markSeen, newSubJournalId, persist, pushNote,
+  applySession, closeOwnFile, currentProject, ensureSessionId, journal, journaledChatLLM, journalRowsTo, journalRowsWholeTo, journalStampTo, journalTo, journalToOwnFile, keepPersonWork, markRead, markSeen, newSubJournalId, persist, pushNote,
   releaseLockOf, writeSession, NO_FILE,
 } from './conversation-session.js';
 import { agentsNowOf, askConfigChanges, compact, runTurn, skillsNowOf, systemPromptOf, turnShape, WRITE_TOOLS_WITHHELD } from './conversation-turn.js';
@@ -217,6 +219,10 @@ export class Conversation {
   // the session, reset by /clear. `recalled` is this turn's, for /context.
   recall: RecallState = createRecallState();
   itemsCache = new WeakMap<ChatMessage[], BulkyItem[]>();
+  // What the host kept of the bulky items of turns past (./recall-kept.ts), derived from
+  // the journal and the image store: built once per journal — the file's stamp says when —
+  // never per call (`keptRecallItems`).
+  keptCache: { stamp: { size: number; mtimeMs: number } | null; items: BulkyItem[] } | null = null;
   // The MODEL's history, kept apart from the display list the chat draws. That list
   // holds what the person reads (final text + parts/live); this holds what was actually
   // exchanged — tool calls and tool results included — and is what every turn replays.
@@ -1312,6 +1318,7 @@ export class Conversation {
   journalTo(from: string, ev: JournalEvent): void { journalTo(this, from, ev); }
   journalRows(from: string): JournalEvent[] { return journalRowsTo(this, from); }
   journalRowsWhole(from: string): JournalEvent[] { return journalRowsWholeTo(this, from); }
+  journalStamp(from: string): { size: number; mtimeMs: number } | null { return journalStampTo(this, from); }
   journaledChatLLM(from: string) { return journaledChatLLM(this, from); }
   pushNote(content: string): void { pushNote(this, content); }
   save(opts?: { silent?: boolean }): void { writeSession(this, opts); }
@@ -2601,6 +2608,28 @@ export class Conversation {
     const api = this.api;
     let items = this.itemsCache.get(api);
     if (!items) { items = bulkyItems(api, recallLimits(this.deps.config().ai).minChars, resultData); this.itemsCache.set(api, items); }
+    return items;
+  }
+  // What the host kept of the conversation's bulky items — the journal's record of the
+  // data /compact takes out of the model's history (./recall-kept.ts), and the files the
+  // image store still holds. Built once per journal: the file's stamp (its size and its
+  // last write) is read at every call, and a stamp that answers as before returns the
+  // cached array. `own` is how the conversation's journal lines are tagged where they ride
+  // another file — the same rule `journalRaw`'s wiring reads (./conversation-turn.ts).
+  keptRecallItems(): BulkyItem[] {
+    const stamp = this.journalStamp(this.sessionId);
+    const cached = this.keptCache;
+    const same = (a: { size: number; mtimeMs: number } | null, b: { size: number; mtimeMs: number } | null): boolean =>
+      !a && !b ? true : !!a && !!b && a.size === b.size && a.mtimeMs === b.mtimeMs;
+    if (cached && same(cached.stamp, stamp)) return cached.items;
+    const rows = this.journalRowsWhole(this.sessionId);
+    const own: JournalOwn | null = this.kind === 'task' ? { task: this.label } : null;
+    const items = [
+      ...keptResultItems(rows, own, recallLimits(this.deps.config().ai).minChars),
+      ...keptOutputItems(rows, own),
+      ...keptImageItems([...this.images.values(), ...storedImageRefs()]),
+    ];
+    this.keptCache = { stamp, items };
     return items;
   }
   // The model's history as it is SENT: `apiHistory`'s shape with every stubbed item

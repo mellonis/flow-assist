@@ -629,7 +629,7 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
       type: 'function',
       function: {
         name: 'recall',
-        description: 'Read again a bulky item the conversation shows as a stub — an image the person attached (sent to you again as an image), the output of a command the person ran (`! …`), or a large tool result. A stub names the item\'s id, e.g. [! brew update — exit 0 · 24.7 s · 120 lines — recall("out:7d41e0aa")]; pass that id (a unique prefix is enough). The item comes back whole for THIS turn only — call again in a later turn if it is needed again. Nothing else is recalled: content that was never stubbed is already in the conversation.',
+        description: 'Read again a bulky item the conversation shows as a stub — an image the person attached (sent to you again as an image), the output of a command the person ran (`! …`), or a large tool result. A stub names the item\'s id, e.g. [! brew update — exit 0 · 24.7 s · 120 lines — recall("out:7d41e0aa")]; pass that id (a unique prefix is enough). The item comes back whole for THIS turn only — call again in a later turn if it is needed again. What the host kept of an item comes back even after a compaction — the id still answers while the session keeps its journal. Nothing else is recalled: content that was never stubbed is already in the conversation.',
         parameters: { type: 'object', properties: { id: { type: 'string', description: 'The id from the stub — "img:…", "out:…" or "res:…" — or a unique prefix of it.' } }, required: ['id'] },
       },
       // Its result is the recalled item's data — up to the ceiling — so it is never re-cut at the conversation's cap.
@@ -651,7 +651,8 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         // task, the one-shot prompt) has nothing stubbed and says so. An image goes
         // back through `ctx.attachImage` (agentChat), as an image part of the next round.
         if (!ctx.recall) return 'recall: nothing can be recalled here — this run has no conversation with stubbed items.';
-        const found = findItem(ctx.recall.items(), String(args.id ?? ''));
+        // Live items first: a kept twin of a live id never wins over it.
+        const found = findItem([...ctx.recall.items(), ...(ctx.recall.kept?.() ?? [])], String(args.id ?? ''));
         if (!found.ok) return `recall: ${found.error}`;
         const r = recallResult(found.item, { resolveImage: ctx.recall.resolveImage });
         if (!r.ok) return `recall: ${r.error}`;

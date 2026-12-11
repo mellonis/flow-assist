@@ -1,0 +1,77 @@
+// What the host kept of a bulky item answers `recall` after /compact emptied the model's
+// history: the journal's record (src/assistant/recall-kept.ts) carries the id a stub named,
+// and the tool's exec reads it beside the live items. The ids these tests pass come from
+// `recallItems()` — the live record — never recomputed here.
+import { afterEach, expect, test } from 'bun:test';
+import type { JournalEvent } from '../assistant/journal';
+import { ScriptedModel, handoff } from './helpers/scripted';
+import { closeRigs, conversationRig } from './helpers/conversation';
+
+import { nativeFetch } from './helpers/test-setup.ts';
+const realFetch = nativeFetch;
+afterEach(() => { globalThis.fetch = realFetch; closeRigs(); });
+
+// The result the model's single `recall` call brought back, from the journal's record of
+// the call (`call.result` is the text the tool returned, before any cap).
+function recalled(rows: JournalEvent[]): string {
+  const calls = rows.filter((e) => e.t === 'call' && e.name === 'recall');
+  expect(calls).toHaveLength(1);
+  return String(calls[0]!.result);
+}
+
+test('recall brings a tool result back after /compact', async () => {
+  const model = new ScriptedModel();
+  // Round 1 calls a core tool whose result is deterministic and bulky; the middle turn is
+  // /compact's own summary request; the last two are the recall round's.
+  model.script([{ tool: 'config_schema', args: {} }], [{ text: 'Схема на месте.' }], [{ text: handoff('Итог: схема посмотрена.') }]);
+  const rig = conversationRig(model, { ai: { recall: { minChars: 200 } } });
+  await rig.conv.send('покажи схему');
+  const item = rig.conv.recallItems().find((i) => i.kind === 'res')!;
+  expect(item).toBeDefined();
+  rig.conv.compact();
+  await rig.idle();
+  // The history held the result whole; the compaction took it out of the model's view.
+  expect(rig.conv.recallItems()).toHaveLength(0);
+  model.script([{ tool: 'recall', args: { id: item.id } }], [{ text: 'Вернул схему.' }]);
+  await rig.conv.send(`напомни ${item.id}`);
+  await rig.idle();
+  const back = recalled(rig.journal());
+  expect(back).toContain(`[recalled ${item.id}`);
+  expect(back).toContain(String(item.content));
+});
+
+test('recall brings a !command output back after /compact', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'Считаю.' }], [{ text: handoff('Итог: цифры посмотрены.') }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('посчитай');
+  await rig.conv.runShell('seq 1 3000');
+  const item = rig.conv.recallItems().find((i) => i.kind === 'out')!;
+  expect(item).toBeDefined();
+  rig.conv.compact();
+  await rig.idle();
+  model.script([{ tool: 'recall', args: { id: item.id } }], [{ text: 'Вернул цифры.' }]);
+  await rig.conv.send(`напомни ${item.id}`);
+  await rig.idle();
+  const back = recalled(rig.journal());
+  expect(back).toContain(`[recalled ${item.id}`);
+  // What the kept record holds of a run is the output it stitched — every line of it.
+  expect(back.split('\n')).toContain('1');
+  expect(back.split('\n')).toContain('3000');
+});
+
+test('the kept items are built once per journal', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'Ответ.' }], [{ text: handoff('Итог.') }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('вопрос');
+  rig.conv.compact();
+  await rig.idle();
+  const first = rig.conv.keptRecallItems();
+  expect(rig.conv.keptRecallItems()).toBe(first);
+  // The journal grew: the next call rebuilds, and then the cache holds again.
+  await rig.conv.runShell('echo выросло');
+  const second = rig.conv.keptRecallItems();
+  expect(second).not.toBe(first);
+  expect(rig.conv.keptRecallItems()).toBe(second);
+});

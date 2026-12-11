@@ -182,8 +182,21 @@ test('findItem: the id, any unique prefix, the hash alone; an ambiguous prefix n
   if (!amb.ok) expect(amb.error).toBe('"out:7d" matches more than one item: out:7d41e0aa [! a]; out:7d99ffff [! b] — give more of the id');
   const none = findItem(items, 'img:1');
   expect(none.ok).toBe(false);
-  if (!none.ok) expect(none.error).toContain('nothing in the conversation matches "img:1"');
+  if (!none.ok) expect(none.error).toContain('nothing matches "img:1"');
   expect(findItem(items, '').ok).toBe(false);
+});
+
+test('a kept twin of a live item is not ambiguity', () => {
+  const item: BulkyItem = { id: 'res:aaaaaaaa', hash: 'a', kind: 'res', stub: '[a]', chars: 1, lines: 1 };
+  expect(findItem([item, { ...item }], item.id)).toMatchObject({ ok: true, item: { id: item.id } });
+  expect(findItem([item, { ...item }], item.id.slice(0, 5))).toMatchObject({ ok: true });
+});
+
+test('the miss text says kept data survives compaction', () => {
+  const none = findItem([], 'res:deadbeef');
+  expect(none.ok).toBe(false);
+  if (!none.ok) expect(none.error)
+    .toBe('nothing matches "res:deadbeef" — an item that was stubbed names its id in its stub, e.g. recall("out:7d41e0aa"); what the host kept comes back even after /compact, so this id is of content the host never kept or has let go');
 });
 
 test('bulkyItems keeps one item per message shape of the same data', () => {
@@ -356,6 +369,19 @@ test('the recall def declares the ceiling — a recalled item is never re-cut at
   const def = coreTools({}).tools.find((t) => t.function.name === 'recall')!;
   expect(def.maxResultChars).toBe(TOOL_RESULT_MAX_CHARS_CEILING);
   expect(resolveToolResultCap(TOOL_RESULT_MAX_CHARS_DEFAULT, def.maxResultChars)).toBe(200_000);
+});
+
+test('the exec reads live and kept items alike', async () => {
+  const data = 'kept data\n'.padEnd(100, 'x');
+  const item: BulkyItem = { id: itemId('res', hashOf(data)), hash: hashOf(data), kind: 'res', stub: '[r]', chars: data.length, lines: 1, content: data };
+  const core = coreTools({});
+  // The kept record alone answers an id the history no longer holds.
+  const kept = await core.exec('recall', { id: item.id }, { recall: { items: () => [], kept: () => [item] } } as never);
+  expect(kept).toBe(`[recalled ${item.id} — 1 lines]\n${data}`);
+  // A live item wins over its kept twin when both carry the id.
+  const twin: BulkyItem = { ...item, content: 'a stale copy' };
+  const both = await core.exec('recall', { id: item.id }, { recall: { items: () => [item], kept: () => [twin] } } as never);
+  expect(both).toBe(`[recalled ${item.id} — 1 lines]\n${data}`);
 });
 
 test('a recall result over the ceiling is cut with the pipe note, and its stub names the recalled item', () => {

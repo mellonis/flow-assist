@@ -421,6 +421,18 @@ export function journalRowsWholeTo(c: Conversation, from: string): JournalEvent[
   } catch (e) { c.deps.pushLog(`[session] journal not read: ${(e as Error).message}`); return []; }
 }
 
+// The journal file as it stands — its size and its last write — for a reader that derives
+// a view of the rows and rebuilds only when the file moves. `null` where there is no file.
+export function journalStampTo(c: Conversation, from: string): { size: number; mtimeMs: number } | null {
+  let file: string | null = null;
+  try {
+    file = journalFileOf(c, from);
+    if (!file) return null;
+    const st = fs.statSync(file);
+    return { size: st.size, mtimeMs: st.mtimeMs };
+  } catch (e) { if (file && fs.existsSync(file)) c.deps.pushLog(`[session] journal not read: ${(e as Error).message}`); return null; }
+}
+
 // The journal file a conversation's own lines land in at `from`: a subagent's own file
 // where it keeps one; else the file `journalTo` appends to (each id's home, a fork's old
 // id redirected to the fork); else — a child whose lines route into a journal above —

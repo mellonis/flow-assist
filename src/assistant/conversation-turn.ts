@@ -890,6 +890,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // note — and the count the /context line shows.
         recall: shape.recall ? ({
           items: () => c.recallItems(),
+          // What the host kept (./recall-kept.ts) answers the same ids where the
+          // history no longer holds the item — a /compact emptied it.
+          kept: () => c.keptRecallItems(),
           resolveImage: (ref: ImageRef) => c.resolveImage(ref, []),
           onRecalled: (id: string) => { c.recall.recalled.add(id); },
         } satisfies RecallSource) : undefined,

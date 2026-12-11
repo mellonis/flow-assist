@@ -7,6 +7,7 @@
 // the turn it arrives in, all its rounds, and from a later batch on as a short stub
 // naming an id: `[! brew update — exit 0 · 24s · 120 lines — recall("out:7d41e0aa")]`.
 // The `recall` core tool brings the item back for one turn — an image as an image.
+// What the host kept answers from the kept record (./recall-kept.ts) after a compaction.
 //
 // An id is a hash of what the item holds, `<kind>:<first 8 hex of sha256>` — `img:` an
 // image (the sha256 its ref already carries), `out:` a `!command`'s message, `res:` the
@@ -296,6 +297,9 @@ export function applyRecall(messages: ChatMessage[], items: BulkyItem[], stubbed
 // an attached image's bytes again, and where to count a recall for the /context line.
 export interface RecallSource {
   items(): BulkyItem[];
+  // What the host kept of what the history no longer holds (./recall-kept.ts): beside the
+  // live items in every lookup, after them — a live item wins a shared id.
+  kept?(): BulkyItem[];
   resolveImage?: (ref: ImageRef) => ResolvedImage;
   onRecalled?: (id: string) => void;
 }
@@ -317,7 +321,7 @@ export function findItem(items: BulkyItem[], query: string): Found {
   const found = [...byId.values()];
   if (found.length === 1) return { ok: true, item: found[0]! };
   if (found.length > 1) return { ok: false, error: `"${q}" matches more than one item: ${found.map((i) => `${i.id} ${i.stub.replace(/ — recall\("[^"]*"\)\]$/, ']')}`).join('; ')} — give more of the id` };
-  return { ok: false, error: `nothing in the conversation matches "${q}" — an item that was stubbed names its id in its stub, e.g. recall("out:7d41e0aa"); after /compact the items it summarised are gone` };
+  return { ok: false, error: `nothing matches "${q}" — an item that was stubbed names its id in its stub, e.g. recall("out:7d41e0aa"); what the host kept comes back even after /compact, so this id is of content the host never kept or has let go` };
 }
 
 export type Recalled = { ok: true; text: string; image?: { ref: ImageRef; url: string } } | { ok: false; error: string };
