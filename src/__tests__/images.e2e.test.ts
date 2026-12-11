@@ -129,6 +129,53 @@ test('the panel under the field names the files the tokens stand for — a token
   ui.app.unmount();
 });
 
+test("ctrl+t opens the files' names and folds them again", async () => {
+  const { one, two } = fixtures();
+  const model = new ScriptedModel();
+  model.script([{ text: 'ok' }]);
+  const ui = await boot(model);
+  ui.backend.paste(`${one.replace(/ /g, '\\ ')} ${two.replace(/ /g, '\\ ')}`);
+  await settle();
+  // The folded line under the field: one summary naming both files, its hint drawn
+  // from the key's binding (`host.keyCap`).
+  expect(ui.backend.lastFrame).toContain('▣ 2 — #1');
+  expect(ui.backend.lastFrame).toContain('^t more');
+  // The key opens one row per image, each wearing its `[Image #N]`; the summary leaves.
+  ui.backend.press({ name: 't', ctrl: true });
+  await settle();
+  expect(ui.backend.lastFrame).toContain('▣ [Image #1]');
+  expect(ui.backend.lastFrame).toContain('▣ [Image #2]');
+  expect(ui.backend.lastFrame).not.toContain('▣ 2 —');
+  // Pressed again, the rows fold into the summary line.
+  ui.backend.press({ name: 't', ctrl: true });
+  await settle();
+  expect(ui.backend.lastFrame).toContain('▣ 2 — #1');
+  expect(ui.backend.lastFrame).not.toContain('▣ [Image #1]');
+  ui.app.unmount();
+});
+
+test('the key claims nothing without rows', async () => {
+  const { one } = fixtures();
+  const model = new ScriptedModel();
+  model.script([{ text: 'ok' }]);
+  const ui = await boot(model);
+  // The conversation holds an image, but the field's token-free: the panel has no rows
+  // and the chord is the person's.
+  ui.backend.paste(one);
+  await settle();
+  await ui.press('backspace'); // the space after the token
+  await ui.press('backspace'); // the token, whole
+  await ui.type('just text');
+  const before = ui.backend.lastFrame;
+  ui.backend.press({ name: 't', ctrl: true });
+  await settle();
+  // The chord inserts nothing, deletes nothing, and draws no panel.
+  expect(ui.backend.lastFrame).toBe(before);
+  expect(ui.backend.lastFrame).toContain('just text');
+  expect(ui.backend.lastFrame).not.toContain('▣');
+  ui.app.unmount();
+});
+
 test('two dropped files keep their order and numbers; numbering goes on across messages and restarts after /clear', async () => {
   const { one, two } = fixtures();
   const model = new ScriptedModel();

@@ -5,6 +5,10 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **The chat names the images you are sending** — while your message holds one, a line
+  under the field names the files, and the key (Ctrl+T) opens one row per image, each
+  wearing its own `[Image #N]`, folding back into that one line.
+  `config set keys.attachPanel <key>` moves the key.
 - **The pinned question shows only `❯`** — silent over a command's output instead of
   captioning it with an older question.
 - **An MCP server can cap its tools' results.**

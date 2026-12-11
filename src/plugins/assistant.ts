@@ -321,6 +321,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
     // field), and `/work` opens the same panel from inside the chat.
     // `toEnd` (End) brings the conversation back to its end from wherever it was
     // scrolled to — when End has nothing to do in the field (see the chat's handler).
+    // `attachPanel` (Ctrl+T) opens the attachment panel under the field — one row per
+    // image the draft names, each with its `[Image #N]` — and folds the rows back into
+    // one summary line. The chord is claimed only while the panel has rows (the chat's
+    // handler): with nothing named there it is the person's. A hint names it from its
+    // binding (`host.keyCap`), and `config.keys.attachPanel` moves it as `details` does.
     // The `diff*` actions are the `/diff` viewer's keyboard, over its own panel while
     // the field is empty (the chat's handler decides both — and its diff block runs
     // before `toEnd`, so `end` over a drawn panel goes to the walk's last row).
@@ -335,7 +340,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
     // `escape` is no action of its own: it stops a running turn first and closes the
     // panel from an idle chat.
     keys: {
-      chat: 'F', sessions: 'ctrl+s', work: 'J', details: ['ctrl+o', 'ctrl+r'], toEnd: 'end', chatFocus: 'ctrl+]', chatCollapse: 'ctrl+\\',
+      chat: 'F', sessions: 'ctrl+s', work: 'J', details: ['ctrl+o', 'ctrl+r'], toEnd: 'end', attachPanel: 'ctrl+t', chatFocus: 'ctrl+]', chatCollapse: 'ctrl+\\',
       btwFork: 'ctrl+f', btwCopy: 'c',
       diffNextHunk: ']', diffPrevHunk: '[', diffNextFile: 'down', diffPrevFile: 'up',
       diffScrollDown: 'j', diffScrollUp: 'k', diffPageDown: 'pagedown', diffPageUp: 'pageup',
@@ -1069,6 +1074,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               }
             });
           }, [client]);
+          // The attachment panel under the field (src/views/attach-panel.ts): what the
+          // `[Image #N]` tokens in the draft stand for — one summary line while it is
+          // folded, one row per file while it is open. `attachPanel`'s key flips it.
+          const [attachOpen, setAttachOpen] = ui.useState(false);
           // What is open and what is folded (src/assistant/folds.ts): one global
           // state, plus the blocks a click has made an exception of. `details` (^o)
           // is the master switch; a click opens the block under it alone. The
@@ -5101,6 +5110,21 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 } else tabRef.current = null;
                 return true;
               }
+              // `attachPanel` — the attachment panel under the field: one row per image
+              // the draft names, each with its token, and pressed again the rows fold
+              // back into the one summary line. A bound action, so
+              // `config.keys.attachPanel` moves it and the panel's hint draws whatever
+              // it is bound to (`host.keyCap`). The chord is claimed only while the
+              // panel has rows and the field's place is free — the pager, a watch and a
+              // y/n took their keys before this — and no question waits (a question the
+              // typing grace holds back waits too). Otherwise the chord is the person's
+              // and goes on untouched.
+              if (isKey(host.keys.attachPanel ?? [], key) && !snap.pendingConfirm && !snap.pendingQuestion
+                && imagesNamed(inputRef.current, imageIds()).length > 0) {
+                setAttachOpen((v) => !v);
+                host.notify();
+                return true;
+              }
               // `details` — the master switch: with anything folded it opens
               // everything, pressed again it closes everything, and either way the
               // blocks a click made an exception of go back to following it. A bound
@@ -5340,6 +5364,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // names the files), and whether attaching is on (the hint names Ctrl+V then).
             imageNumbers: [...imageNumbers()],
             imageBriefs: [...imageBriefs()],
+            // The panel's state — the summary line or a row per file — and the cap of
+            // the key that flips it, drawn from its binding (host.keyCap).
+            attachOpen,
+            attachKey: host.keyCap('attachPanel'),
             imagesOn: imageLimits(host.config.ai).enabled,
             pager: pagerShown && pager ? { rows: pagerRows, title: pagerTitle(pagerRows, pager) } : null,
             watch: watchView,
