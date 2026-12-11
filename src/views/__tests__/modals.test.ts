@@ -795,6 +795,16 @@ test("a confirm stands in the field's place and no panel is drawn", async () => 
   handle.unmount();
 });
 
+test("a question stands in the field's place and no panel is drawn", async () => {
+  const backend = new TestBackend(80, 24);
+  const handle = await render(h(renderChatModal, {
+    ...baseChat, messages: [], ...attachChat,
+    pendingQuestion: askStart([{ question: 'q?', header: 'h', options: [{ label: 'a', description: 'd' }] }] as never),
+  }), backend);
+  expect(backend.lastFrame).not.toContain('▣');
+  handle.unmount();
+});
+
 test('a brief-less token is not named', async () => {
   const backend = new TestBackend(80, 24);
   const handle = await render(h(renderChatModal, { ...baseChat, messages: [], ...attachChat, input: '[Image #9]' }), backend);

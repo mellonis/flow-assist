@@ -275,7 +275,7 @@ export interface SnapData {
   segmentStartedAt?: number;
   images?: number[];
   // What each `[Image #N]` stands for: the newest names and sizes, the same order and
-  // window as `images`. Absent is a snapshot from before the field, never one the screen
+  // window as `images`. Absent is a snapshot from an older brain, never one the screen
   // fills in.
   imageBriefs?: import('../assistant/images.js').ImageBrief[];
   // The `/btw` asides that run now, and the dialog an answered one opened: the screen

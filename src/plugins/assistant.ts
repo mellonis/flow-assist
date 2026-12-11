@@ -5118,9 +5118,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // panel has rows and the field's place is free — the pager, a watch and a
               // y/n took their keys before this — and no question waits (a question the
               // typing grace holds back waits too). Otherwise the chord is the person's
-              // and goes on untouched.
+              // and goes on untouched. The rows are the builder's membership
+              // (`attachPanelRows`): a token whose brief the snapshot carries, so the
+              // claim counts briefs, never bare token numbers — a draw with numbers and
+              // no briefs has no row to open.
               if (isKey(host.keys.attachPanel ?? [], key) && !snap.pendingConfirm && !snap.pendingQuestion
-                && imagesNamed(inputRef.current, imageIds()).length > 0) {
+                && imagesNamed(inputRef.current, new Set(imageBriefs().map((b) => b.n))).length > 0) {
                 setAttachOpen((v) => !v);
                 host.notify();
                 return true;
