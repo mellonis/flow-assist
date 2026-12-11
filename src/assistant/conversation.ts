@@ -22,7 +22,7 @@ import { LIVE_REDRAW_MS } from './coalesce.js';
 import { createPlan, type Plan } from './plan.js';
 import { emptyProject, findInstructions, instructionsNote, type ProjectInstructions } from './project-instructions.js';
 import { applyRecall, bulkyItems, createRecallState, recallLimits, type BulkyItem, type RecallState } from './recall.js';
-import { keptImageItems, keptOutputItems, keptResultItems } from './recall-kept.js';
+import { keptImageItems, keptOutputItems, keptResultItems, rowBytes, type RowLocator } from './recall-kept.js';
 import { screenBlock, type ContextItem } from './screen-context.js';
 import { wholeOrDefault } from './rounds.js';
 import { redactSecrets } from './secrets.js';
@@ -2626,9 +2626,12 @@ export class Conversation {
     if (cached && cached.key === key) return cached.items;
     const rows = this.journalRowsWhole(this.sessionId);
     const own: JournalOwn | null = this.kind === 'task' ? { task: this.label } : this.kind === 'subagent' && !this.subJournalId ? { subagent: this.label } : null;
+    // The bytes stay out of the cache: an item resolves its content through this seam — a
+    // journal read again — when a recall asks, one item's worth per ask.
+    const load = (loc: RowLocator): string => rowBytes(this.journalRowsWhole(this.sessionId), loc);
     const items = [
-      ...keptResultItems(rows, own, minChars),
-      ...keptOutputItems(rows, own),
+      ...keptResultItems(rows, own, minChars, load),
+      ...keptOutputItems(rows, own, load),
       ...keptImageItems([...this.images.values(), ...storedImageRefs()]),
     ];
     this.keptCache = { key, items };

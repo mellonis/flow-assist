@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { ImageRef } from '../images';
+import { outputCapNote } from '../journal';
 import { hashOf, imageStub, itemId } from '../recall';
 import { keptImageItems, keptOutputItems, keptResultItems } from '../recall-kept';
 import { SKILL_TOOL } from '../skill-file';
@@ -167,5 +168,41 @@ describe('keptImageItems', () => {
     expect(items).toHaveLength(1);
     expect(items[0]!.ref).toBe(first);
     expect(keptImageItems([])).toEqual([]);
+  });
+});
+
+// The seam resolves an item's bytes on demand: the cache keeps the index (id, stub,
+// counts), never the journal's byte-strings.
+describe('kept content resolution', () => {
+  test('a kept item holds none of its bytes — the seam resolves them per access', () => {
+    const data = 'x'.repeat(5000);
+    const rows = [{ t: 'call', id: 'c1', name: 'w', args: {}, result: data }];
+    const seen: unknown[] = [];
+    const items = keptResultItems(rows, null, 4096, (loc) => { seen.push(loc); return 'resolved'; });
+    expect(seen).toEqual([]); // the build keeps the index only
+    expect(items[0]!.content).toBe('resolved');
+    expect(seen).toEqual([{ row: 0, field: 'result' }]);
+    expect(items[0]!.content).toBe('resolved'); // resolved again per access — never stored
+    expect(seen).toHaveLength(2);
+  });
+
+  test('a kept run resolves its bytes through the seam and keeps its notes beside', () => {
+    const rows = [
+      { t: 'shell', command: 'seq 1 3' },
+      { t: 'shell-out', text: '1\n2\n3\n' },
+      { t: 'shell-out', capped: true, total: 9000 },
+      { t: 'shell-end', command: 'seq 1 3', status: 'exit 0', ms: 42, outId: 'out:12345678' },
+    ];
+    const seen: unknown[] = [];
+    const [item] = keptOutputItems(rows, null, (loc) => { seen.push(loc); return '1\n2\n3\n'; });
+    expect(seen).toEqual([]); // the build keeps the index only
+    expect(item!.content).toBe(['1\n2\n3', outputCapNote(9000), '(exit 0)'].join('\n'));
+    expect(seen).toEqual([{ from: 1, to: 2 }]); // the chunk rows' range — one whole-file read at the seam
+  });
+
+  test('without a seam the item keeps its bytes — callers that hold the rows already', () => {
+    const data = 'y'.repeat(5000);
+    const [item] = keptResultItems([{ t: 'call', id: 'c', name: 'w', args: {}, result: data }], null, 4096);
+    expect(item!.content).toBe(data);
   });
 });
