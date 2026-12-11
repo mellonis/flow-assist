@@ -37,6 +37,15 @@ test('llmConfigNotes names the ceiling it resolved', () => {
   expect(notes[0]).not.toContain('8192');
 });
 
+test('llmConfigNotes says once that a language key no longer steers the reply', () => {
+  const notes = llmConfigNotes({ language: 'ru' });
+  expect(notes).toHaveLength(1);
+  expect(notes[0]).toContain("ai.language no longer steer the assistant's language");
+  expect(notes[0]).not.toContain('assistantLanguage');
+  expect(llmConfigNotes({ assistantLanguage: 'de' })[0]).toContain("ai.assistantLanguage no longer steer the assistant's language");
+  expect(llmConfigNotes({})).toHaveLength(0);
+});
+
 test('answerCeiling reads ai.model when the call names no model', () => {
   // Rule 3 (the window's room) then measures the model the config says the chat runs —
   // floor(10000 × 0.99) − 0 − 1024.

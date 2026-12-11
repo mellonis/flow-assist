@@ -39,7 +39,7 @@ test('a subagent turn: the framed task, the language directive, no tail, the bou
   expect(first.role).toBe('system');
   expect(first.content.startsWith(subagentPrompt('do it'))).toBe(true);
   expect(subagentPrompt('do it')).toContain("The person's task: do it");
-  expect(first.content).toContain(languageDirective(c.deps.config()));
+  expect(first.content).toContain(languageDirective());
   expect(o.systemPrompt()).toBe(first.content);
   expect(o).not.toHaveProperty('maxRounds');
   expect(o.requestTail).toBeUndefined();

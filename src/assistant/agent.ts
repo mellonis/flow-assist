@@ -1,6 +1,6 @@
 // Assistant agent loop (LLM client), with its own independently-configured model.
-// It knows no plugin's domain: the chat's language is `config.ai.assistantLanguage`
-// / `config.ai.language`, and a plugin that writes in a language of its own keeps
+// It knows no plugin's domain: the reply language is the host's fixed English anchor
+// (./system-prompt.ts), and a plugin that writes in a language of its own keeps
 // that setting in its own config.
 //
 // One round is `chatRound` (POSTs `{baseUrl}/chat/completions`, streams content
@@ -397,18 +397,6 @@ const LLM_HEADERS = (token: string): Record<string, string> => ({
   Authorization: `Bearer ${token}`,
   'Content-Type': 'application/json',
 });
-
-// ─── Assistant language (config ai.*) ─────────────────────────────────────────
-// Two keys with a fallback chain: assistantLanguage → language → 'en' (a two-letter
-// code). Prompts and tool descriptions stay English; the language only controls
-// the ASSISTANT's reply language.
-function langCode(v: unknown): string | undefined {
-  return typeof v === 'string' && /^[a-z]{2}$/i.test(v.trim()) ? v.trim().toLowerCase() : undefined;
-}
-
-export function chatLanguage(ai: { assistantLanguage?: unknown; language?: unknown } | undefined | null): string {
-  return langCode(ai?.assistantLanguage) ?? langCode(ai?.language) ?? 'en';
-}
 
 // Clips a long tool result so it does not bloat the context.
 function clip(s: unknown, n = 6000): string {

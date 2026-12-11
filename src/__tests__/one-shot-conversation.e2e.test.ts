@@ -5,7 +5,6 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { chatLanguage } from '../assistant/agent';
 import { addFact } from '../assistant/memory-store';
 import { firstStart } from '../assistant/memory-trust';
 import { PLAN_REMINDER } from '../assistant/plan';
@@ -111,7 +110,7 @@ test('D4: the one-shot\'s model is told what the chat\'s is — the language and
   const first = (model.requests[0]!.messages as Msg[])[0]!;
   expect(first.role).toBe('system');
   const system = String(first.content);
-  expect(system).toContain(`Always respond in ${chatLanguage(r.config.ai as never)}`);
+  expect(system).toContain('Always respond in English unless the user explicitly asks for another language.');
   expect(system).toContain('starts with "Next:"');
   expect(system).toContain('You are talking to Ada Lovelace');
   expect(system).toContain('ONESHOT-FACT');

@@ -102,6 +102,11 @@ assistant may set or save".
   than 1024 tokens under the ceiling is lowered (the log says so at start; a ceiling
   that shrinks with the window lowers it silently later in the conversation).
   Unset, the model thinks as it does by default and its thinking is not shown.
+- **The assistant's language** (`ai.language`, `ai.assistantLanguage`) steers nothing:
+  the reply is English unless you explicitly ask for another language in the chat, and
+  what it writes or persists follows the reply language. Both keys stay in the schema so
+  an older config still loads, and the log says once at start that they no longer steer
+  it.
 - **Environment**: the host reads `LLM_TOKEN` (or the variable named by
   `ai.tokenEnv`; `ANTHROPIC_API_KEY` with `ai.provider anthropic`) and the optional `FLOW_ASSIST_PLUGIN_REGISTRY_URL` /
   `FLOW_ASSIST_PLUGIN_REGISTRY_PROJECT` / `FLOW_ASSIST_PLUGIN_REGISTRY_TOKEN` — see `.env.example`.
@@ -175,6 +180,13 @@ flow-assist config set ai.models.big-model '{"contextWindow":512000}'
   model whose output cap is smaller than the derived ceiling, and the provider is not
   asked for more than it takes. Set both in one call:
   `flow-assist config set ai.models.big-model '{"contextWindow":512000,"maxTokens":16000}'`.
+- **`ai.models.<id>.maxThinkingChars`**, in characters, is the most thinking one round
+  on that model may keep. The run guard watches the live stream and cuts a round past it;
+  a round that had written no answer yet ends the turn as
+  `stopped (the thinking ran away (N chars) before any answer was written)`. 24 000 when
+  unset, for every model. The unit is characters, never tokens — only the text is
+  observable while the stream runs. Name it for a model that thinks longer than the
+  default: `flow-assist config set ai.models.coder '{"maxThinkingChars":48000}'`.
 - **`ai.models.<id>.reasoning`** says how that model is asked to think — the shape of the
   one field the wire carries. The shape is declared because a gateway ignores a field it
   does not know without a word, and a guessed key would be silence itself: `effort` sends

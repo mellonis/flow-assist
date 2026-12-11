@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { chatLanguage } from '../agent';
 import { MAX_ROUNDS_DEFAULT, MAX_TURN_TOKENS_DEFAULT, agentChat, apiHistory, maxRoundsOf, maxTurnTokensOf, openAiMessages, transcriptSoFar } from '../agent';
 import { toAnthropicMessages } from '../anthropic';
 import { sha256, type ContentPart, type ImageRef } from '../images';
@@ -14,12 +13,6 @@ import { png } from '../../__tests__/helpers/image-fixtures';
 import { PLAN_REMINDER, createPlan } from '../plan';
 import { findToolResult, resultData } from '../tool-results';
 import { bulkyItems, hashOf } from '../recall';
-
-test('assistant language fallback: assistantLanguage ?? language ?? en', () => {
-  expect(chatLanguage({})).toBe('en');
-  expect(chatLanguage({ language: 'ru' })).toBe('ru');
-  expect(chatLanguage({ assistantLanguage: 'de', language: 'ru' })).toBe('de');
-});
 
 test('agentChat runs a tool round and falls back to final content', async () => {
   // Assemble the registry so agentChat's dispatch to the real `memory` tool via

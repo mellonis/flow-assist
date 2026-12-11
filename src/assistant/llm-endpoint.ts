@@ -99,9 +99,18 @@ export function thinkingCapFor(ai: unknown, opts: { model?: string } = {}): numb
 // always meant. `thinkingParams` (./anthropic.ts) is the rule the budget note describes.
 // A model's `ai.models.<id>.reasoning` value this host does not know is said the same
 // way: the request goes out with no thinking field, never a guessed one (./thinking.ts).
+// `ai.language` and `ai.assistantLanguage` keep their schema place but steer nothing;
+// either one set is named once, so an upgrade never flips the reply language silently.
 export function llmConfigNotes(ai: unknown): string[] {
   const notes: string[] = [];
   const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
+  const staleLanguage = [
+    typeof a.language === 'string' && a.language.trim() ? 'ai.language' : '',
+    typeof a.assistantLanguage === 'string' && a.assistantLanguage.trim() ? 'ai.assistantLanguage' : '',
+  ].filter(Boolean);
+  if (staleLanguage.length) {
+    notes.push(`${staleLanguage.join('/')} no longer steer the assistant's language — the reply is English unless the person asks for another one`);
+  }
   const p = typeof a.provider === 'string' ? a.provider.trim().toLowerCase() : '';
   if (p && p !== 'anthropic' && p !== 'openai') {
     notes.push(`ai.provider "${String(a.provider)}" is not one this host knows — read as an OpenAI-compatible API; the other one is "anthropic"`);

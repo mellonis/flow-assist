@@ -5,7 +5,8 @@
 //   - what the person's screens show and the refresh after a write are asked of the
 //     plugins through two generic hooks (`services.chatContext` / `services.afterWrite`,
 //     see AGENTS.md, plugin contract) — the chat names no plugin's data.
-//   - the chat's language is `ai.assistantLanguage` (chatLanguage).
+//   - the reply language is the host's fixed English anchor
+//     (src/assistant/system-prompt.ts); no config key steers it.
 
 import fs from 'node:fs';
 import { useSyncExternalStore } from 'react';

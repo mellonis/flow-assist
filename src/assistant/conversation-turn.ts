@@ -449,7 +449,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   // A subagent's head is read at every build of its prompt: its memory block and its live
   // children are as they are before each round. Its task is the one it was given, whatever
   // the message of this turn says.
-  const subagentHead = () => shape.system === 'subagent' ? [subagentPrompt(c.task || q), FRAME_NOTE, c.memoryBlock(), childrenBlock(c), languageDirective(cfg)].filter(Boolean).join('\n\n') : '';
+  const subagentHead = () => shape.system === 'subagent' ? [subagentPrompt(c.task || q), FRAME_NOTE, c.memoryBlock(), childrenBlock(c), languageDirective()].filter(Boolean).join('\n\n') : '';
   const workerSystem = () => shape.system === 'subagent'
     ? [subagentHead(), projectBlock(c.project), agentsNow(), skillsNowOf(c), summaryBlock(c.summary)].filter(Boolean).join('\n\n')
     : [workerPrompt(c.task || q), projectBlock(c.project), agentsNow(), skillsNowOf(c)].filter(Boolean).join('\n\n');

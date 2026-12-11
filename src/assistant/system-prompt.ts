@@ -3,7 +3,6 @@
 // that did not finish. Pure: the memory's facts are read by the conversation
 // (src/assistant/conversation.ts, `memoryLists`) and handed in.
 import { chatUser } from '../loader/registry.js';
-import { chatLanguage } from './agent.js';
 import { HANDOFF_NOTE } from './compaction.js';
 import type { Conversation } from './conversation.js';
 import { memoryPromptBlock, type FactRow } from './memory-store.js';
@@ -65,9 +64,9 @@ export function budgetTurn(attempts: number): string {
   return `(My reply was cut at the answer budget and no answer was kept after ${attempts} attempts. The work is unfinished.)`;
 }
 
-// The «cheap» synchronous base: a directive about the reply (language/
-// brevity), who it is answering, a write-language directive. No network — it
-// is assembled instantly on every message, so it is not cached.
+// The «cheap» synchronous base: the reply's fixed language anchor and its
+// brevity, who it is answering, a write-language directive. No network — it is
+// assembled instantly on every message, so it is not cached.
 export function baseStatic(config: Record<string, unknown>): string {
   // Who speaks — the LLM does not know itself: mix in `config.user` (when the
   // person set one) so it addresses a human.
@@ -82,7 +81,8 @@ export function baseStatic(config: Record<string, unknown>): string {
   // (src/assistant/step.ts), so a model that keeps to it leaves nothing but
   // what it did on screen. The final answer is not a step, so the line is
   // asked for before a call only.
-  const chatLang = chatLanguage(config.ai as Record<string, unknown>);
+  // The reply language is the host's fixed anchor: English unless the person explicitly
+  // asks for another language, and never a switch to what the context speaks.
   // Four claims clamps live here. A write claim stands on a write tool that
   // returned success; a done-list claim stands on a receipt — the tool call or
   // command and the result seen — never on a checkbox or a task title, which
@@ -90,16 +90,16 @@ export function baseStatic(config: Record<string, unknown>): string {
   // `--expect` run; a whole-task completion claim stands behind a named
   // reviewer's verdict. What has no receipt goes under "claimed, not verified"
   // or into the not-done list.
-  const directive = `Always respond in ${chatLang}. Answer concisely: only the outcome, no retelling of your own moves. Before you call a tool, write ONE short line that starts with "Next:" and says what you are about to do — nothing else between calls: no plans, no commentary, no repetition. Do not begin the final answer with "Next:". Never claim you changed, created or deleted something unless a write tool returned success for it; if a write was declined or errored, say so. A list presented as done, implemented or verified names only items with a receipt: the call and the result you have seen; the rest is "claimed, not verified" or not done. A claim about what the UI does names the ui-frames scenario that shows it, and stands on an --expect run of that scenario. Call the whole task done, ready or fixed only behind a named reviewer's verdict; with none, say what was done and what remains — "claimed, not verified". If asked why a tool did not run, or why its result is not seen, do not just say it was already called («it’s already done», «it was scheduled»): re-run it now, or ask the user to confirm the repeat («run it again?»). Never claim a result you have not seen returned.`;
-  // Write-language directive. The tracker named tracker tools here; the host is
-  // tracker-agnostic, so it is generalized to any write/persist tool.
-  const writeLangDirective = `When you write or persist content — memory, config set/unset, fs, or any write tool — write in ${chatLang}.`;
+  const directive = `Always respond in English unless the user explicitly asks for another language. Never switch to another language because the context, files or tool output are written in it. Answer concisely: only the outcome, no retelling of your own moves. Before you call a tool, write ONE short line that starts with "Next:" and says what you are about to do — nothing else between calls: no plans, no commentary, no repetition. Do not begin the final answer with "Next:". Never claim you changed, created or deleted something unless a write tool returned success for it; if a write was declined or errored, say so. A list presented as done, implemented or verified names only items with a receipt: the call and the result you have seen; the rest is "claimed, not verified" or not done. A claim about what the UI does names the ui-frames scenario that shows it, and stands on an --expect run of that scenario. Call the whole task done, ready or fixed only behind a named reviewer's verdict; with none, say what was done and what remains — "claimed, not verified". If asked why a tool did not run, or why its result is not seen, do not just say it was already called («it’s already done», «it was scheduled»): re-run it now, or ask the user to confirm the repeat («run it again?»). Never claim a result you have not seen returned.`;
+  // Write-language directive: what is written or persisted follows the language of the
+  // reply.
+  const writeLangDirective = `When you write or persist content — memory, config set/unset, fs, or any write tool — write in the language you are responding in.`;
   return [directive, identity, writeLangDirective].filter(Boolean).join('\n\n');
 }
 
-// The language directive alone, for a prompt that is not the chat's whole base.
-export function languageDirective(config: Record<string, unknown>): string {
-  return `Always respond in ${chatLanguage(config.ai as Record<string, unknown>)}.`;
+// The language anchor alone, for a prompt that is not the chat's whole base.
+export function languageDirective(): string {
+  return `Always respond in English unless the user explicitly asks for another language. Never switch to another language because the context, files or tool output are written in it.`;
 }
 
 // The memory's INDEX for the system prompt — never every fact's text: every

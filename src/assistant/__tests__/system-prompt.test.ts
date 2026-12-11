@@ -3,12 +3,20 @@ import { STOPPED_TURN, baseStatic, failedTurn, joinSystem, memoryBlock, planBloc
 
 const fact = (id: string, over: Record<string, unknown> = {}) => ({ id, name: id, description: `about ${id}`, type: 'note', text: `the ${id}`, mtimeMs: 0, ...over }) as never;
 
-test('the base names the language and the person, and asks for the Next: shape', () => {
+test('the base holds the English anchor and the person, and asks for the Next: shape', () => {
   const s = baseStatic({ ai: { assistantLanguage: 'ru' }, user: { name: 'Ann', login: 'ann1' } });
-  expect(s).toContain('Always respond in ru');
+  expect(s).toContain('Always respond in English unless the user explicitly asks for another language.');
   expect(s).toContain('You are talking to Ann (login ann1)');
   expect(s).toContain('starts with "Next:"');
   expect(baseStatic({})).not.toContain('You are talking to');
+});
+
+test('the base holds the English anchor and the write directive follows the reply language', () => {
+  const s = baseStatic({ ai: { language: 'ru' } });
+  expect(s).toContain('Always respond in English unless the user explicitly asks for another language.');
+  expect(s).toContain('Never switch to another language because the context, files or tool output are written in it.');
+  expect(s).toContain('write in the language you are responding in.');
+  expect(s).not.toContain('Always respond in ru');
 });
 
 test('the done-list rule requires receipts', () => {
