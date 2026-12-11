@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { hashOf, itemId } from '../recall';
-import { keptResultItems } from '../recall-kept';
+import { keptOutputItems, keptResultItems } from '../recall-kept';
 import { SKILL_TOOL } from '../skill-file';
 
 describe('keptResultItems', () => {
@@ -58,5 +58,38 @@ describe('keptResultItems', () => {
     const items = keptResultItems(rows, null, 4096);
     expect(items).toHaveLength(1);
     expect(items[0]!.callId).toBe('c1');
+  });
+});
+
+describe('keptOutputItems', () => {
+  test('a shell run becomes an out item from its recorded id and stitched output', () => {
+    const rows = [
+      { t: 'shell', command: 'seq 1 3', cwd: '~/w' },
+      { t: 'shell-out', text: '1\n2\n3\n' },
+      { t: 'shell-end', command: 'seq 1 3', status: 'exit 0', ms: 42, outId: 'out:12345678' },
+    ];
+    const [item] = keptOutputItems(rows, null);
+    expect(item).toMatchObject({ id: 'out:12345678', kind: 'out', content: '1\n2\n3' });
+    expect(item!.stub.startsWith('[! seq 1 3 — exit 0')).toBe(true); // shellStub(id, meta, '')
+    expect(item!.stub).toContain('3 lines');
+    expect(item!.stub).toContain('recall("out:12345678")');
+  });
+
+  test('an imported shell row keeps its exact bytes under the same id', () => {
+    const output = 'The person ran a shell command in /w:\n\n! ls\n(exit 0 · 1s)\n```\n1\n```';
+    const [item] = keptOutputItems([{ t: 'shell', command: 'ls', output }], null);
+    expect(item).toMatchObject({ id: itemId('out', hashOf(output)), content: output });
+  });
+
+  test('a foreign row inside a run contributes nothing; a run with no outId is skipped', () => {
+    const rows = [
+      { t: 'shell', command: 'a' }, { t: 'shell-out', text: 'x\n' },
+      { t: 'shell-out', text: 'NOT OURS\n', task: 'worker' },
+      { t: 'shell-end', command: 'a', status: 'exit 0', ms: 1, outId: 'out:12345678' },
+      { t: 'shell', command: 'b' }, { t: 'shell-end', command: 'b', status: 'exit 0', ms: 1 },
+    ];
+    const items = keptOutputItems(rows, null);
+    expect(items).toHaveLength(1);
+    expect(items[0]!.content).toBe('x');
   });
 });

@@ -39,7 +39,8 @@
 //   shell-out  its output as it arrives, in chunks (`text`), whole — more than the
 //            screen and the model keep — up to OUTPUT_CAP per command; past it, one
 //            last `shell-out` with `capped` and the `total` bytes the command printed
-//   shell-end  how it ended: `status` (the exit), `ms`
+//   shell-end  how it ended: `status` (the exit), `ms`, and `outId` — the `out:` item id
+//            of the message the run pushed (`formatShell`'s copy), absent when it pushed none
 //   job-start  a background shell started: `id` (`sh-N`), `command`, `cwd`, `by` (`model` or
 //            `person`)
 //   job-out  its output as it arrives (`id`, `text`), whole, up to OUTPUT_CAP per job, with the

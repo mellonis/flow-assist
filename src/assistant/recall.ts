@@ -116,7 +116,7 @@ export function imageStub(ref: ImageRef): string {
 // Without the meta (a session saved before it was kept) the command and its mark are
 // read off the text's own first line — `$ ` in a session saved by an older build,
 // else `!`/`‼` — and the count is the message's.
-function shellStub(id: string, meta: ShellMeta | null, content: string): string {
+export function shellStub(id: string, meta: ShellMeta | null, content: string): string {
   if (meta) return `[${runMark(meta.interactive)} ${meta.command} — ${meta.outcome} · ${formatDuration(meta.ms)} · ${meta.lines} lines — ${RECALL_CALL(id)}]`;
   const line = /^([$!‼]) (.+)$/m.exec(content);
   const mark = runMark(line?.[1] === RUN_MARK.interactive);

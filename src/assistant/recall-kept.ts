@@ -1,5 +1,5 @@
-// The `res:` items the host kept — derived from a conversation's journal, never from
-// the model's history, which /compact, shedding and trimming empty while the journal
+// The `res:` and `out:` items the host kept — derived from a conversation's journal, never
+// from the model's history, which /compact, shedding and trimming empty while the journal
 // still holds what a stub named.
 //
 // A `call` row keeps its result as `raw` (a framed or cut result's data) and `result`
@@ -9,9 +9,14 @@
 // Matching is by hash, so a candidate that names no message's id is never asked for and
 // keeping both costs nothing.
 //
+// An `out:` item is a shell run's output. An imported `shell` row keeps the message
+// itself (`output`, the copy the model read); a live run is stitched from its
+// `shell-out` chunks and named by the id its `shell-end` recorded, which hashes the
+// message the run pushed. A run that recorded no id pushed no message.
+//
 // Pure: the caller hands the rows in, and owns them (`rowOwned`).
 import type { JournalEvent } from './journal.js';
-import { countLines, hashOf, itemId, resultStub, type BulkyItem } from './recall.js';
+import { countLines, hashOf, itemId, resultStub, shellStub, type BulkyItem, type ShellMeta } from './recall.js';
 import { SKILL_TOOL } from './skill-file.js';
 import { rowOwned, type JournalOwn } from './tool-results.js';
 
@@ -47,6 +52,48 @@ export function keptResultItems(rows: readonly JournalEvent[], own: JournalOwn |
         chars: data.length, lines: countLines(data), content: data,
         callId: typeof ev.id === 'string' ? ev.id : undefined,
       });
+    }
+  }
+  return [...out.values()];
+}
+
+// One `out` item per shell run the journal holds, in the order their rows appear: an
+// imported message is its own content, a live run is its stitched output named by the id
+// its `shell-end` recorded. A run whose `shell-end` recorded no id pushed no message and
+// is skipped; rows of another conversation contribute nothing; one id is one item.
+export function keptOutputItems(rows: readonly JournalEvent[], own: JournalOwn | null): BulkyItem[] {
+  const out = new Map<string, BulkyItem>();
+  const add = (id: string, hash: string, content: string, meta: ShellMeta | null): void => {
+    if (out.has(id)) return;
+    out.set(id, { id, hash, kind: 'out', stub: shellStub(id, meta, content), chars: content.length, lines: countLines(content), content });
+  };
+  // The run a `shell` row opened: its command, how it ran, and the output as it arrived.
+  let run: { command: string; interactive: boolean; chunks: string[] } | null = null;
+  for (const ev of rows) {
+    if (!rowOwned(ev, own)) continue;
+    if (ev.t === 'shell') {
+      const command = typeof ev.command === 'string' ? ev.command : '';
+      if (typeof ev.output === 'string') {
+        const hash = hashOf(ev.output);
+        add(itemId('out', hash), hash, ev.output, null);
+        run = null;
+        continue;
+      }
+      run = { command, interactive: ev.interactive === true, chunks: [] };
+    } else if (ev.t === 'shell-out' && run) {
+      if (typeof ev.text === 'string') run.chunks.push(ev.text);
+    } else if (ev.t === 'shell-end' && run) {
+      const content = run.chunks.join('').replace(/\n+$/, '');
+      const id = typeof ev.outId === 'string' ? ev.outId : '';
+      // The journal records the id, not the message bytes it hashes: the digest the id
+      // carries is all there is to keep beside it.
+      if (id) {
+        add(id, id.slice(id.indexOf(':') + 1), content, {
+          command: run.command, outcome: typeof ev.status === 'string' ? ev.status : '?',
+          ms: Number(ev.ms) || 0, lines: countLines(content), ...(run.interactive ? { interactive: true } : {}),
+        });
+      }
+      run = null;
     }
   }
   return [...out.values()];

@@ -6,7 +6,7 @@ import { capConsoleData, consoleData } from './console-view.js';
 import { INTERACTIVE_ASK, runInteractive, type InteractiveDeps } from './interactive.js';
 import { outputJournal } from './journal.js';
 import { encodeBangLine, pushHistory } from './prompt-history.js';
-import type { ShellMeta } from './recall.js';
+import { hashOf, itemId, type ShellMeta } from './recall.js';
 import { formatShell, nextCwd, runMark, runShell as execShell, shellLimits, shellOutcome, tildePath, type ShellResult } from './shell.js';
 import type { ViewRecord } from './views.js';
 import { keyGlyph } from '../playback/keys.js';
@@ -165,9 +165,12 @@ export async function runShell(c: Conversation, cmd: string, interactive = false
     // An interactive run has no stream: its recording is what there is.
     if (interactive) outJournal.push(r.output);
     outJournal.end();
-    c.journalTo(journalId, { t: 'shell-end', command: cmd, status: shellOutcome(r, timeoutMs), ms: r.ms });
+    // Read before the end is written: the end names the output item the message will
+    // carry, and the id hashes that message's own copy (`formatShell`'s `forModel`).
     const move = nextCwd(c.deps.config() as Record<string, unknown>, cwd, r.pwd);
     const { display, forModel } = formatShell(cmd, r, cwd, timeoutMs, { after: move.cwd, note: move.note, ...(interactive ? { interactive: { recorded } } : {}) });
+    const outId = itemId('out', hashOf(forModel));
+    c.journalTo(journalId, { t: 'shell-end', command: cmd, status: shellOutcome(r, timeoutMs), ms: r.ms, outId });
     // Everything from here on is display/model-facing state for THIS
     // conversation — skipped whole once the chat has left it (a /clear
     // mid-command: the command still finishes, and draws nothing).

@@ -6,6 +6,7 @@ import { Conversation } from '../conversation.ts';
 import { abortInteractiveRun, landInteractiveRun, startInteractiveRun } from '../conversation-shell.ts';
 import { INTERACTIVE_ASK } from '../interactive.ts';
 import { readJournal } from '../journal.ts';
+import { hashOf, itemId } from '../recall.ts';
 import { journalPath } from '../sessions.ts';
 import { fakeDeps } from './conversation-deps.ts';
 
@@ -34,6 +35,12 @@ test('a !command: its block, the model\'s copy, the history line, the journal an
   expect(c.busy).toBe(false);
   const lines = readJournal(journalPath(c.homes.get(c.sessionId)!, c.sessionId))!;
   expect(lines.map((l) => l.t)).toEqual(['start', 'shell', 'shell-out', 'shell-end']);
+  // The end names the output item the run pushed: the id hashes the message's own copy.
+  const content = String(c.api.at(-1)!.content);
+  const end = lines.find((l) => l.t === 'shell-end')!;
+  const outId = itemId('out', hashOf(content));
+  expect(end.outId).toBe(outId);
+  expect(c.recallItems().find((i) => i.kind === 'out')!.id).toBe(outId);
 });
 
 test('cd sticks inside the roots', async () => {
