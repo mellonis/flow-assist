@@ -61,7 +61,7 @@ import { ChatTarget } from '../runtime/chat-target.js';
 import { backgroundInFlight, workOwner } from '../runtime/background-work.js';
 import {
   imageLimits, imagesNamed, insertToken, loadImageFile, pastedPaths, readClipboardImage, removeTokenAt,
-  type ClipboardImage,
+  type ClipboardImage, type ImageBrief,
 } from '../assistant/images.js';
 import type { Make } from '../loader/plugin.js';
 import { decodeBangLine, encodeBangLine, keptInHistory, type HistoryCommand } from '../assistant/prompt-history.js';
@@ -585,6 +585,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // The image tokens the conversation holds, as the push names them (the most
           // recent ones): the field's edits and the frame's attachment row read this.
           const imageNumbers = (): readonly number[] => convRef.current?.images ?? [];
+          // What each of those tokens stands for — its file's name and size, the same
+          // window as the numbers above — so a panel names the attachment behind an
+          // `[Image #N]` the model is about to receive.
+          const imageBriefs = (): readonly ImageBrief[] => convRef.current?.imageBriefs ?? [];
           const imageIds = (): ReadonlySet<number> => new Set(imageNumbers());
           // The work picker's ONE shell list, read from the brain (`client.jobs`): the
           // panel, the leave question and both stop routes read this cache, so they agree

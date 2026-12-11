@@ -586,6 +586,7 @@ test('a snapshot push carries what the screen reads: the name, the model, the us
     usage: { promptTokens: 120, completionTokens: 30 },
     segmentStartedAt: 1_700_000_000_000,
     images: [1, 2],
+    imageBriefs: [{ n: 1, name: 'a.png' }, { n: 2, name: 'b.png' }],
     children: [{ node: 'n1', label: 'maker', path: ['maker'], ask: null, rows: [{ role: 'assistant', content: 'the child' }] }],
   };
   const info = { id: 'desk', sessionId: 's-1', title: 'A named session', status: 'idle', tree: [], queue: [], ask: null, snap };
@@ -593,6 +594,7 @@ test('a snapshot push carries what the screen reads: the name, the model, the us
 
   const draw = client.draw('desk');
   expect(draw).toMatchObject({ sessionId: 's-1', title: 'A named session', project: '/p/app', model: 'scripted', effort: 'high', summary: 'the handoff', segmentStartedAt: 1_700_000_000_000, images: [1, 2] });
+  expect(draw.imageBriefs).toEqual(snap.imageBriefs!);
   expect(draw.usage).toEqual({ promptTokens: 120, completionTokens: 30 });
   expect(draw.children).toHaveLength(1);
   expect(draw.children![0]!.rows).toEqual([{ role: 'assistant', content: 'the child' }]);

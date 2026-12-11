@@ -1008,10 +1008,10 @@ test("the pushed read side carries the session's name, its model, effort, usage 
   const pushed: string[] = [];
   client.subscribe(() => {
     const d = client.draw(id);
-    pushed.push(JSON.stringify({ images: d.images ?? [], notes: d.messages.filter((r) => r.role === 'note').length }));
+    pushed.push(JSON.stringify({ images: d.images ?? [], imageBriefs: d.imageBriefs ?? [], notes: d.messages.filter((r) => r.role === 'note').length }));
   });
   expect(await client.attachImage(id, shot)).toEqual({ ok: true, n: 1 });
-  expect(pushed).toEqual([JSON.stringify({ images: [1], notes: 0 })]);
+  expect(pushed).toEqual([JSON.stringify({ images: [1], imageBriefs: [{ n: 1, name: 'shot.png', width: 4, height: 4 }], notes: 0 })]);
 
   const draw = client.draw(id);
   expect(draw).toMatchObject({
@@ -1026,6 +1026,7 @@ test("the pushed read side carries the session's name, its model, effort, usage 
     usage: { promptTokens: 120, completionTokens: 30 },
     segmentStartedAt: 1_700_000_000_000,
     images: [1],
+    imageBriefs: [{ n: 1, name: 'shot.png', width: 4, height: 4 }],
     canStop: false,
   });
   // One source per name: the name and the session id ride the list's entry

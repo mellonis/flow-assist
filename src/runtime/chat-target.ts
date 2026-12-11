@@ -78,6 +78,9 @@ export class ChatTarget {
   // The images attached to the conversation, as the push lists them; an unanswered read
   // has no value here either — a reader that wants "none known" says `?? []` itself.
   get images(): ConvDraw['images'] { return this.draw.images; }
+  // What each of those image tokens stands for: its file's name and size, the same window
+  // `images` names. Same rule as above — absent is a brain that has not answered.
+  get imageBriefs(): ConvDraw['imageBriefs'] { return this.draw.imageBriefs; }
   // Whether Esc / Ctrl+C have something to stop right now: the same field the key paths
   // claim on, never `busy` — a run that goes on after its abort holds NO keys.
   get canStop(): boolean { return this.draw.canStop; }
