@@ -25,6 +25,10 @@ afterEach(() => {
   for (const b of brains.splice(0)) b.closeAll('exit');
   closeRigs();
   delete process.env.FLOW_ASSIST_LEAK_COUNTS;
+  // The counted reading's hooks outlive the flag in a shared test process: drop them
+  // with it, or the next file starts with a reading nobody asked for.
+  delete globalThis.__leakCounts;
+  delete globalThis.__leakSnapshot;
   globalThis.fetch = nativeFetch;
 });
 
