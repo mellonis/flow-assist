@@ -141,7 +141,7 @@ A remote plugin's `manifest.json` names the process instead of an entry module â
 or `connect` for a shared server (below) â€” and is enabled the same way any plugin is:
 
 ```json
-{ "name": "remote-login", "version": "0.1.0", "hostApi": 4, "flowtty": ">=1.0.0-alpha.46 <1.0.0-alpha.47",
+{ "name": "remote-login", "version": "0.1.0", "hostApi": 4, "flowtty": ">=1.0.0-alpha.48 <1.0.0-alpha.49",
   "run": ["bun", "src/index.ts"] }
 ```
 

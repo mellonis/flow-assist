@@ -5,6 +5,8 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **flowtty 1.0.0-alpha.48.** The host ships the new alpha; a plugin that draws declares the alpha it was built for in `manifest.json` — `>=1.0.0-alpha.48 <1.0.0-alpha.49` — and re-declares it when the host moves. The alpha is additive (`RenderHandle.flushSync`, `DialogHost.onOpenCountChange`); nothing in the host changes what a plugin sees.
+
 - **A kept item keeps no copy of the journal.** The index recall reads what /compact took out of the history (its ids, stubs and counts) is built per journal change, but the bulky bytes ride a re-read of the one journal row a recall asks for — a long session's stubs no longer sit in RAM beside the journal that already holds them.
 
 - **`recall` brings back what the host kept, past `/compact`.** A stub's id went dead once

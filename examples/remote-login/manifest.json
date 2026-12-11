@@ -1,1 +1,1 @@
-{ "name": "remote-login", "version": "0.1.0", "description": "a sign-in form, as a plugin in its own process", "hostApi": 4, "flowtty": ">=1.0.0-alpha.47 <1.0.0-alpha.48", "run": ["bun", "src/index.ts"] }
+{ "name": "remote-login", "version": "0.1.0", "description": "a sign-in form, as a plugin in its own process", "hostApi": 4, "flowtty": ">=1.0.0-alpha.48 <1.0.0-alpha.49", "run": ["bun", "src/index.ts"] }
