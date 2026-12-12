@@ -74,6 +74,30 @@ test('runComplete prints one candidate per line and never fails', async () => {
   expect(empty.out).toEqual([]);
 });
 
+// A Tab reads only what its family offers: a `config` line never lists the plugin
+// directories or the schedule registry, and the config is read only for `config`.
+test('runComplete gathers only what the family can use', async () => {
+  let namesAsked = 0;
+  let idsAsked = 0;
+  const deps = {
+    config: {},
+    pluginNames: () => { namesAsked += 1; return ['mcp'] as string[]; },
+    scheduleIds: () => { idsAsked += 1; return ['s1'] as string[]; },
+  };
+  const h1 = io();
+  await runComplete(['config', 'get', ''], h1.io, deps);
+  expect(namesAsked).toBe(0);
+  expect(idsAsked).toBe(0);
+  const h2 = io();
+  await runComplete(['schedule', 'remove', ''], h2.io, deps);
+  expect(idsAsked).toBe(1);
+  expect(namesAsked).toBe(0);
+  const h3 = io();
+  await runComplete(['plugins', 'trust', ''], h3.io, deps);
+  expect(namesAsked).toBe(1);
+  expect(idsAsked).toBe(1);
+});
+
 // The real process's: a completion invocation exits 0 whatever it answers — a Tab
 // must never break the shell. The child gets its own `XDG_CONFIG_HOME`, as every
 // test that starts the CLI does.
@@ -88,6 +112,25 @@ test('the spawned CLI answers __complete with exit 0', async () => {
     const env = { ...process.env, XDG_CONFIG_HOME: xdg, NODE_ENV: 'production' };
     const run = spawnSync('bun', [cli, '__complete', 'plugins', 'trust', ''], { env, encoding: 'utf8' });
     expect(run.status).toBe(0);
+  } finally {
+    fs.rmSync(xdg, { recursive: true, force: true });
+  }
+});
+
+// The help names the one line that installs it; a person reads `--help` first.
+test('the usage text shows how to install the completion script', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const xdg = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-cli-help-'));
+  try {
+    const cli = path.join(import.meta.dir, '..', '..', 'cli.ts');
+    const env = { ...process.env, XDG_CONFIG_HOME: xdg, NODE_ENV: 'production' };
+    const run = spawnSync('bun', [cli, '--help'], { env, encoding: 'utf8' });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('completion <zsh|bash|fish>');
+    expect(run.stdout).toContain('eval "$(flow-assist completion zsh)"');
   } finally {
     fs.rmSync(xdg, { recursive: true, force: true });
   }

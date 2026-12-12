@@ -23,7 +23,6 @@ export type CompletionData = {
 const TOP_LEVEL = ['config', 'plugins', 'schedule', 'pipeline', 'serve', 'completion', 'help', 'version', '--help', '-h', '--version', '-v', '--allow-writes'];
 
 const SERVE_VERBS = ['--stop', '--restart', '--reload', '-d', '--detach'];
-const SERVE_FLAGS = [...SERVE_VERBS, '--force'];
 
 const PLUGINS_VERBS = ['ls', 'list', 'install', 'trust', 'remove', 'update'];
 
@@ -54,19 +53,24 @@ function pluginsCandidates(prior: readonly string[], prefix: string, data: Compl
   const verb = (prior[1] ?? '').toLowerCase();
   if (!verb) return filter(PLUGINS_VERBS, prefix);
   if (!PLUGINS_VERBS.includes(verb)) return [];
-  // The name and `--yes` follow in either order; `ls`/`list` take neither.
+  // The name and `--yes` follow in either order; `ls`/`list` take neither, and a
+  // `--yes` already spoken is not offered again.
   if (verb === 'ls' || verb === 'list') return [];
-  const spoken = prior.slice(2).filter((w) => w !== '--yes');
-  return filter([...without(data.pluginNames ?? [], spoken), '--yes'], prefix);
+  const spoken = prior.slice(2);
+  const left = [...without(data.pluginNames ?? [], spoken), ...(spoken.includes('--yes') ? [] : ['--yes'])];
+  return filter(left, prefix);
 }
 
 function serveCandidates(prior: readonly string[], prefix: string): string[] {
   const spoken = prior.slice(1);
-  const hasVerb = spoken.some((w) => SERVE_VERBS.includes(w));
+  const verb = SERVE_VERBS.find((w) => spoken.includes(w));
   const hasForce = spoken.includes('--force');
-  // A verb and `--force` are the whole grammar `parseServeArgs` accepts; past them
-  // nothing is left to say.
-  const left = hasVerb ? (hasForce ? [] : ['--force']) : without(SERVE_FLAGS, spoken);
+  // One verb is the whole grammar (`parseServeArgs`), and `--force` names what a kill
+  // ends: it belongs only beside `--stop`/`--restart` — beside `--reload` or `-d` it
+  // is refused, so those verbs leave nothing more to say.
+  const left = verb !== undefined
+    ? (!hasForce && (verb === '--stop' || verb === '--restart') ? ['--force'] : [])
+    : [...without(SERVE_VERBS, spoken), ...(hasForce ? [] : ['--force'])];
   return filter(left, prefix);
 }
 
@@ -79,6 +83,16 @@ function scheduleCandidates(prior: readonly string[], prefix: string, data: Comp
   // completion to fill in later; the flags may come after any of them.
   if (sub === 'add') return filter(without(SCHEDULE_ADD_FLAGS, prior.slice(2)), prefix);
   return [];
+}
+
+function pipelineCandidates(prior: readonly string[], prefix: string): string[] {
+  if (prior.length === 1) return filter(['run'], prefix);
+  if ((prior[1] ?? '').toLowerCase() !== 'run') return [];
+  // The file is the shell's own file completion to fill; beside it — before or after
+  // — `runPipeline` takes `-p`/`--project` and `--param` (it refuses a zone or a seed).
+  const spoken = prior.slice(2);
+  const atFile = prior.length === 2 && !prefix.startsWith('-');
+  return atFile ? [] : filter(without(['-p', '--project', '--param'], spoken), prefix);
 }
 
 // The words after `flow-assist`, before the cursor (`prior`) and the word being typed
@@ -97,7 +111,7 @@ export function completionCandidates(prior: readonly string[], prefix: string, d
     case 'schedule':
       return scheduleCandidates(prior, prefix, data);
     case 'pipeline':
-      return prior.length === 1 ? filter(['run'], prefix) : [];
+      return pipelineCandidates(prior, prefix);
     case 'completion':
       return prior.length === 1 ? filter(SHELLS, prefix) : [];
     default:

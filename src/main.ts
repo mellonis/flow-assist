@@ -219,11 +219,14 @@ export async function runComplete(args: string[], io: ConfigIo = consoleIo, deps
   if (!args.length) return;
   const prefix = args[args.length - 1]!;
   const prior = args.slice(0, -1);
-  const data: CompletionData = {
-    config: deps.config ?? loadConfig(),
-    pluginNames: await (deps.pluginNames ? deps.pluginNames() : localPluginNames()),
-    scheduleIds: deps.scheduleIds ? deps.scheduleIds() : localScheduleIds(),
-  };
+  // Each list is read only for the family that offers it: a Tab on `config` never
+  // lists the plugin directories or the schedule registry, and one on `plugins` never
+  // reads the config.
+  const family = (prior[0] ?? '').toLowerCase();
+  const data: CompletionData = {};
+  if (family === 'config') data.config = deps.config ?? loadConfig();
+  if (family === 'plugins') data.pluginNames = await (deps.pluginNames ? deps.pluginNames() : localPluginNames());
+  if (family === 'schedule') data.scheduleIds = deps.scheduleIds ? deps.scheduleIds() : localScheduleIds();
   for (const word of completionCandidates(prior, prefix, data)) io.out(word);
 }
 
@@ -1262,6 +1265,7 @@ function printUsage(out: (line: string) => void = consoleIo.out, opts: { daemonR
       '                                    --param <name>=<value> fills its parameters',
       '  flow-assist completion <zsh|bash|fish>',
       '                                    Print the shell completion script',
+      '                                    (eval "$(flow-assist completion zsh)")',
       '  flow-assist <prompt>              One shot, no session; declines every write',
       '                                    unless --allow-writes, each said on stderr',
       '  flow-assist --help | --version',

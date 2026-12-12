@@ -53,6 +53,10 @@ test('plugins verbs offer --yes beside the names', () => {
   expect(completionCandidates(['plugins', 'trust'], '--', { pluginNames: ['mcp'] })).toEqual(['--yes']);
 });
 
+test('a spoken --yes is not offered again', () => {
+  expect(completionCandidates(['plugins', 'trust', '--yes'], '', { pluginNames: ['mcp'] })).toEqual(['mcp']);
+});
+
 const SERVE_FLAGS = new Set(['--stop', '--restart', '--reload', '-d', '--detach', '--force']);
 const SERVE_VERBS = new Set(['--stop', '--restart', '--reload', '-d', '--detach']);
 
@@ -61,6 +65,15 @@ test('serve completes its flags, and one verb spoken takes the others away', () 
   expect(completionCandidates(['serve', '--stop'], '')).toEqual(['--force']);
   expect(new Set(completionCandidates(['serve', '--force'], ''))).toEqual(SERVE_VERBS);
   expect(completionCandidates(['serve', '--stop', '--force'], '')).toEqual([]);
+});
+
+// `--force` names what a kill ends: beside `--reload` or `-d` the grammar refuses it
+// (parseServeArgs), so those verbs leave nothing to say.
+test('serve offers --force only beside the verbs that take it', () => {
+  expect(completionCandidates(['serve', '--restart'], '')).toEqual(['--force']);
+  expect(completionCandidates(['serve', '--reload'], '')).toEqual([]);
+  expect(completionCandidates(['serve', '-d'], '')).toEqual([]);
+  expect(completionCandidates(['serve', '--detach'], '')).toEqual([]);
 });
 
 test('schedule completes its verbs and then ids, add takes its flags', () => {
@@ -74,6 +87,14 @@ test('schedule completes its verbs and then ids, add takes its flags', () => {
 test('pipeline run leaves the file to the shell', () => {
   expect(completionCandidates(['pipeline'], '')).toEqual(['run']);
   expect(completionCandidates(['pipeline', 'run'], '')).toEqual([]);
+});
+
+// `pipeline run <file>` takes `-p/--project` and `--param` beside the file
+// (`runPipeline` refuses a zone or a seed), after it as much as before it.
+test('pipeline run offers its flags beside the file', () => {
+  expect(completionCandidates(['pipeline', 'run'], '--')).toEqual(['--project', '--param']);
+  expect(new Set(completionCandidates(['pipeline', 'run', 'nightly.md'], ''))).toEqual(new Set(['-p', '--project', '--param']));
+  expect(completionCandidates(['pipeline', 'run', 'nightly.md', '--project'], '')).toEqual(['-p', '--param']);
 });
 
 test('completion names the shells', () => {
