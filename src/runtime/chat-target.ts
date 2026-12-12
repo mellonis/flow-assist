@@ -131,6 +131,8 @@ export class ChatTarget {
 
   // ── the verbs … the conversation and its session
   note(text: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.note(this.id, text)); }
+  // Not wrapped in `verb` on purpose: its answer is always a string — the busy table
+  // resolves every terminal case ('no answer in time', refused, lost) into one.
   usageBlock(arg: string): Promise<string> { return this.client.usage(this.id, arg); }
   pluginNote(text: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.pluginNote(this.id, text)); }
   setDraft(text: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.setDraft(this.id, text)); }

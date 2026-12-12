@@ -706,10 +706,12 @@ export class Conversation {
   // The `/usage` body: the lazy backfill once per home, then this session's live
   // line (what its rounds spent, the cache hit rate of its rows so far, the
   // context window as `contextReading` draws it) over the report's three tables.
-  // `arg === 'export'` copies the day × model block instead and names the receipt.
+  // `arg === 'export'` answers with the day × model block alone; the copy and its
+  // receipt are the command's own (`plugins/assistant.ts`).
   usageBlock(arg: string): string {
-    const radius = this.usageRadius('turn');
-    const home = radius?.home;
+    let root: Conversation = this;
+    while (root.parent) root = root.parent;
+    const home = this.homes.get(root.sessionId);
     const dir = this.deps.sessionsDir();
     if (!home || !dir) return 'no usage home known yet';
     backfillHome(home, dir);
