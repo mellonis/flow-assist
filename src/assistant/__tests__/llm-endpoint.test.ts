@@ -40,9 +40,9 @@ test('llmConfigNotes names the ceiling it resolved', () => {
 test('llmConfigNotes says once that a language key no longer steers the reply', () => {
   const notes = llmConfigNotes({ language: 'ru' });
   expect(notes).toHaveLength(1);
-  expect(notes[0]).toContain("ai.language no longer steer the assistant's language");
+  expect(notes[0]).toContain("ai.language no longer steers the assistant's language");
   expect(notes[0]).not.toContain('assistantLanguage');
-  expect(llmConfigNotes({ assistantLanguage: 'de' })[0]).toContain("ai.assistantLanguage no longer steer the assistant's language");
+  expect(llmConfigNotes({ assistantLanguage: 'de' })[0]).toContain("ai.assistantLanguage no longer steers the assistant's language");
   expect(llmConfigNotes({})).toHaveLength(0);
 });
 

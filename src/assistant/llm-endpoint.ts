@@ -109,7 +109,7 @@ export function llmConfigNotes(ai: unknown): string[] {
     typeof a.assistantLanguage === 'string' && a.assistantLanguage.trim() ? 'ai.assistantLanguage' : '',
   ].filter(Boolean);
   if (staleLanguage.length) {
-    notes.push(`${staleLanguage.join('/')} no longer steer the assistant's language — the reply is English unless the person asks for another one`);
+    notes.push(`${staleLanguage.join('/')} no longer steers the assistant's language — the reply is English unless the person asks for another one`);
   }
   const p = typeof a.provider === 'string' ? a.provider.trim().toLowerCase() : '';
   if (p && p !== 'anthropic' && p !== 'openai') {
