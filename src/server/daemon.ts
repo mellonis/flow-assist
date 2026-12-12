@@ -1217,7 +1217,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             if (!id) { refuse(peer, n, 'usage: an id is required'); return; }
             try {
               const text = await hub!.usage(id, typeof req.arg === 'string' ? req.arg : '');
-              answer(peer, n, { value: text });
+              answer(peer, n, { value: redactSecrets(text) });
             } catch (e) {
               refuse(peer, n, redactSecrets(e instanceof Error ? e.message : String(e)));
             }

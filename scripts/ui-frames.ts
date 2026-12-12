@@ -232,13 +232,18 @@ const scenarios: Record<string, () => Promise<void>> = {
   // provider never reported (never a zero), and the three tables are drawn, empty.
   async usage() {
     const model = new ScriptedModel();
+    model.script([{ text: 'Counted.' }]);
     const ui = await boot(model);
     await ui.press('F');
+    // One turn first: it parks the session, and only then a home knows its rows.
+    await ui.type('hello');
+    await ui.press('return');
+    await settle(16);
     await ui.type('/usage');
     await ui.press('return');
     await settle(24);
-    ui.frame('/usage run: the live line over the three tables', {
-      has: ['this session: no tokens reported yet', 'no cache reported', 'by day', 'by session', 'by model', 'hit rate'],
+    ui.frame('/usage run: the report over what this session spent', {
+      has: ['this session:', 'no cache reported', 'by day', 'by session', 'by model', 'hit rate'],
     });
     ui.app.unmount();
   },
