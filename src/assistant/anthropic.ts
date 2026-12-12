@@ -510,10 +510,11 @@ export function summaryHistory(messages: ChatMessage[], o: { previous?: string; 
   return [...system, { role: 'user', content: `${previous}The conversation:\n\n${conversation}\n\nWrite the handoff now, as instructed.${note}` }];
 }
 
-// A compaction's one-shot: `summaryHistory`'s messages, not streamed, the answer's
-// text blocks.
-export async function anthropicCompact(messages: ChatMessage[], o: AnthropicOpts): Promise<string> {
+// A compaction's one-shot: `summaryHistory`'s messages, not streamed — the answer's
+// text blocks and the usage the provider reported for the request, when it reports one.
+export async function anthropicCompact(messages: ChatMessage[], o: AnthropicOpts): Promise<{ text: string; usage?: TokenUsage }> {
   const { res } = await post((maxTokens) => anthropicRequest(messages, { model: o.model, maxTokens, thinking: o.thinking, stream: false }), o.maxTokens ?? CEILING_FALLBACK, o);
-  const data = (await res.json()) as { content?: Array<{ type?: string; text?: string }> };
-  return (data?.content ?? []).filter((b) => b?.type === 'text').map((b) => b.text ?? '').join('');
+  const data = (await res.json()) as { content?: Array<{ type?: string; text?: string }>; usage?: RawUsage };
+  const usage = usageOf(data?.usage);
+  return { text: (data?.content ?? []).filter((b) => b?.type === 'text').map((b) => b.text ?? '').join(''), ...(usage ? { usage } : {}) };
 }

@@ -1652,7 +1652,14 @@ function compactable(m: ChatMessage): ChatMessage {
 // What a compaction gives back: the summary to store — it REPLACES the previous one —
 // and, when no attempt came back as a usable handoff, why (`incomplete`): the summary
 // is then the previous one with the new text after it, so nothing held before is lost.
-export interface CompactResult { summary: string; incomplete?: string }
+export interface CompactResult {
+  summary: string;
+  incomplete?: string;
+  // What the provider reported for the requests, when it reports usage at all:
+  // the LAST ask's numbers — a run that asked twice (retry after a problem) is
+  // one call to the caller, which records one usage row from this.
+  usage?: TokenUsage;
+}
 
 // One-shot non-streaming call for /compact and the automatic compaction: the whole
 // history the model saw becomes a HANDOFF (./compaction.ts) — fixed sections, written
@@ -1669,7 +1676,7 @@ export async function compactConversation(
   const before = stripToolMarkup(previous);
   const compacted = estimateTokens(history.map((m) => contentText(m.content) + JSON.stringify(m.tool_calls ?? '')).join('\n'));
   const instruction: ChatMessage = { role: 'system', content: compactionInstruction(compacted) };
-  const ask = (note?: string): Promise<string> => withRetry({ retries, retryDelay, signal, onRetry }, async () => {
+  const ask = (note?: string): Promise<{ text: string; usage?: TokenUsage }> => withRetry({ retries, retryDelay, signal, onRetry }, async () => {
     const sent = summaryHistory([instruction, ...history], { ...(before ? { previous: before } : {}), ...(note ? { note } : {}) });
     if (provider === 'anthropic') return anthropicCompact(sent, { baseUrl, model, token, maxTokens, thinking, signal });
     const url = `${baseUrl}/chat/completions`;
@@ -1695,15 +1702,20 @@ export async function compactConversation(
       retryFields(fields, failed, text, { ceiling: OPENAI_CEILING_STEPS, remember: (_refused, add) => rememberCeilingRefusal('openai', baseUrl, model, add, onNote) }),
     );
     if (!res.ok) throw failedRequest(res, body, { model });
-    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-    return data?.choices?.[0]?.message?.content ?? '';
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; usage?: RawOpenAiUsage };
+    const usage = openaiUsageOf(data?.usage);
+    return { text: data?.choices?.[0]?.message?.content ?? '', ...(usage ? { usage } : {}) };
   });
-  const first = stripToolMarkup(await ask());
+  const firstReply = await ask();
+  const first = stripToolMarkup(firstReply.text);
+  let usage = firstReply.usage;
   const problem = summaryProblem(first, compacted);
-  if (!problem) return { summary: first };
-  const second = stripToolMarkup(await ask(retryNote(problem)));
+  if (!problem) return { summary: first, ...(usage ? { usage } : {}) };
+  const secondReply = await ask(retryNote(problem));
+  const second = stripToolMarkup(secondReply.text);
+  if (secondReply.usage) usage = secondReply.usage;
   const still = summaryProblem(second, compacted);
-  if (!still) return { summary: second };
+  if (!still) return { summary: second, ...(usage ? { usage } : {}) };
   const text = second || first;
-  return { summary: [before, text].filter(Boolean).join('\n\n'), incomplete: still };
+  return { summary: [before, text].filter(Boolean).join('\n\n'), incomplete: still, ...(usage ? { usage } : {}) };
 }

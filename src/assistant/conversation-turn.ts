@@ -10,6 +10,7 @@ import { newAskStamp } from './ask.js';
 import { CANNOT_ASK_DECLINE, READ_ONLY_TASK_DECLINE, confirmFor } from './confirm-policy.js';
 import { estimateTokens, short as shortTokens } from './context-meter.js';
 import { splitNumbersOf, type UsageSplit } from './usage-ledger.js';
+import { recordUsage } from './usage-recorder.js';
 import { imagesInText, isImageRefusal, wireMessages, type ImageRef } from './images.js';
 import { callEndEvent, callStartEvent, outputJournal } from './journal.js';
 import { journalReceipts } from './receipts.js';
@@ -1035,13 +1036,18 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
           // from the last round alone — set here too, not only once the turn's
           // answer arrives, so a long turn shows it climbing round by round.
           c.usage = info.usage;
-          c.turnUsageSplits.push(splitNumbersOf(info.usage, info.usage.cacheWriteTokens ?? 0));
+          const split = splitNumbersOf(info.usage, info.usage.cacheWriteTokens ?? 0);
+          c.turnUsageSplits.push(split);
           c.setTurnTokens(c.turnTokens + info.usage.promptTokens + info.usage.completionTokens);
           // `setTurnTokens` above skips its re-render when the sum does not
           // change (a provider reporting usage with zero new tokens this
           // round) — notify explicitly so the reading still redraws.
           c.deps.notify();
         }
+        // Every model round gets a row: the split when the round reported
+        // usage, a `noUsage` row when it did not — never zeros.
+        const radius = c.usageRadius('turn');
+        if (radius) recordUsage(radius, new Date().toISOString(), c.effectiveModel() ?? null, info.usage, info.usage?.cacheWriteTokens ?? 0);
         if (typeof info.usage?.cachedTokens === 'number') c.turnCached += info.usage.cachedTokens;
         c.deps.pushLog(`[round ${info.index}] finish=${info.finishReason} toolCalls=${info.toolCalls} content=${info.contentLen}ch${info.usage ? ` tokens=${info.usage.promptTokens + info.usage.completionTokens}` : ''}`);
       },
@@ -1480,6 +1486,15 @@ export function retryWait(c: Conversation, info: RetryInfo, countdown = !c.paren
 export async function foldIntoHandoff(c: Conversation, history: ChatMessage[], signal: AbortSignal): ReturnType<typeof compactConversation> {
   const ai = (c.deps.config().ai ?? {}) as Record<string, any>;
   const result = await c.deps.compact(history, { ...withModel(llmOpts(ai), c.model), maxTokens: answerCeilingFor(c, ai), signal, previous: c.summary, onRetry: (info: RetryInfo) => retryWait(c, info, false), onNote: (line: string) => c.deps.pushLog(line) });
+  // The summarisation request costs tokens too: one row per compaction run, the
+  // usage the last call of its retry reported (usage-recorder.ts; a retry sequence
+  // inside one run counts as one call).
+  const compactRadius = c.usageRadius('compact');
+  if (compactRadius) recordUsage(compactRadius, new Date().toISOString(), c.effectiveModel() ?? null, result.usage, result.usage?.cacheWriteTokens ?? 0);
+  // One usage row per compaction run: a run that asked the model twice (its retry
+  // after a handoff that was not one) is costed with the LAST request's numbers.
+  const radius = c.usageRadius('compact');
+  if (radius) recordUsage(radius, new Date().toISOString(), c.effectiveModel() ?? null, result.usage, result.usage?.cacheWriteTokens ?? 0);
   if (!signal.aborted && result.incomplete) c.deps.pushLog(`[compact] no usable handoff after a retry: ${result.incomplete}`);
   // The skills the history loaded are named after the summary: their text goes with it. The
   // person's loads are read from the kept history, where their mark is (the model's view drops it).

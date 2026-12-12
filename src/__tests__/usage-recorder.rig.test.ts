@@ -1,0 +1,40 @@
+// src/__tests__/usage-recorder.rig.test.ts
+// The round-end writer (`usage-recorder.ts`) unit-tested against a temporary
+// home read back through the usage log: one row per call, "not reported" kept
+// apart from zero, and the call's source carried on the row the producer
+// writes (the `/btw` one here).
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'bun:test';
+import type { TokenUsage } from '../assistant/agent.js';
+import { usageRows } from '../assistant/usage-log.js';
+import { recordUsage, type UsageRadius } from '../assistant/usage-recorder.js';
+
+function radiusOf(source: UsageRadius['source']): UsageRadius {
+  const home = mkdtempSync(join(tmpdir(), 'usage-recorder-'));
+  return { home, sessionId: 'root', rootSessionId: 'root', source };
+}
+
+describe('usage recorder', () => {
+  it('test_row_keeps_not_reported_apart_from_zero', () => {
+    const radius = radiusOf('btw');
+    recordUsage(radius, '2026-12-12T10:00:00Z', 'm', undefined, 0);
+    const rows = usageRows([radius.home]);
+    expect(rows.length).toBe(1);
+    const row = rows[0];
+    if (!row) throw new Error('no row recorded');
+    expect('noUsage' in row).toBe(true);
+    expect('input' in row).toBe(false);
+  });
+
+  it('the /btw producer records a btw row', () => {
+    const radius = radiusOf('btw');
+    const u: TokenUsage = { promptTokens: 100, completionTokens: 7, cachedTokens: 60, cacheWriteTokens: 10 };
+    recordUsage(radius, '2026-12-12T10:00:00Z', 'm', u, u.cacheWriteTokens ?? 0);
+    // promptTokens already includes cacheRead and cacheWrite; the buckets stay disjoint.
+    expect(usageRows([radius.home])).toEqual([
+      { at: '2026-12-12T10:00:00Z', model: 'm', source: 'btw', sessionId: 'root', rootSessionId: 'root', input: 30, output: 7, cacheRead: 60, cacheWrite: 10 },
+    ]);
+  });
+});

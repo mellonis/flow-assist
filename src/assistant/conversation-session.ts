@@ -21,7 +21,8 @@ import { autoRestored } from './auto.js';
 import { shellAutoRun, shellRoots } from './shell.js';
 import { leakBytes, leakCountsOn, leakNoJournalWalk, leakRegister } from './leak-counts.js';
 import { stripToolMarkup } from './tool-markup.js';
-import type { ChatMessage } from './agent.js';
+import type { ChatMessage, TokenUsage } from './agent.js';
+import { recordUsage } from './usage-recorder.js';
 import { NESTED_WITHHELD, type ChatMsg, type ChildSpec } from './conversation-types.js';
 import type { Conversation } from './conversation.js';
 
@@ -497,6 +498,11 @@ export function journaledChatLLM(c: Conversation, from: string) {
       ...rest,
       // A nested run has no parent to ask and no child to answer.
       withholdTools: [...new Set([...NESTED_WITHHELD, ...((rest.withholdTools as readonly string[] | undefined) ?? [])])],
+      onRound: (info: { index: number; usage?: TokenUsage }) => {
+        const radius = c.usageRadius('plugin');
+        if (radius) recordUsage(radius, new Date().toISOString(), c.effectiveModel() ?? null, info.usage, info.usage?.cacheWriteTokens ?? 0);
+        (rest.onRound as ((i: unknown) => void) | undefined)?.(info);
+      },
       onToolStart: (call: { id?: string; name: string; args: Record<string, unknown>; confirm: boolean }) => {
         journalTo(c, from, callStartEvent(call));
         rest.onToolStart?.(call);

@@ -54,6 +54,8 @@ import {
 } from './conversation-session.js';
 import { agentsNowOf, askConfigChanges, compact, runTurn, skillsNowOf, systemPromptOf, turnShape, WRITE_TOOLS_WITHHELD } from './conversation-turn.js';
 import type { UsageSplit } from './usage-ledger.js';
+import type { UsageRadius } from './usage-recorder.js';
+import { recordUsage } from './usage-recorder.js';
 import { runBackgroundShell, runShell } from './conversation-shell.js';
 
 export { NO_FILE };
@@ -686,6 +688,16 @@ export class Conversation {
   // The list as the chat last drew it, or `messages` when none was drawn. A save and the
   // notes read `currentRows`, which asks this only while a port draws the conversation.
   rows(): ChatMsg[] { return this.drawnRows ?? this.messages; }
+
+  // One model call's row lands in the root session's usage home (usage-recorder.ts):
+  // the home the root's journal lives in, the child's own id as `sessionId` (the
+  // subagent's when this is one), the root's as `rootSessionId`. Null without a home.
+  usageRadius(source: 'turn' | 'btw' | 'compact' | 'plugin' | 'task' | 'subagent'): UsageRadius | null {
+    let root: Conversation = this;
+    while (root.parent) root = root.parent;
+    const home = this.homes.get(root.sessionId);
+    return home ? { home, sessionId: this.subJournalId ?? this.sessionId, rootSessionId: root.sessionId, source } : null;
+  }
   // The list as it stands for a save and for the notes' "said once" check: as the chat
   // last drew it while a port draws it; with none (a conversation kept loaded without a
   // view), its own `messages`, since the drawn list stopped when its port left and lacks
@@ -1870,6 +1882,8 @@ export class Conversation {
       const result = await btwAnswer(messages, options);
       const usage = result.usage;
       if (usage) tokens = usage.promptTokens + usage.completionTokens;
+      const radius = this.usageRadius('btw');
+      if (radius) recordUsage(radius, new Date().toISOString(), this.effectiveModel() ?? null, usage, usage?.cacheWriteTokens ?? 0);
       // Secret-redacted before it is stored anywhere shown (./secrets.ts).
       text = redactSecrets(result.text);
       // A reply that kept no text — a tool call, or reasoning alone — answers nothing.
