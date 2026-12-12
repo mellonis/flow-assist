@@ -228,6 +228,21 @@ const scenarios: Record<string, () => Promise<void>> = {
     ui.app.unmount();
   },
 
+  // `/usage` over a chat with nothing recorded yet: the live line names what the
+  // provider never reported (never a zero), and the three tables are drawn, empty.
+  async usage() {
+    const model = new ScriptedModel();
+    const ui = await boot(model);
+    await ui.press('F');
+    await ui.type('/usage');
+    await ui.press('return');
+    await settle(24);
+    ui.frame('/usage run: the live line over the three tables', {
+      has: ['this session: no tokens reported yet', 'no cache reported', 'by day', 'by session', 'by model', 'hit rate'],
+    });
+    ui.app.unmount();
+  },
+
   // A tool-using turn: the trail of calls under the answer.
   async tools() {
     const model = new ScriptedModel();

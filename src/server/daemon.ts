@@ -1211,6 +1211,18 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             else answer(peer, n);
             return;
           }
+          case 'usage': {
+            // `/usage`: the report body the session's home knows. Read-only — it
+            // runs no turn and writes nothing.
+            if (!id) { refuse(peer, n, 'usage: an id is required'); return; }
+            try {
+              const text = await hub!.usage(id, typeof req.arg === 'string' ? req.arg : '');
+              answer(peer, n, { value: text });
+            } catch (e) {
+              refuse(peer, n, redactSecrets(e instanceof Error ? e.message : String(e)));
+            }
+            return;
+          }
           case 'note': {
             // A line the screen says into the conversation: display only, and redacted
             // here like every line a client hands the brain.

@@ -2,9 +2,12 @@
 // over the report's tables, and the `export` form that returns the day × model block
 // alone — the copy receipt is the plugin's own line over `services.copy` and lives
 // beside the command, not here.
-import { expect, test } from 'bun:test';
+import { afterEach, expect, test } from 'bun:test';
 import { ScriptedModel } from './helpers/scripted';
 import { closeRigs, conversationRig } from './helpers/conversation';
+import { nativeFetch } from './helpers/test-setup.ts';
+const realFetch = nativeFetch;
+afterEach(() => { globalThis.fetch = realFetch; closeRigs(); });
 
 test('the live line is this session\'s totals beside the report tables', async () => {
   const model = new ScriptedModel();
@@ -13,10 +16,7 @@ test('the live line is this session\'s totals beside the report tables', async (
   await rig.conv.send('tell me about the fixture');
   const text = rig.conv.usageBlock('');
   expect(text).toContain('this session:');
-  expect(text).toContain('| day | model |');
-  expect(text).toContain('peak day:');
-  expect(text).toContain('median day:');
-  closeRigs();
+  for (const t of ['by day', 'by session', 'by model']) expect(text).toContain(t);
 });
 
 test('usage export is the block alone, with no live line', async () => {
@@ -27,5 +27,4 @@ test('usage export is the block alone, with no live line', async () => {
   const text = rig.conv.usageBlock('export');
   expect(text).not.toContain('this session:');
   expect(text).toContain('| day | model |');
-  closeRigs();
 });
