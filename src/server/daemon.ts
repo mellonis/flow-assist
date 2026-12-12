@@ -1772,18 +1772,34 @@ export function processName(pid: number, read: PsRun = (command, args) => spawnS
 // compiled `flow-assist` names itself there, and the `serve` word it was started with says
 // it is the daemon rather than an interactive run on a stale lock. A source run is the
 // runtime's pid, which may carry its own flags before the entry script, so its runtime and
-// the entry script stand anywhere after the first word beside the `serve` word. A command
-// that merely spells either name (`vim src/cli.ts serve`, `tool --prefix=/x/flow-assist
-// serve`) never has a runtime first.
+// the entry script stand anywhere after the first word beside the `serve` word. Every other
+// first word names an executable, which is this program by the FILE it points at: a
+// versioned install behind a symlink is re-executed under the real file's name (`detachArgv`)
+// and is ours whatever that file is called. A command that merely spells either name (`vim
+// src/cli.ts serve`, `tool --prefix=/x/flow-assist serve`) never has a runtime first, and a
+// file of its own under any name is another program.
 const DAEMON_BINARY = /(^|\/)flow-assist$/;
 const DAEMON_ENTRY = /(^|\/)src\/cli\.ts$/;
 const DAEMON_RUNTIME = /(^|\/)(bun|node)$/;
 
+// The same FILE is the same program whatever its path is spelled or its file is called:
+// both names resolve to their real file and are compared whole. A path that no longer
+// resolves — the daemon outlives a deleted binary — proves nothing and is not ours.
+function sameProgramFile(execPath: string): boolean {
+  if (!execPath) return false;
+  try {
+    return fs.realpathSync(execPath) === fs.realpathSync(process.execPath);
+  } catch {
+    return false;
+  }
+}
+
 function namesDaemon(name: string): boolean {
   const words = name.trim().split(/\s+/).filter(Boolean);
   if (!words.includes('serve')) return false;
-  if (DAEMON_BINARY.test(words[0] ?? '')) return true;
-  return DAEMON_RUNTIME.test(words[0] ?? '') && words.some((word) => DAEMON_ENTRY.test(word));
+  const first = words[0] ?? '';
+  if (DAEMON_RUNTIME.test(first)) return words.some((word) => DAEMON_ENTRY.test(word));
+  return DAEMON_BINARY.test(first) || sameProgramFile(first);
 }
 
 export async function stopDaemon(stateDir: string, opts: StopOptions = {}): Promise<StopOutcome> {
