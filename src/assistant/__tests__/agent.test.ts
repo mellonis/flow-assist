@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { MAX_ROUNDS_DEFAULT, MAX_TURN_TOKENS_DEFAULT, agentChat, apiHistory, maxRoundsOf, maxTurnTokensOf, openAiMessages, transcriptSoFar } from '../agent';
+import { MAX_ROUNDS_DEFAULT, MAX_TURN_TOKENS_DEFAULT, agentChat, apiHistory, maxRoundsOf, maxTurnTokensOf, openAiMessages, openaiUsageOf, transcriptSoFar } from '../agent';
 import { toAnthropicMessages } from '../anthropic';
 import { sha256, type ContentPart, type ImageRef } from '../images';
 import { hostStateDir } from '../../config/load';
@@ -961,6 +961,15 @@ test('maxTurnTokens ends the turn once reached — the request that crosses it i
   expect(res.roundLimit).toBe(3);
   expect(res.limitBy).toBe('tokens');
   expect(res.turnTokens).toBe(1500);
+});
+
+test('openaiUsageOf: created_cache_tokens is cacheWriteTokens — and absent means undefined, never 0', () => {
+  expect(openaiUsageOf({ prompt_tokens: 100, completion_tokens: 5,
+    prompt_tokens_details: { cached_tokens: 30, created_cache_tokens: 64 } })).toEqual(
+    { promptTokens: 100, completionTokens: 5, cachedTokens: 30, cacheWriteTokens: 64 });
+  const noWrite = openaiUsageOf({ prompt_tokens: 100, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 30 } });
+  expect(noWrite?.cacheWriteTokens).toBeUndefined();
+  expect(openaiUsageOf(null)).toBeUndefined();
 });
 
 test('beforeRequest may append messages after a round\'s results; they join the transcript', async () => {

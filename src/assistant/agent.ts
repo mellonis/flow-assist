@@ -83,10 +83,10 @@ export interface ToolCall {
 // figures are already counted inside it). `cachedTokens` is the share of the prompt the
 // provider read from its cache (Anthropic's `cache_read_input_tokens`, an OpenAI-
 // compatible server's `usage.prompt_tokens_details.cached_tokens`) and `cacheWriteTokens`
-// the share newly written to it (Anthropic's `cache_creation_input_tokens` only — no
-// OpenAI-compatible server reports a write figure). Both are `undefined`, not `0`, when
-// the wire did not report the field at all — a provider that never caches is different
-// from one that cached nothing this round.
+// the share newly written to it (Anthropic's `cache_creation_input_tokens`, an OpenAI-
+// compatible server's `usage.prompt_tokens_details.created_cache_tokens`). Both are
+// `undefined`, not `0`, when the wire did not report the field at all — a provider that
+// never caches is different from one that cached nothing this round.
 // The provider's reported usage comes from the wire module beside its wire shape (one
 // name, one definition); it is re-exported here for the model's own tree.
 import type { TokenUsage } from '@flow-assist/wire';
@@ -544,6 +544,29 @@ export function realChatRound(messages: ChatMessage[], o: RoundOpts): Promise<Ch
   return withRetry(o, (callbacks) => openAiRound(messages, { ...o, ...callbacks }));
 }
 
+type RawOpenAiUsage = {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number; created_cache_tokens?: number } | null;
+} | null | undefined;
+
+// The provider's usage as `TokenUsage`. A provider that caches reports the prompt share
+// it read from the cache in `prompt_tokens_details.cached_tokens` and the share it wrote
+// to it in `prompt_tokens_details.created_cache_tokens`; either is kept only when it was
+// really there — never defaulted to 0, since a provider that never caches is different
+// from one that cached nothing this round.
+export function openaiUsageOf(u: RawOpenAiUsage): TokenUsage | undefined {
+  if (!u || typeof u.prompt_tokens !== 'number') return undefined;
+  const cached = u.prompt_tokens_details?.cached_tokens;
+  const written = u.prompt_tokens_details?.created_cache_tokens;
+  return {
+    promptTokens: u.prompt_tokens,
+    completionTokens: Number(u.completion_tokens ?? 0),
+    ...(typeof cached === 'number' ? { cachedTokens: cached } : {}),
+    ...(typeof written === 'number' ? { cacheWriteTokens: written } : {}),
+  };
+}
+
 async function openAiRound(
   messages: ChatMessage[],
   {
@@ -624,25 +647,16 @@ async function openAiRound(
       }
       let obj: {
         choices?: Array<{ finish_reason?: string; delta?: Record<string, unknown> }>;
-        usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } | null } | null;
+        usage?: RawOpenAiUsage;
       } | undefined;
       try {
         obj = JSON.parse(data);
       } catch {
         continue;
       }
-      // Usage arrives in a chunk of its own, usually the last, with no choices. A
-      // provider that caches reports the cached share in `prompt_tokens_details.
-      // cached_tokens`; one that never caches omits the field entirely, so it is kept
-      // only when it was really there — never defaulted to 0.
-      if (obj?.usage && typeof obj.usage.prompt_tokens === 'number') {
-        const cached = obj.usage.prompt_tokens_details?.cached_tokens;
-        usage = {
-          promptTokens: obj.usage.prompt_tokens,
-          completionTokens: Number(obj.usage.completion_tokens ?? 0),
-          ...(typeof cached === 'number' ? { cachedTokens: cached } : {}),
-        };
-      }
+      // Usage arrives in a chunk of its own, usually the last, with no choices.
+      const reported = openaiUsageOf(obj?.usage);
+      if (reported) usage = reported;
       const ch = obj?.choices?.[0];
       if (ch?.finish_reason) finishReason = ch.finish_reason;
       const delta = ch?.delta as {

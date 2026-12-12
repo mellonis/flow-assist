@@ -5,6 +5,18 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **The thinking cap is per model, the language anchor is English, and the OpenAI wire
+  reports what it wrote to the cache.** The 24 000-character cap on one round's thinking
+  is now each model's own `ai.models.<id>.maxThinkingChars` (24 000 when unset), so a
+  model that thinks longer can be given more room without raising it for every model.
+  The reply and write directives are fixed English anchors again: the reply is English
+  unless you ask for another language in the chat, what gets written follows the reply,
+  and `ai.language`/`ai.assistantLanguage` steer nothing — both stay in the schema, and
+  the log says once at start that they no longer do. An OpenAI-compatible server's
+  `prompt_tokens_details.created_cache_tokens` is read as `cacheWriteTokens`, so the
+  last-request line shows what was written to the cache beside what was read from it;
+  absent when the provider reports none, never 0.
+
 - **flowtty 1.0.0-alpha.48.** The host ships the new alpha; a plugin that draws declares the alpha it was built for in `manifest.json` — `>=1.0.0-alpha.48 <1.0.0-alpha.49` — and re-declares it when the host moves. The alpha is additive (`RenderHandle.flushSync`, `DialogHost.onOpenCountChange`); nothing in the host changes what a plugin sees.
 
 - **A kept item keeps no copy of the journal.** The index recall reads what /compact took out of the history (its ids, stubs and counts) is built per journal change, but the bulky bytes ride a re-read of the one journal row a recall asks for — a long session's stubs no longer sit in RAM beside the journal that already holds them.
