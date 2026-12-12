@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'bun:test';
-import { backfillSession } from '../assistant/usage-backfill.js';
+import { backfillSession, usageHomes } from '../assistant/usage-backfill.js';
 import { usageRows } from '../assistant/usage-log.js';
 
 function rig(): { home: string; sessionDir: string; sessionFile: string } {
@@ -60,3 +60,15 @@ describe('usage backfill', () => {
     expect(rows[0]).toHaveProperty('coarse', 0);
   });
 });
+
+  it('usageHomes walks every project mirror and never a .sub', () => {
+    const root = mkdtempSync(join(tmpdir(), 'usage-homes-'));
+    mkdirSync(join(root, 'Users', 'me', 'app'), { recursive: true });
+    mkdirSync(join(root, 'Users', 'me', 'app', '2026-12-12T10-00-00-0000.sub'), { recursive: true });
+    mkdirSync(join(root, 'Users', 'me', 'app', 'deep'), { recursive: true });
+    const homes = usageHomes(root);
+    expect(homes).toContain(root);
+    expect(homes).toContain(join(root, 'Users', 'me', 'app'));
+    expect(homes).toContain(join(root, 'Users', 'me', 'app', 'deep'));
+    expect(homes.some((h) => h.endsWith('.sub'))).toBe(false);
+  });

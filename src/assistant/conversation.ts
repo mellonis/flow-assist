@@ -57,7 +57,7 @@ import type { UsageSplit } from './usage-ledger.js';
 import { hitRate } from './usage-ledger.js';
 import type { UsageRadius } from './usage-recorder.js';
 import { recordUsage } from './usage-recorder.js';
-import { backfillHome } from './usage-backfill.js';
+import { backfillHome, usageHomes } from './usage-backfill.js';
 import { usageRows } from './usage-log.js';
 import { exportBlock, tablesBlock, usageReport } from './usage-report.js';
 import { runBackgroundShell, runShell } from './conversation-shell.js';
@@ -703,21 +703,31 @@ export class Conversation {
     return home ? { home, sessionId: this.subJournalId ?? this.sessionId, rootSessionId: root.sessionId, source } : null;
   }
 
-  // The `/usage` body: the lazy backfill once per home, then this session's live
-  // line (what its rounds spent, the cache hit rate of its rows so far, the
-  // context window as `contextReading` draws it) over the report's three tables.
-  // `arg === 'export'` answers with the day × model block alone; the copy and its
-  // receipt are the command's own (`plugins/assistant.ts`).
+  // `/usage` body: `export` copies-day-model, `all` widens to every home,
+  // `days:N` / `since:` cut the rows at a wall clock. No timer, no sweeper.
   usageBlock(arg: string): string {
+    const words = arg.trim().split(/\s+/).filter(Boolean);
+    const wantExport = words.includes('export');
+    const wantAll = words.includes('all');
+    let cutoff: string | null = null;
+    for (const w of words) {
+      const d = w.match(/^days:(\d+)$/);
+      const s = w.match(/^since:(\d{4}-\d{2}-\d{2})$/);
+      if (d) cutoff = new Date(Date.now() - Number(d[1]) * 86400_000).toISOString();
+      else if (s) cutoff = new Date(`${s[1]}T00:00:00Z`).toISOString();
+    }
     let root: Conversation = this;
     while (root.parent) root = root.parent;
-    const home = this.homes.get(root.sessionId);
     const dir = this.deps.sessionsDir();
-    if (!home || !dir) return 'no usage home known yet';
-    backfillHome(home, dir);
-    const rows = usageRows([home]);
+    if (!dir) return 'no usage home known yet';
+    const home = this.homes.get(root.sessionId);
+    if (!home && !wantAll) return 'no usage home known yet';
+    const homes = wantAll ? usageHomes(dir) : [home!];
+    for (const h of homes) backfillHome(h, dir);
+    let rows = usageRows(homes);
+    if (cutoff) rows = rows.filter((r) => r.at >= cutoff!);
     const view = usageReport(rows);
-    if (arg.trim() === 'export') return exportBlock(view);
+    if (wantExport) return exportBlock(view);
     const mine = rows.filter((r) => r.sessionId === (this.subJournalId ?? this.sessionId));
     const spent = this.usage ?? null;
     const live = spent

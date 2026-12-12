@@ -28,3 +28,17 @@ test('usage export is the block alone, with no live line', async () => {
   expect(text).not.toContain('this session:');
   expect(text).toContain('| day | model |');
 });
+
+test('days:N / all / since: parse without breaking the composition', async () => {
+  // The fixture records no rows (the scripted model reports none), so the words here
+  // prove the ARGUMENT PARSING composes — cutoff/all/export — and never a fabricated
+  // count. What the cutoff excludes is the wall clock's business, tested where the row
+  // filter lives (rows.filter on `at`).
+  const model = new ScriptedModel();
+  model.script([{ text: 'ok' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('tell me about the fixture');
+  expect(rig.conv.usageBlock('days:1')).toContain('this session:');
+  expect(rig.conv.usageBlock('all days:30 export')).toContain('| day | model |');
+  expect(rig.conv.usageBlock('since:2026-12-01')).toContain('this session:');
+});

@@ -20,7 +20,7 @@ export type ChatCommand = HistoryCommand & ChatCommandDef;
 export const CHAT_COMMAND_DEFS: ChatCommand[] = [
   { name: 'compact', description: 'fold the conversation into a handoff summary' },
   { name: 'context', description: 'what fills the model\'s context' },
-  { name: 'usage', description: 'tokens spent — this session and by day/model', values: ['export'] },
+  { name: 'usage', description: 'tokens spent — this session and by day/model', values: ['export', 'all', 'days:N', 'since:YYYY-MM-DD'] },
   { name: 'btw', description: 'ask a side question without entering the conversation' },
   { name: 'diff', description: 'working-tree changes in a split panel' },
   { name: 'subagent', description: 'start a subagent from an agent file' },

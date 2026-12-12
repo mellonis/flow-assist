@@ -67,3 +67,26 @@ export function backfillHome(home: string, sessionDir: string): void {
     backfillSession(home, sessionDir, name);
   }
 }
+
+// Every home under the sessions root, MAX_DEPTH down. A `.sub` belongs to one
+// session and is never a tree to walk into.
+const MAX_DEPTH = 64;
+const SUB_DIR = /^([0-9T-]{19}-[0-9a-f]{4})\.sub$/;
+
+export function usageHomes(root: string): string[] {
+  const out: string[] = [];
+  const walk = (dir: string, depth: number) => {
+    let entries: import('node:fs').Dirent[];
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    out.push(dir);
+    if (depth >= MAX_DEPTH) return;
+    for (const e of entries) if (e.isDirectory() && !SUB_DIR.test(e.name)) walk(join(dir, e.name), depth + 1);
+  };
+  walk(root, 0);
+  return out;
+}
+
+// The lazy sweep, once per home (the marker says so). No timer, no sweeper.
+export function backfillAll(root: string): void {
+  for (const home of usageHomes(root)) backfillHome(home, root);
+}

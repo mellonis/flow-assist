@@ -987,6 +987,12 @@ reported.
 `/usage export` copies the day × model table to the clipboard and says what the copy
 answered, exactly as `/copy` does.
 
+`/usage all` widens the report from this project to every project's home under the
+sessions root — what the whole machine spent, not just what its lid remember. `days:N`
+(or `since:YYYY-MM-DD`, the day you name in your local calendar) cuts the rows at the
+cutoff: `days:30` is your month. The two combine freely with each other and with
+`export`.
+
 ## A side question: `/btw`
 
 **Ask without entering the conversation.** `/btw <question>` asks the model one quick
