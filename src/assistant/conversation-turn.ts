@@ -399,8 +399,9 @@ function retryCeilingFor(c: Conversation, ai: Record<string, any>): number {
 // left — capped when that round ended — is untouched. A string that does not end with
 // this round is left exactly as it stands: it is not this round's text to cut. A save a
 // turn makes while a round still streams writes the raw rows below the guard's cap
-// (./loop-guard.ts, `REASONING_MAX_CHARS`) — never a runaway's whole debris — and every
-// save after the round ends writes the capped string.
+// (./loop-guard.ts: the model's `maxThinkingChars`, `REASONING_MAX_CHARS` when unset) —
+// never a runaway's whole debris — and every save after the round ends writes the capped
+// string.
 function storeReasoning(m: ChatMsg, round: string, tripped = false): ChatMsg {
   if (!round) return m;
   const capped = capReasoning(round, tripped);

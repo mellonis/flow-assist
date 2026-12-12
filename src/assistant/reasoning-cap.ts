@@ -1,8 +1,9 @@
 // One round's thinking as a STORE keeps it — the journal's rows and `end`, the saved
 // `messages[].reasoning` and its `parts` copy — when the thinking went long. What the
-// stream guard forwards is bounded already (./loop-guard.ts, `REASONING_MAX_CHARS` in
-// ./agent.ts); this is the storage cap on top of it: the debt is paid by keeping the head
-// and saying how much was dropped, never by keeping the debris whole.
+// stream guard forwards is bounded already (./loop-guard.ts, read in ./agent.ts: the
+// model's `maxThinkingChars`, `REASONING_MAX_CHARS` when unset); this is the storage cap
+// on top of it: the debt is paid by keeping the head and saying how much was dropped,
+// never by keeping the debris whole.
 //
 // Text at or under the head is kept byte-identical — a round's thinking stores exactly
 // what it is while it fits. Above it, the head plus one note line that names the cut's

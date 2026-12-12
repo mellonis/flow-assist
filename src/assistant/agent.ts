@@ -164,8 +164,9 @@ export interface AgentResult {
   // re-send. On a thinking run assembled from many deltas both count the run's head
   // units the caller already saw: at most `LOOP_MIN_RUN` − 1 of them go out before the
   // run reaches the trip length, and the cut does not take them back. A length-cap trip
-  // is named like a run of its own: `unit` is `'(length cap)'` and `at` is
-  // `REASONING_MAX_CHARS`. A record with no `channel` reads as `answer`.
+  // is named like a run of its own: `unit` is `'(length cap)'` and `at` is the guard's
+  // cap — the model's `maxThinkingChars`, `REASONING_MAX_CHARS` when unset. A record with
+  // no `channel` reads as `answer`.
   looped?: { channel: 'answer' | 'reasoning'; dropped: number; tail: string; unit?: string; at?: number };
   // How far the thinking RAN this turn: the stream's chars (secret-redacted as every
   // count here), before the guard's slice. A count, never a kept slice's length

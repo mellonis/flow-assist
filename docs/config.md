@@ -105,8 +105,7 @@ assistant may set or save".
 - **The assistant's language** (`ai.language`, `ai.assistantLanguage`) steers nothing:
   the reply is English unless you explicitly ask for another language in the chat, and
   what it writes or persists follows the reply language. Both keys stay in the schema so
-  an older config still loads, and the log says once at start that they no longer steer
-  it.
+  an older config still loads, and the log says once at start that they steer nothing.
 - **Environment**: the host reads `LLM_TOKEN` (or the variable named by
   `ai.tokenEnv`; `ANTHROPIC_API_KEY` with `ai.provider anthropic`) and the optional `FLOW_ASSIST_PLUGIN_REGISTRY_URL` /
   `FLOW_ASSIST_PLUGIN_REGISTRY_PROJECT` / `FLOW_ASSIST_PLUGIN_REGISTRY_TOKEN` — see `.env.example`.
