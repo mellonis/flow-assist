@@ -1,6 +1,6 @@
 // The one-time session backfill: a session journal's `end` rows hold the turn's
-// coarse total (`tokens`) but the ledger learned per-round splits only from the
-// moment its recorder shipped. For a session the log has no rows for, every
+// coarse total (`tokens`); the ledger records per-round splits only where its
+// recorder runs. For a session the log has no rows for, every
 // `end` row becomes one coarse `{ at, model: null, source: 'turn', … }` row —
 // never a detailed split, never a `noUsage` row. A processed session is marked
 // in `<home>/.usage-backfilled` (one line per session id) and never read twice.
@@ -26,32 +26,26 @@ function markDone(home: string, sessionId: string): void {
   appendFileSync(join(home, MARKER), `${sessionId}\n`, 'utf8');
 }
 
-// A session's id is the journal file's name without its extension(s):
-// `<id>.log.jsonl` in the sessions directory.
-const sessionIdOf = (sessionFile: string): string => sessionFile.replace(/\.log\.jsonl$|\.jsonl$/, '');
+// A session's id is the journal file's name without its extension: `<id>.log.jsonl`
+// in the sessions directory (the convention `sessions.ts` writes).
+const sessionIdOf = (sessionFile: string): string => sessionFile.replace(/\.log\.jsonl$/, '');
 
 // Reads the session's `end` rows and writes one coarse row each, then marks the
-// session done. Runs at most once per session: the marker set, and a session the
+// session done. Runs at most once per session: a marked one, and a session the
 // log already holds rows for, each stop it whole. An `end` row with no `tokens`
 // is skipped — the absence of a number is never a zero row.
 export function backfillSession(home: string, sessionDir: string, sessionFile: string): void {
   const sessionId = sessionIdOf(sessionFile);
   if (doneSet(home).has(sessionId)) return;
+  if (usageRows([home]).some((r) => r.sessionId === sessionId)) return;
   const journal = readJournal(join(sessionDir, sessionFile));
   if (!journal) return;
   const rows: UsageRow[] = [];
   for (const ev of journal) {
-    if (ev.t !== 'end' || typeof ev.tokens !== 'number') continue;
-    rows.push({
-      at: typeof ev.at === 'string' ? ev.at : new Date().toISOString(),
-      model: null,
-      source: 'turn',
-      sessionId,
-      rootSessionId: sessionId,
-      coarse: ev.tokens,
-    });
+    if (ev.t !== 'end' || typeof ev.tokens !== 'number' || typeof ev.at !== 'string') continue;
+    rows.push({ at: ev.at, model: null, source: 'turn', sessionId, rootSessionId: sessionId, coarse: ev.tokens });
   }
-  if (rows.length) for (const r of rows) logUsageRow(home, r);
+  for (const r of rows) logUsageRow(home, r);
   markDone(home, sessionId);
 }
 
@@ -61,7 +55,7 @@ export function backfillSession(home: string, sessionDir: string, sessionFile: s
 export function backfillHome(home: string, sessionDir: string): void {
   let names: string[];
   try {
-    names = readdirSync(sessionDir).filter((n) => n.endsWith('.log.jsonl') || n.endsWith('.jsonl'));
+    names = readdirSync(sessionDir).filter((n) => n.endsWith('.log.jsonl'));
   } catch {
     return;
   }
