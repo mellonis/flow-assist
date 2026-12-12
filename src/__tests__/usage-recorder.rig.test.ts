@@ -17,7 +17,7 @@ function radiusOf(source: UsageRadius['source']): UsageRadius {
 }
 
 describe('usage recorder', () => {
-  it('test_row_keeps_not_reported_apart_from_zero', () => {
+  it('a call that reported no usage keeps not-reported apart from zero', () => {
     const radius = radiusOf('btw');
     recordUsage(radius, '2026-12-12T10:00:00Z', 'm', undefined, 0);
     const rows = usageRows([radius.home]);
@@ -28,7 +28,7 @@ describe('usage recorder', () => {
     expect('input' in row).toBe(false);
   });
 
-  it('the /btw producer records a btw row', () => {
+  it('a counted row keeps the source the producer names and the buckets disjoint', () => {
     const radius = radiusOf('btw');
     const u: TokenUsage = { promptTokens: 100, completionTokens: 7, cachedTokens: 60, cacheWriteTokens: 10 };
     recordUsage(radius, '2026-12-12T10:00:00Z', 'm', u, u.cacheWriteTokens ?? 0);

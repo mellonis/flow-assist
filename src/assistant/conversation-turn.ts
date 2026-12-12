@@ -1487,14 +1487,10 @@ export async function foldIntoHandoff(c: Conversation, history: ChatMessage[], s
   const ai = (c.deps.config().ai ?? {}) as Record<string, any>;
   const result = await c.deps.compact(history, { ...withModel(llmOpts(ai), c.model), maxTokens: answerCeilingFor(c, ai), signal, previous: c.summary, onRetry: (info: RetryInfo) => retryWait(c, info, false), onNote: (line: string) => c.deps.pushLog(line) });
   // The summarisation request costs tokens too: one row per compaction run, the
-  // usage the last call of its retry reported (usage-recorder.ts; a retry sequence
-  // inside one run counts as one call).
-  const compactRadius = c.usageRadius('compact');
-  if (compactRadius) recordUsage(compactRadius, new Date().toISOString(), c.effectiveModel() ?? null, result.usage, result.usage?.cacheWriteTokens ?? 0);
   // One usage row per compaction run: a run that asked the model twice (its retry
   // after a handoff that was not one) is costed with the LAST request's numbers.
-  const radius = c.usageRadius('compact');
-  if (radius) recordUsage(radius, new Date().toISOString(), c.effectiveModel() ?? null, result.usage, result.usage?.cacheWriteTokens ?? 0);
+  const compactRadius = c.usageRadius('compact');
+  if (compactRadius) recordUsage(compactRadius, new Date().toISOString(), c.effectiveModel() ?? null, result.usage, result.usage?.cacheWriteTokens ?? 0);
   if (!signal.aborted && result.incomplete) c.deps.pushLog(`[compact] no usable handoff after a retry: ${result.incomplete}`);
   // The skills the history loaded are named after the summary: their text goes with it. The
   // person's loads are read from the kept history, where their mark is (the model's view drops it).

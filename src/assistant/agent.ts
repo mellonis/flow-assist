@@ -1713,7 +1713,9 @@ export async function compactConversation(
   if (!problem) return { summary: first, ...(usage ? { usage } : {}) };
   const secondReply = await ask(retryNote(problem));
   const second = stripToolMarkup(secondReply.text);
-  if (secondReply.usage) usage = secondReply.usage;
+  // The run is costed as its LAST call says: a second call that reported no usage
+  // leaves the run "not reported" — the first call's numbers never leak in.
+  usage = secondReply.usage;
   const still = summaryProblem(second, compacted);
   if (!still) return { summary: second, ...(usage ? { usage } : {}) };
   const text = second || first;

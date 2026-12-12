@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readJournal, type JournalEvent } from '../assistant/journal.ts';
+import { usageRows } from '../assistant/usage-log.ts';
+import { projectHome } from '../assistant/sessions.ts';
 import { ScriptedModel, bootApp, firstUser, handoff, settle, settleUntil as settleUntilShared } from './helpers/scripted';
 import type { Make } from '../loader/plugin.ts';
 import { listTree } from './helpers/session-files';
@@ -227,5 +229,23 @@ test('a turn whose rounds reported no usage keeps model and usage absent, never 
   const end = journalOf(dir).find((e) => e.t === 'end')!;
   expect('usage' in end).toBe(false);
   expect('model' in end).toBe(false);
+  ui.app.unmount();
+});
+
+// The turn's round-end writer records exactly one row per model round, in the usage
+// log of the session's home, with the disjoint split and the model the turn ran.
+test('a turn records one usage row per round in the session home', async () => {
+  const dir = dirOf();
+  const model = new ScriptedModel();
+  model.usage = { prompt_tokens: 100, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 60 } };
+  model.script([{ text: 'ок' }]);
+  const ui = await bootApp(model, 100, 28, undefined, { sessions: { dir } });
+  await ui.press('F');
+  await ask(ui, 'вопрос');
+  await settleUntil(() => journalOf(dir).some((e) => e.t === 'end'), 400);
+  // The session's home mirrors its project path under the sessions root (sessions.ts).
+  const rows = usageRows([projectHome(dir, process.cwd())]);
+  expect(rows.length).toBe(1);
+  expect(rows[0]).toEqual({ at: rows[0]!.at, model: 'scripted', source: 'turn', sessionId: rows[0]!.sessionId, rootSessionId: rows[0]!.rootSessionId, input: 40, output: 7, cacheRead: 60, cacheWrite: 0 });
   ui.app.unmount();
 });

@@ -500,7 +500,10 @@ export function journaledChatLLM(c: Conversation, from: string) {
       withholdTools: [...new Set([...NESTED_WITHHELD, ...((rest.withholdTools as readonly string[] | undefined) ?? [])])],
       onRound: (info: { index: number; usage?: TokenUsage }) => {
         const radius = c.usageRadius('plugin');
-        if (radius) recordUsage(radius, new Date().toISOString(), c.effectiveModel() ?? null, info.usage, info.usage?.cacheWriteTokens ?? 0);
+        // The row names the model the request RAN: a caller-supplied one on `rest`
+        // (its own override), else the conversation's effective model.
+        const model = typeof rest.model === 'string' && rest.model.trim() ? rest.model.trim() : c.effectiveModel() ?? null;
+        if (radius) recordUsage(radius, new Date().toISOString(), model, info.usage, info.usage?.cacheWriteTokens ?? 0);
         (rest.onRound as ((i: unknown) => void) | undefined)?.(info);
       },
       onToolStart: (call: { id?: string; name: string; args: Record<string, unknown>; confirm: boolean }) => {
