@@ -12,7 +12,7 @@ describe('usage split', () => {
   });
   it('keeps not-reported apart from zero', () => {
     const r = noUsageRow({ at: '2026-12-12T10:00:00Z', model: 'm', source: 'turn', sessionId: 's', rootSessionId: 's' });
-    expect(r.noUsage).toBe(true);
-    expect(r.input ?? null).toBe(null);
+    expect('noUsage' in r).toBe(true);
+    expect('input' in r).toBe(false);
   });
 });
