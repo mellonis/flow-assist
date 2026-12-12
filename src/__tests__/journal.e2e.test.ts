@@ -197,3 +197,34 @@ test('the export stitches a model run_command\'s whole output back from the jour
   ui.app.unmount();
 });
 
+
+// The journal's `end` row carries the model the turn ran and its four disjoint token
+// buckets (usage-ledger.ts) summed over the turn's rounds.
+test('the end row carries the model and the turn\'s disjoint token split', async () => {
+  const dir = dirOf();
+  const model = new ScriptedModel();
+  model.usage = { prompt_tokens: 100, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 60 } };
+  model.script([{ text: 'ок' }]);
+  const ui = await bootApp(model, 100, 28, undefined, { sessions: { dir } });
+  await ui.press('F');
+  await ask(ui, 'вопрос');
+  await settleUntil(() => journalOf(dir).some((e) => e.t === 'end'), 400);
+  const end = journalOf(dir).find((e) => e.t === 'end')!;
+  // promptTokens 100 already includes cacheRead 60: input is what the cache did not cover.
+  expect(end.model).toBe('scripted');
+  expect(end.usage).toEqual({ input: 40, output: 7, cacheRead: 60, cacheWrite: 0 });
+  ui.app.unmount();
+});
+
+test('a turn whose rounds reported no usage keeps model and usage absent, never zeros', async () => {
+  const dir = dirOf();
+  const model = new ScriptedModel();
+  model.script([{ text: 'ок' }]);
+  const ui = await bootApp(model, 100, 28, undefined, { sessions: { dir } });
+  await ui.press('F');
+  await ask(ui, 'вопрос');
+  await settleUntil(() => journalOf(dir).some((e) => e.t === 'end'), 400);
+  const end = journalOf(dir).find((e) => e.t === 'end')!;
+  expect('usage' in end).toBe(false);
+  ui.app.unmount();
+});

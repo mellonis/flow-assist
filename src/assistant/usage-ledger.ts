@@ -4,13 +4,22 @@
 export type UsageRowBase = { at: string; model: string | null; source: 'turn' | 'btw' | 'compact' | 'plugin' | 'task' | 'subagent'; sessionId: string; rootSessionId: string };
 export type UsageRow = UsageRowBase & ({ input: number; output: number; cacheRead: number; cacheWrite: number } | { noUsage: true } | { coarse: number });
 
+// What a call spent in four disjoint buckets; the billed prompt total is
+// input + cacheRead + cacheWrite.
+export type UsageSplit = { input: number; output: number; cacheRead: number; cacheWrite: number };
+
 // Splits the wire numbers into disjoint buckets: promptTokens already
 // includes the cached and cache-write tokens, so they are subtracted out
-// and the remainder clamps at 0.
-export function usageSplitOf(u: { promptTokens: number; completionTokens: number; cachedTokens?: number }, o: UsageRowBase & { cacheWrite: number }): UsageRow {
+// and the remainder clamps at 0. The caller passes the write count — the
+// wire carries it beside the three totals.
+export function splitNumbersOf(u: { promptTokens: number; completionTokens: number; cachedTokens?: number }, cacheWrite: number): UsageSplit {
   const cacheRead = u.cachedTokens ?? 0;
-  const input = Math.max(0, u.promptTokens - cacheRead - o.cacheWrite);
-  return { ...o, input, output: u.completionTokens, cacheRead, cacheWrite: o.cacheWrite };
+  const input = Math.max(0, u.promptTokens - cacheRead - cacheWrite);
+  return { input, output: u.completionTokens, cacheRead, cacheWrite };
+}
+
+export function usageSplitOf(u: { promptTokens: number; completionTokens: number; cachedTokens?: number }, o: UsageRowBase & { cacheWrite: number }): UsageRow {
+  return { ...o, ...splitNumbersOf(u, o.cacheWrite) };
 }
 
 // A row for a call that reported no usage at all: kept apart from a

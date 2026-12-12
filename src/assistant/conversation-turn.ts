@@ -9,6 +9,7 @@ import { batcher, LIVE_REDRAW_MS } from './coalesce.js';
 import { newAskStamp } from './ask.js';
 import { CANNOT_ASK_DECLINE, READ_ONLY_TASK_DECLINE, confirmFor } from './confirm-policy.js';
 import { estimateTokens, short as shortTokens } from './context-meter.js';
+import { splitNumbersOf, type UsageSplit } from './usage-ledger.js';
 import { imagesInText, isImageRefusal, wireMessages, type ImageRef } from './images.js';
 import { callEndEvent, callStartEvent, outputJournal } from './journal.js';
 import { journalReceipts } from './receipts.js';
@@ -536,6 +537,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   c.setToolCount(0);
   c.setTurnTokens(0); // what the last turn cost is not what this one costs
   c.turnCached = 0;
+  c.turnUsageSplits = [];
   c.roundTools = false; // the turn starts with a round nobody knows anything about yet
   // The seconds on the status line are whatever is running now
   // (`segmentStartedAt`), not the whole turn's.
@@ -1033,6 +1035,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
           // from the last round alone — set here too, not only once the turn's
           // answer arrives, so a long turn shows it climbing round by round.
           c.usage = info.usage;
+          c.turnUsageSplits.push(splitNumbersOf(info.usage, info.usage.cacheWriteTokens ?? 0));
           c.setTurnTokens(c.turnTokens + info.usage.promptTokens + info.usage.completionTokens);
           // `setTurnTokens` above skips its re-render when the sum does not
           // change (a provider reporting usage with zero new tokens this
@@ -1300,6 +1303,12 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     // the line under it says it was stopped.
     const spent = c.turnTokens;
     const cachedSpent = c.turnCached;
+    // The turn's four disjoint buckets summed over its rounds (usage-ledger.ts): the
+    // journal row keeps them beside the totals above. A turn that reported nothing
+    // carries no `usage` at all — absence, never zeros.
+    const turnSplit = c.turnUsageSplits.reduce<UsageSplit | null>((sum, s) => (sum ? {
+      input: sum.input + s.input, output: sum.output + s.output, cacheRead: sum.cacheRead + s.cacheRead, cacheWrite: sum.cacheWrite + s.cacheWrite,
+    } : s), null);
     // The round that was cut off (if any) and never reached `onLiveCommit`: its text and
     // its thinking are read here, for the row below and the rows the map draws, and its
     // thinking goes into the stores bounded like every other round's (./reasoning-cap.ts).
@@ -1310,6 +1319,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     const repeatRun = loopedInfo && loopedInfo.unit !== '(length cap)' ? loopedInfo.dropped : 0;
     c.journalTo(journalId, {
       t: 'end', ms: finalMs, ...(spent ? { tokens: spent } : {}),
+      // The model the turn ran and its four disjoint buckets, when any round
+      // reported usage; a turn that reported nothing keeps both fields absent.
+      ...(c.effectiveModel() ? { model: c.effectiveModel() } : {}), ...(turnSplit ? { usage: turnSplit } : {}),
       ...(aborted ? { stopped: c.stopKey || keyGlyph('escape') } : {}), ...(failed ? { failed: failure } : {}),
       ...(roundLimit ? { roundLimit, ...(lastStep ? { lastStep } : {}), ...(limitTokens !== undefined ? { limitBy: 'tokens', turnTokens: limitTokens } : {}) } : {}),
       ...(loopedInfo ? { looped: loopedInfo.dropped, loopTail: loopedInfo.tail } : {}),

@@ -53,6 +53,7 @@ import {
   releaseLockOf, writeSession, NO_FILE,
 } from './conversation-session.js';
 import { agentsNowOf, askConfigChanges, compact, runTurn, skillsNowOf, systemPromptOf, turnShape, WRITE_TOOLS_WITHHELD } from './conversation-turn.js';
+import type { UsageSplit } from './usage-ledger.js';
 import { runBackgroundShell, runShell } from './conversation-shell.js';
 
 export { NO_FILE };
@@ -311,6 +312,10 @@ export class Conversation {
   // message as `cached` (never drawn on the status line: it is the session's record of
   // the turn's cache hits, not a live figure). A round that reported nothing adds nothing.
   turnCached = 0;
+  // The same sum in the ledger's four disjoint buckets (usage-ledger.ts),
+  // accumulated per round and reset with the turn — what the journal's `end`
+  // row carries as `usage`.
+  turnUsageSplits: UsageSplit[] = [];
   content = '';
   // The last turn ended with reasoning and no final text.
   emptyAnswer = false;
