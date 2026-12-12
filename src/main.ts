@@ -1256,6 +1256,8 @@ function printUsage(out: (line: string) => void = consoleIo.out, opts: { daemonR
       '                                    --param <name>=<value> fills the file\'s',
       '  flow-assist pipeline run <file>   Start a run as the person; -p <project>',
       '                                    --param <name>=<value> fills its parameters',
+      '  flow-assist completion <zsh|bash|fish>',
+      '                                    Print the shell completion script',
       '  flow-assist <prompt>              One shot, no session; declines every write',
       '                                    unless --allow-writes, each said on stderr',
       '  flow-assist --help | --version',
