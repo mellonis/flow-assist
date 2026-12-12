@@ -1054,6 +1054,13 @@ export class LocalBrainClient implements BrainClient {
     });
   }
 
+  // The `/usage` body, composed where the session's home is known: the live line over
+  // the report's tables, or the export block when `arg` says 'export'. Read-only.
+  async usage(id: string, arg: string): Promise<string> {
+    const c = this.session('usage', id);
+    return c.usageBlock(arg);
+  }
+
   // A plugin's news into a conversation: held to the turn's end while one runs.
   async pluginNote(id: string, text: string): Promise<WriteOutcome> {
     return this.write(() => {

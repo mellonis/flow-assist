@@ -1083,6 +1083,32 @@ export class SocketBrainClient implements BrainClient {
     return this.writeOp('note', { op: 'note', id, text });
   }
 
+  // The `/usage` body, answered by the brain: read-only. One request, one value,
+  // given up on in `waitMs` like every other op whose reply is data.
+  usage(id: string, arg: string): Promise<string> {
+    return new Promise<string>((resolve) => {
+      const n = ++this.seq;
+      const body: Record<string, unknown> = { n, op: 'usage', id, arg };
+      const timer = setTimeout(() => {
+        this.pending.delete(n);
+        resolve('usage: no answer in time');
+      }, this.waitMs);
+      (timer as unknown as { unref?(): void }).unref?.();
+      const settled = (text: string): void => {
+        clearTimeout(timer);
+        resolve(text);
+      };
+      this.pending.set(n, {
+        body,
+        take: (got) => settled(typeof got.value === 'string' ? got.value : 'usage: unexpected answer'),
+        refused: (got) => settled(typeof got.error === 'string' ? got.error : 'usage: the daemon refused the request'),
+        fail: (e) => settled(`usage: ${e.message}`),
+        lost: () => settled('usage: the request was lost with the connection'),
+      });
+      this.push(body);
+    });
+  }
+
   pluginNote(id: string, text: string): Promise<WriteOutcome> {
     return this.writeOp('pluginNote', { op: 'pluginNote', id, text });
   }

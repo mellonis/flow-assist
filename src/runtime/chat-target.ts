@@ -131,6 +131,7 @@ export class ChatTarget {
 
   // ── the verbs … the conversation and its session
   note(text: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.note(this.id, text)); }
+  usageBlock(arg: string): Promise<string> { return this.client.usage(this.id, arg); }
   pluginNote(text: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.pluginNote(this.id, text)); }
   setDraft(text: string): Promise<WriteOutcome | null> { return this.verb(() => this.client.setDraft(this.id, text)); }
   compact(): Promise<WriteOutcome | null> { return this.verb(() => this.client.compact(this.id)); }

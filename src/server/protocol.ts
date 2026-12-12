@@ -1032,6 +1032,7 @@ export interface BrainClient {
   // `/memory`'s listing, `/export`'s path). Display only, and the brain's to keep: it is
   // a row of the session as every note the host says is, never the person's words.
   note(id: string, text: string): Promise<WriteOutcome>;
+  usage(id: string, arg: string): Promise<string>;
   // A plugin's news into a conversation: held to the turn's end while one runs, as the
   // live conversation's own `pluginNote` does, and said as a row after it.
   pluginNote(id: string, text: string): Promise<WriteOutcome>;

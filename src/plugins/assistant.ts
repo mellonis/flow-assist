@@ -3686,6 +3686,24 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 setField('');
                 setContextOpen(true);
                 return;
+              case 'usage': {
+                // `/usage [export]`: tokens spent — this session's live line over the
+                // day/model tables. `export` copies the day × model block instead and
+                // says what `services.copy` answered. Nothing is sent and nothing
+                // joins the conversation.
+                setField('');
+                target().usageBlock(arg).then((text: string) => {
+                  if (arg.trim() === 'export') {
+                    const done = (host.services as { copy?: (t: string) => { ok: boolean; error?: string } }).copy?.(text) ?? copyToClipboard(text);
+                    if (!done.ok) { setError(`/usage: ${done.error}`); host.notify(); return; }
+                    (host.services as Record<string, any>).showMessage?.(`Copied usage report — ${Array.from(text).length} chars`);
+                  } else {
+                    void target().note(text);
+                  }
+                  host.notify();
+                }, (e: unknown) => { setError(redactSecrets((e as Error).message)); host.notify(); });
+                return;
+              }
               case 'diff':
                 // For the person; nothing is sent and nothing joins the conversation.
                 setField('');

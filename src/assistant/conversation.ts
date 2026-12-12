@@ -54,8 +54,12 @@ import {
 } from './conversation-session.js';
 import { agentsNowOf, askConfigChanges, compact, runTurn, skillsNowOf, systemPromptOf, turnShape, WRITE_TOOLS_WITHHELD } from './conversation-turn.js';
 import type { UsageSplit } from './usage-ledger.js';
+import { hitRate } from './usage-ledger.js';
 import type { UsageRadius } from './usage-recorder.js';
 import { recordUsage } from './usage-recorder.js';
+import { backfillHome } from './usage-backfill.js';
+import { usageRows } from './usage-log.js';
+import { exportBlock, usageReport } from './usage-report.js';
 import { runBackgroundShell, runShell } from './conversation-shell.js';
 
 export { NO_FILE };
@@ -697,6 +701,32 @@ export class Conversation {
     while (root.parent) root = root.parent;
     const home = this.homes.get(root.sessionId);
     return home ? { home, sessionId: this.subJournalId ?? this.sessionId, rootSessionId: root.sessionId, source } : null;
+  }
+
+  // The `/usage` body: the lazy backfill once per home, then this session's live
+  // line (what its rounds spent, the cache hit rate of its rows so far, the
+  // context window as `contextReading` draws it) over the report's three tables.
+  // `arg === 'export'` copies the day × model block instead and names the receipt.
+  usageBlock(arg: string): string {
+    const radius = this.usageRadius('turn');
+    const home = radius?.home;
+    const dir = this.deps.sessionsDir();
+    if (!home || !dir) return 'no usage home known yet';
+    backfillHome(home, dir);
+    const rows = usageRows([home]);
+    const view = usageReport(rows);
+    if (arg.trim() === 'export') return exportBlock(view);
+    const mine = rows.filter((r) => r.sessionId === (this.subJournalId ?? this.sessionId));
+    const spent = this.usage ?? null;
+    const live = spent
+      ? `this session: ${spent.promptTokens} prompt + ${spent.completionTokens} completion tokens`
+      : 'this session: no tokens reported yet';
+    const rate = hitRate(mine);
+    const reading = this.contextReading();
+    return [
+      `${live}; cache hit rate ${rate === null ? 'no cache reported' : `${Math.round(rate * 100)}%`}; context ${reading.used} used`,
+      exportBlock(view),
+    ].join('\n\n');
   }
   // The list as it stands for a save and for the notes' "said once" check: as the chat
   // last drew it while a port draws it; with none (a conversation kept loaded without a
