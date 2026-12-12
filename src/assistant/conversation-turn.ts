@@ -1319,9 +1319,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     const repeatRun = loopedInfo && loopedInfo.unit !== '(length cap)' ? loopedInfo.dropped : 0;
     c.journalTo(journalId, {
       t: 'end', ms: finalMs, ...(spent ? { tokens: spent } : {}),
-      // The model the turn ran and its four disjoint buckets, when any round
+      // The model the turn ran and its four disjoint buckets — both when a round
       // reported usage; a turn that reported nothing keeps both fields absent.
-      ...(c.effectiveModel() ? { model: c.effectiveModel() } : {}), ...(turnSplit ? { usage: turnSplit } : {}),
+      ...(turnSplit ? { model: c.effectiveModel(), usage: turnSplit } : {}),
       ...(aborted ? { stopped: c.stopKey || keyGlyph('escape') } : {}), ...(failed ? { failed: failure } : {}),
       ...(roundLimit ? { roundLimit, ...(lastStep ? { lastStep } : {}), ...(limitTokens !== undefined ? { limitBy: 'tokens', turnTokens: limitTokens } : {}) } : {}),
       ...(loopedInfo ? { looped: loopedInfo.dropped, loopTail: loopedInfo.tail } : {}),

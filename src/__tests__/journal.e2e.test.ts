@@ -226,5 +226,6 @@ test('a turn whose rounds reported no usage keeps model and usage absent, never 
   await settleUntil(() => journalOf(dir).some((e) => e.t === 'end'), 400);
   const end = journalOf(dir).find((e) => e.t === 'end')!;
   expect('usage' in end).toBe(false);
+  expect('model' in end).toBe(false);
   ui.app.unmount();
 });
