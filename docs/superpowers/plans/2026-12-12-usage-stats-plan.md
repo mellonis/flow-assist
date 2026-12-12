@@ -247,7 +247,7 @@ git commit -m "test(usage): a stopped turn logs every round"
 
 **Interfaces:**
 - Consumes: `usageRows(homes)` (Task 2), `hitRate` (Task 1), `c.contextReading()` (`src/assistant/conversation.ts:2663`) and `c.usage` for the live block.
-- Produces: `usageReport(rows: UsageRow[]): UsageView` where `UsageView = { byDay: DayRow[]; bySession: SessionRow[]; byModel: ModelRow[]; coarseCalls: number }`, and `exportBlock(view: UsageView): string` — the day × model Markdown block. `DayRow`/`ModelRow`/`SessionRow` each carry the split's four sums, `promptTotal` (`input+cacheRead+cacheWrite` of its rows), `calls`, and `hitRate`. Rows with `noUsage` or `coarse` count in `calls` and `coarseCalls`, never in token sums. The live block is composed by the command (Task 8) from `c.usage`, `hitRate` of the session's rows so far and `c.contextReading()`.
+- Produces: `usageReport(rows: UsageRow[], timeZone?: string): UsageView` where `UsageView = { byDay: DayRow[]; bySession: SessionRow[]; byModel: ModelRow[]; byDayModel: DayModelRow[]; coarseCalls: number }`, and `exportBlock(view: UsageView): string` — the day × model Markdown block. `DayRow`/`ModelRow`/`SessionRow`/`DayModelRow` each carry the split's four sums, `promptTotal` (`input+cacheRead+cacheWrite` of its rows), `calls`, `detailedCalls`, `coarseTokens`, and `hitRate`. Rows with `noUsage` or `coarse` count in `calls` and `coarseCalls`, never in token sums. `byDayModel` is the day × model cross the export table draws (Task 6 review ruling: a table of day and model marginals cannot be crossed back for a day × model block — the 5th field is the minimal honest compromise); `timeZone` names the zone the days bucket in (default the process's — `process.env.TZ` does not rebind the zone mid-run, so a test names the zone instead). The live block is composed by the command (Task 8) from `c.usage`, `hitRate` of the session's rows so far and `c.contextReading()`.
 
 - [ ] **Step 1: Write failing tests**
 
@@ -260,7 +260,7 @@ Expected: FAIL.
 
 - [ ] **Step 3: Implement `usageReport`/`exportBlock` (pure)**
 
-Day key: the row's ISO `at` bucketed to the LOCAL day (ISO store, local bucketing; tests run TZ=UTC per Global Constraints and pin the other zones with `TZ=` where the case needs it). Export block:
+Day key: the row's ISO `at` bucketed to the LOCAL day in the view's `timeZone` (ISO store, local bucketing; the plan's test-prescription of `TZ=` pinning is superseded by the `timeZone` argument — `process.env.TZ` does not rebind the zone mid-run). Export block:
 
 ```
 | day | model | prompt | output | cache read | cache write | hit rate |
