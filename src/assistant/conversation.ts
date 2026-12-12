@@ -59,7 +59,7 @@ import type { UsageRadius } from './usage-recorder.js';
 import { recordUsage } from './usage-recorder.js';
 import { backfillHome } from './usage-backfill.js';
 import { usageRows } from './usage-log.js';
-import { exportBlock, usageReport } from './usage-report.js';
+import { exportBlock, tablesBlock, usageReport } from './usage-report.js';
 import { runBackgroundShell, runShell } from './conversation-shell.js';
 
 export { NO_FILE };
@@ -727,7 +727,7 @@ export class Conversation {
     const reading = this.contextReading();
     return [
       `${live}; cache hit rate ${rate === null ? 'no cache reported' : `${Math.round(rate * 100)}%`}; context ${reading.used} used`,
-      exportBlock(view),
+      tablesBlock(view),
     ].join('\n\n');
   }
   // The list as it stands for a save and for the notes' "said once" check: as the chat

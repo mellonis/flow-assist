@@ -109,3 +109,20 @@ export function exportBlock(view: UsageView): string {
   if (unnamed) lines.push(`«model not recorded»: ${unnamed.coarseTokens} (of ${unnamed.detailedCalls} detailed calls)`);
   return lines.join('\n');
 }
+
+function linesOf(rows: Array<{ promptTotal: number; output: number; cacheRead: number; cacheWrite: number; hitRate: number | null }>, label: (r: never) => string): string {
+  const out: string[] = ['|  | prompt | output | cache read | cache write | hit rate |', '|---|---|---|---|---|---|'];
+  for (const r of rows) out.push(`| ${label(r as never)} | ${r.promptTotal} | ${r.output} | ${r.cacheRead} | ${r.cacheWrite} | ${rate(r.hitRate)} |`);
+  return out.join('\n');
+}
+
+// The three tables the report draws over one view: by local day, by session, by
+// model. A bucket with no detailed calls prints its zeros and 'no cache reported'
+// never folds in (rate() says '—' at no denominator).
+export function tablesBlock(view: UsageView): string {
+  return [
+    'by day', linesOf(view.byDay, (r) => (r as unknown as DayRow).day),
+    '', 'by session', linesOf(view.bySession, (r) => (r as unknown as SessionRow).sessionId),
+    '', 'by model', linesOf(view.byModel, (r) => name((r as unknown as ModelRow).model)),
+  ].join('\n');
+}
