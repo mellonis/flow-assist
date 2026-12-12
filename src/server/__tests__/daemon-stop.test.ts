@@ -206,6 +206,41 @@ test('a source run is named by its entry script and the serve word', async () =>
   expect(await stopDaemon(dir, { procName: () => 'bun /x/src/cli.ts serve', waitMs: 1_000 })).toEqual({ kind: 'stopped', pid: child.pid! });
 });
 
+// The program is the FILE it runs, whatever that file is called: a versioned install behind
+// a symlink is re-executed under the real file's name (`detachArgv`), which no
+// `flow-assist` spelling matches. The name rule alone would call such a daemon "not this
+// program" and `serve --stop` would answer `none` while the daemon holds its lock.
+test('a daemon running from this program\'s own file is ours under whatever file name', async () => {
+  const dir = tempDir();
+  const renamesDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-name-'));
+  dirs.push(renamesDir);
+  const renamed = path.join(renamesDir, 'flow-assist-last');
+  fs.symlinkSync(process.execPath, renamed);
+  const armed = path.join(dir, 'armed');
+  const child = standIn(`trap "rm -f ${quoted(lockFile(dir))}; exit 0" TERM; : > ${quoted(armed)}; sleep 30 & wait`);
+  await waitFor(() => fs.existsSync(armed));
+  holdLock(dir, child.pid!);
+
+  expect(await stopDaemon(dir, { procName: () => `${renamed} serve`, waitMs: 1_000 })).toEqual({ kind: 'stopped', pid: child.pid! });
+});
+
+// The file rule is a whole-file identity, never a name match: a file of its own under any
+// name is another program, and a path that no longer resolves proves nothing.
+test('a file of its own under our names is not ours and never signals', async () => {
+  const dir = tempDir();
+  const lookalikeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-name-'));
+  dirs.push(lookalikeDir);
+  const lookalike = path.join(lookalikeDir, 'flow-assist-last');
+  fs.writeFileSync(lookalike, 'not this program');
+  const child = standIn('sleep 30');
+  holdLock(dir, child.pid!);
+
+  expect(await stopDaemon(dir, { procName: () => `${lookalike} serve`, waitMs: 50 })).toEqual({ kind: 'none' });
+  expect(await stopDaemon(dir, { procName: () => '/other/app/flow-assist-last serve', waitMs: 50 })).toEqual({ kind: 'none' });
+  expect(child.exitCode).toBeNull();
+  expect(sentSignals()).toEqual([]);
+});
+
 test('a lock that names this very process reads as none', async () => {
   const dir = tempDir();
   holdLock(dir, process.pid);
