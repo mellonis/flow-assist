@@ -1074,7 +1074,10 @@ past incident may motivate a rule; keep the rule, drop the incident.
   in another way; there is no separate `enable`); `serve` (the session brain as
   a daemon in the foreground), `serve --stop` (stop it), `serve --detach`/`-d`
   (raise it detached and return), `serve --reload` (re-read the settings; `ai.*`
-  applies live, structural keys are named in `needsRestart`); a retired
+  applies live, structural keys are named in `needsRestart`); `completion
+  zsh|bash|fish` (prints the shell completion script — `__complete` is the
+  read-only, offline seam its Tab calls, and it exits 0 whatever it answers);
+  a retired
   `--daemon` is a usage refusal naming `flow-assist` alone. Any other arg is a
   one-shot `<prompt>` — ONE headless conversation with its own in-process brain
   (design exception 7: no daemon needed), `canAsk: false` (it declines every

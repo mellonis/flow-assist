@@ -1651,6 +1651,27 @@ run"). Its settings are therefore set from a shell — `flow-assist config set
 plugins.<name>.<key> <value>` — because the `:` line cannot check a schema that process
 does not load; its refusal names that command.
 
+## Shell completion for the CLI
+
+Your shell can complete the `flow-assist` command line: the subcommands and their flags,
+a `config` key (the same keys the `:` line offers, with the same meaning), the plugin
+names of `plugins install|trust|remove|update`, the schedule ids of `schedule
+remove|history`. Nothing else: the words of a prompt and a path (`pipeline run`,
+`plugins install <archive>`) are yours, and your shell's own file completion fills them.
+
+Install it once per shell:
+
+- **zsh** — `eval "$(flow-assist completion zsh)"`, or save the script as `_flow-assist`
+  in a directory of your `fpath` (it carries `#compdef flow-assist`).
+- **bash** — `source <(flow-assist completion bash)`, or write it into your
+  `~/.bash_completion`.
+- **fish** — `flow-assist completion fish > ~/.config/fish/completions/flow-assist.fish`.
+
+The script does one thing on Tab: it asks `flow-assist __complete` for the words that may
+come next and offers the answer. That question is read-only and offline — it starts no
+plugin's code, no daemon and no network — and where nothing may come next it answers
+empty, never an error, so a Tab can never break the shell.
+
 ## How the work ends: the outcome
 
 The assistant can declare how its work ended with the `set_outcome` tool — `done` or

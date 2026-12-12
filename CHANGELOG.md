@@ -17,6 +17,14 @@ What each version of flow-assist brought, newest first. The version is the one i
   last-request line shows what was written to the cache beside what was read from it;
   absent when the provider reports none, never 0.
 
+- **Your shell completes the `flow-assist` command line.** `flow-assist completion
+  zsh|bash|fish` prints the script (zsh: `eval "$(flow-assist completion zsh)"`); on Tab
+  it offers the subcommands and their flags, a `config` key (the same keys the `:` line
+  offers), the plugin names of `plugins install|trust|remove|update`, the schedule ids of
+  `schedule remove|history`. A prompt's words and a path are left to you and the shell's
+  own file completion. The Tab asks `flow-assist __complete` — read-only, offline, no
+  plugin code, no daemon — and answers empty, never an error, where nothing may come.
+
 - **flowtty 1.0.0-alpha.48.** The host ships the new alpha; a plugin that draws declares the alpha it was built for in `manifest.json` — `>=1.0.0-alpha.48 <1.0.0-alpha.49` — and re-declares it when the host moves. The alpha is additive (`RenderHandle.flushSync`, `DialogHost.onOpenCountChange`); nothing in the host changes what a plugin sees.
 
 - **A kept item keeps no copy of the journal.** The index recall reads what /compact took out of the history (its ids, stubs and counts) is built per journal change, but the bulky bytes ride a re-read of the one journal row a recall asks for — a long session's stubs no longer sit in RAM beside the journal that already holds them.
