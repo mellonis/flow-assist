@@ -37,9 +37,8 @@ describe('usage recorder', () => {
       { at: '2026-12-12T10:00:00Z', model: 'm', source: 'btw', sessionId: 'root', rootSessionId: 'root', input: 30, output: 7, cacheRead: 60, cacheWrite: 10 },
     ]);
   });
-});
 
-it('test_esc_stopped_turn_logs_every_round', () => {
+  it('test_esc_stopped_turn_logs_every_round', () => {
   // A turn stopped before its `t: 'end'` write: every round already recorded lands
   // regardless of the turn's tail — the receipts arrive per round, not per turn.
   const radius = radiusOf('turn');
@@ -48,6 +47,7 @@ it('test_esc_stopped_turn_logs_every_round', () => {
   recordUsage(radius, '2026-12-12T10:00:02Z', 'm', u, u.cacheWriteTokens ?? 0);
   const rows = usageRows([radius.home]);
   expect(rows.length).toBe(2);
-  expect(rows.map((r) => (r.at))).toEqual(['2026-12-12T10:00:01Z', '2026-12-12T10:00:02Z']);
+  expect(rows.map((r) => r.at)).toEqual(['2026-12-12T10:00:01Z', '2026-12-12T10:00:02Z']);
   for (const r of rows) expect('noUsage' in r).toBe(false);
+  });
 });
