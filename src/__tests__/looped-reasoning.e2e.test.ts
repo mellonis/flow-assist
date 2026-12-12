@@ -278,7 +278,10 @@ test("a runaway is cut at the model's own thinking cap", async () => {
   // The round aborted at the cap: the answer after the thinking never came.
   expect(Number.isInteger(Number(end.looped))).toBe(true);
   expect(JSON.stringify(events) + JSON.stringify(rig.conv.api)).not.toContain('The answer.');
-  // The kept head is exactly 8 000 chars, and the line names the streamed count.
+  // The kept head is exactly 8 000 chars, and the line names the streamed count. This
+  // assertion pins the guard's cap (the model's `maxThinkingChars`) only because that cap
+  // here equals `REASONING_HEAD_CHARS`; the trip evidence below — `looped` and the
+  // failure line's N — is what proves the guard, not the storage cap, did the cut.
   expect(String(answerOf(events).reasoning ?? '')).toBe(salad8k.slice(0, 8_000));
   expect(String(end.failed ?? '')).toMatch(/^the thinking ran away \(8\d{3} chars\) before any answer was written$/);
 });
