@@ -152,7 +152,7 @@ Run: `bun test src/assistant/__tests__/system-prompt.test.ts` — PASS. Then: `a
 - [ ] **Step 5: The start note for stale keys** (`src/assistant/llm-endpoint.ts` `llmConfigNotes`)
 
 When `ai.language` or `ai.assistantLanguage` is set, push one note:
-`ai.language/ai.assistantLanguage no longer steer the assistant's language — the reply is English unless the person asks for another one` (name only the key actually set). Pin in `llm-endpoint.test.ts`: the note appears once for `{ language: 'ru' }` and is absent for `{}`.
+`ai.language/ai.assistantLanguage no longer steers the assistant's language — the reply is English unless the person asks for another one` (name only the key actually set). Pin in `llm-endpoint.test.ts`: the note appears once for `{ language: 'ru' }` and is absent for `{}`.
 
 - [ ] **Step 6: Docs**
 
