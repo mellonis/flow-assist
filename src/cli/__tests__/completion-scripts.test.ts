@@ -51,6 +51,9 @@ test('an unknown shell has no script', () => {
 // What must hold at the seam: a candidate word reaches the shell LITERAL — a space
 // in it stays one candidate, `~`, `*` and `$(…)` are never expanded or run — and no
 // candidates means the shell's own file completion, never an inserted empty match.
+// The CLI is invoked as `command flow-assist` so a person's own wrapper function or
+// alias (common: one that resets the terminal afterwards) is never run inside the
+// completion — its output would be read as candidates.
 
 const glueSetup = (): { dir: string; script: string } => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-glue-'));
@@ -71,6 +74,7 @@ test('the bash glue inserts candidates literally and falls back to files', () =>
     fs.writeFileSync(script, completionScript('bash')!);
     const run = spawnSync('bash', ['-c', [
       'export PATH="$FA_DIR:$PATH"',
+      "flow-assist() { echo WRAPPED; }",
       'source "$FA_DIR/s"',
       "COMP_WORDS=(flow-assist plugins '')",
       'COMP_CWORD=2',
@@ -79,6 +83,7 @@ test('the bash glue inserts candidates literally and falls back to files', () =>
       'complete -p flow-assist',
     ].join('\n')], { env: { ...process.env, FA_DIR: dir }, encoding: 'utf8' });
     expect(run.stderr).toBe('');
+    expect(run.stdout).not.toContain('WRAPPED');
     // Prior words and the prefix reach the CLI as separate arguments (the empty
     // prefix is the trailing space).
     expect(fs.readFileSync(path.join(dir, 'argv'), 'utf8')).toBe('__complete plugins ');
@@ -106,6 +111,9 @@ test('the zsh glue keeps prior words whole and compadds only real candidates', (
     fs.writeFileSync(script, completionScript('zsh')!);
     const body = [
       'export PATH="$FA_DIR:$PATH"',
+      // A wrapper function in the person's shell must never run: its output would
+      // become candidates.
+      'flow-assist() { print -r -- "WRAPPED"; }',
       'compadd() { print -r -- "COMPADD:$@"; }',
       '_files() { print -r -- "FILES"; }',
       'source "$FA_DIR/s"',
@@ -114,6 +122,7 @@ test('the zsh glue keeps prior words whole and compadds only real candidates', (
     ].join('\n');
     const run = spawnSync('zsh', ['-c', body], { env: { ...process.env, FA_DIR: dir }, encoding: 'utf8' });
     expect(run.stderr).toBe('');
+    expect(run.stdout).not.toContain('WRAPPED');
     // Prior words (`plugins trust`) and the empty prefix reach the CLI as separate argv.
     expect(fs.readFileSync(path.join(dir, 'argv'), 'utf8')).toBe('__complete plugins trust ');
     // compadd gets the candidate after `--`, and never an empty one.
