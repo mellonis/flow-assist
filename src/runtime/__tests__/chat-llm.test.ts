@@ -52,3 +52,22 @@ test('a plugin that can ask passes its own confirmWrite, and a yes runs the writ
   expect(asked).toEqual(['t:save']);
   expect(ran).toEqual(['save', 'read']);
 });
+
+// A caller that names a model (`opts.model`) runs that model's thinking cap, not the base
+// model's: 1 200 non-repeating characters never trip the 24 000 default and are cut at
+// the 400 named for `other`.
+test("a caller-named model's thinking is held to that model's cap", async () => {
+  process.env.LLM_TOKEN = 'scripted';
+  const memory = { file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-chatllm-')), 'memory.json') };
+  const config: Record<string, unknown> = { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', models: { other: { maxThinkingChars: 400 } } }, memory };
+  const tools = assembleToolRegistry({ plugins: [], config, repo: { list: async () => [] } as never });
+  const services = createServices({ config, tools, onExit: () => {} });
+  const model = new ScriptedModel();
+  model.install();
+  let thinking = '';
+  for (let i = 0; thinking.length < 1_200; i++) thinking += `${i.toString(36)},`;
+  model.script([{ thinking, signature: 'sig' }, { text: 'The answer.' }]);
+  const res = await services.chatLLM([{ role: 'user', content: 'go on' }], { model: 'other' });
+  expect(res.looped?.channel).toBe('reasoning');
+  expect(res.looped?.at).toBe(400);
+});
