@@ -1,5 +1,6 @@
 import { expect, test, afterEach } from 'bun:test';
-import { parseCli, runComplete, runCompletionScript } from '../../main';
+import { parseCli, runComplete, runCompletionScript, localPluginNames } from '../../main';
+import { completionCandidates } from '../completion';
 
 const io = (): { out: string[]; err: string[]; io: { out: (l: string) => void; err: (l: string) => void } } => {
   const out: string[] = [];
@@ -17,6 +18,31 @@ test('parseCli classifies the two completion subcommands', () => {
   expect(parseCli(['__complete', 'config', ''])).toEqual({ cmd: 'complete', args: ['config', ''] });
   // Anything else is still what it was: the one-shot prompt's text.
   expect(parseCli(['completionism', 'is', 'a', 'school'])).toEqual({ cmd: 'prompt', args: ['completionism', 'is', 'a', 'school'] });
+});
+
+// `__complete` answers for the shell's machinery and never errors: a prompt beside it
+// may carry the retired `--daemon` word, and that must not turn a Tab press into a
+// usage refusal on the terminal.
+test('the completion seam is classified before the retired --daemon refusal', () => {
+  expect(parseCli(['__complete', 'write', 'about', '--daemon', ''])).toEqual({ cmd: 'complete', args: ['write', 'about', '--daemon', ''] });
+  expect(completionCandidates(['write', 'about', '--daemon'], '')).toEqual([]);
+});
+
+// What a Tab offers as a plugin name is what `plugins` will accept: a directory entry
+// the loader's own name check refuses is never a candidate.
+test('localPluginNames lists plugin names only', () => {
+  const fs = require('node:fs') as typeof import('node:fs');
+  const os = require('node:os') as typeof import('node:os');
+  const path = require('node:path') as typeof import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-names-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'good-name'));
+    fs.mkdirSync(path.join(dir, 'bad name!'));
+    fs.mkdirSync(path.join(dir, '.hidden'));
+    expect(localPluginNames([dir])).toEqual(['good-name']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('runCompletionScript prints a script per shell and refuses an unknown one', () => {

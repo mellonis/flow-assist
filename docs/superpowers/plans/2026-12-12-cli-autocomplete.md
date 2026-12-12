@@ -49,7 +49,11 @@ reusing only its key completer keeps the overlap without the mismatch.
   next position, not re-filter the previous word — the engine takes prefix as its
   own argument precisely to keep this unambiguous.
 - A completion of a value with spaces in one shell word (zsh quoted words, fish
-  tokens): the shell glue must not re-split; the engines treats argv tokens as words.
+  tokens): the shell glue must not re-split candidate text and must never shell-expand
+  it — a candidate carrying `$(…)`, `~` or a glob is inserted literally or not at all,
+  never run or expanded at a Tab press. On the way in, fish's `commandline -xpc`
+  already EXCLUDES the token being completed (`commandline -ct` is where it lives), so
+  the glue drops no prior word.
 - `__complete` under a shells' broken invocation (no args, a lone prefix): prints at
   most the top-level words, still exit 0.
 - Config key completion must offer schema keys before they are set (host
@@ -263,8 +267,10 @@ reusing only its key completer keeps the overlap without the mismatch.
           as the prefix and `words[2,$((CURRENT-1))]` as prior words
     bash: `complete -F` on `_flow_assist`, prior words `COMP_WORDS` without the current
           one (slice to `COMP_CWORD-1`) and the prefix `"${COMP_WORDS[COMP_CWORD]}"`
-    fish: `complete -c flow-assist`, calls `commandline -opc` for tokens and
-          `commandline -ct` for the prefix, drops the partial token from the prior list
+    fish: `complete -c flow-assist` (no `-f` — an empty answer leaves the shell's file
+          completion), takes `commandline -xpc` tokens minus the command name as the
+          prior words and `commandline -ct` as the prefix — `-xpc` already excludes the
+          in-progress token, so no token is dropped after the fact
   test('an unknown shell has no script')
     completionScript('nu') === null
   ```

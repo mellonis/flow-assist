@@ -127,6 +127,10 @@ export function parseCli(argv: string[]): ParseResult {
   const args = argv ?? [];
   const first = (args[0] ?? '').toLowerCase();
 
+  // The completion seam answers for the shell's Tab and never errors (see
+  // runComplete): it is classified before the retired-flag guard, so a prompt's words
+  // beside `--daemon` cannot make a Tab press print a usage refusal to the terminal.
+  if (first === '__complete') return { cmd: 'complete', args: args.slice(1) };
   if (args.some((a) => a.toLowerCase() === '--daemon')) return { cmd: 'usage', args };
   if (first === '--help' || first === '-h' || first === 'help') return { cmd: 'help', args };
   if (first === '--version' || first === '-v' || first === 'version') return { cmd: 'version', args };
@@ -136,7 +140,6 @@ export function parseCli(argv: string[]): ParseResult {
   if (first === 'schedule') return { cmd: 'schedule', args: args.slice(1) };
   if (first === 'pipeline') return { cmd: 'pipeline', args: args.slice(1) };
   if (first === 'completion') return { cmd: 'completion', args: args.slice(1) };
-  if (first === '__complete') return { cmd: 'complete', args: args.slice(1) };
   if (args.length === 0) return { cmd: 'interactive', args: [] };
   if (args[0] === '--allow-writes') return { cmd: 'prompt', args: args.slice(1), allowWrites: true };
   return { cmd: 'prompt', args };
@@ -195,11 +198,12 @@ export type CompleteDeps = {
   scheduleIds?: () => readonly string[];
 };
 
-// The plugin names on disk — what a Tab needs is the name list, never a plugin's code.
-function localPluginNames(): string[] {
+// The plugin names on disk that `plugins` would accept — what a Tab needs is the name
+// list, never a plugin's code, and never a directory entry the loader refuses on sight.
+export function localPluginNames(dirs: readonly string[] = [availableDir, enabledDir]): string[] {
   const names = new Set<string>();
-  for (const dir of [availableDir, enabledDir]) {
-    try { for (const e of readdirSync(dir, { withFileTypes: true })) if (e.isDirectory() || e.isSymbolicLink()) names.add(e.name); }
+  for (const dir of dirs) {
+    try { for (const e of readdirSync(dir, { withFileTypes: true })) if ((e.isDirectory() || e.isSymbolicLink()) && isPluginName(e.name)) names.add(e.name); }
     catch { /* a directory that is not there lists nothing */ }
   }
   return [...names].sort((a, b) => a.localeCompare(b));
