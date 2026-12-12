@@ -968,6 +968,25 @@ the assistant gets. Esc leaves the answer field first; Esc on the list (or on th
 page) dismisses the whole call, and the kept rows read `→ dismissed` for the questions
 you did not answer.
 
+## What `/usage` shows
+
+**Tokens spent, by the day and the model that spent them.** `/usage` opens with this
+session's own line — what its rounds spent so far, the share of that input that came
+from the cache (or `no cache reported` where the provider says nothing of it), and the
+context window as the `context` screen reads it — and under it the report's tables: one
+row per local day, per session and per model, with what each spent split into input
+(prompt minus cache), output, cache reads and cache writes, and the cache hit rate where
+a denominator exists (`—` where there is none, never a bare zero).
+
+A call the provider said nothing about counts in the calls and never in a token sum, so
+nothing is invented for a number that was never reported. A session older than the
+recorder's rounds is folded in once, from the turn totals its journal already carries —
+coarse, and named as such (`«model not recorded»`), never split into buckets it never
+reported.
+
+`/usage export` copies the day × model table to the clipboard and says what the copy
+answered, exactly as `/copy` does.
+
 ## A side question: `/btw`
 
 **Ask without entering the conversation.** `/btw <question>` asks the model one quick

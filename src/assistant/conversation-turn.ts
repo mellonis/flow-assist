@@ -1486,7 +1486,6 @@ export function retryWait(c: Conversation, info: RetryInfo, countdown = !c.paren
 export async function foldIntoHandoff(c: Conversation, history: ChatMessage[], signal: AbortSignal): ReturnType<typeof compactConversation> {
   const ai = (c.deps.config().ai ?? {}) as Record<string, any>;
   const result = await c.deps.compact(history, { ...withModel(llmOpts(ai), c.model), maxTokens: answerCeilingFor(c, ai), signal, previous: c.summary, onRetry: (info: RetryInfo) => retryWait(c, info, false), onNote: (line: string) => c.deps.pushLog(line) });
-  // The summarisation request costs tokens too: one row per compaction run, the
   // One usage row per compaction run: a run that asked the model twice (its retry
   // after a handoff that was not one) is costed with the LAST request's numbers.
   const compactRadius = c.usageRadius('compact');
