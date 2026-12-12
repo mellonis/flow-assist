@@ -38,3 +38,16 @@ describe('usage recorder', () => {
     ]);
   });
 });
+
+it('test_esc_stopped_turn_logs_every_round', () => {
+  // A turn stopped before its `t: 'end'` write: every round already recorded lands
+  // regardless of the turn's tail — the receipts arrive per round, not per turn.
+  const radius = radiusOf('turn');
+  const u: TokenUsage = { promptTokens: 100, completionTokens: 7, cachedTokens: 60, cacheWriteTokens: 10 };
+  recordUsage(radius, '2026-12-12T10:00:01Z', 'm', u, u.cacheWriteTokens ?? 0);
+  recordUsage(radius, '2026-12-12T10:00:02Z', 'm', u, u.cacheWriteTokens ?? 0);
+  const rows = usageRows([radius.home]);
+  expect(rows.length).toBe(2);
+  expect(rows.map((r) => (r.at))).toEqual(['2026-12-12T10:00:01Z', '2026-12-12T10:00:02Z']);
+  for (const r of rows) expect('noUsage' in r).toBe(false);
+});
