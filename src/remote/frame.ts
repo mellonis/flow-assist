@@ -1,7 +1,7 @@
 // What a plugin's `frame` must be to be drawn (docs/plugins.md, "A plugin in another
 // language"). A frame that fails is dropped whole and the previous one stays; the
 // caps keep a runaway plugin from taking the host's memory or the stack.
-import type { Frame, Node, Props, Tree } from '@flow-assist/remote';
+import type { Frame, Node, Props, Tree } from '@flow-assist/plugin-ui';
 
 export const FRAME_MAX_BYTES = 4 * 1024 * 1024;
 export const FRAME_MAX_DEPTH = 64;

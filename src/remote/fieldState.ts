@@ -29,11 +29,11 @@
 // absent from a whole frame loses its state. A frame's value prop may arrive as JSON
 // `null` — a plugin in a language whose "nothing" serializes that way — and is read
 // the same as the prop being absent: no value in the frame.
+import { valuePropFor } from '@flow-assist/plugin-ui';
 import type { Tree } from '@flow-assist/remote';
 import { normalizeNode } from './frame.js';
 
 export const ECHO_QUEUE = 256;
-const VALUE_PROP: Record<string, string> = { TextInput: 'value', Select: 'value', ListSelect: 'value', ListMultiSelect: 'value', Checkbox: 'checked', ScrollBox: 'offset' };
 
 const same = (a: unknown, b: unknown): boolean => a === b || (typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b));
 
@@ -53,7 +53,7 @@ export function createFieldState(): FieldState {
   const walk = (t: unknown, seen: Map<string, { prop: string; value: unknown; has: boolean }>) => {
     const node = normalizeNode(t);
     if (!node) return;
-    const prop = VALUE_PROP[node.type];
+    const prop = valuePropFor(node.type);
     const id = node.props.id;
     if (prop && typeof id === 'string' && id) seen.set(id, { prop, value: node.props[prop], has: prop in node.props });
     for (const c of node.children) if (typeof c !== 'string') walk(c, seen);
