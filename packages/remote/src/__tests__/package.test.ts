@@ -15,6 +15,10 @@ test('the package ships its build and the sources its bun condition names, witho
   expect(tsconfig.exclude).toContain('src/**/__tests__');
 });
 
+test('the package pins the vocabulary package by its published version', () => {
+  expect(pkg.dependencies).toEqual({ '@flow-assist/plugin-ui': '0.1.0' });
+});
+
 test('the package builds on its own: tsc finds the bun types', () => {
   const tsc = path.resolve(dir, '../../node_modules/.bin/tsc');
   const r = Bun.spawnSync([tsc, '-p', 'tsconfig.json', '--noEmit'], { cwd: dir, env: { ...process.env } });

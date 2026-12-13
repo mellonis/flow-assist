@@ -28,6 +28,9 @@
     "packages/remote": {
       "name": "@flow-assist/remote",
       "version": "0.1.0",
+      "dependencies": {
+        "@flow-assist/plugin-ui": "0.1.0",
+      },
     },
     "packages/wire": {
       "name": "@flow-assist/wire",

@@ -6,27 +6,11 @@
 export const PROTOCOL_HOST_API = 4;
 
 // ─── The tree ─────────────────────────────────────────────────────────────────
-// A node is `[type, props, ...children]`: `type` a component name from the host's
-// `ui`, `props` a JSON object (reserved: `key` for lists, `id` for a stateful node and
-// the source of its events, and `children` and `ref`, which the host drops), children
-// nodes or strings. A function prop never crosses the boundary: `onChange` and its kin
-// become events by name.
-export type NodeType = 'Box' | 'Text' | 'Markdown' | 'Table' | 'Link' | 'ScrollBox' | 'Select' | 'ListSelect' | 'ListMultiSelect' | 'Checkbox' | 'TextInput';
-export type Props = Record<string, unknown>;
-export type Node = [type: string, props?: Props | Node | string, ...children: (Node | string | null | undefined | false)[]];
-export type Tree = Node;
-
-export interface Keycap { action: string; label: string }
-export type ConsumeSpec = string[] | '*';
-
-// The plugin's whole visible state, sent whole and whenever the plugin wants.
-export interface Frame {
-  surface?: Tree | null;
-  modals?: Record<string, Tree | null>;
-  keycaps?: Array<Keycap | string>;
-  context?: Array<{ label: string; text: string }>;
-  keys?: { consume?: ConsumeSpec };
-}
+// The screen vocabulary — a node, the tree it makes, the frame a plugin sends — is
+// defined in `@flow-assist/plugin-ui` and re-exported here: one definition for the
+// plugin side and the host side alike.
+export type { NodeType, Props, Node, Tree, Keycap, ConsumeSpec, Frame } from '@flow-assist/plugin-ui';
+export { PLUGIN_UI_V, valuePropFor, compatible } from '@flow-assist/plugin-ui';
 
 // ─── hello ────────────────────────────────────────────────────────────────────
 export interface Size { width: number; height: number }
@@ -54,8 +38,8 @@ export interface HelloResult {
 }
 
 // ─── Events the host sends ────────────────────────────────────────────────────
-export interface KeyEvent { name: string; id: string; ctrl?: boolean; meta?: boolean; shift?: boolean; action?: string }
-export interface FieldEvent { id: string; value?: unknown }
+// `KeyEvent` and `FieldEvent` re-export with the vocabulary above.
+export type { KeyEvent, FieldEvent } from '@flow-assist/plugin-ui';
 export interface ResizeEvent { terminal: Size; surface: Size }
 export interface VisibleEvent { surface: boolean }
 export interface StoreEvent { key: string; value: unknown }
