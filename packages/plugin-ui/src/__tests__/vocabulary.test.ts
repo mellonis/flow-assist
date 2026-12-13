@@ -1,0 +1,20 @@
+import { expect, test } from 'bun:test';
+import { compatible, valuePropFor } from '../index';
+
+test('valuePropFor names the value prop per stateful type', () => {
+  expect(valuePropFor('TextInput')).toBe('value');
+  expect(valuePropFor('Select')).toBe('value');
+  expect(valuePropFor('ListSelect')).toBe('value');
+  expect(valuePropFor('ListMultiSelect')).toBe('value');
+  expect(valuePropFor('Checkbox')).toBe('checked');
+  expect(valuePropFor('ScrollBox')).toBe('offset');
+  expect(valuePropFor('Text')).toBeUndefined();
+});
+
+test('compatible reads a number or a list of numbers, missing is 1', () => {
+  expect(compatible(1)).toEqual({ ok: true });
+  expect(compatible([2, 1])).toEqual({ ok: true });
+  expect(compatible(undefined)).toEqual({ ok: true });
+  expect(compatible(2, 1)).toEqual({ ok: false, why: 'incompatible: pluginUi 2 is not among the vocabulary numbers this client provides (1)' });
+  expect(compatible('1' as never).ok).toBe(false);
+});

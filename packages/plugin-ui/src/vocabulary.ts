@@ -1,0 +1,65 @@
+// The screen vocabulary: what a plugin's screen is made of and what moves it. Both
+// ends speak these words — the plugin builds its frame from them, the client draws one —
+// so they are defined here, in a package that imports nothing.
+
+// ─── The tree ─────────────────────────────────────────────────────────────────
+// A node is `[type, props, ...children]`: `type` a component name from the host's
+// `ui`, `props` a JSON object (reserved: `key` for lists, `id` for a stateful node and
+// the source of its events, and `children` and `ref`, which the host drops), children
+// nodes or strings. A function prop never crosses the boundary: `onChange` and its kin
+// become events by name.
+export type NodeType = 'Box' | 'Text' | 'Markdown' | 'Table' | 'Link' | 'ScrollBox' | 'Select' | 'ListSelect' | 'ListMultiSelect' | 'Checkbox' | 'TextInput';
+export type Props = Record<string, unknown>;
+export type Node = [type: string, props?: Props | Node | string, ...children: (Node | string | null | undefined | false)[]];
+export type Tree = Node;
+
+// ─── Field values ─────────────────────────────────────────────────────────────
+// The state of a remote plugin's stateful nodes — a field's text, a list's cursor, a
+// checkbox, a ScrollBox offset — lives with the host, keyed by the node's `id`, so
+// typing and the cursor never wait on the plugin. Each stateful type names the one
+// prop that carries that state (`valuePropFor`): `value` for TextInput, Select,
+// ListSelect and ListMultiSelect, `checked` for Checkbox, `offset` for ScrollBox. A
+// `value` (`checked`, `offset`) prop in a frame is a WRITE — the plugin clearing a
+// field, moving the cursor, replacing `hello` with `goodbye` — applied without asking.
+// But a plugin that echoes the value from its own model sends frames that lag the
+// typing (`h`, `he`, `hel` while the host holds `hello`), and applying those would
+// clobber the input. So per id the host keeps a QUEUE of the last values it itself
+// sent, oldest first, and a frame's value is checked against it in this order: found
+// in the queue, it is an echo of that moment — the OLDEST matching entry and every
+// entry before it drain, and the held value is left exactly as it is; not found there
+// but equal to the HELD value, it is a no-op and the queue is left untouched; equal to
+// neither, it is a write, applied at once, with the queue emptied. The queue is
+// checked before the held value because equaling the held value is not proof the
+// plugin caught up — it can just as well be the echo of an OLDER, still-outstanding
+// moment: typing `h`, `he`, then backspacing back to `h` sends three frames, and the
+// `h` that follows the backspace must not empty the queue, or the still-lagging `he`
+// frame would land afterward as a write over the backspace. Draining on a match is
+// what keeps a value the person revisits from poisoning the field forever; stopping
+// the drain exactly at the oldest match leaves any newer, still-outstanding moment in
+// the queue matchable in its own turn, as `he` stays matchable above. A deliberate
+// write lands after at most as many frames as there are copies of its value already in
+// the queue — bounded by the queue's length, not by one, since each copy is read as
+// its own echo in turn. So a plugin that ever sets a field's value sends `value` from
+// its model in every frame, updated on each `changed`: its echoes drain the queue, and
+// its later write lands. One that sends `value` only to write would find a value typed
+// within the queue's reach taken for an echo and dropped. A ScrollBox offset is only
+// HELD: nothing is sent for the plugin to echo, so a frame's offset that differs is a
+// write. An id absent from a whole frame loses its state. A frame's value prop may
+// arrive as JSON `null` — a plugin in a language whose "nothing" serializes that way —
+// and is read the same as the prop being absent: no value in the frame.
+
+export interface Keycap { action: string; label: string }
+export type ConsumeSpec = string[] | '*';
+
+// The plugin's whole visible state, sent whole and whenever the plugin wants.
+export interface Frame {
+  surface?: Tree | null;
+  modals?: Record<string, Tree | null>;
+  keycaps?: Array<Keycap | string>;
+  context?: Array<{ label: string; text: string }>;
+  keys?: { consume?: ConsumeSpec };
+}
+
+// ─── Events the host sends ────────────────────────────────────────────────────
+export interface KeyEvent { name: string; id: string; ctrl?: boolean; meta?: boolean; shift?: boolean; action?: string }
+export interface FieldEvent { id: string; value?: unknown }

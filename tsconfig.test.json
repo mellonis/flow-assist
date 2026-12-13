@@ -12,6 +12,7 @@
   "include": [
     "src/**/__tests__/**/*.ts",
     "src/**/__tests__/**/*.tsx",
+    "packages/plugin-ui/src/**/__tests__/**/*.ts",
     "packages/remote/src/**/__tests__/**/*.ts",
     "packages/wire/src/**/__tests__/**/*.ts",
     "packages/wire/scripts/**/*.ts",
