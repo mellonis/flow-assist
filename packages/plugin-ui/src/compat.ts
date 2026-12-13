@@ -11,7 +11,9 @@ const VALUE_PROP: Record<string, 'value' | 'checked' | 'offset'> = {
 };
 
 export function valuePropFor(type: string): 'value' | 'checked' | 'offset' | undefined {
-  return VALUE_PROP[type];
+  // Own keys only: a type name that shadows an `Object.prototype` member (`toString`,
+  // `constructor`) carries no value prop and must answer `undefined`, never the member.
+  return Object.hasOwn(VALUE_PROP, type) ? VALUE_PROP[type] : undefined;
 }
 
 // Whether the vocabulary numbers a plugin declares — a number or a list of them,

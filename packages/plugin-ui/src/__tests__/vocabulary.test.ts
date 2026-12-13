@@ -9,6 +9,8 @@ test('valuePropFor names the value prop per stateful type', () => {
   expect(valuePropFor('Checkbox')).toBe('checked');
   expect(valuePropFor('ScrollBox')).toBe('offset');
   expect(valuePropFor('Text')).toBeUndefined();
+  expect(valuePropFor('toString')).toBeUndefined();
+  expect(valuePropFor('constructor')).toBeUndefined();
 });
 
 test('compatible reads a number or a list of numbers, missing is 1', () => {
