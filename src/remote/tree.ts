@@ -15,6 +15,7 @@
 // `drawFrame` puts each root behind a boundary that draws `▸ frame failed: <message>`
 // in its place, and the next frame (a new `seq`) draws again.
 import { Component, type ReactElement, type ReactNode } from 'react';
+import { valuePropFor } from '@flow-assist/plugin-ui';
 import type { Tree } from '@flow-assist/remote';
 import type { PluginUi } from '../runtime/plugin-api.js';
 import { normalizeNode } from './frame.js';
@@ -38,7 +39,6 @@ export interface RenderCtx {
 }
 
 const KNOWN = ['Box', 'Text', 'Markdown', 'Table', 'Link', 'ScrollBox', 'Select', 'ListSelect', 'ListMultiSelect', 'Checkbox', 'TextInput'] as const;
-const VALUE_PROP: Record<string, string> = { TextInput: 'value', Select: 'value', ListSelect: 'value', ListMultiSelect: 'value', Checkbox: 'checked', ScrollBox: 'offset' };
 const FOCUSABLE = new Set(['TextInput', 'Select', 'ListSelect', 'ListMultiSelect', 'Checkbox']);
 
 // How many nodes of one root ask for the keyboard (`isFocused: true` on a component that
@@ -82,8 +82,8 @@ export function renderTree(tree: Tree | null, ctx: RenderCtx): ReactElement | nu
     }
     // A stateful node: the host's state is what is drawn; the plugin's own `value` in
     // the frame is applied by the field store before this render (./fieldState.ts).
-    if (id && VALUE_PROP[type]) {
-      const valueProp = VALUE_PROP[type]!;
+    const valueProp = valuePropFor(type);
+    if (id && valueProp) {
       const held = ctx.state.get(id);
       if (held !== undefined) props[valueProp] = held;
       const report = (method: FieldEventMethod, value?: unknown) => ctx.onEvent(method, value === undefined ? { id } : { id, value });
