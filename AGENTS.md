@@ -1102,7 +1102,11 @@ past incident may motivate a rule; keep the rule, drop the incident.
   with each release by `bun publish` from `packages/remote` (`prepublishOnly`
   builds `dist/` with `.d.ts`; the package ships `dist` and `src` but not
   `src/**/__tests__` — `package.test.ts` holds that, and that the package
-  builds on its own with the root's `@types/bun`).
+  builds on its own with the root's `@types/bun`). The release publishes
+  `packages/plugin-ui` first and `packages/remote` second, in that order:
+  `packages/remote` pins the vocabulary package by its exact version, so the
+  vocabulary must be on the registry before the package that names it. The
+  order belongs in that release's `CHANGELOG.md` entry.
 
 ---
 

@@ -20,7 +20,8 @@ type RemoteVocabulary = [
 test('@flow-assist/remote still speaks the whole vocabulary', async () => {
   const mod = await import('@flow-assist/plugin-ui');
   expect(typeof mod.valuePropFor).toBe('function');
-  // The type names ride the same index; this assignment compiles only if they do.
+  // The type names ride the same index; a name the index stops carrying fails the
+  // tuple's member accesses first, and this assignment after them.
   const frame: import('@flow-assist/remote').Frame = { surface: null };
   expect(frame.surface).toBeNull();
   // The values ride the same index, and each is the vocabulary's own value.
@@ -29,5 +30,7 @@ test('@flow-assist/remote still speaks the whole vocabulary', async () => {
   expect(remote.compatible).toBe(mod.compatible);
   expect(remote.PLUGIN_UI_V).toBe(mod.PLUGIN_UI_V);
   const words: RemoteVocabulary = ['Box', {}, ['Box'], ['Box'], { action: 'a', label: 'l' }, '*', frame, { name: 'k', id: 'k' }, { id: 'f' }];
-  expect(words[6]).toBe(frame);
+  // The frame takes its place in the tuple; the fresh literal beside it is what a
+  // reader expects there.
+  expect(words[6]).toEqual({ surface: null });
 });

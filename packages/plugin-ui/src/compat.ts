@@ -26,7 +26,9 @@ export function compatible(declared: number | number[] | undefined, provides: nu
     return { ok: false, why: `incompatible: pluginUi ${JSON.stringify(declared)} is not a number or a list of numbers` };
   }
   if (!apis.includes(provides)) {
-    return { ok: false, why: `incompatible: pluginUi ${apis.join(', ')} is not among the vocabulary numbers this client provides (${provides})` };
+    // The singular verb is the pinned single-number sentence; a list takes the plural,
+    // the way `src/loader/compat.ts` inflects its `hostApi` sentence.
+    return { ok: false, why: `incompatible: pluginUi ${apis.join(', ')} ${apis.length > 1 ? 'are' : 'is'} not among the vocabulary numbers this client provides (${provides})` };
   }
   return { ok: true };
 }
