@@ -52,11 +52,16 @@ test('an answer for another request or another conversation settles nothing', as
   expect(await waiting).toEqual(result);
 });
 
-test('a client that never answers is a refusal in its own words, not a wait forever', async () => {
+test('a client that never answers gives the brain no verdict — the words name the screen and claim nothing', async () => {
   const broker = createScreenBroker({ clients: () => 1, idOf, push: () => {}, waitMs: 20 });
   const result = await broker.request(owner, 'notes:board', {});
   expect(result.ok).toBe(false);
-  expect(result.text).toContain('did not answer');
+  // Silence is not a verdict: the words name which screen and whose face owns it, and
+  // claim neither "opened" nor "not opened" — the client may have taken the screen and
+  // simply not answered (a twin's hook returning nothing gives its loader no verdict).
+  expect(result.text).toBe('No verdict on notes:board: the client that draws the screen did not answer in time — its face owns that screen, and the brain claims nothing about whether it opened.');
+  expect(result.text.startsWith('Opened')).toBe(false);
+  expect(result.text.startsWith('Not opened')).toBe(false);
 });
 
 test("a secret in the client's words never reaches the model", async () => {
@@ -91,7 +96,7 @@ test('a refusal for a plugin the daemon skipped names the daemon\'s own reason a
   const noAnswer = createScreenBroker({ clients: () => 1, idOf, push: () => {}, waitMs: 20, skips });
   const second = await noAnswer.request(owner, 'slothp:board', {});
   expect(second.ok).toBe(false);
-  expect(second.text).toBe(`Not opened: the client did not answer in time.\n${slothpCoach}`);
+  expect(second.text).toBe(`No verdict on slothp:board: the client that draws the screen did not answer in time — its face owns that screen, and the brain claims nothing about whether it opened.\n${slothpCoach}`);
 });
 
 test('a refusal for a name no skip explains, and one where the daemon kept no facts, change nothing', async () => {
@@ -99,10 +104,10 @@ test('a refusal for a name no skip explains, and one where the daemon kept no fa
   const result = await broker.request(owner, 'notes:board', {});
   expect(result.text).toBe('Not opened: the client is not reachable — no window is attached to the brain.');
 
-  // The timeout refusal, with facts present and no skip for the name: byte-unchanged too.
+  // The no-verdict words, with facts present and no skip for the name: byte-unchanged too.
   const noAnswer = createScreenBroker({ clients: () => 1, idOf, push: () => {}, waitMs: 20, skips });
   const timeout = await noAnswer.request(owner, 'notes:board', {});
-  expect(timeout.text).toBe('Not opened: the client did not answer in time.');
+  expect(timeout.text).toBe('No verdict on notes:board: the client that draws the screen did not answer in time — its face owns that screen, and the brain claims nothing about whether it opened.');
 
   const silent = createScreenBroker({ clients: () => 0, idOf, push: () => {} });
   const without = await silent.request(owner, 'slothp:board', {});

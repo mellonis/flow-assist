@@ -31,9 +31,15 @@ export interface WebPlugin {
   // A model-opened screen (the host's `openScreen` notice — `plugin`, the screen's name,
   // its params) reached this twin. It mirrors the screens' `open(api, params)` where the
   // plugin declares one: the twin sets its own state to what the screen names. A name the
-  // twin draws never changes what stands and says so — no phantom state. Optional: a twin
-  // without it ignores the notice as the loader's own note.
-  openScreen?(name: string, params: unknown): void;
+  // twin draws never changes what stands and says so — no phantom state. The return is
+  // the twin's verdict of what took the open, the screens' own offer: `true` — the screen
+  // went up; `false` — it did not; what was opened, in the twin's own words (`board
+  // FRONT`) — like `open` returning a label. The loader answers the host's `screenOpened`
+  // with that verdict, so the model reads what the panel actually did. Nothing returned
+  // is no verdict (a twin of the earlier shape, or a name it did not take): the loader
+  // claims nothing on the twin's behalf then, and the host words the silence. Optional:
+  // a twin without it ignores the notice as the loader's own note.
+  openScreen?(name: string, params: unknown): void | boolean | string;
   dispose?(): void;
 }
 

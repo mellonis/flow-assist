@@ -13,6 +13,15 @@ What each version of flow-assist brought, newest first. The version is the one i
   this run actually honours. The wire grew an optional field — a client wired to an older
   daemon keeps reading the files until the daemon moves.
 
+- **A screen the model opens is answered with what actually took it.** A web panel's
+  `openScreen` hook may now return the verdict — the screen went up, it did not, or what
+  was opened in the panel's own words — and that verdict is what the model reads, instead
+  of an answer it had to invent from silence. A hook that says nothing claims nothing
+  (older panels keep working exactly as they did), and where no verdict comes back at all
+  the answer names the screen and the face that owns it and claims neither opened nor not
+  opened — the old "Not opened: the client did not answer in time" asserted a verdict
+  nobody gave.
+
 - **The thinking cap is per model, the language anchor is English, and the OpenAI wire
   reports what it wrote to the cache.** The 24 000-character cap on one round's thinking
   is now each model's own `ai.models.<id>.maxThinkingChars` (24 000 when unset), so a

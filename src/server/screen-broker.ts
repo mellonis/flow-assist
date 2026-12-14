@@ -4,8 +4,10 @@
 // The request carries an opaque id, and a reply is taken only by the request it names,
 // for the conversation it was raised in: a late answer from a client that lost its turn
 // settles nothing (`false`), and the waiting `ui_open` goes on until its own answer or
-// the bound. With no client listening, or none answering in time, the refusal is the
-// brain's own — never a fabricated "opened".
+// the bound. Silence gives the brain NO verdict — the client may have taken the screen
+// and answered nothing (a web twin whose hook returns nothing has none to give its
+// loader). The words then name the screen and whose face owns it, and claim nothing
+// about it: never a fabricated "opened", never a "not opened" nobody said.
 import { redactSecrets } from '../assistant/secrets.js';
 import type { WorkOwner } from '../runtime/background-work.js';
 import type { ScreenResult } from '../runtime/screens.js';
@@ -59,7 +61,7 @@ export interface ScreenBrokerDeps {
   push: (ev: OpenScreenEvent) => void;
   // A test's shorter bound, or the production one.
   waitMs?: number;
-  // The daemon's loader facts: the NO_CLIENT/NO_ANSWER texts name the daemon's own skip
+  // The daemon's loader facts: the NO_CLIENT/no-answer texts name the daemon's own skip
   // for a plugin it skipped at boot. Absent — where there is no daemon, or no facts — the
   // texts are as they always were.
   skips?: DaemonSkips;
@@ -81,7 +83,10 @@ interface Waiting {
 
 const NO_CLIENT = 'Not opened: the client is not reachable — no window is attached to the brain.';
 const NO_OWNER = 'Not opened: this work belongs to no conversation the client draws.';
-const NO_ANSWER = 'Not opened: the client did not answer in time.';
+// Silence is not a verdict: the words name the screen and whose face owns it, and claim
+// nothing about whether it opened — the screen lives on the client's face, and only that
+// face can say what it did with the request.
+const noAnswer = (plugin: string) => `No verdict on ${plugin}: the client that draws the screen did not answer in time — its face owns that screen, and the brain claims nothing about whether it opened.`;
 
 export function createScreenBroker(d: ScreenBrokerDeps): ScreenBroker {
   const waits = new Map<string, Waiting>();
@@ -103,7 +108,7 @@ export function createScreenBroker(d: ScreenBrokerDeps): ScreenBroker {
       const result = new Promise<ScreenResult>((resolve) => {
         const timer = setTimeout(() => {
           waits.delete(request);
-          resolve({ ok: false, text: refusal(NO_ANSWER) });
+          resolve({ ok: false, text: refusal(noAnswer(plugin)) });
         }, d.waitMs ?? SCREEN_REPLY_MS);
         (timer as unknown as { unref?(): void }).unref?.();
         waits.set(request, { id, resolve, timer });
