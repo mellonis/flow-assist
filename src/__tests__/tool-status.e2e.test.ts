@@ -119,7 +119,9 @@ test('the line times the running tool, not the turn, and the clock restarts with
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-clock-')));
   const model = new ScriptedModel();
   model.script(
-    [{ hold: true }, { tool: 'run_command', args: { command: 'sleep 1' } }, { tool: 'run_command', args: { command: 'echo second' } }],
+    // The first command's 3 s are the gap that tells a restarted clock from a carried
+    // one (the next call reads its own seconds below — see the bound there).
+    [{ hold: true }, { tool: 'run_command', args: { command: 'sleep 3' } }, { tool: 'run_command', args: { command: 'echo second' } }],
     [{ text: 'done.' }],
   );
   const ui = await bootApp(model, 110, 28, undefined, { fs: { roots: [root] } });
@@ -136,12 +138,12 @@ test('the line times the running tool, not the turn, and the clock restarts with
   expect(round).toBeGreaterThan(1);
 
   model.release();
-  await settleUntil(() => ui.backend.lastFrame.includes('Confirm write: run_command'));
+  await settleUntil(() => ui.backend.lastFrame.includes('Confirm write: run_command'), { ms: 10_000 }, 'the first call reaches its y/n');
   await ui.press('y');
   // The command's clock is its own: well under a second in, where the round's had
   // passed two. The wait is for the line to carry the running tool — the row its
   // seconds are read from — never for milliseconds.
-  await settleUntil(() => statusRow(ui.backend.lastFrame).includes('run_command'), 2000, 'the running tool takes the line');
+  await settleUntil(() => statusRow(ui.backend.lastFrame).includes('run_command'), 4000, 'the running tool takes the line');
   // The first command is running: the line is its, and its seconds are its own — far
   // short of how long the turn has been going.
   const first = secondsOn(ui.backend.lastFrame);
@@ -149,12 +151,19 @@ test('the line times the running tool, not the turn, and the clock restarts with
   expect(first).toBeLessThan(round);
 
   // The next call starts its own clock, rather than carrying the last one's on. The
-  // wait is for the line to carry the next call — the row its seconds are read from.
-  await settleUntil(() => ui.backend.lastFrame.includes('echo second'));
-  await settleUntil(() => statusRow(ui.backend.lastFrame).includes('echo second'), 2000, "the next call takes the line");
+  // wait HOLDS for that fact — the next call on the line WITH its own seconds (a fresh
+  // tick or nothing) — so it is load-proof: a clock that carried the last call's count
+  // on never satisfies it and the wait fails loudly, naming itself. The fixture's first
+  // command (`sleep 3`) is the gap a carried clock would show at this point: three
+  // seconds and more — where the next call's own clock shows <1s.
+  await settleUntil(
+    () => statusRow(ui.backend.lastFrame).includes('echo second') && secondsOn(ui.backend.lastFrame) <= 1,
+    { ms: 15_000 },
+    "the next call's own clock takes the line",
+  );
   const second = secondsOn(ui.backend.lastFrame);
-  expect(second).toBeLessThan(round);
-  expect(second).toBeLessThan(first + 0.5);
+  expect(second).toBeLessThan(round); // never the turn's count
+  expect(second).toBeLessThanOrEqual(1); // its own seconds: the line just took it
   await ui.press('y');
   await settleUntil(() => model.requests.length === 2);
   await settle(10);

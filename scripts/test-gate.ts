@@ -317,7 +317,11 @@ async function main(): Promise<void> {
   // The tree it runs is named, never assumed: a tree already modified at the start
   // says so, and one written DURING the run says the run is a snapshot.
   const treeBefore = treeState();
-  if (treeBefore !== null && treeBefore.trim()) console.log(`note: the working tree is already modified before the run (${treeBefore.trim().split('\n').length} paths) — the verdict runs the working tree, not a commit`);
+  if (treeBefore !== null && treeBefore.trim()) {
+    const paths = treeBefore.trim().split('\n');
+    const untracked = paths.filter((l) => l.startsWith('??')).length;
+    console.log(`note: the working tree is not clean before the run (${paths.length} paths, ${untracked} untracked) — the verdict runs the working tree, not a commit`);
+  }
   const passes = process.argv.includes('--twice') ? 2 : 1;
   console.log(`test:gate — ${files.length} files as ${shards.length} fresh-process shards, ${passes} pass${passes > 1 ? 'es' : ''} (bound ${BOUND_MS / 1000}s wall per shard; memory to each shard's measured plan, floor ${BOUND_MB}MB)`);
   const runs: Array<Array<Verdict & { ms: number; peakMB: number; pass: number; fail: number; tests: number; files: number }>> = [];
