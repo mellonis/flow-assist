@@ -964,10 +964,13 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // The trust record for an agent file — what `/subagent @agent`'s first start
             // records through — kept on the daemon, never on a face. No start rides this
             // verb: it writes the record the person stood by, or refuses in the host's
-            // own words.
+            // own words. `hash` binds the record to the bytes the person was asked about
+            // (or the bytes a start ran); a hash the disk no longer carries is refused
+            // and nothing is recorded.
             if (!id) { refuse(peer, n, 'agentTrust: an id is required'); return; }
             if (typeof req.name !== 'string' || !req.name.trim()) { refuse(peer, n, 'agentTrust: a name is required'); return; }
-            const got = await hub!.agentTrust(id, req.name);
+            if (req.hash !== undefined && (typeof req.hash !== 'string' || !req.hash)) { refuse(peer, n, 'agentTrust: a hash must be a string'); return; }
+            const got = await hub!.agentTrust(id, req.name, typeof req.hash === 'string' ? req.hash : undefined);
             if (got.ok === 'refused') refuse(peer, n, redactSecrets(got.error));
             else answer(peer, n);
             return;

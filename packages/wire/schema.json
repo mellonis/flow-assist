@@ -89,6 +89,9 @@
       "additionalProperties": {},
       "description": "The trust record for an agent file: the write `/subagent @agent`'s first start records through.",
       "properties": {
+        "hash": {
+          "type": "string"
+        },
         "id": {
           "type": "string"
         },

@@ -81,6 +81,9 @@ const requests: Record<string, Record<string, unknown>> = {
   'skillLoad/text': { n: 102, op: 'skillLoad', id: 's1', name: 'notes/review', text: 'focus on the diff' },
   skillTrust: { n: 103, op: 'skillTrust', id: 's1', name: 'notes/review' },
   agentTrust: { n: 104, op: 'agentTrust', id: 's1', name: 'nightly' },
+  // The hash the person was asked about (the face carries the object its own read made):
+  // the record binds to those bytes and refuses when the file has moved from them.
+  'agentTrust/hash': { n: 105, op: 'agentTrust', id: 's1', name: 'nightly', hash: '4f042727a1b2c3d4' },
   sessions: { n: 26, op: 'sessions' },
   maintain: { n: 90, op: 'maintain' },
   pipelineLaunch: { n: 91, op: 'pipelineLaunch', spec: { agentFile: 'nightly', project: '/project', dedupeKey: 'slot-2026-12-05T04:00', source: { kind: 'person' }, draft: 'tidy the cache', facts: [{ label: 'cache', text: '4 entries' }] } },
@@ -444,6 +447,10 @@ test("the /skill family's verbs, and the three fate words their replies grow, ar
   expect(document.$defs.SkillLoadRequest!.properties).toHaveProperty('text');
   expect(document.$defs.SkillTrustRequest!.required!.slice().sort()).toEqual(['id', 'name', 'op']);
   expect(document.$defs.AgentTrustRequest!.required!.slice().sort()).toEqual(['id', 'name', 'op']);
+  // The record's binding to the bytes the person was shown: `hash` is the content the
+  // ask stood on (or the bytes a start ran) — optional and additive, so a face from
+  // before it keeps speaking and only the ask window narrows to the round trip.
+  expect(document.$defs.AgentTrustRequest!.properties).toHaveProperty('hash');
   // The reply's three fate words are additive and optional: the load sent its message,
   // the y/n went out and waits for the person's answer, or the note the host's own words
   // carry. The ok reply's required set stays the plain `n`/`ok`, so a client built from

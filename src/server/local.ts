@@ -10,8 +10,9 @@
 // data events.
 import type { Brain } from '../assistant/brain.js';
 import { loadedListOf } from '../assistant/loaded-list.js';
-import { recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted } from '../assistant/agent-trust.js';
+import { agentKey, agentMovedNote, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted } from '../assistant/agent-trust.js';
 import { resolveAgent } from '../assistant/agent-find.js';
+import type { AgentSource } from '../assistant/agent-file.js';
 import { resolveSkill } from '../assistant/skill-find.js';
 import { rereadSkill } from '../assistant/skill-file.js';
 import { frameSkill } from '../assistant/skill-model.js';
@@ -227,6 +228,11 @@ export class LocalBrainClient implements BrainClient {
   // The schedule tick: the registry's due occurrences and the catch-up packs, launched on
   // this brain. The daemon calls it on its interval; a test moves the clock and asks.
   private readonly schedules: ScheduleEngine;
+  // The bytes a person's start ran, by the record key the file stands under: `startChild`
+  // carries `spec.agent.hash` — the object the face's own read made — and a record of
+  // those bytes is what a start leaves behind. A record with no hash of its own (an older
+  // face) binds to this, never to a fresh read's bytes.
+  private readonly startedAgentHash = new Map<string, string>();
 
   // The counted reading of this door's caches (`FLOW_ASSIST_LEAK_COUNTS=1`,
   // src/assistant/leak-counts.ts): per name held, the JSON bytes the screen and draw
@@ -588,7 +594,17 @@ export class LocalBrainClient implements BrainClient {
   // (`askConfirm`, `name: 'agent'`) and this records the content the person stood by. A
   // plugin's file follows its plugin and has no record; the write's own law (nothing from
   // a process the model's command started) refuses in the record's own words.
-  async agentTrust(id: string, name: string): Promise<AgentTrustOutcome> {
+  //
+  // The record BINDS to the bytes it covers. `hash` is the content the person was asked
+  // about (or the bytes a start ran) — the face carries the object its own read made. A
+  // `hash` the disk no longer hashes to is the ask window's drift: the family's own
+  // refusal (`agentMovedNote`, the twin of `skillMovedNote`), nothing recorded. A match
+  // records the ASKED hash — never a fresh re-read's. Without a `hash` (an older face)
+  // the verb binds to the started object IT saw (`spec.agent.hash` of a start this daemon
+  // ran, `startedAgentHash`) and refuses the same way when the file has moved since;
+  // only with neither does it fall back to the one object its own read found — the ask
+  // window then narrows to the round trip.
+  async agentTrust(id: string, name: string, hash?: string): Promise<AgentTrustOutcome> {
     const c = this.target(id);
     if (!c) return notLive('agentTrust', id);
     if (!name.trim()) return { ok: 'refused', error: 'agentTrust: a name is required' };
@@ -596,7 +612,34 @@ export class LocalBrainClient implements BrainClient {
     if (!hit.ok) return { ok: 'refused', error: hit.message };
     const agent = hit.agent;
     if (agent.source.kind === 'plugin') return { ok: true };
-    return recordAgentStart(agent) ? { ok: true } : { ok: 'refused', error: recordRefusedNote(`@${agent.id}`) };
+    const asked = typeof hash === 'string' && hash ? hash : undefined;
+    const started = asked === undefined ? this.startedAgentHash.get(agentKey(agent)) : undefined;
+    if (asked !== undefined && asked !== agent.hash) return { ok: 'refused', error: agentMovedNote(agent.id) };
+    if (asked === undefined && started !== undefined && started !== agent.hash) return { ok: 'refused', error: agentMovedNote(agent.id) };
+    return recordAgentStart({ path: agent.path, source: agent.source, hash: asked ?? started ?? agent.hash })
+      ? { ok: true }
+      : { ok: 'refused', error: recordRefusedNote(`@${agent.id}`) };
+  }
+
+  // The agent file a person's start ran, recorded the moment the start took place ("a
+  // refused start trusts nothing") under the hash the START used — the record and the
+  // started bytes are one read pair (`recordAgentStart`'s own law). The write is the
+  // start's bookkeeping alone, as the chat's own start's record is: `recordAgentStart`'s
+  // own law decides (a plugin's file has none, a process the model's command started
+  // writes none), and the honest verdicts belong to `agentTrust`, whose whole act the
+  // write is.
+  private recordStartedAgent(c: Conversation, ref: { id: string; hash: string; source: string; path?: string }): void {
+    if (ref.source === 'plugin' || typeof ref.hash !== 'string' || !ref.hash) return;
+    const path = ref.path ?? this.agentPathOf(c, ref.id);
+    if (!path) return;
+    this.startedAgentHash.set(agentKey({ path, source: { kind: ref.source } }), ref.hash);
+    recordAgentStart({ path, source: { kind: ref.source } as AgentSource, hash: ref.hash });
+  }
+
+  // Where an agent file of this conversation lives — the record key a start writes under.
+  private agentPathOf(c: Conversation, id: string): string | undefined {
+    const hit = resolveAgent(id, agentStarterOf(c).found());
+    return hit.ok ? hit.agent.path : undefined;
   }
 
   // The brain's session list: what the picker draws, read from disk with this registry's
@@ -1076,6 +1119,10 @@ export class LocalBrainClient implements BrainClient {
         },
       );
       if ('refused' in started) return { refused: started.refused };
+      // The record rides the start — a refused start trusts nothing — and it is of the
+      // bytes the start ran (`spec.agent.hash`), never a fresh read's: a file edited
+      // before this lands stands with its NEW hash unrecorded.
+      if (spec.agent) this.recordStartedAgent(c, spec.agent as { id: string; hash: string; source: string; path?: string });
       if (spec.autoMode) started.child.setAutoMode(spec.autoMode);
       return { ok: true, node: started.child.key };
     });

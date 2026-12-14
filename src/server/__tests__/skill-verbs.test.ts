@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { closeRigs, conversationRig } from '../../__tests__/helpers/conversation.ts';
 import { ScriptedModel, settleUntil } from '../../__tests__/helpers/scripted.ts';
+import { agentHash } from '../../assistant/agent-file.ts';
 import { agentTrustPath, recordSkillLoad } from '../../assistant/agent-trust.ts';
 import { createBrain, type Brain } from '../../assistant/brain.ts';
 import type { Conversation } from '../../assistant/conversation.ts';
@@ -276,4 +277,71 @@ test('the agent kind\'s trust record is a verb of its own: it records the file a
   expect(model.requests.length).toBe(0);
   expect(conv.getSnapshot().messages.filter((m) => m.role === 'user')).toEqual([]);
   expect(brain.registry.live().length).toBe(1);
+});
+
+test('the agent record binds to the bytes the person was ASKED about — a file moved under the ask is refused in the family\'s own words', async () => {
+  // Reach 1 (the ask window): the face carries the hash of the content it showed
+  // (`AgentTrustRequest.hash`, its own read's object). A file that moves before the
+  // record makes the verb refuse in the agent kind's own twin of `skillMovedNote` —
+  // nothing recorded, and the standing never promoted.
+  const model = new ScriptedModel();
+  const { rig, client, id } = clientOn(model);
+  const file = path.join(rig.root, '.flow-assist', 'agents', 'nightly.md');
+  const A = '---\ndescription: The nightly tidy\n---\nTIDY A\n';
+  write(file, A);
+  const asked = agentHash(A);
+  const standingOf = async (): Promise<string | undefined> => {
+    const got = await client.loadedList(id);
+    if (got.ok !== true) throw new Error(got.error);
+    return got.list.agents.agents.find((a) => a.id === 'nightly')?.standing;
+  };
+  // The bytes move while the question stood; the face still carries the hash it read.
+  const B = '---\ndescription: The nightly tidy\n---\nTIDY B\n';
+  write(file, B);
+  expect(await client.agentTrust(id, 'nightly', asked)).toEqual({
+    ok: 'refused',
+    error: '@nightly changed while you were asked — nothing was recorded and nothing started; run /subagent @nightly again.',
+  });
+  expect(fs.existsSync(agentTrustPath())).toBe(false);
+  expect(await standingOf()).toBe('unrecorded');
+  // The match path records the ASKED hash — the face's object, never a fresh re-read's.
+  expect(await client.agentTrust(id, 'nightly', agentHash(B))).toEqual({ ok: true });
+  expect(record()[`project:${fs.realpathSync(file)}`]).toBe(agentHash(B));
+  expect(record()[`project:${fs.realpathSync(file)}`]).not.toBe(asked);
+  expect(await standingOf()).toBe('recorded');
+});
+
+test('the record after a start is the STARTED bytes — a file edited before it is never promoted', async () => {
+  // Reach 2 (no ask at all): `startChild`'s `spec.agent` carries the hash of the bytes the
+  // start ran. The record rides the start and is of THOSE bytes; a file edited between
+  // the face's read and the record is never silently promoted under its new hash.
+  const model = new ScriptedModel();
+  const { rig, client, id } = clientOn(model);
+  const file = path.join(rig.root, '.flow-assist', 'agents', 'nightly.md');
+  const A = '---\ndescription: The nightly tidy\n---\nTIDY A\n';
+  write(file, A);
+  const started = agentHash(A);
+  // The file moves before the start's record lands; the spec still carries the bytes the
+  // start used.
+  const B = '---\ndescription: The nightly tidy\n---\nTIDY B\n';
+  write(file, B);
+  const moved = agentHash(B);
+  model.script([{ text: 'done' }]);
+  expect(await client.startChild(id, {
+    kind: 'subagent', label: 'tidy', prompt: 'tidy the cache', journalLine: '/subagent @nightly',
+    agent: { id: 'nightly', hash: started, source: 'project' },
+  })).toMatchObject({ ok: true });
+  const key = `project:${fs.realpathSync(file)}`;
+  expect(record()[key]).toBe(started);
+  expect(record()[key]).not.toBe(moved);
+  // A record verb with no hash of its own (an older face) is bound to the same started
+  // bytes — the family's own refusal when the file has moved again, never a silent
+  // promotion of the file's new bytes.
+  const C = '---\ndescription: The nightly tidy\n---\nTIDY C\n';
+  write(file, C);
+  expect(await client.agentTrust(id, 'nightly')).toEqual({
+    ok: 'refused',
+    error: '@nightly changed while you were asked — nothing was recorded and nothing started; run /subagent @nightly again.',
+  });
+  expect(record()[key]).toBe(started);
 });

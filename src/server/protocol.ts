@@ -944,7 +944,16 @@ export interface BrainClient {
   // (`askConfirm`, `name: 'agent'`) and this records the content the person stood by, and
   // under `FLOW_ASSIST_MODEL_SHELL=1` it writes nothing (the record's own law). A plugin's
   // file follows its plugin and has no record.
-  agentTrust(id: string, name: string): Promise<AgentTrustOutcome>;
+  //
+  // The record BINDS to the bytes: `hash` is the content the person was asked about (or
+  // the bytes the start ran — `StartChildSpec.agent.hash`, the object the face's own read
+  // made). A `hash` that does not match the bytes on disk now is refused in the family's
+  // own words (`agentMovedNote`) with nothing recorded; a match records the ASKED hash,
+  // never a fresh read's. Without a `hash` (an older face) the verb binds to the started
+  // object the daemon itself saw (`startChild` carried it) when there is one — refusing
+  // the same way when the file has moved since — and only with neither falls back to the
+  // one object its own read found.
+  agentTrust(id: string, name: string, hash?: string): Promise<AgentTrustOutcome>;
   // The daemon re-reads its settings files: the values under `ai` are laid on the
   // running config (the brain reads them per request), and every other changed key is
   // named in `needsRestart` for the person's own `serve --stop` and `serve`.

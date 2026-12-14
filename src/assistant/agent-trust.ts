@@ -97,10 +97,21 @@ function writeRecord(key: string, hash: string): boolean {
 
 // The person started this agent file with this content. False when nothing was written:
 // a plugin's file (no record), a process the model's command started, a failed write.
+// The record and the started bytes are one read pair: what is written is the hash of the
+// content the start ran (`Agent.hash` of the object the start carried), never a fresh
+// read's — the file may have moved since, and its new bytes stand unrecorded.
 export function recordAgentStart(agent: Recorded): boolean {
   if (agent.source.kind === 'plugin') return false;
   return writeRecord(agentKey(agent), agent.hash);
 }
+
+// The agent kind's moved-content refusal — the twin of `skillMovedNote`
+// (`src/assistant/skill-command.ts:51`) in its own kind's spelling (`@<id>`, never a
+// skill's): the bytes the record would cover moved away from the ones the person was
+// asked about (or the start ran), so nothing was recorded and nothing started, and
+// running the command again is the way back.
+export const agentMovedNote = (id: string): string =>
+  `@${id} changed while you were asked — nothing was recorded and nothing started; run /subagent @${id} again.`;
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 

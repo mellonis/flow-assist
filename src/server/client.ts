@@ -728,11 +728,13 @@ export class SocketBrainClient implements BrainClient {
   }
 
   // The trust record for an agent file, on the daemon like every record: the reply is the
-  // deed (`ok: true`) or the host's own refusal.
-  agentTrust(id: string, name: string): Promise<AgentTrustOutcome> {
+  // deed (`ok: true`) or the host's own refusal. `hash` is the content the person was
+  // asked about (or the bytes a start ran) — without it the daemon binds to the object
+  // its own eyes saw, and the ask window narrows to the round trip.
+  agentTrust(id: string, name: string, hash?: string): Promise<AgentTrustOutcome> {
     return new Promise<AgentTrustOutcome>((resolve) => {
       const n = ++this.seq;
-      const body = { n, op: 'agentTrust', id, name };
+      const body = { n, op: 'agentTrust', id, name, ...(typeof hash === 'string' && hash ? { hash } : {}) };
       this.pending.set(n, {
         body,
         take: () => resolve({ ok: true }),

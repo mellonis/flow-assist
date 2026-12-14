@@ -697,7 +697,13 @@ const SkillLoadRequest = request({ op: z.literal('skillLoad'), id: z.string(), n
   .meta({ id: 'SkillLoadRequest', description: "`/skill <name> [text]`: the skill's framed body and the person's text go to the conversation as one message." });
 const SkillTrustRequest = request({ op: z.literal('skillTrust'), id: z.string(), name: z.string() })
   .meta({ id: 'SkillTrustRequest', description: "`/skill trust <name>`: the person records this skill's content, and nothing is sent." });
-const AgentTrustRequest = request({ op: z.literal('agentTrust'), id: z.string(), name: z.string() })
+// The trust record for an agent file (`recordAgentStart`), what `/subagent @agent`'s first
+// start records through. `hash` is the content the person was ASKED about (or the bytes
+// the start ran) — the object the face's own read made, carried as it is. The daemon
+// binds the record to those bytes: a hash that no longer matches what is on disk is
+// refused in the family's own words and nothing is recorded, so a file that moved under
+// the question is never silently promoted.
+const AgentTrustRequest = request({ op: z.literal('agentTrust'), id: z.string(), name: z.string(), hash: z.string().optional() })
   .meta({ id: 'AgentTrustRequest', description: "The trust record for an agent file: the write `/subagent @agent`'s first start records through." });
 // The picker's session list and its writes: the brain reads the list and holds the
 // sessions' locks; `moveToProject` names the project's mirror or null for the top level.
