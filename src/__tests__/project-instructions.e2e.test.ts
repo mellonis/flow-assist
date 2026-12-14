@@ -7,16 +7,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ScriptedModel, bootApp, settle, settleUntil as settleUntilShared } from './helpers/scripted';
+import { sessionFiles } from './helpers/session-files';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
 afterEach(() => { globalThis.fetch = realFetch; });
 
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const rootDir = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-instr-e2e-')));
 type Sent = { role: string; content: unknown }[];
 const systemOf = (m: ScriptedModel, i: number) => String((m.requests[i]!.messages as Sent).find((x) => x.role === 'system')?.content ?? '');
-const settleUntil = async (cond: () => boolean, ms = 3000) => settleUntilShared(cond, { ms });
+const settleUntil = async (cond: () => boolean, ms = 3000, label?: string) => settleUntilShared(cond, { ms }, label);
+// Where a saved session's shell was left — what the restore runs its first command in.
+const savedCwd = (dir: string): string => {
+  const f = sessionFiles(dir)[0];
+  return f ? String((JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) as { shellCwd?: string | null }).shellCwd ?? '') : '';
+};
 const shown = (p: string) => (p.startsWith(`${os.homedir()}/`) ? `~${p.slice(os.homedir().length)}` : p);
 
 test('cd into a project: the next request carries its AGENTS.md, the chat says so, and run_command runs there', async () => {
@@ -126,7 +131,9 @@ test('a restored session is back in its project: the section is sent, and the no
   await a.type('enter the project');
   await a.press('return');
   await settleUntil(() => a.backend.lastFrame.includes('Project instructions:'));
-  await wait(350); // the debounced save
+  // The session's save is debounced (250 ms after its last change): the wait is for the
+  // file to carry the directory a resume reads, never for milliseconds.
+  await settleUntil(() => savedCwd(dir).endsWith('/proj'), 2000, 'the debounced save carries the directory');
   a.app.unmount();
 
   for (let i = 0; i < 2; i++) {
@@ -142,7 +149,9 @@ test('a restored session is back in its project: the section is sent, and the no
     await b.press('return');
     await settleUntil(() => model.requests.length === 1);
     expect(systemOf(model, 0)).toContain('RESTORED RULE');
-    await wait(350);
+    // The save is debounced (250 ms after the last change): the wait is for the file to
+    // carry what this restart said — what the next resume reads — never for milliseconds.
+    await settleUntil(() => { const f = sessionFiles(dir)[0]; return !!f && fs.readFileSync(path.join(dir, f), 'utf8').includes(`still there ${i}?`); }, 2000, 'the debounced save carries the exchange');
     b.app.unmount();
   }
 });
@@ -177,7 +186,9 @@ test('a restored session reads its directory anew: a file written since it was s
   await a.press('return');
   await settleUntil(() => a.backend.lastFrame.includes('In.'));
   expect(a.backend.lastFrame).not.toContain('Project instructions');
-  await wait(350); // the debounced save
+  // The save is debounced (250 ms after the last change): the wait is for the file to
+  // carry the directory a resume reads, never for milliseconds.
+  await settleUntil(() => savedCwd(dir).endsWith('/proj'), 2000, 'the debounced save carries the directory');
   a.app.unmount();
 
   fs.writeFileSync(path.join(proj, 'AGENTS.md'), 'WRITTEN LATER');

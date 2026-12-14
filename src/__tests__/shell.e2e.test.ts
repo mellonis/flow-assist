@@ -9,6 +9,7 @@ import path from 'node:path';
 import { askClock } from '../assistant/child-ask-guard.ts';
 import { READ_ONLY_TASK_DECLINE } from '../assistant/confirm-policy.ts';
 import { ScriptedModel, bootApp, settle, settleUntil as settleUntilShared } from './helpers/scripted';
+import { sessionFiles } from './helpers/session-files';
 import type { Sent as WireMessage } from './helpers/conversation';
 
 import { nativeFetch } from './helpers/test-setup.ts';
@@ -21,7 +22,7 @@ const rootDir = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-
 type Sent = { role: string; content: unknown }[];
 const sentTo = (m: ScriptedModel) => m.requests.at(-1)!.messages as Sent;
 // A real process finishes on its own clock, not the test backend's.
-const settleUntil = async (cond: () => boolean, ms = 3000) => settleUntilShared(cond, { ms });
+const settleUntil = async (cond: () => boolean, ms = 3000, label?: string) => settleUntilShared(cond, { ms }, label);
 
 async function boot(model: ScriptedModel, root: string, extra: Record<string, unknown> = {}, cols = 110) {
   const ui = await bootApp(model, cols, 32, undefined, { fs: { roots: [root] }, ...extra });
@@ -139,7 +140,9 @@ test('a !command is part of the session: after a restart the model still has it'
   await a.press('return');
   await settleUntil(() => a.backend.lastFrame.includes('✓'));
   expect(a.backend.lastFrame).toContain('✓');
-  await wait(350); // the debounced save
+  // The session's save is debounced (250 ms after its last change): the wait is for the
+  // file to carry the command — what the restart reads — never for milliseconds.
+  await settleUntil(() => { const f = sessionFiles(dir)[0]; return !!f && fs.readFileSync(path.join(dir, f), 'utf8').includes('remembered-output'); }, 2000, 'the debounced save carries the command');
   a.app.unmount();
 
   const model = new ScriptedModel();
@@ -628,7 +631,9 @@ test('the directory survives a restart', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-shell-sess-'));
   const a = await boot(new ScriptedModel(), root, { sessions: { dir } });
   await bang(a, 'cd sub');
-  await wait(350); // the debounced save
+  // The directory's save is debounced (250 ms after the change): the wait is for the
+  // file to carry the directory — what the restart runs in — never for milliseconds.
+  await settleUntil(() => { const f = sessionFiles(dir)[0]; return !!f && String((JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) as { shellCwd?: string | null }).shellCwd ?? '').endsWith('/sub'); }, 2000, 'the debounced save carries the directory');
   a.app.unmount();
 
   const b = await boot(new ScriptedModel(), root, { sessions: { dir } });

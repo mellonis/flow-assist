@@ -366,7 +366,10 @@ test('a session keeps what a view IS, not how it was drawn, and a restart draws 
   await ui.press('y');
   await settleUntil(() => ui.backend.lastFrame.includes('Saved.'));
   expect(ui.backend.lastFrame).toContain('Saved.');
-  await new Promise((r) => setTimeout(r, 350)); // the debounced save
+  // The session's save is debounced (250 ms after its last change): the wait is for the
+  // file that carries the view's record — what the asserts below read — on a real clock,
+  // never for a number of milliseconds.
+  await settleUntilShared(() => { const f = sessionFiles(dir)[0]; return !!f && fs.readFileSync(path.join(dir, f), 'utf8').includes('"kind":"console"'); }, { ms: 2000 }, 'the debounced save carries the live views');
   ui.app.unmount();
 
   const file = sessionFiles(dir)[0];

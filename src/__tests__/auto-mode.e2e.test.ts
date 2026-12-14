@@ -17,6 +17,11 @@ const realFetch = nativeFetch;
 afterEach(() => { globalThis.fetch = realFetch; resetSessionConfig(); });
 
 const settleUntil = async (ok: () => boolean, n = 100) => settleUntilShared(ok, n);
+// What a saved session file says its auto mode is — what the save-carried asserts read.
+const savedMode = (dir: string): string | undefined => {
+  const f = sessionFiles(dir)[0];
+  return f ? (JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) as { autoMode?: string }).autoMode : undefined;
+};
 // A fenced block is drawn as rows behind a dim `│ `; strip the bar to read the lines.
 const screen = (frame: string) => frame.split('\n').map((r) => r.replace(/│ /g, '')).join('\n');
 // What the chat SAYS the mode is: the hint line inside the window, not the toast that
@@ -297,7 +302,9 @@ test("a /resume brings the session's mode back and says so", async () => {
   await settle(10);
   await stepAuto(ui, 2);
   expect(shownMode(ui.backend.lastFrame)).toBe('writes');
-  await new Promise((r) => setTimeout(r, 350)); // the debounced save
+  // The session's save is debounced (250 ms after its last change): the wait is for the
+  // file to carry the mode — the fact the assert below reads — never for milliseconds.
+  await settleUntilShared(() => savedMode(dir) === 'all', { ms: 2000 }, "the debounced save carries the key's mode");
   const saved = sessionFiles(dir);
   expect(saved).toHaveLength(1);
   expect(JSON.parse(fs.readFileSync(path.join(dir, saved[0]!), 'utf8')).autoMode).toBe('all');
@@ -327,9 +334,12 @@ test('the mode set right before a kill is kept: the save is not left to a turn',
   await ui.press('return');
   await settleUntil(() => model.requests.length === 1);
   await settle(10);
-  await new Promise((r) => setTimeout(r, 350));
+  // The turn's own save lands first — debounced 250 ms after its last change — so the
+  // save that follows the key below is the KEY's own save (the test's claim), on a real
+  // clock rather than a number of milliseconds that could lie.
+  await settleUntilShared(() => { const f = sessionFiles(dir)[0]; return !!f && fs.readFileSync(path.join(dir, f), 'utf8').includes('first question'); }, { ms: 2000 }, "the turn's save lands");
   await stepAuto(ui, 1); // the key, and nothing after it
-  await new Promise((r) => setTimeout(r, 350));
+  await settleUntilShared(() => savedMode(dir) === 'reads', { ms: 2000 }, "the debounced save carries the key's mode");
   const saved = sessionFiles(dir);
   expect(JSON.parse(fs.readFileSync(path.join(dir, saved[0]!), 'utf8')).autoMode).toBe('reads');
   ui.app.unmount();

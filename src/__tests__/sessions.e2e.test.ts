@@ -7,14 +7,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SESSION_VERSION, newSessionId, saveSession, type Session } from '../assistant/sessions.ts';
-import { ScriptedModel, bootApp, settle } from './helpers/scripted';
-import { hereHome, hereProject, listTree, sessionFiles } from './helpers/session-files';
+import { ScriptedModel, bootApp, settle, settleUntil } from './helpers/scripted';
+import { hereHome, hereProject, listTree, sessionIdOf, sessionFiles } from './helpers/session-files';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
 afterEach(() => { globalThis.fetch = realFetch; });
 
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const dirOf = () => fs.mkdtempSync(path.join(os.tmpdir(), 'fa-sess-e2e-'));
 // A long note wraps inside the chat's fixed-width box, splitting even mid-word (a
 // session id's own hyphen can fall right on the wrap boundary) — and the box's own
@@ -41,7 +40,13 @@ test('after a restart the chat starts clean; /resume brings the conversation bac
   const dir = dirOf();
   const first = await talk(dir, 'как тренд по ABC-341?', 'Тренд — вверх, +4% за неделю.');
   await first.ui.type('а на след');
-  await wait(350); // the debounced save
+  // The field's draft reaches the session on its own pause after the last keystroke (a
+  // 150 ms debounce in the chat), and only then does a save carry it. The wait is for
+  // the conversation to HOLD the draft — the fact the restart reads — never for a
+  // number of milliseconds.
+  await settleUntil(() => sessionFiles(dir).length === 1, { ms: 2000 }, 'the session file lands');
+  const id = sessionIdOf(sessionFiles(dir)[0]!);
+  await settleUntil(() => first.ui.brain!.registry.bySession(id)?.keptDraft === 'а на след', { ms: 2000 }, 'the field pushes its draft to the session');
   first.ui.app.unmount();
 
   const model = new ScriptedModel();

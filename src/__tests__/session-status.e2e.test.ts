@@ -112,7 +112,9 @@ test('an answer that lands behind the picker is not seen until the picker goes a
   const covered = saved(dir, 'a covered question');
   expect(covered.answeredAt > (covered.seenAt ?? '')).toBe(true);
   await ui.press('escape'); // the picker goes: the answer is on screen
-  await new Promise((r) => setTimeout(r, 350)); // the debounced save
+  // The session's save is debounced (250 ms after its last change): the wait is for the
+  // file to carry the seen stamp — the fact the assert reads — never for milliseconds.
+  await settleUntilShared(() => { const s = saved(dir, 'a covered question'); return !!s && s.seenAt >= (s.answeredAt ?? ''); }, { ms: 2000 }, "the debounced save carries the seen stamp");
   const shown = saved(dir, 'a covered question');
   expect(shown.seenAt >= shown.answeredAt).toBe(true);
   ui.app.unmount();

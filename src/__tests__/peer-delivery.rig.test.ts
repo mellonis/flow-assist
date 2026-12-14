@@ -229,7 +229,10 @@ test('a closed target keeps the row and its unread accounting, and the journal g
   // The seat restored the closed session; the landing is in it — one row, kept.
   const target = rig.registry.bySession(closed.id)!;
   await rig.until(() => target.inbox.length === 0 && bgRows(target).length === 1);
-  await wait(350); // the state file's own save settles
+  // The state file's save is debounced (250 ms after its last change): the wait is for
+  // the file to carry the landed row — what the asserts below read — never for
+  // milliseconds.
+  await rig.until(() => (rig.sessionFile(closed.id)?.messages ?? []).some((m) => String((m as { content?: unknown }).content ?? '').startsWith('from «me»')), 2000);
   expect(model.requests.length).toBe(0); // the knob keeps it a row: no turn
   const s = rig.sessionFile(closed.id)!;
   const texts = s.messages.map((m) => String((m as { content?: unknown }).content ?? ''));

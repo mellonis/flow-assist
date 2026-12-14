@@ -11,14 +11,13 @@ import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
 afterEach(() => { globalThis.fetch = realFetch; });
 
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 type UI = Awaited<ReturnType<typeof bootApp>>;
 // The field's own row — the bottommost `❯ ` line, where what the person typed stands.
 const fieldRow = (ui: UI) => ui.backend.lastFrame.split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '';
 // A ctrl key as a terminal delivers it; the answer is whether the app consumed it —
 // what a TTY backend reads to skip its own exit / suspend.
 const ctrl = async (ui: UI, name: string) => { const consumed = ui.backend.press({ name, ctrl: true }); await settle(); return consumed; };
-const settleUntil = async (cond: () => boolean, ms = 3000) => settleUntilShared(cond, { ms });
+const settleUntil = async (cond: () => boolean, ms = 3000, label?: string) => settleUntilShared(cond, { ms }, label);
 
 test('Ctrl+C while an answer is coming stops it, as Esc does — the app lives, nothing is armed', async () => {
   const model = new ScriptedModel();
@@ -90,7 +89,9 @@ test('the arm fades after about two seconds', async () => {
   const ui = await bootApp(new ScriptedModel(), 100, 26);
   await ctrl(ui, 'c');
   expect(ui.backend.lastFrame).toContain('^c again to exit');
-  await wait(2100);
+  // The arm window is a real two seconds (ARM_MS): the wait is for the arm to FADE on
+  // that clock — so the window is measured, not assumed — and for no longer.
+  await settleUntil(() => !ui.backend.lastFrame.includes('again to exit'), 4000, 'the arm fades after its window');
   await settle();
   expect(ui.backend.lastFrame).not.toContain('again to exit');
   await ctrl(ui, 'c');

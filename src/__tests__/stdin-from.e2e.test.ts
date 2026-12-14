@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Make } from '../loader/plugin';
 import { ScriptedModel, bootApp, settle, settleUntil as settleUntilShared } from './helpers/scripted';
+import { sessionFiles } from './helpers/session-files';
 
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
@@ -19,7 +20,7 @@ const rootDir = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-
 type Sent = { role: string; content: unknown; tool_call_id?: string }[];
 const sentTo = (m: ScriptedModel) => m.requests.at(-1)!.messages as Sent;
 const lastTool = (m: ScriptedModel) => String(sentTo(m).filter((x) => x.role === 'tool').at(-1)?.content ?? '');
-const settleUntil = async (cond: () => boolean, ms = 3000) => settleUntilShared(cond, { ms });
+const settleUntil = async (cond: () => boolean, ms = 3000, label?: string) => settleUntilShared(cond, { ms }, label);
 
 // Eleven non-breaking spaces spread over a text far longer than the cap below, so the
 // middle of it — and some of them — is cut from what the model is sent.
@@ -120,7 +121,9 @@ test('a session restored from disk still resolves the id, to the whole result', 
   await a.press('return');
   await settleUntil(() => first.requests.length === 2);
   await settle(10);
-  await wait(350); // the debounced save
+  // The session's save is debounced (250 ms after its last change): the wait is for the
+  // file to carry the call — what the restored resolve reads — never for milliseconds.
+  await settleUntil(() => { const f = sessionFiles(dir)[0]; return !!f && fs.readFileSync(path.join(dir, f), 'utf8').includes('"call_0"'); }, 2000, 'the debounced save carries the call');
   a.app.unmount();
 
   const model = new ScriptedModel();

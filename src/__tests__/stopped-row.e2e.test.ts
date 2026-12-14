@@ -5,7 +5,8 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ScriptedModel, bootApp, settle } from './helpers/scripted';
+import { ScriptedModel, bootApp, settle, settleUntil } from './helpers/scripted';
+import { sessionFiles } from './helpers/session-files';
 import type { Make } from '../loader/plugin';
 
 import { nativeFetch } from './helpers/test-setup.ts';
@@ -91,7 +92,9 @@ test("a stopped call's block is drawn above `stopped (Esc)`, never under it", as
 test('the label stays the last row after a restart', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-stopped-'));
   const { ui } = await stoppedMidEdit(true, { sessions: { dir } });
-  await new Promise((r) => setTimeout(r, 350)); // the debounced save
+  // The session's save is debounced (250 ms after its last change): the wait is for the
+  // file to land — what the restart reads — never for a number of milliseconds.
+  await settleUntil(() => sessionFiles(dir).length === 1, { ms: 2000 }, 'the debounced save lands');
   ui.app.unmount();
   const again = await bootApp(new ScriptedModel(), 100, 30, undefined, { sessions: { dir } });
   await settle(6);

@@ -31,8 +31,9 @@ function verbOn(ui: Ui): { word: string; phase: 'thinking' | 'writing' | '?' } {
   const phase = fgs.includes(hostColour('dark', 'chat', 'thought')) ? 'thinking' : fgs.includes(hostColour('dark', 'chat', 'assistantAccent')) ? 'writing' : '?';
   return { word: m[1]!, phase };
 }
-// A real process finishes on its own clock, not the test backend's.
-const settleUntil = async (cond: () => boolean, ms = 4000) => settleUntilShared(cond, { ms });
+// A real process finishes on its own clock, not the test backend's. The status line's
+// seconds tick on the wall clock (a 2 s cadence), so its waits are real-time bounds.
+const settleUntil = async (cond: () => boolean, ms = 4000, label?: string) => settleUntilShared(cond, { ms }, label);
 
 test('once the tool is done and the model writes, the line says a word in the writing colour, not the tool', async () => {
   const model = new ScriptedModel();
@@ -126,9 +127,10 @@ test('the line times the running tool, not the turn, and the clock restarts with
   await ui.type('run both');
   await ui.press('return');
   // Nothing is running but the model's round: the seconds are that round's, and they
-  // are the oldest number this turn will show.
-  await wait(2100);
-  await settle(3);
+  // are the oldest number this turn will show. The line's clock ticks on a 2 s cadence:
+  // the wait is for the tick it draws — past one second — never for a number of
+  // milliseconds that could lie.
+  await settleUntil(() => secondsOn(ui.backend.lastFrame) > 1, 4000, "the status line's seconds tick past one");
   const round = secondsOn(ui.backend.lastFrame);
   expect(verbOn(ui).phase).toBe('thinking');
   expect(round).toBeGreaterThan(1);
@@ -137,19 +139,19 @@ test('the line times the running tool, not the turn, and the clock restarts with
   await settleUntil(() => ui.backend.lastFrame.includes('Confirm write: run_command'));
   await ui.press('y');
   // The command's clock is its own: well under a second in, where the round's had
-  // passed two.
-  await wait(400);
-  await settle(3);
+  // passed two. The wait is for the line to carry the running tool — the row its
+  // seconds are read from — never for milliseconds.
+  await settleUntil(() => statusRow(ui.backend.lastFrame).includes('run_command'), 2000, 'the running tool takes the line');
   // The first command is running: the line is its, and its seconds are its own — far
   // short of how long the turn has been going.
   const first = secondsOn(ui.backend.lastFrame);
   expect(statusRow(ui.backend.lastFrame)).toContain('run_command');
   expect(first).toBeLessThan(round);
 
-  // The next call starts its own clock, rather than carrying the last one's on.
+  // The next call starts its own clock, rather than carrying the last one's on. The
+  // wait is for the line to carry the next call — the row its seconds are read from.
   await settleUntil(() => ui.backend.lastFrame.includes('echo second'));
-  await wait(400);
-  await settle(3);
+  await settleUntil(() => statusRow(ui.backend.lastFrame).includes('echo second'), 2000, "the next call takes the line");
   const second = secondsOn(ui.backend.lastFrame);
   expect(second).toBeLessThan(round);
   expect(second).toBeLessThan(first + 0.5);
