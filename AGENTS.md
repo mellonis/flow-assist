@@ -1047,6 +1047,17 @@ past incident may motivate a rule; keep the rule, drop the incident.
   must pass with `plugins-available/` empty — a host test never loads a real
   plugin.** Per-file and per-chunk reds: `bun test <file>` still answers for
   one file.
+- **The gate names its own conditions.** `test:gate -- --twice` runs the shards
+  twice and diffs the verdicts — the load-flake certificate: a flake shows
+  itself as a DISAGREEMENT, named per shard and test, and fails the gate (a
+  flake is a broken test). The verdict names the tree it ran: a tree written
+  during the run makes it a snapshot (said on one line), and one already
+  modified before the run is named too. The waits sit under the same law
+  (`src/__tests__/helpers/no-silent-waits.test.ts`): a hop loop or a local
+  waiter that does not delegate trips it, and every blind sleep of the suite is
+  named in its `SLEEP_DEBT` ledger — a count per file and why the sleep stands.
+  A blind sleep is a debt: the shared `settleUntil`, or a named bound whose end
+  fails; a new sleep trips the ledger until it is converted or named.
 - **A test never reaches the person's own files.** `hostStateDir()` is a
   temporary directory of this process under `bun test`; the workspaces, the
   legacy memory file, the tool log and both settings files resolve through it;

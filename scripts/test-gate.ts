@@ -1,7 +1,8 @@
 // The gate: the host suite as FRESH-PROCESS shards (`bun run test:gate`).
 //
-//   bun run test:gate            # every shard, one verdict at the end
-//   bun run test:gate -- --plan  # print the shards and exit (no runs)
+//   bun run test:gate              # every shard, one verdict at the end
+//   bun run test:gate -- --twice   # the whole suite TWICE, and the two verdicts compared
+//   bun run test:gate -- --plan    # print the shards and exit (no runs)
 //
 // One `bun test` process over the whole suite is an endless test: the module
 // registry is shared, heap accumulates across 415 files, and the run's RSS
@@ -11,6 +12,12 @@
 // the registry resets at every boundary. A shard is bounded in wall time and
 // peak RSS: the runner kills a shard over its bound — only ever a process it
 // spawned itself — and fails it by name. An endless shard is a broken shard.
+//
+// `--twice` is the load-flake certificate: a load flake shows itself as a
+// DISAGREEMENT between two full passes over the same plan — green once, red
+// once — and the disagreement names the shard and the test. Two passes that
+// agree say what one pass says, twice. A flake is a broken test (the person's
+// law): the certificate exits non-zero on a disagreement.
 //
 // The plan is measured sizing: the cost table below is per-file standalone
 // wall seconds / peak RSS where they were measured; the rest estimate at
@@ -23,7 +30,12 @@
 // The verdict counts known reds apart from everything else — never "2 fails"
 // blending a known red with a new one. The ledger is one file/one test, and a
 // fail on any other line is a real red.
-import { spawn } from 'node:child_process';
+//
+// The verdict also says what tree it ran: a hand writing the tree DURING a run
+// makes the run a snapshot of two trees (`git status` before and after, one
+// line at the end), and a tree already modified when the run starts is named
+// too — the verdict belongs to the working tree, never to a commit silently.
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -93,6 +105,8 @@ const BOUND_MS = 240_000;
 const BOUND_MB = 2000;
 
 type Shard = { name: string; files: string[]; planS: number; planMB: number; boundMB: number };
+type Fail = { file: string; test: string };
+type Verdict = { shard: string; kind: string; fails: Fail[]; known: number; bounded: string | null; code: number };
 
 function testFiles(): string[] {
   const out: string[] = [];
@@ -152,7 +166,6 @@ function planShards(files: string[]): Shard[] {
   return shards;
 }
 
-type Fail = { file: string; test: string };
 // bun prints no per-test lines when passing — only its summary totals — and a
 // `(fail)` line is attributed by the section header above it, or by the stack
 // path under it when the file printed nothing before failing.
@@ -190,7 +203,7 @@ function parseOutput(text: string): { fails: Fail[]; pass: number; fail: number;
 const isKnown = (f: Fail): string | undefined =>
   KNOWN_REDS.find((k) => f.test === k.test && (f.file === '' || f.file.replace(/\\/g, '/') === k.file))?.why;
 
-async function runShard(shard: Shard, index: number): Promise<void> {
+async function runShard(shard: Shard, index: number): Promise<Verdict & { ms: number; peakMB: number; pass: number; fail: number; tests: number; files: number }> {
   const started = Date.now();
   const child = spawn('bun', ['test', ...shard.files], { stdio: ['ignore', 'pipe', 'pipe'] });
   // The runner kills only what it spawned: this pid, over either bound — a shard
@@ -237,9 +250,9 @@ async function runShard(shard: Shard, index: number): Promise<void> {
   if (peakMB > shard.boundMB) bounded = bounded ?? `exceeded ${shard.boundMB}Mb`;
   const known = held.fails.map((f) => isKnown(f)).filter(Boolean);
   const real = held.fails.filter((f) => !isKnown(f));
-  const verdict = bounded ? 'BOUNDED' : code === 0 ? 'pass' : real.length ? 'RED' : known.length ? 'known red' : 'red';
+  const kind = bounded ? 'BOUNDED' : code === 0 ? 'pass' : real.length ? 'RED' : known.length ? 'known red' : 'red';
   console.log(
-    `shard ${String(index).padStart(2)}  ${verdict.padEnd(10)} ${String(held.files).padStart(3)} files  ` +
+    `shard ${String(index).padStart(2)}  ${kind.padEnd(10)} ${String(held.files).padStart(3)} files  ` +
     `${String(held.tests).padStart(5)} tests  ${String(held.pass).padStart(5)} pass  ${String(held.fail).padStart(2)} fail  ` +
     `${(ms / 1000).toFixed(1).padStart(6)}s  ${String(peakMB).padStart(5)}MB  exit ${code}  ${shard.name}`,
   );
@@ -254,7 +267,43 @@ async function runShard(shard: Shard, index: number): Promise<void> {
     console.log(`        ↳ shard ${shard.name} exited ${code} saying:`);
     console.log(`        ↳ ${out.trimEnd().split('\n').slice(-8).join('\n        ↳ ')}`);
   }
-  Object.assign(shard as object, { code, real, known: known.length, bounded, ms, peakMB });
+  return { shard: shard.name, kind, fails: real, known: known.length, bounded, code, ms, peakMB, pass: held.pass, fail: held.fail, tests: held.tests, files: held.files };
+}
+
+// What `git status` says right now — the working tree, porcelain, one string.
+function treeState(): string | null {
+  try {
+    const r = spawnSync('git', ['status', '--porcelain'], { encoding: 'utf8' });
+    return r.status === 0 ? r.stdout : null;
+  } catch { return null; }
+}
+
+async function runPass(shards: Shard[], label: string): Promise<Array<Verdict & { ms: number; peakMB: number; pass: number; fail: number; tests: number; files: number }>> {
+  const started = Date.now();
+  const out: Array<Verdict & { ms: number; peakMB: number; pass: number; fail: number; tests: number; files: number }> = [];
+  let index = 0;
+  for (const s of shards) { index += 1; out.push(await runShard(s, index)); }
+  // The honest verdict: known reds counted apart, real reds named, nothing blended.
+  const knownTotal = out.reduce((n, v) => n + v.known, 0);
+  const realTotal = out.flatMap((v) => v.fails);
+  const bounded = out.filter((v) => v.bounded);
+  console.log('');
+  console.log(`${label} total ${(Date.now() - started) / 1000 < 60 ? `${((Date.now() - started) / 1000).toFixed(0)}s` : `${((Date.now() - started) / 60000).toFixed(1)}min`}`);
+  if (knownTotal) for (const k of KNOWN_REDS) console.log(`${knownTotal} known red: ${k.issue} — ${k.why} — counted apart, never blended`);
+  if (bounded.length) for (const v of bounded) console.log(`BOUNDED: ${v.shard} ${v.bounded!}`);
+  return out;
+}
+
+// One run's verdict lines — the strings two passes must AGREE on: a shard's own
+// verdict and the name of every fail in it, known or real.
+function verdictLines(results: Array<Verdict>): string[] {
+  const lines: string[] = [];
+  for (const v of results) {
+    lines.push(`${v.shard}: ${v.kind}`);
+    for (const f of [...v.fails].sort((a, b) => `${a.file} ${a.test}` < `${b.file} ${b.test}` ? -1 : 1)) lines.push(`  RED (${f.file || '?'}) ${f.test}`);
+    if (v.bounded) lines.push(`  ${v.bounded}`);
+  }
+  return lines;
 }
 
 async function main(): Promise<void> {
@@ -265,29 +314,54 @@ async function main(): Promise<void> {
     console.log(`${files.length} files in ${shards.length} shards`);
     return;
   }
-  console.log(`test:gate — ${files.length} files as ${shards.length} fresh-process shards (bound ${BOUND_MS / 1000}s wall per shard; memory to each shard's measured plan, floor ${BOUND_MB}MB)`);
-  const started = Date.now();
-  let index = 0;
-  for (const s of shards) { index += 1; await runShard(s, index); }
-  // The honest verdict: known reds counted apart, real reds named, nothing blended.
-  const knownTotal = shards.reduce((n, s) => n + ((s as Shard & { known?: number }).known ?? 0), 0);
-  const realTotal = shards.flatMap((s) => (s as Shard & { real?: Fail[] }).real ?? []);
-  const bounded = shards.filter((s) => (s as Shard & { bounded?: string | null }).bounded);
-  console.log('');
-  console.log(`total ${(Date.now() - started) / 1000 < 60 ? `${((Date.now() - started) / 1000).toFixed(0)}s` : `${((Date.now() - started) / 60000).toFixed(1)}min`}`);
-  if (knownTotal) for (const k of KNOWN_REDS) console.log(`${knownTotal} known red: ${k.issue} — ${k.why} — counted apart, never blended`);
-  if (bounded.length) for (const s of bounded) console.log(`BOUNDED: ${s.name} ${(s as Shard & { bounded: string }).bounded}`);
-  const mystery = shards.filter((s) => {
-    const r = s as Shard & { code?: number; real?: Fail[]; known?: number; bounded?: string | null };
-    return r.code !== undefined && r.code !== 0 && !(r.real ?? []).length && !r.known && !r.bounded;
-  });
-  if (realTotal.length || bounded.length || mystery.length) {
+  // The tree it runs is named, never assumed: a tree already modified at the start
+  // says so, and one written DURING the run says the run is a snapshot.
+  const treeBefore = treeState();
+  if (treeBefore !== null && treeBefore.trim()) console.log(`note: the working tree is already modified before the run (${treeBefore.trim().split('\n').length} paths) — the verdict runs the working tree, not a commit`);
+  const passes = process.argv.includes('--twice') ? 2 : 1;
+  console.log(`test:gate — ${files.length} files as ${shards.length} fresh-process shards, ${passes} pass${passes > 1 ? 'es' : ''} (bound ${BOUND_MS / 1000}s wall per shard; memory to each shard's measured plan, floor ${BOUND_MB}MB)`);
+  const runs: Array<Array<Verdict & { ms: number; peakMB: number; pass: number; fail: number; tests: number; files: number }>> = [];
+  for (let i = 0; i < passes; i++) runs.push(await runPass(shards, passes > 1 ? `pass ${i + 1}:` : ''));
+
+  const treeAfter = treeState();
+  if (treeBefore !== null && treeAfter !== null && treeAfter !== treeBefore) {
+    console.log("the tree was modified during the run — the run's verdict is a snapshot");
+  }
+
+  // The certificate: two passes over the same plan must say the same verdicts. A
+  // disagreement is the flake, named where it hid — per shard, per test.
+  if (runs.length > 1) {
+    const [a, b] = [verdictLines(runs[0]!), verdictLines(runs[1]!)];
+    const same = a.length === b.length && a.every((line, i) => line === b[i]);
+    console.log('');
+    if (same) {
+      const reds = runs[0]!.filter((v) => v.fails.length);
+      console.log(`the runs agree: ${runs[0]!.length} shards, both passes say the same verdicts${reds.length ? ` (${reds.flatMap((v) => v.fails.map((f) => `${f.file || '?'} — ${f.test}`)).join('; ')} in both)` : ''}`);
+    } else {
+      console.log('the runs DISAGREE — a flake shows itself here:');
+      const at = new Map(a.map((line) => [line, true]));
+      const bt = new Map(b.map((line) => [line, true]));
+      for (const line of a) if (!bt.has(line)) console.log(`  pass 1 only: ${line}`);
+      for (const line of b) if (!at.has(line)) console.log(`  pass 2 only: ${line}`);
+      console.log('  (a flake is a broken test: the wait it trusts is a debt — see the blind-sleep ledger)');
+    }
+  }
+
+  // One verdict at the end, from the LAST pass (a flake's disagreement is said
+  // above and fails the gate too): real reds named, known reds counted apart.
+  const last = runs[runs.length - 1]!;
+  const realTotal = last.flatMap((v) => v.fails);
+  const bounded = last.filter((v) => v.bounded);
+  const mystery = last.filter((v) => v.code !== 0 && !v.fails.length && !v.known && !v.bounded);
+  const disagree = runs.length > 1 && verdictLines(runs[0]!).join('\n') !== verdictLines(runs[1]!).join('\n');
+  if (realTotal.length || bounded.length || mystery.length || disagree) {
     for (const f of realTotal) console.log(`RED: (${f.file || '?'}) ${f.test}`);
-    for (const s of mystery) console.log(`RED: shard ${s.name} exited ${(s as Shard & { code: number }).code} with no fail line parsed — its own words are printed above`);
+    for (const v of mystery) console.log(`RED: shard ${v.shard} exited ${v.code} with no fail line parsed — its own words are printed above`);
+    if (disagree) console.log('RED: the two passes disagree (named above) — a load flake, which is a broken test');
     console.log('the gate FAILED');
     process.exit(1);
   }
-  console.log('the gate passed' + (knownTotal ? ' — with the known reds above' : ''));
+  console.log('the gate passed' + (last.some((v) => v.known) ? ' — with the known reds above' : ''));
 }
 
 await main();
