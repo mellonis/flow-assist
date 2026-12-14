@@ -32,10 +32,12 @@ const build: BuildWebPlugin = (a: WebPluginApi): WebPlugin => {
 
 // The optional members, filled — `openScreen` among them (a model-opened screen reaching
 // the panel; the ruling of 2026-12-14). The hook mirrors the screens' `open(api, params)`,
-// and its return is the twin's VERDICT of what took the open: `true`/`false`, or what was
-// opened in the twin's own words (the screens' `open` returns the same). The loader's
-// `screenOpened` answer to the model is built from it — what the panel actually did,
-// instead of a silence the model would have to guess at.
+// and its return is the twin's VERDICT of what took the open: `true` — the screen went up,
+// or what was opened in the twin's own words (the screens' `open` returns the same).
+// `false` is SILENCE, the same as a `void` return — no verdict — and a DECLINE is a
+// THROWN error's words, never `false`. The loader's `screenOpened` answer to the model is
+// built from the verdict — what the panel actually did, instead of a silence the model
+// would have to guess at.
 const full: WebPlugin = {
   ...plugin,
   onKey: () => {},
@@ -53,8 +55,8 @@ const full: WebPlugin = {
 const quiet: WebPlugin = { ...plugin, openScreen: () => {} };
 
 // The verdict's shape is the growth, and it is a compile pin: a hook's answer the loader
-// can read (a boolean, the twin's words — or nothing at all, which is legal and means
-// "no verdict").
+// can read (`true`, the twin's words — or silence, `false` and nothing alike, which is
+// legal and means "no verdict").
 type HookReturn = ReturnType<NonNullable<WebPlugin['openScreen']>>;
 const readable: boolean extends HookReturn ? true : false = true;
 const nothingIsLegal: void extends HookReturn ? true : false = true;
