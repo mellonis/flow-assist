@@ -3,10 +3,11 @@
 import { PLUGIN_UI_V } from './versions.js';
 
 // The one prop that carries a stateful node's value: `value` for TextInput, Select,
-// ListSelect and ListMultiSelect, `checked` for Checkbox, `offset` for ScrollBox; a
-// node of any other type keeps no value of its own.
+// ListSelect, ListMultiSelect, Grid and Tabs, `checked` for Checkbox, `offset` for
+// ScrollBox; a node of any other type keeps no value of its own.
 const VALUE_PROP: Record<string, 'value' | 'checked' | 'offset'> = {
   TextInput: 'value', Select: 'value', ListSelect: 'value', ListMultiSelect: 'value',
+  Grid: 'value', Tabs: 'value',
   Checkbox: 'checked', ScrollBox: 'offset',
 };
 

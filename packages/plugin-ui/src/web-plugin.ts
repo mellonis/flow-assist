@@ -1,0 +1,36 @@
+// The twin contract: what a web twin of a plugin IS — the seam between a web loader and
+// the twin it draws. Types only, no React and no DOM: the package imports nothing, so a
+// loader and a twin speak the same words in any runtime a browser gives. The loader
+// builds the twin once, `BuildWebPlugin` against the loader's own `WebPluginApi`; the
+// twin answers its whole screen as a `Frame` whenever the loader draws one, and takes
+// what the person did back as an action, a field event, a key. `entry` is what the
+// screen offers beside the twin — a chip per action — and `dispose` ends what the twin
+// holds when the loader is done with it.
+import type { FieldEvent, Frame, KeyEvent } from './vocabulary.js';
+
+// One chip on the twin's screen: the action a press sends, and the key that sends it.
+export interface EntryChip { action: string; key?: string }
+
+// What the loader gives the twin: `call` is the plugin's own verbs — a verb and its
+// arguments, answered with the verb's result; `redraw` says the twin's screen changed
+// and the loader may draw it again.
+export interface WebPluginApi {
+  call<T = unknown>(verb: string, args?: unknown): Promise<T>;
+  redraw(): void;
+}
+
+export interface WebPlugin {
+  // The twin's whole screen, as it is now — never a diff.
+  frame(): Frame;
+  entry?: EntryChip[];
+  // A chip's action was pressed.
+  onAction(action: string): void | Promise<void>;
+  // A stateful node's value moved — typed into, a cursor moved.
+  onField(ev: FieldEvent): void | Promise<void>;
+  onKey?(ev: KeyEvent): void | Promise<void>;
+  dispose?(): void;
+}
+
+// The shape a loader loads: one function, given the api, answering the twin — at once or
+// when it has it.
+export type BuildWebPlugin = (api: WebPluginApi) => WebPlugin | Promise<WebPlugin>;

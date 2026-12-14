@@ -8,17 +8,37 @@
 // the source of its events, and `children` and `ref`, which the host drops), children
 // nodes or strings. A function prop never crosses the boundary: `onChange` and its kin
 // become events by name.
-export type NodeType = 'Box' | 'Text' | 'Markdown' | 'Table' | 'Link' | 'ScrollBox' | 'Select' | 'ListSelect' | 'ListMultiSelect' | 'Checkbox' | 'TextInput';
+export type NodeType = 'Box' | 'Text' | 'Markdown' | 'Table' | 'Link' | 'ScrollBox' | 'Select' | 'ListSelect' | 'ListMultiSelect' | 'Checkbox' | 'TextInput' | 'Grid' | 'GridRow' | 'GridCell' | 'Spinner' | 'Progress' | 'Badge' | 'Tabs';
 export type Props = Record<string, unknown>;
 export type Node = [type: string, props?: Props | Node | string, ...children: (Node | string | null | undefined | false)[]];
 export type Tree = Node;
 
+// What the board and the state words ARE — the shape each tuple writes, then its meaning:
+//   ['Grid', { id?: string, columns: Array<{ id: string; title: string }>,
+//       lanes?: Array<{ id: string; title: string; collapsed?: boolean }>,
+//       value?: { column: string; row: string } | null }, ...GridRow] — a two-dimensional
+// board of cells; `columns` name what each column stands for, `lanes` (and a row's
+// `lane`) group rows under a title that may start collapsed. The cursor is the grid's
+// VALUE (`valuePropFor`) — a `{ column, row }` naming the cell it rests on.
+//   ['GridRow', { id: string; lane?: string }, ...GridCell]
+//   ['GridCell', { column: string }, ...Node | string] — a row's cells; a cell's children
+// are ordinary nodes — a card is just content.
+//   ['Spinner', { label?: string }] — work in progress, no fraction known.
+//   ['Progress', { value: number, label?: string }] — a fraction of a known whole;
+// `value` is 0..100.
+//   ['Badge', { label: string, tone?: 'neutral' | 'info' | 'success' | 'warn' | 'danger' }]
+// — a short state word; `tone` is meaning, and each client resolves its own hues for it.
+//   ['Tabs', { id?: string, tabs: Array<{ id: string; label: string }>, value?: string },
+//       ...Node | string] — a tab strip with the pane below it; the active tab is its
+// VALUE.
+
 // ─── Field values ─────────────────────────────────────────────────────────────
 // The state of a remote plugin's stateful nodes — a field's text, a list's cursor, a
-// checkbox, a ScrollBox offset — lives with the host, keyed by the node's `id`, so
-// typing and the cursor never wait on the plugin. Each stateful type names the one
-// prop that carries that state (`valuePropFor`): `value` for TextInput, Select,
-// ListSelect and ListMultiSelect, `checked` for Checkbox, `offset` for ScrollBox. A
+// checkbox, a ScrollBox offset, a grid's cursor, a tab strip's active tab — lives with
+// the host, keyed by the node's `id`, so typing and the cursor never wait on the plugin.
+// Each stateful type names the one prop that carries that state (`valuePropFor`):
+// `value` for TextInput, Select, ListSelect, ListMultiSelect, Grid and Tabs, `checked`
+// for Checkbox, `offset` for ScrollBox. A
 // `value` (`checked`, `offset`) prop in a frame is a WRITE — the plugin clearing a
 // field, moving the cursor, replacing `hello` with `goodbye` — applied without asking.
 // But a plugin that echoes the value from its own model sends frames that lag the
