@@ -1043,6 +1043,26 @@ test('the daemon\'s attach answer carries its load report on the wire', async ()
   expect(report.skipped).toEqual([{ name: 'cuckoo', why: expect.stringContaining('incompatible') }]);
 }, 30_000);
 
+test("the hello reply carries the daemon's effective bindings — the map it acts on, not the settings files", async () => {
+  const model = new StubModel().start();
+  cleanups.push(() => model.stop());
+  // A remap the FILES carry is not the running map: `keys` is `appliesOnRestart`, so a
+  // client that reads the settings for itself stencils the next daemon and gates the
+  // keys of this one. The reply carries what THIS daemon resolved at boot (`buildKeys`,
+  // canonicalised and chord-checked as `ownBindings` reads it for a remote plugin).
+  const daemon = startDaemon(model, undefined, { keys: { quit: ['enter', 'space'], commandLine: [] } });
+  await listening(daemon);
+  const got = await rawLine(daemon.socket, { n: 5, op: 'hello' });
+  expect(got).toMatchObject({ n: 5, ok: true, flip: 1 });
+  const keys = (got.keys ?? {}) as Record<string, string[]>;
+  // Canonical as the person's binding resolves ('enter' is the terminal's `return`) —
+  // never the raw spellings of the layer that wrote it.
+  expect(keys.quit).toEqual(['return', ' ']);
+  expect(keys.commandLine).toEqual([]);
+  // The whole map: the host's own actions ride it beside the plugins'.
+  expect(keys.back).toEqual(['escape']);
+}, 30_000);
+
 test('serve runs the brain half\'s setup, and its log line reaches the daemon\'s stderr', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());

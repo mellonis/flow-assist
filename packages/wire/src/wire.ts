@@ -922,6 +922,13 @@ const OkReply = z.looseObject({
   image: z.number().optional(),
   // The flip's greeting: 1 from a daemon that carries the client's verbs.
   flip: z.number().optional(),
+  // The daemon's effective bindings, on the hello reply beside the flip mark: every
+  // action the host and its plugins bind, to the binding ids the person's config resolves
+  // it to — the `buildKeys` truth the RUNNING host acts on (`keys` is `appliesOnRestart`,
+  // so the settings files may hold a map this daemon will only ever use at its next
+  // start). Absent on a daemon from before the field: a client falls back to its own
+  // reading of the settings then.
+  keys: z.record(z.string(), z.array(z.string())).optional(),
   // `serve --reload`'s answer: the settings that applied live, and the structural ones
   // that wait for a new process.
   applied: z.array(z.string()).optional(),

@@ -30,6 +30,13 @@ agents its prompt build lists, at that conversation's own shell root, each row c
 its standing against the person's trust record. The reply carries the list under `list`;
 a conversation the daemon does not run is refused in the verb's own words.
 
+The `hello` reply carries the daemon's effective bindings beside its flip mark, under
+`keys`: every action the host and its plugins bind, to the binding ids the person's config
+resolves it to — the map the RUNNING host acts on. `keys` is `appliesOnRestart`, so the
+settings files may hold a map this daemon will only ever use at its next start. The field
+is optional: a daemon from before it carries none, and a client falls back to its own
+reading of the settings files then, preferring this map whenever it is there.
+
 The `inbox` event carries two things: a landing (what arrived in a conversation's inbox)
 and a notification (a declared outcome, or a recovered run). `kind` is optional — absent
 means the landing this event always was, so a client generated before this addition keeps

@@ -389,6 +389,12 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       push: (event) => broadcast(screenPush(event)),
       skips,
     });
+    // What this running host resolved at boot: every action the host and its plugins bind,
+    // to the binding ids the person's config resolves it to. `keys` is `appliesOnRestart`,
+    // so this map — and never the settings files' possibly newer one — is what the host
+    // acts on today; a client reads it back on `hello` (`buildKeys` is the same function
+    // the App builds its own keys with).
+    const effectiveKeys = buildKeys(plugins, config);
     (daemonServices as Record<string, unknown>).screens = createRemoteScreens({
       plugins,
       builtins: BUILTIN_PLUGINS,
@@ -399,7 +405,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       disabled: new Set(),
       untrusted: () => [],
       starting: () => [],
-      keys: buildKeys(plugins, config),
+      keys: effectiveKeys,
       request: (screen, params) => screenBroker.request(workOwner(), screen, params),
       // The loader facts reach this door's refusals the same way they reach the broker's
       // and `tools_load`'s: the one words helper over the same live handles.
@@ -789,8 +795,11 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             answer(peer, n, { snapshot: redactDeep(hub!.snapshot()) });
             return;
           case 'hello':
-            // The flip's greeting: the marker a client checks before it builds a screen.
-            answer(peer, n, { flip: 1 });
+            // The flip's greeting: the marker a client checks before it builds a screen —
+            // and beside it the map its own face must stencil (the reply's `keys`): what
+            // THIS host resolved at boot, never the settings files' newer state. Redacted
+            // like every line that leaves this process.
+            answer(peer, n, redactDeep({ flip: 1, keys: effectiveKeys }));
             return;
           case 'reload': {
             // The settings files read again: `ai.*` laid on the running config (the brain

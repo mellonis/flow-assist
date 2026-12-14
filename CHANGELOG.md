@@ -5,6 +5,14 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **The daemon answers which keys its running face acts on.** The socket wire's `hello`
+  reply now carries `keys` beside its flip mark: every action the host and its plugins
+  bind, to the binding ids your config resolves it to — the map this run resolved at
+  boot. `keys` applies on restart, so a web view that read your settings files could
+  stencil tomorrow's key onto today's gate; with the map in the reply it stencils what
+  this run actually honours. The wire grew an optional field — a client wired to an older
+  daemon keeps reading the files until the daemon moves.
+
 - **The thinking cap is per model, the language anchor is English, and the OpenAI wire
   reports what it wrote to the cache.** The 24 000-character cap on one round's thinking
   is now each model's own `ai.models.<id>.maxThinkingChars` (24 000 when unset), so a

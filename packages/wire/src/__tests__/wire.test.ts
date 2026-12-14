@@ -184,6 +184,7 @@ const replies: Record<string, Record<string, unknown>> = {
   memory: { n: 72, ok: true, memory: { global: [{ scope: 'global', id: 'f1', text: 'likes tea' }], project: [], projectLabel: '~/p/app' } },
   attachImage: { n: 77, ok: true, image: 1 },
   hello: { n: 88, ok: true, flip: 1 },
+  'hello/keys': { n: 88, ok: true, flip: 1, keys: { chatFocus: ['ctrl+]'], board: ['b'] } },
   reload: { n: 89, ok: true, applied: ['ai.model'], needsRestart: ['sessions.dir'] },
   context: {
     n: 78,
@@ -302,6 +303,31 @@ test('the live runs and the ask deadline ride optional fields only', () => {
     expect(def.properties!.above).toMatchObject({ type: 'array', items: { type: 'string' } });
   }
   expect(document.$defs.AskData!.required).toEqual(['kind', 'body', 'path', 'owner']);
+});
+
+test("the hello reply grows the daemon's effective bindings beside the flip mark", () => {
+  // The map is what the RUNNING daemon resolved at boot — every action the host and its
+  // plugins bind, to the binding ids the person's config resolves it to (the `buildKeys`
+  // truth a remote plugin's own hello carries for its keys, whole). Optional on the reply:
+  // a client wired to an older daemon sees none and keeps its own reading of the settings
+  // files, so nothing a wagon-1 client built breaks.
+  const document = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as {
+    $defs: { OkReply: { required: string[]; properties: Record<string, unknown> } };
+  };
+  expect(document.$defs.OkReply.required).toEqual(['n', 'ok']);
+  expect(document.$defs.OkReply.properties).toHaveProperty('keys');
+  expect(document.$defs.OkReply.properties.keys).toEqual({
+    type: 'object',
+    propertyNames: { type: 'string' },
+    additionalProperties: { type: 'array', items: { type: 'string' } },
+  });
+  // The frame rides as it always did; the map is beside it, never in its place.
+  const plain = WireReply.safeParse(replies.hello!);
+  expect(plain.success).toBe(true);
+  if (plain.success) expect(plain.data as Record<string, unknown>).not.toHaveProperty('keys');
+  const carried = WireReply.safeParse(replies['hello/keys']!);
+  expect(carried.success).toBe(true);
+  if (carried.success) expect(carried.data as unknown).toEqual(replies['hello/keys']);
 });
 
 test("a terminal !! upload requires the run's result; a client that cannot say how it ended is refused", () => {

@@ -2193,6 +2193,18 @@
           },
           "type": "array"
         },
+        "keys": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
         "live": {
           "items": {
             "$ref": "#/$defs/PipelineLiveRow"
