@@ -15,4 +15,18 @@ describe('repo docs', () => {
   it('README.md is present', () => {
     expect(existsSync(join(root, 'README.md'))).toBe(true);
   });
+  // The Testing picture and the gate's ledger say the same known-red line: the
+  // gate's verdict prints what `scripts/test-gate.ts` holds, and AGENTS.md names
+  // the same red in the same words (`src/__tests__/docs.test.ts` holds the pair).
+  it('AGENTS.md and the gate ledger name the known red in the same words', () => {
+    const head = 'a no-op click on a plugin panel still costs one';
+    const tail = '(the press-log redraw vs read-at-every-draw)';
+    const agents = readFileSync(join(root, 'AGENTS.md'), 'utf8');
+    const gate = readFileSync(join(root, 'scripts/test-gate.ts'), 'utf8');
+    for (const text of [agents, gate]) {
+      expect(text).toContain(head);
+      expect(text).toContain(tail);
+      expect(text).toContain('#156');
+    }
+  });
 });

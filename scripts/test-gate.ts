@@ -193,8 +193,14 @@ const isKnown = (f: Fail): string | undefined =>
 async function runShard(shard: Shard, index: number): Promise<void> {
   const started = Date.now();
   const child = spawn('bun', ['test', ...shard.files], { stdio: ['ignore', 'pipe', 'pipe'] });
-  // The runner kills only what it spawned: this pid, over the bound — a shard
-  // that will not end is a broken shard, said as the bound it beat.
+  // The runner kills only what it spawned: this pid, over either bound — a shard
+  // that will not end, or that blows its own memory plan, is a broken shard, said
+  // as the bound it beat.
+  let bounded: string | null = null;
+  const killIt = (): void => {
+    child.kill('SIGTERM');
+    setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* already gone */ } }, 5_000).unref();
+  };
   let peakKB = 0;
   const sampler = setInterval(() => {
     if (child.pid === undefined) return;
@@ -202,21 +208,25 @@ async function runShard(shard: Shard, index: number): Promise<void> {
       const r = spawn('ps', ['-o', 'rss=', '-p', String(child.pid)], { stdio: ['ignore', 'pipe', 'ignore'] });
       let text = '';
       r.stdout?.on('data', (d: Buffer) => { text += d.toString(); });
-      // The peak is read at the sample's own arrival, not before it.
+      // The peak is read at the sample's own arrival, not before it — and the
+      // memory bound kills at that same arrival, as the wall bound does.
       r.on('exit', () => {
         const n = parseInt(text.trim(), 10);
-        if (!Number.isNaN(n) && n > peakKB) peakKB = n;
+        if (Number.isNaN(n)) return;
+        if (n > peakKB) peakKB = n;
+        if (n > shard.boundMB * 1024 && child.exitCode === null && bounded === null) {
+          bounded = `exceeded ${shard.boundMB}Mb`;
+          killIt();
+        }
       });
     } catch { /* the sample is a nicety; the verdict does not need it */ }
   }, 500);
   let out = '';
   child.stdout?.on('data', (d: Buffer) => { out += d.toString(); });
   child.stderr?.on('data', (d: Buffer) => { out += d.toString(); });
-  let bounded: string | null = null;
   const bound = setTimeout(() => {
     bounded = `exceeded ${Math.round(BOUND_MS / 1000)}s`;
-    child.kill('SIGTERM');
-    setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* already gone */ } }, 5_000).unref();
+    killIt();
   }, BOUND_MS);
   const code: number = await new Promise((resolve) => child.on('exit', (c) => resolve(c ?? -1)));
   clearTimeout(bound);
