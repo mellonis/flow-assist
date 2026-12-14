@@ -58,6 +58,23 @@ second word. `agentTrust(id, name)` is the same trust record for an agent file �
 one of three fate words (`sent`, `asked`, `note`) or a plain `ok:false` refusal; every note
 and refusal is the host's own sentence, the words the chat's own `/skill` speaks.
 
+The `/plugins` family's verbs (`pluginList`, `pluginTrust`, `pluginRemove`) are the
+person's own CLI over the plugin registry (`plugins ls|trust|remove`), whole on the
+daemon: the registry is the BRAIN's state and every word of the answer is the CLI's own
+(`src/loader/plugin-words.ts`, `src/loader/trust.ts`). `pluginList` is read-only and
+carries the listing the CLI draws under `lines` (the notes in their place) with the
+plugin rows beside it under `plugins` — each row the CLI's own `line` (state words and
+provenance as the loader knows them) beside the `name` and `version` a face acts on.
+`pluginTrust(name, yes?)` writes the person's trust record (`plugins.trusted.json`,
+never from a process the model's command started — the refusal is the family's
+record-refused sentence); a link that leads elsewhere than when it was trusted is
+refused with both places under `confirm` (`was`, `now`), the face asks the person, and
+its yes comes back as `yes` — the CLI's `--yes`. `pluginRemove(name)` is the CLI's
+removal: the link goes from `plugins-enabled/`, the source stays, the trust and its
+tombstone are forgotten (kept when the process is the model's own, so a link put back
+elsewhere never loads on the old word). Each success carries the CLI's own line under
+`note`; a refusal keeps the plain `ok:false` + `error` of every other verb.
+
 The `hello` reply carries the daemon's effective bindings beside its flip mark, under
 `keys`: every action the host and its plugins bind, to the binding ids the person's config
 resolves it to — the map the RUNNING host acts on. `keys` is `appliesOnRestart`, so the

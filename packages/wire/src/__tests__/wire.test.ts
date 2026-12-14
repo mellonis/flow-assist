@@ -84,6 +84,13 @@ const requests: Record<string, Record<string, unknown>> = {
   // The hash the person was asked about (the face carries the object its own read made):
   // the record binds to those bytes and refuses when the file has moved from them.
   'agentTrust/hash': { n: 105, op: 'agentTrust', id: 's1', name: 'nightly', hash: '4f042727a1b2c3d4' },
+  // The `/plugins` family: the person's own CLI over the plugin registry, on the daemon.
+  // `yes` is the CLI's `--yes` — the second call after the person answered the retarget
+  // question the first refusal carried.
+  pluginList: { n: 106, op: 'pluginList' },
+  pluginTrust: { n: 107, op: 'pluginTrust', name: 'wb-tracker' },
+  'pluginTrust/yes': { n: 108, op: 'pluginTrust', name: 'wb-tracker', yes: true },
+  pluginRemove: { n: 109, op: 'pluginRemove', name: 'wb-tracker' },
   sessions: { n: 26, op: 'sessions' },
   maintain: { n: 90, op: 'maintain' },
   pipelineLaunch: { n: 91, op: 'pipelineLaunch', spec: { agentFile: 'nightly', project: '/project', dedupeKey: 'slot-2026-12-05T04:00', source: { kind: 'person' }, draft: 'tidy the cache', facts: [{ label: 'cache', text: '4 entries' }] } },
@@ -235,6 +242,20 @@ const replies: Record<string, Record<string, unknown>> = {
   'skillLoad/sent': { n: 102, ok: true, sent: true },
   'skillLoad/asked': { n: 103, ok: true, asked: true },
   'skillTrust/recorded': { n: 104, ok: true, note: 'skill «notes/review» is trusted: the model may load this content (2 files).' },
+  // The `/plugins` family's answers: the listing the CLI draws (each row is the CLI's own
+  // line beside the name and version a face acts on) and the CLI's success line under the
+  // one fate word `note`.
+  'pluginList/listed': {
+    n: 106,
+    ok: true,
+    lines: ['wb-tracker  v1.2.1  [active] (archive)', 'notes  v0.2.0  [active, not trusted — flow-assist plugins trust notes]'],
+    plugins: [
+      { name: 'wb-tracker', version: '1.2.1', line: 'wb-tracker  v1.2.1  [active] (archive)' },
+      { name: 'notes', version: '0.2.0', line: 'notes  v0.2.0  [active, not trusted — flow-assist plugins trust notes]' },
+    ],
+  },
+  'pluginTrust/trusted': { n: 107, ok: true, note: "plugin 'wb-tracker' trusted: /p/plugins-available/wb-tracker — restart the assistant for the change to take effect" },
+  'pluginRemove/removed': { n: 109, ok: true, note: "plugin 'wb-tracker' removed — restart the assistant for the change to take effect" },
   attachImage: { n: 77, ok: true, image: 1 },
   hello: { n: 88, ok: true, flip: 1 },
   'hello/keys': { n: 88, ok: true, flip: 1, keys: { chatFocus: ['ctrl+]'], board: ['b'] } },
@@ -462,6 +483,32 @@ test("the /skill family's verbs, and the three fate words their replies grow, ar
   // The frames ride as the family sends them; a refusal keeps the plain `ok:false` +
   // `error` of every other verb, carrying the host's own words.
   expect(WireReply.safeParse({ n: 102, ok: false, error: 'no skill named nothing — /skill lists them' }).success).toBe(true);
+});
+
+test("the /plugins family's verbs and the reply keys they grow are declared", () => {
+  // The person's `plugins ls|trust|remove` over the plugin registry, on the daemon: the
+  // registry is the brain's state and a face names a plugin. `pluginList` is read-only
+  // and answers the listing the CLI draws; `pluginTrust` writes the person's record (the
+  // CLI's `trust`, `yes` its `--yes`); `pluginRemove` is the CLI's `remove`. The
+  // registry's own words ride the reply — never a face's own.
+  const document = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as {
+    $defs: Record<string, { required?: string[]; properties?: Record<string, unknown> }>;
+  };
+  expect(document.$defs.PluginListRequest!.required!.slice().sort()).toEqual(['op']);
+  expect(document.$defs.PluginTrustRequest!.required!.slice().sort()).toEqual(['name', 'op']);
+  expect(document.$defs.PluginRemoveRequest!.required!.slice().sort()).toEqual(['name', 'op']);
+  // `yes` is additive and optional: a face from before it keeps speaking, and the CLI's
+  // confirm question still has its second call.
+  expect(document.$defs.PluginTrustRequest!.properties).toHaveProperty('yes');
+  // The listing's rows: the CLI's own line beside the name and version a face acts on.
+  expect(document.$defs.PluginListRow!.required!.slice().sort()).toEqual(['line', 'name', 'version']);
+  expect(document.$defs.OkReply!.required).toEqual(['n', 'ok']);
+  expect(document.$defs.OkReply!.properties).toHaveProperty('plugins');
+  expect(document.$defs.OkReply!.properties).toHaveProperty('lines');
+  // The retarget refusal carries both places under `confirm`, the words reserved for
+  // the ask the y/n answers; a plain refusal stays the usual `ok:false` + `error`.
+  expect(document.$defs.RefusedReply!.properties).toHaveProperty('confirm');
+  expect(WireReply.safeParse({ n: 107, ok: false, error: "plugin 'x' was trusted at /a; its link now leads to /b", confirm: { was: '/a', now: '/b' } }).success).toBe(true);
 });
 
 test("a terminal !! upload requires the run's result; a client that cannot say how it ended is refused", () => {

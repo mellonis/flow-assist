@@ -2823,6 +2823,12 @@
           },
           "type": "object"
         },
+        "lines": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "list": {
           "$ref": "#/$defs/LoadedListData"
         },
@@ -2865,6 +2871,12 @@
         },
         "outcome": {
           "$ref": "#/$defs/AnswerOutcome"
+        },
+        "plugins": {
+          "items": {
+            "$ref": "#/$defs/PluginListRow"
+          },
+          "type": "array"
         },
         "pruned": {
           "type": "number"
@@ -3435,6 +3447,48 @@
       ],
       "type": "object"
     },
+    "PluginListRequest": {
+      "additionalProperties": {},
+      "description": "`plugins ls`: the plugin registry as the CLI lists it.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "pluginList",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "PluginListRow": {
+      "additionalProperties": {},
+      "description": "One plugin row of the `plugins ls` listing: what a face acts on (name, version) beside the CLI's own row.",
+      "properties": {
+        "line": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "line"
+      ],
+      "type": "object"
+    },
     "PluginNoteRequest": {
       "additionalProperties": {},
       "description": "A plugin's news into a conversation; a running turn holds it to its end.",
@@ -3461,6 +3515,59 @@
         "op",
         "id",
         "text"
+      ],
+      "type": "object"
+    },
+    "PluginRemoveRequest": {
+      "additionalProperties": {},
+      "description": "`plugins remove <name>`: the plugin is unlinked from plugins-enabled and its trust forgotten.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "const": "pluginRemove",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "name"
+      ],
+      "type": "object"
+    },
+    "PluginTrustRequest": {
+      "additionalProperties": {},
+      "description": "`plugins trust <name>`: the person's record that this plugin may load; `yes` is the CLI's `--yes`.",
+      "properties": {
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "const": "pluginTrust",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        },
+        "yes": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "op",
+        "name"
       ],
       "type": "object"
     },
@@ -3612,6 +3719,22 @@
       "additionalProperties": {},
       "description": "A refusal, in the failing verb's own words; `stale` marks an ask already settled or gone.",
       "properties": {
+        "confirm": {
+          "additionalProperties": {},
+          "properties": {
+            "now": {
+              "type": "string"
+            },
+            "was": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "was",
+            "now"
+          ],
+          "type": "object"
+        },
         "error": {
           "type": "string"
         },
@@ -5769,6 +5892,15 @@
         },
         {
           "$ref": "#/$defs/AgentTrustRequest"
+        },
+        {
+          "$ref": "#/$defs/PluginListRequest"
+        },
+        {
+          "$ref": "#/$defs/PluginTrustRequest"
+        },
+        {
+          "$ref": "#/$defs/PluginRemoveRequest"
         },
         {
           "$ref": "#/$defs/SessionsRequest"

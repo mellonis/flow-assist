@@ -18,7 +18,7 @@ import { AUTO_CYCLE } from '../assistant/auto.js';
 import { leakBytes, leakCountsOn, leakRegister } from '../assistant/leak-counts.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, PluginListOutcome, PluginListRow, PluginRemoveOutcome, PluginTrustOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -741,6 +741,76 @@ export class SocketBrainClient implements BrainClient {
         refused: (got) => resolve({ ok: 'refused', error: typeof got.error === 'string' ? got.error : 'agentTrust: the daemon refused the request' }),
         fail: (e) => resolve({ ok: 'refused', error: `agentTrust: ${e.message}` }),
         lost: () => resolve({ ok: 'refused', error: 'agentTrust: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+
+  // The `/plugins` family over the registry on the daemon: `pluginList` reads the listing
+  // the CLI draws; `pluginTrust` is the person's `plugins trust <name>` (`yes` its
+  // `--yes`, the second call after the person answered the retarget question the first
+  // refusal carried under `confirm`); `pluginRemove` is `plugins remove <name>`. Each
+  // reply carries the CLI's own words; a daemon that answers a success with none of the
+  // fate words it should is a refusal, never read as a deed done.
+  pluginList(): Promise<PluginListOutcome> {
+    return new Promise<PluginListOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'pluginList' };
+      this.pending.set(n, {
+        body,
+        take: (got) => {
+          if (Array.isArray(got.plugins) && Array.isArray(got.lines)) {
+            resolve({ ok: true, plugins: got.plugins as PluginListRow[], lines: got.lines as string[] });
+            return;
+          }
+          resolve({ ok: 'refused', error: 'pluginList: the daemon said nothing of what it did' });
+        },
+        refused: (got) => resolve({ ok: 'refused', error: typeof got.error === 'string' ? got.error : 'pluginList: the daemon refused the request' }),
+        fail: (e) => resolve({ ok: 'refused', error: `pluginList: ${e.message}` }),
+        lost: () => resolve({ ok: 'refused', error: 'pluginList: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+
+  pluginTrust(name: string, yes?: boolean): Promise<PluginTrustOutcome> {
+    return new Promise<PluginTrustOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'pluginTrust', name, ...(yes === true ? { yes: true } : {}) };
+      this.pending.set(n, {
+        body,
+        take: (got) => {
+          if (typeof got.note === 'string') { resolve({ ok: true, note: got.note }); return; }
+          resolve({ ok: 'refused', error: 'pluginTrust: the daemon said nothing of what it did' });
+        },
+        refused: (got) => {
+          const confirm = got.confirm as { was?: unknown; now?: unknown } | undefined;
+          resolve({
+            ok: 'refused',
+            error: typeof got.error === 'string' ? got.error : 'pluginTrust: the daemon refused the request',
+            ...(confirm && typeof confirm.was === 'string' && typeof confirm.now === 'string' ? { confirm: { was: confirm.was, now: confirm.now } } : {}),
+          });
+        },
+        fail: (e) => resolve({ ok: 'refused', error: `pluginTrust: ${e.message}` }),
+        lost: () => resolve({ ok: 'refused', error: 'pluginTrust: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+
+  pluginRemove(name: string): Promise<PluginRemoveOutcome> {
+    return new Promise<PluginRemoveOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'pluginRemove', name };
+      this.pending.set(n, {
+        body,
+        take: (got) => {
+          if (typeof got.note === 'string') { resolve({ ok: true, note: got.note }); return; }
+          resolve({ ok: 'refused', error: 'pluginRemove: the daemon said nothing of what it did' });
+        },
+        refused: (got) => resolve({ ok: 'refused', error: typeof got.error === 'string' ? got.error : 'pluginRemove: the daemon refused the request' }),
+        fail: (e) => resolve({ ok: 'refused', error: `pluginRemove: ${e.message}` }),
+        lost: () => resolve({ ok: 'refused', error: 'pluginRemove: the request was lost with the connection' }),
       });
       this.push(body);
     });

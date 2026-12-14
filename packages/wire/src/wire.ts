@@ -705,6 +705,28 @@ const SkillTrustRequest = request({ op: z.literal('skillTrust'), id: z.string(),
 // the question is never silently promoted.
 const AgentTrustRequest = request({ op: z.literal('agentTrust'), id: z.string(), name: z.string(), hash: z.string().optional() })
   .meta({ id: 'AgentTrustRequest', description: "The trust record for an agent file: the write `/subagent @agent`'s first start records through." });
+// The `/plugins` family's verbs — the person's own CLI over the plugin registry
+// (`plugins ls|trust|remove`), one logic on the daemon: the registry is the BRAIN's
+// state and every word the reply carries is the CLI's own
+// (src/loader/plugin-words.ts, src/loader/trust.ts). `pluginList` is read-only and
+// answers the listing the CLI draws — its lines as the CLI prints them (its notes
+// included) and the plugin rows beside, each row the CLI's own line with the name and
+// version a face acts on. `pluginTrust` is `plugins trust <name>`: a link that leads
+// elsewhere than when it was trusted is refused with both places under `confirm`, the
+// face asks the person, and its yes comes back here as `yes` — the CLI's `--yes`.
+// `pluginRemove` is `plugins remove <name>`. Each success carries the CLI's own line
+// under `note`; a refusal keeps the plain `ok:false` + `error` of every other verb.
+const PluginListRow = z.looseObject({
+  name: z.string(),
+  version: z.string(),
+  line: z.string(),
+}).meta({ id: 'PluginListRow', description: "One plugin row of the `plugins ls` listing: what a face acts on (name, version) beside the CLI's own row." });
+const PluginListRequest = request({ op: z.literal('pluginList') })
+  .meta({ id: 'PluginListRequest', description: '`plugins ls`: the plugin registry as the CLI lists it.' });
+const PluginTrustRequest = request({ op: z.literal('pluginTrust'), name: z.string(), yes: z.boolean().optional() })
+  .meta({ id: 'PluginTrustRequest', description: "`plugins trust <name>`: the person's record that this plugin may load; `yes` is the CLI's `--yes`." });
+const PluginRemoveRequest = request({ op: z.literal('pluginRemove'), name: z.string() })
+  .meta({ id: 'PluginRemoveRequest', description: "`plugins remove <name>`: the plugin is unlinked from plugins-enabled and its trust forgotten." });
 // The picker's session list and its writes: the brain reads the list and holds the
 // sessions' locks; `moveToProject` names the project's mirror or null for the top level.
 const SessionsRequest = request({ op: z.literal('sessions') }).meta({ id: 'SessionsRequest' });
@@ -1017,6 +1039,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   SendRequest, StopRequest, AnswerConfirmRequest, AnswerAskRequest,
   SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest, LoadedListRequest,
   SkillLoadRequest, SkillTrustRequest, AgentTrustRequest,
+  PluginListRequest, PluginTrustRequest, PluginRemoveRequest,
   SessionsRequest, MaintainRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
   PipelineLaunchRequest, PipelineTriggerRequest, PipelineRunsRequest, PipelineRecoverRequest,
   ScheduleAddRequest, ScheduleRemoveRequest, ScheduleListRequest,
@@ -1091,6 +1114,11 @@ const OkReply = z.looseObject({
   sent: z.boolean().optional(),
   asked: z.boolean().optional(),
   note: z.string().optional(),
+  // The `/plugins` family's `pluginList` answer: the listing `plugins ls` draws — its
+  // lines as the CLI prints them (the notes in their place) and the plugin rows beside,
+  // each row the CLI's own line with the name and version a face acts on.
+  plugins: z.array(PluginListRow).optional(),
+  lines: z.array(z.string()).optional(),
   // The token an attachment got.
   image: z.number().optional(),
   // The flip's greeting: 1 from a daemon that carries the client's verbs.
@@ -1116,6 +1144,10 @@ const RefusedReply = z.looseObject({
   ok: z.literal(false),
   error: z.string(),
   stale: z.literal(true).optional(),
+  // `pluginTrust`'s retarget ask: where the link led when it was trusted and where it
+  // leads now — the two places the person is asked about before the face comes back with
+  // `yes` (the CLI's `--yes`).
+  confirm: z.looseObject({ was: z.string(), now: z.string() }).optional(),
   outcome: AnswerOutcome.optional(),
 }).meta({ id: 'RefusedReply', description: 'A refusal, in the failing verb\'s own words; `stale` marks an ask already settled or gone.' });
 

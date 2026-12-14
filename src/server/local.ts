@@ -39,12 +39,17 @@ import { capItems, cleanItem, type ContextItem } from '../assistant/screen-conte
 import { scheduleChild } from '../assistant/child-schedule.js';
 import { acceptFact } from '../assistant/memory-trust.js';
 import { readFacts, removeFact, writeIndex } from '../assistant/memory-store.js';
+import { purgePluginMemories } from '../runtime/services/memory.js';
+import { pluginListing, pluginRemoveNote, pluginTrustNote, pluginsDirUnknown } from '../loader/plugin-words.js';
+import type { PluginRepo } from '../loader/repo.js';
+import { shownName, trustPlugin, untrustPlugin } from '../loader/trust.js';
+import { inModelShell } from '../config/load.js';
 import { workspaceFor } from '../assistant/workspace.js';
 import { cdChatTarget, realOf, shellRoots } from '../assistant/shell.js';
 import { jobConsoleData } from '../assistant/console-view.js';
 import { modelChoice, modelRows } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortLevel } from '../assistant/thinking.js';
-import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedSkill, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, PathCompleteOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedSkill, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PluginListOutcome, PluginRemoveOutcome, PluginTrustOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import type { FactRow } from '../assistant/memory-store.js';
 import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
 import { reloadConfig } from '../config/reload.js';
@@ -189,6 +194,17 @@ let leakDoors = 0;
 // name that left longest ago is dropped first.
 export const SCREENS_OVERFLOW = 64;
 
+// What the `/plugins` family verbs need of the host's install: the plugin repository the
+// loader discovered (`createPluginRepo` over the install root's own `plugins-available/`
+// and `plugins-enabled/` — `src/install.ts`'s root rule) and where its enabled links
+// live. The trust record (`plugins.trusted.json`, beside the brain's own host state) is
+// written by these verbs and by nothing else; a brain with no install around it answers
+// the plugins panel's own sentence.
+export interface PluginCommandDeps {
+  repo: Pick<PluginRepo, 'list' | 'enabledPlugins' | 'remove'>;
+  enabledDir: string;
+}
+
 export class LocalBrainClient implements BrainClient {
   // Each live conversation's id for as long as it lives here: its session id once it has
   // one, its process key before. Pinned at first sight, so a conversation that gains its
@@ -252,7 +268,7 @@ export class LocalBrainClient implements BrainClient {
     }));
   }
 
-  constructor(private readonly brain: Brain) {
+  constructor(private readonly brain: Brain, private readonly pluginCommands?: PluginCommandDeps) {
     localBrains.add(brain);
     if (leakCountsOn()) this.installLeakReading();
     this.pipelines = new PipelineRuns(brain);
@@ -619,6 +635,53 @@ export class LocalBrainClient implements BrainClient {
     return recordAgentStart({ path: agent.path, source: agent.source, hash: asked ?? started ?? agent.hash })
       ? { ok: true }
       : { ok: 'refused', error: recordRefusedNote(`@${agent.id}`) };
+  }
+
+  // ── the `/plugins` family: the person's own CLI over the plugin registry
+  // (`plugins ls|trust|remove`), one logic here — the registry is the BRAIN's state, and
+  // a face names a plugin and is told what the verb did. Every word is the CLI's own
+  // (`src/loader/plugin-words.ts` and `src/loader/trust.ts`); the record
+  // (`plugins.trusted.json`) is written here or refused here, never on a face.
+  async pluginList(): Promise<PluginListOutcome> {
+    const d = this.pluginCommands;
+    if (!d) return { ok: 'refused', error: pluginsDirUnknown };
+    return { ok: true, ...await pluginListing({ repo: d.repo, enabledDir: d.enabledDir }) };
+  }
+
+  // `plugins trust <name>`: the person's word that a link in `plugins-enabled/` may load
+  // — its name and where its link leads now. A link that leads elsewhere than when it was
+  // trusted is refused with both places (the CLI shows them and asks first); the face
+  // asks and comes back with `yes`, the CLI's `--yes`. The record's own law stands before
+  // any name: nothing a command the model runs started writes it, and the answer is the
+  // family's record-refused shape (`recordRefusedNote`, one home, parameterized). Every
+  // other refusal is `trustPlugin`'s own — the CLI's words.
+  async pluginTrust(name: string, yes = false): Promise<PluginTrustOutcome> {
+    const d = this.pluginCommands;
+    if (!d) return { ok: 'refused', error: pluginsDirUnknown };
+    const n = String(name ?? '').trim();
+    if (!n) return { ok: 'refused', error: 'pluginTrust: a name is required' };
+    if (inModelShell()) return { ok: 'refused', error: recordRefusedNote(`plugin «${shownName(n)}»`) };
+    const res = trustPlugin(d.enabledDir, n, { yes });
+    if (!res.ok) return res.confirm ? { ok: 'refused', error: res.error, confirm: res.confirm } : { ok: 'refused', error: res.error };
+    return { ok: true, note: pluginTrustNote(name, res.target, res.was) };
+  }
+
+  // `plugins remove <name>`: the CLI's removal, as it does it — the link goes from
+  // `plugins-enabled/` (a disabled one from `.disabled/`), the source directory stays
+  // (re-install is instant), and the plugin's own memory facts go with it. The trust and
+  // its tombstone are forgotten as the person's removal forgets them both; from a command
+  // the model runs the tombstone STAYS, so a link put back elsewhere still shows where it
+  // led before and its trust still asks. A bad name or an absent plugin is refused in the
+  // repository's own words.
+  async pluginRemove(name: string): Promise<PluginRemoveOutcome> {
+    const d = this.pluginCommands;
+    if (!d) return { ok: 'refused', error: pluginsDirUnknown };
+    if (!String(name ?? '').trim()) return { ok: 'refused', error: 'pluginRemove: a name is required' };
+    const res = await d.repo.remove(name);
+    if (!res.ok) return { ok: 'refused', error: res.error ?? '' };
+    purgePluginMemories(this.brain.config() as unknown as Record<string, unknown>, name);
+    untrustPlugin(d.enabledDir, name, { clear: !inModelShell() });
+    return { ok: true, note: pluginRemoveNote(name) };
   }
 
   // The agent file a person's start ran, recorded the moment the start took place ("a

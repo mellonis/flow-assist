@@ -252,7 +252,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       // The daemon is the process that owns its sessions: it flushes them at exit.
       exitHook: true,
     });
-    hub = new LocalBrainClient(brain);
+    hub = new LocalBrainClient(brain, { repo, enabledDir: deps.enabledDir ?? enabledDir });
     // Set by the first termination signal: from that moment nothing new is let into the
     // brain — a frame is not pushed to a client, a request is answered, never started, and
     // a plugin's launch or trigger is refused by name.
@@ -973,6 +973,36 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             const got = await hub!.agentTrust(id, req.name, typeof req.hash === 'string' ? req.hash : undefined);
             if (got.ok === 'refused') refuse(peer, n, redactSecrets(got.error));
             else answer(peer, n);
+            return;
+          }
+          case 'pluginList': {
+            // The plugin registry is the brain's state: the listing `plugins ls` draws,
+            // whole and read-only, from the one home of its words
+            // (src/loader/plugin-words.ts), redacted like every line that leaves this
+            // process.
+            const got = await hub!.pluginList();
+            if (got.ok === 'refused') { refuse(peer, n, redactSecrets(got.error)); return; }
+            answer(peer, n, { plugins: redactDeep(got.plugins), lines: redactDeep(got.lines) });
+            return;
+          }
+          case 'pluginTrust': {
+            // `plugins trust <name>`: the person's record, written here — never on a
+            // face. `yes` is the CLI's `--yes`: the second call after the person answered
+            // the retarget question the first refusal carries under `confirm`. Every word
+            // is the CLI's own and leaves redacted.
+            if (typeof req.name !== 'string' || !req.name.trim()) { refuse(peer, n, 'pluginTrust: a name is required'); return; }
+            const got = await hub!.pluginTrust(req.name, req.yes === true);
+            if (got.ok === 'refused') refuse(peer, n, redactSecrets(got.error), got.confirm ? { confirm: redactDeep(got.confirm) } : {});
+            else answer(peer, n, { note: redactSecrets(got.note) });
+            return;
+          }
+          case 'pluginRemove': {
+            // `plugins remove <name>`: the unlinking and the forgetting are the brain's
+            // own; the answer is the CLI's line, redacted like every line that leaves.
+            if (typeof req.name !== 'string' || !req.name.trim()) { refuse(peer, n, 'pluginRemove: a name is required'); return; }
+            const got = await hub!.pluginRemove(req.name);
+            if (got.ok === 'refused') refuse(peer, n, redactSecrets(got.error));
+            else answer(peer, n, { note: redactSecrets(got.note) });
             return;
           }
           case 'answerSeen': {

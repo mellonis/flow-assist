@@ -37,7 +37,8 @@ import { stopRemotePlugins } from './remote/lifecycle.js';
 import { noPluginsNote } from './loader/install-root.js';
 import { fetchPluginFromRegistry } from './loader/registry-download.js';
 import { installPluginArchive, isArchiveSource } from './loader/archive-install.js';
-import { checkPluginTrust, isPluginName, shownName, trustCommand, trustPlugin, unreadableTrustText, untrustPlugin, untrustedText, type TrustOptions, type Untrusted } from './loader/trust.js';
+import { pluginListing, pluginRemoveNote, pluginTrustNote } from './loader/plugin-words.js';
+import { isPluginName, trustCommand, trustPlugin, untrustPlugin, type TrustOptions, type Untrusted } from './loader/trust.js';
 import { createInterface } from 'node:readline/promises';
 import { memoryRecordNotes } from './assistant/memory-trust.js';
 import type { PluginRepo } from './loader/repo.js';
@@ -737,26 +738,11 @@ export async function runPlugins(args: string[], config: Record<string, unknown>
   };
 
   if (sub === 'ls' || sub === 'list') {
-    const entries = await repo.list();
-    // Read only: listing never runs the first start or forgets anything.
-    const check = checkPluginTrust(deps.enabledDir, await repo.enabledPlugins(), { readOnly: true });
-    const untrusted = new Map(check.untrusted.map((u) => [u.name, u]));
-    if (check.unreadable) io.out(unreadableTrustText(check.unreadable));
-    for (const e of entries) {
-      const u = untrusted.get(e.name);
-      if (u?.refused || !isPluginName(e.name)) {
-        io.out(`${shownName(e.name)}  [${untrustedText({ name: e.name, refused: true })}]`);
-        continue;
-      }
-      const state = e.disabled ? 'disabled' : e.active ? (u ? `active, ${untrustedText(u)}` : 'active') : 'inactive';
-      const source = e.source && e.source !== 'git' ? ` (${e.source})` : '';
-      const missing = e.missingDeps.length ? `  missing: ${e.missingDeps.join(',')}` : '';
-      const settingMiss = e.missingSettings?.length ? `  missing settings: ${e.missingSettings.join(',')}` : '';
-      const incompatible = e.broken ? '  broken link' : e.incompatible ? `  ${e.incompatible}` : '';
-      io.out(`${e.name}  v${e.version || '-'}  [${state}]${source}${incompatible}${missing}${settingMiss}`);
-    }
-    const note = noPluginsNote(deps.enabledDir, (await repo.enabledPlugins()).length, existsSync);
-    if (note) io.out(note);
+    // The listing is one home with the daemon's own (`src/loader/plugin-words.ts`): the
+    // rows are the loader's truths. Read only: listing never runs the first start or
+    // forgets anything.
+    const { lines } = await pluginListing({ repo, enabledDir: deps.enabledDir });
+    for (const line of lines) io.out(line);
     return;
   }
 
@@ -802,7 +788,7 @@ export async function runPlugins(args: string[], config: Record<string, unknown>
       }
       res = trustPlugin(deps.enabledDir, name, { yes: true });
     }
-    if (res.ok) io.out(`plugin '${name}' trusted: ${res.target}${res.was ? ` (was ${res.was})` : ''} — restart the assistant for the change to take effect`);
+    if (res.ok) io.out(pluginTrustNote(name, res.target, res.was));
     else {
       io.err(res.error);
       process.exitCode = 1;
@@ -819,7 +805,7 @@ export async function runPlugins(args: string[], config: Record<string, unknown>
     // assistant runs, the tombstone stays, so a link put back elsewhere still shows
     // where it led before and its trust still asks.
     if (res.ok) untrustPlugin(deps.enabledDir, name, { clear: !inModelShell() });
-    io.out(res.ok ? `plugin '${name}' removed — restart the assistant for the change to take effect` : res.error ?? '');
+    io.out(res.ok ? pluginRemoveNote(name) : res.error ?? '');
     if (!res.ok) process.exitCode = 1;
     return;
   }

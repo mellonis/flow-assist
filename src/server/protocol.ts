@@ -10,6 +10,7 @@
 // taken here is the object the chat draws, all of it data. A client that answers a
 // reconnect needs the list and the questions; the transcript rides the event stream.
 import type { LoadedOutcome } from '../assistant/loaded-list.js';
+import type { PluginListRow } from '../loader/plugin-words.js';
 import type { SessionRow } from '../assistant/sessions.js';
 
 // The session row's shape, as a client draws the brain's list (each field in
@@ -580,6 +581,27 @@ export type SkillLoadOutcome =
 // its plugin and needs none), or the verb refused in the host's own words.
 export type AgentTrustOutcome = { ok: true } | { ok: 'refused'; error: string };
 
+// What the `/plugins` family's verbs did over the plugin registry — the person's own CLI
+// (`plugins ls|trust|remove`), one logic on the daemon. `pluginList` answers the listing
+// the CLI draws: its lines as the CLI prints them (its notes included) and the plugin
+// rows beside (one row is the CLI's own line with the name and version a face acts on).
+// `pluginTrust` writes the person's record and answers the CLI's own success line, or
+// refuses in the CLI's words — a link that leads elsewhere than when it was trusted
+// carries `confirm`, both places for the question the person answers (`yes` is then the
+// CLI's `--yes`). `pluginRemove` is the CLI's removal, its success line likewise. Every
+// word is the host's own (`src/loader/plugin-words.ts`, `src/loader/trust.ts`): no face
+// is ever handed a sentence the CLI would not say.
+export type { PluginListRow } from '../loader/plugin-words.js';
+export type PluginListOutcome =
+  | { ok: true; lines: string[]; plugins: PluginListRow[] }
+  | { ok: 'refused'; error: string };
+export type PluginTrustOutcome =
+  | { ok: true; note: string }
+  | { ok: 'refused'; error: string; confirm?: { was: string; now: string } };
+export type PluginRemoveOutcome =
+  | { ok: true; note: string }
+  | { ok: 'refused'; error: string };
+
 // One child a conversation runs, as the `/subagent` listing and the agents panel read it:
 // the node's key (what `stopChild`/`tellChild` name), its label, its kind and its state.
 // `answered` is an idle subagent's later answer the person has not read.
@@ -954,6 +976,16 @@ export interface BrainClient {
   // the same way when the file has moved since — and only with neither falls back to the
   // one object its own read found.
   agentTrust(id: string, name: string, hash?: string): Promise<AgentTrustOutcome>;
+  // The `/plugins` family over the plugin registry — the person's own CLI
+  // (`plugins ls|trust|remove`), one logic on the daemon: the registry is the brain's
+  // state, and no face holds the record. `pluginList` is read-only and answers the
+  // listing the CLI draws; `pluginTrust` is `plugins trust <name>` — a link that leads
+  // elsewhere than when it was trusted is refused with both places (`confirm`) and the
+  // face asks, its yes coming back here as `yes` (the CLI's `--yes`); `pluginRemove` is
+  // `plugins remove <name>`. Every success and refusal speaks the CLI's own words.
+  pluginList(): Promise<PluginListOutcome>;
+  pluginTrust(name: string, yes?: boolean): Promise<PluginTrustOutcome>;
+  pluginRemove(name: string): Promise<PluginRemoveOutcome>;
   // The daemon re-reads its settings files: the values under `ai` are laid on the
   // running config (the brain reads them per request), and every other changed key is
   // named in `needsRestart` for the person's own `serve --stop` and `serve`.
