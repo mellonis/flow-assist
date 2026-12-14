@@ -30,8 +30,17 @@ const build: BuildWebPlugin = (a: WebPluginApi): WebPlugin => {
   return plugin;
 };
 
-// The optional members, filled.
-const full: WebPlugin = { ...plugin, onKey: () => {}, dispose: () => {} };
+// The optional members, filled — `openScreen` among them (a model-opened screen reaching
+// the panel; the ruling of 2026-12-14). The hook mirrors the screens' `open(api, params)`.
+const full: WebPlugin = {
+  ...plugin,
+  onKey: () => {},
+  openScreen: (name: string, params: unknown) => {
+    void name;
+    void params;
+  },
+  dispose: () => {},
+};
 
 test('the contract is types only: the module exists and holds no values', async () => {
   const mod = await import('../web-plugin');
@@ -45,6 +54,7 @@ test('a built twin answers its frame and takes what the person did', async () =>
   await built.onAction('board');
   await built.onField({ id: 'search', value: 'fl' });
   await full.onKey?.({ name: 'r', id: 'ctrl+r', ctrl: true, action: 'refresh' });
+  full.openScreen?.('show', { canvas: 'ci' });
   full.dispose?.();
   expect(await api.call('plugin.verb', { id: 1 })).toBeUndefined();
   expect(api.redraw()).toBeUndefined();

@@ -28,6 +28,12 @@ export interface WebPlugin {
   // A stateful node's value moved — typed into, a cursor moved.
   onField(ev: FieldEvent): void | Promise<void>;
   onKey?(ev: KeyEvent): void | Promise<void>;
+  // A model-opened screen (the host's `openScreen` notice — `plugin`, the screen's name,
+  // its params) reached this twin. It mirrors the screens' `open(api, params)` where the
+  // plugin declares one: the twin sets its own state to what the screen names. A name the
+  // twin draws never changes what stands and says so — no phantom state. Optional: a twin
+  // without it ignores the notice as the loader's own note.
+  openScreen?(name: string, params: unknown): void;
   dispose?(): void;
 }
 
