@@ -97,6 +97,11 @@ const requests: Record<string, Record<string, unknown>> = {
   // session's shell directory.
   exportSession: { n: 110, op: 'exportSession', id: 's1' },
   'exportSession/path': { n: 111, op: 'exportSession', id: 's1', path: '~/notes/session.md' },
+  // The `/usage` verb: the person's report body over the session's usage home, the same
+  // body the chat's `/usage` draws. `arg` is the words after `/usage` — `export`, `all`,
+  // `days:N`, `since:DATE` — and with none it is the live line over the three tables.
+  usage: { n: 112, op: 'usage', id: 's1' },
+  'usage/arg': { n: 113, op: 'usage', id: 's1', arg: 'all days:30 export' },
   sessions: { n: 26, op: 'sessions' },
   maintain: { n: 90, op: 'maintain' },
   pipelineLaunch: { n: 91, op: 'pipelineLaunch', spec: { agentFile: 'nightly', project: '/project', dedupeKey: 'slot-2026-12-05T04:00', source: { kind: 'person' }, draft: 'tidy the cache', facts: [{ label: 'cache', text: '4 entries' }] } },
@@ -266,6 +271,21 @@ const replies: Record<string, Record<string, unknown>> = {
   // sentence, either fill of it. No new key rides the reply.
   'exportSession/exported': { n: 110, ok: true, note: 'Exported this session to ~/session-2026-12-15T10-00-00-4f2a.md' },
   'exportSession/from-rows': { n: 111, ok: true, note: 'Exported this session to ~/session-2026-12-15T10-00-00-4f2a.md — no journal yet, so from the rows this screen holds' },
+  // The `/usage` answer: the report body as the LINES the chat's `/usage` draws (the
+  // `pluginList` key) and the same body whole under `value` — one assembly, two shapings,
+  // both redacted at the door.
+  'usage/drawn': {
+    n: 112,
+    ok: true,
+    lines: [
+      'this session: 120 prompt + 30 completion tokens; cache hit rate 60%; context 1200 used',
+      '',
+      'by day',
+      '|  | prompt | output | cache read | cache write | hit rate |',
+      '|---|---|---|---|---|---|',
+    ],
+    value: 'this session: 120 prompt + 30 completion tokens; cache hit rate 60%; context 1200 used\n\nby day\n|  | prompt | output | cache read | cache write | hit rate |\n|---|---|---|---|---|---|',
+  },
   attachImage: { n: 77, ok: true, image: 1 },
   hello: { n: 88, ok: true, flip: 1 },
   'hello/keys': { n: 88, ok: true, flip: 1, keys: { chatFocus: ['ctrl+]'], board: ['b'] } },
@@ -536,6 +556,28 @@ test("the /export verb's request is declared, and its reply rides the keys alrea
   expect(document.$defs.OkReply!.required).toEqual(['n', 'ok']);
   expect(document.$defs.OkReply!.properties).toHaveProperty('note');
   expect(WireReply.safeParse({ n: 110, ok: false, error: '/export: already exists, not overwritten — ~/session-x.md' }).success).toBe(true);
+});
+
+test("the /usage verb's request is declared, and its reply carries the body as the chat draws it", () => {
+  // The person's `/usage [export|all|days:N|since:DATE]`: the report body over the
+  // session's usage home, composed on the daemon from one home with the chat's own
+  // command (`src/assistant/usage-command.ts`) — the live line over the day / session /
+  // model tables, or the day × model block alone under `export`. Read-only: it runs no
+  // turn and writes nothing. The reply carries the body as the LINES the chat draws
+  // (`lines`, the `pluginList` key) and whole (`value`; the local client's read); the two
+  // are one text, never two assemblies. A refusal stays the plain `ok:false` + `error`.
+  const document = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as {
+    $defs: Record<string, { required?: string[]; properties?: Record<string, unknown> }>;
+  };
+  expect(document.$defs.UsageRequest!.required!.slice().sort()).toEqual(['id', 'op']);
+  expect(document.$defs.UsageRequest!.properties).toHaveProperty('arg');
+  expect(document.$defs.OkReply!.required).toEqual(['n', 'ok']);
+  expect(document.$defs.OkReply!.properties).toHaveProperty('lines');
+  expect(document.$defs.OkReply!.properties).toHaveProperty('value');
+  // The body's two shapings are one text: what a face draws as rows is what the chat's
+  // note holds.
+  expect(replies['usage/drawn']!.lines as string[]).toEqual((replies['usage/drawn']!.value as string).split('\n'));
+  expect(WireReply.safeParse({ n: 112, ok: false, error: 'usage: no live conversation s1' }).success).toBe(true);
 });
 
 test("a terminal !! upload requires the run's result; a client that cannot say how it ended is refused", () => {

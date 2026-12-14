@@ -743,6 +743,16 @@ const MaintainRequest = request({ op: z.literal('maintain') }).meta({ id: 'Maint
 // (`src/assistant/export-command.ts`); a refusal stays the plain `ok:false` + `error`.
 const ExportSessionRequest = request({ op: z.literal('exportSession'), id: z.string(), path: z.string().optional() })
   .meta({ id: 'ExportSessionRequest', description: '`/export [path]`: the session as a markdown document, written where the person typed — never over an existing file.' });
+// The `/usage` verb — the person's report body, one home with the chat's own `/usage`
+// (src/assistant/usage-command.ts, the sentences and the tables it draws): the live line
+// over the day / session / model tables over one session's usage rows, or the day × model
+// block alone when `arg` says `export`. `arg` is the words after `/usage` — `export`,
+// `all` (every usage home under the sessions root), `days:N` / `since:DATE` (a
+// wall-clock cut) — and with none it is the plain body. Read-only: it runs no turn and
+// writes nothing (the report's own lazy backfill aside). The reply carries the body as
+// the LINES the chat's `/usage` draws (`lines`) and whole (`value`); the two are one text.
+const UsageRequest = request({ op: z.literal('usage'), id: z.string(), arg: z.string().optional() })
+  .meta({ id: 'UsageRequest', description: '`/usage [export|all|days:N|since:DATE]`: the session\'s token usage report, as the chat\'s own `/usage` draws it.' });
 // A pipeline's launch (the agent file, its project, the work key and the source) and the
 // runs ledger read. The launch is the person's, a schedule's or a plugin's one door.
 const PipelineLaunchRequest = request({ op: z.literal('pipelineLaunch'), spec: PipelineLaunchSpec })
@@ -1050,7 +1060,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest, LoadedListRequest,
   SkillLoadRequest, SkillTrustRequest, AgentTrustRequest,
   PluginListRequest, PluginTrustRequest, PluginRemoveRequest,
-  SessionsRequest, MaintainRequest, ExportSessionRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
+  SessionsRequest, MaintainRequest, ExportSessionRequest, UsageRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
   PipelineLaunchRequest, PipelineTriggerRequest, PipelineRunsRequest, PipelineRecoverRequest,
   ScheduleAddRequest, ScheduleRemoveRequest, ScheduleListRequest,
   NewSessionRequest, CloseRequest, ForkRequest, PersistRequest,
@@ -1126,7 +1136,8 @@ const OkReply = z.looseObject({
   note: z.string().optional(),
   // The `/plugins` family's `pluginList` answer: the listing `plugins ls` draws — its
   // lines as the CLI prints them (the notes in their place) and the plugin rows beside,
-  // each row the CLI's own line with the name and version a face acts on.
+  // each row the CLI's own line with the name and version a face acts on. The `/usage`
+  // answer carries the same key: the report body as the LINES the chat's `/usage` draws.
   plugins: z.array(PluginListRow).optional(),
   lines: z.array(z.string()).optional(),
   // The token an attachment got.
@@ -1144,7 +1155,8 @@ const OkReply = z.looseObject({
   // that wait for a new process.
   applied: z.array(z.string()).optional(),
   needsRestart: z.array(z.string()).optional(),
-  // `pluginCall`'s answer: what the call returned.
+  // `pluginCall`'s answer: what the call returned — and `/usage`'s body whole beside its
+  // `lines`, the same text the chat's note holds.
   value: z.unknown().optional(),
   outcome: AnswerOutcome.optional(),
 }).meta({ id: 'OkReply' });

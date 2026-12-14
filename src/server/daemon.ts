@@ -33,6 +33,7 @@ import type { Conversation } from '../assistant/conversation.js';
 import { WRITE_ORIGINS } from '../assistant/conversation-types.js';
 import { acquireLock, defaultPidAlive, lockPath, makeLockToken, readLock, releaseLock, sessionsDir } from '../assistant/sessions.js';
 import { redactDeep, redactSecrets } from '../assistant/secrets.js';
+import { usageReply } from '../assistant/usage-command.js';
 import { collectContext, type ContextItem } from '../assistant/screen-context.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
@@ -1319,12 +1320,15 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             return;
           }
           case 'usage': {
-            // `/usage`: the report body the session's home knows. Read-only — it
-            // runs no turn and writes nothing.
+            // `/usage`: the report body the session's home knows — the same body the
+            // chat's `/usage` draws, its words one home (src/assistant/usage-command.ts).
+            // Read-only — it runs no turn and writes nothing. The reply carries the body
+            // as the LINES a face draws and whole, redacted like every line that leaves
+            // this process.
             if (!id) { refuse(peer, n, 'usage: an id is required'); return; }
             try {
               const text = await hub!.usage(id, typeof req.arg === 'string' ? req.arg : '');
-              answer(peer, n, { value: redactSecrets(text) });
+              answer(peer, n, usageReply(redactSecrets(text)));
             } catch (e) {
               refuse(peer, n, redactSecrets(e instanceof Error ? e.message : String(e)));
             }

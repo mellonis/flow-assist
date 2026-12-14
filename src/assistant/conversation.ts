@@ -54,12 +54,12 @@ import {
 } from './conversation-session.js';
 import { agentsNowOf, askConfigChanges, compact, runTurn, skillsNowOf, systemPromptOf, turnShape, WRITE_TOOLS_WITHHELD } from './conversation-turn.js';
 import type { UsageSplit } from './usage-ledger.js';
-import { hitRate } from './usage-ledger.js';
 import type { UsageRadius } from './usage-recorder.js';
 import { recordUsage } from './usage-recorder.js';
 import { backfillHome, usageHomes } from './usage-backfill.js';
+import { usageArgs, usageBody, usageNoHome } from './usage-command.js';
 import { usageRows } from './usage-log.js';
-import { exportBlock, tablesBlock, usageReport } from './usage-report.js';
+import { usageReport } from './usage-report.js';
 import { runBackgroundShell, runShell } from './conversation-shell.js';
 
 export { NO_FILE };
@@ -704,41 +704,30 @@ export class Conversation {
   }
 
   // `/usage` body: `export` copies-day-model, `all` widens to every home,
-  // `days:N` / `since:` cut the rows at a wall clock. No timer, no sweeper.
+  // `days:N` / `since:` cut the rows at a wall clock. No timer, no sweeper. The words are
+  // the command's own home (src/assistant/usage-command.ts) — the same body the daemon's
+  // `usage` verb carries to a face, its sentences and tables one assembly.
   usageBlock(arg: string): string {
-    const words = arg.trim().split(/\s+/).filter(Boolean);
-    const wantExport = words.includes('export');
-    const wantAll = words.includes('all');
-    let cutoff: string | null = null;
-    for (const w of words) {
-      const d = w.match(/^days:(\d+)$/);
-      const s = w.match(/^since:(\d{4}-\d{2}-\d{2})$/);
-      if (d) cutoff = new Date(Date.now() - Number(d[1]) * 86400_000).toISOString();
-      else if (s) cutoff = new Date(`${s[1]}T00:00:00Z`).toISOString();
-    }
+    const args = usageArgs(arg);
     let root: Conversation = this;
     while (root.parent) root = root.parent;
     const dir = this.deps.sessionsDir();
-    if (!dir) return 'no usage home known yet';
+    if (!dir) return usageNoHome;
     const home = this.homes.get(root.sessionId);
-    if (!home && !wantAll) return 'no usage home known yet';
-    const homes = wantAll ? usageHomes(dir) : [home!];
+    if (!home && !args.all) return usageNoHome;
+    const homes = args.all ? usageHomes(dir) : [home!];
     for (const h of homes) backfillHome(h, dir);
     let rows = usageRows(homes);
-    if (cutoff) rows = rows.filter((r) => r.at >= cutoff!);
+    if (args.cutoff) rows = rows.filter((r) => r.at >= args.cutoff!);
     const view = usageReport(rows);
-    if (wantExport) return exportBlock(view);
     const mine = rows.filter((r) => r.sessionId === (this.subJournalId ?? this.sessionId));
-    const spent = this.usage ?? null;
-    const live = spent
-      ? `this session: ${spent.promptTokens} prompt + ${spent.completionTokens} completion tokens`
-      : 'this session: no tokens reported yet';
-    const rate = hitRate(mine);
-    const reading = this.contextReading();
-    return [
-      `${live}; cache hit rate ${rate === null ? 'no cache reported' : `${Math.round(rate * 100)}%`}; context ${reading.used} used`,
-      tablesBlock(view),
-    ].join('\n\n');
+    return usageBody({
+      view,
+      args,
+      spent: this.usage ?? null,
+      mine,
+      used: this.contextReading().used,
+    });
   }
   // The list as it stands for a save and for the notes' "said once" check: as the chat
   // last drew it while a port draws it; with none (a conversation kept loaded without a

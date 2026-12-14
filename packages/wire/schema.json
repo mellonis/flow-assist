@@ -5793,6 +5793,34 @@
       ],
       "type": "object"
     },
+    "UsageRequest": {
+      "additionalProperties": {},
+      "description": "`/usage [export|all|days:N|since:DATE]`: the session's token usage report, as the chat's own `/usage` draws it.",
+      "properties": {
+        "arg": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "usage",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
     "ViewRecord": {
       "additionalProperties": {},
       "description": "A block a tool asked the host to draw.",
@@ -5938,6 +5966,9 @@
         },
         {
           "$ref": "#/$defs/ExportSessionRequest"
+        },
+        {
+          "$ref": "#/$defs/UsageRequest"
         },
         {
           "$ref": "#/$defs/RenameRequest"

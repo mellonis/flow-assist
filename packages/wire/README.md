@@ -88,6 +88,16 @@ it. The reply carries the host's own note under `note` (`Exported this session t
 the host's own words on a plain `ok:false` + `error` — the existing file's sentence, or
 the failing thing's own.
 
+The `/usage` verb (`usage(id, arg?)`) answers the person's `/usage [export|all|days:N|
+since:DATE]` — the same report body the chat's own `/usage` draws, from one home with it
+(`src/assistant/usage-command.ts`): the live line over the day / session / model tables
+over the session's usage rows, or the day × model block alone under `export`. `arg` is
+what the person typed after `/usage`; with none it is the plain body. The reply carries
+the body as the LINES the chat draws under `lines` (the `pluginList` key) and whole under
+`value` — one text, two shapings, so a face's rows are the chat's note line for line.
+Read-only: it runs no turn and writes nothing, and every line of the answer is redacted
+at the door like every other reply.
+
 The `hello` reply carries the daemon's effective bindings beside its flip mark, under
 `keys`: every action the host and its plugins bind, to the binding ids the person's config
 resolves it to — the map the RUNNING host acts on. `keys` is `appliesOnRestart`, so the

@@ -1252,8 +1252,10 @@ export class SocketBrainClient implements BrainClient {
     return this.writeOp('note', { op: 'note', id, text });
   }
 
-  // The `/usage` body, answered by the brain: read-only. One request, one value,
-  // given up on in `waitMs` like every other op whose reply is data.
+  // The `/usage` body, answered by the brain: read-only. One request, one value. The
+  // reply carries the body as the lines a face draws (`lines`) and whole (`value`); this
+  // verb answers with the whole, and a reply that carries only the lines still answers —
+  // they are one text. Given up on in `waitMs` like every other op whose reply is data.
   usage(id: string, arg: string): Promise<string> {
     return new Promise<string>((resolve) => {
       const n = ++this.seq;
@@ -1269,7 +1271,10 @@ export class SocketBrainClient implements BrainClient {
       };
       this.pending.set(n, {
         body,
-        take: (got) => settled(typeof got.value === 'string' ? got.value : 'usage: unexpected answer'),
+        take: (got) => settled(
+          typeof got.value === 'string' ? got.value
+            : Array.isArray(got.lines) ? (got.lines as string[]).join('\n')
+              : 'usage: unexpected answer'),
         refused: (got) => settled(typeof got.error === 'string' ? got.error : 'usage: the daemon refused the request'),
         fail: (e) => settled(`usage: ${e.message}`),
         lost: () => settled('usage: the request was lost with the connection'),

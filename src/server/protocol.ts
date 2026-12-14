@@ -1158,6 +1158,11 @@ export interface BrainClient {
   // `/memory`'s listing, `/export`'s path). Display only, and the brain's to keep: it is
   // a row of the session as every note the host says is, never the person's words.
   note(id: string, text: string): Promise<WriteOutcome>;
+  // The `/usage` body, as the chat's `/usage` draws it: the live line over the report's
+  // three tables, `export` the day × model block alone, `all` / `days:N` / `since:DATE`
+  // widening and cutting the rows. Read-only. The words are one home
+  // (src/assistant/usage-command.ts); the daemon's wire reply carries the same body as
+  // its `lines` and whole.
   usage(id: string, arg: string): Promise<string>;
   // A plugin's news into a conversation: held to the turn's end while one runs, as the
   // live conversation's own `pluginNote` does, and said as a row after it.
