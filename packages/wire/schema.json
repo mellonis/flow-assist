@@ -986,6 +986,34 @@
       ],
       "type": "object"
     },
+    "CloseChildRequest": {
+      "additionalProperties": {},
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "node": {
+          "type": "string"
+        },
+        "op": {
+          "const": "closeChild",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "node"
+      ],
+      "type": "object"
+    },
     "CloseRequest": {
       "additionalProperties": {},
       "properties": {
@@ -1333,6 +1361,12 @@
           },
           "type": "array"
         },
+        "recentCwd": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "shellCwd": {
           "type": "string"
         }
@@ -1413,6 +1447,99 @@
         "op"
       ],
       "type": "object"
+    },
+    "FailedFileRow": {
+      "additionalProperties": {},
+      "description": "One file a loadedList answer never offered, and the errors that kept it out.",
+      "properties": {
+        "errors": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "line": {
+                "type": "number"
+              },
+              "message": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "line",
+              "message"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/FileSource"
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "source",
+        "errors"
+      ],
+      "type": "object"
+    },
+    "FileSource": {
+      "description": "Where a loaded skill or agent file was found: the project, the person, or a plugin.",
+      "oneOf": [
+        {
+          "additionalProperties": {},
+          "properties": {
+            "kind": {
+              "const": "project",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": {},
+          "properties": {
+            "kind": {
+              "const": "person",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": {},
+          "properties": {
+            "kind": {
+              "const": "plugin",
+              "type": "string"
+            },
+            "plugin": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "plugin"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "ForgetMemoryRequest": {
       "additionalProperties": {},
@@ -1539,6 +1666,29 @@
       "required": [
         "op",
         "id"
+      ],
+      "type": "object"
+    },
+    "ImageBrief": {
+      "additionalProperties": {},
+      "description": "What one [Image #N] token stands for: its file name and pixel size.",
+      "properties": {
+        "height": {
+          "type": "number"
+        },
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "width": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "n",
+        "name"
       ],
       "type": "object"
     },
@@ -1826,6 +1976,325 @@
       ],
       "type": "object"
     },
+    "LoadedAgentRow": {
+      "additionalProperties": {},
+      "description": "One agent file a conversation's model may start, with its standing against the person's trust record.",
+      "properties": {
+        "auto": {
+          "enum": [
+            "ask",
+            "reads",
+            "all"
+          ],
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "onAsk": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "do": {
+                "anyOf": [
+                  {
+                    "const": "decline",
+                    "type": "string"
+                  },
+                  {
+                    "const": "accept",
+                    "type": "string"
+                  },
+                  {
+                    "additionalProperties": {},
+                    "properties": {
+                      "answer": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "answer"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "match": {
+                "additionalProperties": {},
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "y/n",
+                      "question"
+                    ],
+                    "type": "string"
+                  },
+                  "pattern": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "match",
+              "do"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "params": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "optional": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "optional"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "path": {
+          "type": "string"
+        },
+        "skills": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/$defs/FileSource"
+        },
+        "standing": {
+          "enum": [
+            "recorded",
+            "unrecorded",
+            "changed"
+          ],
+          "type": "string"
+        },
+        "tools": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "writes": {
+          "anyOf": [
+            {
+              "enum": [
+                "allow",
+                "ask",
+                "deny"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "params",
+        "tools",
+        "skills",
+        "auto",
+        "writes",
+        "onAsk",
+        "body",
+        "path",
+        "source",
+        "hash",
+        "standing"
+      ],
+      "type": "object"
+    },
+    "LoadedListData": {
+      "additionalProperties": {},
+      "description": "What the named conversation's model may load: its skills and agents, each row's standing read at the moment of the ask.",
+      "properties": {
+        "agents": {
+          "additionalProperties": {},
+          "properties": {
+            "agents": {
+              "items": {
+                "$ref": "#/$defs/LoadedAgentRow"
+              },
+              "type": "array"
+            },
+            "errors": {
+              "items": {
+                "additionalProperties": {},
+                "properties": {
+                  "line": {
+                    "type": "number"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "line",
+                  "message"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "failed": {
+              "items": {
+                "$ref": "#/$defs/FailedFileRow"
+              },
+              "type": "array"
+            },
+            "personDir": {
+              "type": "string"
+            },
+            "projectDir": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectRead": {
+              "type": "boolean"
+            },
+            "shadowed": {
+              "items": {
+                "$ref": "#/$defs/LoadedAgentRow"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "agents",
+            "shadowed",
+            "failed",
+            "errors",
+            "projectRead",
+            "projectDir",
+            "personDir"
+          ],
+          "type": "object"
+        },
+        "skills": {
+          "additionalProperties": {},
+          "properties": {
+            "errors": {
+              "items": {
+                "additionalProperties": {},
+                "properties": {
+                  "line": {
+                    "type": "number"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "line",
+                  "message"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "failed": {
+              "items": {
+                "$ref": "#/$defs/FailedFileRow"
+              },
+              "type": "array"
+            },
+            "personDir": {
+              "type": "string"
+            },
+            "projectDir": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectRead": {
+              "type": "boolean"
+            },
+            "shadowed": {
+              "items": {
+                "$ref": "#/$defs/LoadedSkillRow"
+              },
+              "type": "array"
+            },
+            "skills": {
+              "items": {
+                "$ref": "#/$defs/LoadedSkillRow"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "skills",
+            "shadowed",
+            "failed",
+            "errors",
+            "projectRead",
+            "projectDir",
+            "personDir"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "skills",
+        "agents"
+      ],
+      "type": "object"
+    },
     "LoadedListRequest": {
       "additionalProperties": {},
       "properties": {
@@ -1847,6 +2316,82 @@
       "required": [
         "op",
         "id"
+      ],
+      "type": "object"
+    },
+    "LoadedSkillRow": {
+      "additionalProperties": {},
+      "description": "One skill a conversation's model may load, with its standing against the person's trust record.",
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "number"
+        },
+        "description": {
+          "type": "string"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "files": {
+          "type": "number"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "path": {
+          "type": "string"
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shadowed": {
+          "type": "boolean"
+        },
+        "source": {
+          "$ref": "#/$defs/FileSource"
+        },
+        "standing": {
+          "enum": [
+            "recorded",
+            "unrecorded",
+            "changed"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "body",
+        "path",
+        "dir",
+        "source",
+        "notes",
+        "hash",
+        "files",
+        "bytes",
+        "plugin",
+        "shadowed",
+        "standing"
       ],
       "type": "object"
     },
@@ -2204,6 +2749,9 @@
             "type": "string"
           },
           "type": "object"
+        },
+        "list": {
+          "$ref": "#/$defs/LoadedListData"
         },
         "live": {
           "items": {
@@ -2890,8 +3438,28 @@
     },
     "QueuedData": {
       "additionalProperties": {},
-      "description": "A message the person sent while something ran, whether it was held to the turn end, and whether it names an image.",
+      "description": "A message queued while something ran: who wrote it (absent is the person), whether ⇥ held it to the turn's end, and whether it names an image.",
       "properties": {
+        "by": {
+          "anyOf": [
+            {
+              "const": "model",
+              "type": "string"
+            },
+            {
+              "additionalProperties": {},
+              "properties": {
+                "sibling": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sibling"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "hold": {
           "type": "boolean"
         },
@@ -4188,6 +4756,12 @@
         "emptyAnswer": {
           "type": "boolean"
         },
+        "imageBriefs": {
+          "items": {
+            "$ref": "#/$defs/ImageBrief"
+          },
+          "type": "array"
+        },
         "images": {
           "items": {
             "type": "number"
@@ -4297,6 +4871,12 @@
         "queued": {
           "items": {
             "$ref": "#/$defs/QueuedData"
+          },
+          "type": "array"
+        },
+        "recentCwd": {
+          "items": {
+            "type": "string"
           },
           "type": "array"
         },
@@ -5181,6 +5761,9 @@
         },
         {
           "$ref": "#/$defs/StopChildRequest"
+        },
+        {
+          "$ref": "#/$defs/CloseChildRequest"
         },
         {
           "$ref": "#/$defs/MemoryRequest"

@@ -20,6 +20,19 @@ Inside a dialect the wire only grows: new ops and new optional properties are ad
 removing or renaming a property, changing a type, tightening `required`, or shrinking an
 `enum` is breaking.
 
+Three shapes the daemon already speaks are now declared — the `closeChild` request (the
+close beside `stopChild`: one child's subtree ends, its `node` always a child's key),
+`OkReply.list` (the `loadedList` answer's rows, as the finders send them), and
+`SnapData.recentCwd` (the shell's recent directories, what `/cd` completes against).
+Declaring the snapshot's truth also declares three keys its producer already sends and the
+contract did not name: `SnapData.imageBriefs` (what each `[Image #N]` stands for),
+`QueuedData.by` (who wrote the line, when not the person) and `EngineState.recentCwd` (the
+same recents beside the engine reply's `shellCwd`). They all crossed the socket before the
+contract named them; a consumer built from the artifact now sees them, and no frame
+changed. The artifact feeds the web's vendored copy
+(`flow-assist-web/wire`): a re-vendor runs `bun run gen` in that tree's `wire/src/gen.ts` —
+there exactly as here, schema-generated and never hand-edited.
+
 The answer verbs (`answerConfirm`, `answerAsk`, `setQuestion`, `answerQuestion`,
 `stepParentAsk`) carry the ask's fate under a reply's `outcome`: `applied`, `stale` (first
 submit wins) or `refused` in its own words. `markRead` moves a session's `done` to `idle`,

@@ -31,7 +31,7 @@ const conversation = {
   title: 'A conversation',
   status: 'working',
   tree: [{ key: 'n1', label: 'task', kind: 'task', depth: 0, status: 'working', latest: 'read_file', startedAt: 1, until: null, below: 0, shell: { id: 'j1', command: 'bun test', state: 'running', running: true, ms: 10, lines: 2 } }],
-  queue: [{ text: 'next', hold: true }, { text: 'with an image', hold: false, image: true }],
+  queue: [{ text: 'next', hold: true }, { text: 'with an image', hold: false, image: true }, { text: 'check the logs', by: 'model' }, { text: 'the diff is clean', by: { sibling: 'review' } }],
   ask,
   snap: {
     version: 3,
@@ -39,13 +39,19 @@ const conversation = {
     activity: { label: '⚙ read_file(…)', phase: 'thinking', verb: 'Reading', toolCount: 1, turnTokens: 42 },
     pendingConfirm: null,
     pendingQuestion: null,
-    queued: [{ text: 'next', hold: true }, { text: 'with an image', image: true }],
+    queued: [{ text: 'next', hold: true }, { text: 'with an image', image: true }, { text: 'check the logs', by: 'model' }, { text: 'the diff is clean', by: { sibling: 'review' } }],
     autoMode: 'ask',
     continueOffer: false,
     emptyAnswer: false,
     plan: [{ id: 't1', text: 'write the test', status: 'pending' }],
     prompts: ['a question', '/notes open'],
     shellCwd: '/project',
+    // Where the shell has been this session, newest first — what `/cd` completes against.
+    recentCwd: ['/project/sub', '/project'],
+    images: [1, 2],
+    // What each `[Image #N]` token stands for: the newest names and sizes, the same
+    // order and window as `images`.
+    imageBriefs: [{ n: 1, name: 'shot.png', width: 640, height: 480 }, { n: 2, name: 'plain.png' }],
   },
 };
 
@@ -132,6 +138,7 @@ const requests: Record<string, Record<string, unknown>> = {
   tellChild: { n: 69, op: 'tellChild', id: 's1', node: 'n1', text: 'also check the tests' },
   stopChild: { n: 70, op: 'stopChild', id: 's1', node: 'n1' },
   'stopChild/all': { n: 71, op: 'stopChild', id: 's1', node: null },
+  closeChild: { n: 75, op: 'closeChild', id: 's1', node: 'n1' },
   memory: { n: 72, op: 'memory', id: 's1' },
   forgetMemory: { n: 73, op: 'forgetMemory', id: 's1', facts: [{ scope: 'project', id: 'f1' }] },
   acceptMemory: { n: 74, op: 'acceptMemory', id: 's1', facts: [{ scope: 'global', id: 'f2', hash: 'abc' }] },
@@ -182,6 +189,30 @@ const replies: Record<string, Record<string, unknown>> = {
   startChild: { n: 67, ok: true, node: 'n1' },
   children: { n: 68, ok: true, children: { running: [{ node: 'n1', label: 'review', kind: 'subagent', status: 'working' }], ended: [{ label: 'earlier', kind: 'task', outcome: 'answer' }], endedShells: [{ id: 'sh-2', command: 'echo bye', state: 'exited 5', running: false, ms: 300, lines: 1 }] } },
   memory: { n: 72, ok: true, memory: { global: [{ scope: 'global', id: 'f1', text: 'likes tea' }], project: [], projectLabel: '~/p/app' } },
+  loadedList: {
+    n: 87,
+    ok: true,
+    list: {
+      skills: {
+        skills: [{ id: 'notes/review', name: 'review', description: 'Review a diff', body: 'Read the diff.\n', path: '/plugins/notes/skills/review/SKILL.md', dir: '/plugins/notes/skills/review', source: { kind: 'plugin', plugin: 'notes' }, notes: ['extra key'], hash: 'abc', files: 2, bytes: 640, plugin: 'notes', shadowed: false, standing: 'recorded' }],
+        shadowed: [],
+        failed: [{ id: 'broken', path: '/p/.flow-assist/skills/broken/SKILL.md', source: { kind: 'project' }, errors: [{ path: '/p/.flow-assist/skills/broken/SKILL.md', line: 1, message: 'description is required' }] }],
+        errors: [{ path: '/p/.flow-assist/skills/broken/SKILL.md', line: 1, message: 'description is required' }],
+        projectRead: true,
+        projectDir: '/p/.flow-assist/skills',
+        personDir: '/state/skills',
+      },
+      agents: {
+        agents: [{ id: 'nightly', name: 'nightly', description: 'The nightly tidy', params: [{ name: 'scope', optional: false }], tools: ['shell'], skills: ['review'], auto: 'reads', model: 'fast', writes: 'ask', onAsk: [{ match: { tool: 'run_command', kind: 'y/n', pattern: 'rm .*' }, do: 'decline' }, { match: { kind: 'question' }, do: { answer: 'tidying {{scope}}' } }], body: 'Tidy {{scope}}.\n', path: '/state/agents/nightly.md', source: { kind: 'person' }, hash: 'def', standing: 'unrecorded' }],
+        shadowed: [],
+        failed: [],
+        errors: [],
+        projectRead: true,
+        projectDir: '/p/.flow-assist/agents',
+        personDir: '/state/agents',
+      },
+    },
+  },
   attachImage: { n: 77, ok: true, image: 1 },
   hello: { n: 88, ok: true, flip: 1 },
   'hello/keys': { n: 88, ok: true, flip: 1, keys: { chatFocus: ['ctrl+]'], board: ['b'] } },
@@ -200,6 +231,7 @@ const replies: Record<string, Record<string, unknown>> = {
       queue: ['next'],
       autoMode: 'reads',
       shellCwd: '/project',
+      recentCwd: ['/project/sub', '/project'],
     },
   },
 };
@@ -330,6 +362,37 @@ test("the hello reply grows the daemon's effective bindings beside the flip mark
   if (carried.success) expect(carried.data as unknown).toEqual(replies['hello/keys']);
 });
 
+test("the shapes the daemon already speaks are declared: closeChild, the loadedList reply and the snapshot's own keys", () => {
+  // `closeChild` dispatches beside `stopChild` and has always crossed the socket; the
+  // union names it now. Its `node` is a child's key ALWAYS — a stop's null means "every
+  // child", a close has no such thing — and the artifact says so in its required keys.
+  expect(WireRequest.safeParse({ op: 'closeChild', id: 's1', node: null }).success).toBe(false);
+  const document = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as {
+    $defs: Record<string, { required?: string[]; properties?: Record<string, unknown> }>;
+  };
+  expect(document.$defs.CloseChildRequest!.required!.slice().sort()).toEqual(['id', 'node', 'op']);
+  // The `loadedList` answer's list is the finders' reading whole, so the artifact lists
+  // every row key the producer sends — a generated client's rows are the daemon's rows.
+  expect(document.$defs.OkReply!.properties).toHaveProperty('list');
+  expect(Object.keys(document.$defs.LoadedListData!.properties!).sort()).toEqual(['agents', 'skills']);
+  expect(document.$defs.LoadedSkillRow!.required!.slice().sort()).toEqual(
+    ['body', 'bytes', 'description', 'dir', 'files', 'hash', 'id', 'name', 'notes', 'path', 'plugin', 'shadowed', 'source', 'standing'].sort());
+  expect(Object.keys(document.$defs.LoadedAgentRow!.properties!).sort()).toEqual(
+    ['auto', 'body', 'description', 'hash', 'id', 'model', 'name', 'onAsk', 'params', 'path', 'skills', 'source', 'standing', 'tools', 'writes']);
+  expect(document.$defs.LoadedAgentRow!.required!.slice().sort()).toEqual(
+    ['auto', 'body', 'description', 'hash', 'id', 'name', 'onAsk', 'params', 'path', 'skills', 'source', 'standing', 'tools', 'writes'].sort());
+  // The snapshot's recents ride beside `shellCwd`: what `/cd` completes against.
+  expect(document.$defs.SnapData!.required ?? []).not.toContain('recentCwd');
+  expect(document.$defs.SnapData!.properties).toHaveProperty('recentCwd');
+  expect(document.$defs.SnapData!.properties!.recentCwd).toMatchObject({ type: 'array', items: { type: 'string' } });
+  // Declaring the snapshot's truth surfaces the keys its producer already sends beside
+  // that one — the image briefs of `images`, who wrote a queued line, and the engine
+  // reply's own recents (`EngineState`): each was on the socket and in no declaration.
+  expect(document.$defs.SnapData!.properties).toHaveProperty('imageBriefs');
+  expect(document.$defs.QueuedData!.properties).toHaveProperty('by');
+  expect(document.$defs.EngineState!.properties).toHaveProperty('recentCwd');
+});
+
 test("a terminal !! upload requires the run's result; a client that cannot say how it ended is refused", () => {
   const base = { recording: 'hi\n', argv: ['echo hi'] };
   expect(WireRequest.safeParse({ op: 'recordInteractive', id: 's1', record: { ...base, result: { code: 0 } } }).success).toBe(true);
@@ -370,8 +433,8 @@ test("the engine state the wire carries names no environment, and the plan's sta
     $defs: { EngineState: { properties: Record<string, unknown> }; TodoItem: { properties: { status: { enum: string[] } } } };
   };
   // *The* env-free pin at the schema level: the state a status line may read carries the
-  // shell's directory, never its environment, under any spelling.
-  expect(Object.keys(document.$defs.EngineState.properties).sort()).toEqual(['autoMode', 'plan', 'prompts', 'queue', 'shellCwd']);
+  // shell's directory and where it has been, never its environment, under any spelling.
+  expect(Object.keys(document.$defs.EngineState.properties).sort()).toEqual(['autoMode', 'plan', 'prompts', 'queue', 'recentCwd', 'shellCwd']);
   expect(Object.keys(document.$defs.EngineState.properties).some((k) => /env/i.test(k))).toBe(false);
   expect(document.$defs.TodoItem.properties.status.enum).toEqual(['pending', 'in_progress', 'done']);
 });

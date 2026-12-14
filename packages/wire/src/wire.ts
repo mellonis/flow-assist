@@ -54,7 +54,11 @@ const QueuedData = z.looseObject({
   // keeps the lines behind it waiting (`queueWait`), so a screen draws the boundary
   // without the conversation's images map.
   image: z.boolean().optional(),
-}).meta({ id: 'QueuedData', description: 'A message the person sent while something ran, whether it was held to the turn end, and whether it names an image.' });
+  // Who wrote the queued line — the model of the conversation that started the child, or
+  // a sibling child (whose `{ sibling }` carries its label); absent is the person's own
+  // line. A line another agent wrote never draws as the person's typed text.
+  by: z.union([z.literal('model'), z.looseObject({ sibling: z.string() })]).optional(),
+}).meta({ id: 'QueuedData', description: "A message queued while something ran: who wrote it (absent is the person), whether ⇥ held it to the turn's end, and whether it names an image." });
 
 // An ask's identity: the smallest thing a client can present back after losing its turn.
 // `at` is when the ask parked, `askId` is opaque and unique across a brain's restarts.
@@ -231,6 +235,15 @@ const ChildDraw = z.looseObject({
   closeReason: z.enum(['clear', 'park', 'exit', 'parent']).optional(),
 }).meta({ id: 'ChildDraw', description: "One live child's screen: its node, its path, its rows and the ask that reaches the person from it." });
 
+// What one `[Image #N]` token stands for: the file's name and pixel size, beside the
+// number the transcript names it by. The size rides only when the ref has one.
+const ImageBrief = z.looseObject({
+  n: z.number(),
+  name: z.string(),
+  width: z.number().optional(),
+  height: z.number().optional(),
+}).meta({ id: 'ImageBrief', description: 'What one [Image #N] token stands for: its file name and pixel size.' });
+
 const SnapData = z.looseObject({
   version: z.number(),
   busy: z.enum(['turn', 'shell', 'interactive', 'command']).nullable(),
@@ -250,6 +263,10 @@ const SnapData = z.looseObject({
   promises: z.array(z.looseObject({ source: z.string() })).optional(),
   prompts: z.array(z.string()).optional(),
   shellCwd: z.string().optional(),
+  // Where the shell has been this session, newest first — what `/cd` completes against
+  // (`ShellState.recents`). Absent in a snapshot an older brain answers with: no
+  // recents are offered.
+  recentCwd: z.array(z.string()).optional(),
   // The directory the shell captured at creation (the app's own start), beside the one it
   // ended up in (`shellCwd`).
   shellStart: z.string().optional(),
@@ -273,6 +290,10 @@ const SnapData = z.looseObject({
   usage: TokenUsageShape.nullable().optional(),
   segmentStartedAt: z.number().optional(),
   images: z.array(z.number()).optional(),
+  // What each `[Image #N]` token stands for — its file's name and pixel size — the same
+  // order and window as `images`. Absent is a snapshot from an older brain, never one a
+  // screen fills in.
+  imageBriefs: z.array(ImageBrief).optional(),
   btwPending: z.number().optional(),
   btwDialog: z.looseObject({
     btwId: z.string(),
@@ -321,6 +342,9 @@ const EngineState = z.looseObject({
   queue: z.array(z.string()),
   autoMode: z.enum(['ask', 'reads', 'all']),
   shellCwd: z.string(),
+  // Where the shell has been this session, newest first — the same recents the snapshot
+  // carries beside `shellCwd`, what `/cd` completes against.
+  recentCwd: z.array(z.string()).optional(),
 }).meta({ id: 'EngineState', description: "A conversation's plan, prompt history, queue, auto mode and shell cwd." });
 
 // How full the model's context is, as `/context` draws it: the reading the brain makes
@@ -796,6 +820,103 @@ const MemoryData = z.looseObject({
   projectLabel: z.string(),
 }).meta({ id: 'MemoryData', description: "The person's memory as /memory reads it." });
 
+// What the named conversation's model may load, as the `loadedList` answer carries it
+// under `list`: the skills and agents its own prompt build lists — the finders' reading,
+// whole — each row with its standing against the person's trust record. One row per
+// place a file is found: `skills`/`agents` are the offered rows, their `shadowed` twins
+// the rows a same-named project entry covers, `failed` the files that were never offered
+// and the errors that kept them out.
+// Where a loaded row's file was found: the project's tree, the person's own directory,
+// or a plugin's (`plugin` names which).
+const FileSource = z.discriminatedUnion('kind', [
+  z.looseObject({ kind: z.literal('project') }),
+  z.looseObject({ kind: z.literal('person') }),
+  z.looseObject({ kind: z.literal('plugin'), plugin: z.string() }),
+]).meta({ id: 'FileSource', description: 'Where a loaded skill or agent file was found: the project, the person, or a plugin.' });
+
+// One file a `loadedList` answer never offered: its id and path, where it was looked for,
+// and the errors — each naming the file and the 1-based line it stands on.
+const FailedFileRow = z.looseObject({
+  id: z.string(),
+  path: z.string(),
+  source: FileSource,
+  errors: z.array(z.looseObject({ path: z.string(), line: z.number(), message: z.string() })),
+}).meta({ id: 'FailedFileRow', description: 'One file a loadedList answer never offered, and the errors that kept it out.' });
+
+// One skill row of a `loadedList` answer: what `SKILL.md` holds (`name` and `description`
+// from its header, the body as the model reads it, `notes` the header keys that were read
+// and ignored) beside the finding (its path and directory), the directory's hash and
+// size, and the row's standing — `recorded` (started by the person with this content; a
+// plugin's always), `changed` (a record under other content), `unrecorded` (never
+// started by the person).
+const LoadedSkillRow = z.looseObject({
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  body: z.string(),
+  path: z.string(),
+  dir: z.string(),
+  source: FileSource,
+  notes: z.array(z.string()),
+  hash: z.string(),
+  files: z.number(),
+  bytes: z.number(),
+  plugin: z.string().nullable(),
+  shadowed: z.boolean(),
+  standing: z.enum(['recorded', 'unrecorded', 'changed']),
+}).meta({ id: 'LoadedSkillRow', description: "One skill a conversation's model may load, with its standing against the person's trust record." });
+
+// One agent row of a `loadedList` answer: the file's header read (its parameters, tool
+// groups, preloaded skills, the run's model and writes, its reaction rules) beside its
+// body and its standing. `tools`/`writes` are null when the header omits the key; `model`
+// is absent then. A rule's `kind` names what it may answer — never `settings` (the reader
+// refuses such a file before it can be a row).
+const LoadedAgentRow = z.looseObject({
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  params: z.array(z.looseObject({ name: z.string(), optional: z.boolean() })),
+  tools: z.array(z.string()).nullable(),
+  skills: z.array(z.string()),
+  auto: z.enum(['ask', 'reads', 'all']),
+  model: z.string().optional(),
+  writes: z.enum(['allow', 'ask', 'deny']).nullable(),
+  onAsk: z.array(z.looseObject({
+    match: z.looseObject({
+      tool: z.string().optional(),
+      kind: z.enum(['y/n', 'question']).optional(),
+      pattern: z.string().optional(),
+    }),
+    do: z.union([z.literal('decline'), z.literal('accept'), z.looseObject({ answer: z.string() })]),
+  })),
+  body: z.string(),
+  path: z.string(),
+  source: FileSource,
+  hash: z.string(),
+  standing: z.enum(['recorded', 'unrecorded', 'changed']),
+}).meta({ id: 'LoadedAgentRow', description: "One agent file a conversation's model may start, with its standing against the person's trust record." });
+
+const LoadedListData = z.looseObject({
+  skills: z.looseObject({
+    skills: z.array(LoadedSkillRow),
+    shadowed: z.array(LoadedSkillRow),
+    failed: z.array(FailedFileRow),
+    errors: z.array(z.looseObject({ path: z.string(), line: z.number(), message: z.string() })),
+    projectRead: z.boolean(),
+    projectDir: z.string().nullable(),
+    personDir: z.string(),
+  }),
+  agents: z.looseObject({
+    agents: z.array(LoadedAgentRow),
+    shadowed: z.array(LoadedAgentRow),
+    failed: z.array(FailedFileRow),
+    errors: z.array(z.looseObject({ path: z.string(), line: z.number(), message: z.string() })),
+    projectRead: z.boolean(),
+    projectDir: z.string().nullable(),
+    personDir: z.string(),
+  }),
+}).meta({ id: 'LoadedListData', description: "What the named conversation's model may load: its skills and agents, each row's standing read at the moment of the ask." });
+
 // Where `/cd` sends the brain's shell: the default, the previous directory, or one the
 // client resolved and checked. The answer names the directory the brain holds then.
 const CdTarget = z.union([
@@ -836,6 +957,10 @@ const StartChildRequest = request({ op: z.literal('startChild'), id: z.string(),
 const ChildrenRequest = request({ op: z.literal('children'), id: z.string() }).meta({ id: 'ChildrenRequest' });
 const TellChildRequest = request({ op: z.literal('tellChild'), id: z.string(), node: z.string(), text: z.string() }).meta({ id: 'TellChildRequest' });
 const StopChildRequest = request({ op: z.literal('stopChild'), id: z.string(), node: z.string().nullable() }).meta({ id: 'StopChildRequest' });
+// The close beside a stop: one child's subtree ENDS. `node` names the child — there is no
+// "every child" the way a stop's null is — and a subtree that still works is refused in
+// the close's own words. Its verdict is the plain `[ok|refused]` the stop's is.
+const CloseChildRequest = request({ op: z.literal('closeChild'), id: z.string(), node: z.string() }).meta({ id: 'CloseChildRequest' });
 const MemoryRequest = request({ op: z.literal('memory'), id: z.string() }).meta({ id: 'MemoryRequest' });
 const ForgetMemoryRequest = request({ op: z.literal('forgetMemory'), id: z.string(), facts: z.array(z.looseObject({ scope: z.enum(['global', 'project']), id: z.string() })) }).meta({ id: 'ForgetMemoryRequest' });
 const AcceptMemoryRequest = request({ op: z.literal('acceptMemory'), id: z.string(), facts: z.array(z.looseObject({ scope: z.enum(['global', 'project']), id: z.string(), hash: z.string() })) }).meta({ id: 'AcceptMemoryRequest' });
@@ -870,7 +995,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   EngineRequest, ContextRequest, SetModelRequest, SetEffortRequest, SetAutoModeRequest, HoldQueueRequest, ReleaseQueueRequest, PushPromptRequest,
   TakeBackLastRequest, RestoreQueueRequest,
   ShellRequest, JobsRequest, JobOutputRequest, KillJobRequest, ShellEnvRequest, InteractiveStartRequest, RecordInteractiveRequest, InteractiveAbortRequest,
-  OpenSessionRequest, ShowRequest, CompactRequest, BtwRequest, SetCwdRequest, StartChildRequest, ChildrenRequest, TellChildRequest, StopChildRequest,
+  OpenSessionRequest, ShowRequest, CompactRequest, BtwRequest, SetCwdRequest, StartChildRequest, ChildrenRequest, TellChildRequest, StopChildRequest, CloseChildRequest,
   MemoryRequest, ForgetMemoryRequest, AcceptMemoryRequest, NoteRequest, PluginNoteRequest, RetireRequest, AnswerSeenRequest, SetDraftRequest, AttachImageRequest,
   HelloRequest, ReloadRequest, PluginCallRequest,
 ]).meta({ id: 'WireRequest', description: 'One request: a verb and its arguments, matched to its reply by `n`.' });
@@ -918,6 +1043,9 @@ const OkReply = z.looseObject({
   // The children a conversation runs, and the person's memory as `/memory` reads it.
   children: ChildrenData.optional(),
   memory: MemoryData.optional(),
+  // `loadedList`'s answer: the skills and agents the named conversation's model may load,
+  // as the finders read them at the moment of the ask.
+  list: LoadedListData.optional(),
   // The token an attachment got.
   image: z.number().optional(),
   // The flip's greeting: 1 from a daemon that carries the client's verbs.
