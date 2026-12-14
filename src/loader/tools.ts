@@ -258,6 +258,16 @@ export function toolRegistryRevision(): number {
   return revision;
 }
 
+// A test starts with no assembled registry: the singleton is the agent loop's dispatch
+// seam, and one a closed app left behind keeps its tools and services alive in the
+// shared module registry for every later test of the same process. The moment between
+// tests drops it (helpers/preload-hooks.ts); the revision keeps counting, so a turn that
+// compared it before still reads a later assembly as movement.
+export function resetToolRegistryForTests(): void {
+  currentRegistry = null;
+  refreshCurrent = null;
+}
+
 // `held` — the bare names the last assembly handed out, each with the group that holds it.
 // `withheld` — plugins whose tools are left out.
 function assemble(input: AssembledToolRegistryInput, warn: (line: string) => void, held: Map<string, string>, withheld: ReadonlySet<string> = new Set()): Assembled {

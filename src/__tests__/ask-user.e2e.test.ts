@@ -10,7 +10,7 @@ import { loadPlugins } from '../loader/build';
 import { assembleToolRegistry } from '../loader/tools';
 import { renderApp } from '../runtime/app';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../views/modals';
-import { ScriptedModel, bootApp, settle as settleUi } from './helpers/scripted';
+import { ScriptedModel, bootApp, settle as settleUi, trackApp } from './helpers/scripted';
 import { listTree } from './helpers/session-files';
 import { localBrainRig } from './helpers/local-rig.ts';
 
@@ -63,7 +63,7 @@ test.each([[110, 40, 'full'], [100, 22, 'full'], [100, 22, 'panel']] as const)('
   const plugins = await loadPlugins({ config, repo, renders: renders as any });
   const tools = assembleToolRegistry({ plugins, config, repo });
   const backend = new TestBackend(cols, rows);
-  const handle = await renderApp(backend, { plugins, config, tools, onExit: () => {}, brainClient: localBrainRig(config).factory });
+  const handle = trackApp(await renderApp(backend, { plugins, config, tools, onExit: () => {}, brainClient: localBrainRig(config).factory }));
   await settle();
 
   backend.press({ name: 'F', shift: true });

@@ -12,6 +12,7 @@ import { TestBackend, flush } from '@flowtty/core/testing';
 import { renderApp } from '../runtime/app';
 import { HOST_API } from '../version';
 import { localBrainRig } from './helpers/local-rig.ts';
+import { trackApp } from './helpers/scripted';
 
 test('host is tracker-agnostic and loads a plugin-delivered tool', async () => {
   const root = mkdtempSync(join(tmpdir(), 'fa-host-'));
@@ -61,7 +62,7 @@ test('host is tracker-agnostic and loads a plugin-delivered tool', async () => {
 
 test('renderApp mounts an empty shell (no plugins) without throwing', async () => {
   const backend = new TestBackend(80, 24);
-  const handle = await renderApp(backend, { plugins: [], config: {}, onExit: () => {}, brainClient: localBrainRig({}).factory });
+  const handle = trackApp(await renderApp(backend, { plugins: [], config: {}, onExit: () => {}, brainClient: localBrainRig({}).factory }));
   expect(handle).toBeTruthy();
   await flush();
   handle.unmount();
@@ -110,7 +111,7 @@ test('renderApp wires an enabled plugin: setup runs before mount, plugin service
     expect(plugins.some((p) => p.name === 'demo')).toBe(true);
 
     const backend = new TestBackend(80, 24);
-    const handle = await renderApp(backend, { plugins, config, onExit: () => {}, brainClient: localBrainRig(config).factory });
+    const handle = trackApp(await renderApp(backend, { plugins, config, onExit: () => {}, brainClient: localBrainRig(config).factory }));
     await flush();
     handle.unmount();
 
@@ -136,7 +137,7 @@ test('command line: ESC-only close, buffer clear, and up/down history', async ()
   const config: Record<string, unknown> = {};
   const plugins: Plugin[] = [];
   const backend = new TestBackend(80, 24);
-  const handle = await renderApp(backend, { plugins, config, onExit: () => {}, brainClient: localBrainRig(config).factory });
+  const handle = trackApp(await renderApp(backend, { plugins, config, onExit: () => {}, brainClient: localBrainRig(config).factory }));
   await flush();
 
   // 1. `:` opens; after typing, a second `:` must NOT close the line.

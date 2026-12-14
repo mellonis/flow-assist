@@ -400,6 +400,25 @@ setSecretsEnv(testEnv);
 // frame of the run (the very sentence above).
 export const restoreSecretsEnv = (): void => setSecretsEnv(testEnv);
 
+// An app a fixture mounts itself (`renderApp` outside `bootApp`) is closed between tests
+// exactly like a bootApp's handle: the app unmounted, the in-process brains it served
+// closed, the pristine fetch back. It is closed whether or not the test remembers — the
+// moment between tests drains what is tracked (helpers/disposal.ts) — and a test may
+// still unmount at its own end; the close is one-way.
+export const trackApp = <T extends { unmount(): void }>(app: T): T => {
+  let closed = false;
+  trackDisposable({
+    close: () => {
+      if (closed) return;
+      closed = true;
+      closeLocalBrainsForTests();
+      app.unmount();
+      restoreFetch();
+    },
+  });
+  return app;
+};
+
 export async function bootApp(model: ScriptedModel, cols = 100, rows = 28, guests?: (make: Make) => Plugin[], extra: Record<string, unknown> = {}, opts: { toastMs?: number; scheme?: 'light' | 'dark' | 'unknown'; clipboardImage?: () => ClipboardImage; pluginsNote?: string; interactive?: InteractiveDeps; chatMode?: 'panel' | 'full' | null; backend?: TestBackend; remote?: { manifest: Record<string, unknown>; transport: RestartingTransport }; startDir?: string; frameMeter?: FrameMeter; late?: boolean; untrusted?: import('../../loader/trust.ts').Untrusted[]; trustNotes?: string[]; dirs?: { available: string; enabled: string }; trustFile?: string; role?: 'brain' | 'client'; brainClient?: (local: import('../../server/protocol.ts').BrainClient) => import('../../server/protocol.ts').BrainClient; settingsOwner?: 'client' | 'brain' } = {}) {
   process.env.LLM_TOKEN = '^scripted-llm-token';
   model.install();

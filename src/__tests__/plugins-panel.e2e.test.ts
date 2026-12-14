@@ -9,7 +9,7 @@ import path from 'node:path';
 import { TestBackend } from '@flowtty/core/testing';
 import { askClock } from '../assistant/child-ask-guard';
 import type { BrainClient, DaemonReport } from '../server/protocol';
-import { ScriptedModel, bootApp, firstUser, settle, settleUntil as settleUntilShared } from './helpers/scripted';
+import { ScriptedModel, bootApp, firstUser, settle, settleUntil as settleUntilShared, trackApp } from './helpers/scripted';
 import { fakeRemote } from './helpers/remote-fake';
 import { localBrainRig } from './helpers/local-rig.ts';
 import { FLOWTTY_VERSION, HOST_API } from '../version';
@@ -616,7 +616,7 @@ test(':plugins works without the assistant plugin: the runtime owns it', async (
   const plugins = [...loaded.filter((p) => p.name !== 'assistant'), guest];
   const tools = assembleToolRegistry({ plugins, config, repo });
   const backend = new TestBackend(120, 30);
-  const app = await renderApp(backend, { plugins, config, tools, onExit: () => {}, brainClient: localBrainRig(config).factory });
+  const app = trackApp(await renderApp(backend, { plugins, config, tools, onExit: () => {}, brainClient: localBrainRig(config).factory }));
   await settle();
   const ui = { backend };
   for (const k of [':', 'p', 'l', 'u', 'g', 'i', 'n', 's', 'return']) { backend.press({ name: k }); await settle(); }

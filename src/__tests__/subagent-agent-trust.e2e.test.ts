@@ -52,6 +52,35 @@ async function chat(opts: { guests?: (make: any) => unknown[] } = {}) {
   return { root, model, ui, agents: path.join(root, '.flow-assist', 'agents') };
 }
 
+// The TUI's record at the start is the STARTED object's — the ask's bytes, one read pair
+// (the law line at `recordAgentStart`): a file that moves under the question starts the
+// content the person was asked about, and the file's NEW bytes stand unrecorded until
+// somebody is asked for them. The pin reads the record through `agentTrusted`, which is
+// built to see exactly this (recorded = the object's hash, moved = not).
+test('the TUI record is the started object’s: a file moved under the ask stands unrecorded', async () => {
+  const { agents, model, ui } = await chat();
+  const child = model.when((req) => firstUser(req).includes('MOVED-A'));
+  child.script([{ text: 'one' }], [{ text: 'two' }]);
+  const file = path.join(agents, 'job.md');
+  write(file, doc('params: ticket\ntools: notes\n', 'MOVED-A {{ticket}}', 'Does the job'));
+  const asked = agentAt(file);
+  await ask(ui, '/subagent @job T-1');
+  await settleUntil(() => frameOf(ui).includes('(y/n)'));
+  expect(frameOf(ui)).toContain('@job is a project file you have not started');
+  // The file moves while the question stands: the person agreed to the bytes above.
+  write(file, doc('params: ticket\ntools: notes\n', 'MOVED-B {{ticket}}', 'Some other job'));
+  const moved = agentAt(file);
+  expect(moved.hash).not.toBe(asked.hash);
+  await ui.press('y');
+  // What started is what was asked about…
+  await settleUntil(() => child.requests.length === 1);
+  expect(firstUser(child.requests[0]!)).toBe('MOVED-A T-1');
+  // …and what is recorded is what started: the asked bytes stand recorded and the
+  // file's new bytes stand unrecorded — a next start of this file asks again.
+  expect(agentTrusted(asked)).toBe(true);
+  expect(agentTrusted(moved)).toBe(false);
+});
+
 // ── project files
 test('a project agent\'s first start asks with what it will be allowed; yes records and starts; the same content asks nothing', async () => {
   const { agents, model, ui } = await chat();

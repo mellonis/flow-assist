@@ -17,6 +17,7 @@ import { drainDisposables } from './disposal.ts';
 import { pluginTrustPath } from '../../loader/trust.ts';
 import { memoryTrustPath } from '../../assistant/memory-trust.ts';
 import { retryClock } from '../../assistant/llm-retry.ts';
+import { resetToolRegistryForTests } from '../../loader/tools.ts';
 import { setActiveSecrets } from '../../assistant/secrets.ts';
 import { nativeFetch } from './test-setup.ts';
 
@@ -45,4 +46,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   await drainDisposables();
+  // The tool registry is the agent loop's dispatch seam — a registry a test assembled
+  // holds its tools and services in the shared module registry. The next test starts
+  // with none, as a process at its first test does.
+  resetToolRegistryForTests();
 });
