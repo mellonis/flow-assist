@@ -63,10 +63,22 @@ export function markupToolNames(raw: string): string[] {
   return [...names];
 }
 
+// The names only a shape claims — the host's own reading, never a name the markup
+// writes (`markupToolNames` holds both). The distinction is what a corrective line
+// reports right: a name the model wrote that does not exist is the model's mistake, a
+// claimed name this run does not offer is merely not HERE.
+export function claimedToolNames(raw: string): string[] {
+  return [...new Set(shapeSpans(masked(raw).text).map((s) => s.name))];
+}
+
 // A NAMELESS call — a tool's ARGUMENTS written as text, with nothing naming the tool.
-// The name comes from the shape, and one shape is claimed here because one shape is
-// unique to one tool's arguments: `questions: [{ question, options?: [{label,…}],
-// header? }]` is `ask_user`'s argument schema (./ask.ts) and no other tool's. A bare
+// The name comes from the shape, and one shape is claimed here: a shape NEAR
+// `ask_user`'s arguments (./ask.ts) — `questions: [{ question, options?: [{label,…}],
+// header? }]` — a deliberate SUPERSET of that tool's schema (there 1–4 questions, here
+// any non-empty list; there options required and 2–4, here optional; the label rules
+// there, none here), so a truncated or off-schema broken call still recovers. The claim
+// never runs the tool — its only act is the re-ask — and the runner's own refusal
+// (`ask_user`'s argument check) is an ordinary result. A bare
 // `{command: …}` is NOT unique — a shell tool of any name takes a command — so no name
 // is ever read from a shape that is not unique, and a second claim is written here only
 // once its shape is shown to be one tool's alone.
@@ -106,8 +118,8 @@ function shapeName(v: Record<string, unknown>): string | null {
 }
 
 // The value such a blob stands for. JSON first as written; a model's broken spelling
-// quotes no keys and wraps the object in parens, so a bare-key object literal counts
-// too. Anything else fails here and is never claimed.
+// quotes no keys, so a bare-key object literal counts too. Anything else fails here and
+// is never claimed.
 function parseArgsLiteral(src: string): Record<string, unknown> | null {
   const read = (s: string): Record<string, unknown> | null => {
     try {
@@ -117,7 +129,53 @@ function parseArgsLiteral(src: string): Record<string, unknown> | null {
   };
   const direct = read(src);
   if (direct) return direct;
-  return read(src.replace(/([{,]\s*)([A-Za-z_$][A-Za-z0-9_$]*)(\s*:)/g, '$1"$2"$3'));
+  return read(quoteKeys(src));
+}
+
+// Keys quoted where a parser reads a key and nowhere else. A rewrite across the whole
+// text would quote inside string values (`"Hi, there: x"`, `"root { ident: x }"`) and
+// drop the very blob this reading exists for; this one steps through the text with its
+// strings and escapes and quotes an identifier only after `{` or `,`, before its `:`.
+function quoteKeys(src: string): string {
+  let out = '';
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i]!;
+    if (c === '"') {
+      const end = stringEnd(src, i);
+      out += src.slice(i, end);
+      i = end - 1;
+      continue;
+    }
+    if (c === '{' || c === ',') {
+      out += c;
+      let j = i + 1;
+      while (j < src.length && /\s/.test(src[j]!)) j++;
+      let k = j;
+      if (/[A-Za-z_$]/.test(src[j] ?? '')) {
+        k = j + 1;
+        while (k < src.length && /[A-Za-z0-9_$]/.test(src[k]!)) k++;
+      }
+      let m = k;
+      while (m < src.length && /\s/.test(src[m]!)) m++;
+      if (k > j && src[m] === ':') {
+        out += src.slice(i + 1, j) + '"' + src.slice(j, k) + '"' + src.slice(k, m + 1);
+        i = m;
+      }
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
+// The end of the quoted string that opens at `open` (exclusive), escapes counted — or
+// the text's end where the string never closes.
+function stringEnd(text: string, open: number): number {
+  for (let j = open + 1; j < text.length; j++) {
+    if (text[j] === '\\') j++;
+    else if (text[j] === '"') return j + 1;
+  }
+  return text.length;
 }
 
 // The end of the object that opens at `open`, braces and quoted strings counted

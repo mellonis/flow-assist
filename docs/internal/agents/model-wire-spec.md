@@ -421,11 +421,19 @@ model sometimes writes its call as TEXT — DeepSeek's DSML `<｜DSML｜function
 `<tool_call>`, `<function_calls>`, a bare `<invoke …>` — and the round ends with no
 call at all. It can also write a tool's arguments ALONE, nothing naming the tool
 (`({questions:[…]})` and its wrappings): the name is then read from the shape, and one
-shape is claimed — `questions: [{ question, options?: [{label,…}], header? }]` is
-`ask_user`'s argument schema and no other tool's. No name is read from a shape that is
-not unique to one tool (`{command: …}` fits any shell tool, so it is never claimed). The
+shape is claimed — a shape NEAR `ask_user`'s arguments (`questions: [{ question,
+options?: [{label,…}], header? }]`), a deliberate SUPERSET of that tool's schema (1–4
+questions there and any non-empty list here; options required 2–4 there and optional
+here; the label rules there and none here) so a truncated or off-schema broken call
+still recovers. The claim never runs the tool — its only act is the re-ask — and the
+runner's own refusal (`ask_user`'s argument check) is an ordinary result. No name is
+read from a shape that is not unique to one tool (`{command: …}` fits any shell tool, so
+it is never claimed). The
 reading counts the model's broken spelling — wrapping parens, dropped braces, unquoted
-keys — but only a value that reads WHOLE as the claimed shape claims a name. Taken as
+keys quoted only outside string values — but only a value that reads WHOLE as the
+claimed shape claims a name. Where a claimed name is not the run's to offer (a task bars
+`ask_user`), the corrective line says it is not available HERE — never that a name
+nobody wrote does not exist. Taken as
 the answer, the turn would end on markup and nothing done. So a
 round with no real call whose text holds the markup does not end the turn: the text
 around the markup is kept as a step (`onLiveCommit(…, false)`), the markup nowhere — not

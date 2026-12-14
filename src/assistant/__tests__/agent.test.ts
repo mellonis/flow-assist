@@ -11,6 +11,7 @@ import { VIEW_CAPS } from '../views';
 import { TOOL_RESULT_MAX_CHARS_CEILING, TOOL_RESULT_MAX_CHARS_DEFAULT } from '../tool-result-cap';
 import { png } from '../../__tests__/helpers/image-fixtures';
 import { PLAN_REMINDER, createPlan } from '../plan';
+import { TASK_WITHHELD } from '../conversation-turn';
 import { findToolResult, resultData } from '../tool-results';
 import { bulkyItems, hashOf } from '../recall';
 
@@ -946,7 +947,7 @@ test('a nameless call in the answer text is asked again — once — and the blo
   expect(JSON.stringify(res.transcript)).not.toContain('questions');
 });
 
-test('a second nameless call in a row ends the turn — one re-ask, ever', async () => {
+test('a second nameless call in a row ends the turn — one ask in a row, until a real call re-arms it', async () => {
   assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
   let n = 0;
   const chatRound = async (_m: any[], opts: any) => { n++; opts.onDelta?.(NAMELESS); return { reasoning: '', content: NAMELESS, toolCalls: [], finishReason: 'stop' }; };
@@ -957,6 +958,54 @@ test('a second nameless call in a row ends the turn — one re-ask, ever', async
   });
   expect(n).toBe(2);
   expect(notes).toEqual(['tool call written as text — asked again', 'tool call written as text again — the turn ends']);
+});
+
+test('a real call between two nameless calls re-arms the ask: nameless, called, nameless — two asks, no turn end', async () => {
+  assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
+  const replies = [
+    { content: NAMELESS, toolCalls: [] as { id: string; name: string; arguments: string }[] },
+    { content: '', toolCalls: [{ id: '1', name: 'memory', arguments: '{"action":"list"}' }] },
+    { content: NAMELESS, toolCalls: [] },
+    { content: 'Asked both times.', toolCalls: [] },
+  ];
+  let n = 0;
+  const chatRound = async (_m: any[], opts: any) => {
+    const r = replies[n++]!;
+    if (r.content) opts.onDelta?.(r.content);
+    return { reasoning: '', content: r.content, toolCalls: r.toolCalls, finishReason: r.toolCalls.length ? 'tool_calls' : 'stop' };
+  };
+  const notes: string[] = [];
+  const res = await agentChat([{ role: 'user', content: 'q' }], {
+    baseUrl: 'http://x', model: 'm', token: 't', onLive: () => {}, onLiveCommit: () => {}, chatRound,
+    onNote: (x: string) => { notes.push(x); },
+  });
+  expect(n).toBe(4);
+  expect(notes).toEqual(['tool call written as text — asked again', 'tool call written as text — asked again']);
+  expect(res.content).toBe('Asked both times.');
+});
+
+test('a nameless call in a task: a claimed name reads as not available here, never as one the model wrote', async () => {
+  assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
+  // A task withholds `ask_user` (the task's own list, ./conversation-turn.ts): the blob
+  // reads as that tool's shape, and that tool is not this run's to offer.
+  const replies = [{ content: NAMELESS, toolCalls: [] }, { content: 'Carried on.', toolCalls: [] }];
+  let n = 0;
+  const chatRound = async (_m: any[], opts: any) => {
+    const r = replies[n++]!;
+    if (r.content) opts.onDelta?.(r.content);
+    return { reasoning: '', content: r.content, toolCalls: [], finishReason: 'stop' };
+  };
+  const sent: any[][] = [];
+  const chatRoundSeen = async (messages: any[], o: any) => { sent.push(messages); return chatRound(messages, o); };
+  await agentChat([{ role: 'user', content: 'ask the person' }], {
+    baseUrl: 'http://x', model: 'm', token: 't', onLive: () => {}, onLiveCommit: () => {}, chatRound: chatRoundSeen,
+    withholdTools: TASK_WITHHELD,
+  });
+  const told = String(sent[1]!.at(-1).content);
+  expect(told).toMatch(/ask_user is not available here/);
+  // The name came from the shape's claim, not from the model's spelling: a tool the
+  // host named is never reported as a name the model got wrong.
+  expect(told).not.toMatch(/no tool named/);
 });
 
 test('a nameless blob beside a real call is stripped: never the step, never the history', async () => {

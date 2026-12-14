@@ -29,7 +29,7 @@ import { ceilingMemory, rememberCeilingRefusal, retryFields, sendWithRefusals, O
 import { thinkingBody, type Thinking } from './thinking.js';
 import { ANTHROPIC_CONTENT, REQUEST_TAIL, anthropicChatRound, anthropicCompact, summaryHistory } from './anthropic.js';
 import { compactionInstruction, retryNote, summaryProblem } from './compaction.js';
-import { hasToolMarkup, markupToolNames, stripToolMarkup } from './tool-markup.js';
+import { claimedToolNames, hasToolMarkup, markupToolNames, stripToolMarkup } from './tool-markup.js';
 import { MAX_ROUNDS_DEFAULT, MAX_TURN_TOKENS_DEFAULT } from './rounds.js';
 
 export { MAX_ROUNDS_DEFAULT, MAX_TURN_TOKENS_DEFAULT, TASK_ROUNDS_DEFAULT, maxRoundsOf, maxTurnTokensOf, taskRoundsOf } from './rounds.js';
@@ -1253,9 +1253,16 @@ export async function agentChat(
           // The round's reported size covers what it wrote; the line below joins after it.
           if (r.usage) usageAt = current.length;
           const known = new Set([...toolByName.keys(), ...realName.keys()]);
+          const claimed = new Set(claimedToolNames(roundContent));
           const unknown = markupToolNames(roundContent).filter((n) => !known.has(n));
-          const have = unknown.length ? ` There is no tool named ${unknown.join(', ')}; the tools you have: ${roundTools().map((t) => t.function.name).join(', ')}.` : '';
-          current.push({ role: 'user', content: `Your tool call was written as text in your answer, so nothing ran. Make it as a real tool call.${have}` });
+          // A name the model wrote that exists nowhere is its mistake; a name the host
+          // CLAIMED from a shape that this run does not offer (a task bars `ask_user`)
+          // is not wrong, only not here — the two are told apart.
+          const wrong = unknown.filter((n) => !claimed.has(n));
+          const notHere = unknown.filter((n) => claimed.has(n));
+          const have = wrong.length ? ` There is no tool named ${wrong.join(', ')}; the tools you have: ${roundTools().map((t) => t.function.name).join(', ')}.` : '';
+          const absent = notHere.map((n) => ` ${n} is not available here.`).join('');
+          current.push({ role: 'user', content: `Your tool call was written as text in your answer, so nothing ran. Make it as a real tool call.${have}${absent}` });
           continue;
         }
         opts.onNote?.('tool call written as text again — the turn ends', { markup: roundContent });

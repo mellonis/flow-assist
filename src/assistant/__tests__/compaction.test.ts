@@ -414,6 +414,31 @@ test('a nameless call is markup where its shape is one tool\'s arguments', () =>
   expect(markupToolNames(`x ${variants[0]} y`)).toEqual(['ask_user']);
 });
 
+test('the bare-key reader quotes keys only outside strings: a value\'s own colons hold', () => {
+  // A rewrite across the whole text would quote inside these values and drop the very
+  // blob the recovery exists for: the class is keys outside strings, nothing else.
+  const prose = '({questions:[{question:"Leaving now — Hi, there: x — decide?",options:[{label:"A"},{label:"B"}]}]})';
+  expect(hasToolMarkup(prose)).toBe(true);
+  expect(markupToolNames(prose)).toEqual(['ask_user']);
+  expect(stripToolMarkup(prose)).toBe('');
+  const ident = '({questions:[{question:"Q?",header:"root { ident: x }",options:[{label:"A"},{label:"B"}]}]})';
+  expect(hasToolMarkup(ident)).toBe(true);
+  expect(markupToolNames(ident)).toEqual(['ask_user']);
+  expect(stripToolMarkup(ident)).toBe('');
+});
+
+test('a blob that never reads whole is never claimed: single quotes, a trailing comma, a cut-off call', () => {
+  for (const near of [
+    "({questions:[{question:'Q?',options:[{label:'A'}]}]})",
+    '({questions:[{question:"Q?",options:[{label:"A"},{label:"B"}]},]})',
+    '({questions:[{question:"Q?',
+  ]) {
+    expect(hasToolMarkup(near)).toBe(false);
+    expect(markupToolNames(near)).toEqual([]);
+    expect(stripToolMarkup(near)).toBe(near);
+  }
+});
+
 test('a nameless blob of an unclaimed shape is never markup: nothing is claimed, the text stays', () => {
   // A bare `{command: …}` is NOT unique to `run_command` — any shell tool takes a
   // command — so no name is read from it.
