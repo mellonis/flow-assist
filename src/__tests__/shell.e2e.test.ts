@@ -58,7 +58,9 @@ test('!command runs in the first root, shows its output, and spends no model tur
   // printed. The command's own text already contains "hello" (even open, the
   // command's own row is still on screen), so the bar-prefixed OUTPUT row is what
   // actually proves it printed, not a bare substring match.
-  const row = ui.backend.lastFrame.split('\n').findIndex((r) => r.includes('echo hello; pwd'));
+  // The row below the note: the command's own record (the `✓`), not the where-note
+  // above it — that one names the command too, through the session's title.
+  const row = ui.backend.lastFrame.split('\n').findIndex((r) => r.includes('echo hello; pwd') && r.includes('✓'));
   ui.backend.mouse('down', 12, row);
   ui.backend.mouse('up', 12, row);
   await settle(6);

@@ -119,7 +119,7 @@ test('the words after /usage cut the rows at a wall clock and widen them to ever
   recordUsage(radius, new Date(Date.now() - 3_600_000).toISOString(), 'model-a', { promptTokens: 100, completionTokens: 20, cachedTokens: 60 }, 10);
   recordUsage(radius, '2026-01-01T12:00:00.000Z', 'model-b', { promptTokens: 7, completionTokens: 3 }, 0);
   // A row in ANOTHER home: visible only where `all` widens the report.
-  const other: UsageRadius = { home: path.join(rig.sessionsDir, 'other-project'), sessionId: 'elsewhere', rootSessionId: 'elsewhere', source: 'turn' };
+  const other: UsageRadius = { home: path.join(rig.sessionsDir!, 'other-project'), sessionId: 'elsewhere', rootSessionId: 'elsewhere', source: 'turn' };
   recordUsage(other, new Date().toISOString(), 'model-c', { promptTokens: 5, completionTokens: 5 }, 0);
   expect(await client.usage(id, '')).toContain('| model-b | 7 | 3 | 0 | 0 | 0% |');
   expect(await client.usage(id, '')).not.toContain('model-c');
