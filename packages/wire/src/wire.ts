@@ -733,6 +733,16 @@ const SessionsRequest = request({ op: z.literal('sessions') }).meta({ id: 'Sessi
 // The brain's own housekeeping on the sessions it owns: prune past `sessions.keep`,
 // sweep journals past `sessions.journalDays`. The screen asks; the brain deletes.
 const MaintainRequest = request({ op: z.literal('maintain') }).meta({ id: 'MaintainRequest', description: "The brain's session housekeeping: prune old sessions and sweep journals where the brain keeps them." });
+// The `/export` verb — the person's command, whole, on the daemon: the session's journal
+// is read and the document is written HERE (the machine the files are on), `exportMarkdown`
+// with each subagent's journal folded where it began. `path` is what the person typed —
+// the daemon resolves it in the session's shell directory, `~` the home — and with none
+// the document is `session-<id>.md` there. It takes no y/n (the person typed it), writes
+// 0600, and never writes over a file that is already there. The reply carries the host's
+// own note under `note` — the words the chat's own `/export` speaks
+// (`src/assistant/export-command.ts`); a refusal stays the plain `ok:false` + `error`.
+const ExportSessionRequest = request({ op: z.literal('exportSession'), id: z.string(), path: z.string().optional() })
+  .meta({ id: 'ExportSessionRequest', description: '`/export [path]`: the session as a markdown document, written where the person typed — never over an existing file.' });
 // A pipeline's launch (the agent file, its project, the work key and the source) and the
 // runs ledger read. The launch is the person's, a schedule's or a plugin's one door.
 const PipelineLaunchRequest = request({ op: z.literal('pipelineLaunch'), spec: PipelineLaunchSpec })
@@ -1040,7 +1050,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest, LoadedListRequest,
   SkillLoadRequest, SkillTrustRequest, AgentTrustRequest,
   PluginListRequest, PluginTrustRequest, PluginRemoveRequest,
-  SessionsRequest, MaintainRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
+  SessionsRequest, MaintainRequest, ExportSessionRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
   PipelineLaunchRequest, PipelineTriggerRequest, PipelineRunsRequest, PipelineRecoverRequest,
   ScheduleAddRequest, ScheduleRemoveRequest, ScheduleListRequest,
   NewSessionRequest, CloseRequest, ForkRequest, PersistRequest,

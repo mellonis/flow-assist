@@ -543,6 +543,17 @@ export interface BusyWorkAnswer {
 // asks for it on the occasion a launch used to prune; the deleting is the brain's.
 export type MaintenanceOutcome = { ok: true; pruned: number; swept: number } | { refused: string };
 
+// What the `/export` verb did — the person's command, whole, on the daemon: the session's
+// journal read where it lies and the document written where the person typed (0600, `wx`,
+// never over a file that is already there). The reply carries the host's own note
+// (`Exported this session to …`, the chat's sentence with the path filled) or the host's
+// own refusal — the existing file's, or the failing thing's own words. No face is ever
+// handed a sentence the chat's own `/export` would not say
+// (`src/assistant/export-command.ts`'s home).
+export type ExportSessionOutcome =
+  | { ok: true; note: string }
+  | { ok: 'refused'; error: string };
+
 // Where `/cd` sends the shell: the default directory (`/clear` and `/new` reset to it),
 // where it was before the last move, or a directory the client resolved and checked
 // against the roots as the brain will hold it.
@@ -1002,6 +1013,19 @@ export interface BrainClient {
   // which another process holds, is owed to nobody — so the badge counts what the list
   // says, never a guess.
   sessions(): Promise<SessionRow[]>;
+  // `/export [path]`: the person's command, whole, on the daemon — the session rendered as
+  // a markdown document from its journal (`exportMarkdown`, each subagent's journal folded
+  // where it began) and written HERE, where the machine's files are. `path` is what the
+  // person typed (`~` the home), resolved in the session's shell directory; with none the
+  // document is `session-<id>.md` there. The id is this brain's own session universe — a
+  // live conversation, else a session on disk — and its journal paths are resolved at THIS
+  // call, so a session the picker moved is found where it is. A session with no journal
+  // renders its drawn rows through `rowOf` and the document says its beginning may be
+  // missing. No y/n: the person typed it. The file is 0600 and an existing one is never
+  // overwritten. The note and every refusal are the host's own sentences
+  // (`src/assistant/export-command.ts`, the home the chat's own `/export` speaks from); a
+  // live session's note also lands as the chat row the TUI's own `/export` puts there.
+  exportSession(id: string, path?: string): Promise<ExportSessionOutcome>;
   // The brain's own housekeeping on the records it owns: prune the sessions past
   // `sessions.keep`, sweep the journals past `sessions.journalDays`, and leave a held
   // session alone. The deleting is the brain's — the screen never removes a session's

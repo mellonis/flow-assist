@@ -1512,6 +1512,34 @@
       ],
       "type": "object"
     },
+    "ExportSessionRequest": {
+      "additionalProperties": {},
+      "description": "`/export [path]`: the session as a markdown document, written where the person typed — never over an existing file.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "exportSession",
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "type": "object"
+    },
     "FailedFileRow": {
       "additionalProperties": {},
       "description": "One file a loadedList answer never offered, and the errors that kept it out.",
@@ -5907,6 +5935,9 @@
         },
         {
           "$ref": "#/$defs/MaintainRequest"
+        },
+        {
+          "$ref": "#/$defs/ExportSessionRequest"
         },
         {
           "$ref": "#/$defs/RenameRequest"

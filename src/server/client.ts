@@ -18,7 +18,7 @@ import { AUTO_CYCLE } from '../assistant/auto.js';
 import { leakBytes, leakCountsOn, leakRegister } from '../assistant/leak-counts.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, PluginListOutcome, PluginListRow, PluginRemoveOutcome, PluginTrustOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, PluginListOutcome, PluginListRow, PluginRemoveOutcome, PluginTrustOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -837,6 +837,28 @@ export class SocketBrainClient implements BrainClient {
         refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'maintain: the daemon refused the request' }),
         fail: (e) => resolve({ refused: `maintain: ${e.message}` }),
         lost: () => resolve({ refused: 'maintain: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+
+  // `/export [path]`: the person's command on the daemon — the session's journal read and
+  // the document written THERE (0600, `wx`, never over a file that is already there), the
+  // reply carrying the host's own note or refusal. A daemon that answers a success without
+  // the note is a refusal, never read as a deed done.
+  exportSession(id: string, path?: string): Promise<ExportSessionOutcome> {
+    return new Promise<ExportSessionOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'exportSession', id, ...(typeof path === 'string' && path ? { path } : {}) };
+      this.pending.set(n, {
+        body,
+        take: (got) => {
+          if (typeof got.note === 'string') { resolve({ ok: true, note: got.note }); return; }
+          resolve({ ok: 'refused', error: 'exportSession: the daemon said nothing of what it did' });
+        },
+        refused: (got) => resolve({ ok: 'refused', error: typeof got.error === 'string' ? got.error : 'exportSession: the daemon refused the request' }),
+        fail: (e) => resolve({ ok: 'refused', error: `exportSession: ${e.message}` }),
+        lost: () => resolve({ ok: 'refused', error: 'exportSession: the request was lost with the connection' }),
       });
       this.push(body);
     });

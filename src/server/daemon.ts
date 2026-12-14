@@ -1028,6 +1028,18 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             else answer(peer, n, { pruned: kept.pruned, swept: kept.swept });
             return;
           }
+          case 'exportSession': {
+            // `/export [path]`: the person's command, whole, on the daemon — the session's
+            // journal read here and the document written here (0600, `wx`, never over a
+            // file that is already there). The note and every refusal are the host's own
+            // sentences (`src/assistant/export-command.ts`), and leave redacted like every
+            // line of this process.
+            if (!id) { refuse(peer, n, 'exportSession: an id is required'); return; }
+            const exported = await hub!.exportSession(id, typeof req.path === 'string' ? req.path : '');
+            if (exported.ok === 'refused') refuse(peer, n, redactSecrets(exported.error));
+            else answer(peer, n, { note: redactSecrets(exported.note) });
+            return;
+          }
           case 'pipelineLaunch': {
             // A pipeline: a headless session on the brain, driven to its declared outcome.
             // The source is the caller's claim (a person, a schedule, a plugin's event);

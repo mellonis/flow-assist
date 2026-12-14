@@ -45,11 +45,16 @@ import type { PluginRepo } from '../loader/repo.js';
 import { shownName, trustPlugin, untrustPlugin } from '../loader/trust.js';
 import { inModelShell } from '../config/load.js';
 import { workspaceFor } from '../assistant/workspace.js';
-import { cdChatTarget, realOf, shellRoots } from '../assistant/shell.js';
+import { cdChatTarget, createShellState, realOf, shellRoots } from '../assistant/shell.js';
+import { keepSpoke } from '../assistant/conversation-session.js';
+import { exportDest, exportDoc, exportDone, exportNothing, exportRefusal, writeExport } from '../assistant/export-command.js';
+import { readJournal, type JournalEvent } from '../assistant/journal.js';
+import { journalPath, subJournalPath } from '../assistant/session-paths.js';
+import type { ViewRenderers } from '../assistant/views.js';
 import { jobConsoleData } from '../assistant/console-view.js';
 import { modelChoice, modelRows } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortLevel } from '../assistant/thinking.js';
-import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedSkill, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PluginListOutcome, PluginRemoveOutcome, PluginTrustOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedSkill, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PluginListOutcome, PluginRemoveOutcome, PluginTrustOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import type { FactRow } from '../assistant/memory-store.js';
 import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
 import { reloadConfig } from '../config/reload.js';
@@ -756,6 +761,78 @@ export class LocalBrainClient implements BrainClient {
     try { pruned = pruneSessions(root, Number.isInteger(conf.keep) ? Number(conf.keep) : KEEP_SESSIONS); } catch { /* not fatal */ }
     try { swept = sweepJournals(root, typeof conf.journalDays === 'number' ? conf.journalDays : JOURNAL_DAYS); } catch { /* not fatal */ }
     return Promise.resolve({ ok: true, pruned, swept });
+  }
+
+  // ── the `/export` verb: the person's command, whole, on the daemon — the journal read
+  // and the file written HERE, where the machine's files are. The markdown is the host's
+  // own (`exportMarkdown`, each subagent's journal folded where it began), and every note
+  // and refusal is the host's sentence (src/assistant/export-command.ts, the home the
+  // chat's own `case 'export'` speaks from). No y/n: the person typed it. The id is this
+  // brain's own session universe — a live conversation first, else a session on disk — and
+  // the journal paths are resolved at THIS call, so a session the picker moved is found
+  // where it is. The path is what the person typed (`~` the home), resolved in the
+  // session's shell directory; with none the document is `session-<id>.md` there.
+  async exportSession(id: string, asked = ''): Promise<ExportSessionOutcome> {
+    try {
+      if (!id) return { ok: 'refused', error: 'exportSession: an id is required' };
+      const live = this.target(id);
+      let sid: string;
+      let title: string;
+      let rows: Record<string, unknown>[];
+      let home: string | null;
+      let here: string;
+      let renderers: ViewRenderers;
+      if (live) {
+        if (live.kind !== 'session') return { ok: 'refused', error: `exportSession: ${id} is not a session` };
+        // A live session exports as it stands: its drawn rows, its journal's home as the
+        // snapshot names it, and the shell's directory its own commands run in.
+        sid = live.sessionId ?? '';
+        rows = (live.currentRows() as unknown as Record<string, unknown>[]).filter((m) => m.role !== 'system');
+        title = live.title || sessionTitle(rows);
+        home = sid ? live.homes.get(sid) ?? null : null;
+        here = live.shell.cwd();
+        renderers = live.deps.viewRenderers();
+      } else {
+        const root = this.rootOf('exportSession');
+        const info = listSessions(root).find((s) => s.id === id);
+        if (!info) throw new Error(`exportSession: no session ${id}`);
+        const saved = loadSession(info.dir, id);
+        if (!saved) throw new Error(`exportSession: ${id} cannot be read`);
+        sid = info.id;
+        rows = (saved.messages as Record<string, unknown>[]).filter((m) => m.role !== 'system');
+        title = saved.title || sessionTitle(rows);
+        home = info.dir;
+        // A session on disk remembers its shell's directory as its file keeps it: a
+        // remembered one that has gone or left the roots reads as the default, exactly as
+        // a restore would set it.
+        here = createShellState(() => this.brain.config(), saved.shellCwd ?? null).cwd();
+        renderers = this.brain.registry.deps().viewRenderers();
+      }
+      if (!rows.some((m) => keepSpoke(String(m.role)))) return { ok: 'refused', error: exportNothing };
+      let events: JournalEvent[] | null = null;
+      try { events = home && sid ? readJournal(journalPath(home, sid)) : null; } catch { /* not an id — no journal */ }
+      const { md, fromRows } = exportDoc({
+        title,
+        id: sid,
+        events,
+        rows,
+        child: (childId) => { try { return readJournal(subJournalPath(home!, sid, childId)); } catch { return null; } },
+        renderers,
+      });
+      const dest = exportDest(here, asked, sid);
+      try {
+        writeExport(dest, md);
+      } catch (e) {
+        return { ok: 'refused', error: exportRefusal(e, dest) };
+      }
+      // The line that says where it went is the chat's row, as the TUI's own `/export`
+      // puts it; the reply carries the same sentence for a face that draws it.
+      const note = exportDone(dest, fromRows);
+      if (live) await this.note(id, note);
+      return { ok: true, note };
+    } catch (e) {
+      return { ok: 'refused', error: e instanceof Error ? e.message : String(e) };
+    }
   }
 
   // A pipeline's launch, and the runs ledger it writes. The launch claims its dedupe key

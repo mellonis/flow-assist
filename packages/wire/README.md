@@ -75,6 +75,19 @@ tombstone are forgotten (kept when the process is the model's own, so a link put
 elsewhere never loads on the old word). Each success carries the CLI's own line under
 `note`; a refusal keeps the plain `ok:false` + `error` of every other verb.
 
+The `/export` verb (`exportSession(id, path?)`) is the person's `/export [path]`, whole
+on the daemon: the session's journal is read and the markdown document is written THERE,
+on the machine the files are — `exportMarkdown`, each subagent's journal folded where it
+began (`src/assistant/export-command.ts`, the home the chat's own `/export` speaks from).
+`path` is what the person typed (`~` the home) and is resolved in the session's shell
+directory; with none the document is `session-<id>.md` there. The id is the daemon's own
+session universe — a live conversation, else a session on disk — and its journal paths are
+resolved at each call, so a session the picker moved is found where it is. The file is
+written 0600 and never over one that is already there; there is no y/n, the person typed
+it. The reply carries the host's own note under `note` (`Exported this session to …`), or
+the host's own words on a plain `ok:false` + `error` — the existing file's sentence, or
+the failing thing's own.
+
 The `hello` reply carries the daemon's effective bindings beside its flip mark, under
 `keys`: every action the host and its plugins bind, to the binding ids the person's config
 resolves it to — the map the RUNNING host acts on. `keys` is `appliesOnRestart`, so the

@@ -26,7 +26,8 @@ import { runTerminalInteractive, type InteractiveDeps } from '../assistant/inter
 import { cutTitle, sessionTitle, sessionWhen, whereNote } from '../assistant/session-text.js';
 import { projectSessions } from '../assistant/session-choice.js';
 import { journalPath, lockPath, subJournalPath } from '../assistant/session-paths.js';
-import { exportMarkdown, readJournal, rowOf, type JournalEvent } from '../assistant/journal.js';
+import { exportDest, exportDoc, exportDone, exportNoCwd, exportNothing, exportRefusal, writeExport } from '../assistant/export-command.js';
+import { readJournal, type JournalEvent } from '../assistant/journal.js';
 import { liveRows as livePickerRows, pickerKey, pickerReload, pickerStart, type PickerAction, type PickerState } from '../assistant/session-picker.js';
 import type { ChangeView } from '../assistant/diff.js';
 import { defaultBaseRef, diffScopeOf, gitTops, listBaseRefs, workingTreeDiff, type DiffMode, type DiffSection } from '../assistant/working-tree.js';
@@ -3552,10 +3553,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // never overwritten, and the file is the person's alone, as the session is.
                 // The journal files are read here where they lie (the client is as entitled
                 // to read them as the text editor is): no document crosses a wire and none
-                // is cut to one, so the person's file is whole.
+                // is cut to one, so the person's file is whole. Every rule the command runs
+                // and every word it says is the host's own (src/assistant/export-command.ts,
+                // the home the daemon's own `exportSession` runs).
                 setField('');
                 const msgs = (drawnRef.current as Record<string, unknown>[]).filter((m) => m.role !== 'system');
-                if (!msgs.some((m) => keepSpoke(String(m.role)))) { setError('/export: nothing to export yet — nothing has been said in this session'); return; }
+                if (!msgs.some((m) => keepSpoke(String(m.role)))) { setError(exportNothing); return; }
                 const id = snap.sessionId;
                 const savedId = id ?? '';
                 const title = snap.title || sessionTitle(msgs);
@@ -3564,24 +3567,19 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // none yet has no journal, and the command says what it exports instead.
                 const home = snap.journalHome ?? null;
                 try { events = home && savedId ? readJournal(journalPath(home, savedId)) : null; } catch { /* not an id — no journal */ }
-                const md = events
-                  ? exportMarkdown(events, { title, id: savedId, child: (childId) => { try { return readJournal(subJournalPath(home!, savedId, childId)); } catch { return null; } } })
-                  : exportMarkdown(msgs.map((m) => rowOf(m, viewRenderers)).filter((e): e is JournalEvent => e !== null), { title, id: savedId || 'unsaved', noJournal: true });
+                const { md, fromRows } = exportDoc({ title, id: savedId, events, rows: msgs, child: (childId) => { try { return readJournal(subJournalPath(home!, savedId, childId)); } catch { return null; } }, renderers: viewRenderers });
                 const here = cwdNow();
-                if (here === undefined) { setError("/export: the shell's directory is not known yet — the brain has not answered"); return; }
-                const dest = path.resolve(here, arg.trim() ? arg.trim().replace(/^~(?=\/|$)/, os.homedir()) : `session-${id || 'unsaved'}.md`);
+                if (here === undefined) { setError(exportNoCwd); return; }
+                const dest = exportDest(here, arg, savedId);
                 try {
-                  fs.writeFileSync(dest, md, { mode: 0o600, flag: 'wx' });
+                  writeExport(dest, md);
                 } catch (e) {
-                  setError((e as NodeJS.ErrnoException).code === 'EEXIST' ? `/export: already exists, not overwritten — ${tildePath(dest)}` : `/export: ${(e as Error).message}`);
+                  setError(exportRefusal(e, dest));
                   return;
                 }
                 // The line that says where it went is the brain's row, like every note;
-                // the file the person asked for was written here. A session with no
-                // journal yet says what it exported from, so the difference is visible.
-                void target().note(events
-                  ? `Exported this session to ${tildePath(dest)}`
-                  : `Exported this session to ${tildePath(dest)} — no journal yet, so from the rows this screen holds`);
+                // the file the person asked for was written here.
+                void target().note(exportDone(dest, fromRows));
                 host.notify();
                 return;
               }

@@ -91,6 +91,12 @@ const requests: Record<string, Record<string, unknown>> = {
   pluginTrust: { n: 107, op: 'pluginTrust', name: 'wb-tracker' },
   'pluginTrust/yes': { n: 108, op: 'pluginTrust', name: 'wb-tracker', yes: true },
   pluginRemove: { n: 109, op: 'pluginRemove', name: 'wb-tracker' },
+  // The `/export` verb: the person's `/export [path]` on the daemon — the session's
+  // journal read and the document written where the machine's files are. `path` is what
+  // the person typed (`~` the home); with none the document is `session-<id>.md` in the
+  // session's shell directory.
+  exportSession: { n: 110, op: 'exportSession', id: 's1' },
+  'exportSession/path': { n: 111, op: 'exportSession', id: 's1', path: '~/notes/session.md' },
   sessions: { n: 26, op: 'sessions' },
   maintain: { n: 90, op: 'maintain' },
   pipelineLaunch: { n: 91, op: 'pipelineLaunch', spec: { agentFile: 'nightly', project: '/project', dedupeKey: 'slot-2026-12-05T04:00', source: { kind: 'person' }, draft: 'tidy the cache', facts: [{ label: 'cache', text: '4 entries' }] } },
@@ -256,6 +262,10 @@ const replies: Record<string, Record<string, unknown>> = {
   },
   'pluginTrust/trusted': { n: 107, ok: true, note: "plugin 'wb-tracker' trusted: /p/plugins-available/wb-tracker — restart the assistant for the change to take effect" },
   'pluginRemove/removed': { n: 109, ok: true, note: "plugin 'wb-tracker' removed — restart the assistant for the change to take effect" },
+  // The `/export` verb's answer: the host's own note, with the path filled — the chat's
+  // sentence, either fill of it. No new key rides the reply.
+  'exportSession/exported': { n: 110, ok: true, note: 'Exported this session to ~/session-2026-12-15T10-00-00-4f2a.md' },
+  'exportSession/from-rows': { n: 111, ok: true, note: 'Exported this session to ~/session-2026-12-15T10-00-00-4f2a.md — no journal yet, so from the rows this screen holds' },
   attachImage: { n: 77, ok: true, image: 1 },
   hello: { n: 88, ok: true, flip: 1 },
   'hello/keys': { n: 88, ok: true, flip: 1, keys: { chatFocus: ['ctrl+]'], board: ['b'] } },
@@ -509,6 +519,23 @@ test("the /plugins family's verbs and the reply keys they grow are declared", ()
   // the ask the y/n answers; a plain refusal stays the usual `ok:false` + `error`.
   expect(document.$defs.RefusedReply!.properties).toHaveProperty('confirm');
   expect(WireReply.safeParse({ n: 107, ok: false, error: "plugin 'x' was trusted at /a; its link now leads to /b", confirm: { was: '/a', now: '/b' } }).success).toBe(true);
+});
+
+test("the /export verb's request is declared, and its reply rides the keys already there", () => {
+  // The person's `/export [path]` on the daemon: the request names the session and,
+  // optionally, the path the person typed. The deed is the daemon's — the journal read and
+  // the document written (0600, `wx`, never over) where the machine's files are — and the
+  // reply carries the host's own words on the one ok reply, a refusal staying the plain
+  // `ok:false` + `error` of every other verb. Nothing grows: a client that knows neither
+  // field keeps parsing every reply.
+  const document = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as {
+    $defs: Record<string, { required?: string[]; properties?: Record<string, unknown> }>;
+  };
+  expect(document.$defs.ExportSessionRequest!.required!.slice().sort()).toEqual(['id', 'op']);
+  expect(document.$defs.ExportSessionRequest!.properties).toHaveProperty('path');
+  expect(document.$defs.OkReply!.required).toEqual(['n', 'ok']);
+  expect(document.$defs.OkReply!.properties).toHaveProperty('note');
+  expect(WireReply.safeParse({ n: 110, ok: false, error: '/export: already exists, not overwritten — ~/session-x.md' }).success).toBe(true);
 });
 
 test("a terminal !! upload requires the run's result; a client that cannot say how it ended is refused", () => {
