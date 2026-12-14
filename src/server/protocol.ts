@@ -413,7 +413,10 @@ export interface ScreenItem {
 
 // What the client did with an `openScreen` request, in its own words: opened (or
 // deferred — accepted and opened when the chat is free), or refused for a reason. The
-// brain hands `text` to the model verbatim; it never rephrases a client decision.
+// brain hands `text` to the model verbatim; it never rephrases a client decision. The
+// vocabulary has no verdict for "already open": the host's `ALREADY_OPEN` non-state
+// (`src/runtime/screens.ts`) cannot cross here, so a client whose screen stands already
+// answers in words alone.
 export type ScreenOpenedResult = { ok: true; deferred?: boolean; text: string } | { refused: string };
 
 // What a client hears as the brain works, each item data the client draws itself. The

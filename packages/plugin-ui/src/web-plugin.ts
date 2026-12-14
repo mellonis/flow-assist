@@ -33,12 +33,14 @@ export interface WebPlugin {
   // plugin declares one: the twin sets its own state to what the screen names. A name the
   // twin draws never changes what stands and says so — no phantom state. The return is
   // the twin's verdict of what took the open, the screens' own offer: `true` — the screen
-  // went up; `false` — it did not; what was opened, in the twin's own words (`board
-  // FRONT`) — like `open` returning a label. The loader answers the host's `screenOpened`
-  // with that verdict, so the model reads what the panel actually did. Nothing returned
-  // is no verdict (a twin of the earlier shape, or a name it did not take): the loader
-  // claims nothing on the twin's behalf then, and the host words the silence. Optional:
-  // a twin without it ignores the notice as the loader's own note.
+  // went up; what was opened, in the twin's own words (`board FRONT`) — like `open`
+  // returning a label. `false` is SILENCE, the same as returning nothing (a twin of the
+  // earlier shape, or a name it did not take) — never a verdict that the screen did not
+  // go up: the loader claims nothing on the twin's behalf, the host words the silence,
+  // and the model pays the host's wait out. The loader answers the host's `screenOpened`
+  // with the verdict that came, so the model reads what the panel actually did; a DECLINE
+  // is a throw's own words, never `false`. Optional: a twin without it ignores the notice
+  // as the loader's own note.
   openScreen?(name: string, params: unknown): void | boolean | string;
   dispose?(): void;
 }

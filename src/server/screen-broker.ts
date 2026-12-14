@@ -84,9 +84,10 @@ interface Waiting {
 const NO_CLIENT = 'Not opened: the client is not reachable — no window is attached to the brain.';
 const NO_OWNER = 'Not opened: this work belongs to no conversation the client draws.';
 // Silence is not a verdict: the words name the screen and whose face owns it, and claim
-// nothing about whether it opened — the screen lives on the client's face, and only that
-// face can say what it did with the request.
-const noAnswer = (plugin: string) => `No verdict on ${plugin}: the client that draws the screen did not answer in time — its face owns that screen, and the brain claims nothing about whether it opened.`;
+// nothing about whether it opened — the screen lives on whichever face draws it, and
+// only that face can say what it did with the request. Every listening client is asked;
+// none answered.
+const noAnswer = (plugin: string) => `No verdict on ${plugin}: no client answered in time — the screen lives on whichever face draws it, and the brain claims nothing about whether it opened.`;
 
 export function createScreenBroker(d: ScreenBrokerDeps): ScreenBroker {
   const waits = new Map<string, Waiting>();
