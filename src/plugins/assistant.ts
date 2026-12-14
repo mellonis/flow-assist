@@ -3989,7 +3989,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                       // The bodies are read again after the question: what starts is what is trusted now.
                       const loaded = asks ? preloadSkills(agent.skills, id, skillsFound) : early;
                       if (!loaded.ok) { setError(`/subagent: ${loaded.message}`); host.notify(); return; }
-                      // The file is recorded once the start took place: a refused start trusts nothing.
+                      // The file is recorded once the start took place: a refused start trusts nothing,
+                      // and the record covers THIS object's bytes — one read pair, the law line at `recordAgentStart`.
                       begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), writes: agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), started.note ?? ''].filter(Boolean).join('\n'), () => { recordAgentStart(agent); loadedDrop(); });
                     };
                     if (!parsed.missing.length) { void launch(parsed.values); return; }
