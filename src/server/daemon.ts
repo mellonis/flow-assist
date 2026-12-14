@@ -1144,6 +1144,22 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             else answer(peer, n, { cwd: moved.cwd });
             return;
           }
+          case 'completePath': {
+            // A path word's completion — the read-only listing seam the `/cd` and shell-
+            // mode completers read a directory through: the word as typed, resolved
+            // against the conversation's own shell directory. The wall (a word never
+            // reads as a flag, never walks out of the roots) is the brain's own door
+            // (`LocalBrainClient` runs the chat field's completer), so this case carries
+            // the frame's shape alone; every string of the answer leaves redacted like
+            // every line of this process.
+            if (!id) { refuse(peer, n, 'completePath: an id is required'); return; }
+            const word = req.word;
+            if (typeof word !== 'string') { refuse(peer, n, 'completePath: the word is required'); return; }
+            const got = await hub!.completePath(id, word, req.dirsOnly === true);
+            if (got.ok === 'refused') { refuse(peer, n, redactSecrets(got.error)); return; }
+            answer(peer, n, redactDeep({ candidates: got.candidates, names: got.names, cwd: got.cwd }));
+            return;
+          }
           case 'startChild': {
             // A child the person starts: the brain schedules it, gives it its slot and runs
             // its first turn. The reply names the node a later message and a stop reach.

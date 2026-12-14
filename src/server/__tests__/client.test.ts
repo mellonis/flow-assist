@@ -737,6 +737,41 @@ test('the queue exits carry the lines the brain hands back', async () => {
   expect(await reply('restoreQueue', { texts: ['one', 'two'] }, () => client.restoreQueue('desk'))).toEqual({ ok: true, texts: ['one', 'two'] });
 });
 
+// A path word's completion over the wire: the frame carries the conversation and the word
+// as typed, the reply comes back as the completer's candidates and the directory they are
+// relative to. The web's `/cd` and shell-mode completers read this same seam.
+test('completePath carries the word and reads the candidates back', async () => {
+  const { conns, connect } = wire();
+  const client = new SocketBrainClient('sock', connect);
+  clients.push(client);
+  await waitUntil(() => conns[0]!.lines().length >= 3, 2_000, 'the handshake');
+  const lastN = (): number => (JSON.parse(conns[0]!.lines().at(-1)!) as { n: number }).n;
+
+  const listed = client.completePath('desk', 'pro', true);
+  await waitUntil(() => (JSON.parse(conns[0]!.lines().at(-1)!) as { op?: string }).op === 'completePath', 2_000, 'the completePath frame');
+  expect(JSON.parse(conns[0]!.lines().at(-1)!)).toMatchObject({ op: 'completePath', id: 'desk', word: 'pro', dirsOnly: true });
+  conns[0]!.say({ n: lastN(), ok: true, candidates: ['proj/'], names: { 'proj/': 'proj/' }, cwd: '/work' });
+  expect(await listed).toEqual({ ok: true, candidates: ['proj/'], names: { 'proj/': 'proj/' }, cwd: '/work' });
+
+  // `dirsOnly` is sent only when it is asked for — the frame is the request 1:1.
+  const shellWord = client.completePath('desk', 'pro');
+  await waitUntil(() => (JSON.parse(conns[0]!.lines().at(-1)!) as { op?: string }).op === 'completePath', 2_000, 'the second frame');
+  expect(JSON.parse(conns[0]!.lines().at(-1)!)).not.toHaveProperty('dirsOnly');
+  conns[0]!.say({ n: lastN(), ok: true, candidates: [], names: {}, cwd: '/work' });
+  expect(await shellWord).toEqual({ ok: true, candidates: [], names: {}, cwd: '/work' });
+
+  // A refusal is the daemon's own words; a malformed `ok` — an answer that carries
+  // neither candidates nor cwd — is never read as an empty offer (an empty listing is a
+  // reply that carries `[]`).
+  const refused = client.completePath('desk', '-rf');
+  conns[0]!.say({ n: lastN(), ok: false, error: 'completePath: a value is required, not another flag (met "-rf")' });
+  expect(await refused).toEqual({ ok: 'refused', error: 'completePath: a value is required, not another flag (met "-rf")' });
+
+  const malformed = client.completePath('desk', 'pro');
+  conns[0]!.say({ n: lastN(), ok: true });
+  expect(await malformed).toEqual({ ok: 'refused', error: 'completePath: the daemon answered without the candidates' });
+});
+
 test('the daemon answers an environment in exactly one place: the shellEnv reply', () => {
   // A source pin beside the schema's: no other reply may carry an environment, so the
   // world a terminal's `!!` runs in has one door. A line that answers it is named.

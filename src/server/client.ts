@@ -18,7 +18,7 @@ import { AUTO_CYCLE } from '../assistant/auto.js';
 import { leakBytes, leakCountsOn, leakRegister } from '../assistant/leak-counts.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -984,6 +984,32 @@ export class SocketBrainClient implements BrainClient {
         refused: (got) => resolve({ refused: typeof got.error === 'string' ? got.error : 'setCwd: the daemon refused the request' }),
         fail: (e) => resolve({ refused: `setCwd: ${e.message}` }),
         lost: () => resolve({ refused: 'setCwd: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+
+  // A path word's completion: the seam the `/cd` and shell-mode completers read a listing
+  // of the brain's filesystem through — the word as typed, the reply the completer's
+  // candidates and the directory they are relative to. A refusal is the daemon's own
+  // words; a reply that carries neither candidates nor cwd is malformed, never read as an
+  // empty offer (an empty listing is a reply that carries `[]`).
+  completePath(id: string, word: string, dirsOnly?: boolean): Promise<PathCompleteOutcome> {
+    return new Promise<PathCompleteOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'completePath', id, word, ...(dirsOnly === true ? { dirsOnly: true } : {}) };
+      this.pending.set(n, {
+        body,
+        take: (got) => {
+          if (!Array.isArray(got.candidates) || typeof got.cwd !== 'string') {
+            resolve({ ok: 'refused', error: 'completePath: the daemon answered without the candidates' });
+            return;
+          }
+          resolve({ ok: true, candidates: got.candidates as string[], names: (got.names ?? {}) as Record<string, string>, cwd: got.cwd });
+        },
+        refused: (got) => resolve({ ok: 'refused', error: typeof got.error === 'string' ? got.error : 'completePath: the daemon refused the request' }),
+        fail: (e) => resolve({ ok: 'refused', error: `completePath: ${e.message}` }),
+        lost: () => resolve({ ok: 'refused', error: 'completePath: the request was lost with the connection' }),
       });
       this.push(body);
     });

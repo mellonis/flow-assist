@@ -18,7 +18,8 @@ The flow-assist daemon's socket wire as a versioned contract. One frame is one J
 
 Inside a dialect the wire only grows: new ops and new optional properties are additive;
 removing or renaming a property, changing a type, tightening `required`, or shrinking an
-`enum` is breaking.
+`enum` is breaking. An enum here widens only at a `WIRE_V` bump or an explicit
+clients-track-enum-growth decision.
 
 Three shapes the daemon already speaks are now declared — the `closeChild` request (the
 close beside `stopChild`: one child's subtree ends, its `node` always a child's key),

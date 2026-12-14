@@ -551,6 +551,17 @@ export type CdTarget = { kind: 'default' } | { kind: 'previous' } | { kind: 'dir
 // screen never guesses), or a refusal in the verb's own words.
 export type CdOutcome = { ok: true; cwd: string } | { refused: string };
 
+// What a path word offers: the chat field's completer's own candidates (a directory keeps
+// its trailing `/`, each value sits under the word's directory part, plain code-unit
+// order), the row name beside each value, and the directory the words are relative to —
+// the conversation's shell directory at the answer. An offer of nothing is `candidates: []`
+// and never the keys going missing; `ok: 'refused'` is the verb itself refusing a word at
+// the door (a value that reads as a flag, two words) or a conversation this brain has
+// none of, in its own words.
+export type PathCompleteOutcome =
+  | { ok: true; candidates: string[]; names: Record<string, string>; cwd: string }
+  | { ok: 'refused'; error: string };
+
 // One child a conversation runs, as the `/subagent` listing and the agents panel read it:
 // the node's key (what `stopChild`/`tellChild` name), its label, its kind and its state.
 // `answered` is an idle subagent's later answer the person has not read.
@@ -1004,6 +1015,14 @@ export interface BrainClient {
   // before, or a directory the client resolved and checked. The answer names the directory
   // the brain holds now, so the screen never guesses it.
   setCwd(id: string, target: CdTarget): Promise<CdOutcome>;
+  // A path word's completion — the seam the `/cd` and shell-mode completers read a
+  // directory list through: the word as typed (a name's space escaped the way the field
+  // spells it, `~` at its start the home directory), resolved against the conversation's
+  // CURRENT shell directory, directories only for `/cd` (`dirsOnly`). Read-only, and
+  // walled as `setCwd`/`run_command` are: a word that escapes `shell.roots`, or a link
+  // whose real path leaves them, offers nothing out there. What this session's shell has
+  // been (`recentCwd`) is the client's own to add — it holds the list.
+  completePath(id: string, word: string, dirsOnly?: boolean): Promise<PathCompleteOutcome>;
   // A child the person starts (`/subagent`). The brain owns the child: its schedule, its
   // slot, its model and its first turn. The reply names the node a later message and a
   // stop reach it by.

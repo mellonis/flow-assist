@@ -448,4 +448,21 @@ test('a client written from schema.json alone answers a parked y/n over the wire
   const settled = await client.request('attach', {});
   const idle = (settled.conversations as Json[]).find((conversation) => conversation.id === 'desk');
   expect(idle?.status).toBe('idle');
+
+  // The third gap closed: a path word's listing, the verb the `/cd` and shell-mode
+  // completers read a directory through. The reply is the completer's own words — a
+  // directory keeps its trailing `/` — and the directory they are relative to; a word
+  // that walks out of the daemon's `shell.roots` reads no listing out there, and a word
+  // the wall refuses goes back as the declaration says: `ok: false`, the refusal in its
+  // own words.
+  fs.mkdirSync(path.join(daemon.dir, 'root', 'proj', 'src'), { recursive: true });
+  fs.writeFileSync(path.join(daemon.dir, 'root', 'proj', 'README.md'), '');
+  const listed = await client.request('completePath', { id: 'desk', word: 'p' });
+  expect(listed).toMatchObject({ ok: true, candidates: ['proj/'], cwd: path.join(daemon.dir, 'root') });
+  const within = await client.request('completePath', { id: 'desk', word: 'proj/' });
+  expect(within.candidates).toEqual(['proj/README.md', 'proj/src/']);
+  const escaped = await client.request('completePath', { id: 'desk', word: '../../etc/' });
+  expect(escaped).toMatchObject({ ok: true, candidates: [] });
+  const flagged = await client.request('completePath', { id: 'desk', word: '-rf' });
+  expect(flagged).toMatchObject({ ok: false, error: 'completePath: a value is required, not another flag (met "-rf")' });
 }, 60_000);

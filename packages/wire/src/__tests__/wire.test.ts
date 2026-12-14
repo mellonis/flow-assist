@@ -133,6 +133,8 @@ const requests: Record<string, Record<string, unknown>> = {
   setCwd: { n: 64, op: 'setCwd', id: 's1', target: { kind: 'dir', dir: '/project/sub' } },
   'setCwd/default': { n: 65, op: 'setCwd', id: 's1', target: { kind: 'default' } },
   'setCwd/previous': { n: 66, op: 'setCwd', id: 's1', target: { kind: 'previous' } },
+  completePath: { n: 100, op: 'completePath', id: 's1', word: 'pro' },
+  'completePath/dirsOnly': { n: 101, op: 'completePath', id: 's1', word: '~/work/', dirsOnly: true },
   startChild: { n: 67, op: 'startChild', id: 's1', spec: { kind: 'subagent', label: 'review the diff', prompt: 'review it', journalLine: '/subagent review it', writes: 'ask' } },
   children: { n: 68, op: 'children', id: 's1' },
   tellChild: { n: 69, op: 'tellChild', id: 's1', node: 'n1', text: 'also check the tests' },
@@ -186,6 +188,10 @@ const replies: Record<string, Record<string, unknown>> = {
   newSession: { n: 40, ok: true, id: 's1' },
   fork: { n: 42, ok: true, id: 's2' },
   setCwd: { n: 64, ok: true, cwd: '/project/sub' },
+  // A path word's candidates, as the completer answers them: a directory keeps its
+  // trailing `/`, each value under the word's own directory part, with its row name
+  // beside it — and the directory the words are relative to (`cwd`).
+  'completePath': { n: 100, ok: true, candidates: ['proj/', 'a\\ b.txt'], names: { 'proj/': 'proj/', 'a\\ b.txt': 'a\\ b.txt' }, cwd: '/work' },
   startChild: { n: 67, ok: true, node: 'n1' },
   children: { n: 68, ok: true, children: { running: [{ node: 'n1', label: 'review', kind: 'subagent', status: 'working' }], ended: [{ label: 'earlier', kind: 'task', outcome: 'answer' }], endedShells: [{ id: 'sh-2', command: 'echo bye', state: 'exited 5', running: false, ms: 300, lines: 1 }] } },
   memory: { n: 72, ok: true, memory: { global: [{ scope: 'global', id: 'f1', text: 'likes tea' }], project: [], projectLabel: '~/p/app' } },
@@ -391,6 +397,26 @@ test("the shapes the daemon already speaks are declared: closeChild, the loadedL
   expect(document.$defs.SnapData!.properties).toHaveProperty('imageBriefs');
   expect(document.$defs.QueuedData!.properties).toHaveProperty('by');
   expect(document.$defs.EngineState!.properties).toHaveProperty('recentCwd');
+});
+
+test("the listing verb's request and the completer's words on the reply are declared", () => {
+  // `completePath` is the read-only seam the `/cd` and shell-mode completers read a
+  // directory through: the request carries the conversation (its shell cwd is the
+  // daemon's) and the word as typed; the reply is the completer's candidates and row
+  // names beside the directory they are relative to. All of it rides optional keys of
+  // the one ok reply, so nothing a wagon-1 client reads changes.
+  const document = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as {
+    $defs: Record<string, { required?: string[]; properties?: Record<string, unknown> }>;
+  };
+  expect(document.$defs.CompletePathRequest!.required!.slice().sort()).toEqual(['id', 'op', 'word']);
+  expect(document.$defs.CompletePathRequest!.properties).toHaveProperty('dirsOnly');
+  expect(document.$defs.OkReply!.required).toEqual(['n', 'ok']);
+  expect(document.$defs.OkReply!.properties).toHaveProperty('candidates');
+  expect(document.$defs.OkReply!.properties!.names).toMatchObject({
+    type: 'object',
+    propertyNames: { type: 'string' },
+    additionalProperties: { type: 'string' },
+  });
 });
 
 test("a terminal !! upload requires the run's result; a client that cannot say how it ended is refused", () => {

@@ -1070,6 +1070,38 @@
       ],
       "type": "object"
     },
+    "CompletePathRequest": {
+      "additionalProperties": {},
+      "description": "A path word's completion: the candidates the chat field's own completer offers for the word, against the conversation's shell directory.",
+      "properties": {
+        "dirsOnly": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "completePath",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        },
+        "word": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "word"
+      ],
+      "type": "object"
+    },
     "ConfirmPrompt": {
       "additionalProperties": {},
       "description": "A y/n the chat's own flows open.",
@@ -2692,6 +2724,12 @@
           },
           "type": "array"
         },
+        "candidates": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "children": {
           "$ref": "#/$defs/ChildrenData"
         },
@@ -2764,6 +2802,15 @@
         },
         "n": {
           "type": "number"
+        },
+        "names": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
         },
         "needsRestart": {
           "items": {
@@ -5749,6 +5796,9 @@
         },
         {
           "$ref": "#/$defs/SetCwdRequest"
+        },
+        {
+          "$ref": "#/$defs/CompletePathRequest"
         },
         {
           "$ref": "#/$defs/StartChildRequest"

@@ -31,14 +31,15 @@ import { scheduleChild } from '../assistant/child-schedule.js';
 import { acceptFact } from '../assistant/memory-trust.js';
 import { readFacts, removeFact, writeIndex } from '../assistant/memory-store.js';
 import { workspaceFor } from '../assistant/workspace.js';
-import { cdChatTarget } from '../assistant/shell.js';
+import { cdChatTarget, realOf, shellRoots } from '../assistant/shell.js';
 import { jobConsoleData } from '../assistant/console-view.js';
 import { modelChoice, modelRows } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortLevel } from '../assistant/thinking.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, PathCompleteOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import type { FactRow } from '../assistant/memory-store.js';
 import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
 import { reloadConfig } from '../config/reload.js';
+import { completePath as completeWord, lastWord, listDirectory } from '../config/fieldcomplete.js';
 import type { ReloadOutcome } from './protocol.js';
 import { PipelineRuns } from '../assistant/pipeline-runs.js';
 import { ScheduleEngine, addSchedule, listSchedules, removeSchedule } from '../assistant/schedules.js';
@@ -132,6 +133,18 @@ const notLive = (verb: string, id: string): { ok: 'refused'; error: string } => 
   ok: 'refused',
   error: id ? `${verb}: no live conversation ${id}` : `${verb}: an id is required`,
 });
+
+// The one word a `completePath` asks a listing for. A value that could read as a flag is
+// never a value, and two words make a line rather than the word this seam takes (a name's
+// space is written `a\ b` — the field's own escape, the one `lastWord` keeps). Both are
+// refused before any listing: the verb runs no shell, so a word is only ever a name to
+// look up, and these two refusals are the whole wall in front of that.
+const pathWordWall = (word: string): string | null =>
+  word.startsWith('-')
+    ? `completePath: a value is required, not another flag (met "${word}")`
+    : lastWord(word) !== word
+      ? 'completePath: the word is one word — a name\'s space is written "a\\ b"'
+      : null;
 
 // A question's state with the person's words as the answer of the page on screen: the
 // free-text answer a client gives a question it does not step key by key.
@@ -887,6 +900,32 @@ export class LocalBrainClient implements BrainClient {
       c.noticeStateChange();
       return { ok: true, cwd: c.shell.cwd() };
     });
+  }
+
+  // A path word's completion: the chat field's own completer (`completePath` over
+  // `listDirectory`/`realOf`) run against this conversation's CURRENT shell directory and
+  // the configured roots by real path — the wall `setCwd` and `run_command` keep, so a
+  // word that walks out of the roots reads no listing out there and a link whose real
+  // path leaves them is never offered. The word wall (`pathWordWall`) runs first, before
+  // any listing. `/cd`'s recents are not added here: the list rides the read side
+  // (`recentCwd`) and the client offers them itself.
+  async completePath(id: string, word: string, dirsOnly?: boolean): Promise<PathCompleteOutcome> {
+    try {
+      const c = this.session('completePath', id);
+      const wall = pathWordWall(word);
+      if (wall) return { ok: 'refused', error: wall };
+      const cwd = c.shell.cwd();
+      const listing = completeWord(word, {
+        cwd,
+        roots: shellRoots(c.deps.config() as Parameters<typeof shellRoots>[0]).map(realOf),
+        list: listDirectory,
+        real: realOf,
+        ...(dirsOnly === true ? { dirsOnly: true } : {}),
+      });
+      return { ok: true, candidates: listing.candidates ?? [], names: listing.names ?? {}, cwd };
+    } catch (e) {
+      return { ok: 'refused', error: e instanceof Error ? e.message : String(e) };
+    }
   }
 
   // A child the person starts: the brain's own schedule, slot and first turn. The child

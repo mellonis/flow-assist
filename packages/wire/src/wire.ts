@@ -953,6 +953,16 @@ const ShowRequest = request({ op: z.literal('show'), id: z.string(), end: z.bool
 const CompactRequest = request({ op: z.literal('compact'), id: z.string() }).meta({ id: 'CompactRequest' });
 const BtwRequest = request({ op: z.literal('btw'), id: z.string(), text: z.string() }).meta({ id: 'BtwRequest' });
 const SetCwdRequest = request({ op: z.literal('setCwd'), id: z.string(), target: CdTarget }).meta({ id: 'SetCwdRequest' });
+// A path word's completion: the listing seam the `/cd` and shell-mode completers read a
+// directory through. The word is the one being typed (a name's space escaped as the field
+// spells it, `~` at its start the home directory), resolved against the conversation's
+// CURRENT shell directory — the one `setCwd` moves. `dirsOnly` is `/cd`'s own offer: a
+// file is never where it goes. Read-only, and walled like `cd`/`run_command`: a word that
+// escapes `shell.roots`, or a link whose real path leaves them, offers nothing out there.
+// What this session's shell has been (`recentCwd`) is the CLIENT's own to add — it holds
+// the list.
+const CompletePathRequest = request({ op: z.literal('completePath'), id: z.string(), word: z.string(), dirsOnly: z.boolean().optional() })
+  .meta({ id: 'CompletePathRequest', description: "A path word's completion: the candidates the chat field's own completer offers for the word, against the conversation's shell directory." });
 const StartChildRequest = request({ op: z.literal('startChild'), id: z.string(), spec: StartChildSpec }).meta({ id: 'StartChildRequest' });
 const ChildrenRequest = request({ op: z.literal('children'), id: z.string() }).meta({ id: 'ChildrenRequest' });
 const TellChildRequest = request({ op: z.literal('tellChild'), id: z.string(), node: z.string(), text: z.string() }).meta({ id: 'TellChildRequest' });
@@ -995,7 +1005,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   EngineRequest, ContextRequest, SetModelRequest, SetEffortRequest, SetAutoModeRequest, HoldQueueRequest, ReleaseQueueRequest, PushPromptRequest,
   TakeBackLastRequest, RestoreQueueRequest,
   ShellRequest, JobsRequest, JobOutputRequest, KillJobRequest, ShellEnvRequest, InteractiveStartRequest, RecordInteractiveRequest, InteractiveAbortRequest,
-  OpenSessionRequest, ShowRequest, CompactRequest, BtwRequest, SetCwdRequest, StartChildRequest, ChildrenRequest, TellChildRequest, StopChildRequest, CloseChildRequest,
+  OpenSessionRequest, ShowRequest, CompactRequest, BtwRequest, SetCwdRequest, CompletePathRequest, StartChildRequest, ChildrenRequest, TellChildRequest, StopChildRequest, CloseChildRequest,
   MemoryRequest, ForgetMemoryRequest, AcceptMemoryRequest, NoteRequest, PluginNoteRequest, RetireRequest, AnswerSeenRequest, SetDraftRequest, AttachImageRequest,
   HelloRequest, ReloadRequest, PluginCallRequest,
 ]).meta({ id: 'WireRequest', description: 'One request: a verb and its arguments, matched to its reply by `n`.' });
@@ -1038,8 +1048,15 @@ const OkReply = z.looseObject({
   texts: z.array(z.string()).optional(),
   // A child the person started: the node its later messages and stop name.
   node: z.string().optional(),
-  // Where `/cd` left the shell.
+  // Where `/cd` left the shell — and the directory a `completePath` word is resolved in.
   cwd: z.string().optional(),
+  // `completePath`'s answer: the candidates as the chat field's completer returns them —
+  // a directory keeps its trailing `/`, each value sits under the word's own directory
+  // part, in plain code-unit order (what `ls` keeps in the C locale) — and, beside each
+  // value, the row NAME that names only the segment being chosen. An empty offer is `[]`
+  // and never the keys going missing.
+  candidates: z.array(z.string()).optional(),
+  names: z.record(z.string(), z.string()).optional(),
   // The children a conversation runs, and the person's memory as `/memory` reads it.
   children: ChildrenData.optional(),
   memory: MemoryData.optional(),
