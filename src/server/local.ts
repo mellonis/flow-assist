@@ -23,6 +23,7 @@ import type { Conversation } from '../assistant/conversation.js';
 import type { AskIdentity, AskQuestion, AskState } from '../assistant/ask.js';
 import { AUTO_CYCLE, type AutoMode } from '../assistant/auto.js';
 import { leakBytes, leakCountsOn, leakRegister } from '../assistant/leak-counts.js';
+import { askClock } from '../assistant/child-ask-guard.js';
 import { imagesInText } from '../assistant/images.js';
 import { pushHistory } from '../assistant/prompt-history.js';
 import type { ChatMsg, Outcome, PendingConfirm } from '../assistant/conversation-types.js';
@@ -624,7 +625,7 @@ export class LocalBrainClient implements BrainClient {
       }
       const messages = (c.getSnapshot().messages as unknown[]).filter((m): m is Record<string, unknown> => !!m && typeof m === 'object');
       rows.push({
-        id, title: c.title || sessionTitle(messages), updatedAt: new Date().toISOString(),
+        id, title: c.title || sessionTitle(messages), updatedAt: new Date(askClock.now()).toISOString(),
         turns: messages.filter(bySomeone).length, bytes: 0, lock: 'ours', status,
         ...(c.outcome ? { outcome: c.outcome } : {}),
         text: searchText(messages), dir: c.homes.get(id) ?? root, project: c.sessionProject ?? null,

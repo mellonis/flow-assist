@@ -1,6 +1,7 @@
 // What a session is called and when it last moved, as pure functions over its data:
 // the title from the first thing the person said, and the time the list shows. A module
 // of its own so a screen that draws a session never imports the session store.
+import { askClock } from './child-ask-guard.js';
 import { runMark, tildePath } from './shell.js';
 import type { ViewRecord } from './views.js';
 
@@ -24,8 +25,9 @@ export function sessionTitle(messages: Record<string, unknown>[]): string {
   return cutTitle(first ? String(first.content ?? '') : ran ? `${runMark(interactive)} ${String(ran.command)}` : '');
 }
 
-// "16:05" for today, "2026-09-20 16:05" for any other day.
-export function sessionWhen(iso: string, now = new Date()): string {
+// "16:05" for today, "2026-09-20 16:05" for any other day. `now` is the clock seam
+// (`askClock`), so a drawn stamp answers a test's pinned clock whatever the wall clock says.
+export function sessionWhen(iso: string, now = new Date(askClock.now())): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '?';
   const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;

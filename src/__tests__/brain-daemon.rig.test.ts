@@ -21,6 +21,11 @@ import { settleUntil as settleUntilShared } from './helpers/scripted';
 import { homeIn, listTree, sessionFiles, sessionIdOf } from './helpers/session-files';
 
 const settleUntil = (ok: () => boolean, ms = 20_000) => settleUntilShared(ok, { ms });
+// The run row the assert reads — the row carrying the run's FINAL verdict for a dedupe
+// key. A run is recorded `stopped` before its hand-back completes, so the row's mere
+// existence is not the verdict; the wait polls what the assert reads (`handedBackRow`).
+const handedBackRow = (rows: Array<Record<string, unknown>>, key: string): Record<string, unknown> | undefined =>
+  rows.find((r) => r.dedupeKey === key && r.verdict === 'outcome' && r.outcomeStatus === 'done' && r.handedBack === true);
 // A condition that may need a verb answered between reads (a job list, the daemon's own
 // disk): polled on a real timer, bounded, and failing with its own name.
 async function until(ok: () => boolean | Promise<boolean>, ms = 20_000): Promise<void> {
@@ -956,10 +961,22 @@ test('a dead terminal hands the wheel back over the wire', async () => {
 
   // The last screen dies: the room is empty, so the hand-back fires and the run finishes.
   second.closeConnection();
-  await settleUntil(() => runRows().some((r) => r.dedupeKey === 'wire-dead-1'), 20_000);
-  const row = runRows().find((r) => r.dedupeKey === 'wire-dead-1')!;
-  expect(row).toMatchObject({ verdict: 'outcome', outcomeStatus: 'done', summary: 'the dead room handed the wheel back', driver: 'auto', handedBack: true });
+  // The wait is on the fact the assert reads (`handedBackRow`): the run's row may exist
+  // as `stopped` — recorded before the hand-back completed — and only later carries the
+  // verdict the assert states. A row's existence is not its verdict.
+  await settleUntil(() => handedBackRow(runRows(), 'wire-dead-1') !== undefined, 20_000);
+  expect(handedBackRow(runRows(), 'wire-dead-1')).toMatchObject({ verdict: 'outcome', outcomeStatus: 'done', summary: 'the dead room handed the wheel back', driver: 'auto', handedBack: true });
 }, 40_000);
+
+// The wait above reads the verdict, not the row's existence: a run recorded `stopped`
+// before its hand-back completed must never satisfy it, whatever order the rows arrive in.
+test('a run row that has not handed the wheel back does not answer the dead-terminal wait', () => {
+  const stopped: Array<Record<string, unknown>> = [{ dedupeKey: 'wire-dead-1', verdict: 'stopped', outcomeStatus: 'done', handedBack: false }];
+  expect(handedBackRow(stopped, 'wire-dead-1')).toBeUndefined();
+  expect(handedBackRow([{ dedupeKey: 'other', verdict: 'outcome', outcomeStatus: 'done', handedBack: true }], 'wire-dead-1')).toBeUndefined();
+  const done: Array<Record<string, unknown>> = [...stopped, { dedupeKey: 'wire-dead-1', verdict: 'outcome', outcomeStatus: 'done', summary: 'the dead room handed the wheel back', driver: 'auto', handedBack: true }];
+  expect(handedBackRow(done, 'wire-dead-1')?.summary).toBe('the dead room handed the wheel back');
+});
 
 test('a send to an unknown id starts a conversation, and a send to the same id continues it', async () => {
   const model = new StubModel().start();

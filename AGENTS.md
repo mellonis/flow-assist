@@ -1025,11 +1025,27 @@ past incident may motivate a rule; keep the rule, drop the incident.
 
 ## Testing
 
-- From the host root: `bun run typecheck && bun test ./src ./scripts ./packages`
-  (the path filter keeps a locally dropped-in plugin's suite out of the host
-  run). `./packages` is `@flow-assist/remote`'s own suite. Plugin tests:
-  `cd plugins-available/<name> && bun test`. **The host suite must pass with
-  `plugins-available/` empty — a host test never loads a real plugin.**
+- From the host root the gate is `bun run typecheck && bun run test:gate` — one
+  honest verdict (`scripts/test-gate.ts`). `test:gate` runs the suite — `./src
+  ./scripts ./packages`, the path filter keeps a locally dropped-in plugin's
+  suite out — as FRESH-PROCESS shards: one `bun test` process over all 415
+  files accumulates heap past what this machine's memorystatus forgives and
+  dies near the end with no summary, so each shard is its own process, its own
+  module registry and its own exit code, packed by measured wall/memory sizing
+  (the known hogs in a shard of their own) and bounded: a shard over its bound
+  is killed and FAILED by name — an endless shard is a broken shard. Per-shard
+  time/peak-RSS/exit lines and a final verdict that counts known reds apart,
+  never blended with new ones. **Known reds (the ledger lives in
+  `scripts/test-gate.ts` and says the same line the verdict prints):** 1 known
+  red: #156 — a no-op click on a plugin panel still costs one `rows()` read
+  (the press-log redraw vs read-at-every-draw); the test
+  (`plugin-chat-command.e2e` "a click on a row of a panel that does not
+  follow…") pins the discipline the host does not yet keep. `./packages` is
+  `@flow-assist/remote`'s own suite (`packages` runs as its own shard).
+  Plugin tests: `cd plugins-available/<name> && bun test`. **The host suite
+  must pass with `plugins-available/` empty — a host test never loads a real
+  plugin.** Per-file and per-chunk reds: `bun test <file>` still answers for
+  one file.
 - **A test never reaches the person's own files.** `hostStateDir()` is a
   temporary directory of this process under `bun test`; the workspaces, the
   legacy memory file, the tool log and both settings files resolve through it;

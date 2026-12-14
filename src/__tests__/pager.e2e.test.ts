@@ -14,9 +14,11 @@
 import { afterEach, expect, test } from 'bun:test';
 import { ScriptedModel, bootApp, settle, settleUntil as settleUntilShared, type WaitBudget } from './helpers/scripted';
 
+import { askClock } from '../assistant/child-ask-guard.ts';
 import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
-afterEach(() => { globalThis.fetch = realFetch; });
+const realNow = askClock.now;
+afterEach(() => { globalThis.fetch = realFetch; askClock.now = realNow; });
 
 type Ui = Awaited<ReturnType<typeof bootApp>>;
 const settleUntil = async (ok: () => boolean, budget: WaitBudget = 200) => settleUntilShared(ok, budget);
@@ -52,13 +54,22 @@ async function dragFrom(ui: Ui, needle: string, rows: number) {
   return ui.backend.clipboard.join('');
 }
 // A background shell, its end landed in the chat and its toasts waited out — so the
-// frames around a comparison hold no timer of their own. `seq 1 300` prints and ends.
+// frames around a comparison hold no timer of their own. The clock is pinned before the
+// job starts: the where-note's `last …` stamp is drawn through the clock seam and a
+// stamp that follows the wall clock turns a whole-frame comparison into a clock
+// comparison. `seq 1 300` prints and ends.
+const PINNED_CLOCK = new Date(2026, 11, 15, 20, 25).getTime();
 async function startedJob(ui: Ui) {
+  askClock.now = () => PINNED_CLOCK;
   await ui.type('!');
   await ui.type('seq 1 300 &');
   await ui.press('return');
   await settleUntil(() => ui.backend.lastFrame.includes('◆ sh-1'));
   await settleUntil(() => !ui.backend.lastFrame.includes('sh-1 exited'));
+  // The where-note's stamp row has landed (the badge list's read): compared frames must
+  // not straddle its arrival. Where the note is drawn too narrow to show the stamp — a
+  // docked panel's cut row — no comparison can see it and there is nothing to wait for.
+  await settleUntil(() => ui.backend.lastFrame.split('\n').some((r) => r.includes(' in ~') && (r.includes('· last ') || r.includes('…'))), { ms: 3_000 });
 }
 // The one entry the pager keeps: the shell row in the work strip, `⏎` on it.
 async function openJobPager(ui: Ui) {
@@ -78,6 +89,37 @@ async function jobRig() {
   const before = ui.backend.lastFrame;
   return { ui, model, before };
 }
+
+// The reader scenario under a global `Date` stub shifted by `shift`, capturing the two
+// frames its test compares. The clock the stamps draw from is pinned (startedJob), so
+// the drawn text must answer the seam whatever the stub says.
+async function readerFrames(shift: number): Promise<{ before: string; shown: string }> {
+  const RealDate = Date;
+  try {
+    (globalThis as { Date: DateConstructor }).Date = class extends RealDate {
+      constructor(v?: string | number | Date) { if (v === undefined) super(RealDate.now() + shift); else super(v); }
+      static now() { return RealDate.now() + shift; }
+    } as unknown as DateConstructor;
+    const { ui, before } = await jobRig();
+    await openJobPager(ui);
+    const shown = ui.backend.lastFrame;
+    ui.app.unmount();
+    return { before, shown };
+  } finally {
+    (globalThis as { Date: DateConstructor }).Date = RealDate;
+  }
+}
+
+// What a whole-frame comparison must not include is a clock: the same scenario run twice
+// under two different `Date` stubs draws identical frames. A wall-clock stamp anywhere in
+// the compared text answers the stub — and the wall clock, minute by minute — so the
+// comparison would report a change the person never made.
+test('the compared frames are clock-independent: two reader runs under different Date stubs draw identical frames', async () => {
+  const plain = await readerFrames(0);
+  const shifted = await readerFrames(2 * 3_600_000 + 37 * 60_000);
+  expect(shifted.before).toBe(plain.before);
+  expect(shifted.shown).toBe(plain.shown);
+}, 30_000);
 
 // A command the model ran, then an answer, then more conversation under it — so the
 // list can be scrolled up to the block and the block is not the last thing on it.

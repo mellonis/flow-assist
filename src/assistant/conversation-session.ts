@@ -13,6 +13,7 @@ import {
 } from './sessions.js';
 import { retryWait } from './conversation-turn.js';
 import { SLEEPING_MAX } from './child-schedule.js';
+import { askClock } from './child-ask-guard.js';
 import { wholeOrDefault } from './rounds.js';
 import { historyTurnStarts } from './heavy-window.js';
 import { emptyProject } from './project-instructions.js';
@@ -198,7 +199,7 @@ export function snapshotSession(c: Conversation): Session {
   const promises = c.plan.promises();
   const children = savedChildren(c);
   return {
-    version: SESSION_VERSION, id: c.sessionId, title: c.title, createdAt: c.createdAt, updatedAt: new Date().toISOString(),
+    version: SESSION_VERSION, id: c.sessionId, title: c.title, createdAt: c.createdAt, updatedAt: new Date(askClock.now()).toISOString(),
     messages: rows, api: c.api as unknown as Record<string, unknown>[],
     summary: c.summary, plan: c.plan.snapshot(), usage: c.usage,
     ...(promises.length ? { promises } : {}),

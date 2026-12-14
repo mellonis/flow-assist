@@ -4,6 +4,7 @@
 // one conversation's: the lock token that makes a session's lock this host's own, what is
 // said once for all of them, the conversation the chat draws, and the one exit hook.
 import { Conversation } from './conversation.js';
+import { askClock } from './child-ask-guard.js';
 import type { ConfirmPolicy } from './confirm-policy.js';
 import { NO_FILE, journalTo, pushNote, snapshotSession } from './conversation-session.js';
 import { wholeOrDefault } from './rounds.js';
@@ -319,10 +320,11 @@ export class ConversationRegistry {
         continue;
       }
       // A conversation whose file is not written yet is listed too — the host knows it
-      // before disk does; the fields no name reads stay empty.
+      // before disk does; the fields no name reads stay empty. Its `updatedAt` is stamped
+      // from the clock seam (`askClock`), as the save stamps a written one.
       const messages = (c.getSnapshot().messages as unknown[]).filter((m): m is Record<string, unknown> => !!m && typeof m === 'object');
       rows.push({
-        id, title: c.title || sessionTitle(messages), updatedAt: new Date().toISOString(),
+        id, title: c.title || sessionTitle(messages), updatedAt: new Date(askClock.now()).toISOString(),
         turns: messages.filter(bySomeone).length, bytes: 0, lock: 'ours', status,
         text: searchText(messages), dir: c.homes.get(id) ?? root, project: c.sessionProject ?? null,
       });
