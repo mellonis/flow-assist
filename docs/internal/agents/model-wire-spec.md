@@ -430,8 +430,9 @@ runner's own refusal (`ask_user`'s argument check) is an ordinary result. No nam
 read from a shape that is not unique to one tool (`{command: …}` fits any shell tool, so
 it is never claimed). The
 reading counts the model's broken spelling — wrapping parens, dropped braces, unquoted
-keys quoted only outside string values — but only a value that reads WHOLE as the
-claimed shape claims a name. Where a claimed name is not the run's to offer (a task bars
+keys (the quoting pass touches keys outside string values only) — but claims a name
+only where the text reads WHOLE as the
+claimed shape. Where a claimed name is not the run's to offer (a task bars
 `ask_user`), the corrective line says it is not available HERE — never that a name
 nobody wrote does not exist. Taken as
 the answer, the turn would end on markup and nothing done. So a
