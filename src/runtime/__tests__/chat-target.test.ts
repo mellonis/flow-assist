@@ -32,7 +32,7 @@ type Verb = (id: string, ...args: unknown[]) => Promise<unknown>;
 // is tested against the verbs' contract, never a live brain.
 const VERBS = [
   'send', 'enqueue', 'stop', 'answerConfirm', 'answerAsk', 'setQuestion', 'answerQuestion', 'stepParentAsk',
-  'setAutoMode', 'askConfirm', 'askUser', 'note', 'compact', 'btw', 'markRead', 'attachImage', 'setCwd',
+  'setAutoMode', 'askConfirm', 'askUser', 'note', 'usage', 'compact', 'btw', 'markRead', 'attachImage', 'setCwd',
   'setModel', 'setEffort', 'context', 'memory', 'forgetMemory', 'acceptMemory', 'engine',
   'startChild', 'tellChild', 'stopChild', 'shell', 'jobs', 'killJob', 'pushPrompt', 'takeBackLast',
   'restoreQueue', 'holdQueue', 'releaseQueue', 'fork', 'close', 'persist', 'newSession', 'sessions', 'rename',
@@ -45,6 +45,7 @@ function fakeBrain(over: Partial<Record<string, Verb>> = {}) {
   let gate: { promise: Promise<void>; release: () => void } | null = null;
   const answers: Record<string, unknown> = {
     send: true, markRead: { ok: true }, attachImage: { ok: true, n: 3 }, startChild: { ok: true, node: 'n-child' },
+    usage: 'this session: 120 prompt + 30 completion tokens',
     context: { reading: { used: 1, window: 2, ratio: 0.5, measured: true, parts: [] }, stubbed: 0, recalled: 0 },
     memory: { global: [], project: [], projectLabel: '~/p/app' },
     takeBackLast: { ok: true, text: null }, restoreQueue: { ok: true, texts: [] },
@@ -170,6 +171,9 @@ test('a chat target’s methods are the brain’s verbs, and their answers are t
   const spec: StartChildSpec = { kind: 'subagent', label: 'helper', prompt: 'do it', journalLine: '/subagent do it', writes: 'ask', autoMode: 'reads' };
 
   expect(await target.note('now in /p/app')).toEqual({ ok: true });
+  // Its answer is always a string — the busy table resolves every terminal case into one
+  // — and it names this target's id like every verb does.
+  expect(await target.usageBlock('')).toBe('this session: 120 prompt + 30 completion tokens');
   expect(await target.compact()).toEqual({ ok: true });
   expect(await target.btw('what changed?')).toEqual({ ok: true });
   expect(await target.markSeen()).toEqual({ ok: true });

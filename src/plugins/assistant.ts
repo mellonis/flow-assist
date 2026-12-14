@@ -3690,7 +3690,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // says what `services.copy` answered. Nothing is sent and nothing
                 // joins the conversation.
                 setField('');
-                target().usageBlock(arg).then((text: string) => {
+                target().usageBlock(arg).then((text: string | null) => {
+                  // The drop rule's own word: a reply for a screen that has left is
+                  // dropped — nothing copied, nothing noted onto the screen that is up.
+                  if (text === null) return;
                   if (arg.trim() === 'export') {
                     const done = (host.services as { copy?: (t: string) => { ok: boolean; error?: string } }).copy?.(text) ?? copyToClipboard(text);
                     if (!done.ok) { setError(`/usage: ${done.error}`); host.notify(); return; }

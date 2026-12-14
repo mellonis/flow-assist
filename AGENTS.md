@@ -1041,13 +1041,7 @@ past incident may motivate a rule; keep the rule, drop the incident.
   red: #156 — a no-op click on a plugin panel still costs one `rows()` read
   (the press-log redraw vs read-at-every-draw); the test
   (`plugin-chat-command.e2e` "a click on a row of a panel that does not
-  follow…") pins the discipline the host does not yet keep. **And one REAL red
-  the gate names until its owner's call:** `chat-target.test` "the drop rule
-  covers EVERY verb the class offers…" — the `/usage` feature's `usageBlock`
-  sends after `dispose` (its answer is applied to the live screen), so the
-  drop rule's wrap is the true fix and `verb`'s null against its
-  always-a-string answer is the `/usage` author's pending call (the pin is
-  right and stays red until then). `./packages` is
+  follow…") pins the discipline the host does not yet keep. `./packages` is
   `@flow-assist/remote`'s own suite (`packages` runs as its own shard).
   Plugin tests: `cd plugins-available/<name> && bun test`. **The host suite
   must pass with `plugins-available/` empty — a host test never loads a real
