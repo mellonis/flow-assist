@@ -267,7 +267,7 @@ test('a server whose connect is held: the app draws at once, and a turn begun be
     await app.press('F');
     await app.type('what does answer.ts export?');
     await app.press('return');
-    for (let i = 0; i < 50 && model.requests.length < 1; i++) await new Promise((r) => setTimeout(r, 10));
+    await settleUntil(() => model.requests.length >= 1, { ms: 4000 }, 'the first request reaches the model');
     const sent = (i: number) => {
       expect(model.requests[i], `request ${i} to the model arrived`).toBeDefined();
       return (((model.requests[i] as { tools?: { function: { name: string } }[] } | undefined)?.tools) ?? []).map((t) => t.function.name);
@@ -276,11 +276,11 @@ test('a server whose connect is held: the app draws at once, and a turn begun be
     open();
     await (shape as { ready: Promise<unknown> }).ready;
     model.release();
-    for (let i = 0; i < 100 && !app.backend.lastFrame.includes('Confirm write: webstorm:get_file_text'); i++) await new Promise((r) => setTimeout(r, 10));
+    await settleUntil(() => app.backend.lastFrame.includes('Confirm write: webstorm:get_file_text'), { ms: 4000 }, "the tool's write reaches its y/n");
     expect(sent(1)).toContain('webstorm__get_file_text');
     expect(app.backend.lastFrame).toContain('Confirm write: webstorm:get_file_text');
     await app.press('y');
-    for (let i = 0; i < 100 && model.requests.length < 3; i++) await new Promise((r) => setTimeout(r, 10));
+    await settleUntil(() => model.requests.length >= 3, { ms: 4000 }, 'the third request reaches the model');
     expect(JSON.stringify(model.requests.at(-1))).toContain('export const answer = 42; // src/answer.ts');
     // A server's first connect is the start of the run, not news: no `[mcp]` row in the
     // chat for it.

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readJournal } from '../assistant/journal.ts';
+import { settleUntil } from './helpers/scripted';
 import { listTree } from './helpers/session-files';
 
 const HOST = path.join(import.meta.dir, 'helpers', 'signal-exit-host.ts');
@@ -16,8 +17,9 @@ test('SIGTERM with a background task running: exit 0, the task\'s task-end line 
   const ready = path.join(readyDir, 'ready');
   const host = Bun.spawn(['bun', HOST, ready], { env: { ...process.env }, stdout: 'pipe', stderr: 'pipe' });
   try {
-    // A loaded machine can take seconds to start bun and boot the app.
-    for (let i = 0; i < 3000 && !fs.existsSync(ready) && host.exitCode === null; i++) await new Promise((r) => setTimeout(r, 10));
+    // A loaded machine can take seconds to start bun and boot the app; the bound says
+    // so in its own name when it expires, and the host's own end hands the wait back.
+    await settleUntil(() => fs.existsSync(ready) || host.exitCode !== null, { ms: 30_000 }, 'the host says it is ready');
     if (!fs.existsSync(ready)) throw new Error(`the host never got ready: ${await new Response(host.stderr).text()}`);
     const dir = fs.readFileSync(ready, 'utf8');
     const locks = () => listTree(dir).filter((n) => n.endsWith('.lock'));

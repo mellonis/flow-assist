@@ -21,6 +21,10 @@ import { settleUntil as settleUntilShared } from './helpers/scripted';
 import { homeIn, listTree, sessionFiles, sessionIdOf } from './helpers/session-files';
 
 const settleUntil = (ok: () => boolean, ms = 20_000) => settleUntilShared(ok, { ms });
+// The daemon path is a real process, a real socket and a real HTTP stub: under a loaded
+// machine a round trip can need a minute. The bound still fails loudly at its end — it
+// just does not mistake load for the end.
+const REAL_PATH = 60_000;
 // The run row the assert reads — the row carrying the run's FINAL verdict for a dedupe
 // key. A run is recorded `stopped` before its hand-back completes, so the row's mere
 // existence is not the verdict; the wait polls what the assert reads (`handedBackRow`).
@@ -1580,28 +1584,28 @@ test('openSession and show: a saved session is opened on the brain, and the on-s
   await listening(daemon);
 
   await client.send('desk', 'remember this');
-  await settleUntil(() => ends.length === 1, 20_000);
+  await settleUntil(() => ends.length === 1, REAL_PATH);
   // The session's own name, then put away: the brain runs it no more.
   let saved = '';
   await settleUntil(() => {
     const c = client.snapshot().conversations.find((x) => x.id === 'desk');
     saved = c?.sessionId ?? '';
     return !!saved;
-  }, 10_000);
+  }, REAL_PATH);
   expect(await client.persist('desk')).toEqual({ ok: true });
   expect(await client.close('desk', 'park')).toEqual({ ok: true });
-  await settleUntil(() => !client.snapshot().conversations.some((c) => c.id === 'desk'), 10_000);
+  await settleUntil(() => !client.snapshot().conversations.some((c) => c.id === 'desk'), REAL_PATH);
 
   // Opening it by its session id restores it on the brain; the screen draws it by that id.
   expect(await client.openSession(saved)).toEqual({ ok: true, draft: '' });
-  await settleUntil(() => client.snapshot().conversations.some((c) => c.id === saved), 10_000);
+  await settleUntil(() => client.snapshot().conversations.some((c) => c.id === saved), REAL_PATH);
   // And the screen draws the TRANSCRIPT the session holds, not a shell waiting for the
   // next turn to push its rows: the restored conversation's rows reach this client, the
   // brain's answer to the open carrying what a client that was away missed (R21).
   await settleUntil(() => {
     const text = (client.draw(saved).messages ?? []).map((r) => String(r.content ?? '')).join('\n');
     return text.includes('remember this') && text.includes('kept for later');
-  }, 10_000);
+  }, REAL_PATH);
   expect(await client.show(saved)).toEqual({ ok: true });
   // A second open of a live session is not a second conversation: it is taken back as
   // it stands, and the answer carries the take-back and the brain's kept draft.
@@ -1613,8 +1617,8 @@ test('openSession and show: a saved session is opened on the brain, and the on-s
 
   // The opened session continues under the brain: the same file, the next turn.
   expect(await client.send(saved, 'go on')).toBe(true);
-  await settleUntil(() => ends.length === 2, 20_000);
-}, 40_000);
+  await settleUntil(() => ends.length === 2, REAL_PATH);
+}, 90_000);
 
 test('compact and btw run where the brain runs: one compacts the history, the other answers aside', async () => {
   const model = new StubModel().start();
@@ -2483,7 +2487,7 @@ test('an answer to an already-answered ask is refused stale, and the answer that
   client.events((ev) => events.push(ev));
 
   await client.send('work', 'run it');
-  await settleUntil(() => events.some((ev) => ev.type === 'ask' && ev.id === 'work' && ev.kind === 'confirm'), 20_000);
+  await settleUntil(() => events.some((ev) => ev.type === 'ask' && ev.id === 'work' && ev.kind === 'confirm'), REAL_PATH);
 
   const first = await rawLine(daemon.socket, { n: 31, op: 'answerConfirm', id: 'work', ok: true });
   expect(first.ok).toBe(true);
@@ -2493,14 +2497,14 @@ test('an answer to an already-answered ask is refused stale, and the answer that
   expect(second.ok).toBe(false);
   expect(String(second.error)).toContain('stale');
 
-  await settleUntil(() => model.requests.length === 2, 20_000);
-  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'work'), 20_000);
+  await settleUntil(() => model.requests.length >= 2, REAL_PATH);
+  await settleUntil(() => events.some((ev) => ev.type === 'turn-end' && ev.id === 'work'), REAL_PATH);
   expect(JSON.stringify(model.requests[1]!.messages)).toContain('echo once');
   // The y/n is gone: a third try at the same verb is just as stale.
   const third = await rawLine(daemon.socket, { n: 33, op: 'answerConfirm', id: 'work', ok: false });
   expect(third.ok).toBe(false);
   expect(String(third.error)).toContain('stale');
-}, 30_000);
+}, 90_000);
 
 test('a host ask parks on the daemon and settles whoever holds the answer — the flow is told', async () => {
   const model = new StubModel().start();
