@@ -238,6 +238,11 @@ async function runShard(shard: Shard, index: number): Promise<void> {
     for (const f of real) console.log(`        ↳ (${f.file || '?'}) ${f.test}`);
     // A failing shard is named in its own words: the tail it printed.
     console.log(`        ↳ ${out.trimEnd().split('\n').slice(-6).join('\n        ↳ ')}`);
+  } else if (code !== 0 && !held.fails.length) {
+    // A shard that failed without a parsed fail line (a crash, an error between
+    // tests) is named in its own words all the same.
+    console.log(`        ↳ shard ${shard.name} exited ${code} saying:`);
+    console.log(`        ↳ ${out.trimEnd().split('\n').slice(-8).join('\n        ↳ ')}`);
   }
   Object.assign(shard as object, { code, real, known: known.length, bounded, ms, peakMB });
 }
@@ -262,8 +267,13 @@ async function main(): Promise<void> {
   console.log(`total ${(Date.now() - started) / 1000 < 60 ? `${((Date.now() - started) / 1000).toFixed(0)}s` : `${((Date.now() - started) / 60000).toFixed(1)}min`}`);
   if (knownTotal) for (const k of KNOWN_REDS) console.log(`${knownTotal} known red: ${k.issue} — ${k.why} — counted apart, never blended`);
   if (bounded.length) for (const s of bounded) console.log(`BOUNDED: ${s.name} ${(s as Shard & { bounded: string }).bounded}`);
-  if (realTotal.length || bounded.length) {
+  const mystery = shards.filter((s) => {
+    const r = s as Shard & { code?: number; real?: Fail[]; known?: number; bounded?: string | null };
+    return r.code !== undefined && r.code !== 0 && !(r.real ?? []).length && !r.known && !r.bounded;
+  });
+  if (realTotal.length || bounded.length || mystery.length) {
     for (const f of realTotal) console.log(`RED: (${f.file || '?'}) ${f.test}`);
+    for (const s of mystery) console.log(`RED: shard ${s.name} exited ${(s as Shard & { code: number }).code} with no fail line parsed — its own words are printed above`);
     console.log('the gate FAILED');
     process.exit(1);
   }
