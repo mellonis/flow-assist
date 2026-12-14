@@ -399,6 +399,18 @@ test('the journal keeps a turn stopped at a limit, a corrective round with its m
   expect(events.find((e) => e.t === 'end')).toMatchObject({ roundLimit: 3, lastStep: 'datetime {}' });
 });
 
+test('a nameless call asked again is journaled as the markup event, with the blob as it was written', async () => {
+  const model = new ScriptedModel();
+  const blob = '({questions:[{"header":"Build","question":"Ship it now?","options":[{"label":"Ship","description":"One commit."},{"label":"Wait","description":"Hold for review."}]}]})';
+  model.script([{ text: blob }], [{ text: 'Asked.' }]);
+  const rig = conversationRig(model);
+  await rig.conv.send('decide for me');
+  const events = rig.journal();
+  expect(events.find((e) => e.t === 'markup')).toMatchObject({ note: 'tool call written as text — asked again', markup: blob });
+  // Exactly one re-ask: one corrective round after the blob.
+  expect(model.requests).toHaveLength(2);
+});
+
 test('the journal keeps an automatic compaction with its summary, and a turn ended by the token budget', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'short' }]);

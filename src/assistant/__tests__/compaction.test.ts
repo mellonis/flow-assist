@@ -386,6 +386,64 @@ test('the tools a markup block names are read from either family', () => {
   expect(markupToolNames('no markup')).toEqual([]);
 });
 
+test('a nameless call is markup where its shape is one tool\'s arguments', () => {
+  // The incident's shape, synthetic content: `ask_user`'s arguments alone — nothing
+  // naming the tool — wrapped in parens as the model's broken syntax writes them.
+  const incident = '({questions:[{"header":"Build","question":"Ship it now?","options":[{"label":"Ship","description":"One commit."},{"label":"Wait","description":"Hold for review."}]}]})';
+  expect(hasToolMarkup(incident)).toBe(true);
+  expect(markupToolNames(incident)).toEqual(['ask_user']);
+  expect(stripToolMarkup(incident)).toBe('');
+  // The wrapping variants: double parens, the plain parenthesized body without its
+  // braces, and the object alone.
+  const variants = [
+    '(({questions:[{question:"Q?",options:[{label:"A"},{label:"B"}]}]}))',
+    '(questions:[{question:"Q?",options:[{label:"A"},{label:"B"}]}])',
+    '{questions:[{question:"Q?",options:[{label:"A"},{label:"B"}]}]}',
+  ];
+  for (const v of variants) {
+    expect(hasToolMarkup(v)).toBe(true);
+    expect(markupToolNames(v)).toEqual(['ask_user']);
+    expect(stripToolMarkup(v)).toBe('');
+  }
+  // The blob beside text keeps the text; the blob goes wherever it stands.
+  const beside = `Before I go on, the question:\n${incident}\nThank you.`;
+  expect(hasToolMarkup(beside)).toBe(true);
+  expect(stripToolMarkup(beside)).toBe('Before I go on, the question:\n\nThank you.');
+  // The claimed name is the one tool whose arguments the shape is: it is a tool the
+  // model has, so the corrective round names nothing as missing.
+  expect(markupToolNames(`x ${variants[0]} y`)).toEqual(['ask_user']);
+});
+
+test('a nameless blob of an unclaimed shape is never markup: nothing is claimed, the text stays', () => {
+  // A bare `{command: …}` is NOT unique to `run_command` — any shell tool takes a
+  // command — so no name is read from it.
+  const unclaimed = '({command:"ls"})';
+  expect(hasToolMarkup(unclaimed)).toBe(false);
+  expect(markupToolNames(unclaimed)).toEqual([]);
+  expect(stripToolMarkup(unclaimed)).toBe(unclaimed);
+  // Near-misses of the claimed shape: another key beside `questions`, an item that is
+  // not a question, options that are not choices.
+  for (const near of [
+    '{questions:[{question:"Q?",options:[{label:"A"}]}],scope:"x"}',
+    '{questions:[{what:"Q?",options:[{label:"A"}]}]}',
+    '{questions:[{question:"Q?",options:["A"]}]}',
+    '{questions:"Q?"}',
+  ]) {
+    expect(hasToolMarkup(near)).toBe(false);
+    expect(markupToolNames(near)).toEqual([]);
+    expect(stripToolMarkup(near)).toBe(near);
+  }
+});
+
+test('a nameless blob shown as code is not markup: the example stays whole', () => {
+  const fenced = 'Example of the call I meant:\n```\n({"questions":[{"question":"Q?","options":[{"label":"A"}]}]})\n```\nand clear.';
+  expect(hasToolMarkup(fenced)).toBe(false);
+  expect(stripToolMarkup(fenced)).toBe(fenced);
+  const inline = 'The blob is `({questions:[{question:"Q?",options:[{label:"A"}]}]})` as typed.';
+  expect(hasToolMarkup(inline)).toBe(false);
+  expect(stripToolMarkup(inline)).toBe(inline);
+});
+
 test('tags shown as code are not markup: an answer or a handoff about them stays whole', () => {
   const inline = 'The stripper handles `<tool_call>` and `<invoke name="x">` blocks, closed or not.';
   expect(hasToolMarkup(inline)).toBe(false);

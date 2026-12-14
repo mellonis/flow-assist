@@ -911,6 +911,75 @@ test('a second call written as text in a row ends the turn with the note', async
   expect(JSON.stringify(res.transcript)).not.toMatch(/no tool named/);
 });
 
+const NAMELESS = `({questions:[{"header":"Build","question":"Ship it now?","options":[{"label":"Ship","description":"One commit."},{"label":"Wait","description":"Hold for review."}]}]})`;
+
+test('a nameless call in the answer text is asked again — once — and the blob is never kept', async () => {
+  assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
+  const sent: any[][] = [];
+  const replies = [
+    { content: NAMELESS, reasoning: '', toolCalls: [] },
+    { content: 'Asked.', reasoning: '', toolCalls: [] },
+  ];
+  const chatRound = async (messages: any[], opts: any) => {
+    sent.push(messages);
+    const r = replies[sent.length - 1]!;
+    if (r.content) opts.onDelta?.(r.content);
+    return { ...r, finishReason: 'stop' };
+  };
+  const notes: string[] = [];
+  const marks: { note: string; markup?: string }[] = [];
+  const res = await agentChat([{ role: 'user', content: 'decide for me' }], {
+    baseUrl: 'http://x', model: 'm', token: 't', onLive: () => {}, onLiveCommit: () => {}, chatRound,
+    onNote: (n: string, d?: { markup?: string }) => { notes.push(n); marks.push({ note: n, ...(d?.markup !== undefined ? { markup: d.markup } : {}) }); },
+  });
+  // Exactly one re-ask: one corrective round, the turn's next round the model's own.
+  expect(sent).toHaveLength(2);
+  expect(sent[1]!.at(-1).role).toBe('user');
+  const told = String(sent[1]!.at(-1).content);
+  expect(told).toMatch(/written as text/);
+  // `ask_user` is a tool the model has: nothing is named as missing.
+  expect(told).not.toMatch(/no tool named/);
+  expect(notes).toEqual(['tool call written as text — asked again']);
+  // The note carries the blob as it was written — the evidence the journal keeps.
+  expect(marks).toEqual([{ note: 'tool call written as text — asked again', markup: NAMELESS }]);
+  expect(res.content).toBe('Asked.');
+  expect(JSON.stringify(res.transcript)).not.toContain('questions');
+});
+
+test('a second nameless call in a row ends the turn — one re-ask, ever', async () => {
+  assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
+  let n = 0;
+  const chatRound = async (_m: any[], opts: any) => { n++; opts.onDelta?.(NAMELESS); return { reasoning: '', content: NAMELESS, toolCalls: [], finishReason: 'stop' }; };
+  const notes: string[] = [];
+  await agentChat([{ role: 'user', content: 'q' }], {
+    baseUrl: 'http://x', model: 'm', token: 't', onLive: () => {}, onLiveCommit: () => {}, chatRound,
+    onNote: (x: string) => { notes.push(x); },
+  });
+  expect(n).toBe(2);
+  expect(notes).toEqual(['tool call written as text — asked again', 'tool call written as text again — the turn ends']);
+});
+
+test('a nameless blob beside a real call is stripped: never the step, never the history', async () => {
+  assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
+  let n = 0;
+  const chatRound = async (_m: any[], opts: any) => {
+    n++;
+    if (n === 1) {
+      const c = `Asking elsewhere first.\n${NAMELESS}`;
+      opts.onDelta?.(c);
+      return { reasoning: '', content: c, finishReason: 'tool_calls', toolCalls: [{ id: '1', name: 'memory', arguments: '{"action":"list"}' }] };
+    }
+    opts.onDelta?.('ok'); return { reasoning: '', content: 'ok', toolCalls: [], finishReason: 'stop' };
+  };
+  const commits: string[] = [];
+  const res = await agentChat([{ role: 'user', content: 'q' }], {
+    baseUrl: 'http://x', model: 'm', token: 't', onLive: () => {}, onLiveCommit: (t) => { commits.push(t); }, chatRound,
+  });
+  expect(commits[0]).toBe('Asking elsewhere first.');
+  expect(JSON.stringify(res.transcript)).not.toContain('questions');
+  expect(res.transcript[0]!.content).toBe('Asking elsewhere first.');
+});
+
 test('the round cap is 150 by default, and a capped turn says its last step', async () => {
   let n = 0;
   const chatRound = async () => { n++; return { reasoning: '', content: '', finishReason: 'tool_calls', toolCalls: [{ id: `c${n}`, name: 'no_such_tool', arguments: '{"n":1}' }] }; };
