@@ -219,8 +219,10 @@ test("a live export says where it went as the chat says it: one drawn row and on
   // A refusal claims nothing on screen and in the journal — its words are the reply's
   // alone (the chat's error line, the face's own refusal row).
   const before = (conv.currentRows() as unknown as Record<string, unknown>[]).length;
+  const journaled = (readJournal(journalPath(home, sid)) ?? []).filter((e) => e.t === 'row' && e.role === 'note').length;
   expect(await client.exportSession(sid, dest)).toEqual({ ok: 'refused', error: `/export: already exists, not overwritten — ${tildePath(dest)}` });
   expect((conv.currentRows() as unknown as Record<string, unknown>[]).length).toBe(before);
+  expect((readJournal(journalPath(home, sid)) ?? []).filter((e) => e.t === 'row' && e.role === 'note').length).toBe(journaled);
 });
 
 test('the export seam reaches the filesystem and never a shell', async () => {
