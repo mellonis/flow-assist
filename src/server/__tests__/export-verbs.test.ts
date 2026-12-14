@@ -16,10 +16,10 @@ import { closeRigs, conversationRig } from '../../__tests__/helpers/conversation
 import { ScriptedModel } from '../../__tests__/helpers/scripted.ts';
 import { createBrain, type Brain } from '../../assistant/brain.ts';
 import type { Conversation } from '../../assistant/conversation.ts';
-import { exportDest } from '../../assistant/export-command.ts';
+import { exportDest, writeExport } from '../../assistant/export-command.ts';
 import { appendJournal, exportMarkdown, readJournal, rowOf, type JournalEvent } from '../../assistant/journal.ts';
 import { journalPath, subJournalPath } from '../../assistant/session-paths.ts';
-import { loadSession } from '../../assistant/sessions.ts';
+import { loadSession, projectHome } from '../../assistant/sessions.ts';
 import { sessionTitle } from '../../assistant/session-text.ts';
 import { tildePath, setStartDirForTests } from '../../assistant/shell.ts';
 import { LocalBrainClient } from '../local.ts';
@@ -154,16 +154,18 @@ test("the path is the person's (`~` the home) and with none, the session's own n
   const named = path.join(rig.root, `session-${sid}.md`);
   expect(await client.exportSession(sid)).toEqual({ ok: true, note: `Exported this session to ${tildePath(named)}` });
   expect(fs.existsSync(named)).toBe(true);
-  // `~` is the home and only at the head of the path (`exportDest`, the rule the daemon
-  // and the chat both resolve by) — pinned on the verb through the failure whose message
-  // names the path it resolved: a directory that is not there writes nothing.
-  expect(exportDest('/work', '~/x.md', 'sid')).toBe(path.join(os.homedir(), 'x.md'));
-  expect(exportDest('/work', 'a/~/x.md', 'sid')).toBe(path.join('/work', 'a', '~', 'x.md'));
-  const refused = await client.exportSession(sid, '~/fa-export-verbs-no-such-dir/x.md');
-  expect(refused.ok).toBe('refused');
-  if (refused.ok === 'refused') {
-    expect(refused.error).toContain(path.join(os.homedir(), 'fa-export-verbs-no-such-dir', 'x.md'));
-  }
+});
+
+// The path rule's two laws, pinned at the seam itself (`exportDest`, the rule the daemon
+// and the chat both resolve by) against an INJECTED home — the expansion stands for the
+// home the caller names, so no pin ever reaches the person's own:
+test('`~` is the home the seam is handed, and only at the head of the path', () => {
+  expect(exportDest('/work', '~/x.md', 'sid', '/home/x')).toBe(path.join('/home/x', 'x.md'));
+  // The regex's other half: `~user` is a name like any other and stays under `here`.
+  expect(exportDest('/work', '~user/x.md', 'sid', '/home/x')).toBe(path.join('/work', '~user', 'x.md'));
+  expect(exportDest('/work', 'a/~/x.md', 'sid', '/home/x')).toBe(path.join('/work', 'a', '~', 'x.md'));
+  expect(exportDest('/work', '', 'sid', '/home/x')).toBe(path.join('/work', 'session-sid.md'));
+  expect(exportDest('/work', '  ', 'unsaved', '/home/x')).toBe(path.join('/work', 'session-unsaved.md'));
 });
 
 test('a refusal is the failing thing\'s own words, and nothing is claimed', async () => {
@@ -185,4 +187,108 @@ test('a refusal is the failing thing\'s own words, and nothing is claimed', asyn
   }
   // A session the daemon's universe holds no file for names itself in the family's voice.
   expect(await client.exportSession('2026-10-11T09-00-09-zzzz')).toEqual({ ok: 'refused', error: 'exportSession: no session 2026-10-11T09-00-09-zzzz' });
+});
+
+test("a live export says where it went as the chat says it: one drawn row and one journal line, its text the reply's own", async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'an answer' }]);
+  const { rig, client, conv, id } = clientOn(model);
+  await client.send(id, 'the question');
+  await rig.until(() => !!conv.sessionId && !conv.busy);
+  const sid = conv.sessionId!;
+  const home = conv.homes.get(sid)!;
+  const say = (note: string) => {
+    // Drawn AND journaled — `pushNote`'s own two shapes — and each carrying the reply's
+    // words verbatim, never a second wording of them.
+    const rows = conv.currentRows() as unknown as Record<string, unknown>[];
+    expect(rows.filter((m) => m.role === 'note' && m.content === note)).toHaveLength(1);
+    const lines = readJournal(journalPath(home, sid))!;
+    expect(lines.filter((e) => e.t === 'row' && e.role === 'note' && e.text === note)).toHaveLength(1);
+  };
+  // The journal fill: the success sentence with the path filled.
+  const dest = path.join(dirOf(), 'said.md');
+  const got = await client.exportSession(sid, dest);
+  expect(got).toEqual({ ok: true, note: `Exported this session to ${tildePath(dest)}` });
+  say(got.ok === true ? got.note : '');
+  // The rows fill, and its own sentence through the same seam.
+  fs.rmSync(journalPath(home, sid), { force: true });
+  const dest2 = path.join(dirOf(), 'said2.md');
+  const got2 = await client.exportSession(sid, dest2);
+  expect(got2).toEqual({ ok: true, note: `Exported this session to ${tildePath(dest2)} — no journal yet, so from the rows this screen holds` });
+  say(got2.ok === true ? got2.note : '');
+  // A refusal claims nothing on screen and in the journal — its words are the reply's
+  // alone (the chat's error line, the face's own refusal row).
+  const before = (conv.currentRows() as unknown as Record<string, unknown>[]).length;
+  expect(await client.exportSession(sid, dest)).toEqual({ ok: 'refused', error: `/export: already exists, not overwritten — ${tildePath(dest)}` });
+  expect((conv.currentRows() as unknown as Record<string, unknown>[]).length).toBe(before);
+});
+
+test('the export seam reaches the filesystem and never a shell', async () => {
+  // A command-shaped path is a NAME and nothing else: the file is written exactly as
+  // spelled, and no marker such a word names ever appears beside it.
+  const model = new ScriptedModel();
+  model.script([{ text: 'an answer' }]);
+  const { rig, client, conv, id } = clientOn(model);
+  await client.send(id, 'the question');
+  await rig.until(() => !!conv.sessionId && !conv.busy);
+  const sid = conv.sessionId!;
+  const pwn = path.join(rig.root, '$(touch_pwned)');
+  expect(await client.exportSession(sid, '$(touch_pwned)')).toEqual({ ok: true, note: `Exported this session to ${tildePath(pwn)}` });
+  expect(fs.existsSync(pwn)).toBe(true);
+  expect(fs.existsSync(path.join(rig.root, 'pwned'))).toBe(false);
+  expect(fs.existsSync(path.join(rig.root, 'touch_pwned'))).toBe(false);
+  // A source pin beside the behaviour: the destination rule is `path.resolve` over the
+  // home the seam is handed and the write is `fs.writeFileSync` — the seam's body reaches
+  // only fs, os and path beside the pure render and the pure `tildePath` it calls. The
+  // daemon's own resolution runs those same seams, inside the invocation.
+  const dest = Function.prototype.toString.call(exportDest);
+  expect(dest).toContain('path.resolve');
+  expect(dest).toContain('os.homedir');
+  const write = Function.prototype.toString.call(writeExport);
+  expect(write).toContain('fs.writeFileSync');
+  expect(write).not.toMatch(/runShell|Bun\.spawn|spawnSync|execSync|child_process/);
+  const source = fs.readFileSync(new URL('../../assistant/export-command.ts', import.meta.url), 'utf8');
+  const imported = [...source.matchAll(/from '([^']+)'/g)].map((m) => m[1]!).sort();
+  expect(imported).toEqual(['./journal.js', './shell.js', './views.js', 'node:fs', 'node:os', 'node:path']);
+  expect(source).not.toMatch(/runShell|Bun\.spawn|spawnSync|execSync|child_process/);
+  const verb = Function.prototype.toString.call(LocalBrainClient.prototype.exportSession);
+  expect(verb).toContain('exportDest(');
+  expect(verb).toContain('writeExport(');
+  expect(verb).toContain('exportDoc(');
+  expect(verb).not.toMatch(/runShell|Bun\.spawn|spawnSync|execSync|child_process/);
+});
+
+test("a session the picker moves is found where it is, and every refusal of an id keeps the family's words", async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'an answer' }]);
+  const { rig, brain, client, conv, id } = clientOn(model);
+  await client.send(id, 'the question');
+  await rig.until(() => !!conv.sessionId && !conv.busy);
+  const sid = conv.sessionId!;
+  const home = conv.homes.get(sid)!;
+  await client.close(id, 'park');
+  // The picker's `^p`: the session's whole record moves to another project's mirror.
+  const dest = path.join(rig.root, 'project-b');
+  fs.mkdirSync(dest, { recursive: true });
+  expect(await client.moveToProject(sid, dest)).toEqual({ ok: true });
+  const moved = projectHome(rig.sessionsDir!, dest);
+  expect(fs.existsSync(journalPath(moved, sid))).toBe(true);
+  expect(fs.existsSync(journalPath(home, sid))).toBe(false);
+  // Found WHERE IT IS: the paths are resolved at the call — `local.ts` reads the journal
+  // where the session lies now, never where it was remembered.
+  const out = path.join(dirOf(), 'moved.md');
+  expect(await client.exportSession(sid, out)).toEqual({ ok: true, note: `Exported this session to ${tildePath(out)}` });
+  const saved = loadSession(moved, sid)!;
+  const rows = (saved.messages as Record<string, unknown>[]).filter((m) => m.role !== 'system');
+  expect(fs.readFileSync(out, 'utf8')).toBe(exportMarkdown(readJournal(journalPath(moved, sid))!, {
+    title: saved.title || sessionTitle(rows),
+    id: sid,
+    child: (cid) => readJournal(subJournalPath(moved, sid, cid)),
+  }));
+  // And a refusal is the family's own shape whatever `target(id)` answers: a
+  // session-shaped id no file names, and an id that names a live conversation that is
+  // not a session.
+  expect(await client.exportSession('2026-10-11T09-00-09-abcd')).toEqual({ ok: 'refused', error: 'exportSession: no session 2026-10-11T09-00-09-abcd' });
+  const task = brain.registry.fresh({ kind: 'task', policy: { kind: 'ask' } });
+  expect(await client.exportSession(task.key)).toEqual({ ok: 'refused', error: `exportSession: ${task.key} is not a session` });
 });

@@ -37,9 +37,12 @@ export const exportDone = (dest: string, fromRows: boolean): string =>
     : `Exported this session to ${tildePath(dest)}`;
 
 // Where the document goes: the path the person gave (`~` is the home, and only at its
-// head), or a file named after the session's own id — under `here`, the shell's directory.
-export function exportDest(here: string, asked: string, id: string): string {
-  return path.resolve(here, asked.trim() ? asked.trim().replace(/^~(?=\/|$)/, os.homedir()) : `session-${id || 'unsaved'}.md`);
+// head — `~user` is a name like any other), or a file named after the session's own id —
+// under `here`, the shell's directory. `home` is the seam `tildePath` already keeps (the
+// home the `~` spell stands for), resolved at each call — a caller passes one to speak of
+// another world than the process's own.
+export function exportDest(here: string, asked: string, id: string, home = os.homedir()): string {
+  return path.resolve(here, asked.trim() ? asked.trim().replace(/^~(?=\/|$)/, home) : `session-${id || 'unsaved'}.md`);
 }
 
 // The person's own file, written 0600 and never over an existing one (`wx`). The error
