@@ -1055,6 +1055,13 @@ past incident may motivate a rule; keep the rule, drop the incident.
   shares its module registry across every file), and **a temp directory is the
   floor; a file of the test's own is the isolation** (`bootApp` names a
   sessions dir, memory file and workspace root per boot).
+- **A test that needs a HOME seam takes an INJECTED one.** The home `~` stands
+  for arrives as a parameter the caller hands in (the `PathDeps` seam, a `home`
+  argument on the resolver), or the pin stands at the pure path rule and the
+  failing message that names the resolved path — never `process.env.HOME`
+  swapped expecting `os.homedir()` to follow: Bun caches it, the swap moves
+  nothing, and the run writes the person's real home. A HOME put into a CHILD
+  process's env is an injected seam and holds (`spawnSync` with its own `HOME`).
 - `helpers/scripted.ts` — a scripted model + booted app on a test backend,
   only the network replaced; it honours the request's `signal` like a real
   fetch. `helpers/conversation.ts` — `conversationRig(model, opts)`: ONE
