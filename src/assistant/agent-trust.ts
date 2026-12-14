@@ -162,3 +162,9 @@ export function recordSkillLoad(skill: RecordedSkill): boolean {
   if (skill.source.kind === 'plugin') return false;
   return writeRecord(skillKeyOf(skill), skill.hash);
 }
+
+// The record's own words when the write refuses — the load and the trust verbs, for a
+// skill and for an agent file alike, say this one sentence (`subject` names the file in
+// its kind's own spelling: `skill «deploy»`, `@nightly`).
+export const recordRefusedNote = (subject: string): string =>
+  `${subject} was not recorded: the trust record cannot be written here.`;

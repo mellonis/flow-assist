@@ -10,6 +10,13 @@
 // data events.
 import type { Brain } from '../assistant/brain.js';
 import { loadedListOf } from '../assistant/loaded-list.js';
+import { recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted } from '../assistant/agent-trust.js';
+import { resolveAgent } from '../assistant/agent-find.js';
+import { resolveSkill } from '../assistant/skill-find.js';
+import { rereadSkill } from '../assistant/skill-file.js';
+import { frameSkill } from '../assistant/skill-model.js';
+import { SKILL_DEFAULT_TEXT, skillBusy, skillMovedNote, skillNotTrustedNote, skillOpenQuestion, skillPluginTrustNote, skillSendFailed, skillTrustedNote, skillTrustRequest, skillTyped } from '../assistant/skill-command.js';
+import { agentStarterOf } from '../assistant/conversation-turn.js';
 import { liveStatus } from '../assistant/registry.js';
 import { isStubbed } from '../assistant/recall.js';
 import type { Conversation } from '../assistant/conversation.js';
@@ -35,7 +42,7 @@ import { cdChatTarget, realOf, shellRoots } from '../assistant/shell.js';
 import { jobConsoleData } from '../assistant/console-view.js';
 import { modelChoice, modelRows } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortLevel } from '../assistant/thinking.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, PathCompleteOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedSkill, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, PathCompleteOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import type { FactRow } from '../assistant/memory-store.js';
 import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
 import { reloadConfig } from '../config/reload.js';
@@ -478,6 +485,117 @@ export class LocalBrainClient implements BrainClient {
     const c = this.target(id);
     if (!c) return notLive('loadedList', id);
     return { ok: true, list: loadedListOf(c) };
+  }
+
+  // ── the `/skill` family: the person's command, whole, on the daemon. Every note and
+  // refusal below is the host's own sentence — one home, `src/assistant/skill-command.ts`
+  // beside the chat's own flow (`src/plugins/assistant.ts`'s `case 'skill'`) — and the
+  // notes land as rows where the chat says them (`note` journals, the send journals: an
+  // answer path's own journal is inherited, never a line of a verb's own). The
+  // trust-record write, the read after the person's yes and `frameSkill` stand here; a
+  // face is shown the ask and told what the verb did.
+  async skillLoad(id: string, name: string, text = ''): Promise<SkillLoadOutcome> {
+    return this.skillFlow('skillLoad', id, name, text, false);
+  }
+
+  // `/skill trust <name>`: the same flow with the person's record as its whole act — the
+  // content is recorded and nothing reaches the model.
+  async skillTrust(id: string, name: string): Promise<SkillLoadOutcome> {
+    return this.skillFlow('skillTrust', id, name, '', true);
+  }
+
+  private async skillFlow(verb: 'skillLoad' | 'skillTrust', id: string, name: string, text: string, trust: boolean): Promise<SkillLoadOutcome> {
+    const c = this.target(id);
+    if (!c) return notLive(verb, id);
+    if (!name.trim()) return { ok: 'refused', error: `${verb}: a name is required` };
+    // The name is resolved at THIS conversation's shell root — the world its model is
+    // given. A name that resolves to nothing is refused in the finder's own words.
+    const hit = resolveSkill(name, loadedListOf(c).skills);
+    if (!hit.ok) return { ok: 'refused', error: hit.message };
+    const listed = hit.skill as LoadedSkill;
+    const key = listed.id;
+    const snap = c.getSnapshot();
+    if (snap.pendingConfirm || snap.pendingQuestion) return { ok: 'refused', error: skillOpenQuestion };
+    if (snap.busy) return { ok: 'refused', error: skillBusy };
+    // The bytes as they stand NOW: a read that fails refuses in its first error's own
+    // message, and what is recorded and sent is what this read found.
+    const first = rereadSkill(listed);
+    if (!first.ok) return { ok: 'refused', error: first.message };
+    const found: LoadedSkill = { ...listed, ...first.skill };
+    // What stands once the content is recorded (or follows its plugin): the trust note, or
+    // the framed body beside the person's text as one message. `afterAsk` says a failure
+    // is spoken where the flow already speaks — a row — never in a reply that left with
+    // the ask.
+    const land = async (skill: LoadedSkill, afterAsk: boolean): Promise<SkillLoadOutcome> => {
+      if (trust) {
+        const note = skill.source.kind === 'plugin' ? skillPluginTrustNote(key) : skillTrustedNote(key, skill.files);
+        await this.note(id, note);
+        return { ok: true, note };
+      }
+      const framed = `${frameSkill(skill, skill.body)}\n\n${text || SKILL_DEFAULT_TEXT}`;
+      const sent = await this.send(id, skillTyped(key, text), {
+        skill: { id: key, source: skill.source.kind, path: skill.path, hash: skill.hash, framed },
+      });
+      if (sent) return { ok: true, sent: true };
+      if (afterAsk) await this.note(id, skillSendFailed);
+      return { ok: 'refused', error: skillSendFailed };
+    };
+    // A project skill asks first unless the record holds its directory's hash as it is
+    // read now; the person's own file is recorded without a question; a plugin's follows
+    // its plugin and has no record.
+    const asks = found.source.kind === 'project' && (found.standing !== 'recorded' || !skillTrusted(found));
+    if (asks) {
+      // The y/n the chat's own flows open — `askConfirm` with `name: 'skill'`, the wire's
+      // `AskConfirmRequest` channel. The reply says it went out at once; the person's
+      // answer completes the flow below.
+      void this.askConfirm(id, skillTrustRequest(found, key, skillChanged(found), trust), 'skill')
+        .then(async (yes) => {
+          // A dismissal grants nothing and says nothing: the chat hands the person their
+          // line back, and a face keeps its own.
+          if (yes === null) return;
+          if (!yes) { await this.note(id, skillNotTrustedNote(key, trust)); return; }
+          // The bytes are read AGAIN after the yes; what is recorded and sent must hash as
+          // the content the person was asked about.
+          const again = rereadSkill(found);
+          if (!again.ok || again.skill.hash !== found.hash) { await this.note(id, skillMovedNote(key, trust)); return; }
+          const fresh: LoadedSkill = { ...found, ...again.skill };
+          if (!recordSkillLoad(fresh)) { await this.note(id, recordRefusedNote(`skill «${key}»`)); return; }
+          await land(fresh, true);
+        })
+        .catch(() => { /* a flow whose ask died with its conversation says nothing more */ });
+      return { ok: true, asked: true };
+    }
+    if (found.source.kind === 'person') {
+      // The person's own file is recorded as the flow passes it. A record the write
+      // refuses (`writeRecord`'s law: no record from a process the model's own command
+      // started) takes `skillTrust` down — its whole act is the record, and a note
+      // claiming trust over none would be a lie — while a LOAD sends all the same, the
+      // body being the person's own message, as the chat does.
+      const recorded = recordSkillLoad(found);
+      if (!recorded && trust) return { ok: 'refused', error: recordRefusedNote(`skill «${key}»`) };
+    }
+    try {
+      return await land(found, false);
+    } catch (e) {
+      return { ok: 'refused', error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  // The trust record for an agent file (`agent-trust.ts`'s `recordAgentStart`): what
+  // `/subagent @agent`'s person start records through — kept here so no face holds the
+  // record. No ask and no start is in this verb: the start flow opens its own y/n
+  // (`askConfirm`, `name: 'agent'`) and this records the content the person stood by. A
+  // plugin's file follows its plugin and has no record; the write's own law (nothing from
+  // a process the model's command started) refuses in the record's own words.
+  async agentTrust(id: string, name: string): Promise<AgentTrustOutcome> {
+    const c = this.target(id);
+    if (!c) return notLive('agentTrust', id);
+    if (!name.trim()) return { ok: 'refused', error: 'agentTrust: a name is required' };
+    const hit = resolveAgent(name, agentStarterOf(c).found());
+    if (!hit.ok) return { ok: 'refused', error: hit.message };
+    const agent = hit.agent;
+    if (agent.source.kind === 'plugin') return { ok: true };
+    return recordAgentStart(agent) ? { ok: true } : { ok: 'refused', error: recordRefusedNote(`@${agent.id}`) };
   }
 
   // The brain's session list: what the picker draws, read from disk with this registry's

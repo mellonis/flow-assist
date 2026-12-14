@@ -294,3 +294,11 @@ export function loadSkillFresh(dir: string, source: SkillSource, dirName = path.
   const byReal = new Map(scan.entries.map((e, k) => [e.real, data[k]!] as const));
   return { ok: true, skill: { ...parsed.skill, hash: digest(scan.entries, data), files: scan.entries.length, bytes: scan.bytes }, fileAt: (real) => byReal.get(real) };
 }
+
+// A listed skill's directory read AGAIN: the bytes a load records and sends are read at
+// that moment, never the ones a listing saw. A read that failed carries its first error's
+// own message (`cannot be read` when the fail left none).
+export function rereadSkill(s: Pick<Skill, 'dir' | 'source' | 'name'>): { ok: true; skill: Skill } | { ok: false; message: string } {
+  const r = loadSkillFresh(s.dir, s.source, s.name);
+  return r.ok ? { ok: true, skill: r.skill } : { ok: false, message: r.errors[0]?.message ?? 'cannot be read' };
+}

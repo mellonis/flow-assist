@@ -44,6 +44,20 @@ agents its prompt build lists, at that conversation's own shell root, each row c
 its standing against the person's trust record. The reply carries the list under `list`;
 a conversation the daemon does not run is refused in the verb's own words.
 
+The `/skill` family's verbs (`skillLoad`, `skillTrust`, `agentTrust`) run the person's
+`/skill` command WHOLE on the daemon: the trust-record write (`agents.accepted.json`), the
+read after the person's yes and `frameSkill` all answer there, and a face is shown the ask
+and told what the verb did. `skillLoad(id, name, text?)` resolves the name at that
+conversation's shell root and sends the framed body beside the person's text (the host's
+own default when there is none) as one message; `skillTrust(id, name)` records without
+sending. A project skill the person's record does not cover asks first, on the same y/n
+channel an `askConfirm` opens (`name: 'skill'`), and a reply of `asked` says the person's
+answer completes the flow — what it then says lands as rows, and the reply carries no
+second word. `agentTrust(id, name)` is the same trust record for an agent file — what
+`/subagent @agent`'s first start records through — and starts nothing. Each reply carries
+one of three fate words (`sent`, `asked`, `note`) or a plain `ok:false` refusal; every note
+and refusal is the host's own sentence, the words the chat's own `/skill` speaks.
+
 The `hello` reply carries the daemon's effective bindings beside its flip mark, under
 `keys`: every action the host and its plugins bind, to the binding ids the person's config
 resolves it to — the map the RUNNING host acts on. `keys` is `appliesOnRestart`, so the

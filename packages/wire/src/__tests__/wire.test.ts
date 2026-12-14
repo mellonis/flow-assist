@@ -74,6 +74,13 @@ const requests: Record<string, Record<string, unknown>> = {
   stepParentAsk: { op: 'stepParentAsk', id: 's1', state: askState, node: 'n1' },
   markRead: { op: 'markRead', id: 's1' },
   loadedList: { op: 'loadedList', id: 's1' },
+  // The `/skill` family: the person's load (the name and their text beside it) and the two
+  // trust-record writes — the skill's (`/skill trust <name>`, nothing sent) and the agent
+  // file's own (`recordAgentStart`, what `/subagent @agent`'s first start records through).
+  skillLoad: { n: 102, op: 'skillLoad', id: 's1', name: 'notes/review' },
+  'skillLoad/text': { n: 102, op: 'skillLoad', id: 's1', name: 'notes/review', text: 'focus on the diff' },
+  skillTrust: { n: 103, op: 'skillTrust', id: 's1', name: 'notes/review' },
+  agentTrust: { n: 104, op: 'agentTrust', id: 's1', name: 'nightly' },
   sessions: { n: 26, op: 'sessions' },
   maintain: { n: 90, op: 'maintain' },
   pipelineLaunch: { n: 91, op: 'pipelineLaunch', spec: { agentFile: 'nightly', project: '/project', dedupeKey: 'slot-2026-12-05T04:00', source: { kind: 'person' }, draft: 'tidy the cache', facts: [{ label: 'cache', text: '4 entries' }] } },
@@ -219,6 +226,12 @@ const replies: Record<string, Record<string, unknown>> = {
       },
     },
   },
+  // The `/skill` family's fates: the load sent its message into the conversation, the
+  // y/n went out and its answer completes the flow, or the record stands and the reply
+  // carries the host's own note for it.
+  'skillLoad/sent': { n: 102, ok: true, sent: true },
+  'skillLoad/asked': { n: 103, ok: true, asked: true },
+  'skillTrust/recorded': { n: 104, ok: true, note: 'skill «notes/review» is trusted: the model may load this content (2 files).' },
   attachImage: { n: 77, ok: true, image: 1 },
   hello: { n: 88, ok: true, flip: 1 },
   'hello/keys': { n: 88, ok: true, flip: 1, keys: { chatFocus: ['ctrl+]'], board: ['b'] } },
@@ -417,6 +430,31 @@ test("the listing verb's request and the completer's words on the reply are decl
     propertyNames: { type: 'string' },
     additionalProperties: { type: 'string' },
   });
+});
+
+test("the /skill family's verbs, and the three fate words their replies grow, are declared", () => {
+  // The person's `/skill <name> [text]` on the daemon: the request names the conversation
+  // and the skill, with the person's text beside it (absent is the host's own default).
+  // The two record writes are verbs of their own — the skill's (nothing is sent) and the
+  // agent file's, the trust record `recordAgentStart` keeps — so a face holds no record.
+  const document = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as {
+    $defs: Record<string, { required?: string[]; properties?: Record<string, unknown> }>;
+  };
+  expect(document.$defs.SkillLoadRequest!.required!.slice().sort()).toEqual(['id', 'name', 'op']);
+  expect(document.$defs.SkillLoadRequest!.properties).toHaveProperty('text');
+  expect(document.$defs.SkillTrustRequest!.required!.slice().sort()).toEqual(['id', 'name', 'op']);
+  expect(document.$defs.AgentTrustRequest!.required!.slice().sort()).toEqual(['id', 'name', 'op']);
+  // The reply's three fate words are additive and optional: the load sent its message,
+  // the y/n went out and waits for the person's answer, or the note the host's own words
+  // carry. The ok reply's required set stays the plain `n`/`ok`, so a client built from
+  // the baseline keeps parsing it.
+  expect(document.$defs.OkReply!.required).toEqual(['n', 'ok']);
+  expect(document.$defs.OkReply!.properties).toHaveProperty('sent');
+  expect(document.$defs.OkReply!.properties).toHaveProperty('asked');
+  expect(document.$defs.OkReply!.properties).toHaveProperty('note');
+  // The frames ride as the family sends them; a refusal keeps the plain `ok:false` +
+  // `error` of every other verb, carrying the host's own words.
+  expect(WireReply.safeParse({ n: 102, ok: false, error: 'no skill named nothing — /skill lists them' }).success).toBe(true);
 });
 
 test("a terminal !! upload requires the run's result; a client that cannot say how it ended is refused", () => {

@@ -85,6 +85,35 @@
       ],
       "type": "object"
     },
+    "AgentTrustRequest": {
+      "additionalProperties": {},
+      "description": "The trust record for an agent file: the write `/subagent @agent`'s first start records through.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "const": "agentTrust",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
     "AnswerAskRequest": {
       "additionalProperties": {},
       "properties": {
@@ -2724,6 +2753,9 @@
           },
           "type": "array"
         },
+        "asked": {
+          "type": "boolean"
+        },
         "candidates": {
           "items": {
             "type": "string"
@@ -2821,6 +2853,9 @@
         "node": {
           "type": "string"
         },
+        "note": {
+          "type": "string"
+        },
         "ok": {
           "const": true,
           "type": "boolean"
@@ -2854,6 +2889,9 @@
             "$ref": "#/$defs/ScheduleRow"
           },
           "type": "array"
+        },
+        "sent": {
+          "type": "boolean"
         },
         "sessionId": {
           "type": "string"
@@ -4688,6 +4726,38 @@
       ],
       "type": "object"
     },
+    "SkillLoadRequest": {
+      "additionalProperties": {},
+      "description": "`/skill <name> [text]`: the skill's framed body and the person's text go to the conversation as one message.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "const": "skillLoad",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
     "SkillSend": {
       "additionalProperties": {},
       "description": "A skill's framed body, as `/skill` sends it.",
@@ -4714,6 +4784,35 @@
         "path",
         "hash",
         "framed"
+      ],
+      "type": "object"
+    },
+    "SkillTrustRequest": {
+      "additionalProperties": {},
+      "description": "`/skill trust <name>`: the person records this skill's content, and nothing is sent.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "const": "skillTrust",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "id",
+        "name"
       ],
       "type": "object"
     },
@@ -5658,6 +5757,15 @@
         },
         {
           "$ref": "#/$defs/LoadedListRequest"
+        },
+        {
+          "$ref": "#/$defs/SkillLoadRequest"
+        },
+        {
+          "$ref": "#/$defs/SkillTrustRequest"
+        },
+        {
+          "$ref": "#/$defs/AgentTrustRequest"
         },
         {
           "$ref": "#/$defs/SessionsRequest"

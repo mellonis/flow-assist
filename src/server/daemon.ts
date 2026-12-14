@@ -53,7 +53,7 @@ import { createPluginRepo, type PluginRepo } from '../loader/repo.js';
 import { fetchPluginFromRegistry } from '../loader/registry-download.js';
 import { projectRoot, availableDir, enabledDir } from '../install.js';
 import { renderChatModal, renderHelp, renderLogModal, renderReminder } from '../views/modals.js';
-import type { AnswerOutcome, BrainEvent, CdTarget, InteractiveRecord, NewSessionCarry, PipelineFact, PipelineLaunchSpec, PipelineLiveRow, PipelineSource, PipelineTriggerSpec, RunRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, SkillSend, StartChildSpec, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
+import type { AnswerOutcome, BrainEvent, CdTarget, InteractiveRecord, NewSessionCarry, PipelineFact, PipelineLaunchSpec, PipelineLiveRow, PipelineSource, PipelineTriggerSpec, RunRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, SkillLoadOutcome, SkillSend, StartChildSpec, WirePush, WireReply, WireRequest, WriteOrigin } from './protocol.js';
 
 // The built-in modal renderers, as `main` hands them to the loader: a plugin whose shape
 // draws a view reads them, and a daemon loads plugins the same way the TUI does.
@@ -479,6 +479,13 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       // is the one answering, so it never crosses this door; if a caller ever hands one
       // back, the reply claims nothing on the brain's behalf.
       else refuse(peer, n, 'unknown: the brain did not say whether that answer was taken', { outcome: fate });
+    };
+    // What a `/skill` verb did, as its reply carries it: the fate word its outcome names
+    // (`sent`, `asked`, `note`) or the refusal in its own words. Every word that leaves
+    // this process is redacted first.
+    const skillFate = (peer: Peer, n: number, got: SkillLoadOutcome): void => {
+      if (got.ok === 'refused') { refuse(peer, n, redactSecrets(got.error)); return; }
+      answer(peer, n, 'sent' in got ? { sent: true } : 'asked' in got ? { asked: true } : { note: redactSecrets(got.note) });
     };
     // An answer verb refused before it reached the brain (a missing wizard state, a
     // settlement the wire does not carry): the reply names the verb and carries the same
@@ -933,6 +940,36 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             const got = await hub!.loadedList(id);
             if (got.ok === 'refused') { refuse(peer, n, redactSecrets(got.error)); return; }
             answer(peer, n, { list: redactDeep(got.list) });
+            return;
+          }
+          case 'skillLoad': {
+            // `/skill <name> [text]`: the person's command, whole, on the daemon — the
+            // trust-record write, the read after the person's yes and `frameSkill` are the
+            // brain's own. A reply of `asked` says the y/n went out on the chat's own
+            // channel; the person's answer completes the flow and its notes land as rows.
+            // The words of every note and refusal are the host's own and leave redacted.
+            if (!id) { refuse(peer, n, 'skillLoad: an id is required'); return; }
+            if (typeof req.name !== 'string' || !req.name.trim()) { refuse(peer, n, 'skillLoad: a name is required'); return; }
+            skillFate(peer, n, await hub!.skillLoad(id, req.name, typeof req.text === 'string' ? req.text : ''));
+            return;
+          }
+          case 'skillTrust': {
+            // `/skill trust <name>`: the person's record, with nothing sent to the model.
+            if (!id) { refuse(peer, n, 'skillTrust: an id is required'); return; }
+            if (typeof req.name !== 'string' || !req.name.trim()) { refuse(peer, n, 'skillTrust: a name is required'); return; }
+            skillFate(peer, n, await hub!.skillTrust(id, req.name));
+            return;
+          }
+          case 'agentTrust': {
+            // The trust record for an agent file — what `/subagent @agent`'s first start
+            // records through — kept on the daemon, never on a face. No start rides this
+            // verb: it writes the record the person stood by, or refuses in the host's
+            // own words.
+            if (!id) { refuse(peer, n, 'agentTrust: an id is required'); return; }
+            if (typeof req.name !== 'string' || !req.name.trim()) { refuse(peer, n, 'agentTrust: a name is required'); return; }
+            const got = await hub!.agentTrust(id, req.name);
+            if (got.ok === 'refused') refuse(peer, n, redactSecrets(got.error));
+            else answer(peer, n);
             return;
           }
           case 'answerSeen': {

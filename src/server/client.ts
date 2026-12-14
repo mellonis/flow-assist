@@ -18,7 +18,7 @@ import { AUTO_CYCLE } from '../assistant/auto.js';
 import { leakBytes, leakCountsOn, leakRegister } from '../assistant/leak-counts.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
-import type { AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
+import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
 import { emptyDraw, NO_ROWS } from './protocol.js';
 
 // Bun's unix-connect API — the one call this file needs; its full type definitions are
@@ -690,6 +690,55 @@ export class SocketBrainClient implements BrainClient {
         refused: (got) => resolve({ ok: 'refused', error: typeof got.error === 'string' ? got.error : 'loadedList: the daemon refused the request' }),
         fail: (e) => resolve({ ok: 'refused', error: `loadedList: ${e.message}` }),
         lost: () => resolve({ ok: 'refused', error: 'loadedList: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+
+  // The `/skill` family: the person's command, whole, on the daemon. The reply carries the
+  // fate word the daemon answered with — `sent`, `asked` (the y/n went out and the
+  // person's answer completes the flow) or `note` (the host's own words for what it did) —
+  // or a refusal in its own words. A daemon that answers none of the three is a refusal,
+  // never read as a deed done.
+  skillLoad(id: string, name: string, text?: string): Promise<SkillLoadOutcome> {
+    return this.skillOp('skillLoad', { op: 'skillLoad', id, name, ...(typeof text === 'string' && text ? { text } : {}) });
+  }
+
+  skillTrust(id: string, name: string): Promise<SkillLoadOutcome> {
+    return this.skillOp('skillTrust', { op: 'skillTrust', id, name });
+  }
+
+  private skillOp(verb: string, body: Record<string, unknown>): Promise<SkillLoadOutcome> {
+    return new Promise<SkillLoadOutcome>((resolve) => {
+      const n = ++this.seq;
+      this.pending.set(n, {
+        body: { n, ...body },
+        take: (got) => {
+          if (got.sent === true) { resolve({ ok: true, sent: true }); return; }
+          if (got.asked === true) { resolve({ ok: true, asked: true }); return; }
+          if (typeof got.note === 'string') { resolve({ ok: true, note: got.note }); return; }
+          resolve({ ok: 'refused', error: `${verb}: the daemon said nothing of what it did` });
+        },
+        refused: (got) => resolve({ ok: 'refused', error: typeof got.error === 'string' ? got.error : `${verb}: the daemon refused the request` }),
+        fail: (e) => resolve({ ok: 'refused', error: `${verb}: ${e.message}` }),
+        lost: () => resolve({ ok: 'refused', error: `${verb}: the request was lost with the connection` }),
+      });
+      this.push({ n, ...body });
+    });
+  }
+
+  // The trust record for an agent file, on the daemon like every record: the reply is the
+  // deed (`ok: true`) or the host's own refusal.
+  agentTrust(id: string, name: string): Promise<AgentTrustOutcome> {
+    return new Promise<AgentTrustOutcome>((resolve) => {
+      const n = ++this.seq;
+      const body = { n, op: 'agentTrust', id, name };
+      this.pending.set(n, {
+        body,
+        take: () => resolve({ ok: true }),
+        refused: (got) => resolve({ ok: 'refused', error: typeof got.error === 'string' ? got.error : 'agentTrust: the daemon refused the request' }),
+        fail: (e) => resolve({ ok: 'refused', error: `agentTrust: ${e.message}` }),
+        lost: () => resolve({ ok: 'refused', error: 'agentTrust: the request was lost with the connection' }),
       });
       this.push(body);
     });

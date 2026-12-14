@@ -562,6 +562,24 @@ export type PathCompleteOutcome =
   | { ok: true; candidates: string[]; names: Record<string, string>; cwd: string }
   | { ok: 'refused'; error: string };
 
+// What a `/skill` verb did: the load sent its message into the conversation (`sent`), the
+// y/n went out and its answer completes the flow (`asked` — what the flow then says lands
+// as rows, the same host words it says in the chat), the deed stands and the reply carries
+// the host's own note for it (`note`), or the verb refused — at its door, on a name that
+// resolves to nothing, or where the trust record cannot be written — in the host's own
+// words (`ok: 'refused'`). The words a note or an error carries are the chat's own
+// (`src/assistant/skill-command.ts`'s home): no face is ever handed a sentence the chat
+// would not say.
+export type SkillLoadOutcome =
+  | { ok: true; sent: true }
+  | { ok: true; asked: true }
+  | { ok: true; note: string }
+  | { ok: 'refused'; error: string };
+
+// What the agent kind's trust-record write did: the record stands (a plugin's file follows
+// its plugin and needs none), or the verb refused in the host's own words.
+export type AgentTrustOutcome = { ok: true } | { ok: 'refused'; error: string };
+
 // One child a conversation runs, as the `/subagent` listing and the agents panel read it:
 // the node's key (what `stopChild`/`tellChild` name), its label, its kind and its state.
 // `answered` is an idle subagent's later answer the person has not read.
@@ -906,6 +924,27 @@ export interface BrainClient {
   // person's trust record. A conversation the daemon does not run is refused in the
   // verb's own words.
   loadedList(id: string): Promise<LoadedOutcome>;
+  // `/skill <name> [text]`: the person's load, AS THE CHAT RUNS IT — whole, on the daemon.
+  // The name is resolved at THIS conversation's shell root; a project skill whose content
+  // the record does not cover asks first (the y/n is the chat's own, `askConfirm` with
+  // `name: 'skill'`), and a reply of `asked` says it went out — the person's answer
+  // completes the flow. A yes re-reads the directory and refuses when its bytes moved
+  // under the question; the directory is recorded, the body goes to the conversation
+  // framed (`frameSkill`) beside the person's text (the host's own default when there is
+  // none). Refusals are the host's own words; the flow's notes land as rows where the chat
+  // says them.
+  skillLoad(id: string, name: string, text?: string): Promise<SkillLoadOutcome>;
+  // `/skill trust <name>`: the same flow with the trust record as its whole act — the
+  // content is recorded and nothing is sent to the model. A reply of `note` carries the
+  // host's own words for the record that stands.
+  skillTrust(id: string, name: string): Promise<SkillLoadOutcome>;
+  // The trust record for an agent file (`agent-trust.ts`'s `recordAgentStart`): the write
+  // `/subagent @agent`'s person start records through, kept on the daemon so no face holds
+  // the record. No ask and no start is here — the start flow opens its own y/n
+  // (`askConfirm`, `name: 'agent'`) and this records the content the person stood by, and
+  // under `FLOW_ASSIST_MODEL_SHELL=1` it writes nothing (the record's own law). A plugin's
+  // file follows its plugin and has no record.
+  agentTrust(id: string, name: string): Promise<AgentTrustOutcome>;
   // The daemon re-reads its settings files: the values under `ai` are laid on the
   // running config (the brain reads them per request), and every other changed key is
   // named in `needsRestart` for the person's own `serve --stop` and `serve`.

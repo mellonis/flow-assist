@@ -32,6 +32,31 @@ export function parseSkillLine(raw: string): SkillLine {
 // What the body is sent with when the person gives no text.
 export const SKILL_DEFAULT_TEXT = 'apply this skill';
 
+// ── the words the `/skill` flow says ─────────────────────────────────────────
+// One home for every note and refusal of the flow — the chat's
+// (`src/plugins/assistant.ts`'s `case 'skill'`) and the daemon's
+// (`src/server/local.ts`) — so no sentence is ever forked into a second copy.
+
+// The flow is refused while a y/n or a question waits for the person.
+export const skillOpenQuestion = 'answer the open question first';
+// … and while an answer is coming.
+export const skillBusy = '/skill: an answer is coming — try again when it ends';
+// The send did not take: the person's line is given back to them.
+export const skillSendFailed = '/skill: the send did not take — an answer is coming, or the connection went away';
+// The person said no at the y/n (`trust` — one recorded, not sent).
+export const skillNotTrustedNote = (id: string, trust: boolean): string =>
+  `skill «${id}» was not ${trust ? 'trusted' : 'loaded'}: its content is not trusted.`;
+// The directory's bytes moved while the y/n stood: nothing was recorded and nothing was
+// sent, and the person runs the command again.
+export const skillMovedNote = (id: string, trust: boolean): string =>
+  `skill «${id}» changed while you were asked — nothing was recorded; run /skill ${trust ? 'trust ' : ''}${id} again.`;
+// A plugin's skill needs no record of its own.
+export const skillPluginTrustNote = (id: string): string =>
+  `skill «${id}» follows its plugin's trust — nothing to record.`;
+// The record stands: the model may load this content.
+export const skillTrustedNote = (id: string, files: number): string =>
+  `skill «${id}» is trusted: the model may load this content (${files} file${files === 1 ? '' : 's'}).`;
+
 // The screen's and the journal's form of the person's line: what they typed, with the
 // default text left out (it is the host's, not theirs).
 export const skillTyped = (id: string, text: string): string => (text ? `/skill ${id} ${text}` : `/skill ${id}`);

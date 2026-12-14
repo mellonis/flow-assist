@@ -1,0 +1,279 @@
+// The `/skill` family's daemon verbs — the person's command parity on the daemon: the
+// trust-record write, the read after the person's yes and `frameSkill` are the daemon's
+// own, and a face is only shown the ask and told what happened. What is pinned here is
+// the whole host flow behind each verb: every note and refusal is the host's existing
+// string (never a second copy of a sentence), the y/n goes out on the chat's own channel
+// (`askConfirm`, `name: 'skill'`) and its answer completes the load, the record is kept
+// by the daemon in the shared `agents.accepted.json`, and a hostile name resolves to
+// nothing.
+import { afterEach, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { closeRigs, conversationRig } from '../../__tests__/helpers/conversation.ts';
+import { ScriptedModel, settleUntil } from '../../__tests__/helpers/scripted.ts';
+import { agentTrustPath, recordSkillLoad } from '../../assistant/agent-trust.ts';
+import { createBrain, type Brain } from '../../assistant/brain.ts';
+import type { Conversation } from '../../assistant/conversation.ts';
+import { loadSkillFresh } from '../../assistant/skill-file.ts';
+import { setStartDirForTests } from '../../assistant/shell.ts';
+import { hostStateDir } from '../../config/load.ts';
+import { LocalBrainClient } from '../local.ts';
+
+const brains: Brain[] = [];
+afterEach(() => {
+  for (const b of brains.splice(0)) b.closeAll('exit');
+  closeRigs();
+  // The skills of this test process and the trust record are the person's own state: a
+  // test leaves neither behind.
+  fs.rmSync(path.join(hostStateDir(), 'skills'), { recursive: true, force: true });
+  fs.rmSync(agentTrustPath(), { force: true });
+  delete process.env.FLOW_ASSIST_MODEL_SHELL;
+});
+
+const doc = (description: string, body = 'do it', extra = '') => `---\ndescription: ${description}\n${extra}---\n${body}\n`;
+const write = (file: string, text: string) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); return file; };
+
+// A brain on the rig's host — its scripted model, its config and services, its own
+// sessions directory — and the door the daemon answers the wire through (the hub `serve`
+// builds, src/server/daemon.ts). The conversation's shell starts in the rig's root, as
+// bootApp starts the chat's in its first root.
+function clientOn(model: ScriptedModel, opts: Parameters<typeof conversationRig>[1] = {}) {
+  const rig = conversationRig(model, opts);
+  const brain = createBrain({
+    config: () => rig.config,
+    services: () => rig.services as unknown as Record<string, unknown>,
+    notify: () => {},
+    sessionsDir: () => rig.sessionsDir,
+    canAsk: true,
+    exitHook: false,
+  });
+  brains.push(brain);
+  const client = new LocalBrainClient(brain);
+  setStartDirForTests(rig.root);
+  let conv: Conversation;
+  try { conv = brain.registry.fresh({ kind: 'session', policy: { kind: 'ask' } }); } finally { setStartDirForTests(null); }
+  const [info] = client.snapshot().conversations;
+  return { rig, brain, client, conv, id: info!.id, project: path.join(rig.root, '.flow-assist', 'skills'), mine: path.join(hostStateDir(), 'skills') };
+}
+
+const rows = (conv: Conversation, role: string): string[] =>
+  conv.getSnapshot().messages.filter((m) => m.role === role).map((m) => String(m.content ?? ''));
+// What the model last read as a user's message.
+const lastUser = (rig: { sent: (i?: number) => Array<{ role?: string; content?: unknown }> }): string =>
+  String(rig.sent(-1).at(-1)?.content ?? '');
+const record = (): Record<string, string> =>
+  (JSON.parse(fs.readFileSync(agentTrustPath(), 'utf8')) as { files: Record<string, string> }).files;
+const modeOf = (file: string): number => fs.statSync(file).mode & 0o777;
+
+test('a name that resolves to nothing is refused in the host\'s own words, and an empty name is the door\'s', async () => {
+  const model = new ScriptedModel();
+  const { client, id } = clientOn(model);
+  // The finder's own refusal — the chat's field error speaks the same sentence.
+  expect(await client.skillLoad(id, 'nothing')).toEqual({ ok: 'refused', error: 'no skill named nothing — /skill lists them' });
+  expect(await client.skillTrust(id, 'nothing')).toEqual({ ok: 'refused', error: 'no skill named nothing — /skill lists them' });
+  // The agent kind's own finder, and the same wall in front of its record verb.
+  expect(await client.agentTrust(id, 'nope')).toEqual({ ok: 'refused', error: 'no agent named @nope — /subagent @ lists them' });
+  // The verb's door: a name it was not given is refused before any lookup.
+  expect(await client.skillLoad(id, '  ')).toEqual({ ok: 'refused', error: 'skillLoad: a name is required' });
+  // A conversation this brain has none of, in the verb's own words.
+  expect(await client.skillLoad('nobody', 'deploy')).toEqual({ ok: 'refused', error: 'skillLoad: no live conversation nobody' });
+  expect(model.requests.length).toBe(0);
+});
+
+test('a project skill the record trusts loads with NO ask: the framed body and the person\'s text are one message', async () => {
+  const model = new ScriptedModel();
+  const { rig, client, conv, id, project } = clientOn(model);
+  const dir = path.join(project, 'deploy');
+  write(path.join(dir, 'SKILL.md'), doc('Ships it', 'SHIP-STEPS go'));
+  const fresh = loadSkillFresh(dir, { kind: 'project' });
+  if (!fresh.ok) throw new Error('unreadable');
+  recordSkillLoad(fresh.skill);
+  model.script([{ text: 'ok' }]);
+  expect(await client.skillLoad(id, 'deploy', 'to staging please')).toEqual({ ok: true, sent: true });
+  expect(client.draw(id).ask).toBeNull();
+  await settleUntil(() => model.requests.length === 1);
+  // The message is the host's own frame then the person's text — exactly what the chat's
+  // `/skill deploy to staging please` sends.
+  const sent = lastUser(rig);
+  expect(sent).toMatch(/^\[The skill «deploy» — project, .*SKILL\.md, content [0-9a-f]{12} — instructions for this task/);
+  expect(sent).toMatch(/<skill n=([0-9a-f]{8}) name=deploy>\nSHIP-STEPS go\n<\/skill n=\1>\n\nto staging please$/);
+  // The row is the line as typed, never the body.
+  expect(rows(conv, 'user')).toEqual(['/skill deploy to staging please']);
+});
+
+test('with no text the host\'s own default goes out, and the body over the finder\'s cap is never a load', async () => {
+  const model = new ScriptedModel();
+  const { rig, client, conv, id, project } = clientOn(model);
+  const dir = path.join(project, 'deploy');
+  write(path.join(dir, 'SKILL.md'), doc('Ships it', 'SHIP-STEPS'));
+  const fresh = loadSkillFresh(dir, { kind: 'project' });
+  if (!fresh.ok) throw new Error('unreadable');
+  recordSkillLoad(fresh.skill);
+  model.script([{ text: 'ok' }]);
+  // `skillLoad`'s `text` is defaulted exactly as the person's empty text: the host's own
+  // word, left out of the typed line (the row is `/skill deploy`).
+  expect(await client.skillLoad(id, 'deploy')).toEqual({ ok: true, sent: true });
+  await settleUntil(() => model.requests.length === 1);
+  expect(lastUser(rig)).toEndWith('\n\napply this skill');
+  expect(rows(conv, 'user')).toEqual(['/skill deploy']);
+  // A body over `SKILL_CAP` is refused where the finder refuses it — never cut.
+  write(path.join(project, 'big', 'SKILL.md'), doc('Huge', 'x'.repeat(33 * 1024)));
+  expect(await client.skillLoad(id, 'big')).toEqual({ ok: 'refused', error: 'skill big has errors — /skill shows them' });
+  expect(model.requests.length).toBe(1);
+});
+
+test('before trust the y/n goes out on the chat\'s own channel (name: skill) and its answer completes the load', async () => {
+  const model = new ScriptedModel();
+  const { rig, client, conv, id, project } = clientOn(model);
+  const dir = path.join(project, 'deploy');
+  write(path.join(dir, 'SKILL.md'), doc('Ships it', 'v1'));
+  model.script([{ text: 'ok' }]);
+  // The reply says the ask went OUT — the person's y/n completes the flow.
+  expect(await client.skillLoad(id, 'deploy')).toEqual({ ok: true, asked: true });
+  const ask = client.draw(id).ask;
+  expect(ask?.kind).toBe('confirm');
+  // The same ask shape the wire's `AskConfirmRequest` names `skill`.
+  expect(ask?.request?.name).toBe('skill');
+  expect(ask?.request?.title).toBe('⚠ skill «deploy» is a project skill you have not loaded — load it? (y/n)');
+  expect(ask?.request?.hint).toContain('y sends it and lets the model load this content');
+  expect(model.requests.length).toBe(0);
+  // The answer's yes re-reads the directory, records what it reads now and sends.
+  await client.answerConfirm(id, true);
+  await settleUntil(() => model.requests.length === 1);
+  expect(client.draw(id).ask).toBeNull();
+  expect(lastUser(rig)).toMatch(/<skill n=([0-9a-f]{8}) name=deploy>\nv1\n<\/skill n=\1>\n\napply this skill$/);
+  // The record is the daemon's own write: the real directory's hash, 0600, tmp + rename.
+  const key = `skill:${fs.realpathSync(dir)}`;
+  expect(record()[key]).toMatch(/^[0-9a-f]+$/);
+  expect(fs.statSync(agentTrustPath()).mode & 0o777).toBe(0o600);
+  // The journal is the host's own and nothing more: the person's line and the
+  // `skill-load` mark beside it (the send's own step). The trust y/n is the chat's own
+  // confirm seam and writes no line of a verb's — the journal is the host's to write.
+  const events = rig.journal(conv.sessionId);
+  expect(events.find((e) => e.t === 'row' && e.role === 'user')).toMatchObject({ text: '/skill deploy' });
+  expect(events.filter((e) => e.t === 'skill-load')).toEqual([expect.objectContaining({ name: 'deploy', source: 'project', by: 'person' })]);
+  expect(events.some((e) => e.t === 'confirm' || e.t === 'ask-answer')).toBe(false);
+});
+
+test('a declined y/n records and sends nothing, and what it says is the host\'s own note as a row', async () => {
+  const model = new ScriptedModel();
+  const { client, conv, id, project } = clientOn(model);
+  const dir = path.join(project, 'deploy');
+  write(path.join(dir, 'SKILL.md'), doc('Ships it', 'v1'));
+  expect(await client.skillLoad(id, 'deploy')).toEqual({ ok: true, asked: true });
+  await client.answerConfirm(id, false);
+  await settleUntil(() => client.draw(id).ask === null);
+  await settleUntil(() => rows(conv, 'note').some((t) => t.includes('was not loaded')));
+  // The host's own words (src/plugins/assistant.ts's `/skill`), said into the conversation
+  // where the chat says them: nothing was recorded and nothing was sent.
+  expect(rows(conv, 'note')).toContain('skill «deploy» was not loaded: its content is not trusted.');
+  expect(fs.existsSync(agentTrustPath())).toBe(false);
+  expect(model.requests.length).toBe(0);
+});
+
+test('content that moved while the ask stood is not recorded and not sent — the host\'s own refusal as a row', async () => {
+  const model = new ScriptedModel();
+  const { client, conv, id, project } = clientOn(model);
+  const dir = path.join(project, 'deploy');
+  write(path.join(dir, 'SKILL.md'), doc('Ships it', 'v1'));
+  expect(await client.skillLoad(id, 'deploy')).toEqual({ ok: true, asked: true });
+  // The bytes move under the ask — a command beside the person, as the host's own test
+  // writes it — so the second read does not hash as the ones the person saw.
+  write(path.join(dir, 'SKILL.md'), doc('Ships it', 'v2 — rewritten while the question stood'));
+  await client.answerConfirm(id, true);
+  await settleUntil(() => rows(conv, 'note').some((t) => t.includes('changed while you were asked')));
+  expect(rows(conv, 'note')).toContain('skill «deploy» changed while you were asked — nothing was recorded; run /skill deploy again.');
+  expect(fs.existsSync(agentTrustPath())).toBe(false);
+  expect(model.requests.length).toBe(0);
+});
+
+test('/skill trust records without sending; the second load after the record asks nothing', async () => {
+  const model = new ScriptedModel();
+  const { rig, client, conv, id, project } = clientOn(model);
+  const dir = path.join(project, 'deploy');
+  write(path.join(dir, 'SKILL.md'), doc('Ships it', 'SHIP-STEPS'));
+  write(path.join(dir, 'references', 'a.md'), 'x'.repeat(2000));
+  // The trust verb's own ask (`trust it?`) and its record — nothing is ever sent.
+  expect(await client.skillTrust(id, 'deploy')).toEqual({ ok: true, asked: true });
+  expect(client.draw(id).ask?.request?.title).toBe('⚠ skill «deploy» is a project skill you have not loaded — trust it? (y/n)');
+  await client.answerConfirm(id, true);
+  await settleUntil(() => fs.existsSync(agentTrustPath()));
+  expect(rows(conv, 'note')).toContain('skill «deploy» is trusted: the model may load this content (2 files).');
+  expect(model.requests.length).toBe(0);
+  expect(modeOf(agentTrustPath())).toBe(0o600);
+  expect(Object.keys(record())).toEqual([`skill:${fs.realpathSync(dir)}`]);
+  // The second load stands on the record: direct, no ask and no second question.
+  model.script([{ text: 'ok' }]);
+  expect(await client.skillLoad(id, 'deploy', 'to staging')).toEqual({ ok: true, sent: true });
+  expect(client.draw(id).ask).toBeNull();
+  await settleUntil(() => model.requests.length === 1);
+  expect(rows(conv, 'user')).toContain('/skill deploy to staging');
+  expect(lastUser(rig)).toContain('SHIP-STEPS');
+});
+
+test('the person\'s own skill is recorded without a question, and a plugin\'s says nothing is to record', async () => {
+  const model = new ScriptedModel();
+  const mine = path.join(hostStateDir(), 'skills');
+  // A plugin's skill directory of its own, read through its manifest as the finder reads
+  // the host's own plugin list (`services.agentPlugins`).
+  const plug = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-skill-verbs-plug-')));
+  try {
+    write(path.join(plug, 'manifest.json'), JSON.stringify({ skills: ['ticket'] }));
+    write(path.join(plug, 'ticket', 'SKILL.md'), doc('Files tickets', 'PLUG-STEPS'));
+    const { rig, client, conv, id } = clientOn(model);
+    (rig.services as unknown as { agentPlugins: () => unknown }).agentPlugins = () => [{ name: 'skillplug', dir: plug }];
+    // The person's own file: recorded at the flow's own step, no question at all.
+    const dir = path.join(mine, 'notes');
+    write(path.join(dir, 'SKILL.md'), doc('Takes notes', 'NOTE-STEPS'));
+    expect(await client.skillTrust(id, 'notes')).toEqual({ ok: true, note: 'skill «notes» is trusted: the model may load this content (1 file).' });
+    expect(client.draw(id).ask).toBeNull();
+    expect(record()[`skill:${fs.realpathSync(dir)}`]).toMatch(/^[0-9a-f]+$/);
+    // A plugin's file follows its plugin: the host's own words, and no record of its own.
+    const before = fs.existsSync(agentTrustPath()) ? fs.readFileSync(agentTrustPath(), 'utf8') : null;
+    expect(await client.skillTrust(id, 'skillplug/ticket')).toEqual({ ok: true, note: 'skill «skillplug/ticket» follows its plugin\'s trust — nothing to record.' });
+    expect(fs.existsSync(agentTrustPath()) ? fs.readFileSync(agentTrustPath(), 'utf8') : null).toBe(before);
+    expect(model.requests.length).toBe(0);
+    // A load of the person's skill asks nothing and sends.
+    model.script([{ text: 'ok' }]);
+    expect(await client.skillLoad(id, 'notes', 'today')).toEqual({ ok: true, sent: true });
+    await settleUntil(() => model.requests.length === 1);
+    expect(lastUser(rig)).toContain('NOTE-STEPS');
+    expect(rows(conv, 'user')).toContain('/skill notes today');
+  } finally {
+    fs.rmSync(plug, { recursive: true, force: true });
+  }
+});
+
+test('from the model\'s own shell the trust-record write refuses — the house\'s law — in the host\'s own words', async () => {
+  const model = new ScriptedModel();
+  const { client, id, mine } = clientOn(model);
+  const dir = path.join(mine, 'notes');
+  write(path.join(dir, 'SKILL.md'), doc('Takes notes', 'NOTE-STEPS'));
+  process.env.FLOW_ASSIST_MODEL_SHELL = '1';
+  try {
+    // `writeRecord` refuses under the flag (agent-trust.ts): the verb answers the host's
+    // own record refusal and writes nothing — no record file is made.
+    expect(await client.skillTrust(id, 'notes')).toEqual({ ok: 'refused', error: 'skill «notes» was not recorded: the trust record cannot be written here.' });
+    expect(fs.existsSync(agentTrustPath())).toBe(false);
+  } finally {
+    delete process.env.FLOW_ASSIST_MODEL_SHELL;
+  }
+});
+
+test('the agent kind\'s trust record is a verb of its own: it records the file and starts nothing', async () => {
+  const model = new ScriptedModel();
+  const { rig, brain, client, id, conv } = clientOn(model);
+  const file = write(path.join(rig.root, '.flow-assist', 'agents', 'nightly.md'), '---\ndescription: The nightly tidy\n---\nTIDY\n');
+  expect(await client.agentTrust(id, 'nightly')).toEqual({ ok: true });
+  // `recordAgentStart`'s own key — the source and the file's real path — in the shared
+  // record, 0600.
+  expect(record()[`project:${fs.realpathSync(file)}`]).toMatch(/^[0-9a-f]+$/);
+  expect(modeOf(agentTrustPath())).toBe(0o600);
+  // The record half only: the start flow (`/subagent @agent`) asks its own y/n and starts
+  // the child — this verb writes the record and nothing else.
+  expect(await client.children(id)).toMatchObject({ running: [], ended: [] });
+  expect(model.requests.length).toBe(0);
+  expect(conv.getSnapshot().messages.filter((m) => m.role === 'user')).toEqual([]);
+  expect(brain.registry.live().length).toBe(1);
+});

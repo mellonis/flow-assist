@@ -87,12 +87,12 @@ import { fillPrompt } from '../assistant/agent-file.js';
 import { baseModel, modelChoice, modelRows, roleStart } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, thinkingBody, thinkingOf } from '../assistant/thinking.js';
 import { preloadNote, preloadSkills, withPreload } from '../assistant/agent-skills.js';
-import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordSkillLoad, skillChanged, skillTrusted, type AgentStanding } from '../assistant/agent-trust.js';
+import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted, type AgentStanding } from '../assistant/agent-trust.js';
 import { resolveSkill, type FoundSkill } from '../assistant/skill-find.js';
 import type { LoadedAgents, LoadedSkill, LoadedSkills, LoadedList } from '../assistant/loaded-list.js';
-import { loadSkillFresh } from '../assistant/skill-file.js';
+import { rereadSkill } from '../assistant/skill-file.js';
 import { frameSkill } from '../assistant/skill-model.js';
-import { parseSkillLine, SKILL_DEFAULT_TEXT, skillListing, skillTrustRequest, skillTyped, type SkillState } from '../assistant/skill-command.js';
+import { parseSkillLine, SKILL_DEFAULT_TEXT, skillBusy, skillListing, skillMovedNote, skillNotTrustedNote, skillOpenQuestion, skillPluginTrustNote, skillSendFailed, skillTrustedNote, skillTrustRequest, skillTyped, type SkillState } from '../assistant/skill-command.js';
 import { chatToolGroupOf } from '../loader/tools.js';
 import type { ChildSpec } from '../assistant/conversation-types.js';
 import type { HostServices } from '../runtime/services.js';
@@ -4040,12 +4040,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   const listed = hit.skill as LoadedSkill;
                   const id = listed.id;
                   const trust = line.kind === 'trust';
-                  if (snap.pendingConfirm || snap.pendingQuestion) { setError('answer the open question first'); host.notify(); return; }
-                  if (snap.busy) { setError('/skill: an answer is coming — try again when it ends'); host.notify(); return; }
+                  if (snap.pendingConfirm || snap.pendingQuestion) { setError(skillOpenQuestion); host.notify(); return; }
+                  if (snap.busy) { setError(skillBusy); host.notify(); return; }
                   const typed = `/${cmd.trim()}`;
                   const read = () => {
-                    const r = loadSkillFresh(listed.dir, listed.source, listed.name);
-                    return r.ok ? { ok: true as const, skill: { ...listed, ...r.skill } as LoadedSkill } : { ok: false as const, message: r.errors[0]?.message ?? 'cannot be read' };
+                    const r = rereadSkill(listed);
+                    return r.ok ? { ok: true as const, skill: { ...listed, ...r.skill } as LoadedSkill } : { ok: false as const, message: r.message };
                   };
                   const first = read();
                   if (!first.ok) { setError(`/skill ${id}: ${first.message}`); host.notify(); return; }
@@ -4059,20 +4059,20 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     try { yes = await target().askConfirm(skillTrustRequest(skill, id, skillChanged(skill), trust), 'skill'); }
                     catch (e) { setField(typed); refused(e); return; }
                     if (yes === null) { setField(typed); host.notify(); return; }
-                    if (!yes) { void target().note(`skill «${id}» was not ${trust ? 'trusted' : 'loaded'}: its content is not trusted.`); host.notify(); return; }
+                    if (!yes) { void target().note(skillNotTrustedNote(id, trust)); host.notify(); return; }
                     const again = read();
                     if (!again.ok || again.skill.hash !== skill.hash) {
-                      void target().note(`skill «${id}» changed while you were asked — nothing was recorded; run /skill ${trust ? 'trust ' : ''}${id} again.`);
+                      void target().note(skillMovedNote(id, trust));
                       host.notify();
                       return;
                     }
                     skill = again.skill;
-                    if (!recordSkillLoad(skill)) { void target().note(`skill «${id}» was not recorded: the trust record cannot be written here.`); host.notify(); return; }
+                    if (!recordSkillLoad(skill)) { void target().note(recordRefusedNote(`skill «${id}»`)); host.notify(); return; }
                     loadedDrop();
                   } else if (skill.source.kind === 'person') { recordSkillLoad(skill); loadedDrop(); }
                   if (trust) {
                     setField('');
-                    void target().note(skill.source.kind === 'plugin' ? `skill «${id}» follows its plugin's trust — nothing to record.` : `skill «${id}» is trusted: the model may load this content (${skill.files} file${skill.files === 1 ? '' : 's'}).`);
+                    void target().note(skill.source.kind === 'plugin' ? skillPluginTrustNote(id) : skillTrustedNote(id, skill.files));
                     host.notify();
                     return;
                   }
@@ -4086,7 +4086,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     setField(typed);
                     // A lost brain already says its own line above: the dictated words are
                     // not overwritten by this path's own account of the send.
-                    if (!brainLostLine(client.connection)) setError('/skill: the send did not take — an answer is coming, or the connection went away');
+                    if (!brainLostLine(client.connection)) setError(skillSendFailed);
                     host.notify();
                   }
                 })();

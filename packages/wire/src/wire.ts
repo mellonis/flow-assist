@@ -686,6 +686,19 @@ const MarkReadRequest = request({ op: z.literal('markRead'), id: z.string() }).m
 // What the named conversation's model may load: the skills and agents its prompt build
 // lists, each row carrying its standing. The reply carries the list under `list`.
 const LoadedListRequest = request({ op: z.literal('loadedList'), id: z.string() }).meta({ id: 'LoadedListRequest' });
+// The `/skill` family's verbs — the person's command parity: the whole host flow runs on
+// the daemon (the trust-record write, the read after the person's yes and `frameSkill`
+// are its own) and a face is shown the ask and told what happened. `skillLoad` is
+// `/skill <name> [text]`; `skillTrust` is `/skill trust <name>` — the record at its own
+// word, with nothing sent; `agentTrust` is the trust record for an agent file
+// (`recordAgentStart`), what `/subagent @agent`'s first start records through. A name is
+// the finder's own — a bare skill name, or `<plugin>/<name>`.
+const SkillLoadRequest = request({ op: z.literal('skillLoad'), id: z.string(), name: z.string(), text: z.string().optional() })
+  .meta({ id: 'SkillLoadRequest', description: "`/skill <name> [text]`: the skill's framed body and the person's text go to the conversation as one message." });
+const SkillTrustRequest = request({ op: z.literal('skillTrust'), id: z.string(), name: z.string() })
+  .meta({ id: 'SkillTrustRequest', description: "`/skill trust <name>`: the person records this skill's content, and nothing is sent." });
+const AgentTrustRequest = request({ op: z.literal('agentTrust'), id: z.string(), name: z.string() })
+  .meta({ id: 'AgentTrustRequest', description: "The trust record for an agent file: the write `/subagent @agent`'s first start records through." });
 // The picker's session list and its writes: the brain reads the list and holds the
 // sessions' locks; `moveToProject` names the project's mirror or null for the top level.
 const SessionsRequest = request({ op: z.literal('sessions') }).meta({ id: 'SessionsRequest' });
@@ -997,6 +1010,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   SnapshotRequest, AttachRequest, SubscribeRequest, EventsRequest,
   SendRequest, StopRequest, AnswerConfirmRequest, AnswerAskRequest,
   SetQuestionRequest, AnswerQuestionRequest, StepParentAskRequest, MarkReadRequest, LoadedListRequest,
+  SkillLoadRequest, SkillTrustRequest, AgentTrustRequest,
   SessionsRequest, MaintainRequest, RenameRequest, MoveToProjectRequest, RemoveRequest,
   PipelineLaunchRequest, PipelineTriggerRequest, PipelineRunsRequest, PipelineRecoverRequest,
   ScheduleAddRequest, ScheduleRemoveRequest, ScheduleListRequest,
@@ -1063,6 +1077,14 @@ const OkReply = z.looseObject({
   // `loadedList`'s answer: the skills and agents the named conversation's model may load,
   // as the finders read them at the moment of the ask.
   list: LoadedListData.optional(),
+  // The `/skill` family's fates, one per reply: `sent` — the load sent its message into
+  // the conversation; `asked` — the y/n went out and the person's answer completes the
+  // flow (what it then says lands as rows, and the reply carries no second word); `note` —
+  // the deed is done and this is the host's OWN note saying so. A refusal keeps the plain
+  // `ok:false` + `error` of every other verb, carrying the host's own words.
+  sent: z.boolean().optional(),
+  asked: z.boolean().optional(),
+  note: z.string().optional(),
   // The token an attachment got.
   image: z.number().optional(),
   // The flip's greeting: 1 from a daemon that carries the client's verbs.
