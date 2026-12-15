@@ -201,19 +201,16 @@ export function markedDefaultId(ai: unknown): string | undefined {
 }
 
 // The model a conversation without one of its own runs: the entry carrying
-// `role: 'default'` anywhere in the provider maps, first in key order; when nothing
-// carries it, the first model of the marked-default provider. Undefined when there is
-// neither.
+// `role: 'default'` anywhere in the provider maps, first in key order. Nothing carrying
+// it means no first model — there is no fallback to a provider's first catalogue model:
+// no marked first model, no model id sent.
 export function firstModel(ai: unknown): { provider: string | undefined; id: string } | undefined {
-  const providers = providersOf(ai);
-  for (const [pid, raw] of Object.entries(providers)) {
+  for (const [pid, raw] of Object.entries(providersOf(ai))) {
     for (const [mid, entry] of Object.entries(asRecord(asRecord(raw)?.models) ?? {})) {
       if (asRecord(entry)?.role === 'default') return { provider: pid, id: mid };
     }
   }
-  const marked = markedDefaultId(ai);
-  const first = marked ? Object.keys(asRecord(asRecord(providers[marked])?.models) ?? {})[0] : undefined;
-  return marked && first ? { provider: marked, id: first } : undefined;
+  return undefined;
 }
 
 // The entry `ai.providers.<id>`: undefined for an absent id, an entry that is not an
@@ -256,11 +253,11 @@ export function llmOptsFor(ai: unknown, env: Record<string, string | undefined>,
     entry = providerEntry(ai, r.provider ?? markedDefaultId(ai));
     model = r.id;
   } else {
+    // No ref: the carrier's provider and model when one is marked; with no carrier, no
+    // model id at all, and the marked-default entry still supplies the endpoint.
     const first = firstModel(ai);
-    if (first) {
-      entry = providerEntry(ai, first.provider);
-      model = first.id;
-    }
+    entry = providerEntry(ai, first?.provider ?? markedDefaultId(ai));
+    model = first?.id;
   }
   // The entry's `wire`, read as `providerOf` reads `ai.provider`: 'anthropic' is
   // Anthropic's own API, anything else (absent included) the OpenAI-compatible one.

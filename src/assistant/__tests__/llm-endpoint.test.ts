@@ -69,6 +69,13 @@ test('answerCeiling reads a negative inputTokens as no measurement', () => {
 describe('named providers (ai.providers)', () => {
   const PROVIDERS = { providers: {
     RWB:  { default: true, wire: 'openai', baseUrl: 'https://rwb/v1', tokenEnv: 'T1',
+            models: { coder: { role: 'default', contextWindow: 512_000 }, mini: { role: 'fast' } } },
+    RWB2: { wire: 'openai', baseUrl: 'https://rwb2/v1', tokenEnv: 'T2',
+            models: { big: { role: 'deep', contextWindow: 1_048_576 } } },
+  } };
+  // The same map with the role:'default' mark dropped from coder.
+  const UNMARKED = { providers: {
+    RWB:  { default: true, wire: 'openai', baseUrl: 'https://rwb/v1', tokenEnv: 'T1',
             models: { coder: { contextWindow: 512_000 }, mini: { role: 'fast' } } },
     RWB2: { wire: 'openai', baseUrl: 'https://rwb2/v1', tokenEnv: 'T2',
             models: { big: { role: 'deep', contextWindow: 1_048_576 } } },
@@ -82,12 +89,18 @@ describe('named providers (ai.providers)', () => {
     expect(markedDefaultId(two)).toBe('B');
   });
 
-  test('firstModel falls back to the marked provider when nothing carries role: default', () => {
+  test('firstModel names the entry carrying role: default', () => {
     expect(firstModel(PROVIDERS)).toEqual({ provider: 'RWB', id: 'coder' });
     expect(firstModel({})).toBeUndefined();
   });
 
-  test('firstModel prefers an entry carrying role: default over the marked provider', () => {
+  test('firstModel has no fallback: nothing carrying role: default means no first model', () => {
+    // The design floor: no marked first model, no model id sent — a provider's first
+    // catalogue model is never picked in its stead.
+    expect(firstModel(UNMARKED)).toBeUndefined();
+  });
+
+  test('firstModel takes the role: default carrier even from a provider that is not marked', () => {
     const ai = { providers: {
       A: { wire: 'openai', models: { x: { role: 'default' } } },
       B: { default: true, wire: 'openai', models: { y: {} } },
@@ -145,6 +158,15 @@ describe('named providers (ai.providers)', () => {
     expect(o.baseUrl).toBe('https://rwb/v1');
     expect(o.tokenEnv).toBe('T1');
     expect(o.token).toBeUndefined();
+  });
+
+  test('llmOptsFor with no ref and no role: default carrier sends no model id', () => {
+    const o = llmOptsFor(UNMARKED, { T1: 't1' }, undefined);
+    expect(o.model).toBeUndefined();
+    // The marked-default entry still supplies the endpoint.
+    expect(o.baseUrl).toBe('https://rwb/v1');
+    expect(o.tokenEnv).toBe('T1');
+    expect(o.token).toBe('t1');
   });
 
   test('llmOptsFor with no provider to resolve falls to the no-provider floor', () => {
