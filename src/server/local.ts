@@ -1638,11 +1638,13 @@ export class LocalBrainClient implements BrainClient {
     return this.write(() => {
       const c = this.session('setModel', id);
       const asked = typeof model === 'string' ? model : 'default';
-      const got = modelChoice(c.deps.config().ai, asked);
+      // The vocabulary is the conversation's own: a role word and a bare id resolve
+      // within the provider this conversation is scoped to.
+      const got = modelChoice(c.deps.config().ai, asked, c.providerOf());
       if ('error' in got) return { refused: got.error };
       c.model = got.model ?? undefined;
       c.effort = undefined;
-      const row = modelRows(c.deps.config().ai).find((r) => r.name === asked.trim());
+      const row = modelRows(c.deps.config().ai, c.providerOf()).find((r) => r.name === asked.trim());
       c.pushNote(`model: ${row?.label ?? asked.trim()}`);
       c.save();
       // Every state-changing verb calls noticeStateChange() itself: the note beside it is
@@ -2204,6 +2206,7 @@ export class LocalBrainClient implements BrainClient {
       // the person's own choice over the default (absent = the default, and a picker
       // marks the choice the session names).
       ...(c.effectiveModel() !== undefined ? { model: c.effectiveModel() } : {}),
+      ...(c.providerOf() !== undefined ? { provider: c.providerOf() } : {}),
       ...(c.model !== undefined ? { modelSet: c.model } : {}),
       ...(() => { const level = effortLevel(c.deps.config().ai, c.effectiveModel(), c.effort); return level !== undefined ? { effort: level } : {}; })(),
       ...(c.effort !== undefined ? { effortSet: c.effort } : {}),

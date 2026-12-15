@@ -391,7 +391,7 @@ export function recoverPipelines(deps: RecoverySweepDeps): PipelineRecoverOutcom
     // What the session file does not keep: the model role, the file's block, its rules and
     // the leash. One bad candidate is named and set down; it never stops the sweep.
     try {
-      const role = roleStart(deps.config().ai, resolved.agent.model);
+      const role = roleStart(deps.config().ai, resolved.agent.model, conversation.providerOf());
       if (role.model) conversation.model = role.model;
       else if (role.note) deps.log(redactSecrets(role.note));
       conversation.task = fillPrompt(resolved.agent, claim.params ?? {});

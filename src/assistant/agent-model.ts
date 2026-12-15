@@ -25,9 +25,13 @@ export interface AgentStarter {
   running?: () => ReadonlySet<string>;
   // The agent's `skills:` resolved now (agent-skills.ts); absent: no skill can be preloaded.
   preload?: (names: readonly string[], agentId: string) => Preload;
-  // `config.ai` as it stands: where a role is resolved to a model id. Absent: no
-  // catalogue, so a role is never defined here.
+  // `config.ai` as it stands: where a role is resolved to a model ref. Absent: no
+  // catalogue, so a role is never held here.
   ai?: () => unknown;
+  // The provider the starting conversation's vocabulary is scoped to (its
+  // `providerOf()`): a role resolves WITHIN it, and a child never leaves it. Absent:
+  // the marked-default provider.
+  provider?: () => string | undefined;
 }
 
 export const AGENT_FOLLOW_UP = 'Additional instructions from the conversation that started you:';
@@ -48,9 +52,10 @@ export function planAgentStart(starter: AgentStarter, call: { agent: string; arg
     return { ok: false, message: `subagent: you are already running @${id} (or you were started below it) — do this work yourself instead of starting it again` };
   }
   if (!agentTrusted(agent)) return { ok: false, message: `subagent: @${id} is not trusted here — ask the person to start @${id} once` };
-  // The call's role wins over the file's; a role nothing defines is one note, and the
+  // The call's role wins over the file's; the role resolves within the starting
+  // conversation's provider, a role that provider does not hold is one note, and the
   // agent runs on the conversation's model.
-  const started = roleStart(starter.ai?.() ?? {}, call.model?.trim() || agent.model);
+  const started = roleStart(starter.ai?.() ?? {}, call.model?.trim() || agent.model, starter.provider?.());
   if (call.args !== undefined && !isMap(call.args)) return { ok: false, message: `subagent: args must be an object of parameter values for @${id}` };
   const given = (call.args ?? {}) as Record<string, unknown>;
   const declared = agent.params.map((p) => p.name);

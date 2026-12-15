@@ -1,20 +1,12 @@
 // What a model is and what it can hold (`config.ai`): the window of each model ref,
-// the roles a person defines, the one place a role becomes a model id, the
-// `ai.providers` records a ref resolves against, and the catalogue ladder every
-// lookup climbs (entry over `base` over global over built-in). A conversation
-// runs ONE model id; an agent file and the `subagent` tool ask for a ROLE, so a file that
-// travels between machines names `fast` and the machine says what that runs on
+// the role marks on the catalogue entries, the `ai.providers` records a ref resolves
+// against, and the catalogue ladder every lookup climbs (entry over `base` over global
+// over built-in). A conversation runs ONE model ref; an agent file and the `subagent`
+// tool ask for a ROLE, so a file that travels between machines names `fast` and the
+// machine says what that runs on WITHIN the provider the conversation is scoped to
 // (ask-children-spec.md (models)). Pure: `config.ai` in, values out.
 import { DEFAULT_CONTEXT_WINDOW } from './context-meter.js';
 
-interface AiConfig {
-  model?: unknown;
-  contextWindow?: unknown;
-  models?: Record<string, { contextWindow?: unknown } | undefined>;
-  roles?: Record<string, unknown>;
-}
-
-const asAi = (ai: unknown): AiConfig => (ai && typeof ai === 'object' ? (ai as AiConfig) : {});
 const name = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 // A window as configured: a whole positive number, or no value at all. A fraction, a
 // string or a boolean is none — the schema takes `z.number().int().positive()`, and a
@@ -22,16 +14,30 @@ const name = (v: unknown): string | undefined => (typeof v === 'string' && v.tri
 const positive = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : undefined;
 
-// `ai.model` as written — a model id, never a role.
+// The first model's ref: the catalogue entry carrying `role: 'default'` — the bare id
+// when its provider is the marked-default one (what a bare id means at resolution),
+// `<provider>/<id>` otherwise. No carrier means no first model: there is no fallback
+// to a provider's first catalogue model — no marked first model, no model id sent.
 export function baseModel(ai: unknown): string | undefined {
-  return name(asAi(ai).model);
+  const first = firstModel(ai);
+  return first ? refOf(ai, first.provider, first.id) : undefined;
 }
 
-// The model id a role runs on this machine, or undefined when `ai.roles` does not define
-// it (the start then degrades: the conversation's model, and one note).
-export function roleModel(ai: unknown, role: unknown): string | undefined {
+// The catalogue of `ai.providers.<id>`: an empty map for an absent provider, or a
+// record that carries no catalogue.
+const catalogueOf = (ai: unknown, provider: string | undefined): Record<string, unknown> =>
+  asRecord(asRecord(providerEntry(ai, provider))?.models) ?? {};
+
+// The model id carrying `role` WITHIN a provider — the marked-default provider when
+// none is given — or undefined when that provider holds none or is not there (the
+// start then degrades: the conversation's model, and one note).
+export function roleModel(ai: unknown, role: unknown, provider?: string): string | undefined {
   const key = name(role);
-  return key ? name(asAi(ai).roles?.[key]) : undefined;
+  if (!key) return undefined;
+  for (const [mid, entry] of Object.entries(catalogueOf(ai, provider ?? markedDefaultId(ai)))) {
+    if (asRecord(entry)?.role === key) return mid;
+  }
+  return undefined;
 }
 
 // The window of a model ref: its catalogue entry's own `contextWindow`, the
@@ -42,64 +48,110 @@ export function modelWindow(ai: unknown, model: string | undefined): number {
   return positive(entryField(ai, model, 'contextWindow').value) ?? DEFAULT_CONTEXT_WINDOW;
 }
 
-// What a start that asked for a role gets: the model id, or the line the chat and the
-// tool say when the role is not defined here. The work goes on either way.
-export function roleStart(ai: unknown, role: unknown): { model?: string; note?: string } {
+// What a start that asked for a role gets: the holder's ref WITHIN the provider the
+// conversation is scoped to, or the line the chat and the tool say when that provider
+// holds no such role. The work goes on either way.
+export function roleStart(ai: unknown, role: unknown, provider?: string): { model?: string; note?: string } {
   const key = name(role);
   if (!key) return {};
-  const model = roleModel(ai, key);
-  return model ? { model } : { note: `role "${key}" is not defined (ai.roles) — using the conversation's model` };
+  const pid = provider ?? markedDefaultId(ai);
+  const holder = roleModel(ai, key, pid);
+  if (holder) return { model: refOf(ai, pid, holder) };
+  return {
+    note: pid
+      ? `role "${key}" is not held here (${pid}) — using the conversation's model`
+      : `role "${key}" is not held here — using the conversation's model`,
+  };
 }
 
-// A name `/model` offers. `name` is what the person types (`default`, a role, or a
-// catalogue id); `model` the id it runs — null for the reset, which puts the session back
-// on `ai.model`; `label` what the chat and the panel read; `window` what the conversation
-// would measure against.
-export type ModelRow = { name: string; model: string | null; label: string; window?: number };
+// A name `/model` offers. `name` is what the person types (`default`, a bare id of the
+// scope's catalogue, or a ref); `model` what the session runs for it — null for the
+// reset, which puts the session back on the first model; `label` what the chat and the
+// panel read; `window` what the conversation would measure against; `provider`,
+// `providerName` and `role` attribute the row to the catalogue entry it names.
+export type ModelRow = {
+  name: string;
+  model: string | null;
+  label: string;
+  window?: number;
+  provider?: string;
+  providerName?: string;
+  role?: string;
+};
 
-// The word that takes a session back to `ai.model`. Reserved: no role or id shadows it.
+// The word that takes a session back to the first model. Reserved: no role or id
+// shadows it.
 const RESET = 'default';
 
-// The keys of a record in `config.ai`, or none: a hand-edited file may say anything.
-const keysOf = (v: unknown): string[] => (v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v) : []);
+// The display name of a catalogue entry: its own `name`, the id when unset.
+const displayNameOf = (ai: unknown, provider: string, id: string): string =>
+  name(asRecord(catalogueOf(ai, provider)[id])?.name) ?? id;
 
-// Every name `/model` offers, in the order the panel draws it: the reset, then the roles
-// (`ai.roles`, in the order its keys come), then the ids of `ai.models` no role names. A
-// role and an id of the same name are one row — the role's — so a name means one thing.
-// Pure: `ai` in, rows out.
-export function modelRows(ai: unknown): ModelRow[] {
-  const cfg = asAi(ai);
+// The provider's display name: its own `name`, the id when unset.
+const providerNameOf = (ai: unknown, provider: string): string =>
+  name(providerEntry(ai, provider)?.name) ?? provider;
+
+// One catalogue entry as a row: the scope's rows are typed as the bare id and run the
+// ref `refOf` gives (bare on the marked-default provider); the other providers' rows
+// are typed and run as the ref `<provider>/<id>`.
+const rowFor = (ai: unknown, pid: string, id: string, entry: unknown, scope: boolean): ModelRow => {
+  const role = name(asRecord(entry)?.role);
+  const model = scope ? refOf(ai, pid, id) : `${pid}/${id}`;
+  const label = displayNameOf(ai, pid, id);
+  return {
+    name: scope ? id : `${pid}/${id}`,
+    model,
+    label: role ? `${label} · ${role}` : label,
+    window: modelWindow(ai, model),
+    provider: pid,
+    providerName: providerNameOf(ai, pid),
+    ...(role ? { role } : {}),
+  };
+};
+
+// Every name `/model` offers, in the order the list draws it: the reset, then the scope
+// provider's catalogue as bare rows, then every other provider's catalogue as refs —
+// each provider's entries in key order. `scope` is the asking conversation's provider
+// (the marked-default provider when none is given); an id named RESET is never a row —
+// the reset means it. Pure: `ai` in, rows out.
+export function modelRows(ai: unknown, scope?: string): ModelRow[] {
+  const first = firstModel(ai);
   const base = baseModel(ai);
-  const rows: ModelRow[] = [{ name: RESET, model: null, label: base ? `${RESET} (${base})` : RESET, window: modelWindow(ai, base) }];
-  const named = new Set([RESET]);
-  const mapped = new Set<string>();
-  for (const role of keysOf(cfg.roles)) {
-    const key = name(role);
-    const model = key ? roleModel(ai, key) : undefined;
-    if (!key || !model || named.has(key)) continue;
-    named.add(key);
-    mapped.add(model);
-    rows.push({ name: key, model, label: `${key} → ${model}`, window: modelWindow(ai, model) });
+  const rows: ModelRow[] = [{
+    name: RESET,
+    model: null,
+    label: first ? `${RESET} (${displayNameOf(ai, first.provider!, first.id)} · ${providerNameOf(ai, first.provider!)})` : RESET,
+    window: modelWindow(ai, base),
+  }];
+  const pid = scope ?? markedDefaultId(ai);
+  for (const [other, raw] of Object.entries(providersOf(ai))) {
+    if (!asRecord(raw) || other !== pid) continue;
+    for (const [id, entry] of Object.entries(catalogueOf(ai, other))) {
+      if (id !== RESET) rows.push(rowFor(ai, other, id, entry, true));
+    }
   }
-  for (const id of keysOf(cfg.models)) {
-    const key = name(id);
-    if (!key || named.has(key) || mapped.has(key)) continue;
-    named.add(key);
-    rows.push({ name: key, model: key, label: key, window: modelWindow(ai, key) });
+  for (const [other, raw] of Object.entries(providersOf(ai))) {
+    if (!asRecord(raw) || other === pid) continue;
+    for (const [id, entry] of Object.entries(catalogueOf(ai, other))) {
+      if (id !== RESET) rows.push(rowFor(ai, other, id, entry, false));
+    }
   }
   return rows;
 }
 
-// What a typed name chooses: the reset, the id a role runs, or an id of the catalogue —
-// an id a role maps to is still an id the person may name. Anything else is the line that
-// sends them to the list.
-export function modelChoice(ai: unknown, asked: unknown): { model: string | null } | { error: string } {
+// What a typed name chooses: the reset, a role word resolved WITHIN the scope, or a ref
+// whose provider's catalogue carries its id (a bare id is the scope's own). Anything
+// else is the line that sends them to the list.
+export function modelChoice(ai: unknown, asked: unknown, scope?: string): { model: string | null } | { error: string } {
   const key = typeof asked === 'string' ? asked.trim() : '';
   if (key === RESET) return { model: null };
-  const role = roleModel(ai, key);
-  if (role) return { model: role };
-  const catalogue = new Set(keysOf(asAi(ai).models).map(name).filter((id): id is string => !!id));
-  if (catalogue.has(key)) return { model: key };
+  const pid = scope ?? markedDefaultId(ai);
+  const holder = roleModel(ai, key, pid);
+  if (holder) return { model: refOf(ai, pid, holder) };
+  const r = resolveRef(ai, key);
+  if (Object.prototype.hasOwnProperty.call(catalogueOf(ai, r.provider ?? pid), r.id)) {
+    return { model: r.provider ? `${r.provider}/${r.id}` : refOf(ai, pid, r.id) };
+  }
   const shown = typeof asked === 'string' ? key : String(asked ?? '');
   return { error: `no model or role "${shown}" here (/model lists them)` };
 }
@@ -115,6 +167,11 @@ const asRecord = (v: unknown): Record<string, unknown> | undefined =>
 
 const providersOf = (ai: unknown): Record<string, unknown> =>
   asRecord(asRecord(ai)?.providers) ?? {};
+
+// A model of a provider as a ref: the bare id when the provider is the marked-default
+// one (a bare id means that provider at resolution), `<provider>/<id>` otherwise.
+const refOf = (ai: unknown, provider: string | undefined, id: string): string =>
+  provider && provider !== markedDefaultId(ai) ? `${provider}/${id}` : id;
 
 // The id of the provider carrying `default: true`; the first in key order when several
 // are marked. Undefined when none is marked or the config has no `providers`.

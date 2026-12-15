@@ -214,6 +214,7 @@ export function agentStarterOf(c: Conversation): AgentStarter {
     running: () => runningAgentKeys(c),
     preload: (names, agentId) => preloadSkills(names, agentId, skillsFinderOf(c)),
     ai: () => c.deps.config().ai,
+    provider: () => c.providerOf(),
   };
 }
 
@@ -302,7 +303,7 @@ export async function routeReviewer(c: Conversation, draft: string, journalId: s
   if (!loaded.ok) return { bounce: bounceClaim(NO_REVIEWER_FILE) };
   const filled = fillPrompt(agent, {});
   const groups = agentToolGroups(agent, starter.loaded());
-  const role = roleStart(starter.ai?.() ?? {}, agent.model);
+  const role = roleStart(starter.ai?.() ?? {}, agent.model, starter.provider?.());
   // `kind: 'subagent'`, not the `subagent` tool's 'task': a review is a subagent seat.
   const spec: ChildSpec = {
     kind: 'subagent', label: 'reviewer', by: 'model',

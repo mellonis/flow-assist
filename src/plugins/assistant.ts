@@ -3342,7 +3342,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const ai = host.config.ai;
                 const set = (asked: string): boolean => {
                   const key = asked.trim();
-                  const got = modelChoice(ai, key);
+                  // The vocabulary is the conversation's own: a role word and a bare
+                  // id resolve within the provider it is scoped to.
+                  const got = modelChoice(ai, key, target().providerOf());
                   // A typo leaves the line as typed, as /auto, /notes and /mode do.
                   if ('error' in got) { setError(got.error); return false; }
                   setField('');
@@ -3395,7 +3397,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     // The vocabulary of these rows (and the effort question's) is the
                     // config's; the rows name what the config knows, and the brain's own model and
                     // set mark say which one the session runs.
-                    rows: () => modelRows(ai).map((r) => ({
+                    rows: () => modelRows(ai, target().providerOf()).map((r) => ({
                       id: r.name,
                       text: r.label,
                       detail: r.window ? short(r.window) : undefined,
@@ -3410,7 +3412,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                       // to it. A switch that skips the picker takes the model's own
                       // silently, and closes here. The shape is the picked model's, not
                       // the one the last push drew.
-                      const next = question(modelRows(ai).find((r) => r.name === id)?.model ?? baseModel(ai) ?? snap.model);
+                      const next = question(modelRows(ai, target().providerOf()).find((r) => r.name === id)?.model ?? baseModel(ai) ?? snap.model);
                       if (next) return next;
                       setPanel(null);
                       return undefined;
@@ -3967,9 +3969,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     if (blocked) { setError(blocked); host.notify(); return; }
                     const groups = agentToolGroups(agent, new Set(chatToolGroupOf().values()));
                     const mode = agentAutoMode(agent.auto, maxAutoOf(host.config));
-                    // The file's role names the model the child runs; one nothing defines is
-                    // a note, and the work starts on the conversation's model.
-                    const started = roleStart(host.config.ai, agent.model);
+                    // The file's role names the model the child runs, resolved within the
+                    // conversation's provider; one that provider does not hold is a note,
+                    // and the work starts on the conversation's model.
+                    const started = roleStart(host.config.ai, agent.model, target().providerOf());
                     const typed = `/${cmd.trim()}`;
                     // The person's start is what trusts a file: their own file is recorded at
                     // the start, a project's after a y/n on its first start (or its change).

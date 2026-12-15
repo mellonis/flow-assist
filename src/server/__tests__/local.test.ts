@@ -1041,7 +1041,7 @@ test("the pushed read side carries the session's name, its model, effort, usage 
 
 test("the model and the effort are the session's own, set by their verbs and pushed", async () => {
   const model = new ScriptedModel();
-  const { client, conv, id } = clientOn(model, { ai: { models: { 'fast-model': { reasoning: 'effort', effort: 'low' } } } });
+  const { client, conv, id } = clientOn(model, { ai: { providers: { default: { default: true, models: { 'fast-model': { reasoning: 'effort', effort: 'low' } } } } } });
   // A switch names a config model, saves it and says it as a note; the effort naming the
   // old model's shape is dropped with it.
   conv.effort = 'high';

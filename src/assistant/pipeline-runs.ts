@@ -564,7 +564,7 @@ export class PipelineRuns {
     // own instructions (AGENTS.md) are read from it.
     c.shell.setCwd(project);
     const sessionId = c.ensureSessionId();
-    const role = roleStart(config.ai, agent.model);
+    const role = roleStart(config.ai, agent.model, c.providerOf());
     if (role.model) c.model = role.model;
     else if (role.note) this.log(role.note);
     c.setAutoMode(mode, false);

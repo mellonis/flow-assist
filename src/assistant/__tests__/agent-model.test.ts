@@ -49,21 +49,25 @@ test('agents that are not recorded are named in one line, by name only, capped a
   expect(agentsBlock({ agents: [many[0]!] }, () => 'unrecorded')).toContain('@p00 (unrecorded)');
 });
 
-// ── a start resolves the role
+// ── a start resolves the role: RWB is the marked-default provider and holds both
+// roles; RWB2 holds its OWN `fast`.
 const AI = {
-  model: 'default-model',
-  models: { 'small-model': { contextWindow: 256_000 }, 'big-model': { contextWindow: 512_000 } },
-  roles: { fast: 'small-model', deep: 'big-model' },
+  providers: {
+    RWB: { default: true, models: { 'small-model': { role: 'fast', contextWindow: 256_000 }, 'big-model': { role: 'deep', contextWindow: 512_000 } } },
+    RWB2: { models: { second: { role: 'fast' } } },
+  },
 };
 
-// The plan a start makes for one agent file; `call.model` is the role the tool call named.
-const okPlan = (a: FoundAgent, call: { model?: string } = {}) => {
+// The plan a start makes for one agent file; `call.model` is the role the tool call
+// named, `provider` the starting conversation's scope.
+const okPlan = (a: FoundAgent, call: { model?: string } = {}, provider?: () => string | undefined) => {
   const plan = planAgentStart({
     found: () => ({ agents: [a], shadowed: [], failed: [], errors: [], projectRead: true, projectDir: null, personDir: '/x' }),
     cap: () => 'all',
     loaded: () => new Set<string>(),
     labels: () => [],
     ai: () => AI,
+    ...(provider ? { provider } : {}),
   }, { agent: a.id, args: undefined, prompt: '', ...call });
   if (!plan.ok) throw new Error(`plan refused: ${plan.message}`);
   return plan;
@@ -81,16 +85,23 @@ test('the role the call names wins over the file\'s', () => {
   expect(plan.roleNote).toBe('');
 });
 
-test('a role nothing defines is one note and no model', () => {
+test('a role the provider does not hold is one note and no model', () => {
   const plan = okPlan(agent('a', 'd', 'plugin', 'nope'));
   expect(plan.model).toBeUndefined();
-  expect(plan.roleNote).toBe('role "nope" is not defined (ai.roles) — using the conversation\'s model');
+  expect(plan.roleNote).toBe('role "nope" is not held here (RWB) — using the conversation\'s model');
 });
 
 test('a model id in the file is not a role: the same one note', () => {
   const plan = okPlan(agent('a', 'd', 'plugin', 'small-model'));
   expect(plan.model).toBeUndefined();
-  expect(plan.roleNote).toContain('role "small-model" is not defined');
+  expect(plan.roleNote).toContain('role "small-model" is not held here');
+});
+
+test('the role resolves within the provider the caller scopes to', () => {
+  // RWB2 holds its OWN `fast`: a start scoped to it runs that holder, never RWB's.
+  const plan = okPlan(agent('a', 'd', 'plugin', 'fast'), {}, () => 'RWB2');
+  expect(plan.model).toBe('RWB2/second');
+  expect(plan.roleNote).toBe('');
 });
 
 test('no role anywhere: no model and no note', () => {

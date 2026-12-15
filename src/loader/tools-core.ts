@@ -928,7 +928,7 @@ export const coreTools = (config: Record<string, unknown>, resolvedKeys?: Record
         // the note says so in the answer.
         const started = named
           ? { model: named.model, note: named.roleNote }
-          : roleStart((ctx as CoreCtx).config?.ai, role);
+          : roleStart((ctx as CoreCtx).config?.ai, role, (ctx as CoreCtx).agentStarter?.provider?.());
         // Start delay: `in`/`at` (like remind), or immediately when neither is given.
         let ms = 0;
         const inStr = String(args.in ?? '').trim();

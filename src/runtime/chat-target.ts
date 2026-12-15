@@ -69,6 +69,10 @@ export class ChatTarget {
   // default (`modelSet`/`effortSet` — absent is the default), which is what a picker
   // marks as the session's.
   get model(): string | undefined { return this.draw.model; }
+  // The provider the conversation's model vocabulary is scoped to — what role words
+  // and bare ids resolve against. A read of the drawn snapshot, like every field
+  // above; a brain that has not answered has no value here.
+  providerOf(): string | undefined { return this.draw.provider; }
   get modelSet(): string | undefined { return this.draw.modelSet; }
   get effort(): string | undefined { return this.draw.effort; }
   get effortSet(): string | undefined { return this.draw.effortSet; }

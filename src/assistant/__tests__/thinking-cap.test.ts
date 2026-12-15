@@ -13,10 +13,10 @@ test('thinkingCapFor: the model entry wins, the default covers the rest', () => 
   expect(thinkingCapFor({}, {})).toBe(24_000);
 });
 
-test('thinkingCapFor reads ai.model when the call names no model', () => {
-  expect(thinkingCapFor({ model: 'coder', models: { coder: { maxThinkingChars: 48_000 } } })).toBe(48_000);
-  // A caller-named model still wins over the one the config says the chat runs.
-  expect(thinkingCapFor({ model: 'coder', models: { coder: { maxThinkingChars: 48_000 }, other: { maxThinkingChars: 12_000 } } }, { model: 'other' })).toBe(12_000);
+test('thinkingCapFor reads the first model when the call names none', () => {
+  expect(thinkingCapFor({ providers: { default: { default: true, models: { coder: { role: 'default', maxThinkingChars: 48_000 } } } } })).toBe(48_000);
+  // A caller-named model still wins over the one the config marks as the chat's.
+  expect(thinkingCapFor({ providers: { default: { default: true, models: { coder: { role: 'default', maxThinkingChars: 48_000 }, other: { maxThinkingChars: 12_000 } } } } }, { model: 'other' })).toBe(12_000);
 });
 
 test('thinkingCapFor: junk falls back to the default (never 0, NaN or a float)', () => {
@@ -26,7 +26,7 @@ test('thinkingCapFor: junk falls back to the default (never 0, NaN or a float)',
 });
 
 test('LlmOpts carries the resolved cap for its model', () => {
-  const o = llmOpts({ models: { coder: { maxThinkingChars: 48_000 } }, model: 'coder' }, {});
+  const o = llmOpts({ providers: { default: { default: true, models: { coder: { role: 'default', maxThinkingChars: 48_000 } } } } }, {});
   expect(o.maxThinkingChars).toBe(48_000);
 });
 

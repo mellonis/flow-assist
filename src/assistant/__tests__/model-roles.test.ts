@@ -4,101 +4,163 @@ import { withModel, llmOpts } from '../llm-endpoint.ts';
 import { DEFAULT_CONTEXT_WINDOW } from '../context-meter.ts';
 import { hostConfigSchema } from '../../config/schema.ts';
 
-const ai = { model: 'default-model', roles: { fast: 'small-model' }, models: { 'small-model': { contextWindow: 256_000 }, 'big-model': { contextWindow: 512_000 } }, contextWindow: 300_000 };
+// The canonical fixture: RWB is the marked-default provider, carrying the first
+// model (Coder, `role: 'default'`), a `fast` holder and a bare catalogue id; RWB2
+// holds a `deep`, its OWN `fast` and a bare id.
+const PROVIDERS = {
+  providers: {
+    RWB: {
+      default: true, name: 'RWB LLM',
+      models: {
+        coder: { role: 'default', name: 'Coder', contextWindow: 512_000 },
+        mini: { role: 'fast' },
+        cheap: {},
+      },
+    },
+    RWB2: {
+      name: 'RWB Two',
+      models: {
+        big: { role: 'deep', contextWindow: 1_048_576 },
+        fast2: { role: 'fast' },
+        wide: {},
+      },
+    },
+  },
+};
+// The same map with the role:'default' mark dropped from coder — no first model.
+const UNMARKED = {
+  providers: {
+    RWB: { default: true, name: 'RWB LLM', models: { coder: { contextWindow: 512_000 }, mini: { role: 'fast' } } },
+  },
+};
 
-describe('roles', () => {
-  test('a role is the model id ai.roles names for it', () => {
-    expect(roleModel(ai, 'fast')).toBe('small-model');
-    expect(roleModel(ai, '  fast  ')).toBe('small-model');
+describe('the first model', () => {
+  test('the carrier on the marked-default provider is a bare id', () => {
+    expect(baseModel(PROVIDERS)).toBe('coder');
   });
-  test('a role nothing defines has no model', () => {
-    expect(roleModel(ai, 'deep')).toBeUndefined();
-    expect(roleModel(ai, '')).toBeUndefined();
-    expect(roleModel(ai, '   ')).toBeUndefined();
-    expect(roleModel(ai, 42)).toBeUndefined();
-    expect(roleModel(ai, undefined)).toBeUndefined();
+  test('a carrier on another provider is a ref', () => {
+    const split = { providers: { A: { models: { x: { role: 'default' } } }, B: { default: true, models: { y: {} } } } };
+    expect(baseModel(split)).toBe('A/x');
   });
-  test('ai.model is a model id, never read as a role', () => {
-    expect(baseModel({ model: 'fast', roles: { fast: 'small-model' } })).toBe('fast');
+  test('no carrier means no first model — there is no fallback', () => {
+    expect(baseModel(UNMARKED)).toBeUndefined();
     expect(baseModel({})).toBeUndefined();
-  });
-  test('a start that asks for a role gets the model, or one note', () => {
-    expect(roleStart(ai, 'fast')).toEqual({ model: 'small-model' });
-    expect(roleStart(ai, 'deep')).toEqual({ note: 'role "deep" is not defined (ai.roles) — using the conversation\'s model' });
-    expect(roleStart(ai, '')).toEqual({});
   });
 });
 
-// The names `/model` offers: the reset, then the roles, then the catalogue's own ids.
-const catalogue = {
-  model: 'default-model',
-  roles: { fast: 'small-model', deep: 'big-model' },
-  models: { 'small-model': { contextWindow: 256_000 }, 'big-model': { contextWindow: 512_000 }, 'other-model': { contextWindow: 128_000 } },
-  contextWindow: 300_000,
-};
+describe('roles resolve within a provider', () => {
+  test('a role word is the holder WITHIN the given provider', () => {
+    expect(roleModel(PROVIDERS, 'fast', 'RWB')).toBe('mini');
+    expect(roleModel(PROVIDERS, 'fast', 'RWB2')).toBe('fast2');
+    expect(roleModel(PROVIDERS, '  fast  ', 'RWB')).toBe('mini');
+  });
+  test('two providers each holding fast resolve to their OWN holders', () => {
+    expect(roleModel(PROVIDERS, 'fast', 'RWB')).not.toBe(roleModel(PROVIDERS, 'fast', 'RWB2'));
+  });
+  test('an absent provider is the marked-default one', () => {
+    expect(roleModel(PROVIDERS, 'fast')).toBe('mini');
+    // The marked-default provider holds no `deep` — an absent scope never reaches
+    // another provider's catalogue.
+    expect(roleModel(PROVIDERS, 'deep')).toBeUndefined();
+  });
+  test('a provider holding none has none', () => {
+    expect(roleModel(PROVIDERS, 'deep', 'RWB')).toBeUndefined();
+  });
+  test('a role nothing holds has no model', () => {
+    expect(roleModel(PROVIDERS, 'nope', 'RWB')).toBeUndefined();
+    expect(roleModel(PROVIDERS, '')).toBeUndefined();
+    expect(roleModel(PROVIDERS, '   ')).toBeUndefined();
+    expect(roleModel(PROVIDERS, 42)).toBeUndefined();
+    expect(roleModel(PROVIDERS, undefined)).toBeUndefined();
+  });
+});
 
-describe('the chooser', () => {
-  test('a name from the config is the model it runs', () => {
-    expect(modelChoice(catalogue, 'fast')).toEqual({ model: 'small-model' });
-    expect(modelChoice(catalogue, '  deep  ')).toEqual({ model: 'big-model' });
-    expect(modelChoice(catalogue, 'other-model')).toEqual({ model: 'other-model' });
+describe('a start that asks for a role', () => {
+  test('held: the holder\'s ref within the scope — bare on the marked-default provider', () => {
+    expect(roleStart(PROVIDERS, 'fast', 'RWB')).toEqual({ model: 'mini' });
+    expect(roleStart(PROVIDERS, 'deep', 'RWB2')).toEqual({ model: 'RWB2/big' });
   });
-  test('default is the reset: no model of the session\'s own', () => {
-    expect(modelChoice(catalogue, 'default')).toEqual({ model: null });
+  test('unheld: the note, and no model', () => {
+    expect(roleStart(PROVIDERS, 'deep', 'RWB')).toEqual({ note: 'role "deep" is not held here (RWB) — using the conversation\'s model' });
   });
-  test('a name neither a role nor a catalogue id is refused, and the list named', () => {
-    expect(modelChoice(catalogue, 'nope')).toEqual({ error: 'no model or role "nope" here (/model lists them)' });
-    expect(modelChoice(catalogue, 'unlisted-model')).toEqual({ error: 'no model or role "unlisted-model" here (/model lists them)' });
+  test('an empty role asks nothing', () => {
+    expect(roleStart(PROVIDERS, '')).toEqual({});
+    expect(roleStart(PROVIDERS, '   ')).toEqual({});
   });
-  test('a role wins over a catalogue id of the same name', () => {
-    const clash = { model: 'default-model', roles: { deep: 'big-model' }, models: { deep: { contextWindow: 128_000 }, 'big-model': { contextWindow: 512_000 } } };
-    expect(modelChoice(clash, 'deep')).toEqual({ model: 'big-model' });
-    expect(modelRows(clash).filter((r) => r.name === 'deep')).toEqual([{ name: 'deep', model: 'big-model', label: 'deep → big-model', window: 512_000 }]);
-  });
-  test('a catalogue id is a name even when a role maps to it', () => {
-    // `deep → big-model`: the row is the role's, and `big-model` is still an id the person
-    // may name — the rows are the display, not the vocabulary.
-    expect(modelChoice(catalogue, 'big-model')).toEqual({ model: 'big-model' });
-    expect(modelChoice(catalogue, 'small-model')).toEqual({ model: 'small-model' });
-  });
-  test('every row is a name, and a name that is no row\'s still has to be known', () => {
-    for (const r of modelRows(catalogue)) expect(modelChoice(catalogue, r.name)).toEqual({ model: r.model });
-    expect(modelChoice(catalogue, 'fast → small-model')).toEqual({ error: 'no model or role "fast → small-model" here (/model lists them)' });
+  test('no provider at all degrades to the note, never a throw', () => {
+    expect(roleStart({}, 'fast')).toEqual({ note: 'role "fast" is not held here — using the conversation\'s model' });
   });
 });
 
 describe('the rows', () => {
-  test('default first, then the roles, then the ids no role names', () => {
-    expect(modelRows(catalogue).map((r) => r.name)).toEqual(['default', 'fast', 'deep', 'other-model']);
-    expect(modelRows(catalogue)[0]).toEqual({ name: 'default', model: null, label: 'default (default-model)', window: 300_000 });
+  test('the reset, then the scope provider\'s catalogue as bare rows, then the others as refs in key order', () => {
+    expect(modelRows(PROVIDERS, 'RWB').map((r) => r.name)).toEqual(['default', 'coder', 'mini', 'cheap', 'RWB2/big', 'RWB2/fast2', 'RWB2/wide']);
+    expect(modelRows(PROVIDERS).map((r) => r.name)).toEqual(['default', 'coder', 'mini', 'cheap', 'RWB2/big', 'RWB2/fast2', 'RWB2/wide']);
   });
-  test('each row carries the window the conversation would measure against', () => {
-    const rows = modelRows(catalogue);
-    expect(rows.find((r) => r.name === 'fast')?.window).toBe(256_000);
-    expect(rows.find((r) => r.name === 'deep')?.window).toBe(512_000);
-    expect(rows.find((r) => r.name === 'other-model')?.window).toBe(128_000);
+  test('the reset names the first model and its provider', () => {
+    expect(modelRows(PROVIDERS, 'RWB')[0]).toEqual({ name: 'default', model: null, label: 'default (Coder · RWB LLM)', window: 512_000 });
   });
-  test('an id is listed only when ai.models names it', () => {
-    expect(modelRows(catalogue).some((r) => r.name === 'unlisted-model')).toBe(false);
-    const withIt = { ...catalogue, models: { ...catalogue.models, 'unlisted-model': {} } };
-    expect(modelRows(withIt).at(-1)).toEqual({ name: 'unlisted-model', model: 'unlisted-model', label: 'unlisted-model', window: 300_000 });
+  test('the scope\'s rows are bare and carry their provider, its name and the mark', () => {
+    const rows = modelRows(PROVIDERS, 'RWB');
+    expect(rows.find((r) => r.name === 'mini')).toMatchObject({ model: 'mini', label: 'mini · fast', provider: 'RWB', providerName: 'RWB LLM', role: 'fast', window: DEFAULT_CONTEXT_WINDOW });
+    expect(rows.find((r) => r.name === 'cheap')).toMatchObject({ model: 'cheap', label: 'cheap', provider: 'RWB', providerName: 'RWB LLM' });
+    expect(rows.find((r) => r.name === 'cheap')?.role).toBeUndefined();
   });
-  test('a role\'s id is listed once, as the role\'s row', () => {
-    expect(modelRows(catalogue).map((r) => r.name).filter((n) => n === 'fast')).toHaveLength(1);
-    expect(modelRows(catalogue).some((r) => r.label === 'small-model')).toBe(false);
+  test('the other providers\' rows are refs, attributed the same way', () => {
+    const rows = modelRows(PROVIDERS, 'RWB');
+    expect(rows.find((r) => r.name === 'RWB2/big')).toEqual({ name: 'RWB2/big', model: 'RWB2/big', label: 'big · deep', window: 1_048_576, provider: 'RWB2', providerName: 'RWB Two', role: 'deep' });
+    expect(rows.find((r) => r.name === 'RWB2/wide')).toMatchObject({ model: 'RWB2/wide', label: 'wide', provider: 'RWB2', providerName: 'RWB Two' });
   });
-  test('the labels read the reset, a role\'s target and a bare id', () => {
-    const labels = Object.fromEntries(modelRows(catalogue).map((r) => [r.name, r.label]));
-    expect(labels.default).toBe('default (default-model)');
-    expect(labels.deep).toBe('deep → big-model');
-    expect(labels['other-model']).toBe('other-model');
+  test('scoped to a provider that is not the marked default, its rows are refs and the others follow', () => {
+    const rows = modelRows(PROVIDERS, 'RWB2');
+    expect(rows.map((r) => r.name)).toEqual(['default', 'big', 'fast2', 'wide', 'RWB/coder', 'RWB/mini', 'RWB/cheap']);
+    expect(rows.find((r) => r.name === 'fast2')).toMatchObject({ model: 'RWB2/fast2', label: 'fast2 · fast', provider: 'RWB2' });
+    expect(rows.find((r) => r.name === 'RWB/coder')).toMatchObject({ model: 'RWB/coder', label: 'Coder · default', provider: 'RWB', providerName: 'RWB LLM', role: 'default' });
   });
-  test('with no ai.model the reset names no model', () => {
-    expect(modelRows({ roles: { fast: 'small-model' } })[0]).toEqual({ name: 'default', model: null, label: 'default', window: DEFAULT_CONTEXT_WINDOW });
+  test('with no first model the reset names no model', () => {
+    expect(modelRows(UNMARKED)[0]).toEqual({ name: 'default', model: null, label: 'default', window: DEFAULT_CONTEXT_WINDOW });
+  });
+  test('with no providers there is the reset alone', () => {
+    expect(modelRows({})).toEqual([{ name: 'default', model: null, label: 'default', window: DEFAULT_CONTEXT_WINDOW }]);
+  });
+});
+
+describe('the chooser', () => {
+  test('default is the reset: no model of the session\'s own', () => {
+    expect(modelChoice(PROVIDERS, 'default')).toEqual({ model: null });
+    expect(modelChoice(PROVIDERS, 'default', 'RWB2')).toEqual({ model: null });
+  });
+  test('a role word resolves within the scope', () => {
+    expect(modelChoice(PROVIDERS, 'fast', 'RWB')).toEqual({ model: 'mini' });
+    expect(modelChoice(PROVIDERS, '  fast  ', 'RWB2')).toEqual({ model: 'RWB2/fast2' });
+    // An absent scope is the marked-default provider, which holds no `deep`.
+    expect(modelChoice(PROVIDERS, 'deep')).toEqual({ error: 'no model or role "deep" here (/model lists them)' });
+    expect(modelChoice(PROVIDERS, 'deep', 'RWB2')).toEqual({ model: 'RWB2/big' });
+  });
+  test('a bare id of the scope catalogue is the scope\'s own', () => {
+    expect(modelChoice(PROVIDERS, 'cheap', 'RWB')).toEqual({ model: 'cheap' });
+    expect(modelChoice(PROVIDERS, 'wide', 'RWB2')).toEqual({ model: 'RWB2/wide' });
+  });
+  test('a ref names the model it names, whatever the scope', () => {
+    expect(modelChoice(PROVIDERS, 'RWB2/big')).toEqual({ model: 'RWB2/big' });
+    expect(modelChoice(PROVIDERS, 'RWB/coder', 'RWB2')).toEqual({ model: 'RWB/coder' });
+  });
+  test('an id another provider\'s catalogue carries is not offered in this scope', () => {
+    expect(modelChoice(PROVIDERS, 'coder', 'RWB2')).toEqual({ error: 'no model or role "coder" here (/model lists them)' });
+  });
+  test('unknown words are refused, and the list named', () => {
+    expect(modelChoice(PROVIDERS, 'nope')).toEqual({ error: 'no model or role "nope" here (/model lists them)' });
+    expect(modelChoice(PROVIDERS, 'RWB2/ergo', 'RWB')).toEqual({ error: 'no model or role "RWB2/ergo" here (/model lists them)' });
+    expect(modelChoice(PROVIDERS, 'GONE/x')).toEqual({ error: 'no model or role "GONE/x" here (/model lists them)' });
+  });
+  test('every row is a name, and its name chooses the row\'s own model', () => {
+    for (const r of modelRows(PROVIDERS, 'RWB')) expect(modelChoice(PROVIDERS, r.name, 'RWB')).toEqual({ model: r.model });
+    for (const r of modelRows(PROVIDERS, 'RWB2')) expect(modelChoice(PROVIDERS, r.name, 'RWB2')).toEqual({ model: r.model });
   });
 });
 
 describe('the window', () => {
+  const ai = { model: 'default-model', roles: { fast: 'small-model' }, models: { 'small-model': { contextWindow: 256_000 }, 'big-model': { contextWindow: 512_000 } }, contextWindow: 300_000 };
   test('a model in the catalogue has its own', () => {
     expect(modelWindow(ai, 'big-model')).toBe(512_000);
     expect(modelWindow(ai, 'small-model')).toBe(256_000);

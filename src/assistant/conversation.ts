@@ -17,7 +17,7 @@ import { llmOpts, withModel } from './llm-endpoint.js';
 import { keptAfterClear, type MemoryLists } from './memory-command.js';
 import { readFacts } from './memory-store.js';
 import { markFacts, memoryRecordNotes } from './memory-trust.js';
-import { baseModel, modelWindow } from './model-roles.js';
+import { baseModel, markedDefaultId, modelWindow, resolveRef } from './model-roles.js';
 import { LIVE_REDRAW_MS } from './coalesce.js';
 import { createPlan, type Plan } from './plan.js';
 import { emptyProject, findInstructions, instructionsNote, type ProjectInstructions } from './project-instructions.js';
@@ -2698,8 +2698,17 @@ export class Conversation {
   // conversation that keeps none answers undefined and the model's own default runs; a
   // child keeps its parent's (startChild).
   thinkingOverride(): string | undefined { return this.effort; }
-  // The model a request of this conversation carries — its own, else `ai.model`.
+  // The model a request of this conversation carries — its own ref, else the first
+  // model's.
   effectiveModel(): string | undefined { return this.model ?? baseModel(this.deps.config().ai); }
+  // The provider this conversation's model vocabulary is scoped to: the provider its
+  // model ref names, the marked-default provider when none is marked. Roles resolve
+  // within it and a child never leaves it.
+  providerOf(): string | undefined {
+    const ai = this.deps.config().ai;
+    const ref = this.model ?? baseModel(ai);
+    return (ref ? resolveRef(ai, ref).provider : undefined) ?? markedDefaultId(ai);
+  }
   contextWindow(): number { return modelWindow(this.deps.config().ai, this.effectiveModel()); }
   // What this conversation's requests end with as the person's screen: the host's
   // per-conversation screen when it keeps one (the daemon's upload, `screenOf`), else

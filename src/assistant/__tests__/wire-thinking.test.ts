@@ -85,7 +85,7 @@ test('anthropic keeps its ai.thinking budget — the effort resolution never rea
 test('openai with ai.thinking configured sends the effort resolution, not the budget', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'ok' }]);
-  const rig = conversationRig(model, { ai: { thinking: { budgetTokens: 2048 }, models: { scripted: { reasoning: 'effort', effort: 'high' } } } });
+  const rig = conversationRig(model, { ai: { thinking: { budgetTokens: 2048 }, providers: { default: { default: true, models: { scripted: { role: 'default', reasoning: 'effort', effort: 'high' } } } } } });
   await rig.conv.send('hi');
   await rig.idle();
   const body = model.requests[0] as Record<string, any>;

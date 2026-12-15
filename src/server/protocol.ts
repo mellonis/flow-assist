@@ -268,6 +268,11 @@ export interface SnapData {
   // yet, never a value the screen makes up.
   project?: string | null;
   model?: string;
+  // The provider this conversation's model vocabulary is scoped to
+  // (`Conversation.providerOf()`): the provider its model ref names, the
+  // marked-default provider when none is. Role words and bare ids resolve against
+  // it. Absent is a brain that has not answered yet, never a value the screen makes up.
+  provider?: string;
   modelSet?: string;
   effort?: string;
   effortSet?: string;

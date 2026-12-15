@@ -10,9 +10,10 @@ test("answerCeiling prefers ai.maxTokens over the model's catalogue entry", () =
 });
 
 test("answerCeiling takes the model's own catalogue entry over the derived default", () => {
-  const ai = { model: 'm', models: { m: { contextWindow: 262_144, maxTokens: 9000 } } };
+  const ai = { providers: { default: { default: true, models: { m: { role: 'default', contextWindow: 262_144, maxTokens: 9000 } } } } };
   expect(answerCeiling(ai, { model: 'm' })).toBe(9000);
-  // The model the turn runs is the one asked about; ai.model answers when none is named.
+  // The model the turn runs is the one asked about; the first model answers when none
+  // is named.
   expect(answerCeiling(ai)).toBe(9000);
   // Another model has no entry of its own, so the window's room is derived — 200k here,
   // nothing sent yet, and the cap is what holds.
@@ -46,10 +47,10 @@ test('llmConfigNotes says once that a language key no longer steers the reply', 
   expect(llmConfigNotes({})).toHaveLength(0);
 });
 
-test('answerCeiling reads ai.model when the call names no model', () => {
-  // Rule 3 (the window's room) then measures the model the config says the chat runs —
+test('answerCeiling reads the first model when the call names none', () => {
+  // Rule 3 (the window's room) then measures the model the config marks as the chat's —
   // floor(10000 × 0.99) − 0 − 1024.
-  expect(answerCeiling({ model: 'm', models: { m: { contextWindow: 10_000 } } })).toBe(8_876);
+  expect(answerCeiling({ providers: { default: { default: true, models: { m: { role: 'default', contextWindow: 10_000 } } } } })).toBe(8_876);
 });
 
 test('answerCeiling takes an ai that is not an object as an empty one', () => {
