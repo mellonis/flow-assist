@@ -89,8 +89,10 @@ test('the arm fades after about two seconds', async () => {
   const ui = await bootApp(new ScriptedModel(), 100, 26);
   await ctrl(ui, 'c');
   expect(ui.backend.lastFrame).toContain('^c again to exit');
-  // The arm window is a real two seconds (ARM_MS): the wait is for the arm to FADE on
-  // that clock — so the window is measured, not assumed — and for no longer.
+  // The arm window is a real two seconds (ARM_MS); the pin waits for the arm to FADE and
+  // for no longer — it walls the fade as an UPPER bound (≤ 4 s) and no floor: measuring
+  // the two seconds themselves needs `ARM_MS`'s clock behind a seam (the pager.e2e
+  // precedent), which is wave 3's route, not this claim's.
   await settleUntil(() => !ui.backend.lastFrame.includes('again to exit'), 4000, 'the arm fades after its window');
   await settle();
   expect(ui.backend.lastFrame).not.toContain('again to exit');

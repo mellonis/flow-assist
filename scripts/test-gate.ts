@@ -106,7 +106,7 @@ const BOUND_MB = 2000;
 
 type Shard = { name: string; files: string[]; planS: number; planMB: number; boundMB: number };
 type Fail = { file: string; test: string };
-type Verdict = { shard: string; kind: string; fails: Fail[]; known: number; bounded: string | null; code: number };
+type Verdict = { shard: string; kind: string; fails: Fail[]; known: number; knownIssues: Record<string, number>; bounded: string | null; code: number };
 
 function testFiles(): string[] {
   const out: string[] = [];
@@ -200,8 +200,8 @@ function parseOutput(text: string): { fails: Fail[]; pass: number; fail: number;
   return { fails, pass, fail, tests, files };
 }
 
-const isKnown = (f: Fail): string | undefined =>
-  KNOWN_REDS.find((k) => f.test === k.test && (f.file === '' || f.file.replace(/\\/g, '/') === k.file))?.why;
+const isKnown = (f: Fail) =>
+  KNOWN_REDS.find((k) => f.test === k.test && (f.file === '' || f.file.replace(/\\/g, '/') === k.file));
 
 async function runShard(shard: Shard, index: number): Promise<Verdict & { ms: number; peakMB: number; pass: number; fail: number; tests: number; files: number }> {
   const started = Date.now();
@@ -250,6 +250,8 @@ async function runShard(shard: Shard, index: number): Promise<Verdict & { ms: nu
   if (peakMB > shard.boundMB) bounded = bounded ?? `exceeded ${shard.boundMB}Mb`;
   const known = held.fails.map((f) => isKnown(f)).filter(Boolean);
   const real = held.fails.filter((f) => !isKnown(f));
+  const knownIssues: Record<string, number> = {};
+  for (const k of known) knownIssues[k!.issue] = (knownIssues[k!.issue] ?? 0) + 1;
   const kind = bounded ? 'BOUNDED' : code === 0 ? 'pass' : real.length ? 'RED' : known.length ? 'known red' : 'red';
   console.log(
     `shard ${String(index).padStart(2)}  ${kind.padEnd(10)} ${String(held.files).padStart(3)} files  ` +
@@ -267,7 +269,7 @@ async function runShard(shard: Shard, index: number): Promise<Verdict & { ms: nu
     console.log(`        ↳ shard ${shard.name} exited ${code} saying:`);
     console.log(`        ↳ ${out.trimEnd().split('\n').slice(-8).join('\n        ↳ ')}`);
   }
-  return { shard: shard.name, kind, fails: real, known: known.length, bounded, code, ms, peakMB, pass: held.pass, fail: held.fail, tests: held.tests, files: held.files };
+  return { shard: shard.name, kind, fails: real, known: known.length, knownIssues, bounded, code, ms, peakMB, pass: held.pass, fail: held.fail, tests: held.tests, files: held.files };
 }
 
 // What `git status` says right now — the working tree, porcelain, one string.
@@ -283,13 +285,20 @@ async function runPass(shards: Shard[], label: string): Promise<Array<Verdict & 
   const out: Array<Verdict & { ms: number; peakMB: number; pass: number; fail: number; tests: number; files: number }> = [];
   let index = 0;
   for (const s of shards) { index += 1; out.push(await runShard(s, index)); }
-  // The honest verdict: known reds counted apart, real reds named, nothing blended.
-  const knownTotal = out.reduce((n, v) => n + v.known, 0);
+  // The honest verdict: known reds counted apart per ledger entry, real reds named,
+  // nothing blended.
+  const knownByIssue = new Map<string, number>();
+  for (const v of out) for (const [issue, n] of Object.entries(v.knownIssues)) knownByIssue.set(issue, (knownByIssue.get(issue) ?? 0) + n);
   const realTotal = out.flatMap((v) => v.fails);
   const bounded = out.filter((v) => v.bounded);
   console.log('');
   console.log(`${label} total ${(Date.now() - started) / 1000 < 60 ? `${((Date.now() - started) / 1000).toFixed(0)}s` : `${((Date.now() - started) / 60000).toFixed(1)}min`}`);
-  if (knownTotal) for (const k of KNOWN_REDS) console.log(`${knownTotal} known red: ${k.issue} — ${k.why} — counted apart, never blended`);
+  // Each ledger line says its OWN count — two entries failing once each print two lines
+  // of one, never one line of two.
+  for (const k of KNOWN_REDS) {
+    const n = knownByIssue.get(k.issue) ?? 0;
+    if (n) console.log(`${n} known red: ${k.issue} — ${k.why} — counted apart, never blended`);
+  }
   if (bounded.length) for (const v of bounded) console.log(`BOUNDED: ${v.shard} ${v.bounded!}`);
   return out;
 }
