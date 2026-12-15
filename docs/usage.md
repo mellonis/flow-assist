@@ -974,15 +974,23 @@ you did not answer.
 session's own line — what its rounds spent so far, the share of that input that came
 from the cache (or `no cache reported` where the provider says nothing of it), and the
 context window as the `context` screen reads it — and under it the report's tables: one
-row per local day, per session and per model, with what each spent split into input
-(prompt minus cache), output, cache reads and cache writes, and the cache hit rate where
-a denominator exists (`—` where there is none, never a bare zero).
+row per local day, per session and per model.
 
-A call the provider said nothing about counts in the calls and never in a token sum, so
-nothing is invented for a number that was never reported. A session older than the
-recorder's rounds is folded in once, from the turn totals its journal already carries —
-coarse, and named as such (`«model not recorded»`), never split into buckets it never
-reported.
+What each row counts is what the provider itself reported, counted as the providers
+count it. `prompt` is everything a call sent — its uncached input and its two cache
+figures together (Anthropic's `input_tokens + cache_creation_input_tokens +
+cache_read_input_tokens`; an OpenAI-compatible server's `prompt_tokens`, which already
+counts its cached share) — so `prompt` less cache read less cache write is the uncached
+input, and it is never negative. `output` is the answer's tokens. The cache hit rate is
+cache read ÷ `prompt`, both sides summed over the calls that reported cache figures —
+a provider that reports none has no say in the rate and its days say `—`, never a zero.
+Nothing in these tables is estimated: a call the provider said nothing about counts in
+the calls and never in a token sum, and a cache figure the wire never sent is kept
+unreported in its row — never a zero standing in for the provider's silence.
+
+A session older than the recorder's rounds is folded in once, from the turn totals its
+journal already carries — coarse, and named as such (`«model not recorded»`), never
+split into buckets it never reported.
 
 `/usage export` copies the day × model table to the clipboard and says what the copy
 answered, exactly as `/copy` does.

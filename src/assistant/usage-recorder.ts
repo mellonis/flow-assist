@@ -10,10 +10,12 @@ import { logUsageRow } from './usage-log.js';
 
 export type UsageRadius = { home: string; sessionId: string; rootSessionId: string; source: UsageRowBase['source'] };
 
-// Takes the wire's three totals and the writes chunk beside them, keeps them.
-// `u` undefined — the provider reported nothing — records that fact instead.
-export function recordUsage(radius: UsageRadius, at: string, model: string | null, u: TokenUsage | undefined, cacheWrite: number): void {
+// Takes the wire's numbers as sent, cache figures and all, and splits them into the
+// ledger's disjoint buckets (usage-ledger.ts) — a figure the wire omitted stays
+// unreported in the row. `u` undefined — the provider reported nothing — records
+// that fact instead.
+export function recordUsage(radius: UsageRadius, at: string, model: string | null, u: TokenUsage | undefined): void {
   const base = { at, model, source: radius.source, sessionId: radius.sessionId, rootSessionId: radius.rootSessionId };
-  const row = u ? usageSplitOf(u, { ...base, cacheWrite }) : noUsageRow(base);
+  const row = u ? usageSplitOf(u, base) : noUsageRow(base);
   logUsageRow(radius.home, row);
 }

@@ -34,34 +34,51 @@ export function usageArgs(arg: string): UsageArgs {
 // No usage home is known for this session yet: the body has nowhere to read its rows from.
 export const usageNoHome = 'no usage home known yet';
 
+// What this session spent, from its own ledger rows — the same numbers the by-session
+// table sums, counted as the providers count them (prompt is everything a call sent,
+// the cache figures inside it). A session the recorder has no split for says its
+// journal's turn totals as coarse — never split into buckets it never reported.
+function sessionTotalsOf(mine: UsageRow[]): { promptTokens: number; completionTokens: number } | { coarse: number } | null {
+  const detailed = mine.filter((r): r is Extract<UsageRow, { input: number }> => 'input' in r);
+  const coarse = mine.reduce((n, r) => n + ('coarse' in r ? r.coarse : 0), 0);
+  if (detailed.length) {
+    return {
+      promptTokens: detailed.reduce((n, r) => n + r.input + (r.cacheRead ?? 0) + (r.cacheWrite ?? 0), 0),
+      completionTokens: detailed.reduce((n, r) => n + r.output, 0),
+    };
+  }
+  return coarse > 0 ? { coarse } : null;
+}
+
 // What this session has spent beside the cache's and the context's readings: the line
-// over the tables. A session the provider reported nothing for says so, and a rate with
-// no denominator says `no cache reported` — never a zero. `mine` is this session's own
-// rows: the rate divides over the rows that carry numbers.
+// over the tables, its totals summed over the session's own rows and its rate the same
+// rows' (the report's formula, one meaning). A session the provider reported nothing
+// for says so, and a rate with no denominator says `no cache reported` — never a zero.
 export function usageLiveLine(
-  spent: { promptTokens: number; completionTokens: number } | null | undefined,
+  spent: { promptTokens: number; completionTokens: number } | { coarse: number } | null | undefined,
   rate: number | null,
   used: number,
 ): string {
-  const live = spent
-    ? `this session: ${spent.promptTokens} prompt + ${spent.completionTokens} completion tokens`
-    : 'this session: no tokens reported yet';
+  const live = !spent
+    ? 'this session: no tokens reported yet'
+    : 'coarse' in spent
+      ? `this session: ${spent.coarse} tokens (coarse)`
+      : `this session: ${spent.promptTokens} prompt + ${spent.completionTokens} completion tokens`;
   return `${live}; cache hit rate ${rate === null ? 'no cache reported' : `${Math.round(rate * 100)}%`}; context ${used} used`;
 }
 
 // The body in the one text both doors carry: `export` is the day × model block alone (the
 // chat copies it), else the live line over the report's three tables — the note the chat
-// draws.
+// draws. `mine` is this session's own rows: the line sums and rates them.
 export function usageBody(o: {
   view: UsageView;
   args: UsageArgs;
-  spent: { promptTokens: number; completionTokens: number } | null | undefined;
   mine: UsageRow[];
   used: number;
 }): string {
   return o.args.export
     ? exportBlock(o.view)
-    : [usageLiveLine(o.spent, hitRate(o.mine), o.used), tablesBlock(o.view)].join('\n\n');
+    : [usageLiveLine(sessionTotalsOf(o.mine), hitRate(o.mine), o.used), tablesBlock(o.view)].join('\n\n');
 }
 
 // The `usage` reply's content: the body as the LINES the chat's `/usage` draws (`lines`)

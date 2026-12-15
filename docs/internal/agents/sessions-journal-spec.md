@@ -443,9 +443,11 @@
     trip found no repeat and carries none — ride the row when there is one of each. The
     `end` also carries the text of a round cut off,
     which never reached `onLiveCommit`. The row carries `model` — the model the turn
-    ran — and its token split (`usage`: `input`, `output`, `cacheRead`, `cacheWrite`,
-    the four disjoint numbers summed over the turn's rounds — `input` is what was sent
-    outside the cache) when a provider reported usage; a turn that reported nothing
+    ran — and its token split (`usage`: `input`, `output`, and `cacheRead`/`cacheWrite`
+    where the wire reported them — the disjoint numbers summed over the turn's rounds;
+    `input` is what was sent outside the cache, and a cache figure no round reported is
+    absent in the sum too, never a zero) when a provider reported usage; a turn that
+    reported nothing
     keeps both fields absent, never zeros.
   - `task-end` — a background task that stopped without finishing: `task` (its label),
     `outcome: 'stopped'` and `by` — `clear` when `/clear` stopped it with its session,

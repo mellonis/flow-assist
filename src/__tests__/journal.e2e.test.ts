@@ -200,8 +200,9 @@ test('the export stitches a model run_command\'s whole output back from the jour
 });
 
 
-// The journal's `end` row carries the model the turn ran and its four disjoint token
-// buckets (usage-ledger.ts) summed over the turn's rounds.
+// The journal's `end` row carries the model the turn ran and the turn's disjoint token
+// buckets (usage-ledger.ts) summed over its rounds — a cache figure rides the sum only
+// where a round reported it.
 test('the end row carries the model and the turn\'s disjoint token split', async () => {
   const dir = dirOf();
   const model = new ScriptedModel();
@@ -212,9 +213,10 @@ test('the end row carries the model and the turn\'s disjoint token split', async
   await ask(ui, 'вопрос');
   await settleUntil(() => journalOf(dir).some((e) => e.t === 'end'), 400);
   const end = journalOf(dir).find((e) => e.t === 'end')!;
-  // promptTokens 100 already includes cacheRead 60: input is what the cache did not cover.
+  // promptTokens 100 already includes cacheRead 60: input is what the cache did not
+  // cover. This wire reports no cache-write figure — the sum carries none, never a 0.
   expect(end.model).toBe('scripted');
-  expect(end.usage).toEqual({ input: 40, output: 7, cacheRead: 60, cacheWrite: 0 });
+  expect(end.usage).toEqual({ input: 40, output: 7, cacheRead: 60 });
   ui.app.unmount();
 });
 
@@ -246,6 +248,6 @@ test('a turn records one usage row per round in the session home', async () => {
   // The session's home mirrors its project path under the sessions root (sessions.ts).
   const rows = usageRows([projectHome(dir, process.cwd())]);
   expect(rows.length).toBe(1);
-  expect(rows[0]).toEqual({ at: rows[0]!.at, model: 'scripted', source: 'turn', sessionId: rows[0]!.sessionId, rootSessionId: rows[0]!.rootSessionId, input: 40, output: 7, cacheRead: 60, cacheWrite: 0 });
+  expect(rows[0]).toEqual({ at: rows[0]!.at, model: 'scripted', source: 'turn', sessionId: rows[0]!.sessionId, rootSessionId: rows[0]!.rootSessionId, input: 40, output: 7, cacheRead: 60 });
   ui.app.unmount();
 });

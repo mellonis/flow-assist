@@ -9,7 +9,7 @@ import { batcher, LIVE_REDRAW_MS } from './coalesce.js';
 import { newAskStamp } from './ask.js';
 import { CANNOT_ASK_DECLINE, READ_ONLY_TASK_DECLINE, confirmFor } from './confirm-policy.js';
 import { estimateTokens, short as shortTokens } from './context-meter.js';
-import { splitNumbersOf, type UsageSplit } from './usage-ledger.js';
+import { splitNumbersOf, sumSplits } from './usage-ledger.js';
 import { recordUsage } from './usage-recorder.js';
 import { imagesInText, isImageRefusal, wireMessages, type ImageRef } from './images.js';
 import { callEndEvent, callStartEvent, outputJournal } from './journal.js';
@@ -1036,7 +1036,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
           // from the last round alone — set here too, not only once the turn's
           // answer arrives, so a long turn shows it climbing round by round.
           c.usage = info.usage;
-          const split = splitNumbersOf(info.usage, info.usage.cacheWriteTokens ?? 0);
+          const split = splitNumbersOf(info.usage);
           c.turnUsageSplits.push(split);
           c.setTurnTokens(c.turnTokens + info.usage.promptTokens + info.usage.completionTokens);
           // `setTurnTokens` above skips its re-render when the sum does not
@@ -1047,7 +1047,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         // Every model round gets a row: the split when the round reported
         // usage, a `noUsage` row when it did not — never zeros.
         const radius = c.usageRadius('turn');
-        if (radius) recordUsage(radius, new Date().toISOString(), c.effectiveModel() ?? null, info.usage, info.usage?.cacheWriteTokens ?? 0);
+        if (radius) recordUsage(radius, new Date().toISOString(), c.effectiveModel() ?? null, info.usage);
         if (typeof info.usage?.cachedTokens === 'number') c.turnCached += info.usage.cachedTokens;
         c.deps.pushLog(`[round ${info.index}] finish=${info.finishReason} toolCalls=${info.toolCalls} content=${info.contentLen}ch${info.usage ? ` tokens=${info.usage.promptTokens + info.usage.completionTokens}` : ''}`);
       },
@@ -1311,10 +1311,9 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
     const cachedSpent = c.turnCached;
     // The turn's four disjoint buckets summed over its rounds (usage-ledger.ts): the
     // journal row keeps them beside the totals above. A turn that reported nothing
-    // carries no `usage` at all — absence, never zeros.
-    const turnSplit = c.turnUsageSplits.reduce<UsageSplit | null>((sum, s) => (sum ? {
-      input: sum.input + s.input, output: sum.output + s.output, cacheRead: sum.cacheRead + s.cacheRead, cacheWrite: sum.cacheWrite + s.cacheWrite,
-    } : s), null);
+    // carries no `usage` at all — absence, never zeros; a cache figure rides the sum
+    // only where some round reported it.
+    const turnSplit = sumSplits(c.turnUsageSplits);
     // The round that was cut off (if any) and never reached `onLiveCommit`: its text and
     // its thinking are read here, for the row below and the rows the map draws, and its
     // thinking goes into the stores bounded like every other round's (./reasoning-cap.ts).
@@ -1489,7 +1488,7 @@ export async function foldIntoHandoff(c: Conversation, history: ChatMessage[], s
   // One usage row per compaction run: a run that asked the model twice (its retry
   // after a handoff that was not one) is costed with the LAST request's numbers.
   const compactRadius = c.usageRadius('compact');
-  if (compactRadius) recordUsage(compactRadius, new Date().toISOString(), c.effectiveModel() ?? null, result.usage, result.usage?.cacheWriteTokens ?? 0);
+  if (compactRadius) recordUsage(compactRadius, new Date().toISOString(), c.effectiveModel() ?? null, result.usage);
   if (!signal.aborted && result.incomplete) c.deps.pushLog(`[compact] no usable handoff after a retry: ${result.incomplete}`);
   // The skills the history loaded are named after the summary: their text goes with it. The
   // person's loads are read from the kept history, where their mark is (the model's view drops it).

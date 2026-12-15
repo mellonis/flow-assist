@@ -68,6 +68,10 @@ test("the body's words are the host's own: the live line and the no-home sentenc
   // The rate rounds at the sentence, never imprecise digits.
   expect(usageLiveLine({ promptTokens: 3, completionTokens: 1 }, 2 / 3, 7)).toBe(
     'this session: 3 prompt + 1 completion tokens; cache hit rate 67%; context 7 used');
+  // A session the recorder holds only as coarse turn totals says so — never split
+  // into buckets it never reported.
+  expect(usageLiveLine({ coarse: 3412 }, 0.5, 3)).toBe(
+    'this session: 3412 tokens (coarse); cache hit rate 50%; context 3 used');
 });
 
 test("the body is the chat's own note over the three tables — and the reply's lines are that body cut at its newlines", async () => {
@@ -76,16 +80,17 @@ test("the body is the chat's own note over the three tables — and the reply's 
   // read + 10 cache write, of which the cache's share is 60%.
   const radius = conv.usageRadius('turn')!;
   const at = new Date().toISOString();
-  recordUsage(radius, at, 'model-a', { promptTokens: 100, completionTokens: 20, cachedTokens: 60 }, 10);
+  recordUsage(radius, at, 'model-a', { promptTokens: 100, completionTokens: 20, cachedTokens: 60, cacheWriteTokens: 10 });
   const body = await client.usage(id, '');
   // One assembly, two shapings: what a face draws as rows is what the note holds.
   const reply = usageReply(body);
   expect(reply.value).toBe(body);
   expect(reply.lines.join('\n')).toBe(body);
   const lines = reply.lines;
-  // The live line first (no call reported usage for this session itself), then the three
-  // tables in their order: by day, by session, by model — each its own header.
-  expect(lines[0]).toStartWith('this session: no tokens reported yet; cache hit rate 60%; context ');
+  // The live line first — the session's own rows summed (the by-session row below
+  // agrees, cell for cell) — then the three tables in their order: by day, by session,
+  // by model — each its own header.
+  expect(lines[0]).toStartWith('this session: 100 prompt + 20 completion tokens; cache hit rate 60%; context ');
   expect(lines[0]).toEndWith(' used');
   expect(lines.slice(1, 3)).toEqual(['', 'by day']);
   expect(lines.slice(3, 5)).toEqual(HEADER);
@@ -96,13 +101,18 @@ test("the body is the chat's own note over the three tables — and the reply's 
   expect(lines.slice(11, 13)).toEqual(['', 'by model']);
   expect(lines.slice(13, 15)).toEqual(HEADER);
   expect(lines[15]!).toBe('| model-a | 100 | 20 | 60 | 10 | 60% |');
-  expect(lines).toHaveLength(16);
+  // The words that pin what the columns mean sit under the tables, a paragraph of
+  // their own.
+  expect(lines.slice(16)).toEqual([
+    '',
+    'prompt is everything a call sent — cache read and cache write are parts of it (prompt less cache read and cache write is the uncached input, never negative); hit rate is cache read ÷ prompt, over the calls that reported cache figures (— where none did, never a zero)',
+  ]);
 });
 
 test("`export` answers the day × model block alone — the report's own table shape, no live line", async () => {
   const { client, conv, id } = await clientOn();
   const radius = conv.usageRadius('turn')!;
-  recordUsage(radius, new Date().toISOString(), 'model-a', { promptTokens: 100, completionTokens: 20, cachedTokens: 60 }, 10);
+  recordUsage(radius, new Date().toISOString(), 'model-a', { promptTokens: 100, completionTokens: 20, cachedTokens: 60, cacheWriteTokens: 10 });
   const body = await client.usage(id, 'export');
   const lines = usageReply(body).lines;
   expect(lines.slice(0, 2)).toEqual(['| day | model | prompt | output | cache read | cache write | hit rate |', '|---|---|---|---|---|---|---|']);
@@ -116,12 +126,14 @@ test("`export` answers the day × model block alone — the report's own table s
 test('the words after /usage cut the rows at a wall clock and widen them to every home', async () => {
   const { rig, client, conv, id } = await clientOn();
   const radius = conv.usageRadius('turn')!;
-  recordUsage(radius, new Date(Date.now() - 3_600_000).toISOString(), 'model-a', { promptTokens: 100, completionTokens: 20, cachedTokens: 60 }, 10);
-  recordUsage(radius, '2026-01-01T12:00:00.000Z', 'model-b', { promptTokens: 7, completionTokens: 3 }, 0);
+  recordUsage(radius, new Date(Date.now() - 3_600_000).toISOString(), 'model-a', { promptTokens: 100, completionTokens: 20, cachedTokens: 60, cacheWriteTokens: 10 });
+  // A provider that reports no cache figures at all: its rows hold none, and its
+  // rate says `—` — never a zero.
+  recordUsage(radius, '2026-01-01T12:00:00.000Z', 'model-b', { promptTokens: 7, completionTokens: 3 });
   // A row in ANOTHER home: visible only where `all` widens the report.
   const other: UsageRadius = { home: path.join(rig.sessionsDir!, 'other-project'), sessionId: 'elsewhere', rootSessionId: 'elsewhere', source: 'turn' };
-  recordUsage(other, new Date().toISOString(), 'model-c', { promptTokens: 5, completionTokens: 5 }, 0);
-  expect(await client.usage(id, '')).toContain('| model-b | 7 | 3 | 0 | 0 | 0% |');
+  recordUsage(other, new Date().toISOString(), 'model-c', { promptTokens: 5, completionTokens: 5 });
+  expect(await client.usage(id, '')).toContain('| model-b | 7 | 3 | 0 | 0 | — |');
   expect(await client.usage(id, '')).not.toContain('model-c');
   // `days:N` / `since:` keep the rows at the wall clock's word and drop the rest whole.
   const recent = await client.usage(id, 'days:2');
@@ -132,7 +144,7 @@ test('the words after /usage cut the rows at a wall clock and widen them to ever
   expect(since).not.toContain('model-b');
   // `all` walks every home under the sessions root.
   const all = await client.usage(id, 'all');
-  expect(all).toContain('| model-c | 5 | 5 | 0 | 0 | 0% |');
+  expect(all).toContain('| model-c | 5 | 5 | 0 | 0 | — |');
 });
 
 test('a refusal is the family’s own voice: an id that names no live conversation', async () => {

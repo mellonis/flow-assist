@@ -724,7 +724,6 @@ export class Conversation {
     return usageBody({
       view,
       args,
-      spent: this.usage ?? null,
       mine,
       used: this.contextReading().used,
     });
@@ -1914,7 +1913,7 @@ export class Conversation {
       const usage = result.usage;
       if (usage) tokens = usage.promptTokens + usage.completionTokens;
       const radius = this.usageRadius('btw');
-      if (radius) recordUsage(radius, new Date().toISOString(), this.effectiveModel() ?? null, usage, usage?.cacheWriteTokens ?? 0);
+      if (radius) recordUsage(radius, new Date().toISOString(), this.effectiveModel() ?? null, usage);
       // Secret-redacted before it is stored anywhere shown (./secrets.ts).
       text = redactSecrets(result.text);
       // A reply that kept no text — a tool call, or reasoning alone — answers nothing.

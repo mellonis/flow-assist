@@ -5,9 +5,13 @@
 // stored figure to `coarseTokens`. A rate divides only where a denominator
 // exists. Counts only — never prompt text.
 
-import { hitRate, type UsageRow, type UsageSplit } from './usage-ledger.js';
+import { hitRate, type UsageRow } from './usage-ledger.js';
 
-type Shared = UsageSplit & { promptTotal: number; calls: number; detailedCalls: number; coarseTokens: number; hitRate: number | null };
+// What a bucket sums to. The prompt total is the whole input — cache read and
+// cache write inside it (usage-ledger.ts's law); a cache figure adds only what
+// the rows reported.
+type Sums = { input: number; output: number; cacheRead: number; cacheWrite: number };
+type Shared = Sums & { promptTotal: number; calls: number; detailedCalls: number; coarseTokens: number; hitRate: number | null };
 export type DayRow = Shared & { day: string };
 export type SessionRow = Shared & { sessionId: string };
 export type ModelRow = Shared & { model: string | null };
@@ -26,8 +30,8 @@ function bump(map: Map<string, Acc>, key: string, r: UsageRow): void {
   cur.calls += 1;
   if ('input' in r) {
     cur.detailedCalls += 1;
-    cur.input += r.input; cur.output += r.output; cur.cacheRead += r.cacheRead; cur.cacheWrite += r.cacheWrite;
-    cur.promptTotal += r.input + r.cacheRead + r.cacheWrite;
+    cur.input += r.input; cur.output += r.output; cur.cacheRead += r.cacheRead ?? 0; cur.cacheWrite += r.cacheWrite ?? 0;
+    cur.promptTotal += r.input + (r.cacheRead ?? 0) + (r.cacheWrite ?? 0);
   }
   if ('coarse' in r) cur.coarseTokens += r.coarse;
   cur.rows.push(r);
@@ -87,6 +91,10 @@ export function usageReport(rows: UsageRow[], timeZone: string = Intl.DateTimeFo
 const name = (m: string | null): string => (m ?? '«model not recorded»');
 const rate = (r: number | null): string => (r === null ? '—' : `${Math.round(r * 100)}%`);
 
+// The one line that says what the columns mean — the same words under the tables
+// and the exported block, so the copied block explains itself.
+const COLUMNS_NOTE = 'prompt is everything a call sent — cache read and cache write are parts of it (prompt less cache read and cache write is the uncached input, never negative); hit rate is cache read ÷ prompt, over the calls that reported cache figures (— where none did, never a zero)';
+
 // The day × model Markdown block the export (Task 8) shows: the table first,
 // then what has no model to bucket under named in words — never folded into a
 // model's figures. A bucket without detailed calls says 0 of them out loud.
@@ -107,6 +115,7 @@ export function exportBlock(view: UsageView): string {
   }
   const unnamed = models.find((m) => m.model === null);
   if (unnamed) lines.push(`«model not recorded»: ${unnamed.coarseTokens} (of ${unnamed.detailedCalls} detailed calls)`);
+  lines.push('', COLUMNS_NOTE);
   return lines.join('\n');
 }
 
@@ -118,11 +127,13 @@ function linesOf(rows: Array<{ promptTotal: number; output: number; cacheRead: n
 
 // The three tables the report draws over one view: by local day, by session, by
 // model. A bucket with no detailed calls prints its zeros and 'no cache reported'
-// never folds in (rate() says '—' at no denominator).
+// never folds in (rate() says '—' at no denominator). The columns' meaning is the
+// note under the tables — one standard, stated where the columns live.
 export function tablesBlock(view: UsageView): string {
   return [
     'by day', linesOf(view.byDay, (r) => (r as unknown as DayRow).day),
     '', 'by session', linesOf(view.bySession, (r) => (r as unknown as SessionRow).sessionId),
     '', 'by model', linesOf(view.byModel, (r) => name((r as unknown as ModelRow).model)),
+    '', COLUMNS_NOTE,
   ].join('\n');
 }

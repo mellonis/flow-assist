@@ -19,7 +19,7 @@ function radiusOf(source: UsageRadius['source']): UsageRadius {
 describe('usage recorder', () => {
   it('a call that reported no usage keeps not-reported apart from zero', () => {
     const radius = radiusOf('btw');
-    recordUsage(radius, '2026-12-12T10:00:00Z', 'm', undefined, 0);
+    recordUsage(radius, '2026-12-12T10:00:00Z', 'm', undefined);
     const rows = usageRows([radius.home]);
     expect(rows.length).toBe(1);
     const row = rows[0];
@@ -31,10 +31,18 @@ describe('usage recorder', () => {
   it('a counted row keeps the source the producer names and the buckets disjoint', () => {
     const radius = radiusOf('btw');
     const u: TokenUsage = { promptTokens: 100, completionTokens: 7, cachedTokens: 60, cacheWriteTokens: 10 };
-    recordUsage(radius, '2026-12-12T10:00:00Z', 'm', u, u.cacheWriteTokens ?? 0);
+    recordUsage(radius, '2026-12-12T10:00:00Z', 'm', u);
     // promptTokens already includes cacheRead and cacheWrite; the buckets stay disjoint.
     expect(usageRows([radius.home])).toEqual([
       { at: '2026-12-12T10:00:00Z', model: 'm', source: 'btw', sessionId: 'root', rootSessionId: 'root', input: 30, output: 7, cacheRead: 60, cacheWrite: 10 },
+    ]);
+  });
+
+  it('a cache figure the wire never sent is kept unreported, never a zero', () => {
+    const radius = radiusOf('turn');
+    recordUsage(radius, '2026-12-12T10:00:00Z', 'm', { promptTokens: 100, completionTokens: 7, cachedTokens: 60 });
+    expect(usageRows([radius.home])).toEqual([
+      { at: '2026-12-12T10:00:00Z', model: 'm', source: 'turn', sessionId: 'root', rootSessionId: 'root', input: 40, output: 7, cacheRead: 60 },
     ]);
   });
 
@@ -43,8 +51,8 @@ describe('usage recorder', () => {
   // regardless of the turn's tail — the receipts arrive per round, not per turn.
   const radius = radiusOf('turn');
   const u: TokenUsage = { promptTokens: 100, completionTokens: 7, cachedTokens: 60, cacheWriteTokens: 10 };
-  recordUsage(radius, '2026-12-12T10:00:01Z', 'm', u, u.cacheWriteTokens ?? 0);
-  recordUsage(radius, '2026-12-12T10:00:02Z', 'm', u, u.cacheWriteTokens ?? 0);
+  recordUsage(radius, '2026-12-12T10:00:01Z', 'm', u);
+  recordUsage(radius, '2026-12-12T10:00:02Z', 'm', u);
   const rows = usageRows([radius.home]);
   expect(rows.length).toBe(2);
   expect(rows.map((r) => r.at)).toEqual(['2026-12-12T10:00:01Z', '2026-12-12T10:00:02Z']);
