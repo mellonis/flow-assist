@@ -354,6 +354,8 @@ test('the model gets no `config` and no `log` tool — a read-only `config_schem
 test('config_set refuses by throwing — a refusal returned would read as a change made', async () => {
   const reg = assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
   await expect(reg.exec('config_set', { key: 'ai.baseUrl', value: 'https://elsewhere.example', scope: 'saved' }, {})).rejects.toThrow(/ai\.baseUrl is not a key the model may change.*config set ai\.baseUrl https:\/\/elsewhere\.example/);
+  // The silence ceiling is on the same leash: a hung stream's clock is the person's.
+  await expect(reg.exec('config_set', { key: 'ai.silence.firstBytes', value: 900, scope: 'saved' }, {})).rejects.toThrow(/ai\.silence\.firstBytes is not a key the model may change.*config set ai\.silence\.firstBytes 900/);
   // A marked key runs only on the loop's own word that the person said yes to this call:
   // with nobody to confirm it (the one-shot prompt), or a chat's hooks but no yes, it is
   // refused.

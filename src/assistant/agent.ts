@@ -24,7 +24,7 @@ import { acceptData, isConsoleKind, readLegacyView, type ViewRecord } from './vi
 import { capConsoleData } from './console-view.js';
 import { IMAGE_DEFAULTS, contentText, type ContentPart, type ImageLimits, type ImageRef } from './images.js';
 import { acceptToolImages, imageMark, imageStoreDir, toolImageResult, type ImageMark } from './tool-images.js';
-import { failedRequest, reach, readChunk, withRetry, type RetryOpts } from './llm-retry.js';
+import { failedRequest, reach, readBody, readChunk, withRetry, type RetryOpts } from './llm-retry.js';
 import { ceilingMemory, rememberCeilingRefusal, retryFields, sendWithRefusals, OPENAI_CEILING_STEPS, type WireFields } from './wire-fields.js';
 import { thinkingBody, type Thinking } from './thinking.js';
 import { ANTHROPIC_CONTENT, REQUEST_TAIL, anthropicChatRound, anthropicCompact, summaryHistory } from './anthropic.js';
@@ -583,6 +583,7 @@ async function openAiRound(
     onNote,
     signal,
     tokenEnv,
+    silence,
   }: RoundOpts,
 ): Promise<ChatRoundResult> {
   requireAiOpts({ baseUrl, model, token, tokenEnv });
@@ -602,7 +603,7 @@ async function openAiRound(
       headers: LLM_HEADERS(token as string),
       body: JSON.stringify({ model, messages: openAiMessages(messages), stream: true, ...thinkingFieldOf(thinking), ...ceilingFieldOf(fields, maxTokens), ...(fields.usage ? { stream_options: { include_usage: true } } : {}), ...(tools?.length ? { tools } : {}) }),
     };
-    return reach(() => fetch(url, init), signal);
+    return reach((s) => fetch(url, { ...init, signal: s }), signal, silence);
   };
   const mem = ceilingMemory('openai', baseUrl, model);
   const start: WireFields = {
@@ -632,9 +633,13 @@ async function openAiRound(
   const toolCalls = new Map<number, { id: string; name: string; arguments: string }>();
   let usage: TokenUsage | undefined;
   let done = false;
+  // What the silence ceiling reads: the first byte of the body has arrived (`firstBytes`
+  // before it, `betweenBytes` after).
+  let seenBytes = false;
   while (!done) {
-    const { value, done: readDone } = await readChunk(reader, signal);
+    const { value, done: readDone } = await readChunk(reader, signal, { silence, seenBytes });
     if (readDone) break;
+    if (value?.byteLength) seenBytes = true;
     buf += decoder.decode(value, { stream: true });
     let nl: number;
     while ((nl = buf.indexOf('\n')) !== -1) {
@@ -1676,16 +1681,16 @@ export interface CompactResult {
 // anything is kept. No tools.
 export async function compactConversation(
   messages: ChatMessage[],
-  { baseUrl, model, token, tokenEnv, provider, maxTokens, thinking, signal, previous = '', retries, retryDelay, onRetry, onNote }: { baseUrl?: string; model?: string; token?: string; tokenEnv?: string; provider?: string; maxTokens?: number; thinking?: ThinkingConfig; signal?: AbortSignal; previous?: string; onNote?: (text: string) => void } & Pick<RetryOpts, 'retries' | 'retryDelay' | 'onRetry'>,
+  { baseUrl, model, token, tokenEnv, provider, maxTokens, thinking, signal, previous = '', retries, retryDelay, silence, onRetry, onNote }: { baseUrl?: string; model?: string; token?: string; tokenEnv?: string; provider?: string; maxTokens?: number; thinking?: ThinkingConfig; signal?: AbortSignal; previous?: string; onNote?: (text: string) => void } & Pick<RetryOpts, 'retries' | 'retryDelay' | 'silence' | 'onRetry'>,
 ): Promise<CompactResult> {
   requireAiOpts({ baseUrl, model, token, tokenEnv });
   const history = messages.filter((m) => m.role !== 'system').map(compactable);
   const before = stripToolMarkup(previous);
   const compacted = estimateTokens(history.map((m) => contentText(m.content) + JSON.stringify(m.tool_calls ?? '')).join('\n'));
   const instruction: ChatMessage = { role: 'system', content: compactionInstruction(compacted) };
-  const ask = (note?: string): Promise<{ text: string; usage?: TokenUsage }> => withRetry({ retries, retryDelay, signal, onRetry }, async () => {
+  const ask = (note?: string): Promise<{ text: string; usage?: TokenUsage }> => withRetry({ retries, retryDelay, silence, signal, onRetry }, async () => {
     const sent = summaryHistory([instruction, ...history], { ...(before ? { previous: before } : {}), ...(note ? { note } : {}) });
-    if (provider === 'anthropic') return anthropicCompact(sent, { baseUrl, model, token, maxTokens, thinking, signal });
+    if (provider === 'anthropic') return anthropicCompact(sent, { baseUrl, model, token, maxTokens, thinking, signal, silence });
     const url = `${baseUrl}/chat/completions`;
     // The handoff carries the ceiling the chat's own requests carry, and a provider that
     // refuses the field gets the same bounded sequence, with the same memory of what it
@@ -1697,7 +1702,7 @@ export async function compactConversation(
         headers: LLM_HEADERS(token as string),
         body: JSON.stringify({ model, messages: sent, ...ceilingFieldOf(fields, maxTokens) }),
       };
-      return reach(() => fetch(url, init), signal);
+      return reach((s) => fetch(url, { ...init, signal: s }), signal, silence);
     };
     const mem = ceilingMemory('openai', baseUrl, model);
     const start: WireFields = {
@@ -1709,7 +1714,7 @@ export async function compactConversation(
       retryFields(fields, failed, text, { ceiling: OPENAI_CEILING_STEPS, remember: (_refused, add) => rememberCeilingRefusal('openai', baseUrl, model, add, onNote) }),
     );
     if (!res.ok) throw failedRequest(res, body, { model });
-    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; usage?: RawOpenAiUsage };
+    const data = (await readBody(res.json(), { silence, signal, cancel: () => { void res.body?.cancel().catch(() => {}); } })) as { choices?: Array<{ message?: { content?: string } }>; usage?: RawOpenAiUsage };
     const usage = openaiUsageOf(data?.usage);
     return { text: data?.choices?.[0]?.message?.content ?? '', ...(usage ? { usage } : {}) };
   });

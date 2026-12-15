@@ -78,6 +78,9 @@ export async function btwAnswer(
     thinking: llm.thinking,
     signal: llm.signal,
     retries: 0,
+    // The silence ceiling rides as the person set it (./llm-retry.ts) — an aside's
+    // one request is held to the same wire rules.
+    silence: llm.silence,
   });
   return { text: result.content.trim(), usage: result.usage };
 }

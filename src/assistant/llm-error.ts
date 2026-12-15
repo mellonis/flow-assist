@@ -52,3 +52,12 @@ export function llmErrorMessage(status: number, body: string, opts: { model?: st
   const hint = status === 401 || status === 403 ? ' — the token or the model is not allowed; config set ai.model <model> or check the token' : '';
   return `${head}: ${message}${request}${hint}`;
 }
+
+// A stream that stopped giving bytes: a hung stream named as a hung stream
+// (`LLM: hung stream — no bytes for 60 s (ai.silence.betweenBytes)`) — never an
+// "unknown error". The knob whose phase expired is named beside the seconds, as a
+// refusal names `config set ai.model`: the person reads where to give the wire more
+// room. Head like `LLM: no response body`, since a silence carries no status.
+export function llmHangMessage(silenceMs: number, key: 'firstBytes' | 'betweenBytes'): string {
+  return `LLM: hung stream — no bytes for ${Math.round(silenceMs / 1000)} s (ai.silence.${key})`;
+}

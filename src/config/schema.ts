@@ -162,6 +162,21 @@ export const hostConfigSchema = z.object({
     // seconds before each (3, at most 60), or the provider's own `Retry-After` when it sent one.
     retries: z.number().int().min(0).optional(),
     retryDelay: z.number().min(0).max(60).optional(),
+    // The silence ceiling (src/assistant/llm-retry.ts): a request that gets NO bytes
+    // fails on a clock instead of hanging the round until the person presses Esc. What
+    // it covers is the quiet of the wire the bytes ride — the request being sent for the
+    // fetch, the previous chunk for a stream read. A miss is network-shaped, so `retries`
+    // above owns the sequel; the person's abort still ends it at once as an abort.
+    silence: z.object({
+      // The pause before the response's first byte is generous — a provider processing a
+      // big prompt and thinking before its first token is legitimately silent for
+      // minutes — and sits well short of the providers' own request limits.
+      firstBytes: z.number().min(0).max(3600).optional().describe("300 — seconds of quiet allowed before the answer's first byte (0 — no ceiling): a provider processing a big prompt and thinking before its first word is legitimately silent for minutes. When it passes, the request fails as a hung stream and is made again under ai.retries"),
+      // Once the bytes have begun, both wires stream their thinking or keep a quiet
+      // comment going as they work; a minute of quiet there is a dead link, not a slow
+      // model, and the round is freed to fail (and repeat) instead of waiting forever.
+      betweenBytes: z.number().min(0).max(3600).optional().describe('60 — seconds of quiet allowed between two bytes once the answer has begun (0 — no ceiling): a stream that started and then went silent for a minute is a dead link, not a slow model. When it passes, the request fails as a hung stream and is made again under ai.retries'),
+    }).optional().describe('the silence ceiling: how long a model request may say nothing before the host fails it as a hung stream — see firstBytes and betweenBytes. The person\'s, read with every request'),
     // What bounds one turn (src/assistant/rounds.ts): at most `maxRounds` requests
     // (150; 0 — no cap) and `maxTurnTokens` tokens spent across them (2000000, the
     // cached part of each prompt not counted; 0 — no budget). Whichever is reached first

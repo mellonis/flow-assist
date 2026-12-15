@@ -9,7 +9,7 @@
 // Anthropic's own Messages API (./anthropic.ts). What the host keeps — the history, the
 // sessions — has one shape for both; only the request and the stream differ.
 
-import { RETRIES_DEFAULT, RETRY_DELAY_DEFAULT } from './llm-retry.js';
+import { RETRIES_DEFAULT, RETRY_DELAY_DEFAULT, SILENCE_BETWEEN_DEFAULT, SILENCE_FIRST_DEFAULT, type SilenceOpts } from './llm-retry.js';
 import { baseModel, modelWindow } from './model-roles.js';
 
 export type Provider = 'openai' | 'anthropic';
@@ -37,6 +37,9 @@ export interface LlmOpts {
   // seconds before each repeat (./llm-retry.ts).
   retries: number;
   retryDelay: number;
+  // The silence ceiling of this request's wire (./llm-retry.ts): the two pauses, in
+  // seconds, `ai.silence` resolves to.
+  silence: SilenceOpts;
 }
 
 export const ANTHROPIC_BASE_URL = 'https://api.anthropic.com/v1';
@@ -61,6 +64,11 @@ export function providerOf(ai: unknown): Provider {
 // hand-edited value never becomes a zero ceiling or a zero cap.
 const positiveInteger = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : undefined;
+
+// A silence pause a person wrote, in seconds: a finite number at or above 0 is kept
+// (0 — that phase has no ceiling), anything else a hand left there takes the default.
+const pauseSeconds = (v: unknown, dflt: number): number =>
+  (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : dflt);
 
 // The ceiling one answer may take, in tokens — what both wires send as `max_tokens`. The
 // person's `ai.maxTokens` is over everything; else the model's own entry in `ai.models`;
@@ -157,6 +165,10 @@ export function llmOpts(ai: unknown, env: Record<string, string | undefined> = p
     ...(thinking ? { thinking } : {}),
     retries: typeof a.retries === 'number' && Number.isInteger(a.retries) && a.retries >= 0 ? a.retries : RETRIES_DEFAULT,
     retryDelay: typeof a.retryDelay === 'number' && Number.isFinite(a.retryDelay) && a.retryDelay >= 0 ? a.retryDelay : RETRY_DELAY_DEFAULT,
+    silence: {
+      first: pauseSeconds((a.silence as { firstBytes?: unknown } | null | undefined)?.firstBytes, SILENCE_FIRST_DEFAULT),
+      between: pauseSeconds((a.silence as { betweenBytes?: unknown } | null | undefined)?.betweenBytes, SILENCE_BETWEEN_DEFAULT),
+    },
   };
 }
 

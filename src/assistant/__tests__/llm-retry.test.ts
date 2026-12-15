@@ -5,29 +5,54 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { agentChat, compactConversation, type ChatMessage } from '../agent';
 import { ANTHROPIC_CONTENT, anthropicChatRound } from '../anthropic';
 import { llmOpts } from '../llm-endpoint';
-import { LlmRequestError, RETRIES_DEFAULT, RETRY_STATUSES, parseRetryAfter, readChunk, retryClock, sleepFor, retryLabel, withRetry, type RetryInfo } from '../llm-retry';
+import { LlmRequestError, RETRIES_DEFAULT, RETRY_STATUSES, parseRetryAfter, readChunk, retryClock, silenceClock, sleepFor, retryLabel, withRetry, type RetryInfo } from '../llm-retry';
 import { isImageRefusal } from '../images';
 
 import { nativeFetch } from '../../__tests__/helpers/test-setup.ts';
+import { settleUntil } from '../../__tests__/helpers/settle-until.ts';
 const realFetch = nativeFetch;
 const realClock = { ...retryClock };
+const realSilenceClock = { ...silenceClock };
 const NOW = Date.parse('2026-10-20T12:00:00Z');
 
 // The clock: a wait is recorded, not waited; it ends at once unless the signal aborts.
 let slept: number[] = [];
 let calls: { url: string; body: Record<string, any> }[] = [];
+// The silence ceiling's clock: every arm is recorded, and `advance` moves the time and
+// fires whatever passed its deadline — no test waits, and no deadline ever fires until
+// the test says time passed. `arms` counts every arm ever made (a monotone way to know
+// the request reached the next read); `fired` names the windows one crossed.
+const clock = {
+  t: 0,
+  fired: [] as number[],
+  arms: [] as { ms: number; due: number; fn: () => void; live: boolean }[],
+  advance(ms: number) {
+    this.t += ms;
+    for (const a of this.arms.filter((x) => x.live && x.due <= this.t)) { a.live = false; this.fired.push(a.ms); a.fn(); }
+  },
+  pending: (): number => clock.arms.filter((a) => a.live).length,
+};
 beforeEach(() => {
   slept = [];
   calls = [];
+  clock.t = 0;
+  clock.fired = [];
+  clock.arms = [];
   retryClock.now = () => NOW;
   retryClock.sleep = async (ms, signal) => {
     if (signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
     slept.push(ms);
   };
+  silenceClock.after = (ms, fn) => {
+    const arm = { ms, due: clock.t + ms, fn, live: true };
+    clock.arms.push(arm);
+    return () => { arm.live = false; };
+  };
 });
 afterEach(() => {
   globalThis.fetch = realFetch;
   Object.assign(retryClock, realClock);
+  Object.assign(silenceClock, realSilenceClock);
 });
 
 type Answer = Response | Error | (() => Response | Promise<Response>);
@@ -545,6 +570,13 @@ test('ai.retries and ai.retryDelay reach the requests, 10 and 3 when unset or un
   expect(llmOpts({ retries: 2.5, retryDelay: 'x' }, {})).toMatchObject({ retries: 10, retryDelay: 3 });
 });
 
+test('ai.silence resolves the two pauses — 300 s and 60 s when unset or unusable, 0 keeps none', () => {
+  expect(llmOpts({}, {})).toMatchObject({ silence: { first: 300, between: 60 } });
+  expect(llmOpts({ silence: { firstBytes: 0, betweenBytes: 12.5 } }, {})).toMatchObject({ silence: { first: 0, between: 12.5 } });
+  expect(llmOpts({ silence: { firstBytes: -3, betweenBytes: 'x' } }, {})).toMatchObject({ silence: { first: 300, between: 60 } });
+  expect(llmOpts({ silence: { firstBytes: 600 } }, {})).toMatchObject({ silence: { first: 600, between: 60 } });
+});
+
 // ─── what counts as the network ───────────────────────────────────────────────
 
 test('an invalid URL or an invalid header fails at once, on every wire, with no repeat', async () => {
@@ -695,4 +727,129 @@ test('readChunk cancels the reader before it reports the network failure, and le
   stop.abort();
   expect(await fails(readChunk(reader(withCode('reset', 'ECONNRESET')), stop.signal))).not.toBeInstanceOf(LlmRequestError);
   expect(cancelled).toBe(1);
+});
+
+// ─── the silence ceiling ──────────────────────────────────────────────────────
+
+// A streamed body that never yields: the connection is open and says nothing, as a
+// connection left half-open does.
+const silent = () => () => new Response(new ReadableStream({ pull: () => new Promise(() => {}) }), { headers: { 'content-type': 'text/event-stream' } });
+
+// A streamed body that yields each chunk only when the test opens its gate, so the gap
+// between two bytes is the test's to size.
+const gated = (chunks: string[]) => {
+  const enc = new TextEncoder();
+  let n = 0;
+  let open: (() => void) | null = null;
+  return {
+    open: () => { open?.(); },
+    response: () => new Response(new ReadableStream({
+      async pull(c) {
+        const i = n++;
+        if (i >= chunks.length) { c.close(); return; }
+        await new Promise<void>((r) => { open = r; });
+        c.enqueue(enc.encode(chunks[i]!));
+      },
+    }), { headers: { 'content-type': 'text/event-stream' } }),
+  };
+};
+
+const SILENCE = { first: 8, between: 5 };
+
+// The round is waiting on a stream read: `arms` arms have been made (the request's own
+// and the reads' — counted, so a wait names the read it means) and only the last is
+// still live, the request's own ceiling having gone with its response.
+const waitingForRead = (arms: number): boolean => clock.pending() === 1 && clock.arms.length >= arms;
+
+test('a stream that never yields crosses the silence ceiling — a hung stream named as a hung stream', async () => {
+  serve(silent());
+  const running = chat({ retries: 0, silence: SILENCE });
+  await settleUntil(() => waitingForRead(2), 400, 'the first-bytes ceiling to arm a read');
+  clock.advance(8000);
+  const e = await fails(running);
+  expect(e.message).toBe('LLM: hung stream — no bytes for 8 s (ai.silence.firstBytes)');
+  expect((e as LlmRequestError).network).toBe(true);
+  expect(calls).toHaveLength(1);
+});
+
+test('a request that never gets a response crosses the first-bytes ceiling too', async () => {
+  globalThis.fetch = (async () => new Promise<Response>(() => {})) as unknown as typeof fetch;
+  const running = chat({ retries: 0, silence: SILENCE });
+  await settleUntil(() => clock.pending() > 0, 400, 'the first-bytes ceiling to arm');
+  clock.advance(8000);
+  const e = await fails(running);
+  expect(e.message).toBe('LLM: hung stream — no bytes for 8 s (ai.silence.firstBytes)');
+});
+
+test('a stream that begins and then goes quiet dies between bytes — and is not made again after its first word', async () => {
+  const stream = gated([openAiDelta('Hel'), openAiDelta('lo')]);
+  serve(stream.response);
+  const shown: string[] = [];
+  const running = chat({ retries: 2, silence: SILENCE, onLive: (d: string) => shown.push(d) });
+  await settleUntil(() => waitingForRead(2), 400, 'the first read to hold');
+  stream.open(); // the first byte arrives
+  await settleUntil(() => waitingForRead(3), 400, 'the between-bytes ceiling to arm');
+  clock.advance(5000);
+  const e = await fails(running);
+  expect(e.message).toBe('LLM: hung stream — no bytes for 5 s (ai.silence.betweenBytes)');
+  expect(shown).toEqual(['Hel']);
+  expect(calls).toHaveLength(1);
+});
+
+test('a slow stream whose bytes trickle inside the window completes', async () => {
+  const stream = gated([openAiDelta('a'), openAiDelta('b'), openAiDelta('c')]);
+  serve(stream.response);
+  const shown: string[] = [];
+  const running = chat({ silence: SILENCE, onLive: (d: string) => shown.push(d) });
+  await settleUntil(() => waitingForRead(2), 400, 'the first read to hold');
+  clock.advance(4000); // a quiet stretch inside the first-bytes window
+  stream.open();
+  await settleUntil(() => waitingForRead(3), 400, 'the read after the first byte');
+  clock.advance(4000); // and inside the between-bytes window
+  stream.open();
+  await settleUntil(() => waitingForRead(4), 400, 'the next read');
+  clock.advance(4000);
+  stream.open();
+  const r = await running;
+  expect(r.content).toBe('abc');
+  expect(shown).toEqual(['a', 'b', 'c']);
+  expect(clock.fired).toEqual([]);
+  expect(calls).toHaveLength(1);
+});
+
+test("the person's abort wins at once over the ceiling, is never repeated, and the ceiling never fires", async () => {
+  serve(silent());
+  const stop = new AbortController();
+  const running = chat({ retries: 5, silence: SILENCE, signal: stop.signal });
+  await settleUntil(() => waitingForRead(2), 400, 'the first-bytes ceiling to arm a read');
+  stop.abort();
+  const e = await fails(running);
+  expect(e.name).toBe('AbortError');
+  expect(e).not.toBeInstanceOf(LlmRequestError);
+  expect(clock.fired).toEqual([]);
+  expect(calls).toHaveLength(1);
+  expect(slept).toEqual([]);
+});
+
+test('a hung stream is network-shaped: withRetry repeats it and gives up naming the count', async () => {
+  serve(silent());
+  const running = chat({ retries: 2, silence: SILENCE });
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await settleUntil(() => waitingForRead(attempt * 2), 400, `the ceiling to arm (request ${attempt})`);
+    clock.advance(8000);
+  }
+  const e = await fails(running);
+  expect(e.message).toStartWith('LLM: hung stream — no bytes for 8 s (ai.silence.firstBytes)');
+  expect(e.message).toEndWith('— gave up after 2 retries');
+  expect(calls).toHaveLength(3);
+  expect(slept).toEqual([3000, 3000]);
+});
+
+test('a one-shot body that never arrives (a compaction) fails on the first-bytes ceiling too', async () => {
+  globalThis.fetch = (async () => new Response(new ReadableStream({ pull: () => new Promise(() => {}) }), { status: 200 })) as unknown as typeof fetch;
+  const running = compactConversation(history, { ...OPENAI, retries: 0, silence: SILENCE });
+  await settleUntil(() => waitingForRead(2), 400, 'the first-bytes ceiling to arm the body read');
+  clock.advance(8000);
+  const e = await fails(running);
+  expect(e.message).toBe('LLM: hung stream — no bytes for 8 s (ai.silence.firstBytes)');
 });

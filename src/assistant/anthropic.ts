@@ -18,7 +18,7 @@
 import type { ToolDef } from '../loader/tools.js';
 import type { ChatMessage, ChatRoundResult, TokenUsage } from './agent.js';
 import type { ContentPart } from './images.js';
-import { failedRequest, reach, readChunk, withRetry, LlmRequestError, type RetryOpts } from './llm-retry.js';
+import { failedRequest, reach, readBody, readChunk, withRetry, LlmRequestError, type RetryOpts, type SilenceOpts } from './llm-retry.js';
 import { llmErrorMessage } from './llm-error.js';
 import { CEILING_FALLBACK, type ThinkingConfig } from './llm-endpoint.js';
 import { ceilingMemory, rememberCeilingRefusal, retryFields, sendWithRefusals, ANTHROPIC_CEILING_STEPS, type WireFields } from './wire-fields.js';
@@ -381,6 +381,8 @@ export interface AnthropicOpts {
   // provider refused is adjusted and remembered, and the adjustment is never silent.
   onNote?: (text: string) => void;
   signal?: AbortSignal;
+  // The silence ceiling this request's wire is held to (./llm-retry.ts).
+  silence?: SilenceOpts;
 }
 
 const endpoint = (baseUrl: string | undefined) => `${String(baseUrl ?? '').replace(/\/+$/, '')}/messages`;
@@ -407,7 +409,7 @@ async function post(build: (maxTokens: number) => AnthropicRequest, asked: numbe
     sent = maxTokens;
     const url = endpoint(o.baseUrl);
     const init: RequestInit = { method: 'POST', signal: o.signal, headers: headers(String(o.token)), body: JSON.stringify(body) };
-    return reach(() => fetch(url, init), o.signal);
+    return reach((s) => fetch(url, { ...init, signal: s }), o.signal, o.silence);
   };
   const mem = ceilingMemory('anthropic', o.baseUrl, o.model);
   const start: WireFields = { usage: false, ceiling: mem.value ? 'fallback' : 'ask' };
@@ -424,7 +426,7 @@ async function post(build: (maxTokens: number) => AnthropicRequest, asked: numbe
   // 400 naming the block; the API's own recovery is to send the history without any
   // thinking, once. The model answers without the reasoning those blocks carried.
   if (res.status === 400 && hasThinking(body) && /thinking|signature/i.test(text)) {
-    const retried = await reach(() => fetch(endpoint(o.baseUrl), { method: 'POST', signal: o.signal, headers: headers(String(o.token)), body: JSON.stringify(withoutThinking(body, sent)) }), o.signal);
+    const retried = await reach((s) => fetch(endpoint(o.baseUrl), { method: 'POST', signal: s, headers: headers(String(o.token)), body: JSON.stringify(withoutThinking(body, sent)) }), o.signal, o.silence);
     if (retried.ok) return { res: retried, thinkingDropped: true };
     throw failedRequest(retried, await retried.text().catch(() => ''), { model: o.model, idHeader: 'request-id' });
   }
@@ -452,14 +454,18 @@ async function anthropicRound(
   const round = roundReader({ onDelta: o.onDelta, onReasoning: o.onReasoning, onToolCalls: o.onToolCalls, model: o.model });
   const decoder = new TextDecoder();
   let buf = '';
+  // What the silence ceiling reads: the first byte of the body has arrived (`firstBytes`
+  // before it, `betweenBytes` after).
+  let seenBytes = false;
   const line = (raw: string) => {
     const l = raw.trim();
     if (!l.startsWith('data:')) return; // `event:` lines name what `data` says again
     try { round.event(JSON.parse(l.slice(5).trim())); } catch { /* not JSON: skipped, as on the OpenAI wire */ }
   };
   for (;;) {
-    const { value, done } = await readChunk(reader, o.signal);
+    const { value, done } = await readChunk(reader, o.signal, { silence: o.silence, seenBytes });
     if (done) break;
+    if (value?.byteLength) seenBytes = true;
     buf += decoder.decode(value, { stream: true });
     let nl: number;
     while ((nl = buf.indexOf('\n')) !== -1) {
@@ -514,7 +520,7 @@ export function summaryHistory(messages: ChatMessage[], o: { previous?: string; 
 // text blocks and the usage the provider reported for the request, when it reports one.
 export async function anthropicCompact(messages: ChatMessage[], o: AnthropicOpts): Promise<{ text: string; usage?: TokenUsage }> {
   const { res } = await post((maxTokens) => anthropicRequest(messages, { model: o.model, maxTokens, thinking: o.thinking, stream: false }), o.maxTokens ?? CEILING_FALLBACK, o);
-  const data = (await res.json()) as { content?: Array<{ type?: string; text?: string }>; usage?: RawUsage };
+  const data = (await readBody(res.json(), { silence: o.silence, signal: o.signal, cancel: () => { void res.body?.cancel().catch(() => {}); } })) as { content?: Array<{ type?: string; text?: string }>; usage?: RawUsage };
   const usage = usageOf(data?.usage);
   return { text: (data?.content ?? []).filter((b) => b?.type === 'text').map((b) => b.text ?? '').join(''), ...(usage ? { usage } : {}) };
 }

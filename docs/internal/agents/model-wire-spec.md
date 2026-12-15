@@ -513,6 +513,28 @@ deps, told the same line `retryWait` logs: the one-shot prompt writes it to stde
 redacted. A model request a plugin or a tool makes itself waits without showing it. Time, the
 wait and the tick go through `retryClock`, which tests replace.
 
+**A request that gets no bytes fails on a clock** (`ai.silence`). The three waits a
+request's bytes pass through — `reach` (the fetch), `readChunk` (one stream read) and the
+one-shot body read of a compaction (`readBody`) — are raced against the silence ceiling,
+measured from the last byte of activity: the request being sent for the fetch, the
+previous chunk for a read (each round's loop carries `seenBytes`, so the phase is read
+off the response itself). Two pauses, in seconds and per phase, 0 — none in that phase:
+`ai.silence.firstBytes` (300) bounds the quiet before the response's first byte — the
+fetch's own wait and the first chunk alike, generous because a provider processing a big
+prompt and thinking before its first token is legitimately silent for minutes — and
+`ai.silence.betweenBytes` (60) every later quiet between two bytes, where a minute of
+quiet is a dead link, not a slow model. On expiry the request fails as `LLM: hung stream
+— no bytes for 60 s (ai.silence.betweenBytes)` (`llmHangMessage`) — a network-shaped
+`LlmRequestError` (`network: true`), so the repeat rule above owns the sequel — the
+failure lands first and what hangs is closed beside it: `reach` aborts the fetch it
+started, `readChunk` cancels the reader, `readBody` the body. The person's abort is not
+silence: it ends the wait at once as an abort and is never repeated, given one microtask
+so a `work` already failing on the same abort keeps its own words. `llmOpts` resolves
+both numbers from `config.ai` with every request (300 and 60 when unset or unusable)
+and every caller spreads them; a caller that passes no `silence` takes the same defaults
+at the seams. Time goes through `silenceClock` (`after(ms, fn)` handing back its
+cancel), which tests move instead of waiting.
+
 **Two wires, one history** (`src/assistant/llm-endpoint.ts`, `src/assistant/anthropic.ts`).
 `ai.provider` picks how the model is reached: unset (or anything but `anthropic`, read
 case-blind) an OpenAI-compatible chat-completions API, `anthropic` Anthropic's own

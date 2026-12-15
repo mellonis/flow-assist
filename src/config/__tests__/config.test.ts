@@ -77,6 +77,19 @@ test('config set ai.retryDelay takes 0 to 60 seconds', () => {
   expect(validateConfigWriteValue(hostConfigSchema, 'ai.retryDelay', -1).ok).toBe(false);
 });
 
+test('config set ai.silence takes 0 to 3600 seconds per phase — and the model may not set it', () => {
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.silence.firstBytes', 3600)).toEqual({ ok: true, value: 3600 });
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.silence.firstBytes', 0)).toEqual({ ok: true, value: 0 });
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.silence.betweenBytes', 12.5)).toEqual({ ok: true, value: 12.5 });
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.silence.firstBytes', 3601).ok).toBe(false);
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.silence.betweenBytes', -1).ok).toBe(false);
+  expect(validateConfigWriteValue(hostConfigSchema, 'ai.silence.betweenBytes', 'big').ok).toBe(false);
+  // No mark on either: `ai` is the leash root and the ceiling is resolved with every
+  // request (src/assistant/llm-endpoint.ts) — a change applies live, no restart.
+  expect(configMarks(hostConfigSchema, 'ai.silence.firstBytes')).toMatchObject({ maySet: null, maySave: null, restart: false });
+  expect(configMarks(hostConfigSchema, 'ai.silence.betweenBytes')).toMatchObject({ maySet: null, maySave: null, restart: false });
+});
+
 // The shell's roots are the host's own key; the legacy `fs.roots` is still accepted, so
 // a config file that sets it is not refused.
 test('shell.roots is a host key; a config that still sets fs.roots is accepted', () => {

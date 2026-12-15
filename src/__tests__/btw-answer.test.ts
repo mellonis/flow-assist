@@ -25,6 +25,7 @@ const llm: Parameters<typeof btwAnswer>[1] = {
   maxThinkingChars: 24_000,
   retries: 3,
   retryDelay: 1,
+  silence: { first: 300, between: 60 },
 };
 
 const reply = (over: Partial<ChatRoundResult> = {}): ChatRoundResult => ({
@@ -59,6 +60,9 @@ test('the round sees one request: no tools key, retries 0, no delta callbacks', 
   expect(seen).toBeDefined();
   expect('tools' in (seen as object)).toBe(false);
   expect(seen?.retries).toBe(0);
+  // The wire's own controls ride along: the silence ceiling of the conversation it asks
+  // over, despite the no-repeat rule (`retries: 0`).
+  expect(seen?.silence).toEqual({ first: 300, between: 60 });
   expect('onDelta' in (seen as object)).toBe(false);
   expect('onReasoning' in (seen as object)).toBe(false);
   expect('onToolCalls' in (seen as object)).toBe(false);
