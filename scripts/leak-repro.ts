@@ -35,6 +35,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { settleUntil } from '../src/__tests__/helpers/settle-until.ts';
 import { SocketBrainClient } from '../src/server/client.ts';
 import type { BrainEvent, ConversationInfo } from '../src/server/protocol.ts';
 
@@ -45,12 +46,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 async function until(ok: () => boolean | Promise<boolean>, ms: number, what: string): Promise<void> {
-  const end = Date.now() + ms;
-  for (;;) {
-    if (await ok()) return;
-    if (Date.now() >= end) throw new Error(`timed out after ${ms} ms waiting for: ${what}`);
-    await sleep(100);
-  }
+  await settleUntil(ok, { ms }, what);
 }
 
 // A child's output into a file as it arrives: a full pipe never holds the child, and a

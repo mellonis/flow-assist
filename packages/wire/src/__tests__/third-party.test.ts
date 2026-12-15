@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { settleUntil as settleUntilShared } from '../../../../src/__tests__/helpers/settle-until.ts';
 
 // ─── the artifact, and nothing else ─────────────────────────────────────────
 
@@ -338,11 +339,7 @@ afterEach(async () => {
 });
 
 async function settleUntil(ok: () => boolean, ms = 20_000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!ok()) {
-    if (Date.now() > deadline) throw new Error(`waited ${ms} ms`);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
+  await settleUntilShared(ok, { ms }, "the daemon's reply");
 }
 
 // The daemon's own word that it is up — its listening line — before the client knocks. A

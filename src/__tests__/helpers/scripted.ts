@@ -20,7 +20,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { TestBackend, flush } from '@flowtty/core/testing';
+import { TestBackend } from '@flowtty/core/testing';
 import type { FrameMeter } from '../../runtime/frame-stats';
 import { loadPlugins, loadTrustedPlugin } from '../../loader/build.ts';
 import { createPluginRepo } from '../../loader/repo.ts';
@@ -338,31 +338,12 @@ export function anthropicRefusal(req: Record<string, unknown>, headers: Record<s
   return null;
 }
 
-export const settle = async (n = 10) => { for (let i = 0; i < n; i++) { await flush(); await new Promise((r) => setTimeout(r, 4)); } };
-
-// A wait for a state instead of a number of hops — one that never gives up quietly: a
-// condition that never held fails the wait, naming itself in the error. A silent
-// give-up reads as success until some later assertion fails on a frame no reader can
-// connect to the wait that actually gave up.
-//
-// The budget is in settles — a fixture polling a drawn frame knows how many hops it
-// needs — or in milliseconds (`{ ms }`) for a fixture polling a real process, whose hops
-// take as long as they take. `label` names the wait; without one the condition's own
-// source is the name.
-export type WaitBudget = number | { ms: number };
-
-export const settleUntil = async (ok: () => boolean, budget: WaitBudget = 400, label?: string): Promise<void> => {
-  const deadline = typeof budget === 'number' ? null : Date.now() + budget.ms;
-  const settles = typeof budget === 'number' ? budget : Number.POSITIVE_INFINITY;
-  for (let i = 0; i < settles; i++) {
-    if (ok()) return;
-    if (deadline !== null && Date.now() >= deadline) break;
-    await settle(1);
-  }
-  if (ok()) return;
-  const scope = typeof budget === 'number' ? `${budget} settles` : `${budget.ms} ms`;
-  throw new Error(`settleUntil: the condition never held in ${scope}: ${label ?? String(ok)}`);
-};
+// The shared waits live with no app attached (helpers/settle-until.ts) so a package's
+// test or a script can delegate without pulling this module's graph; the names are
+// re-exported here unchanged.
+import { settle, settleUntil, type WaitBudget } from './settle-until.ts';
+export { settle, settleUntil };
+export type { WaitBudget };
 
 // The process-global fetch as the preload snapshotted it — a test's restore target.
 export const restoreFetch = (): void => { globalThis.fetch = nativeFetch; };

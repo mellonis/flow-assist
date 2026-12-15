@@ -33,13 +33,7 @@ const handedBackRow = (rows: Array<Record<string, unknown>>, key: string): Recor
 // A condition that may need a verb answered between reads (a job list, the daemon's own
 // disk): polled on a real timer, bounded, and failing with its own name.
 async function until(ok: () => boolean | Promise<boolean>, ms = 20_000): Promise<void> {
-  const end = Date.now() + ms;
-  for (;;) {
-    if (await ok()) return;
-    if (Date.now() >= end) break;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error('until: the condition never held');
+  await settleUntilShared(ok, { ms }, 'the daemon path’s condition');
 }
 // `p` bounded by `ms`: the timer is cleared when `p` settles first, so a race leaves
 // nothing holding the loop and no retry timer lingers behind the answer.

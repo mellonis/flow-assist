@@ -14,6 +14,7 @@ import path from 'node:path';
 import { SocketBrainClient } from '../server/client';
 import { HOST_API } from '../version';
 import { ScriptedModel, bootApp } from './helpers/scripted';
+import { settleUntil as settleUntilShared } from './helpers/settle-until.ts';
 import type { PluginEventSpec } from '../runtime/services';
 
 const ROOT = process.cwd();
@@ -35,12 +36,7 @@ afterEach(async () => {
 // A condition that may need a verb answered between reads: polled on a real timer,
 // bounded, and failing with its own name.
 async function until(ok: () => boolean | Promise<boolean>, what: string, ms = 20_000): Promise<void> {
-  const end = Date.now() + ms;
-  for (;;) {
-    if (await ok()) return;
-    if (Date.now() >= end) throw new Error(`until: ${what} never held`);
-    await new Promise((r) => setTimeout(r, 25));
-  }
+  await settleUntilShared(ok, { ms }, what);
 }
 
 // ─── the fixtures ───────────────────────────────────────────────────────────

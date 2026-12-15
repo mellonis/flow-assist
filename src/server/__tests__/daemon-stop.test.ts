@@ -12,6 +12,7 @@ import { DAEMON_SOCKET, processName, stopDaemon } from '../daemon';
 import { main, parseServeArgs, runServeRestart, runServeStop } from '../../main';
 import { refreshSecrets, setSecretsEnv } from '../../assistant/secrets';
 import { restoreSecretsEnv } from '../../__tests__/helpers/scripted';
+import { settleUntil as settleUntilShared } from '../../__tests__/helpers/settle-until.ts';
 
 const dirs: string[] = [];
 const children: ChildProcess[] = [];
@@ -66,9 +67,7 @@ function standIn(script: string): ChildProcess {
 }
 
 async function waitFor(ok: () => boolean, ms = 3_000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!ok() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
-  if (!ok()) throw new Error('the stand-in never became ready');
+  await settleUntilShared(ok, { ms }, 'the stand-in never became ready');
 }
 
 test('a lock holding a live process we may stop is stopped and the lock clears', async () => {

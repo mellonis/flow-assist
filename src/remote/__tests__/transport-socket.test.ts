@@ -2,16 +2,14 @@ import { expect, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createPeer, serveConnections } from '@flow-assist/remote';
+import { settleUntil as settleUntilShared } from '../../__tests__/helpers/settle-until.ts';
 import { isSocketDead, socketPath } from '../sockets';
 import { socketTransport } from '../transport-socket';
 
 const FAKE = ['bun', path.resolve(import.meta.dir, '../../__tests__/helpers/remote-fake-plugin.ts')];
 const cwd = path.resolve(import.meta.dir, '../../..');
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const until = async (ok: () => boolean, label: string, ms = 3_000) => {
-  const end = Date.now() + ms;
-  while (!ok() && Date.now() < end) await wait(10);
-  if (!ok()) throw new Error(`timed out waiting for ${label}`);
+const until = async (ok: () => boolean, label: string, ms = 3_000): Promise<void> => {
+  await settleUntilShared(ok, { ms }, label);
 };
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 // Everything a test's server leaves beside its socket.
