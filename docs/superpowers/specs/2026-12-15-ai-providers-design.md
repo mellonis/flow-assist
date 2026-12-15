@@ -11,7 +11,10 @@ carry `deep`; a child resolves roles within the conversation's provider and
 can never change provider); a provider's and a model's record key is the
 machine id its refs use, an optional `name` is what the UI calls it, and a
 provider's `base` fields are what its models inherit — entry → base → global
-`ai.*` → built-in (the person's refinements). Builder check done on the
+`ai.*` → built-in; a model entry's `input` modalities gate images per model
+(the global `ai.images.enabled` stays the master off — with two providers a
+global lever alone is wrong: one gateway takes images, the other does not)
+(the person's refinements). Builder check done on the
 pre-role revision — its five questions are settled below; the role mechanism
 rides the same rails the check validated (resolution choke point, panel,
 migration pass). Approval pending.
@@ -242,6 +245,14 @@ started by the model can never move itself to another provider.
   `__base__`-style key inside the record would be a reserved name the refs,
   the picker and the discovery all had to special-case — the one pattern this
   design removed everywhere else.
+- **`input` gates images per model.** An entry may name its modalities
+  (`input: ["text", "image"]`); unset reads as both — today's behavior, where
+  the API cannot be asked and images are on (`ai.images.enabled` stays the
+  master off). The gate lives where the conversion already is
+  (`images.ts`'s per-request ref → parts) and at the attach: a model without
+  `image` takes an attached image's NAME as text with a one-line note (the
+  `/compact` precedent), never a 400 from the API, and one image-blind model
+  never forces images off for the others.
 
 ### Migration — one time, at load
 
@@ -397,7 +408,7 @@ own writes, so a migrated file is not asked about.
   base: z.object({ contextWindow…, maxTokens…, maxThinkingChars…, reasoning…,
   effort… }).partial(),
   models: z.record(z.string(), z.object({ role: z.enum(['default','fast','deep']),
-  name: z.string(), contextWindow…, maxTokens…, maxThinkingChars…, reasoning…,
+  name: z.string(), input: z.array(z.enum(['text','image'])), contextWindow…, maxTokens…, maxThinkingChars…, reasoning…,
   effort… }).partial()) }).partial-with-default-required)
   .superRefine(exactly one provider default: true; at most one model carrying
   `default` across the map; at most one model per non-default role value
@@ -471,7 +482,10 @@ own writes, so a migrated file is not asked about.
   variables, and the config-command surface: a set under `ai.providers` that
   breaks an invariant is refused with the issue and writes nothing (set and
   unset alike), the restart mark reads on a deep provider leaf, `config get`
-  names the ladder rung for an unset model leaf.
+  names the ladder rung for an unset model leaf; images gated per model — a
+  model without `image` in `input` takes attached images as their names with a
+  note (at the conversion site and at the attach), unset keeps both, and
+  `ai.images.enabled false` still wins.
 - E2E: a conversation `/model` to a named ref served by a second scripted
   endpoint; a child started on a role whose holder lives on the conversation's
   (non-default) provider; a child on a provider that does not hold the role —
