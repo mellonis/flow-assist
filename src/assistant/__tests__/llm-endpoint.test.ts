@@ -1,8 +1,8 @@
 // The answer's ceiling, resolved in one place (../llm-endpoint.ts): the person's
 // ai.maxTokens over everything, else the model's own catalogue entry, else the room its
 // window leaves after what the conversation last sent. Pure: config in, a number out.
-import { expect, test } from 'bun:test';
-import { answerCeiling, llmConfigNotes } from '../llm-endpoint';
+import { describe, expect, test } from 'bun:test';
+import { ANTHROPIC_BASE_URL, answerCeiling, firstModel, llmConfigNotes, llmOptsFor, markedDefaultId, providerEntry, resolveRef } from '../llm-endpoint';
 
 test("answerCeiling prefers ai.maxTokens over the model's catalogue entry", () => {
   const ai = { maxTokens: 7000, models: { m: { contextWindow: 262_144, maxTokens: 9000 } } };
@@ -64,4 +64,123 @@ test('answerCeiling reads a negative inputTokens as no measurement', () => {
   const ai = { models: { m: { contextWindow: 20_000 } } };
   expect(answerCeiling(ai, { model: 'm' })).toBe(18_776);
   expect(answerCeiling(ai, { model: 'm', inputTokens: -10_000 })).toBe(18_776);
+});
+
+describe('named providers (ai.providers)', () => {
+  const PROVIDERS = { providers: {
+    RWB:  { default: true, wire: 'openai', baseUrl: 'https://rwb/v1', tokenEnv: 'T1',
+            models: { coder: { contextWindow: 512_000 }, mini: { role: 'fast' } } },
+    RWB2: { wire: 'openai', baseUrl: 'https://rwb2/v1', tokenEnv: 'T2',
+            models: { big: { role: 'deep', contextWindow: 1_048_576 } } },
+  } };
+
+  test('markedDefaultId names the provider carrying default: true', () => {
+    expect(markedDefaultId(PROVIDERS)).toBe('RWB');
+    expect(markedDefaultId({})).toBeUndefined();
+    // Several marked: the first in key order.
+    const two = { providers: { B: { default: true }, A: { default: true } } };
+    expect(markedDefaultId(two)).toBe('B');
+  });
+
+  test('firstModel falls back to the marked provider when nothing carries role: default', () => {
+    expect(firstModel(PROVIDERS)).toEqual({ provider: 'RWB', id: 'coder' });
+    expect(firstModel({})).toBeUndefined();
+  });
+
+  test('firstModel prefers an entry carrying role: default over the marked provider', () => {
+    const ai = { providers: {
+      A: { wire: 'openai', models: { x: { role: 'default' } } },
+      B: { default: true, wire: 'openai', models: { y: {} } },
+    } };
+    expect(firstModel(ai)).toEqual({ provider: 'A', id: 'x' });
+  });
+
+  test('resolveRef splits <provider>/<id> and keeps a bare id bare', () => {
+    expect(resolveRef(PROVIDERS, 'RWB2/big')).toEqual({ provider: 'RWB2', id: 'big' });
+    expect(resolveRef(PROVIDERS, 'mini')).toEqual({ id: 'mini' });
+    expect(resolveRef(PROVIDERS, 'RWB/coder')).toEqual({ provider: 'RWB', id: 'coder' });
+    // No providers at all: the whole string is a bare id.
+    expect(resolveRef({}, 'x/y')).toEqual({ id: 'x/y' });
+    // Trimmed, and a name that does not name a provider stays a bare id.
+    expect(resolveRef(PROVIDERS, ' GONE/x ')).toEqual({ id: 'GONE/x' });
+  });
+
+  test('providerEntry reads ai.providers.<id> and nothing else', () => {
+    expect(providerEntry(PROVIDERS, 'RWB2')).toEqual(PROVIDERS.providers.RWB2);
+    expect(providerEntry(PROVIDERS, 'NOPE')).toBeUndefined();
+    expect(providerEntry(PROVIDERS, undefined)).toBeUndefined();
+    expect(providerEntry({}, 'RWB')).toBeUndefined();
+    // Object keys no own property carries are never entries.
+    expect(providerEntry(PROVIDERS, '__proto__')).toBeUndefined();
+    expect(providerEntry(PROVIDERS, 'constructor')).toBeUndefined();
+  });
+
+  test('llmOptsFor resolves a provider ref to that entry', () => {
+    expect(llmOptsFor(PROVIDERS, { T2: 'tok2' }, 'RWB2/big')).toEqual({
+      provider: 'openai',
+      baseUrl: 'https://rwb2/v1',
+      model: 'big',
+      token: 'tok2',
+      tokenEnv: 'T2',
+      maxTokens: 32_000,
+      maxThinkingChars: 24_000,
+      retries: 10,
+      retryDelay: 3,
+      silence: { first: 300, between: 60 },
+    });
+  });
+
+  test('llmOptsFor puts a bare id on the marked-default provider', () => {
+    const o = llmOptsFor(PROVIDERS, { T1: 't1' }, 'mini');
+    expect(o.provider).toBe('openai');
+    expect(o.baseUrl).toBe('https://rwb/v1');
+    expect(o.model).toBe('mini');
+    expect(o.token).toBe('t1');
+    expect(o.tokenEnv).toBe('T1');
+  });
+
+  test('llmOptsFor with no ref runs the first model', () => {
+    const o = llmOptsFor(PROVIDERS, {}, undefined);
+    expect(o.model).toBe('coder');
+    expect(o.baseUrl).toBe('https://rwb/v1');
+    expect(o.tokenEnv).toBe('T1');
+    expect(o.token).toBeUndefined();
+  });
+
+  test('llmOptsFor with no provider to resolve falls to the no-provider floor', () => {
+    expect(llmOptsFor({ providers: { A: { wire: 'anthropic' } } }, {}, undefined)).toEqual({
+      provider: 'openai',
+      tokenEnv: 'LLM_TOKEN',
+      maxTokens: 32_000,
+      maxThinkingChars: 24_000,
+      retries: 10,
+      retryDelay: 3,
+      silence: { first: 300, between: 60 },
+    });
+  });
+
+  test('llmOptsFor keeps an unknown provider name as the model id', () => {
+    const o = llmOptsFor(PROVIDERS, {}, 'GONE/x');
+    expect(o.provider).toBe('openai');
+    expect(o.baseUrl).toBe('https://rwb/v1');
+    expect(o.tokenEnv).toBe('T1');
+    expect(o.model).toBe('GONE/x');
+  });
+
+  test('llmOptsFor gives an anthropic wire its own defaults', () => {
+    const ai = { providers: { A: { default: true, wire: 'anthropic', models: { m: {} } } } };
+    const o = llmOptsFor(ai, {}, 'm');
+    expect(o.provider).toBe('anthropic');
+    expect(o.tokenEnv).toBe('ANTHROPIC_API_KEY');
+    expect(o.baseUrl).toBe(ANTHROPIC_BASE_URL);
+    expect(o.model).toBe('m');
+  });
+
+  test('llmOptsFor keeps retries, retryDelay and silence global to ai', () => {
+    const ai = { ...PROVIDERS, retries: 2, retryDelay: 1, silence: { firstBytes: 30, betweenBytes: 5 } };
+    const o = llmOptsFor(ai, {}, 'mini');
+    expect(o.retries).toBe(2);
+    expect(o.retryDelay).toBe(1);
+    expect(o.silence).toEqual({ first: 30, between: 5 });
+  });
 });

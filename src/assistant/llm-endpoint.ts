@@ -178,3 +178,109 @@ export function withModel(opts: LlmOpts, model: string | undefined): LlmOpts {
   const id = model?.trim();
   return id ? { ...opts, model: id } : opts;
 }
+
+// --- The named-provider shape: `ai.providers.<id>` records -----------------------------
+//
+// Each record carries a `wire`, a `baseUrl`, a `tokenEnv` and a `models` map; one record
+// may carry `default: true`. A ref names what a conversation runs: `<provider>/<id>`, or
+// a bare id the marked-default provider carries. Pure: `config.ai` in, values out.
+
+const asRecord = (v: unknown): Record<string, unknown> | undefined =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined;
+
+const providersOf = (ai: unknown): Record<string, unknown> =>
+  asRecord(asRecord(ai)?.providers) ?? {};
+
+// The id of the provider carrying `default: true`; the first in key order when several
+// are marked. Undefined when none is marked or the config has no `providers`.
+export function markedDefaultId(ai: unknown): string | undefined {
+  for (const [id, raw] of Object.entries(providersOf(ai))) {
+    if (asRecord(raw)?.default === true) return id;
+  }
+  return undefined;
+}
+
+// The model a conversation without one of its own runs: the entry carrying
+// `role: 'default'` anywhere in the provider maps, first in key order; when nothing
+// carries it, the first model of the marked-default provider. Undefined when there is
+// neither.
+export function firstModel(ai: unknown): { provider: string | undefined; id: string } | undefined {
+  const providers = providersOf(ai);
+  for (const [pid, raw] of Object.entries(providers)) {
+    for (const [mid, entry] of Object.entries(asRecord(asRecord(raw)?.models) ?? {})) {
+      if (asRecord(entry)?.role === 'default') return { provider: pid, id: mid };
+    }
+  }
+  const marked = markedDefaultId(ai);
+  const first = marked ? Object.keys(asRecord(asRecord(providers[marked])?.models) ?? {})[0] : undefined;
+  return marked && first ? { provider: marked, id: first } : undefined;
+}
+
+// The entry `ai.providers.<id>`: undefined for an absent id, an entry that is not an
+// object, or a key the record does not own — a hand-written `providers` may say anything.
+export function providerEntry(ai: unknown, id: string | undefined): Record<string, unknown> | undefined {
+  if (!id) return undefined;
+  const providers = asRecord(asRecord(ai)?.providers);
+  if (!providers || !Object.prototype.hasOwnProperty.call(providers, id)) return undefined;
+  return asRecord(providers[id]);
+}
+
+// A ref as written: trimmed; `<provider>/<id>` when the text before the FIRST `/` names a
+// provider in `ai.providers`; otherwise the whole string is the bare id — the
+// marked-default provider carries it at resolution time.
+export function resolveRef(ai: unknown, ref: string): { provider?: string; id: string } {
+  const text = ref.trim();
+  const cut = text.indexOf('/');
+  if (cut > 0 && providerEntry(ai, text.slice(0, cut))) {
+    return { provider: text.slice(0, cut), id: text.slice(cut + 1) };
+  }
+  return { id: text };
+}
+
+// The options for a named provider: `ref` resolved against `ai.providers` — a bare id on
+// the marked-default provider, the first model's carrier when no ref is given — and
+// everything the entry does not carry falls to the wire's own default (an `anthropic`
+// wire its own token variable and base URL, anything else the OpenAI-compatible one).
+// The ceilings read the flat `ai.models` (`answerCeiling` / `thinkingCapFor`). Pure: the
+// environment is passed in.
+export function llmOptsFor(ai: unknown, env: Record<string, string | undefined>, ref: string | undefined): LlmOpts {
+  const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
+  let entry: Record<string, unknown> | undefined;
+  let model: string | undefined;
+  const text = str(ref);
+  if (text) {
+    const r = resolveRef(ai, text);
+    // A bare id — or one whose provider name is unknown — rides the marked-default
+    // entry, with the ref kept as the model id.
+    entry = providerEntry(ai, r.provider ?? markedDefaultId(ai));
+    model = r.id;
+  } else {
+    const first = firstModel(ai);
+    if (first) {
+      entry = providerEntry(ai, first.provider);
+      model = first.id;
+    }
+  }
+  // The entry's `wire`, read as `providerOf` reads `ai.provider`: 'anthropic' is
+  // Anthropic's own API, anything else (absent included) the OpenAI-compatible one.
+  const w = entry?.wire;
+  const wire: Provider = typeof w === 'string' && w.trim().toLowerCase() === 'anthropic' ? 'anthropic' : 'openai';
+  const tokenEnv = str(entry?.tokenEnv) ?? (wire === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'LLM_TOKEN');
+  const baseUrl = str(entry?.baseUrl) ?? (wire === 'anthropic' ? ANTHROPIC_BASE_URL : undefined);
+  return {
+    provider: wire,
+    ...(baseUrl ? { baseUrl } : {}),
+    ...(model ? { model } : {}),
+    ...(env[tokenEnv] ? { token: env[tokenEnv] } : {}),
+    tokenEnv,
+    maxTokens: answerCeiling(ai, { model }),
+    maxThinkingChars: thinkingCapFor(ai, { model }),
+    retries: typeof a.retries === 'number' && Number.isInteger(a.retries) && a.retries >= 0 ? a.retries : RETRIES_DEFAULT,
+    retryDelay: typeof a.retryDelay === 'number' && Number.isFinite(a.retryDelay) && a.retryDelay >= 0 ? a.retryDelay : RETRY_DELAY_DEFAULT,
+    silence: {
+      first: pauseSeconds((a.silence as { firstBytes?: unknown } | null | undefined)?.firstBytes, SILENCE_FIRST_DEFAULT),
+      between: pauseSeconds((a.silence as { betweenBytes?: unknown } | null | undefined)?.betweenBytes, SILENCE_BETWEEN_DEFAULT),
+    },
+  };
+}
