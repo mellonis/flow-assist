@@ -4,8 +4,9 @@ node_modules/
 # slash matches directories only.
 node_modules
 
-# Build output
+# Build output (and the package build-check scratch `package.test.ts` leaves)
 dist/
+dist.off/
 
 # Local worktrees of this repo
 .worktrees/

@@ -1205,6 +1205,17 @@ point at across a process). A function prop never crosses the wire; a node with 
 | `Checkbox` | `checked` | `toggled` |
 | `ScrollBox` | `offset` | none — the offset is kept for the host's own scrolling, never told to the plugin; send `offset` only on the frame that moves the view |
 
+Two further props make a node part of a drag: `drag` — the node is a drag SOURCE and
+the drag carries this ref — and `drop` — the node takes a drop, and a drop landing here
+is this ref. Both refs are the plugin's own words ("this row drags as `L`", "this cell
+drops as `F`") and the deed is the pair and nothing else; the vocabulary has no words of
+its own for what moved or where it landed, and draws none. The deed reaches a **web
+twin** through its `onDragStart(ev)`/`onDrop(ev)` hooks (`web-plugin.ts` in
+`@flow-assist/plugin-ui`, the twin contract) — an in-browser hand, no wire round trip;
+the wire carries no drag event, so a plugin in another language draws the refs with no
+deed to hear them. Both props are additive and optional: a plugin built for the
+vocabulary's previous number draws exactly as it did.
+
 An unknown `type` draws as one dim `▸ <type>` line, as a missing view renderer does
 (below). `props.error` on a `TextInput` is shown as its validation message. A root the
 host cannot draw — a prop of the wrong shape that a component throws on, a

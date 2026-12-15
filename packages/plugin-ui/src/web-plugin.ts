@@ -6,7 +6,7 @@
 // what the person did back as an action, a field event, a key. `entry` is what the
 // screen offers beside the twin — a chip per action — and `dispose` ends what the twin
 // holds when the loader is done with it.
-import type { FieldEvent, Frame, KeyEvent } from './vocabulary.js';
+import type { DragStartEvent, DropEvent, FieldEvent, Frame, KeyEvent } from './vocabulary.js';
 
 // One chip on the twin's screen: the action a press sends, and the key that sends it.
 export interface EntryChip { action: string; key?: string }
@@ -28,6 +28,13 @@ export interface WebPlugin {
   // A stateful node's value moved — typed into, a cursor moved.
   onField(ev: FieldEvent): void | Promise<void>;
   onKey?(ev: KeyEvent): void | Promise<void>;
+  // A drag began on this twin's `drag` node: the event carries the node's own ref and
+  // no more — the deed's words stay the twin's (the vocabulary has none). The loader
+  // calls it at the drag's start; whatever the drag shows is the browser's own.
+  onDragStart?(ev: DragStartEvent): void | Promise<void>;
+  // A drop of `ev.drag` landed on this twin's `drop` node: the pair of refs — the
+  // source's and the target's, both the plugin's own words — is the whole deed.
+  onDrop?(ev: DropEvent): void | Promise<void>;
   // A model-opened screen (the host's `openScreen` notice — `plugin`, the screen's name,
   // its params) reached this twin. It mirrors the screens' `open(api, params)` where the
   // plugin declares one: the twin sets its own state to what the screen names. A name the

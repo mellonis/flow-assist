@@ -7,7 +7,8 @@
 // `ui`, `props` a JSON object (reserved: `key` for lists, `id` for a stateful node and
 // the source of its events, and `children` and `ref`, which the host drops), children
 // nodes or strings. A function prop never crosses the boundary: `onChange` and its kin
-// become events by name.
+// become events by name. `drag` and `drop` are a node's own
+// drag/drop refs (below) — likewise carried as data, delivered by name to a web twin.
 export type NodeType = 'Box' | 'Text' | 'Markdown' | 'Table' | 'Link' | 'ScrollBox' | 'Select' | 'ListSelect' | 'ListMultiSelect' | 'Checkbox' | 'TextInput' | 'Grid' | 'GridRow' | 'GridCell' | 'Spinner' | 'Progress' | 'Badge' | 'Tabs';
 export type Props = Record<string, unknown>;
 export type Node = [type: string, props?: Props | Node | string, ...children: (Node | string | null | undefined | false)[]];
@@ -83,3 +84,27 @@ export interface Frame {
 // ─── Events the host sends ────────────────────────────────────────────────────
 export interface KeyEvent { name: string; id: string; ctrl?: boolean; meta?: boolean; shift?: boolean; action?: string }
 export interface FieldEvent { id: string; value?: unknown }
+
+// ─── Drag and drop: a web twin's deed ─────────────────────────────────────────
+// Any node may declare itself a drag SOURCE or a drop TARGET — `drag` and `drop` are
+// the plugin's own refs ("this row drags as `L`", "this cell drops as `F`"), words the
+// vocabulary carries and never invents: the deed is a ref pair and nothing else. The
+// two event shapes below are what a WEB TWIN receives (`./web-plugin.js`
+// `onDragStart`/`onDrop`) — the wire carries no drag event, so a plugin in another
+// language draws the refs with no deed to hear them. Both props are ADDITIVE and
+// optional: a plugin built for the vocabulary's previous number draws exactly as it
+// did (the number is unchanged, ./versions.ts).
+export interface DragStartEvent {
+  /** The source node's `drag` ref — the plugin's own word. */
+  drag: string;
+  /** The node's `id`, where it carries one. */
+  id?: string;
+}
+export interface DropEvent {
+  /** The ref the drag carried (`DragStartEvent.drag`). */
+  drag: string;
+  /** The target node's `drop` ref — the plugin's own word. */
+  drop: string;
+  /** The node's `id`, where it carries one. */
+  id?: string;
+}
