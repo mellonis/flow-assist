@@ -120,11 +120,11 @@ test('configWarnings flags an incomplete LLM and a schema type error, silent for
     // No ai config → one precondition warning (baseUrl/model/token missing). The base
     // schema is all-optional, so an empty config is schema-valid.
     expect(configWarnings({})).toHaveLength(1);
-    // A malformed ai.baseUrl (number, not string) → a schema warning in addition.
-    expect(configWarnings({ ai: { baseUrl: 123 } as unknown as Record<string, unknown> })).toHaveLength(2);
+    // A malformed provider leaf (a window as a word) → a schema warning in addition.
+    expect(configWarnings({ ai: { providers: { one: { models: { m: { contextWindow: 'big' } } } } } })).toHaveLength(2);
     // Complete LLM config + the token env present → silent.
     process.env.LLM_TOKEN = 't';
-    expect(configWarnings({ ai: { baseUrl: 'b', model: 'm' } })).toEqual([]);
+    expect(configWarnings({ ai: { providers: { one: { default: true, wire: 'openai', baseUrl: 'b', tokenEnv: 'LLM_TOKEN', models: { m: { role: 'default' } } } } } })).toEqual([]);
   } finally {
     if (saved === undefined) delete process.env.LLM_TOKEN;
     else process.env.LLM_TOKEN = saved;
@@ -236,7 +236,7 @@ test('configWarnings says nothing of a bad theme value — the start gate passes
   const saved = process.env.LLM_TOKEN;
   process.env.LLM_TOKEN = 't';
   try {
-    const ai = { baseUrl: 'b', model: 'm' };
+    const ai = { providers: { one: { default: true, wire: 'openai', baseUrl: 'b', tokenEnv: 'LLM_TOKEN', models: { m: { role: 'default' } } } } };
     for (const theme of [
       { dark: { chat: { userBg: '#12' } } },
       { dark: { chat: { userBg: '${base.nope}' } } },

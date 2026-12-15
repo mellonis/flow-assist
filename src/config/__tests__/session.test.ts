@@ -105,22 +105,23 @@ test('a key read only at start is reported so, in both scopes', () => {
   expect(setConfigValue(live, 'ui.verbs', ['a'], { scope: 'session', filePath: file })).toMatchObject({ ok: true, restart: false });
 });
 
-// The model's endpoint changes together or not at all: laid on a running app one key at
-// a time, the next request would carry the old token to a new host. So the endpoint and
-// the tool list wait for the next start, and say so.
-test('the endpoint and the tool list are never laid on the running app, and say restart', () => {
+// The endpoint changes together or not at all: laid on a running app one key at
+// a time, the next request would carry the old token to a new host. So the provider's
+// endpoint and the tool list wait for the next start, and say so.
+test('the provider endpoint and the tool list are never laid on the running app, and say restart', () => {
   const file = tempLocal();
-  const live: Record<string, unknown> = { ai: { baseUrl: 'https://mine.example', tokenEnv: 'MY_TOKEN', provider: 'openai', disabledTools: [] } };
-  for (const [key, value] of [['ai.baseUrl', 'https://other.example'], ['ai.tokenEnv', 'OTHER'], ['ai.provider', 'anthropic'], ['ai.disabledTools', ['shell']]] as const) {
+  const provider = { default: true, wire: 'openai', baseUrl: 'https://mine.example', tokenEnv: 'MY_TOKEN', models: { m: { role: 'default' } } };
+  const live: Record<string, unknown> = { ai: { providers: { one: provider }, disabledTools: [] } };
+  for (const [key, value] of [['ai.providers.one.baseUrl', 'https://other.example'], ['ai.providers.one.tokenEnv', 'OTHER'], ['ai.disabledTools', ['shell']]] as const) {
     expect(setConfigValue(live, key, value, { scope: 'saved', filePath: file })).toMatchObject({ ok: true, restart: true });
     // What `config get` answers is what the next start reads.
     expect(configValue(live, key)).toEqual(value);
     expect(configSource(live, key)).toBe('local');
   }
-  expect(live.ai).toEqual({ baseUrl: 'https://mine.example', tokenEnv: 'MY_TOKEN', provider: 'openai', disabledTools: [] });
-  // `ai.model` is read per request and harmless: live at once.
-  expect(setConfigValue(live, 'ai.model', 'm2', { scope: 'saved', filePath: file })).toMatchObject({ ok: true, restart: false });
-  expect(getDeep(live, 'ai.model')).toBe('m2');
+  expect(live.ai).toEqual({ providers: { one: provider }, disabledTools: [] });
+  // `ai.retryDelay` is read per request and harmless: live at once.
+  expect(setConfigValue(live, 'ai.retryDelay', 5, { scope: 'saved', filePath: file })).toMatchObject({ ok: true, restart: false });
+  expect(getDeep(live, 'ai.retryDelay')).toBe(5);
 });
 
 test('unset is the reverse of set: the session value, the saved one, and the live fallback', () => {
@@ -166,17 +167,60 @@ test('an array edit writes the files\' value back, never a session value', async
   expect(JSON.stringify(JSON.parse(readFileSync(file, 'utf8')))).not.toContain('Session');
 });
 
+// The providers invariants hold over the whole `ai` subtree, so a write under it is
+// re-checked over the post-write value — a set that completes an incoherent picture is
+// refused before anything is written.
+const markedProvider = (id: string) => ({
+  default: true,
+  wire: 'openai',
+  baseUrl: `http://${id}.example`,
+  tokenEnv: 'LLM_TOKEN',
+  models: { a: { role: 'default' } },
+});
+
+test('a second default mark under ai.providers refuses the whole subtree and writes nothing', () => {
+  const file = tempLocal({ ai: { providers: { one: markedProvider('one') } } });
+  const live = loadConfig({ localPath: file });
+  const res = setConfigValue(live, 'ai.providers.two', markedProvider('two'), { scope: 'saved', filePath: file });
+  expect(res.ok).toBe(false);
+  expect(res.ok ? '' : res.error).toContain('ai.providers marks 2 defaults (one, two) — exactly one');
+  expect(getDeep(live, 'ai.providers.two')).toBeUndefined();
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ai: { providers: { one: markedProvider('one') } } });
+});
+
+test('unsetting the only default mark refuses the whole subtree and writes nothing', () => {
+  const file = tempLocal({ ai: { providers: { one: markedProvider('one') } } });
+  const live = loadConfig({ localPath: file });
+  const res = unsetConfigValue(live, 'ai.providers.one.default', { scope: 'saved', filePath: file });
+  expect(res.ok).toBe(false);
+  expect(res.ok ? '' : res.error).toContain('ai.providers marks none — exactly one provider must carry default: true');
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ai: { providers: { one: markedProvider('one') } } });
+});
+
+test('a legal providers set passes the whole-subtree check and lands', () => {
+  const file = tempLocal();
+  const live = loadConfig({ localPath: file });
+  expect(setConfigValue(live, 'ai.providers', { one: markedProvider('one') }, { scope: 'saved', filePath: file }))
+    .toMatchObject({ ok: true });
+  expect(configValue(live, 'ai.providers.one.baseUrl')).toBe('http://one.example');
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ai: { providers: { one: markedProvider('one') } } });
+  // The whole providers node is read at start: a deep leaf set says so too.
+  expect(setConfigValue(live, 'ai.providers.one.models.b.contextWindow', 4096, { scope: 'saved', filePath: file }))
+    .toMatchObject({ ok: true, restart: true });
+  expect(configValue(live, 'ai.providers.one.models.b.contextWindow')).toBe(4096);
+});
+
 test('a value that names another variable brings its value into the secrets at once', async () => {
   const { activeSecrets, redactSecrets, setActiveSecrets, setSecretsEnv } = await import('../../assistant/secrets.ts');
   const { restoreSecretsEnv } = await import('../../__tests__/helpers/scripted.ts');
   const { resetSessionConfig, setConfigValue, unsetConfigValue } = await import('../load');
   setSecretsEnv(() => ({ WIKI_ACCESS: 'wiki-access-value-001' }));
   try {
-    const config: Record<string, unknown> = {};
-    setConfigValue(config, 'ai.tokenEnv', 'WIKI_ACCESS', { scope: 'session' });
+    const config: Record<string, unknown> = { ai: { providers: { one: { default: true, wire: 'openai', models: { m: { role: 'default' } } } } } };
+    setConfigValue(config, 'ai.providers.one.tokenEnv', 'WIKI_ACCESS', { scope: 'session' });
     expect(activeSecrets()?.names).toContain('WIKI_ACCESS');
     expect(redactSecrets('wiki-access-value-001')).toBe('‹secret WIKI_ACCESS›');
-    unsetConfigValue(config, 'ai.tokenEnv', { scope: 'session' });
+    unsetConfigValue(config, 'ai.providers.one.tokenEnv', { scope: 'session' });
     expect(activeSecrets()?.names).not.toContain('WIKI_ACCESS');
   } finally {
     restoreSecretsEnv();

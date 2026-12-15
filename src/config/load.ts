@@ -6,6 +6,7 @@ import { appliesOnRestart, hostConfigSchema, isLeashKey, modelMaySave, modelMayS
 import { llmOpts } from '../assistant/llm-endpoint.js';
 import { redactSecrets, refreshSecrets } from '../assistant/secrets.js';
 import { hostSurfaceKeys, undrawnThemeKey, type SurfaceKeys } from '../playback/palette-config.js';
+import { ladderSource } from '../assistant/model-roles.js';
 
 // Config files live outside the repo, under the user's home config dir (or the
 // XDG override). config.json is the committed/default base; config.local.json
@@ -538,15 +539,41 @@ export function configValue(config: Record<string, unknown>, key: string): unkno
   return getDeep(root, key);
 }
 
+// The catalogue leaf an unset `ai.providers` key asks about: where its value comes from
+// when the key itself is unset — the provider's `base`, the global `ai.<field>` key, or
+// the built-in the consumer owns. Null when the key is not a catalogue leaf.
+function ladderWord(ai: unknown, key: string): string | null {
+  const modelLeaf = /^ai\.providers\.([^.]+)\.models\.([^.]+)\.([^.]+)$/.exec(key);
+  if (modelLeaf) {
+    const [, id, mid, field] = modelLeaf;
+    const rung = ladderSource(ai, `${id}/${mid}`, field);
+    if (rung === 'base') return `via ai.providers.${id}.base`;
+    if (rung === 'ai') return `via ai.${field}`;
+    return 'built-in';
+  }
+  const baseLeaf = /^ai\.providers\.([^.]+)\.base\.([^.]+)$/.exec(key);
+  if (baseLeaf) {
+    // The model rung is the leaf itself: unset, so the climb starts above it.
+    const rung = ladderSource(ai, undefined, baseLeaf[2]!);
+    return rung === 'ai' ? `via ai.${baseLeaf[2]}` : 'built-in';
+  }
+  return null;
+}
+
 // Where the value at `key` of `config` comes from. A config the caller built itself
-// (a test's, never read from the files) has no layers: what it holds is `config`.
-export function configSource(config: Record<string, unknown>, key: string): ConfigSource {
+// (a test's, never read from the files) has no layers: what it holds is `config`. A
+// catalogue leaf of `ai.providers` that is unset names the ladder rung it resolves from
+// instead (`via ai.providers.<id>.base`, `via ai.<field>`, `built-in`).
+export function configSource(config: Record<string, unknown>, key: string): string {
   if (sessionHolds(key)) return 'session';
   const layers = LAYERS.get(config);
-  if (!layers) return getDeep(config, key) === undefined ? 'default' : 'config';
-  if (getDeep(layers.local, key) !== undefined) return 'local';
-  if (getDeep(layers.base, key) !== undefined) return 'config';
-  return 'default';
+  if (!layers) {
+    if (getDeep(config, key) !== undefined) return 'config';
+  } else {
+    if (getDeep(layers.local, key) !== undefined) return 'local';
+    if (getDeep(layers.base, key) !== undefined) return 'config';
+  }
+  return ladderWord(configValue(config, 'ai'), key) ?? 'default';
 }
 
 // Whether config.json — the file the host never writes — holds `key`. A config built by
@@ -560,6 +587,27 @@ export type ConfigSetResult = { ok: true; value: unknown; restart: boolean } | {
 
 // The words a caller adds after a value whose key is read at start.
 export const RESTART_NOTE = 'takes effect on restart';
+
+// The refusal for an `ai` subtree that fails the schema over the post-write value: where
+// the issue sits, then what is wrong there. An invariant over the whole `ai.providers`
+// map carries no path of its own — its message names the keys it is about.
+function aiSubtreeRefusal(issue: { path: PropertyKey[]; message: string; code: string; keys?: string[] }): string {
+  const unknownKey = issue.code === 'unrecognized_keys' ? issue.keys?.[0] : undefined;
+  const at = ['ai', ...issue.path.map(String)].join('.');
+  if (unknownKey !== undefined) return `config: ${at}.${unknownKey} — not a key there`;
+  return issue.code === 'custom' ? `config: ${issue.message}` : `config: ${at} — ${issue.message}`;
+}
+
+// The whole `ai` subtree, re-checked over what the files and the session would hold after
+// the write. A single-key write is checked against its own node first; this is the part
+// that single key cannot see — the invariants over `ai.providers` as a whole (one
+// `default: true`, one role carrier each), which a set or an unset of one leaf completes
+// or breaks. Returns the first issue's refusal, or null when the subtree holds.
+function aiSubtreeCheck(post: Record<string, unknown>): string | null {
+  const res = hostConfigSchema.shape.ai.safeParse(getDeep(post, 'ai'));
+  if (res.success) return null;
+  return aiSubtreeRefusal(res.error.issues[0]!);
+}
 
 // The one way a value is set — `config set` in the CLI, `:config set` in the app and
 // the model's `config_set` alike: checked against the schema (a plugin's key against
@@ -575,6 +623,15 @@ export function setConfigValue(
 ): ConfigSetResult {
   const check = validateConfigWriteValue(opts.rootSchema ?? hostConfigSchema, key, value, opts.pluginConfigs, opts.surfaceKeys);
   if (!check.ok) return check;
+  // The providers invariants see the whole `ai` subtree, not one leaf: a set that
+  // completes an incoherent picture (a second default mark, a second role carrier) is
+  // refused before anything is written.
+  if (key === 'ai' || key.startsWith('ai.')) {
+    const post = structuredClone(configValueView(config));
+    setDeep(post, key, structuredClone(check.value));
+    const refused = aiSubtreeCheck(post);
+    if (refused) return { ok: false, error: refused };
+  }
   // The layers before anything is laid on `config`: a config built by hand gets them now,
   // so an `unset` later knows what the key falls back to.
   layersOf(config);
@@ -594,6 +651,27 @@ export function setConfigValue(
   return { ok: true, value: check.value, restart };
 }
 
+// The `ai` value the files and the session would hold after the unset: the layers with
+// the key taken out of the scope it is dropped from — the session's keys at or under it
+// go too — or, for a config built by hand with no files behind it, the running object's
+// own (a saved unset touches only the files, so what the object holds stands).
+function aiAfterUnset(config: Record<string, unknown>, key: string, scope: 'session' | 'saved'): unknown {
+  const layers = LAYERS.get(config);
+  let root: Record<string, unknown>;
+  if (!layers) {
+    root = structuredClone(config);
+  } else {
+    const local = structuredClone(layers.local);
+    if (scope === 'saved') unsetDeep(local, key);
+    root = deepMerge(structuredClone(layers.base), local);
+  }
+  for (const [k, v] of SESSION) {
+    if (k === key || k.startsWith(`${key}.`)) continue;
+    setDeep(root, k, structuredClone(v));
+  }
+  return getDeep(root, 'ai');
+}
+
 // `config unset`, the reverse of `setConfigValue`. `session` drops only the session's
 // value at or under the key — the saved one is back. `saved` also removes the key from
 // config.local.json. Either way the value the key falls back to (config.json's, or
@@ -604,6 +682,12 @@ export function unsetConfigValue(
   key: string,
   opts: { scope: 'session' | 'saved'; rootSchema?: unknown; pluginConfigs?: Record<string, unknown>; filePath?: string },
 ): ConfigSetResult {
+  // The providers invariants hold over the whole `ai` subtree: an unset that leaves it
+  // incoherent (the only default mark gone) is refused before anything is written.
+  if (key === 'ai' || key.startsWith('ai.')) {
+    const refused = aiSubtreeCheck({ ai: aiAfterUnset(config, key, opts.scope) });
+    if (refused) return { ok: false, error: refused };
+  }
   if (opts.scope === 'saved') {
     if (!saveConfigUnset(key, opts.filePath)) {
       return { ok: false, error: `config: could not unset ${key} — check that the config directory is writable` };
@@ -666,6 +750,8 @@ export function describeSchema(node: any): string {
     case 'array': return 'array';
     case 'object': return 'object';
     case 'record': return 'object';
+    // The providers' `default` mark: `false` is not a value it takes, only absence is.
+    case 'literal': return String(unwrapNode(node)?.def?.values?.[0] ?? 'true');
     default: return 'a valid value';
   }
 }

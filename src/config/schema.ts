@@ -61,6 +61,67 @@ const MOUSE = { reason: 'whether the app takes the mouse or leaves it to the ter
 const HOVER = { reason: 'whether what a click acts on is underlined under the pointer — a look, undone with one command' };
 const VERBS = { reason: 'the words on the status line while the model works — a look, undone with one command' };
 
+// ─── The model's providers (`ai.providers`) ─────────────────────────────────
+// A record per endpoint: the wire it speaks, where it is, and the catalogue of models
+// under it (src/assistant/llm-endpoint.ts). The fields every catalogue entry and a
+// provider's `base` may carry, the full entry a catalogue model is, and the record
+// itself.
+const META = z.object({
+  contextWindow: z.number().int().positive(),
+  maxTokens: z.number().int().positive(),
+  maxThinkingChars: z.number().int().positive(),
+  effort: z.string(),
+  reasoning: z.enum(['effort', 'toggle']),
+});
+const MODEL_ENTRY = META.extend({
+  role: z.enum(['default', 'fast', 'deep']),
+  name: z.string(),
+  input: z.array(z.enum(['text', 'image'])),
+});
+const PROVIDER_ENTRY = z.object({
+  // The mark: absence is "not the default" — `false` says nothing and is refused.
+  default: z.literal(true).optional(),
+  name: z.string().optional(),
+  wire: z.enum(['openai', 'anthropic']).optional(),
+  baseUrl: z.string().optional(),
+  tokenEnv: z.string().optional(),
+  base: META.partial().optional(),
+  models: z.record(z.string(), MODEL_ENTRY.partial()).optional(),
+});
+type ProviderEntry = z.output<typeof PROVIDER_ENTRY>;
+
+// What `ai.providers` must hold as a whole, over and above each record's own shape:
+// exactly one provider marked `default: true`, one `role: 'default'` carrier across the
+// whole map, and at most one carrier of every other role within a provider. Anything
+// else reads ambiguously at resolution, so the schema refuses it instead of a reader
+// guessing.
+const invariants = (val: Record<string, ProviderEntry>, ctx: z.RefinementCtx): void => {
+  const marked = Object.entries(val).filter(([, p]) => p.default === true).map(([id]) => id);
+  if (marked.length === 0) {
+    ctx.addIssue({ code: 'custom', message: 'ai.providers marks none — exactly one provider must carry default: true' });
+  } else if (marked.length > 1) {
+    ctx.addIssue({ code: 'custom', message: `ai.providers marks ${marked.length} defaults (${marked.join(', ')}) — exactly one` });
+  }
+  // The first model — what a conversation without one of its own runs.
+  const firsts = Object.entries(val).flatMap(([pid, p]) =>
+    Object.entries(p.models ?? {}).filter(([, m]) => m.role === 'default').map(([mid]) => `${pid}/${mid}`));
+  if (firsts.length > 1) {
+    ctx.addIssue({ code: 'custom', message: `ai.providers marks ${firsts.length} first models (${firsts.join(', ')}) — at most one` });
+  }
+  // The roles an agent file or the subagent tool asks for: one holder each, per provider.
+  for (const [pid, p] of Object.entries(val)) {
+    const holders = new Map<string, string[]>();
+    for (const [mid, m] of Object.entries(p.models ?? {})) {
+      if (m.role && m.role !== 'default') holders.set(m.role, [...(holders.get(m.role) ?? []), mid]);
+    }
+    for (const [role, ids] of holders) {
+      if (ids.length > 1) {
+        ctx.addIssue({ code: 'custom', message: `ai.providers.${pid} marks ${ids.length} models with role "${role}" — at most one per provider` });
+      }
+    }
+  }
+};
+
 export const hostConfigSchema = z.object({
   cache: z.object({ enabled: z.boolean() }).optional(),
   // Bound when the app starts (`buildKeys`).
@@ -69,34 +130,20 @@ export const hostConfigSchema = z.object({
   theme: themeSchema.register(appliesOnRestart, {}).optional(),
   debug: z.object({ logTools: z.boolean() }).optional(),
   ai: z.object({
-    // 'anthropic' — Anthropic's own Messages API; anything else, or unset, an
-    // OpenAI-compatible chat-completions API (src/assistant/llm-endpoint.ts).
-    // The endpoint — provider, base URL and the token's variable — changes together or
-    // not at all: laid on a running app one key at a time, the next request would send
-    // the old token to a new host. So the three wait for the next start.
-    provider: z.string().register(appliesOnRestart, {}).optional(),
-    baseUrl: z.string().register(appliesOnRestart, {}).optional(),
-    model: z.string().optional(),
-    // What a role draws on (`src/assistant/model-roles.ts`):
-    // `models.<id>.contextWindow` is one model's window — the API cannot be asked for it,
-    // and the meter, the automatic compaction and the recall threshold measure against the
-    // window of the model a conversation runs; `models.<id>.maxTokens` is that model's own
-    // answer ceiling; `models.<id>.maxThinkingChars` is how far its thinking may run before
-    // the run guard cuts it (24000 otherwise); `models.<id>.reasoning` is the shape its
-    // thinking rides the wire in ('effort' — one `reasoning_effort` field; 'toggle' —
-    // `chat_template_kwargs.enable_thinking`) and `models.<id>.effort` the level it runs by
-    // default (src/assistant/thinking.ts);
-    // `roles.<name>` is the model id an agent file's `model:` or the
-    // subagent tool's `model` means here. `ai.contextWindow` is the window of a model the
-    // catalogue does not name (200000 otherwise).
-    models: z.record(z.string(), z.object({ contextWindow: z.number().int().positive(), maxTokens: z.number().int().positive(), maxThinkingChars: z.number().int().positive(), effort: z.string(), reasoning: z.enum(['effort', 'toggle']) }).partial()).optional(),
-    roles: z.record(z.string(), z.string()).optional(),
-    tokenEnv: z.string().register(appliesOnRestart, {}).optional(),
+    // Where the model is (`src/assistant/llm-endpoint.ts`): one record per endpoint, each
+    // naming its wire, its base URL and the variable its token is read from, with a
+    // `models` catalogue under it. A ref names what a conversation runs —
+    // `<provider>/<id>`, or a bare id on the record marked `default: true`. Exactly one
+    // record is marked and the role marks hold one carrier each (the invariants above);
+    // the endpoint changes together or not at all — laid on a running app one key at a
+    // time, the next request would send the old token to a new host — so the whole node
+    // waits for the next start.
+    providers: z.record(z.string().regex(/^[^/]+$/), PROVIDER_ENTRY).superRefine(invariants).register(appliesOnRestart, {}).optional(),
     stream: z.boolean().optional(),
     // The ceiling on one answer, sent to the provider as `max_tokens` on both wires
     // (`answerCeiling`, src/assistant/llm-endpoint.ts): this key over everything, else the
-    // model's own `models.<id>.maxTokens`, else the room its window leaves after what the
-    // conversation last sent (at most 32000, at least 1024).
+    // model's own `ai.providers.<id>.models.<m>.maxTokens`, else the room its window leaves
+    // after what the conversation last sent (at most 32000, at least 1024).
     maxTokens: z.number().int().positive().optional(),
     // How the model is asked to think (the Anthropic wire): `adaptive` — the current
     // models' only thinking mode — or a fixed `budgetTokens` for older ones (at least
@@ -104,8 +151,9 @@ export const hostConfigSchema = z.object({
     // model's own default holds.
     thinking: z.object({ adaptive: z.boolean().optional(), budgetTokens: z.number().int().min(1024).optional() }).optional(),
     // The window of a model the catalogue does not name, in tokens — the API cannot be
-    // asked for it. `models.<id>.contextWindow` is a named model's; the chat's `ctx N%`
-    // and `/context` measure against whichever the conversation's model resolves to
+    // asked for it. `ai.providers.<id>.models.<m>.contextWindow` is a named model's (the
+    // provider's `base` carries one for the whole catalogue); the chat's `ctx N%` and
+    // `/context` measure against whichever the conversation's model resolves to
     // (200000 otherwise).
     contextWindow: z.number().int().positive().optional(),
     language: z.string().optional(),

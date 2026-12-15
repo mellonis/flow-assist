@@ -100,16 +100,16 @@ test('a key read only at start says so, in both scopes', async () => {
   ui.app.unmount();
 });
 
-// The endpoint changes together or not at all: a saved `ai.baseUrl` must not send the
+// The endpoint changes together or not at all: a saved provider base URL must not send the
 // token of the running endpoint to the new host before the person has set the rest.
-test(':config set ai.baseUrl waits for a restart — the next request still goes where it went', async () => {
+test(':config set of a provider base URL waits for a restart — the next request still goes where it went', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'first' }], [{ text: 'second' }]);
   const ui = await bootApp(model, 110, 28);
   // (No `://` typed: the rig's `:` line drops a typed colon.)
-  await command(ui, 'config set ai.baseUrl other.example/v1');
+  await command(ui, 'config set ai.providers.default.baseUrl other.example/v1');
   expect(lastRow(ui)).toContain('"other.example/v1" · local — takes effect on restart');
-  await command(ui, 'config get ai.baseUrl');
+  await command(ui, 'config get ai.providers.default.baseUrl');
   expect(lastRow(ui)).toContain('"other.example/v1" · local');
   await ui.press('F');
   await ui.type('hi');
@@ -117,7 +117,7 @@ test(':config set ai.baseUrl waits for a restart — the next request still goes
   await settle(20);
   expect(model.urls.length).toBeGreaterThan(0);
   for (const url of model.urls) expect(url).not.toContain('other.example');
-  saveConfigUnset('ai.baseUrl');
+  saveConfigUnset('ai.providers.default.baseUrl');
   ui.app.unmount();
 });
 

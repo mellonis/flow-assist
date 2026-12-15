@@ -263,13 +263,15 @@ describe('withModel', () => {
 });
 
 describe('the schema', () => {
-  test('takes the catalogue and the roles', () => {
-    const parsed = hostConfigSchema.parse({ ai: { models: { 'big-model': { contextWindow: 512_000 } }, roles: { fast: 'small-model' } } });
-    expect(parsed.ai?.models).toEqual({ 'big-model': { contextWindow: 512_000 } });
-    expect(parsed.ai?.roles).toEqual({ fast: 'small-model' });
+  test('takes the providers catalogue with its role marks', () => {
+    const providers = {
+      RWB: { default: true, models: { big: { role: 'default', contextWindow: 512_000 }, small: { role: 'fast' } } },
+    } as const;
+    const parsed = hostConfigSchema.parse({ ai: { providers } });
+    expect(parsed.ai?.providers).toEqual(providers);
   });
   test('refuses a window that is not a positive integer', () => {
-    expect(hostConfigSchema.safeParse({ ai: { models: { 'big-model': { contextWindow: 0 } } } }).success).toBe(false);
-    expect(hostConfigSchema.safeParse({ ai: { models: { 'big-model': { contextWindow: 1.5 } } } }).success).toBe(false);
+    expect(hostConfigSchema.safeParse({ ai: { providers: { RWB: { default: true, models: { big: { contextWindow: 0 } } } } } }).success).toBe(false);
+    expect(hostConfigSchema.safeParse({ ai: { providers: { RWB: { default: true, models: { big: { contextWindow: 1.5 } } } } } }).success).toBe(false);
   });
 });

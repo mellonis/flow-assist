@@ -79,13 +79,13 @@ test('yes applies the change to the running config — a key read at start waits
   external(local(), {});
   arm();
   const config = loadConfig();
-  external(local(), { shell: { autoRun: true }, ai: { baseUrl: 'http://other.example/v1' } });
+  external(local(), { shell: { autoRun: true }, ai: { providers: { one: { baseUrl: 'http://other.example/v1' } } } });
   const [change] = checkConfigFiles();
   const res = applyConfigChange(config, change!);
-  expect(res).toEqual({ applied: ['shell.autoRun'], restart: ['ai.baseUrl'] });
+  expect(res).toEqual({ applied: ['shell.autoRun'], restart: ['ai.providers.one.baseUrl'] });
   expect((config.shell as { autoRun?: boolean }).autoRun).toBe(true);
-  expect((config.ai as { baseUrl?: string } | undefined)?.baseUrl).toBeUndefined();
-  expect((loadConfig().ai as { baseUrl?: string }).baseUrl).toBe('http://other.example/v1');
+  expect((config.ai as { providers?: Record<string, unknown> } | undefined)?.providers).toBeUndefined();
+  expect((loadConfig().ai as { providers?: Record<string, { baseUrl?: string }> }).providers?.one?.baseUrl).toBe('http://other.example/v1');
   expect(checkConfigFiles()).toEqual([]);
 });
 

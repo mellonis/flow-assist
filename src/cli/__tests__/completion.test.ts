@@ -37,7 +37,7 @@ test('config get completes config keys from the data', () => {
 
 test('config set with --session still completes keys', () => {
   const out = completionCandidates(['config', 'set', '--session'], 'ai.', { config: {} });
-  expect(out).toContain('ai.model');
+  expect(out).toContain('ai.providers');
   for (const c of out) expect(c.startsWith('ai.')).toBe(true);
 });
 

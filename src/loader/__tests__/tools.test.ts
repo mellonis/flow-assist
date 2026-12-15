@@ -439,10 +439,10 @@ test('config_schema says what ai.autoCompact does, and the model may not set it'
 test('config_schema shows structure, defaults and set/unset — never a value', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'fa-cfgschema-'));
   const local = join(dir, 'config.local.json');
-  writeFileSync(local, JSON.stringify({ ai: { model: 'secret-model-name', baseUrl: 'https://llm.internal.example' }, user: { name: 'Ada Lovelace' } }));
+  writeFileSync(local, JSON.stringify({ ai: { providers: { one: { default: true, baseUrl: 'https://llm.internal.example', models: { m: { name: 'secret-model-name', role: 'default' } } } } }, user: { name: 'Ada Lovelace' } }));
   const reg = assembleToolRegistry({ plugins: [], config: {}, repo: { list: async () => [] } as any });
   const out = await reg.exec('config_schema', {}, { configLocalPath: local });
-  expect(out).toMatch(/- ai\.model: string — set/);
+  expect(out).toMatch(/- ai\.providers: object — set/);
   expect(out).toMatch(/- ai\.stream: true\|false — unset/);
   // An unset ai.toolResultMaxChars carries its active default, so the model can
   // explain the cap accurately instead of guessing.
@@ -455,7 +455,7 @@ test('config_schema shows structure, defaults and set/unset — never a value', 
   expect(out).toMatch(/config set <key> <value>/);
   // A subtree narrows the listing.
   const ai = await reg.exec('config_schema', { key: 'ai' }, { configLocalPath: local });
-  expect(ai).toMatch(/- ai\.model/);
+  expect(ai).toMatch(/- ai\.providers/);
   expect(ai).not.toMatch(/- cache/);
   // A leaf takes the note of its nearest parent: images are on, and it says how to stop them.
   expect(ai).toMatch(/- ai\.images\.enabled: true\|false — unset \(default: enabled: true — .*config set ai\.images\.enabled false/);

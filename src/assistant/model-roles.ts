@@ -120,7 +120,7 @@ export function modelRows(ai: unknown, scope?: string): ModelRow[] {
   const rows: ModelRow[] = [{
     name: RESET,
     model: null,
-    label: first ? `${RESET} (${displayNameOf(ai, first.provider!, first.id)} · ${providerNameOf(ai, first.provider!)})` : RESET,
+    label: first ? `${RESET} (${displayNameOf(ai, first.provider, first.id)} · ${providerNameOf(ai, first.provider)})` : RESET,
     window: modelWindow(ai, base),
   }];
   const pid = scope ?? markedDefaultId(ai);
@@ -186,8 +186,10 @@ export function markedDefaultId(ai: unknown): string | undefined {
 // The model a conversation without one of its own runs: the entry carrying
 // `role: 'default'` anywhere in the provider maps, first in key order. Nothing carrying
 // it means no first model — there is no fallback to a provider's first catalogue model:
-// no marked first model, no model id sent.
-export function firstModel(ai: unknown): { provider: string | undefined; id: string } | undefined {
+// no marked first model, no model id sent. The provider is a key of the map it was found
+// in, so it is always a string — empty only for a hand-written `providers` with an empty
+// id, which the schema refuses.
+export function firstModel(ai: unknown): { provider: string; id: string } | undefined {
   for (const [pid, raw] of Object.entries(providersOf(ai))) {
     for (const [mid, entry] of Object.entries(asRecord(asRecord(raw)?.models) ?? {})) {
       if (asRecord(entry)?.role === 'default') return { provider: pid, id: mid };
@@ -239,6 +241,12 @@ const readsAs: Record<string, (v: unknown) => boolean> = {
 };
 const reads = (field: string, v: unknown): boolean => (readsAs[field] ?? ((x: unknown) => x !== undefined))(v);
 
+// The fields the global `ai.<field>` rung answers: the two the schema carries there
+// (`ai.contextWindow`, `ai.maxTokens`). The rest — how far thinking runs, the shape it
+// rides the wire in, the effort level — live on the catalogue entry and the provider's
+// `base` alone, so their climb stops at the `base` rung.
+const GLOBAL_FIELDS = new Set(['contextWindow', 'maxTokens']);
+
 // The value a catalogue field resolves to for a model ref, and the rung it resolved
 // from: the model entry's own field, the provider's `base` field, the global
 // `ai.<field>` key, or nothing — the built-in rung, whose value is the caller's own
@@ -259,8 +267,17 @@ export function entryField(ai: unknown, ref: string | undefined, field: string):
     base = pe ? asRecord(pe.base) : undefined;
   }
   const inherited = !IDENTITY_FIELDS.has(field);
+  const global = inherited && GLOBAL_FIELDS.has(field);
   if (entry && reads(field, entry[field])) return { value: entry[field], rung: 'model' };
   if (inherited && base && reads(field, base[field])) return { value: base[field], rung: 'base' };
-  if (inherited && reads(field, asRecord(ai)?.[field])) return { value: asRecord(ai)?.[field], rung: 'ai' };
+  if (global && reads(field, asRecord(ai)?.[field])) return { value: asRecord(ai)?.[field], rung: 'ai' };
   return { value: undefined, rung: 'built-in' };
+}
+
+// Which rung of the catalogue ladder a field resolves from for a model ref — the model
+// entry's own, the provider's `base`, the global `ai.<field>` key (the fields that have
+// one), or the built-in the caller owns. The word `configSource` names for an unset
+// catalogue leaf. Pure: `config.ai` in, a rung out.
+export function ladderSource(ai: unknown, ref: string | undefined, field: string): CatalogRung {
+  return entryField(ai, ref, field).rung;
 }

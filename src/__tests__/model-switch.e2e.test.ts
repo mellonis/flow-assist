@@ -19,21 +19,29 @@ import { hostColour } from './helpers/palette';
 const realFetch = nativeFetch;
 afterEach(() => { globalThis.fetch = realFetch; resetSessionConfig(); });
 
-// A config the chooser has something to name: a base model, two roles and a catalogue.
-// `think-model` declares a thinking shape, so the picker has a second step for it.
+// A config the chooser has something to name: a provider with a catalogue whose entries
+// carry the role marks — the first model, a `fast` holder, a `deep` holder and the ids
+// no role names. The catalogue's key order is the panel's row order, so the roles come
+// first in it. `think-model` declares a thinking shape, so the picker has a second step
+// for it.
 const AI = {
-  baseUrl: 'http://scripted.model',
   toolLoading: 'all',
-  model: 'default-model',
   contextWindow: 300_000,
-  models: {
-    'default-model': { contextWindow: 262_000 },
-    'small-model': { contextWindow: 256_000 },
-    'big-model': { contextWindow: 512_000 },
-    'other-model': { contextWindow: 128_000 },
-    'think-model': { reasoning: 'effort', effort: 'medium', contextWindow: 200_000 },
+  providers: {
+    default: {
+      default: true,
+      wire: 'openai',
+      baseUrl: 'http://scripted.model',
+      tokenEnv: 'LLM_TOKEN',
+      models: {
+        'small-model': { role: 'fast', contextWindow: 256_000 },
+        'big-model': { role: 'deep', contextWindow: 512_000 },
+        'default-model': { role: 'default', contextWindow: 262_000 },
+        'other-model': { contextWindow: 128_000 },
+        'think-model': { reasoning: 'effort', effort: 'medium', contextWindow: 200_000 },
+      },
+    },
   },
-  roles: { fast: 'small-model', deep: 'big-model' },
 };
 
 type UI = Awaited<ReturnType<typeof bootApp>>;
@@ -70,9 +78,9 @@ const stateFile = async (dir: string) => {
   return { file, read: () => JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown> };
 };
 const boot = async (model: ScriptedModel, sessions?: string) => {
-  // A fresh copy per boot: `:config set --session ai.model …` is laid on the running
-  // config in place, and a shared object would leak one test's value into the next.
-  const ai = { ...AI, models: { ...AI.models }, roles: { ...AI.roles } };
+  // A fresh copy per boot: a `:config set` of this test's own must not leak one test's
+  // config into the next through the shared fixture object.
+  const ai = { ...AI, providers: { default: { ...AI.providers.default, models: { ...AI.providers.default.models } } } };
   const ui = await bootApp(model, 110, 30, undefined, { ai, ...(sessions ? { sessions: { dir: sessions } } : {}) });
   await ui.press('F');
   return ui;
@@ -113,7 +121,9 @@ test('/model deep names a role, says it once, and the next request carries its m
   model.script([{ text: 'one' }], [{ text: 'two' }]);
   const ui = await boot(model);
   await command(ui, '/model deep');
-  await noteOnce(ui, 'model: deep → big-model');
+  // The note names the choice as typed — the role word; the rows are named by catalogue
+  // id, so the role word has no row of its own to label it.
+  await noteOnce(ui, 'model: deep');
   expect(ui.backend.lastFrame).not.toContain('small-model');
   await ask(model, ui, 'which model is this?');
   expect(model.requests.at(-1)?.model).toBe('big-model');
@@ -128,15 +138,15 @@ test('/models rides with /model: the same set path and the same panel', async ()
   model.script([{ text: 'one' }]);
   const ui = await boot(model);
   await command(ui, '/models deep');
-  await noteOnce(ui, 'model: deep → big-model');
+  await noteOnce(ui, 'model: deep');
   // The bare `/models` opens the panel the bare `/model` does.
   await command(ui, '/models');
   await settleUntil(() => ui.backend.lastFrame.includes('Flow Assist · Model'));
   ui.app.unmount();
 });
 
-// The id a role maps to is an id the person may name: `modelChoice` takes any id of
-// `ai.models`, and the note names it as the catalogue does.
+// The id a role maps to is an id the person may name: `modelChoice` takes any id of the
+// catalogue, and the note names it as the catalogue does.
 test('an id a role maps to is a name too, and the session file keeps it', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'one' }], [{ text: 'two' }]);
@@ -169,25 +179,25 @@ test('a catalogue id no role maps to is a name of its own, and the session file 
   ui.app.unmount();
 });
 
-// `/model` alone opens the panel the config fills: the reset first, then the roles in the
-// order `ai.roles` names them, then the ids no role names — each with its window — and
+// `/model` alone opens the panel the config fills: the reset first, then the scope
+// catalogue in its key order — the role holders among them, each with its window — and
 // the row the session runs marked. It sends nothing and changes nothing.
 test('/model opens the panel: default, the roles and the ids, each with its window', async () => {
   const model = new ScriptedModel();
   const ui = await boot(model);
   await openModelPanel(ui);
   const at = (t: string) => rowAt(ui, t);
-  expect(at('default (default-model)')).toBeGreaterThan(-1);
-  expect(at('default (default-model)')).toBeLessThan(at('fast → small-model'));
-  expect(at('fast → small-model')).toBeLessThan(at('deep → big-model'));
-  expect(at('deep → big-model')).toBeLessThan(at('other-model')); // an id no role names
-  expect(panelRows(ui)[at('default (default-model)')]).toContain('262k');
-  expect(panelRows(ui)[at('fast → small-model')]).toContain('256k');
-  expect(panelRows(ui)[at('deep → big-model')]).toContain('512k');
+  expect(at('default (default-model · default)')).toBeGreaterThan(-1);
+  expect(at('default (default-model · default)')).toBeLessThan(at('small-model · fast'));
+  expect(at('small-model · fast')).toBeLessThan(at('big-model · deep'));
+  expect(at('big-model · deep')).toBeLessThan(at('other-model')); // an id no role names
+  expect(panelRows(ui)[at('default (default-model · default)')]).toContain('262k');
+  expect(panelRows(ui)[at('small-model · fast')]).toContain('256k');
+  expect(panelRows(ui)[at('big-model · deep')]).toContain('512k');
   expect(panelRows(ui)[at('other-model')]).toContain('128k');
-  // The mark: the session runs ai.model, so the reset's row is the choice it is on — its
-  // window in the panel's `ok` tone, the others dim.
-  expect(detailFg(ui, 'default (default-model)', '262k')).toBe(hostColour('dark', 'chat', 'ok'));
+  // The mark: the session names no model of its own, so the reset's row is the choice it
+  // is on — its window in the panel's `ok` tone, the others dim.
+  expect(detailFg(ui, 'default (default-model · default)', '262k')).toBe(hostColour('dark', 'chat', 'ok'));
   expect(detailFg(ui, 'other-model', '128k')).not.toBe('green');
   await ui.press('escape');
   await settle();
@@ -205,10 +215,11 @@ test('return on a row sets it as /model <name> does, and closes the panel', asyn
   const ui = await boot(model, dir);
   await ask(model, ui, 'first');
   await openModelPanel(ui);
-  await press(ui, { name: 'down' }); // fast → small-model
-  await press(ui, { name: 'down' }); // deep → big-model
+  await press(ui, { name: 'down' }); // small-model · fast
+  await press(ui, { name: 'down' }); // big-model · deep
   await ui.press('return');
-  await noteOnce(ui, 'model: deep → big-model');
+  // The panel's return takes the row's own name — the catalogue id — so the note names it.
+  await noteOnce(ui, 'model: big-model');
   expect(ui.backend.lastFrame).not.toContain('Flow Assist · Model');
   expect((await stateFile(dir)).read().model).toBe('big-model');
   await ask(model, ui, 'second');
@@ -244,8 +255,8 @@ test('a mapped id marks the role\'s row in the panel', async () => {
   await command(ui, '/model big-model');
   await noteOnce(ui, 'model: big-model');
   await openModelPanel(ui);
-  expect(detailFg(ui, 'deep → big-model', '512k')).toBe(hostColour('dark', 'chat', 'ok'));
-  expect(detailFg(ui, 'default (default-model)', '262k')).not.toBe('green');
+  expect(detailFg(ui, 'big-model · deep', '512k')).toBe(hostColour('dark', 'chat', 'ok'));
+  expect(detailFg(ui, 'default (default-model · default)', '262k')).not.toBe('green');
   await ui.press('escape');
   await settle();
   ui.app.unmount();
@@ -257,12 +268,12 @@ test('the frame\'s title names the model the conversation runs, cut to one row',
   const ui = await boot(model);
   expect(ui.backend.lastFrame).toContain('ƒ Flow Assist (default-model)');
   await command(ui, '/model deep');
-  await noteOnce(ui, 'model: deep → big-model');
+  await noteOnce(ui, 'model: deep');
   expect(ui.backend.lastFrame).toContain('ƒ Flow Assist (big-model)');
   ui.app.unmount();
   // A name too long for the frame is cut on the border, never wrapped onto a row of its own.
   const long = 'model-with-a-name-far-too-long-to-fit-any-frame-this-host-ever-draws-for-a-person-to-read';
-  const ai = { ...AI, models: { ...AI.models, [long]: { contextWindow: 1000 } } };
+  const ai = { ...AI, providers: { default: { ...AI.providers.default, models: { ...AI.providers.default.models, [long]: { contextWindow: 1000 } } } } };
   const narrow = await bootApp(new ScriptedModel(), 100, 30, undefined, { ai });
   await narrow.press('F');
   await command(narrow, `/model ${long}`);
@@ -277,8 +288,8 @@ test('the frame\'s title names the model the conversation runs, cut to one row',
 });
 
 // The reset is a CLEAR, not a pin: `default` leaves the session with no model of its own,
-// so the conversation follows ai.model — `config set ai.model` included.
-test('/model default clears the session\'s own model, and the next request follows ai.model', async () => {
+// so the conversation runs what the config resolves — the first model.
+test('/model default clears the session\'s own model, and the next request follows the config\'s first model', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'one' }], [{ text: 'two' }], [{ text: 'three' }]);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-model-e2e-'));
@@ -287,22 +298,23 @@ test('/model default clears the session\'s own model, and the next request follo
   await command(ui, '/model deep');
   expect(model.requests).toHaveLength(1); // a switch sends nothing
   await command(ui, '/model default');
-  await noteOnce(ui, 'model: default (default-model)');
+  await noteOnce(ui, 'model: default (default-model · default)');
   const state = await stateFile(dir);
   expect(Object.hasOwn(state.read(), 'model')).toBe(false);
   await ask(model, ui, 'second');
   expect(model.requests.at(-1)?.model).toBe('default-model');
-  // Nothing is pinned: a later change of ai.model is what this session runs. The chat
-  // goes away first, so `:` is the host's line and not a character in the field.
+  // Nothing is pinned, and the config's first model sits on the restart-gated node: a
+  // providers set says so, and the request this session sends next still carries the
+  // first model this start resolved.
   await press(ui, CTRL_RIGHT_BRACKET);
   await ui.press(':');
-  await ui.type('config set --session ai.model big-model');
+  await ui.type('config set --session ai.providers.default.models.other-model.contextWindow 4096');
   await ui.press('return');
   await settle();
-  expect(ui.backend.lastFrame).toContain('"big-model" · session');
+  expect(ui.backend.lastFrame).toContain('takes effect on restart');
   await ui.press('F');
   await ask(model, ui, 'third');
-  expect(model.requests.at(-1)?.model).toBe('big-model');
+  expect(model.requests.at(-1)?.model).toBe('default-model');
   ui.app.unmount();
 });
 
@@ -336,7 +348,7 @@ test('a switch while an answer streams leaves the running turn on its model, the
   await settleUntil(() => model.held && ui.backend.lastFrame.includes('Started'));
   expect(model.requests).toHaveLength(1);
   await command(ui, '/model deep');
-  await noteOnce(ui, 'model: deep → big-model');
+  await noteOnce(ui, 'model: deep');
   expect(model.requests[0]?.model).toBe('default-model');
   model.release();
   await settleUntil(() => ui.backend.lastFrame.includes('Started and finished.'));
@@ -355,9 +367,9 @@ test('the model picker follows the model pick with the effort panel, and both no
   model.script([{ text: 'one' }]);
   const ui = await boot(model);
   await openModelPanel(ui);
-  await press(ui, { name: 'down' }); // fast → small-model
-  await press(ui, { name: 'down' }); // deep → big-model
-  await press(ui, { name: 'down' }); // default-model (an id no role names)
+  await press(ui, { name: 'down' }); // small-model · fast
+  await press(ui, { name: 'down' }); // big-model · deep
+  await press(ui, { name: 'down' }); // default-model (the first model)
   await press(ui, { name: 'down' }); // other-model
   await press(ui, { name: 'down' }); // think-model
   await ui.press('return');
@@ -404,7 +416,7 @@ test('/model <name> typed takes the effort default silently, one note', async ()
 // one marked (the model pick reset the session to the model's own).
 test('a shape model with no default level is asked for its effort too', async () => {
   const model = new ScriptedModel();
-  const ai = { ...AI, models: { ...AI.models, 'shape-model': { reasoning: 'toggle', contextWindow: 150_000 } } };
+  const ai = { ...AI, providers: { default: { ...AI.providers.default, models: { ...AI.providers.default.models, 'shape-model': { reasoning: 'toggle', contextWindow: 150_000 } } } } };
   const ui = await bootApp(model, 110, 30, undefined, { ai });
   await ui.press('F');
   await settle();
