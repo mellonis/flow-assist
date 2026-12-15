@@ -545,7 +545,7 @@ export function realChatRound(messages: ChatMessage[], o: RoundOpts): Promise<Ch
   return withRetry(o, (callbacks) => openAiRound(messages, { ...o, ...callbacks }));
 }
 
-type RawOpenAiUsage = {
+export type RawOpenAiUsage = {
   prompt_tokens?: number;
   completion_tokens?: number;
   prompt_tokens_details?: { cached_tokens?: number; created_cache_tokens?: number } | null;
