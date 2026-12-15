@@ -210,6 +210,19 @@ test('a legal providers set passes the whole-subtree check and lands', () => {
   expect(configValue(live, 'ai.providers.one.models.b.contextWindow')).toBe(4096);
 });
 
+// A set of a whole subtree waits with it: a value whose descendants carry the restart
+// mark is never laid on the running app, exactly like a set of the marked leaf itself.
+test('a whole-ai set carrying providers waits for a restart; one without a marked subtree is live', () => {
+  const file = tempLocal();
+  const live = loadConfig({ localPath: file });
+  const res = setConfigValue(live, 'ai', { providers: { one: markedProvider('one') } }, { scope: 'session', filePath: file });
+  expect(res).toMatchObject({ ok: true, restart: true });
+  expect(getDeep(live, 'ai')).toBeUndefined();
+  const plain = setConfigValue(live, 'ai', { maxTokens: 4096 }, { scope: 'session', filePath: file });
+  expect(plain).toMatchObject({ ok: true, restart: false });
+  expect(getDeep(live, 'ai.maxTokens')).toBe(4096);
+});
+
 test('a value that names another variable brings its value into the secrets at once', async () => {
   const { activeSecrets, redactSecrets, setActiveSecrets, setSecretsEnv } = await import('../../assistant/secrets.ts');
   const { restoreSecretsEnv } = await import('../../__tests__/helpers/scripted.ts');

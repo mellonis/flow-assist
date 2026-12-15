@@ -148,6 +148,39 @@ test('a plugin\'s own setConfig is the host\'s write: accepted, never asked abou
   expect((loadConfig().plugins as { srv?: { flag?: boolean } }).srv?.flag).toBe(true);
 });
 
+test('a change that would land an incoherent providers map is never asked — the refusal is said instead', async () => {
+  fs.mkdirSync(hostStateDir(), { recursive: true });
+  fs.rmSync(acceptedConfigPath(), { force: true });
+  fs.writeFileSync(local(), '{}');
+  loadConfig();
+  guardConfigFiles();
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-guard-root-')));
+  const model = new ScriptedModel();
+  const incoherent = { ai: { providers: { a: { default: true }, b: { default: true } } } };
+  const edit = `printf '%s' '${JSON.stringify(incoherent)}' > '${local()}'`;
+  model.script(
+    [{ tool: 'run_command', args: { command: edit } }],
+    [{ text: 'Rewrote.' }],
+  );
+  const ui = await bootApp(model, 120, 34, undefined, { shell: { roots: [root] } });
+  await ui.press('F');
+  await ui.type('rewrite the settings');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('Confirm write'));
+  await ui.press('y');
+  await settleUntil(() => ui.backend.lastFrame.includes('was not applied'));
+  // No y/n for a file the host cannot take: the refusal line is said, once.
+  expect(ui.backend.lastFrame).not.toContain('apply? (y/n)');
+  expect(ui.backend.lastFrame).toContain('config.local.json was not applied — config: ai.providers marks 2 defaults (a, b) — exactly one');
+  // The accepted settings stay, and the file is left as it is on disk. (The rig's own
+  // scripted provider rides the app's config; the file's providers never land.)
+  const providers = (ui.config.ai as { providers?: Record<string, unknown> } | undefined)?.providers;
+  expect(Object.keys(providers ?? {})).toEqual(['default']);
+  expect(JSON.parse(fs.readFileSync(local(), 'utf8'))).toEqual(incoherent);
+  await settle(5);
+  expect(checkConfigFiles()).toEqual([]);
+});
+
 test('the host\'s own write in another process is not asked about, and no answer can revert it', async () => {
   fs.mkdirSync(hostStateDir(), { recursive: true });
   fs.rmSync(acceptedConfigPath(), { force: true });

@@ -6,7 +6,7 @@ import { appliesOnRestart, hostConfigSchema, isLeashKey, modelMaySave, modelMayS
 import { llmOpts } from '../assistant/llm-endpoint.js';
 import { redactSecrets, refreshSecrets } from '../assistant/secrets.js';
 import { hostSurfaceKeys, undrawnThemeKey, type SurfaceKeys } from '../playback/palette-config.js';
-import { ladderSource } from '../assistant/model-roles.js';
+import { ladderSource, markedDefaultId } from '../assistant/model-roles.js';
 
 // Config files live outside the repo, under the user's home config dir (or the
 // XDG override). config.json is the committed/default base; config.local.json
@@ -97,10 +97,6 @@ let SESSION = new Map<string, unknown>();
 export function resetSessionConfig(): void {
   SESSION = new Map();
 }
-
-// Where a value comes from, for `config get`: the session, config.local.json,
-// config.json, or neither (the consumer's own default).
-export type ConfigSource = 'session' | 'local' | 'config' | 'default';
 
 // The two files as `loadConfig()` read them, kept per loaded object, so `config get`
 // names a value's source without reading the files a second time. Clones: nothing
@@ -197,6 +193,10 @@ export interface ConfigChange {
   size: number;
   content: Record<string, unknown> | null;
   raw: string | null;
+  // Set when the change would land an `ai` subtree the schema's invariants refuse: the
+  // person is never asked to confirm it — the readable issue is said instead, and the
+  // accepted settings stay (src/assistant/conversation-turn.ts, `askConfigChanges`).
+  refused?: string;
 }
 
 const hashOf = (text: string | null): string => (text === null ? 'missing' : crypto.createHash('sha256').update(text).digest('hex'));
@@ -315,7 +315,11 @@ function checkFile(p: string): ConfigChange | null {
   if (other.length > OTHER_LINES) lines.push(`+${other.length - OTHER_LINES} more keys`);
   if (raw !== null && content === null) lines.push('the file does not hold a JSON object — applied, it reads as empty');
   if (!keys.length && !lines.length) { SEEN.set(p, { ...st, hash, content }); PENDING.delete(p); return null; }
-  const change: ConfigChange = { file: path.basename(p) as ConfigChange['file'], path: p, keys, lines, hash, ...st, content, raw };
+  // An `ai` subtree that would land incoherent is refused before the ask: the person is
+  // never asked to confirm a map the host cannot run. The readable issue rides the
+  // change; the ask site says it once and keeps the change off until the file changes.
+  const refused = aiSubtreeCheck(postWriteView(path.basename(p) as ConfigChange['file'], content));
+  const change: ConfigChange = { file: path.basename(p) as ConfigChange['file'], path: p, keys, lines, hash, ...st, content, raw, ...(refused ? { refused } : {}) };
   PENDING.set(p, change);
   return change;
 }
@@ -329,11 +333,21 @@ export function checkConfigFiles(): ConfigChange[] {
 
 // Yes: the change is accepted and laid on `config` — the running app's — key by key,
 // but a key read at start (`appliesOnRestart`) waits for the restart. Returns which.
+// An `ai` subtree the invariants refuse is never laid on the running config, whatever
+// the accepted record says: the whole apply is refused with the readable issue and the
+// change is kept off until the file changes again.
 export function applyConfigChange(
   config: Record<string, unknown>,
   change: ConfigChange,
   opts: { rootSchema?: unknown; pluginConfigs?: Record<string, unknown> } = {},
-): { applied: string[]; restart: string[] } {
+): { applied: string[]; restart: string[]; refused?: string } {
+  const merged = postWriteView(change.file, change.content);
+  const refused = aiSubtreeCheck(merged);
+  if (refused) {
+    PENDING.delete(change.path);
+    DECLINED.set(change.path, { mtimeMs: change.mtimeMs, size: change.size, hash: change.hash });
+    return { applied: [], restart: [], refused };
+  }
   SEEN.set(change.path, { mtimeMs: change.mtimeMs, size: change.size, hash: change.hash, content: change.content });
   recordAccepted(change.path, { hash: change.hash, content: change.content });
   PENDING.delete(change.path);
@@ -343,8 +357,6 @@ export function applyConfigChange(
     if (change.file === 'config.json') layers.base = structuredClone(change.content ?? {});
     else layers.local = structuredClone(change.content ?? {});
   }
-  const merged = deepMerge(structuredClone(SEEN.get(configPath())?.content ?? {}), structuredClone(SEEN.get(configLocalPath())?.content ?? {}));
-  for (const [k, v] of SESSION) setDeep(merged, k, structuredClone(v));
   const applied: string[] = [];
   const restart: string[] = [];
   for (const key of change.keys) {
@@ -377,6 +389,15 @@ export function declineConfigChange(change: ConfigChange): string | null {
     DECLINED.set(change.path, { mtimeMs: change.mtimeMs, size: change.size, hash: change.hash });
   }
   return kept;
+}
+
+// A change the guard refuses (an incoherent `ai` subtree) is said once and then kept
+// off until the file changes again — the state a person's "no" leaves, without touching
+// the file: the accepted settings keep being served, and the start gate names the same
+// issues for as long as the file stands.
+export function dismissConfigChange(change: ConfigChange): void {
+  PENDING.delete(change.path);
+  DECLINED.set(change.path, { mtimeMs: change.mtimeMs, size: change.size, hash: change.hash });
 }
 
 // The start's own word on a settings file that changed since it was last accepted,
@@ -603,10 +624,44 @@ function aiSubtreeRefusal(issue: { path: PropertyKey[]; message: string; code: s
 // that single key cannot see — the invariants over `ai.providers` as a whole (one
 // `default: true`, one role carrier each), which a set or an unset of one leaf completes
 // or breaks. Returns the first issue's refusal, or null when the subtree holds.
-function aiSubtreeCheck(post: Record<string, unknown>): string | null {
+export function aiSubtreeCheck(post: Record<string, unknown>): string | null {
   const res = hostConfigSchema.shape.ai.safeParse(getDeep(post, 'ai'));
   if (res.success) return null;
   return aiSubtreeRefusal(res.error.issues[0]!);
+}
+
+// What the files and the session would hold once `content` landed in `file`: the merged
+// view an apply lays keys from, and the view the providers invariants are checked over
+// before anything is asked or applied. The file the content lands in contributes it in
+// full; the other one contributes what the host last saw of it.
+function postWriteView(file: ConfigChange['file'], content: Record<string, unknown> | null): Record<string, unknown> {
+  const base = (file === 'config.json' ? content : SEEN.get(configPath())?.content) ?? {};
+  const local = (file === 'config.local.json' ? content : SEEN.get(configLocalPath())?.content) ?? {};
+  const merged = deepMerge(structuredClone(base), structuredClone(local));
+  for (const [k, v] of SESSION) setDeep(merged, k, structuredClone(v));
+  return merged;
+}
+
+// Whether the value written at `key` carries a node marked `appliesOnRestart` somewhere
+// under it: a set of a whole subtree (`config set ai '{…}'` with `providers` inside)
+// waits for the next start exactly like a set of the marked leaf itself — the marked
+// node's consumer reads it when the app starts, whatever key carried it in. The key's
+// own ancestors are `configMarks`' half; this is the descendants'.
+function subtreeRestarts(rootSchema: any, key: string, value: unknown, pluginConfigs?: Record<string, unknown>): boolean {
+  const walk = (node: any, v: unknown): boolean => {
+    if (!node) return false;
+    if (layersOfNode(node).some((l) => appliesOnRestart.has(l))) return true;
+    if (!isPlain(v)) return false;
+    const cur = unwrapNode(node);
+    if (cur?.shape) {
+      const extra = cur.def?.catchall;
+      const catchall = extra && extra.type !== 'unknown' && extra.type !== 'never' ? extra : undefined;
+      return Object.entries(v).some(([k, child]) => walk(cur.shape[k] ?? catchall, child));
+    }
+    if (cur?.type === 'record') return Object.values(v).some((child) => walk(unwrapNode(cur.valueType), child));
+    return false;
+  };
+  return walk(configSchemaAt(rootSchema, key, pluginConfigs), value);
 }
 
 // The one way a value is set — `config set` in the CLI, `:config set` in the app and
@@ -644,7 +699,8 @@ export function setConfigValue(
     for (const k of [...SESSION.keys()]) if (k === key || k.startsWith(`${key}.`)) SESSION.delete(k);
     setDeep(layersOf(config).local, key, structuredClone(check.value));
   }
-  const restart = configMarks(opts.rootSchema ?? hostConfigSchema, key, opts.pluginConfigs).restart;
+  const restart = configMarks(opts.rootSchema ?? hostConfigSchema, key, opts.pluginConfigs).restart
+    || subtreeRestarts(opts.rootSchema ?? hostConfigSchema, key, check.value, opts.pluginConfigs);
   if (!restart) setDeep(config, key, structuredClone(check.value));
   // A value may name another variable (`${VAR}`, `ai.tokenEnv`): the secrets follow.
   refreshSecrets(configValueView(config));
@@ -1026,13 +1082,20 @@ export function saveConfigUnset(key: string, filePath: string = configLocalWrite
   }
 }
 
-// Startup config warnings (human-readable, non-fatal). Two layers: (1) the loaded
-// config fails the host schema (all base fields are optional, so this only catches a
-// malformed value — e.g. ai.baseUrl set to a number or an unexpected shape); (2) the
-// LLM endpoint precondition — baseUrl + model + a token are required for chat/prompt,
-// but NOT for the `config`/`plugins` subcommands. The host is tracker-agnostic, so a
-// partial config still lets the non-LLM subcommands work; the caller prints these to
-// stderr and continues. Returns an empty array when the config looks usable.
+// The start gate: refusal lines only — what keeps chat/prompt from starting (`main`'s
+// `gateLlmConfig`). Three layers, in the order they are said: (1) the loaded config
+// fails the host schema — all base fields are optional, so this catches a malformed
+// value, and the providers invariants with it; (2) a config carrying a flat key the
+// schema does not have — the parse reads it as absent, so this line is the whole
+// migration message: the keys and where they go; (3) the default tier — the endpoint
+// the app runs on — missing its base URL or its token. The model id is not a gate
+// condition: the design's unset-first-model floor sends no model id and the endpoint's
+// own default answers. A NON-default provider's missing endpoint is never a refusal:
+// it is one note in `llmConfigNotes` (src/assistant/llm-endpoint.ts), so a person
+// whose secondary token is not exported still starts on the default. The host is
+// tracker-agnostic, so a partial config still lets the non-LLM subcommands work; the
+// caller prints these to stderr and refuses to start. Returns an empty array when the
+// config looks usable.
 export function configWarnings(config: Record<string, unknown>): string[] {
   const out: string[] = [];
   // `theme` is not checked here: what of a hand-edited palette the host cannot take is
@@ -1045,13 +1108,24 @@ export function configWarnings(config: Record<string, unknown>): string[] {
       out.push(`config: ${issue.path.join('.')} — ${issue.message}`);
     }
   }
-  // Resolved as every caller resolves it (`llmOpts`): with ai.provider "anthropic"
-  // the base URL and the token variable have defaults of their own.
+  // A flat key (`provider`, `baseUrl`, `tokenEnv`, `model`, `models`, `roles`) is no key
+  // the schema carries, and a parse reads it as absent: a file that holds one starts on
+  // the no-provider floor, and this line is the whole migration message — the keys, and
+  // where they go (`ai.model`'s id becomes the `role: 'default'` entry of
+  // `ai.providers.default`).
+  const FLAT_KEYS = ['provider', 'baseUrl', 'tokenEnv', 'model', 'models', 'roles'];
+  const ai = isPlain(config.ai) ? config.ai : {};
+  if (FLAT_KEYS.some((k) => k in ai)) {
+    out.push('config: ai.provider/ai.baseUrl/ai.tokenEnv/ai.model/ai.models/ai.roles are gone — move them to ai.providers.default (docs/config.md)');
+  }
+  // The default tier: resolved as every caller resolves it (`llmOpts` — with an
+  // `anthropic` wire the base URL and the token variable have defaults of their own).
+  // No providers at all resolves to the same line, naming ai.providers.default.
   const llm = llmOpts(config.ai);
-  if (!llm.baseUrl || !llm.model || !llm.token) {
+  if (!llm.baseUrl || !llm.token) {
     out.push(
-      'config: LLM not fully configured — set ai.baseUrl, ai.model and the token env ' +
-      `(ai.tokenEnv, default ${llm.tokenEnv}); chat/prompt need all three, config/plugins do not.`,
+      `config: the default provider (ai.providers.${markedDefaultId(ai) ?? 'default'}) is not fully configured — set its baseUrl and the token env ` +
+      `(tokenEnv, default ${llm.tokenEnv}); chat/prompt need both`,
     );
   }
   return out;

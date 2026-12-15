@@ -1033,16 +1033,16 @@ export async function runPipeline(args: string[], io: ConfigIo = consoleIo, deps
 }
 
 // ─── LLM config gate ──────────────────────────────────────────────────────────
-// Hard gate for LLM-facing subcommands (interactive TUI, one-shot prompt): if the
-// config is invalid or the LLM is not fully configured, print every warning and
-// refuse to start (exit 1). A soft warning alone would let the TUI boot, render,
-// and only fail mid-chat — the user prefers to fail fast at startup. `config` and
-// `plugins` subcommands do NOT need the LLM, so they are never gated here.
+// Hard gate for LLM-facing subcommands (interactive TUI, one-shot prompt, serve): if
+// the config is invalid or the default provider is not fully configured, print every
+// refusal line and refuse to start (exit 1). A soft warning alone would let the TUI
+// boot, render, and only fail mid-chat — the user prefers to fail fast at startup.
+// `config` and `plugins` subcommands do NOT need the LLM, so they are never gated here.
 function gateLlmConfig(config: Record<string, unknown>): void {
   const warnings = configWarnings(config);
   if (!warnings.length) return;
   for (const w of warnings) console.error(w);
-  console.error('config: refusing to start — set the config above (e.g. `config set ai.baseUrl <url>`), then retry.');
+  console.error('config: refusing to start — set the config above, then retry.');
   process.exit(1);
 }
 
@@ -1271,7 +1271,7 @@ function printConfigHelp(): void {
       '  config migrate-theme        Move the old flat theme and each plugin\'s colors into theme.dark',
       '  config help                 Show this help',
       '',
-      'Example keys: ai.model, ai.baseUrl, cache.enabled, debug.logTools, memory.file',
+      'Example keys: ai.maxTokens, ai.providers.default.baseUrl, cache.enabled, debug.logTools, memory.file',
     ].join('\n'),
   );
 }

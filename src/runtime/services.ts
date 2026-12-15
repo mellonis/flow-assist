@@ -94,7 +94,7 @@ export interface HostServices {
   // running config, `decline` keeps it off until restart. Bound by `renderApp`.
   configChanges?: {
     check: () => import('../config/load.js').ConfigChange[];
-    apply: (change: import('../config/load.js').ConfigChange) => { applied: string[]; restart: string[] };
+    apply: (change: import('../config/load.js').ConfigChange) => { applied: string[]; restart: string[]; refused?: string };
     decline: (change: import('../config/load.js').ConfigChange) => string | null;
   };
   showMessage: (msg: string) => void;

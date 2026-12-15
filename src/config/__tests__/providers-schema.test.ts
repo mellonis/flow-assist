@@ -46,6 +46,11 @@ describe('the exactly-one default mark', () => {
   test('a provider id with a slash is refused', () => {
     expect(providers({ 'a/b': marked('a/b') }).success).toBe(false);
   });
+  test('a provider id with a dot is refused — a dotted id is unaddressable through the dot-key config CLI', () => {
+    const res = providers({ 'a.b': marked('a.b') });
+    expect(res.success).toBe(false);
+    expect(res.success ? [] : res.error.issues.map((i) => i.message)).toContain('a provider id is a plain word — no "." or "/" in it');
+  });
 });
 
 describe('the role marks', () => {

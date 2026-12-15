@@ -39,7 +39,7 @@ import { findSkills, type FoundSkills } from './skill-find.js';
 import { skillsBlock, withLoadedSkills } from './skill-model.js';
 import { SKILL_TOOL } from './skill-file.js';
 import { absentGroupsNote, agentAutoMode, agentRef, agentToolGroups, maxAutoOf } from './agent-start.js';
-import { RESTART_NOTE, type ConfigChange } from '../config/load.js';
+import { dismissConfigChange, RESTART_NOTE, type ConfigChange } from '../config/load.js';
 import { keyGlyph } from '../playback/keys.js';
 import { answerAt, frameItem, frameNonce, frameSteered, SIBLING_SEND_MAX, type ChatMsg, type ChildControl, type ChildSpec, type ConversationKind, type InboxItem, type OutcomeInput, type PendingConfirm, type Queued, type SendOptions } from './conversation-types.js';
 import type { Conversation } from './conversation.js';
@@ -1609,7 +1609,7 @@ export function askConfigChanges(c: Conversation): Promise<void> {
     return cur && cur !== c ? cur.askConfigChanges() : Promise.resolve();
   }
   if (c.configAsk) return c.configAsk;
-  const svc = (c.deps.services() as { configChanges?: { check(): ConfigChange[]; apply(ch: ConfigChange): { applied: string[]; restart: string[] }; decline(ch: ConfigChange): string | null } }).configChanges;
+  const svc = (c.deps.services() as { configChanges?: { check(): ConfigChange[]; apply(ch: ConfigChange): { applied: string[]; restart: string[]; refused?: string }; decline(ch: ConfigChange): string | null } }).configChanges;
   if (!svc || c.confirm || c.question) return Promise.resolve();
   // The guard is the process's, the y/n a conversation's: a change another open
   // conversation is asking about is left to it (AGENTS.md (Secrets — the rules)).
@@ -1624,6 +1624,14 @@ export function askConfigChanges(c: Conversation): Promise<void> {
       const asker = asking.get(change.path);
       if (asker && asker !== c && !asker.closed) continue;
       if (!svc.check().some((x) => x.path === change.path && x.hash === change.hash)) continue;
+      // A change that would land an `ai` subtree the invariants refuse is never asked
+      // about: the readable issue is said once and the change is kept off until the
+      // file changes again (src/config/load.ts, the guard).
+      if (change.refused) {
+        c.pushNote(`${change.file} was not applied — ${change.refused}. The accepted settings stay; the file is left as it is on disk.`);
+        dismissConfigChange(change);
+        continue;
+      }
       asking.set(change.path, c);
       const answer = await new Promise<boolean | null>((resolve) => {
         c.confirm = { name: 'config', args: '', resolve: (ok, by = 'person') => resolve(by === 'person' ? ok : null) };
@@ -1647,6 +1655,12 @@ export function askConfigChanges(c: Conversation): Promise<void> {
       }
       if (answer) {
         const r = svc.apply(change);
+        // The guard's own backstop: an incoherent subtree that reached the apply (the
+        // files moved between the ask and the yes) is refused whole, nothing applied.
+        if (r.refused) {
+          c.pushNote(`${change.file} was not applied — ${r.refused}. The accepted settings stay; the file is left as it is on disk.`);
+          continue;
+        }
         c.pushNote(`Applied ${change.file}: ${[...r.applied, ...r.restart.map((k) => `${k} (${RESTART_NOTE})`)].join(', ')}.`);
       } else {
         const kept = svc.decline(change);

@@ -104,8 +104,9 @@ test('a lock held by a live pid that is not this program is not running — the 
   const stand = spawn('/bin/sh', ['-c', 'sleep 30'], { stdio: 'ignore', detached: true });
   children.push(stand);
   fs.writeFileSync(lockFile(dir), JSON.stringify({ pid: stand.pid!, host: os.hostname(), token: 'detach-test', at: new Date().toISOString() }));
-  // A model is configured, so the child's refusal — not a missing model — is what the log says.
-  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ ai: { baseUrl: 'http://127.0.0.1:1', model: 'scripted' } }));
+  // A model is configured, so the child's refusal — not a missing model — is what the
+  // log says: one provider record, marked, its token in the child's env below.
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://127.0.0.1:1', tokenEnv: 'LLM_TOKEN' } } } }));
   const env = { ...process.env, NODE_ENV: 'production', XDG_CONFIG_HOME: stateHome, LLM_TOKEN: 'sk-detach-not-this-program-1234' };
 
   // The real raise: the classification falls through to the spawn, and `serve`'s own lock

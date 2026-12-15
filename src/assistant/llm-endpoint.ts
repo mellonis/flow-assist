@@ -14,7 +14,7 @@
 // a bearer token) or Anthropic's own Messages API (./anthropic.ts).
 
 import { RETRIES_DEFAULT, RETRY_DELAY_DEFAULT, SILENCE_BETWEEN_DEFAULT, SILENCE_FIRST_DEFAULT, type SilenceOpts } from './llm-retry.js';
-import { baseModel, entryField, firstModel, markedDefaultId, modelWindow, providerEntry, providersOf, resolveRef, roleModel } from './model-roles.js';
+import { baseModel, entryField, firstModel, ladderSource, markedDefaultId, modelWindow, providerEntry, providersOf, resolveRef, roleModel } from './model-roles.js';
 
 // The named-provider resolvers live in ./model-roles.ts (the catalogue ladder reads
 // them there); they are re-exported from here because the endpoint is where a caller
@@ -125,7 +125,7 @@ export function thinkingCapFor(ai: unknown, opts: { model?: string } = {}): numb
 // one (./thinking.ts). `ai.language` and `ai.assistantLanguage` keep their schema place
 // but steer nothing; either one set is named once, so an upgrade never flips the reply
 // language silently.
-export function llmConfigNotes(ai: unknown): string[] {
+export function llmConfigNotes(ai: unknown, env: Record<string, string | undefined> = process.env): string[] {
   const notes: string[] = [];
   const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
   const staleLanguage = [
@@ -156,28 +156,62 @@ export function llmConfigNotes(ai: unknown): string[] {
       notes.push(`ai.providers.${id}.wire "${String(entry.wire)}" is not one this host knows — read as an OpenAI-compatible API; the other one is "anthropic"`);
     }
   }
+  // A provider that is not the marked default and misses its endpoint is one note: the
+  // gate refuses only on the default tier, and a secondary endpoint a token has not
+  // reached yet must never keep the app from starting on the default. The marked
+  // default's own failure is the gate's line, never said twice here.
+  const marked = markedDefaultId(a);
+  for (const [id, raw] of Object.entries(providersOf(a))) {
+    if (id === marked) continue;
+    const entry = recordOf(raw);
+    if (!entry) continue;
+    const { tokenEnv, baseUrl } = endpointOf(entry);
+    if (baseUrl && env[tokenEnv]) continue;
+    notes.push(`ai.providers.${id} is not fully configured — set its baseUrl and the token env (tokenEnv, default ${tokenEnv}); a conversation that names it needs both`);
+  }
   // The Anthropic wire's thinking budget, checked against every ceiling the config can
   // resolve it under: the resolution the callers run, then each anthropic-wire entry's
-  // own first model. Said once per ceiling.
-  const budgetNote = (o: LlmOpts): string | undefined => {
+  // own first model. Said once per ceiling. The advice names the key whose value set
+  // the ceiling — the catalogue leaf the ladder resolved it from (the model entry's own,
+  // else the provider's `base`), else the global lever.
+  const budgetNote = (o: LlmOpts, ref: string | undefined): string | undefined => {
     const budget = o.thinking?.budgetTokens;
     if (o.provider !== 'anthropic' || !budget || budget <= o.maxTokens - 1024) return undefined;
     const ceiling = Math.max(o.maxTokens, ANSWER_CEILING_MIN * 2);
-    return `ai.thinking.budgetTokens ${budget} does not fit under the answer ceiling of ${o.maxTokens} with room for the answer — sent as ${ceiling - ANSWER_CEILING_MIN}${ceiling > o.maxTokens ? ` with max_tokens ${ceiling}` : ''}; raise ai.maxTokens to keep the budget`;
+    return `ai.thinking.budgetTokens ${budget} does not fit under the answer ceiling of ${o.maxTokens} with room for the answer — sent as ${ceiling - ANSWER_CEILING_MIN}${ceiling > o.maxTokens ? ` with max_tokens ${ceiling}` : ''}; raise ${ceilingKey(a, ref)} to keep the budget`;
   };
   const said = new Set<string>();
-  const resolved = budgetNote(llmOpts(ai, {}));
+  const first = firstModel(a);
+  const resolvedRef = first ? (first.provider ? `${first.provider}/${first.id}` : first.id) : str(a.model);
+  const resolved = budgetNote(llmOpts(ai, {}), resolvedRef);
   if (resolved) said.add(resolved);
   for (const [id, raw] of Object.entries(providersOf(a))) {
     const entry = recordOf(raw);
     if (!entry || wireOf(entry.wire) !== 'anthropic') continue;
     const mid = roleModel(a, 'default', id);
+    // No carrier: the floor sends no model id on this entry, so no ceiling of its own
+    // applies here — a conversation that names a ref is clipped at that ref's ceiling.
     if (!mid) continue;
-    const note = budgetNote(llmOptsFor(a, {}, `${id}/${mid}`));
+    const ref = `${id}/${mid}`;
+    const note = budgetNote(llmOptsFor(a, {}, ref), ref);
     if (note) said.add(note);
   }
   notes.push(...said);
   return notes;
+}
+
+// The config key whose value set one answer's ceiling for a model ref: the catalogue
+// leaf the ladder resolved it from — the model entry's own, else the provider's `base`
+// — else the global lever. A ref with no entry to resolve to reads the flat `ai.models`
+// entry the removed shape carried. Pure: `config.ai` in, a key path out.
+function ceilingKey(a: Record<string, unknown>, ref: string | undefined): string {
+  const rung = ladderSource(a, ref, 'maxTokens');
+  if (rung !== 'model' && rung !== 'base') return 'ai.maxTokens';
+  const text = str(ref);
+  const r = text ? resolveRef(a, text) : { id: '' };
+  const pid = r.provider ?? markedDefaultId(a);
+  if (rung === 'base') return pid ? `ai.providers.${pid}.base.maxTokens` : 'ai.maxTokens';
+  return pid && providerEntry(a, pid) ? `ai.providers.${pid}.models.${r.id}.maxTokens` : `ai.models.${r.id}.maxTokens`;
 }
 
 // The options one request to the model takes: the resolution without a ref — the first

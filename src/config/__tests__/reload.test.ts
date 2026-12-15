@@ -66,3 +66,25 @@ test('a rebuild that fails puts every touched key back and refuses in its own wo
   expect(report).toEqual({ refused: 'reload: the registry refused b — nothing was applied' });
   expect(running.ai).toEqual({ model: 'old', disabledTools: ['a'] });
 });
+
+// The providers invariants a `config set` is refused with hold for the files a reload
+// reads too: a reload that would leave the map incoherent is refused before anything
+// is applied, and the files are not recorded as accepted.
+test('a reload that would leave the providers map incoherent is refused, and nothing is applied or accepted', () => {
+  arm();
+  const running: Record<string, unknown> = { ai: { providers: { one: { default: true } } } };
+  external(local(), JSON.stringify({ ai: { providers: { one: { default: true }, two: { default: true } } } }));
+  const report = reloadConfig(running);
+  expect(report).toEqual({ refused: 'reload: config: ai.providers marks 2 defaults (one, two) — exactly one — nothing was applied' });
+  expect(running.ai).toEqual({ providers: { one: { default: true } } });
+  // Not accepted: the guard still asks about the file.
+  expect(checkConfigFiles()).toHaveLength(1);
+});
+
+test('a reload whose ai subtree holds is applied as before', () => {
+  arm();
+  const running: Record<string, unknown> = { ai: { providers: { one: { default: true } }, maxTokens: 1 } };
+  external(local(), JSON.stringify({ ai: { providers: { one: { default: true } }, maxTokens: 2 } }));
+  expect(reloadConfig(running)).toEqual({ applied: ['ai.maxTokens'], needsRestart: [] });
+  expect((running.ai as { maxTokens?: number }).maxTokens).toBe(2);
+});

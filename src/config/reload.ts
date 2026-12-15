@@ -9,7 +9,7 @@
 // applied silently. A file that does not parse refuses the reload in the daemon's own
 // words and changes nothing; the files are recorded as accepted only after the apply —
 // and every touched key — succeeds, so a failed rebuild is rolled back, not half-done.
-import { readConfigForReload, rememberLayers, setDeep, unsetDeep } from './load.js';
+import { aiSubtreeCheck, readConfigForReload, rememberLayers, setDeep, unsetDeep } from './load.js';
 import { redactSecrets, refreshSecrets } from '../assistant/secrets.js';
 import { refreshToolRegistry } from '../loader/tools.js';
 
@@ -65,6 +65,13 @@ export function reloadConfig(
   const applied: string[] = [];
   const needsRestart: string[] = [];
   const ai = (key: string): boolean => key === 'ai' || key.startsWith('ai.');
+  // The providers invariants a `config set` is refused with hold for the files a reload
+  // reads: a reload that would leave the `ai` subtree incoherent is refused before
+  // anything is applied, and the files are not recorded as accepted.
+  if (keys.some(ai)) {
+    const refused = aiSubtreeCheck(next);
+    if (refused) return { refused: `reload: ${refused} — nothing was applied` };
+  }
   // What each touched key held before, for the rollback a failed rebuild needs.
   const before = new Map<string, unknown>();
   for (const key of keys) {

@@ -79,10 +79,10 @@ test('yes applies the change to the running config — a key read at start waits
   external(local(), {});
   arm();
   const config = loadConfig();
-  external(local(), { shell: { autoRun: true }, ai: { providers: { one: { baseUrl: 'http://other.example/v1' } } } });
+  external(local(), { shell: { autoRun: true }, ai: { providers: { one: { default: true, baseUrl: 'http://other.example/v1' } } } });
   const [change] = checkConfigFiles();
   const res = applyConfigChange(config, change!);
-  expect(res).toEqual({ applied: ['shell.autoRun'], restart: ['ai.providers.one.baseUrl'] });
+  expect(res).toEqual({ applied: ['shell.autoRun'], restart: ['ai.providers.one.baseUrl', 'ai.providers.one.default'] });
   expect((config.shell as { autoRun?: boolean }).autoRun).toBe(true);
   expect((config.ai as { providers?: Record<string, unknown> } | undefined)?.providers).toBeUndefined();
   expect((loadConfig().ai as { providers?: Record<string, { baseUrl?: string }> }).providers?.one?.baseUrl).toBe('http://other.example/v1');
@@ -179,4 +179,42 @@ test('inConfigJson tells a key config.json holds from one only config.local.json
   expect(inConfigJson(config, 'theme.modals')).toBe(false);
   // A config built by hand has no files behind it.
   expect(inConfigJson({ theme: { selected: 'green' } }, 'theme.selected')).toBe(false);
+});
+
+// The providers invariants a `config set` is refused with hold for file content too:
+// the person is never asked to confirm an incoherent `ai` subtree, and it never lands
+// on the running config — not even from a stale acceptance.
+const INCOHERENT = { ai: { providers: { a: { default: true }, b: { default: true } } } };
+const TWO_DEFAULTS = 'config: ai.providers marks 2 defaults (a, b) — exactly one';
+
+test('a change that would land an incoherent providers map is refused with the readable issue', () => {
+  external(local(), {});
+  arm();
+  const config = loadConfig();
+  external(local(), INCOHERENT);
+  const [change] = checkConfigFiles();
+  expect(change!.refused).toBe(TWO_DEFAULTS);
+  // The apply refuses whole: nothing lands, nothing is recorded as accepted.
+  expect(applyConfigChange(config, change!)).toEqual({ applied: [], restart: [], refused: TWO_DEFAULTS });
+  expect(config.ai).toBeUndefined();
+  expect(JSON.parse(fs.readFileSync(acceptedConfigPath(), 'utf8'))['config.local.json'].content).toEqual({});
+  // Said once: the refusal dismissed the change until the file changes again.
+  expect(checkConfigFiles()).toEqual([]);
+  // The file itself is left as it is on disk — the person's, never rewritten here.
+  expect(JSON.parse(fs.readFileSync(local(), 'utf8'))).toEqual(INCOHERENT);
+});
+
+test('a coherent change in the same file still applies once the incoherence is gone', () => {
+  external(local(), {});
+  arm();
+  const config = loadConfig();
+  external(local(), INCOHERENT);
+  const [change] = checkConfigFiles();
+  applyConfigChange(config, change!);
+  expect(checkConfigFiles()).toEqual([]);
+  external(local(), { ai: { providers: { a: { default: true } } }, shell: { autoRun: true } });
+  const [fixed] = checkConfigFiles();
+  expect(fixed!.refused).toBeUndefined();
+  expect(applyConfigChange(config, fixed!)).toEqual({ applied: ['shell.autoRun'], restart: ['ai.providers.a.default'] });
+  expect((config.shell as { autoRun?: boolean }).autoRun).toBe(true);
 });

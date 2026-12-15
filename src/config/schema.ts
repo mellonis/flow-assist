@@ -133,12 +133,15 @@ export const hostConfigSchema = z.object({
     // Where the model is (`src/assistant/llm-endpoint.ts`): one record per endpoint, each
     // naming its wire, its base URL and the variable its token is read from, with a
     // `models` catalogue under it. A ref names what a conversation runs —
-    // `<provider>/<id>`, or a bare id on the record marked `default: true`. Exactly one
-    // record is marked and the role marks hold one carrier each (the invariants above);
-    // the endpoint changes together or not at all — laid on a running app one key at a
-    // time, the next request would send the old token to a new host — so the whole node
-    // waits for the next start.
-    providers: z.record(z.string().regex(/^[^/]+$/), PROVIDER_ENTRY).superRefine(invariants).register(appliesOnRestart, {}).optional(),
+    // `<provider>/<id>`, or a bare id on the record marked `default: true`. A ref is
+    // `id/model` where `id` is a key of `ai.providers`; a bare id is the provider marked
+    // `default: true`. An id is a plain word — a dot or a slash in it would make it
+    // unaddressable through the dot-key config CLI and silently degrade what a model ref
+    // (`<id>/<model>`) parses to. Exactly one record is marked and the role marks hold
+    // one carrier each (the invariants above); the endpoint changes together or not at
+    // all — laid on a running app one key at a time, the next request would send the old
+    // token to a new host — so the whole node waits for the next start.
+    providers: z.record(z.string().regex(/^[^./]+$/), PROVIDER_ENTRY, { error: 'a provider id is a plain word — no "." or "/" in it' }).superRefine(invariants).register(appliesOnRestart, {}).optional(),
     stream: z.boolean().optional(),
     // The ceiling on one answer, sent to the provider as `max_tokens` on both wires
     // (`answerCeiling`, src/assistant/llm-endpoint.ts): this key over everything, else the

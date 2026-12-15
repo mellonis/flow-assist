@@ -260,7 +260,7 @@ test('the wire is read as written by a person; a value this host does not know i
   expect(llmConfigNotes({})).toEqual([]);
   expect(llmConfigNotes({ providers: { A: { default: true, wire: 'openrouter' } } })).toEqual(['ai.providers.A.wire "openrouter" is not one this host knows — read as an OpenAI-compatible API; the other one is "anthropic"']);
   // One unknown wire among known ones is said once, naming its own entry.
-  expect(llmConfigNotes({ providers: { A: { default: true, wire: 'anthropic' }, B: { wire: 'openrouter' } } })).toEqual(['ai.providers.B.wire "openrouter" is not one this host knows — read as an OpenAI-compatible API; the other one is "anthropic"']);
+  expect(llmConfigNotes({ providers: { A: { default: true, wire: 'anthropic' }, B: { wire: 'openrouter', baseUrl: 'https://b.example', tokenEnv: 'B_TOKEN' } } }, { B_TOKEN: 'b' })).toEqual(['ai.providers.B.wire "openrouter" is not one this host knows — read as an OpenAI-compatible API; the other one is "anthropic"']);
   expect(llmConfigNotes({ providers: { A: { default: true, wire: 'anthropic', models: { m: { role: 'default' } } } }, thinking: { budgetTokens: 40000 } })[0]).toMatch(/^ai\.thinking\.budgetTokens 40000 does not fit under the answer ceiling of 32000 .* sent as 30976; raise ai\.maxTokens/);
   expect(llmConfigNotes({ providers: { A: { default: true, wire: 'anthropic', models: { m: { role: 'default' } } } }, thinking: { budgetTokens: 4000 } })).toEqual([]);
 });
@@ -273,10 +273,58 @@ test('the budget note is said per anthropic-wire entry, once per ceiling it reso
       B: { wire: 'anthropic', models: { small: { role: 'default', maxTokens: 8000 } } },
     },
   };
-  const notes = llmConfigNotes(ai);
+  const notes = llmConfigNotes(ai, { ANTHROPIC_API_KEY: 'a' });
   expect(notes).toHaveLength(2);
   expect(notes[0]).toMatch(/^ai\.thinking\.budgetTokens 40000 does not fit under the answer ceiling of 32000 .* sent as 30976/);
   expect(notes[1]).toMatch(/^ai\.thinking\.budgetTokens 40000 does not fit under the answer ceiling of 8000 .* sent as 6976/);
+});
+
+test('the budget advice names the key whose value set the ceiling', () => {
+  const own = llmConfigNotes({
+    thinking: { budgetTokens: 40_000 },
+    providers: { A: { default: true, wire: 'anthropic', models: { m: { role: 'default', maxTokens: 5000 } } } },
+  }, { ANTHROPIC_API_KEY: 'a' });
+  expect(own).toHaveLength(1);
+  expect(own[0]).toContain('raise ai.providers.A.models.m.maxTokens to keep the budget');
+  const base = llmConfigNotes({
+    thinking: { budgetTokens: 40_000 },
+    providers: { A: { default: true, wire: 'anthropic', base: { maxTokens: 5000 }, models: { m: { role: 'default' } } } },
+  }, { ANTHROPIC_API_KEY: 'a' });
+  expect(base).toHaveLength(1);
+  expect(base[0]).toContain('raise ai.providers.A.base.maxTokens to keep the budget');
+  const global = llmConfigNotes({
+    thinking: { budgetTokens: 40_000 },
+    maxTokens: 5000,
+    providers: { A: { default: true, wire: 'anthropic', models: { m: { role: 'default' } } } },
+  }, { ANTHROPIC_API_KEY: 'a' });
+  expect(global).toHaveLength(1);
+  expect(global[0]).toContain('raise ai.maxTokens to keep the budget');
+});
+
+test('an anthropic entry with no role-default carrier adds no note of its own — the floor sends no model id', () => {
+  const notes = llmConfigNotes({
+    thinking: { budgetTokens: 40_000 },
+    providers: { A: { default: true, wire: 'anthropic', baseUrl: 'https://a.example', models: { big: { maxTokens: 5000 } } } },
+  }, { ANTHROPIC_API_KEY: 'a' });
+  expect(notes).toHaveLength(1);
+  expect(notes[0]).not.toContain('ai.providers.A');
+});
+
+test('a provider that is not the marked default and misses its endpoint is one note, said with what to set', () => {
+  const notes = llmConfigNotes({ providers: { one: { default: true, wire: 'openai', baseUrl: 'https://one.example', tokenEnv: 'ONE_TOKEN', models: { m: { role: 'default' } } }, two: { wire: 'openai' } } }, {});
+  expect(notes).toEqual([
+    'ai.providers.two is not fully configured — set its baseUrl and the token env (tokenEnv, default LLM_TOKEN); a conversation that names it needs both',
+  ]);
+  // A token the environment already holds leaves only the base URL to name.
+  const withToken = llmConfigNotes({ providers: { one: { default: true, wire: 'openai', baseUrl: 'https://one.example', tokenEnv: 'ONE_TOKEN', models: { m: { role: 'default' } } }, two: { wire: 'openai', tokenEnv: 'TWO_TOKEN' } } }, { TWO_TOKEN: 't' });
+  expect(withToken).toEqual([
+    'ai.providers.two is not fully configured — set its baseUrl and the token env (tokenEnv, default TWO_TOKEN); a conversation that names it needs both',
+  ]);
+  // An anthropic-wire entry has a base URL of its own; a missing token is said alone.
+  const anthropic = llmConfigNotes({ providers: { one: { default: true, wire: 'openai', baseUrl: 'https://one.example', tokenEnv: 'ONE_TOKEN', models: { m: { role: 'default' } } }, two: { wire: 'anthropic' } } }, {});
+  expect(anthropic).toEqual([
+    'ai.providers.two is not fully configured — set its baseUrl and the token env (tokenEnv, default ANTHROPIC_API_KEY); a conversation that names it needs both',
+  ]);
 });
 
 test('tools are name, description and input_schema only', () => {
