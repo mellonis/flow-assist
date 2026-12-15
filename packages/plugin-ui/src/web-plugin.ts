@@ -13,10 +13,14 @@ export interface EntryChip { action: string; key?: string }
 
 // What the loader gives the twin: `call` is the plugin's own verbs — a verb and its
 // arguments, answered with the verb's result; `redraw` says the twin's screen changed
-// and the loader may draw it again.
+// and the loader may draw it again; and `size`, where the loader knows one, is the
+// panel's region in CELLS (the terminal columns a pane lays its row out in) — read
+// wherever the twin composes its frame, since the region moves as the window does. A
+// loader that knows no measure carries no size: a twin's own fallback stands there.
 export interface WebPluginApi {
   call<T = unknown>(verb: string, args?: unknown): Promise<T>;
   redraw(): void;
+  size?: { width: number; height: number };
 }
 
 export interface WebPlugin {

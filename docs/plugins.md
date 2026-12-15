@@ -1205,6 +1205,12 @@ point at across a process). A function prop never crosses the wire; a node with 
 | `Checkbox` | `checked` | `toggled` |
 | `ScrollBox` | `offset` | none — the offset is kept for the host's own scrolling, never told to the plugin; send `offset` only on the frame that moves the view |
 
+A twin's `api` may carry the panel's `size` — the region in CELLS (the terminal
+columns a pane lays its row out in) — where its loader knows one; the twin composes
+its frame at that width and re-composes as the region moves. A loader that knows no
+measure carries no size and the twin's own fallback stands (`web-plugin.ts`, the twin
+contract; add-on optional — a twin built for the earlier contract compiles whole).
+
 Two further props make a node part of a drag: `drag` — the node is a drag SOURCE and
 the drag carries this ref — and `drop` — the node takes a drop, and a drop landing here
 is this ref. Both refs are the plugin's own words ("this row drags as `L`", "this cell
