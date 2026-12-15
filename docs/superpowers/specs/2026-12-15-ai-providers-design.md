@@ -3,14 +3,15 @@
 Status: DRAFT. Approach B picked by the person from A/B/C; the flat endpoint
 keys are DROPPED in the same release (migrate once, no dual-shape period); the
 default provider is a required `default: true` field, schema-enforced to
-exactly one; the FIRST MODEL is a `default: true` mark on a model entry
-(replacing `ai.model`, at most one, unset allowed); ROLES are `role` marks on
-model entries over a closed enum (replacing the `ai.roles` map, at most one
-model per role); a provider's and a model's record key is the machine id its
-refs use, an optional `name` is what the UI calls it (the person's
-refinements). Builder check done — its five questions are settled below (the
-gate tiers and the migration merge rule are the design's calls; the enum set
-awaits the person's word). Approval pending.
+exactly one; model entries carry ONE `role` field over a closed enum —
+`'default' | 'fast' | 'deep'` — where the model carrying `default` is the
+FIRST MODEL (replacing `ai.model`) and the others are what agent files run
+(replacing the `ai.roles` map); at most one model per role value; a provider's
+and a model's record key is the machine id its refs use, an optional `name` is
+what the UI calls it (the person's refinements). Builder check done on the
+pre-role revision — its five questions are settled below; the role mechanism
+rides the same rails the check validated (resolution choke point, panel,
+migration pass). Approval pending.
 
 ## Intent and why
 
@@ -36,15 +37,15 @@ same thing".
   config always answers "which endpoint do the bare ids mean".
 - **G2 · One ref, one conversation.** A conversation still runs ONE model — a
   model **ref**: `id/model` for a named provider, a bare id for the provider
-  marked `default: true`. `/model` offers and accepts refs and role names;
+  marked `default: true`. `/model` offers and accepts refs and role words;
   children and compaction follow the conversation's ref. A child is never
   scoped to "a provider's models": absent a role it inherits the
   conversation's model, provider included.
 - **G3 · Existing setups migrate once, silently, and keep working.** The host
   rewrites an old-shape settings file into `ai.providers.default` (marked
   `default: true`) on first start (atomic, its own write, one line said);
-  sessions holding bare ids keep their meaning; `ai.model` becomes the marked
-  model; `ai.roles` become role marks.
+  sessions holding bare ids keep their meaning; `ai.model` becomes the
+  `default` role; `ai.roles` become roles.
 - **G4 · Per-provider machinery.** Start-time model autodiscovery asks each
   endpoint's `/models` and fills that provider's catalogue; the secret set
   names every provider's token variable; the start-up gate checks every
@@ -55,12 +56,13 @@ same thing".
   say; the optional `name` is what the panel, the notes and the start screen
   call it — the id when unset. A rename of the entry moves the refs (the
   person rewrites their own refs); flipping a mark moves what the bare ids
-  (provider), the first model (model) or a role (role) mean without touching
-  anything else.
-- **G6 · Roles are marks, not a map.** An agent file's `model:` names a ROLE
-  from a closed enum the host knows; the model carrying that role serves it,
-  on its own provider; the schema holds at most one model per role; an unheld
-  role degrades to the conversation's model with a note, as today.
+  (provider) or a role (model) mean without touching anything else.
+- **G6 · Roles are marks over a closed enum.** One `role` field per model
+  entry, over the enum the host knows. The model carrying `default` is the
+  first model; the models carrying `fast`/`deep` are what an agent file's
+  `model:` runs on, on their own provider. The schema holds at most one model
+  per role value; an unheld role degrades to the conversation's model with a
+  note, as today.
 
 ## Non-goals
 
@@ -70,7 +72,7 @@ same thing".
 - **Per-provider or per-model `thinking`, `retries`, `silence`** — those knobs
   stay global on `ai`. A provider entry holds what an endpoint is (wire, base
   URL, token variable, models); a model entry holds what a model is (window,
-  ceiling, thinking shape, marks, `name`).
+  ceiling, thinking shape, role, `name`).
 - **No provider-only refs** — a ref always names `id/model`; "whatever that
   provider's main model is" is not a thing (roles already pin one model; a
   second way to say a model is a way to be wrong).
@@ -90,9 +92,10 @@ same thing".
   gone from the schema, and the one-time migration is the only reader they
   ever get.
 - A reserved provider or model name: `default` the WORD stays what it is today
-  (the `/model` reset), but no provider id or model id is magic — the markers
-  are the `default: true` and `role` fields, so a rename never changes what
-  bare ids, the first model or a role mean.
+  (the `/model` reset — and now the role that names the first model), but no
+  provider id or model id is magic — the markers are the `default: true`
+  field and the `role` field, so a rename never changes what bare ids, the
+  first model or a role mean.
 - The model gaining a new writable surface: `ai.providers` sits under `ai`,
   which the leash already holds (`isLeashKey`).
 
@@ -128,9 +131,10 @@ same thing".
   `answerCeiling`/`thinkingCapFor`/`modelWindow` lookups — all pure functions
   over the config, so the blast radius is bounded and testable. The flat keys
   are dropped with it (the person's call): one shape after this release. The
-  first model and the roles become marks on model entries for the same reason
-  the default provider is: a flag follows renames where a string key
-  (`ai.model`, `ai.roles.<name>`) would break.
+  first model and the roles are ONE mechanism — a `role` mark on a model
+  entry — for the same reason the default provider is a flag: a mark follows
+  renames where a string key (`ai.model`, `ai.roles.<name>`) would break, and
+  one field cannot disagree with itself.
 - **C — one gateway fronts both endpoints** (LiteLLM proxies the corporate
   gate). Zero host code, but it makes the host's honesty depend on a server's
   routing config the person does not own here, and it cannot serve a second
@@ -153,7 +157,7 @@ same thing".
         "baseUrl": "https://llm.wb.ru/api/v1",
         "tokenEnv": "WB_LLM_TOKEN",
         "models": {
-          "coder":      { "default": true, "name": "Coder", "contextWindow": 512000 },
+          "coder":      { "role": "default", "name": "Coder", "contextWindow": 512000 },
           "coder-mini": { "role": "fast", "contextWindow": 262144 }
         }
       },
@@ -170,10 +174,9 @@ same thing".
       }
     },
 
-    // The first model is the single model marked `default: true` across the
-    // whole map — here `RWB/coder`. There is no `ai.model` and no `ai.roles`
-    // key any more: the roles live on the entries (`fast` → RWB/coder-mini,
-    // `deep` → RWB2/Qwen3.8).
+    // The roles ARE the marks: `default` → the first model (RWB/coder),
+    // `fast` → RWB/coder-mini, `deep` → RWB2/Qwen3.8. There is no `ai.model`
+    // and no `ai.roles` key any more.
 
     // Global knobs stay here, provider-independent: maxTokens, thinking,
     // retries, retryDelay, silence, stream, contextWindow, images, recall,
@@ -199,20 +202,20 @@ same thing".
   existing record — below). A config with NO `providers` key at all (a fresh
   setup) stays valid — its bare ids are the pre-provider world and resolve
   with the no-provider defaults (the openai wire, `LLM_TOKEN`, no base URL).
-- **Model entries.** `default` (optional boolean) marks the FIRST MODEL — at
-  most one across the whole map (a refinement, same shape: the issue names
-  the refs). The marked model is what a conversation starts on and what
-  `/model`'s reset returns to — the role `ai.model` played. None marked: no
-  model id is sent and the endpoint's own default answers — exactly today's
-  unset-`ai.model` state. `role` (optional, over the closed enum) marks what
-  an agent file's `model:` runs on — at most one model per role value (the
-  issue names the role and the two refs); none carries it: the existing
-  degrade, `role "x" is not one this host knows (fast, deep) — using the
-  conversation's model`. The enum's initial set is **`fast | deep`** — the
-  person names the final set before approval. A model holds one role; `name`
-  is the UI's name — the id when unset. What the person types is always the
-  ref or the role word; a `name` never matches (`modelChoice` matches refs,
-  role names and the reset word, never a label).
+- **Model entries — one `role` field.** `role` (optional, over the closed
+  enum `'default' | 'fast' | 'deep'`) is the entry's whole standing: the model
+  carrying `default` is the FIRST MODEL — what a conversation starts on and
+  what `/model`'s reset returns to, the role `ai.model` played; the models
+  carrying the other values are what an agent file's `model:` runs on, on
+  their own provider. At most one model per role value across the whole map
+  (one refinement loop over the enum; the issue names the role and the two
+  refs). No model carries `default`: no model id is sent and the endpoint's
+  own default answers — exactly today's unset-`ai.model` state. A role no
+  model carries: the existing degrade, `role "x" is not one this host knows
+  (default, fast, deep) — using the conversation's model`. `name` is the
+  UI's name — the id when unset. What the person types is always the ref or
+  the role word; a `name` never matches (`modelChoice` matches refs, role
+  words and the reset word, never a label).
 
 ### Migration — one time, at load
 
@@ -238,16 +241,20 @@ own writes, so a migrated file is not asked about.
   (any value but `anthropic` — including an unknown one — is `openai`, as
   `providerOf` reads today); `baseUrl`, `tokenEnv` from theirs; `ai.models`
   becomes the entry's catalogue. `ai.model` set: its id becomes — or joins —
-  an entry of that catalogue with `default: true` (an entry the catalogue
-  never named is created bare, carrying only the mark); `ai.model` unset:
-  nothing is marked, which the at-most-one rule allows. `ai.roles.<name>`:
-  the named model's entry (the value is an old-world bare id, resolved on the
-  migrated provider; an entry the catalogue never named is created bare)
-  carries `role: <name>` — a role whose name is outside the enum, or whose
-  model cannot be resolved, is DROPPED, and the line names what and why (the
-  role degraded to the conversation's model would have been the old
-  behavior only while the map held; the note tells the person to re-map onto
-  an enum role).
+  an entry of that catalogue carrying `role: 'default'` (an entry the
+  catalogue never named is created bare, carrying only the role); `ai.model`
+  unset: nothing carries `default`, which the at-most-one rule allows.
+  `ai.roles.<name>`: the named model's entry (the value is an old-world bare
+  id, resolved on the migrated provider; an entry the catalogue never named is
+  created bare) carries `role: <name>` — over the enum's non-`default`
+  values. **Collisions, which the old shape allowed and the one field
+  cannot**: `ai.model` naming an entry that `ai.roles` also names — the
+  `default` role wins, the other is dropped (behavior-preserving: an agent
+  file asking the dropped role gets the conversation's model, which is that
+  very model); two role names on one entry — the first in `ai.roles` key
+  order wins, the other dropped; a role whose name is outside the enum, or
+  whose model cannot be resolved, is dropped. Every drop is named by the line,
+  with what to do (re-map onto an enum role or mark another model).
 - The write is atomic (temp file + rename, the workspace's own pattern), the
   guard's accepted hash updates for the file the host wrote, and ONE line is
   said (`ai.provider/ai.baseUrl/ai.tokenEnv/ai.models/ai.model/ai.roles moved
@@ -267,11 +274,11 @@ own writes, so a migrated file is not asked about.
   `providers.<id>.models.<model>` — `modelWindow`, `answerCeiling`,
   `thinkingCapFor` become ref-aware; `thinking.ts`'s reasoning/effort
   resolution follows the same catalogue.
-- A ref ABSENT means the FIRST MODEL: `llmOptsFor(ai, env, undefined)` is
-  `llmOptsFor(ai, env, theMarkedModelRef)` — wherever the marked model lives
-  (it may live on a provider that is not marked default). No marked model:
-  the marked-default provider with no model id — the unset-`ai.model` floor;
-  no `providers` key: the no-provider defaults.
+- A ref ABSENT means the FIRST MODEL — the model carrying the `default` role:
+  `llmOptsFor(ai, env, undefined)` is `llmOptsFor(ai, env, thatRef)` —
+  wherever it lives (it may live on a provider that is not marked default).
+  No `default` carrier: the marked-default provider with no model id — the
+  unset-`ai.model` floor; no `providers` key: the no-provider defaults.
 - `llmOpts(ai, env)` stays as the name every existing caller uses — it is
   `llmOptsFor(ai, env, undefined)`, the first model's options.
 - `withModel(ai, opts, ref)` — gains the config argument; it resolves the ref
@@ -296,24 +303,24 @@ own writes, so a migrated file is not asked about.
   matched (`no model or role "Qwen3.8" here (/model lists them)`); an old
   session holding one fails the request in the endpoint's own words — the
   failure is the report.
-- `llmConfigNotes(ai)` walks every provider: an unknown `wire` value, an
-  unknown provider named by a role mark's neighbourhood (an entry that names a
-  role sits under its provider — nothing to dangle), and (on the anthropic
-  wire) the existing `ai.thinking.budgetTokens` note per provider. The marker
-  counts need no note here — the schema already refused a wrong one.
+- `llmConfigNotes(ai)` walks every provider: an unknown `wire` value, and (on
+  the anthropic wire) the existing `ai.thinking.budgetTokens` note per
+  provider. The marker counts need no note here — the schema already refused
+  a wrong one.
 
 ### The `/model` panel — `src/assistant/model-roles.ts`
 
 - `modelRows(ai)`: the reset row (label `default (Coder · RWB LLM)` — the
-  first model, by its and its provider's `name`, ids when unset), then the
-  role rows (one per enum role some model carries — label `fast → coder-mini ·
-  RWB LLM`; an unheld role gets no row), then the marked-default provider's
-  catalogue ids as bare rows, then each other provider's catalogue ids as refs
-  in `ai.providers` key order. What the person TYPES stays the ref or the
-  role word — `modelChoice` matches refs, role names and the reset word;
-  labels draw the `name` fields (the ids when unset), so two providers' same
-  model id stay distinguishable. A row's `window` reads the ref's catalogue.
-- `modelChoice(ai, asked)`: the reset word, a role name (the marked model's
+  model carrying the `default` role, by its and its provider's `name`, ids
+  when unset), then the role rows for the enum's other values (one per held
+  role — label `fast → coder-mini · RWB LLM`; an unheld role gets no row),
+  then the marked-default provider's catalogue ids as bare rows, then each
+  other provider's catalogue ids as refs in `ai.providers` key order. What
+  the person TYPES stays the ref or the role word — `modelChoice` matches
+  refs, role words and the reset word; labels draw the `name` fields (the ids
+  when unset), so two providers' same model id stay distinguishable. A row's
+  `window` reads the ref's catalogue.
+- `modelChoice(ai, asked)`: the reset word, a role word (the carrying model's
   ref), a ref. An unknown provider answers the existing error shape (`no model
   or role "RWB2/ergo" here (/model lists them)`).
 - The conversation stores the ref string as its model; the session file's
@@ -345,15 +352,14 @@ own writes, so a migrated file is not asked about.
   keys are removed; `providers: z.record(z.string().regex(no-slash), z.object({
   default: z.boolean() — REQUIRED on the provider, name: z.string(), wire:
   z.enum(['openai','anthropic']), baseUrl: z.string(), tokenEnv: z.string(),
-  models: z.record(z.string(), z.object({ default: z.boolean(), name:
-  z.string(), role: z.enum(['fast','deep']), contextWindow…, maxTokens…,
-  maxThinkingChars…, reasoning…, effort… }).partial()) })
-  .partial-with-default-required).superRefine(exactly one provider default:
-  true; at most one model default: true across the map; at most one model per
-  role value).register(appliesOnRestart, {}).optional()` — the endpoint of a
-  provider changes together or not at all, and the record as a whole carries
-  its three marker invariants (each issue worded for the person: it names the
-  ids).
+  models: z.record(z.string(), z.object({ role: z.enum(['default','fast','deep']),
+  name: z.string(), contextWindow…, maxTokens…, maxThinkingChars…, reasoning…,
+  effort… }).partial()) }).partial-with-default-required)
+  .superRefine(exactly one provider default: true; at most one model per role
+  value across the map).register(appliesOnRestart, {}).optional()` — the
+  endpoint of a provider changes together or not at all, and the record as a
+  whole carries its marker invariants (each issue worded for the person: it
+  names the ids).
 - The leash needs no change: everything under `ai` is already the person's.
 - `config_schema`'s key descriptions (`tools-core.ts`) are rewritten for the
   provider shape, the ref syntax and the role marks; the old
@@ -363,25 +369,26 @@ own writes, so a migrated file is not asked about.
 
 - Migration (the new surface): a flat file migrates once and idempotently;
   keys spanning both layers land merged in the higher-priority one; `ai.model`
-  set marks its model (creating the entry when the catalogue never named it),
-  `ai.model` unset marks nothing; `ai.roles` become marks (an unknown-model or
-  out-of-enum role dropped, the line naming it); a file that already holds a
-  `providers` record loses only its flat keys — the record untouched, no
-  second default created; the guard accepts the host's write without asking;
-  the one line is said; an unwritable layer resolves in memory with its line;
-  a migrated file never fires the trigger again.
+  set marks its model `default` (creating the entry when the catalogue never
+  named it), `ai.model` unset marks nothing; `ai.roles` become roles; the
+  three collision rules (default wins over a role, first key order wins
+  between two roles, out-of-enum or unresolvable dropped) each named by the
+  line; a file that already holds a `providers` record loses only its flat
+  keys — the record untouched, no second default created; the guard accepts
+  the host's write without asking; the one line is said; an unwritable layer
+  resolves in memory with its line; a migrated file never fires the trigger
+  again.
 - Schema tests: the exactly-one provider refinement — zero and two marked are
   refused with the readable issue, one is accepted, `default` missing from a
-  provider entry is refused; the at-most-one model refinement — two marked
-  models refused (the issue names the refs), zero and one accepted; the
-  role refinement — two models carrying `fast` refused (the issue names the
-  role and the refs), zero and one accepted, a value outside the enum refused
-  by the enum itself; a config with no `providers` key is valid; a provider id
-  with `/` is refused.
+  provider entry is refused; the role refinement — two models carrying the
+  same role refused (the issue names the role and the refs), zero and one
+  accepted for each value, a value outside the enum refused by the enum
+  itself; a config with no `providers` key is valid; a provider id with `/`
+  is refused.
 - Unit (pure, direct): `resolveRef` (bare, named, unknown provider, id with
   `/` as a model id), `llmOptsFor` (per-provider defaults and overrides; the
-  first model as the ref-less resolution — marked model on a non-default
-  provider included; the no-marked-model and no-`providers` floors),
+  first model as the ref-less resolution — a `default`-carrying model on a
+  non-default provider included; the no-carrier and no-`providers` floors),
   `modelWindow`/`answerCeiling`/`thinkingCapFor` on refs, `roleStart`/
   `roleModel` by mark (held on a non-default provider; unheld → the degrade
   note), `modelRows`/`modelChoice` with providers, role rows, `name` labels
@@ -403,20 +410,19 @@ own writes, so a migrated file is not asked about.
   exact shape at each site follows the existing flow.
 - Where a per-turn `AgentOpts` receives its `LlmOpts` (the conversation builds
   them) — follow the existing path, do not invent a second one.
-- The migration's layer walk (which file holds which key, the merge and
-  skip-rules above) against `loadConfig`'s real layer code.
+- The migration's layer walk (which file holds which key, the merge,
+  skip and collision rules above) against `loadConfig`'s real layer code.
 - The second-endpoint test fixture for discovery and the e2e rig; the suite's
   boots move to the new shape mechanically.
-- Wording of the note lines (migration, unknown provider, unheld role, gate's
-  secondary tier, discovery per provider) and of the three schema issues, in
+- Wording of the note lines (migration drops, unknown provider, unheld role,
+  gate's secondary tier, discovery per provider) and of the schema issues, in
   the host's voice.
-- The enum set is the person's word (proposed: `fast | deep`) — the schema
-  value, the notes and this document's examples take the final set.
+- The enum set as approved: `default | fast | deep`.
 
 ## Size
 
 A project, contained: one resolution module extended, one panel module
 extended, one migration pass, two per-provider loops (gate, discovery), one
-schema rewrite (with its three marker refinements), secrets' named set, docs
-and a changelog line. No HOST_API bump, no session-shape change; the one
-migration pass replaces what a deprecation period would have been.
+schema rewrite (with its marker refinements), secrets' named set, docs and a
+changelog line. No HOST_API bump, no session-shape change; the one migration
+pass replaces what a deprecation period would have been.
