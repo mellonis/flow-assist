@@ -223,7 +223,7 @@ test('a client `:config set` of a daemon key names the CLI path and applies noth
   expect(frame).toContain('flow-assist config set ai.model <value>');
   expect(frame).toContain('serve --reload');
   // Applied nowhere: not on this window's config, not in the file.
-  expect(getDeep(ui.config, 'ai.model')).toBe('scripted');
+  expect(getDeep(ui.config, 'ai.providers.default.models.scripted.role')).toBe('default');
   expect(readSaved()).toBe(before);
   ui.app.unmount();
 });

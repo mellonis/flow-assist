@@ -59,7 +59,7 @@ async function boot(marks: { mark: string; script?: Turn[] }[], opts: { cols?: n
   if (opts.main) model.script(...opts.main);
   // The chat's shape here is the wide one the frames were written against (a bottom
   // panel across the width); a test that names its own mode lays the panel out itself.
-  const extra = { sessions: { dir: sessions }, shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false }, ...(opts.mode ? {} : { plugins: { assistant: { panel: { side: 'bottom', size: 78 } } } }) };
+  const extra = { sessions: { dir: sessions }, shell: { roots: [root] }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false }, ...(opts.mode ? {} : { plugins: { assistant: { panel: { side: 'bottom', size: 78 } } } }) };
   const ui = await bootApp(model, opts.cols ?? 140, opts.rows ?? 34, opts.guest === false ? undefined : boards as never, extra, { toastMs: 10_000, ...(opts.mode ? { chatMode: opts.mode } : {}) });
   await ui.press('F');
   return { children, ui, model, root, sessions };

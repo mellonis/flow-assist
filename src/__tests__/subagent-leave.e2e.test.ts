@@ -41,7 +41,7 @@ test('a session left with an idle subagent is put away with it: the picker reads
   const child = model.when((req) => firstUser(req).includes('KEEP-ONE'));
   child.script([{ text: 'first reply' }], [{ text: 'reply after the return' }]);
   model.script([{ text: 'A answer.' }], [{ text: 'B answer.' }]);
-  const ui = await bootApp(model, 120, 30, undefined, { sessions: { dir }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 120, 30, undefined, { sessions: { dir }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000 });
   await ui.press('F');
   await ask(ui, 'session A question');
   await settleUntil(() => frameOf(ui).includes('A answer.'));

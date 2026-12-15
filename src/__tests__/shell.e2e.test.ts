@@ -318,7 +318,7 @@ test('ai.disabledTools ["shell"] withholds run_command; ! still works', async ()
   const root = rootDir();
   const model = new ScriptedModel();
   model.script([{ text: 'ok' }]);
-  const ui = await boot(model, root, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', disabledTools: ['shell'] } });
+  const ui = await boot(model, root, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, disabledTools: ['shell'] } });
   await ui.type('hi');
   await ui.press('return');
   await settle(20);

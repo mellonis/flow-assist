@@ -24,8 +24,8 @@ const settleUntil = async (ok: () => boolean, n = 200) => settleUntilShared(ok, 
 async function boot(model: ScriptedModel, wire: 'openai' | 'anthropic', autoCompact?: Record<string, unknown>) {
   model.wire = wire;
   const ai = wire === 'anthropic'
-    ? { provider: 'anthropic', model: 'default-model', toolLoading: 'all', contextWindow: WINDOW }
-    : { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', contextWindow: WINDOW };
+    ? { providers: { default: { default: true, wire: 'anthropic', models: { 'default-model': { role: 'default' } } } }, toolLoading: 'all', contextWindow: WINDOW }
+    : { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', contextWindow: WINDOW };
   const ui = await bootApp(model, 110, 30, undefined, { ai: { ...ai, ...(autoCompact ? { autoCompact } : {}) } });
   await ui.press('F');
   return ui;

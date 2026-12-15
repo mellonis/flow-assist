@@ -149,7 +149,7 @@ test('a server that failed at start connects later: its group is in the next req
     const shape = await buildMcpPlugin({ make: makeFactory(config as never) as never, config, toolsChanged: refreshToolRegistry, retry: { delays: [60], every: 60 } } as never);
     const model = new ScriptedModel();
     model.script([{ text: 'first' }], [{ text: 'second' }]);
-    const app = await bootApp(model, 110, 30, () => [shape as never], { ...config, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'onDemand' } });
+    const app = await bootApp(model, 110, 30, () => [shape as never], { ...config, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'onDemand' } });
     await app.press('F');
     await app.type('one');
     await app.press('return');

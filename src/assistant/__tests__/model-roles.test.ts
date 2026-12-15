@@ -160,7 +160,7 @@ describe('the chooser', () => {
 });
 
 describe('the window', () => {
-  const ai = { model: 'default-model', roles: { fast: 'small-model' }, models: { 'small-model': { contextWindow: 256_000 }, 'big-model': { contextWindow: 512_000 } }, contextWindow: 300_000 };
+  const ai = { models: { 'small-model': { contextWindow: 256_000 }, 'big-model': { contextWindow: 512_000 } }, contextWindow: 300_000 };
   test('a model in the catalogue has its own', () => {
     expect(modelWindow(ai, 'big-model')).toBe(512_000);
     expect(modelWindow(ai, 'small-model')).toBe(256_000);

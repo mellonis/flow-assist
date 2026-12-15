@@ -50,7 +50,7 @@ const poems = (make: Make) => make('poems', {
 
 async function boot(model: ScriptedModel, root: string, extra: Record<string, unknown> = {}) {
   const ui = await bootApp(model, 110, 32, (make) => [poems(make)], {
-    ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', toolResultMaxChars: CAP },
+    ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', toolResultMaxChars: CAP },
     fs: { roots: [root] },
     ...extra,
   });

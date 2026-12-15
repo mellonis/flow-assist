@@ -27,7 +27,7 @@ test('consecutive calls of one tool are one record each in the expanded stretch'
   // Tall enough for a good part of the trail to fit the conversation. Automatic
   // compaction is another mechanism, with its own tests: this turn's 36 calls would pass
   // the window and be folded into a handoff before its last answer.
-  const ui = await bootApp(model, 110, 44, undefined, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', autoCompact: { enabled: false } } });
+  const ui = await bootApp(model, 110, 44, undefined, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', autoCompact: { enabled: false } } });
   await ui.press('F');
   await ui.type('do a lot');
   await ui.press('return');
@@ -63,7 +63,7 @@ test('the key opens every record\'s body one level at a time, a stretch of many 
   const model = new ScriptedModel();
   model.script(many(), [{ text: 'Done at last.' }]);
   // As above: no automatic compaction, and a real budget for 36 rounds.
-  const ui = await bootApp(model, 110, 60, undefined, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', autoCompact: { enabled: false } } });
+  const ui = await bootApp(model, 110, 60, undefined, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', autoCompact: { enabled: false } } });
   await ui.press('F');
   await ui.type('do a lot');
   await ui.press('return');
@@ -132,7 +132,7 @@ test('a turn that runs out of rounds says so where the answer would be, in the w
   const model = new ScriptedModel();
   // Every round carries a tool call, so the loop never reaches an answer.
   model.script(...Array.from({ length: 7 }, () => [{ tool: 'datetime', args: {} }]));
-  const ui = await bootApp(model, 110, 30, undefined, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', maxRounds: 5 } });
+  const ui = await bootApp(model, 110, 30, undefined, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', maxRounds: 5 } });
   await ui.press('F');
   await ui.type('go round for ever');
   await ui.press('return');

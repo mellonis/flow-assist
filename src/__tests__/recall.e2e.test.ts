@@ -34,7 +34,10 @@ const isPrefix = (prev: Req, next: Req) => { expect(next.messages.slice(0, prev.
 
 // A 1000-token window: `usage` says how full it reads after each answer. The window is
 // this small to move the recall threshold, so the automatic compaction is off.
-const AI = { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', contextWindow: 1000, autoCompact: { enabled: false } };
+const AI = {
+  providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } },
+  toolLoading: 'all', contextWindow: 1000, autoCompact: { enabled: false },
+};
 const under = { prompt_tokens: 100, completion_tokens: 10 }; // 11% — no batch
 const over = { prompt_tokens: 600, completion_tokens: 10 }; // 61% — past the threshold
 
@@ -119,7 +122,7 @@ test('the same on the Anthropic wire: the stub replaces the image block, and rec
   model.wire = 'anthropic';
   model.anthropicUsage = { input_tokens: 100, output_tokens: 10 };
   model.script([{ text: 'A screenshot.' }], [{ text: 'Noted.' }]);
-  const ui = await bootApp(model, 120, 36, undefined, { ai: { provider: 'anthropic', model: 'default-model', toolLoading: 'all', contextWindow: 1000, autoCompact: { enabled: false }, recall: { everyTurns: 0 } } });
+  const ui = await bootApp(model, 120, 36, undefined, { ai: { providers: { default: { default: true, wire: 'anthropic', models: { 'default-model': { role: 'default' } } } }, toolLoading: 'all', contextWindow: 1000, autoCompact: { enabled: false }, recall: { everyTurns: 0 } } });
   await ui.press('F');
   ui.backend.paste(file);
   await settle();

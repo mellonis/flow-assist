@@ -165,7 +165,8 @@ export function modelChoice(ai: unknown, asked: unknown, scope?: string): { mode
 const asRecord = (v: unknown): Record<string, unknown> | undefined =>
   v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined;
 
-const providersOf = (ai: unknown): Record<string, unknown> =>
+// The `ai.providers` records as written: an empty map for an absent or non-object one.
+export const providersOf = (ai: unknown): Record<string, unknown> =>
   asRecord(asRecord(ai)?.providers) ?? {};
 
 // A model of a provider as a ref: the bare id when the provider is the marked-default

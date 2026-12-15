@@ -69,7 +69,7 @@ test('a follow-up turn of a landed result never scrolls the reader up to the blo
     [{ hold: true }, { text: 'looked it up' }],
   );
   const ui = await bootApp(model, 140, ROWS, undefined, {
-    sessions: { dir }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: true },
+    sessions: { dir }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: true },
   }, { toastMs: 10_000 });
   await ui.press('F');
 

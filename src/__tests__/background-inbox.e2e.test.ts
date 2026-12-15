@@ -57,7 +57,10 @@ const courier = (make: Make) => make('courier', {
   }],
 } as never);
 
-const AI = { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all' };
+const AI = {
+  providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } },
+  toolLoading: 'all',
+};
 const boot = (model: ScriptedModel, extra: Record<string, unknown> = {}) => bootApp(model, 110, 34, (make) => [courier(make)], extra);
 
 // A first turn that arms the courier and answers; the chat is left idle and open.

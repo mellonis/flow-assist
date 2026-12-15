@@ -227,7 +227,7 @@ test('a background result landing under a short answer is followed, as it always
   // No tree rows: a live task's row takes two rows from the list while the answer is
   // drawn, and gives them back when the result lands, so no answer is both short enough
   // to be followed and long enough to be pushed up by the result.
-  const ui = await bootApp(model, 100, ROWS, undefined, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } });
+  const ui = await bootApp(model, 100, ROWS, undefined, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false } });
   await ui.press('F');
   await ui.type('count the TODOs in the background');
   await ui.press('return');
@@ -522,7 +522,7 @@ test('a command’s own first row is never covered by the pin', async () => {
 test('a click where the pin just was lands on the row under it', async () => {
   const model = new ScriptedModel();
   model.script([{ text: items('answer line', 1, 40) }], [{ text: items('tail line', 1, 20) }]);
-  const ui = await bootApp(model, 100, ROWS, undefined, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } });
+  const ui = await bootApp(model, 100, ROWS, undefined, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false } });
   await ui.press('F');
   await ui.type('what is the first thing');
   await ui.press('return');

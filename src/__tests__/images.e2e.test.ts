@@ -378,7 +378,7 @@ test('with ai.images.enabled false a dropped path stays text, the reason is said
   const { one } = fixtures();
   const model = new ScriptedModel();
   model.script([{ text: 'ok' }]);
-  const ui = await boot(model, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', images: { enabled: false } } });
+  const ui = await boot(model, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', images: { enabled: false } } });
   await ui.type('see ');
   ui.backend.paste(one);
   await settle();
@@ -407,7 +407,7 @@ test('with ai.images.enabled false a dropped path stays text, the reason is said
 test('a file over the limit, or one image too many, is refused with the reason — never shrunk', async () => {
   const { one, two } = fixtures();
   const model = new ScriptedModel();
-  const ui = await boot(model, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', images: { maxBytes: 40, maxPerMessage: 1 } } });
+  const ui = await boot(model, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', images: { maxBytes: 40, maxPerMessage: 1 } } });
   ui.backend.paste(one);
   await settle();
   expect(ui.backend.lastFrame).toMatch(/shot\.png is \d+ B — over the 40 B limit/);
@@ -543,7 +543,7 @@ test('the context meter counts an attached image by its pixels', async () => {
   const { one } = fixtures();
   const model = new ScriptedModel();
   model.script([{ text: 'ok' }]);
-  const ui = await boot(model, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', contextWindow: 100_000 } });
+  const ui = await boot(model, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', contextWindow: 100_000 } });
   ui.backend.paste(one);
   await settle();
   await ui.type('x');

@@ -478,7 +478,7 @@ test('with ai.backgroundFollowUp false a background result shows at once — a h
   // a line, stop to think, and a finished task stays invisible indefinitely.
   const model = new ScriptedModel();
   backgroundScript(model, 'There are 14 TODO comments.');
-  const ui = await bootApp(model, 100, 28, undefined, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } });
+  const ui = await bootApp(model, 100, 28, undefined, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false } });
   await ui.press('F');
   await ui.type('count the TODOs in the background');
   await ui.press('return');

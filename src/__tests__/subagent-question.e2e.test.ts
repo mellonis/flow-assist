@@ -49,7 +49,7 @@ async function boot(marks: string[], opts: { hold?: boolean; main?: Turn[]; root
     return child;
   });
   if (opts.main) model.script(...opts.main);
-  const ui = await bootApp(model, 140, 34, undefined, { sessions: { dir: sessions }, shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000, ...(opts.brainClient ? { brainClient: opts.brainClient } : {}) });
+  const ui = await bootApp(model, 140, 34, undefined, { sessions: { dir: sessions }, shell: { roots: [root] }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000, ...(opts.brainClient ? { brainClient: opts.brainClient } : {}) });
   await ui.press('F');
   return { children, ui, model, root };
 }

@@ -62,7 +62,7 @@ async function boot(kids: Kid[], opts: { main?: Turn[]; root?: string; extra?: R
     return child;
   });
   if (opts.main) model.script(...opts.main);
-  const ui = await bootApp(model, 140, 40, undefined, { sessions: { dir: fs.mkdtempSync(path.join(os.tmpdir(), 'fa-reqkeys-s-')) }, shell: { roots: [root], timeoutMs: 20000 }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false }, ...opts.extra }, { toastMs: 10_000, ...opts.boot });
+  const ui = await bootApp(model, 140, 40, undefined, { sessions: { dir: fs.mkdtempSync(path.join(os.tmpdir(), 'fa-reqkeys-s-')) }, shell: { roots: [root], timeoutMs: 20000 }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false }, ...opts.extra }, { toastMs: 10_000, ...opts.boot });
   await ui.press('F');
   return { ui, model, children, root, kids, file: (mark: string) => path.join(root, `${mark}.txt`) };
 }

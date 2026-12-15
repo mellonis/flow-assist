@@ -278,7 +278,7 @@ test('on the Anthropic wire the screen comes after the cache breakpoint, and the
     [{ text: 'Opened.' }],
   );
   const state = fresh({ items: [BOARD] });
-  const ui = await bootApp(model, 100, 28, guest(state), { ai: { provider: 'anthropic', model: 'default-model', toolLoading: 'all' } });
+  const ui = await bootApp(model, 100, 28, guest(state), { ai: { providers: { default: { default: true, wire: 'anthropic', models: { 'default-model': { role: 'default' } } } }, toolLoading: 'all' } });
   await ui.press('F');
   await ui.type('open 42');
   await ui.press('return');
@@ -307,7 +307,7 @@ test('on the Anthropic wire the screen comes after the cache breakpoint, and the
 
 test('the context badge keeps its last reading, and the /context read counts what is on screen', async () => {
   const state = fresh({ items: [{ label: 'small', text: 'x' }] });
-  const ui = await bootApp(new ScriptedModel(), 100, 28, guest(state), { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', contextWindow: 20_000 } });
+  const ui = await bootApp(new ScriptedModel(), 100, 28, guest(state), { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', contextWindow: 20_000 } });
   await ui.press('F');
   const pct = () => Number(/ctx ~(\d+)%/.exec(ui.backend.lastFrame)?.[1] ?? NaN);
   const before = pct();

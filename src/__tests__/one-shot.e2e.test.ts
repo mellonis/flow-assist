@@ -39,7 +39,7 @@ async function oneShot(model: ScriptedModel, allowWrites: boolean, withPlugin = 
   const enabledDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-oneshot-enabled-'));
   if (withPlugin) fakeShellPlugin(enabledDir, path.join(root, 'plugin-ran'));
   const memory = { file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-oneshot-memory-')), 'memory.json') };
-  const config: Record<string, unknown> = { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all' }, fs: { roots: [root] }, memory, ...extra };
+  const config: Record<string, unknown> = { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all' }, fs: { roots: [root] }, memory, ...extra };
   const repo = { enabledPlugins: async () => (withPlugin ? ['fakesh'] : []), list: async () => [] } as never;
   const out: string[] = []; const err: string[] = [];
   await runPrompt(['make', 'the', 'file'], config, repo, { allowWrites, enabledDir, out: (s) => out.push(s), err: (s) => err.push(s) });

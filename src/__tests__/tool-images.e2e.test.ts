@@ -54,7 +54,10 @@ const shots = (make: Make) => make('shots', {
   }],
 });
 
-const AI = { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', contextWindow: 1000, autoCompact: { enabled: false }, recall: { everyTurns: 0 } };
+const AI = {
+  providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } },
+  toolLoading: 'all', contextWindow: 1000, autoCompact: { enabled: false }, recall: { everyTurns: 0 },
+};
 const under = { prompt_tokens: 100, completion_tokens: 10 };
 const over = { prompt_tokens: 600, completion_tokens: 10 };
 
@@ -131,7 +134,7 @@ test('Anthropic wire: the images are image blocks inside the tool_result, which 
   const model = new ScriptedModel();
   model.wire = 'anthropic';
   model.script([{ tool: 'get_shots', args: {} }], [{ text: 'Seen.' }], [{ text: 'Still.' }]);
-  const ui = await boot(model, { provider: 'anthropic', model: 'default-model' });
+  const ui = await boot(model, { providers: { default: { default: true, wire: 'anthropic', models: { 'default-model': { role: 'default' } } } } });
   type Block = Record<string, unknown> & { type: string };
   type Sent = { messages: { role: string; content: Block[] }[] };
   const sent = (i: number) => model.requests[i] as unknown as Sent;

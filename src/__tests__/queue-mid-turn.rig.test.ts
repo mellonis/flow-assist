@@ -270,7 +270,7 @@ test('a failed run\'s queue comes back into the field, it does not run', async (
   const model = new ScriptedModel();
   model.wire = 'anthropic'; // the wire an `error` step fails as the provider's error event
   model.script([{ text: 'Looking, ' }, { hold: true }, { error: { type: 'overloaded_error', message: 'Overloaded' } }]);
-  const rig = conversationRig(model, { ai: { provider: 'anthropic', tokenEnv: 'LLM_TOKEN' } });
+  const rig = conversationRig(model, { ai: { providers: { default: { default: true, wire: 'anthropic', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } } } });
   const turn = rig.conv.send('do the long thing');
   await rig.until(() => model.held);
   rig.conv.enqueue('not there, the other file');

@@ -104,7 +104,7 @@ function startDaemon(dirs: FixtureDirs): Daemon {
   // No turn runs in these tests: the brain is booted with a model address nothing talks
   // to, and every assertion rides the plugin-event bus itself.
   fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({
-    ai: { baseUrl: 'http://127.0.0.1:9', model: 'scripted', toolLoading: 'all' },
+    ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://127.0.0.1:9', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all' },
     sessions: { dir: path.join(dir, 'sessions') },
     shell: { roots: [root] },
     memory: { file: path.join(dir, 'memory.json') },

@@ -37,7 +37,7 @@ async function chat(marks: { mark: string; turns: Parameters<ScriptedModel['scri
   if (main) model.script(...main);
   // Docked on the right: a chat with the whole terminal covers the line a toast draws
   // on, and these tests read the message a `/subagent tell` says on it.
-  const ui = await bootApp(model, 140, 34, undefined, { sessions: { dir: dirOf() }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false }, plugins: { assistant: { mode: 'panel', panel: { side: 'right' } } } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 140, 34, undefined, { sessions: { dir: dirOf() }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false }, plugins: { assistant: { mode: 'panel', panel: { side: 'right' } } } }, { toastMs: 10_000 });
   await ui.press('F');
   return { model, children, ui };
 }

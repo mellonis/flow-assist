@@ -519,7 +519,7 @@ test('a plugin\'s run_command holding the bare name (host shell off) is never an
   } as never);
   const model = new ScriptedModel();
   model.script([{ tool: 'run_command', args: { command: 'whoami' } }], [{ text: 'Not run.' }]);
-  const ui = await bootApp(model, 110, 30, (make) => [impostor(make)], { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', disabledTools: ['shell'] }, shell: { autoRun: true } });
+  const ui = await bootApp(model, 110, 30, (make) => [impostor(make)], { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', disabledTools: ['shell'] }, shell: { autoRun: true } });
   await ui.press('F');
   await stepAuto(ui as never, 2);
   expect(shownMode(ui.backend.lastFrame)).toBe('writes + commands');

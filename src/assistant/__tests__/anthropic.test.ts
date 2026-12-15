@@ -5,7 +5,7 @@ import {
   ANTHROPIC_CONTENT, REQUEST_TAIL, anthropicRequest, errorStatus, finishReason, imageBlock, roundReader, summaryHistory, thinkingParams,
   toAnthropicMessages, toAnthropicTools, usageOf, withoutThinking,
 } from '../anthropic.ts';
-import { llmConfigNotes, llmOpts } from '../llm-endpoint.ts';
+import { llmConfigNotes, llmOpts, llmOptsFor } from '../llm-endpoint.ts';
 import { llmErrorMessage } from '../llm-error.ts';
 import { isImageRefusal } from '../images.ts';
 import { anthropicRefusal } from '../../__tests__/helpers/scripted.ts';
@@ -253,28 +253,57 @@ test('the double refuses a prefill, a fifth breakpoint, and a thinking-on tool l
   expect(anthropicRefusal({ ...base, messages: loop }, h)).toBeNull();
 });
 
-test('the provider is read as written by a person; a value this host does not know is said, not refused', () => {
-  expect(llmOpts({ provider: ' Anthropic ' }, {}).provider).toBe('anthropic');
-  expect(llmConfigNotes({ provider: 'Anthropic' })).toEqual([]);
-  expect(llmConfigNotes({ provider: 'openai' })).toEqual([]);
+test('the wire is read as written by a person; a value this host does not know is said, not refused', () => {
+  expect(llmOptsFor({ providers: { A: { default: true, wire: ' Anthropic ', models: { m: { role: 'default' } } } } }, {}, undefined).provider).toBe('anthropic');
+  expect(llmConfigNotes({ providers: { A: { default: true, wire: 'Anthropic' } } })).toEqual([]);
+  expect(llmConfigNotes({ providers: { A: { default: true, wire: 'openai' } } })).toEqual([]);
   expect(llmConfigNotes({})).toEqual([]);
-  expect(llmConfigNotes({ provider: 'openrouter' })).toEqual(['ai.provider "openrouter" is not one this host knows — read as an OpenAI-compatible API; the other one is "anthropic"']);
-  expect(llmConfigNotes({ provider: 'anthropic', thinking: { budgetTokens: 40000 } })[0]).toMatch(/^ai\.thinking\.budgetTokens 40000 does not fit under the answer ceiling of 32000 .* sent as 30976; raise ai\.maxTokens/);
-  expect(llmConfigNotes({ provider: 'anthropic', thinking: { budgetTokens: 4000 } })).toEqual([]);
+  expect(llmConfigNotes({ providers: { A: { default: true, wire: 'openrouter' } } })).toEqual(['ai.providers.A.wire "openrouter" is not one this host knows — read as an OpenAI-compatible API; the other one is "anthropic"']);
+  // One unknown wire among known ones is said once, naming its own entry.
+  expect(llmConfigNotes({ providers: { A: { default: true, wire: 'anthropic' }, B: { wire: 'openrouter' } } })).toEqual(['ai.providers.B.wire "openrouter" is not one this host knows — read as an OpenAI-compatible API; the other one is "anthropic"']);
+  expect(llmConfigNotes({ providers: { A: { default: true, wire: 'anthropic', models: { m: { role: 'default' } } } }, thinking: { budgetTokens: 40000 } })[0]).toMatch(/^ai\.thinking\.budgetTokens 40000 does not fit under the answer ceiling of 32000 .* sent as 30976; raise ai\.maxTokens/);
+  expect(llmConfigNotes({ providers: { A: { default: true, wire: 'anthropic', models: { m: { role: 'default' } } } }, thinking: { budgetTokens: 4000 } })).toEqual([]);
+});
+
+test('the budget note is said per anthropic-wire entry, once per ceiling it resolves', () => {
+  const ai = {
+    thinking: { budgetTokens: 40000 },
+    providers: {
+      A: { default: true, wire: 'anthropic', models: { m: { role: 'default' } } },
+      B: { wire: 'anthropic', models: { small: { role: 'default', maxTokens: 8000 } } },
+    },
+  };
+  const notes = llmConfigNotes(ai);
+  expect(notes).toHaveLength(2);
+  expect(notes[0]).toMatch(/^ai\.thinking\.budgetTokens 40000 does not fit under the answer ceiling of 32000 .* sent as 30976/);
+  expect(notes[1]).toMatch(/^ai\.thinking\.budgetTokens 40000 does not fit under the answer ceiling of 8000 .* sent as 6976/);
 });
 
 test('tools are name, description and input_schema only', () => {
   expect(toAnthropicTools([tool('x')]) as unknown).toEqual([{ name: 'x', description: 'x does it', input_schema: { type: 'object', properties: { p: { type: 'string' } } } }]);
 });
 
-test('the endpoint: an OpenAI-compatible API unless the provider says anthropic, which brings its own defaults', () => {
+test('the endpoint: an OpenAI-compatible API unless the wire says anthropic, which brings its own defaults', () => {
+  const env = { LLM_TOKEN: 'l', ANTHROPIC_API_KEY: 'a', MINE: 'm' };
+  const one = (ai: unknown) => llmOptsFor(ai, env, undefined);
+  expect(one({ providers: { A: { default: true, wire: 'openai', baseUrl: 'http://x/v1', tokenEnv: 'LLM_TOKEN', models: { gpt: { role: 'default' } } } } })).toEqual({ provider: 'openai', baseUrl: 'http://x/v1', model: 'gpt', token: 'l', tokenEnv: 'LLM_TOKEN', maxTokens: 32000, maxThinkingChars: 24_000, retries: 10, retryDelay: 3, silence: { first: 300, between: 60 } });
+  expect(one({ providers: { A: { default: true, wire: 'openai-ish', models: { gpt: { role: 'default' } } } } }).provider).toBe('openai');
+  expect(one({ providers: { A: { default: true, wire: 'anthropic', models: { 'default-model': { role: 'default' } } } } })).toEqual({ provider: 'anthropic', baseUrl: 'https://api.anthropic.com/v1', model: 'default-model', token: 'a', tokenEnv: 'ANTHROPIC_API_KEY', maxTokens: 32000, maxThinkingChars: 24_000, retries: 10, retryDelay: 3, silence: { first: 300, between: 60 } });
+  expect(one({ providers: { A: { default: true, wire: 'anthropic', tokenEnv: 'MINE', baseUrl: 'http://proxy/v1', models: { m: { role: 'default', maxTokens: 2000 } } } }, thinking: { adaptive: true } }))
+    .toMatchObject({ baseUrl: 'http://proxy/v1', token: 'm', tokenEnv: 'MINE', maxTokens: 2000, thinking: { adaptive: true } });
+  expect(one({ providers: { A: { default: true, wire: 'anthropic', models: { m: { role: 'default' } } } }, thinking: { budgetTokens: 2048 } }).thinking).toEqual({ budgetTokens: 2048 });
+  // The no-provider floor: an ai that is nothing at all resolves to the OpenAI
+  // defaults and no model id.
+  expect(llmOpts({}, {})).toEqual({ provider: 'openai', tokenEnv: 'LLM_TOKEN', maxTokens: 32000, maxThinkingChars: 24_000, retries: 10, retryDelay: 3, silence: { first: 300, between: 60 } });
+});
+
+test('a config without providers reads the flat keys as it always has', () => {
   const env = { LLM_TOKEN: 'l', ANTHROPIC_API_KEY: 'a', MINE: 'm' };
   expect(llmOpts({ baseUrl: 'http://x/v1', model: 'gpt' }, env)).toEqual({ provider: 'openai', baseUrl: 'http://x/v1', model: 'gpt', token: 'l', tokenEnv: 'LLM_TOKEN', maxTokens: 32000, maxThinkingChars: 24_000, retries: 10, retryDelay: 3, silence: { first: 300, between: 60 } });
-  expect(llmOpts({ provider: 'openai-ish', model: 'gpt' }, env).provider).toBe('openai');
+  expect(llmOpts({ provider: ' Anthropic ' }, {}).provider).toBe('anthropic');
   expect(llmOpts({ provider: 'anthropic', model: 'default-model' }, env)).toEqual({ provider: 'anthropic', baseUrl: 'https://api.anthropic.com/v1', model: 'default-model', token: 'a', tokenEnv: 'ANTHROPIC_API_KEY', maxTokens: 32000, maxThinkingChars: 24_000, retries: 10, retryDelay: 3, silence: { first: 300, between: 60 } });
-  expect(llmOpts({ provider: 'anthropic', tokenEnv: 'MINE', baseUrl: 'http://proxy/v1', maxTokens: 2000, thinking: { adaptive: true } }, env))
-    .toMatchObject({ baseUrl: 'http://proxy/v1', token: 'm', tokenEnv: 'MINE', maxTokens: 2000, thinking: { adaptive: true } });
-  expect(llmOpts({ provider: 'anthropic', thinking: { budgetTokens: 2048 } }, env).thinking).toEqual({ budgetTokens: 2048 });
+  expect(llmOpts({ provider: 'anthropic', tokenEnv: 'MINE', baseUrl: 'http://proxy/v1', thinking: { adaptive: true } }, env))
+    .toMatchObject({ baseUrl: 'http://proxy/v1', token: 'm', tokenEnv: 'MINE', thinking: { adaptive: true } });
   expect(llmOpts(undefined, {})).toEqual({ provider: 'openai', tokenEnv: 'LLM_TOKEN', maxTokens: 32000, maxThinkingChars: 24_000, retries: 10, retryDelay: 3, silence: { first: 300, between: 60 } });
 });
 

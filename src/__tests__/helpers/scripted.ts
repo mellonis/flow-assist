@@ -418,7 +418,15 @@ export async function bootApp(model: ScriptedModel, cols = 100, rows = 28, guest
   // Every tool in full (`toolLoading: 'all'`): a script calls whatever tool its test is
   // about, as a model that sees the whole list would. Tools on demand are tested on
   // their own, with `extra` giving an `ai` that does not say 'all'.
-  const config: Record<string, unknown> = { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all' }, sessions, memory, workspace, ...extra };
+  // The endpoint is a providers record: `scripted` carries `role: 'default'` on the
+  // marked-default provider, so the resolution names the model without a flat key.
+  const config: Record<string, unknown> = {
+    ai: {
+      providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } },
+      toolLoading: 'all',
+    },
+    sessions, memory, workspace, ...extra,
+  };
   const chatMode = opts.chatMode === undefined ? 'full' : opts.chatMode;
   const assistant = (extra.plugins as Record<string, Record<string, unknown> | undefined> | undefined)?.assistant;
   if (chatMode && !(assistant && ('mode' in assistant || 'fullscreen' in assistant))) {

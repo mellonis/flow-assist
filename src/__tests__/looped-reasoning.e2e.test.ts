@@ -271,7 +271,7 @@ test("a runaway is cut at the model's own thinking cap", async () => {
   const salad8k = salad(8_005);
   const model = new ScriptedModel();
   model.script([{ thinking: salad8k, signature: 'sig' }, { text: 'The answer.' }]);
-  const rig = conversationRig(model, { ai: { models: { scripted: { maxThinkingChars: 8_000 } } } });
+  const rig = conversationRig(model, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default', maxThinkingChars: 8_000 } } } } } });
   await rig.conv.send('go on');
   const events = journal(rig);
   const end = endOf(events);

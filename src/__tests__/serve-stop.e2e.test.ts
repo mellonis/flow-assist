@@ -39,7 +39,7 @@ function makeState(dir: string): { stateHome: string; stateDir: string } {
   fs.mkdirSync(stateDir, { recursive: true });
   fs.mkdirSync(path.join(dir, 'root'), { recursive: true });
   fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({
-    ai: { baseUrl: 'http://127.0.0.1:1', model: 'scripted', toolLoading: 'all' },
+    ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://127.0.0.1:1', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all' },
     sessions: { dir: path.join(dir, 'sessions') },
     shell: { roots: [path.join(dir, 'root')] },
     memory: { file: path.join(dir, 'memory.json') },

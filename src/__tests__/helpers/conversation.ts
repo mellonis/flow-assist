@@ -87,7 +87,13 @@ export function conversationRig(model: ScriptedModel, opts: RigOptions = {}) {
   const root = tmp('fa-rig-root-');
   const sessionsDir = opts.sessions === false ? null : tmp('fa-rig-sessions-');
   const config: Record<string, unknown> = {
-    ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', ...opts.ai },
+    // The endpoint is a providers record: `scripted` carries `role: 'default'` on the
+    // marked-default provider, so the resolution names the model without a flat key.
+    ai: {
+      providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } },
+      toolLoading: 'all',
+      ...opts.ai,
+    },
     ...(sessionsDir ? { sessions: { dir: sessionsDir } } : {}),
     memory: { file: path.join(tmp('fa-rig-memory-'), 'memory.json') },
     workspace: { dir: tmp('fa-rig-workspace-') },

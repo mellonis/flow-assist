@@ -190,7 +190,7 @@ test("a failed run's queue that lands after /resume stays out of the new field",
   const gate = new Promise<void>((r) => { open = r; });
   const model = new ScriptedModel();
   model.script([{ text: 'X answer.' }]);
-  const ui = await bootApp(model, 120, 30, undefined, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', retries: 0 } }, { brainClient: gatedVerb('restoreQueue', gate) });
+  const ui = await bootApp(model, 120, 30, undefined, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', retries: 0 } }, { brainClient: gatedVerb('restoreQueue', gate) });
   // The first request answers; the second hangs until the test lets it fail, as a
   // provider's 500 would.
   const scripted = globalThis.fetch;

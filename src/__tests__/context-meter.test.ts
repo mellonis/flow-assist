@@ -63,7 +63,7 @@ test('the chat shows the estimate first and the measured figure after an answer;
   const model = new ScriptedModel();
   model.usage = { prompt_tokens: 58_000, completion_tokens: 2_000 };
   model.script([{ text: 'hello' }]);
-  const ui = await bootApp(model, 110, 30, undefined, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', contextWindow: 100_000 } });
+  const ui = await bootApp(model, 110, 30, undefined, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, contextWindow: 100_000 } });
   await ui.press('F');
   expect(ui.backend.lastFrame).toMatch(/ctx ~\d+%/);
 
@@ -112,7 +112,7 @@ test('a multi-round turn shows the reading rising after each round, before the a
     [{ tool: 'datetime', args: {} }, { hold: true }],
     [{ hold: true }, { text: 'Done.' }],
   );
-  const ui = await bootApp(model, 110, 30, undefined, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', contextWindow: 20_000 } });
+  const ui = await bootApp(model, 110, 30, undefined, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', contextWindow: 20_000 } });
   await ui.press('F');
   const pct = () => /ctx ~?\d+%/.exec(ui.backend.lastFrame)?.[0];
 
@@ -149,7 +149,7 @@ test('a provider without usage keeps the estimate through a multi-round turn', a
     [{ tool: 'datetime', args: {} }],
     [{ text: 'Done.' }],
   );
-  const ui = await bootApp(model, 110, 30, undefined, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', contextWindow: 20_000 } });
+  const ui = await bootApp(model, 110, 30, undefined, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', contextWindow: 20_000 } });
   await ui.press('F');
   await ui.type('work for a while');
   await ui.press('return');
@@ -211,7 +211,7 @@ test('past 80% the figure is drawn as a warning', async () => {
   const model = new ScriptedModel();
   model.usage = { prompt_tokens: 85_000, completion_tokens: 0 };
   model.script([{ text: 'ok' }]);
-  const ui = await bootApp(model, 110, 30, undefined, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', contextWindow: 100_000 } });
+  const ui = await bootApp(model, 110, 30, undefined, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, contextWindow: 100_000 } });
   await ui.press('F');
   await ui.type('hi');
   await ui.press('return');
@@ -231,7 +231,7 @@ test('the cache line: an OpenAI-compatible server\'s prompt_tokens_details.cache
   const model = new ScriptedModel();
   model.usage = { prompt_tokens: 3300, completion_tokens: 200, prompt_tokens_details: { cached_tokens: 2840 } };
   model.script([{ text: 'hi there' }]);
-  const ui = await bootApp(model, 110, 30, undefined, { sessions: { dir }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', contextWindow: 100_000 } });
+  const ui = await bootApp(model, 110, 30, undefined, { sessions: { dir }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, contextWindow: 100_000 } });
   await ui.press('F');
   await ui.type('hi');
   await ui.press('return');
@@ -265,7 +265,7 @@ test('the cache line: Anthropic\'s cache_read/cache_creation, kept with the sess
     model.script([{ text: 'hi there' }]);
     const ui = await bootApp(model, 110, 30, undefined, {
       sessions: { dir },
-      ai: { provider: 'anthropic', model: 'default-model', toolLoading: 'all', contextWindow: 100_000 },
+      ai: { providers: { default: { default: true, wire: 'anthropic', models: { 'default-model': { role: 'default' } } } }, toolLoading: 'all', contextWindow: 100_000 },
     });
     await ui.press('F');
     await ui.type('hi');
@@ -293,7 +293,7 @@ test('a provider that reports no cache figures at all: the line says so, plainly
   const model = new ScriptedModel();
   model.usage = { prompt_tokens: 3300, completion_tokens: 200 }; // no prompt_tokens_details
   model.script([{ text: 'hi there' }]);
-  const ui = await bootApp(model, 110, 30, undefined, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', contextWindow: 100_000 } });
+  const ui = await bootApp(model, 110, 30, undefined, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, contextWindow: 100_000 } });
   await ui.press('F');
   await ui.type('hi');
   await ui.press('return');

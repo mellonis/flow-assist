@@ -22,8 +22,8 @@ type Sent = { model: string; max_tokens: number; stream?: boolean; system?: Bloc
 const sent = (model: ScriptedModel, i: number) => model.requests[i] as unknown as Sent;
 const settleUntil = async (ok: () => boolean, n = 100) => settleUntilShared(ok, n);
 
-// No base URL: the provider brings its own, and the token comes from ANTHROPIC_API_KEY.
-const ANTHROPIC = { provider: 'anthropic', model: 'default-model', toolLoading: 'all' };
+// No base URL: the wire brings its own, and the token comes from ANTHROPIC_API_KEY.
+const ANTHROPIC = { providers: { default: { default: true, wire: 'anthropic', models: { 'default-model': { role: 'default' } } } }, toolLoading: 'all' };
 
 async function boot(model: ScriptedModel, ai: Record<string, unknown> = {}, cols = 110, rows = 32) {
   model.wire = 'anthropic';
@@ -403,7 +403,7 @@ test('a provider refusing the resolved ceiling is asked once at 8192, and rememb
   model.script([{ text: 'the first answer' }], [{ text: 'the second answer' }]);
   // A model id of its own: the refusal is remembered per (base URL, model), and the
   // tests that check 32000 keep their own.
-  const ui = await boot(model, { model: 'small-cap-model' });
+  const ui = await boot(model, { providers: { default: { default: true, wire: 'anthropic', models: { 'small-cap-model': { role: 'default' } } } } });
   const scripted = globalThis.fetch;
   const sentBodies: Sent[] = [];
   globalThis.fetch = (async (url: unknown, init: RequestInit) => {
@@ -432,8 +432,9 @@ test('a provider refusing the resolved ceiling is asked once at 8192, and rememb
 test('the fallback keeps a ceiling that shrank below 8192 — never asks more than the person\'s', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'the kept answer' }]);
-  // A ceiling of its own, under the fallback: a late-conversation derived ceiling.
-  const ui = await boot(model, { model: 'tiny-capped-model', maxTokens: 4_000 });
+  // A ceiling of its own, under the fallback: a late-conversation derived ceiling. A
+  // model id of its own keeps the ceiling refusal's memory off the other tests'.
+  const ui = await boot(model, { providers: { default: { default: true, wire: 'anthropic', models: { 'tiny-capped-model': { role: 'default' } } } }, maxTokens: 4_000 });
   const scripted = globalThis.fetch;
   const sentBodies: Sent[] = [];
   let attempts = 0;

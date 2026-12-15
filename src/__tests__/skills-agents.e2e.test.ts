@@ -34,7 +34,7 @@ async function chat(mark: string) {
   fs.mkdirSync(path.join(root, '.git'));
   const model = new ScriptedModel();
   const child = model.when((req) => firstUser(req).includes(mark));
-  const extra = { sessions: { dir }, shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } };
+  const extra = { sessions: { dir }, shell: { roots: [root] }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false } };
   const ui = await bootApp(model, 140, 40, (make) => [make('guest', { tools: [] })] as never[], extra, { toastMs: 10_000, startDir: root });
   await ui.press('F');
   return { root, dir, model, child, ui, agents: path.join(root, '.flow-assist', 'agents') };

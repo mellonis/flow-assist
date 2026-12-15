@@ -99,7 +99,7 @@ async function boot(kids: Kid[] = [], opts: { cols?: number; rows?: number } = {
   const ui = await bootApp(model, opts.cols ?? 200, opts.rows ?? 34, undefined, {
     sessions: { dir: sessions },
     shell: { roots: [root] },
-    ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false },
+    ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false },
     plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 50 } } },
   }, { toastMs: 10_000 });
   return { ui, children, kids, sessions };

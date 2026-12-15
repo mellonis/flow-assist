@@ -172,7 +172,7 @@ test('⏎ with the field offering continue sends it, and the panel keeps its fil
   // A turn at the round cap: the field's own row offers `⏎ continue`, which a display must
   // not eat for a fold.
   model.script(...Array.from({ length: 2 }, () => [{ tool: 'datetime', args: {} }]), [{ text: 'Done now.' }]);
-  const ui = await bootApp(model, 160, 40, undefined, { shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', maxRounds: 2 } }, { startDir: root });
+  const ui = await bootApp(model, 160, 40, undefined, { shell: { roots: [root] }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', maxRounds: 2 } }, { startDir: root });
   await openDiff(ui);
   await ui.type('work for a while');
   await ui.press('return');

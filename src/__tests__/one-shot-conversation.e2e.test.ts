@@ -46,7 +46,7 @@ async function oneShot(model: ScriptedModel, o: { prompt?: string[]; ai?: Record
   }
   const root = tmp('fa-oneshot2-');
   const config: Record<string, unknown> = {
-    ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', ...o.ai },
+    ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', ...o.ai },
     fs: { roots: [root] },
     memory: { file: path.join(tmp('fa-oneshot2-memory-'), 'memory.json') },
     workspace: { dir: tmp('fa-oneshot2-workspace-') },
@@ -366,7 +366,7 @@ test('a known secret the cut of the last step would go through is redacted befor
 
 test('a throw before the turn reaches the command line with a known secret as its mark', async () => {
   await withSecret(async () => {
-    const config: Record<string, unknown> = { ai: { baseUrl: 'http://scripted.model', model: 'scripted' } };
+    const config: Record<string, unknown> = { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } } } };
     refreshSecrets(config);
     const repo = { enabledPlugins: async () => { throw new Error(`the plugins directory is unreadable: ${SECRET}`); }, list: async () => [] } as never;
     let thrown: unknown = null;

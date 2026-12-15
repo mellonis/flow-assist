@@ -44,7 +44,7 @@ async function chatWith(marks: string[]) {
     child.script([{ hold: true }, { text: `${mark} said it` }]);
     return child;
   });
-  const ui = await bootApp(model, 200, 34, undefined, { sessions: { dir: sessions }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false }, plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 80 } } } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 200, 34, undefined, { sessions: { dir: sessions }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false }, plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 80 } } } }, { toastMs: 10_000 });
   await ui.press('F');
   return { children, ui, sessions };
 }
@@ -101,7 +101,7 @@ test('a node paused from the watch reads the end record when the close lands: th
     [{ tool: 'subagent', args: { task: 'CLOE do it', label: 'cloe-do-it' } }, { text: 'started' }],
     [{ hold: true }, { tool: 'subagent', args: { op: 'close', target: 'cloe-do-it' } }, { text: 'kept its word' }],
   );
-  const ui = await bootApp(model, 200, 34, undefined, { sessions: { dir: sessions }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false }, plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 80 } } } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 200, 34, undefined, { sessions: { dir: sessions }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false }, plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 80 } } } }, { toastMs: 10_000 });
   await ui.press('F');
   await ask(ui, 'run it');
   await settleUntil(() => task.held);

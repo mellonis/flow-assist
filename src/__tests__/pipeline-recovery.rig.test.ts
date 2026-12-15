@@ -516,7 +516,7 @@ test('a recovered run re-derives the model role', async () => {
     [{ tool: 'set_outcome', args: { status: 'done', summary: 'ran on the new role' } }],
     [{ text: 'Done.' }],
   );
-  const rig = conversationRig(model, { ai: { roles: { fast: 'role-model-one' } } });
+  const rig = conversationRig(model, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' }, 'role-model-one': { role: 'fast' }, 'role-model-two': {} } } } } });
   agentFile('recover-role', 'Tidy on the fast role.', 'model: fast\n');
   const first = brainOn(rig);
 
@@ -525,7 +525,9 @@ test('a recovered run re-derives the model role', async () => {
   await rig.until(() => model.held);
   await crash(rig, first.brain, 'recover-role-1');
   // The person moved the role while the daemon was down: the recovered run reads it now.
-  (rig.config.ai as { roles?: Record<string, unknown> }).roles = { fast: 'role-model-two' };
+  const models = (rig.config.ai as { providers?: { default?: { models?: Record<string, Record<string, unknown>> } } }).providers!.default!.models!;
+  delete models['role-model-one'].role;
+  models['role-model-two'].role = 'fast';
 
   const restarted = brainOn(rig);
   const swept = await restarted.client.pipelineRecover();

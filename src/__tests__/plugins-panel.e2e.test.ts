@@ -607,7 +607,7 @@ test('/plugins in the chat opens the same panel in the chat\'s frame, with the s
 });
 
 test(':plugins works without the assistant plugin: the runtime owns it', async () => {
-  const config: Record<string, unknown> = { ai: { baseUrl: 'http://scripted.model', model: 'scripted' } };
+  const config: Record<string, unknown> = { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } } } };
   const repo = { enabledPlugins: async () => [], list: async () => [] } as never;
   const renders = { chat: renderChatModal, help: renderHelp, log: renderLogModal, reminder: renderReminder };
   const loaded = await loadPlugins({ config, repo, renders: renders as never });
@@ -726,7 +726,7 @@ test('with a subagent\'s y/n pending and the panel up, no block is drawn and y a
   const model = new ScriptedModel();
   const child = model.when((req) => firstUser(req).includes('PNL-ONE'));
   child.script([{ hold: true }, { tool: 'run_command', args: { command: `touch ${file}` } }], [{ text: 'sub settled' }]);
-  const ui = await bootApp(model, 160, 40, undefined, { shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { dirs: d, trustFile: d.trustFile, chatMode: 'panel' });
+  const ui = await bootApp(model, 160, 40, undefined, { shell: { roots: [root] }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false } }, { dirs: d, trustFile: d.trustFile, chatMode: 'panel' });
   await ui.press('F');
   await ui.type('/subagent PNL-ONE go');
   await ui.press('return');

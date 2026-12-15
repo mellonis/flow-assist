@@ -31,6 +31,17 @@ test('a variable config names is one — ${VAR} anywhere, ai.tokenEnv — but ne
   expect(redactSecrets('/usr/bin:/bin /Users/me', set)).toBe('/usr/bin:/bin /Users/me');
 });
 
+test('every provider entry names its token variable — the marked default and each entry its own', () => {
+  const config = { ai: { providers: {
+    one: { default: true, wire: 'openai', tokenEnv: 'PROVIDER_ONE', models: { m: { role: 'default' } } },
+    two: { wire: 'anthropic', tokenEnv: 'PROVIDER_TWO', models: { n: { role: 'default' } } },
+  } } };
+  const set = buildSecretSet(config, { ...env, PROVIDER_ONE: 'one-credential-123456', PROVIDER_TWO: 'two-credential-654321' });
+  expect(set.names).toEqual(expect.arrayContaining(['PROVIDER_ONE', 'PROVIDER_TWO']));
+  expect(redactSecrets('one-credential-123456', set)).toBe('‹secret PROVIDER_ONE›');
+  expect(redactSecrets('two-credential-654321', set)).toBe('‹secret PROVIDER_TWO›');
+});
+
 test('a literal credential at a secret-looking key of the config is one, named by its path', () => {
   const config = { plugins: { mcp: { servers: { wiki: { headers: { Authorization: 'Bearer literal-credential-99' }, apiKey: 'plain-api-key-0001' } } } } };
   const set = buildSecretSet(config, {});

@@ -31,7 +31,7 @@ test('a last step whose secret crosses the cut reaches the row, the journal and 
     const model = new ScriptedModel();
     // `datetime {"zone":"` is 18 characters; 52 more put the secret across the cut at 80.
     model.script([{ tool: 'datetime', args: {} }], [{ tool: 'datetime', args: { zone: `${pad}${SECRET}` } }], [{ text: 'Done now.' }]);
-    const ui = await bootApp(model, 200, 30, undefined, { sessions: { dir }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', maxRounds: 2 } });
+    const ui = await bootApp(model, 200, 30, undefined, { sessions: { dir }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', maxRounds: 2 } });
     await ui.press('F');
     await ui.type('work for a while');
     await ui.press('return');

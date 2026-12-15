@@ -73,7 +73,7 @@ test('anthropic keeps its ai.thinking budget — the effort resolution never rea
   model.script([{ text: 'ok' }]);
   // The config declares BOTH sides at once: the Anthropic budget and a model whose
   // effort resolves to a field of its own. The budget is what the request carries.
-  const rig = conversationRig(model, { ai: { provider: 'anthropic', tokenEnv: 'LLM_TOKEN', thinking: { budgetTokens: 2048 }, models: { scripted: { reasoning: 'toggle', effort: 'on' } } } });
+  const rig = conversationRig(model, { ai: { providers: { default: { default: true, wire: 'anthropic', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default', reasoning: 'toggle', effort: 'on' } } } }, thinking: { budgetTokens: 2048 } } });
   await rig.conv.send('hi');
   await rig.idle();
   const body = model.requests[0] as Record<string, any>;
@@ -85,7 +85,7 @@ test('anthropic keeps its ai.thinking budget — the effort resolution never rea
 test('openai with ai.thinking configured sends the effort resolution, not the budget', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'ok' }]);
-  const rig = conversationRig(model, { ai: { thinking: { budgetTokens: 2048 }, providers: { default: { default: true, models: { scripted: { role: 'default', reasoning: 'effort', effort: 'high' } } } } } });
+  const rig = conversationRig(model, { ai: { thinking: { budgetTokens: 2048 }, providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default', reasoning: 'effort', effort: 'high' } } } } } });
   await rig.conv.send('hi');
   await rig.idle();
   const body = model.requests[0] as Record<string, any>;

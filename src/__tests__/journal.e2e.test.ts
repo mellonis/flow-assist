@@ -77,7 +77,7 @@ test('/export folds a subagent\'s conversation under the line that started it', 
   const child = model.when((req) => firstUser(req).includes('FOLD-ME'));
   child.script([{ text: 'The clock is in the third file.' }]);
   model.script([{ text: 'Hello.' }]);
-  const ui = await bootApp(model, 140, 34, undefined, { sessions: { dir }, shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 140, 34, undefined, { sessions: { dir }, shell: { roots: [root] }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: 10_000 });
   await ui.press('F');
   await ask(ui, 'hi');
   await ask(ui, '/subagent FOLD-ME find the clock');

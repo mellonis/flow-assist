@@ -1,7 +1,7 @@
 // The secrets the host knows, and the one function that takes them out of text.
 //
 // The host knows secret VALUES: the environment variables its config names (`${VAR}`
-// in any string value, `ai.tokenEnv` or its default), every variable whose NAME says
+// in any string value, a provider record's `tokenEnv` or its default), every variable whose NAME says
 // it is a secret (`SECRET_NAME_RE` — a plugin's `requiredSettings` token among them;
 // the plugin API has no other way to call a setting secret), and a literal credential written at a secret-looking key of the
 // config itself (an MCP server's `headers.Authorization`). A system variable
@@ -17,7 +17,7 @@
 // config changes, read through `activeSecrets()` by every choke point — a tool's result,
 // command output, a view's text, the model's answer, the log. Nothing here logs or
 // returns a value outside the set itself.
-import { llmOpts } from './llm-endpoint.js';
+import { providerTokenEnvs } from './llm-endpoint.js';
 
 export const SECRET_NAME_RE = /TOKEN|SECRET|PASSWORD|PASSWD|COOKIE|API_?KEY|_KEY$/i;
 // A key of the config whose literal string value is a credential.
@@ -44,7 +44,10 @@ function walkConfig(value: unknown, path: string[], refs: Set<string>, literals:
   if (typeof value === 'string') {
     for (const m of value.matchAll(VAR_RE)) refs.add(m[1]!);
     const key = path.at(-1) ?? '';
-    if (SECRET_KEY_RE.test(key) && !value.includes('${')) literals.push({ path: path.join('.'), value });
+    // `tokenEnv` names the VARIABLE a token is read from — a name, never the credential
+    // itself; redacting it would corrupt every message that says which variable was
+    // withheld. A literal at any other secret-looking key is a credential.
+    if (key !== 'tokenEnv' && SECRET_KEY_RE.test(key) && !value.includes('${')) literals.push({ path: path.join('.'), value });
     if (path.at(-2) === 'headers' && value.includes('${')) literals.push({ path: path.join('.'), value: value.replace(VAR_RE, (_, v: string) => env[v] ?? '') });
     return;
   }
@@ -63,7 +66,7 @@ export function buildSecretSet(config: Record<string, unknown> | undefined, env:
   const refs = new Set<string>();
   const literals: { path: string; value: string }[] = [];
   walkConfig(config ?? {}, [], refs, literals, env);
-  const named = new Set<string>([...refs, llmOpts(config?.ai, env).tokenEnv]);
+  const named = new Set<string>([...refs, ...providerTokenEnvs(config?.ai)]);
   for (const k of Object.keys(env)) if (SECRET_NAME_RE.test(k)) named.add(k);
   const names = [...named].filter((n) => n && !isSystemVariable(n) && typeof env[n] === 'string' && env[n] !== '').sort();
   const byText = new Map<string, string>();

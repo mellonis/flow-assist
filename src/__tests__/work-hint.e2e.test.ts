@@ -46,7 +46,7 @@ async function boot() {
   const script: Turn[] = [[{ hold: true }, { tool: 'ask_parent', args: { question: 'which one?' } }], [{ text: 'ask settled' }]];
   child.script(...script);
   const ui = await bootApp(model, 160, 34, undefined, {
-    ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false },
+    ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false },
   }, { toastMs: 10_000 });
   return { ui, child };
 }
@@ -69,7 +69,7 @@ async function bootNested() {
   // `backgroundFollowUp` stays on (the default): off, the question is answered with
   // "no answer" on the spot and never parks at all.
   const ui = await bootApp(model, 160, 34, undefined, {
-    ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all' },
+    ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all' },
   }, { toastMs: 10_000 });
   return { ui, sub, task };
 }

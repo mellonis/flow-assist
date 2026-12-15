@@ -33,7 +33,7 @@ const notesPlugin = (make: Make) => make('notes', {
 
 // No `toolLoading` in `ai`: the default, on demand.
 const boot = (model: ScriptedModel, sessions: { dir: string }) =>
-  bootApp(model, 100, 28, (make) => [notesPlugin(make)], { ai: { baseUrl: 'http://scripted.model', model: 'scripted' }, sessions });
+  bootApp(model, 100, 28, (make) => [notesPlugin(make)], { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } } }, sessions });
 
 async function ask(ui: Awaited<ReturnType<typeof boot>>, model: ScriptedModel, text: string, requests: number) {
   await ui.type(text);
@@ -111,7 +111,7 @@ test('the loaded set survives a restart and is emptied by /clear', async () => {
 test('ai.toolLoading all sends every tool in full and offers no tools_load', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'Hi.' }]);
-  const ui = await bootApp(model, 100, 28, (make) => [notesPlugin(make)], { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all' } });
+  const ui = await bootApp(model, 100, 28, (make) => [notesPlugin(make)], { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all' } });
   await ui.press('F');
   await ask(ui, model, 'hi', 1);
   expect(toolNames(sent(model, 0))).toEqual(expect.arrayContaining(['todo', 'notes_read', 'notes_count']));
@@ -139,7 +139,7 @@ test('a group over BIG_GROUP_TOOLS is not loaded whole; the model reads its inde
     [{ tool: 'tools_load', args: { names: ['acme_0', 'acme_1'] } }],
     [{ text: 'Loaded two.' }],
   );
-  const ui = await bootApp(model, 100, 28, (make) => [bigPlugin(make)], { ai: { baseUrl: 'http://scripted.model', model: 'scripted' }, sessions: { dir: fs.mkdtempSync(path.join(os.tmpdir(), 'fa-load-big-')) } });
+  const ui = await bootApp(model, 100, 28, (make) => [bigPlugin(make)], { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } } }, sessions: { dir: fs.mkdtempSync(path.join(os.tmpdir(), 'fa-load-big-')) } });
   await ui.press('F');
   await ask(ui, model, 'load the acme tools', 3);
 
@@ -167,7 +167,7 @@ test("a tool of a big group, called unloaded: the hint's list sent back as a str
     [{ tool: 'acme_3', args: {} }],
     [{ text: 'Did thing 3.' }],
   );
-  const ui = await bootApp(model, 100, 28, (make) => [bigPlugin(make)], { ai: { baseUrl: 'http://scripted.model', model: 'scripted' }, sessions: { dir: fs.mkdtempSync(path.join(os.tmpdir(), 'fa-load-str-')) } });
+  const ui = await bootApp(model, 100, 28, (make) => [bigPlugin(make)], { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } } }, sessions: { dir: fs.mkdtempSync(path.join(os.tmpdir(), 'fa-load-str-')) } });
   await ui.press('F');
   await ask(ui, model, 'do thing 3', 5);
 

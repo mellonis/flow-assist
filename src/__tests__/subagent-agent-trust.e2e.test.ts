@@ -46,7 +46,7 @@ async function chat(opts: { guests?: (make: any) => unknown[] } = {}) {
     { id: 'notes', tools: [BAND], exec: async () => 'band seen' },
     { id: 'other', tools: [OTHER], exec: async () => 'elsewhere' },
   ];
-  const extra = { sessions: { dir }, shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false, subagentDepth: 4 } };
+  const extra = { sessions: { dir }, shell: { roots: [root] }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false, subagentDepth: 4 } };
   const ui = await bootApp(model, 140, 40, (make) => (opts.guests ? opts.guests(make) : [make('guest', { tools: groups })]) as never[], extra, { toastMs: 10_000, startDir: root });
   await ui.press('F');
   return { root, model, ui, agents: path.join(root, '.flow-assist', 'agents') };

@@ -59,7 +59,7 @@ async function chat(mark: string, opts: { agents?: Record<string, unknown>; gues
     { id: 'other', tools: [OTHER], exec: async () => 'elsewhere' },
   ];
   let plugin: { tools?: unknown[] } | null = null;
-  const extra = { sessions: { dir }, shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false, ...opts.ai }, ...(opts.agents ? { agents: opts.agents } : {}) };
+  const extra = { sessions: { dir }, shell: { roots: [root] }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false, ...opts.ai }, ...(opts.agents ? { agents: opts.agents } : {}) };
   const ui = await bootApp(model, 140, 40, (make) => [(plugin = make('guest', { tools: groups })) as never], extra, { toastMs: 10_000, startDir: root });
   await ui.press('F');
   const agents = path.join(root, '.flow-assist', 'agents');
@@ -197,7 +197,7 @@ test('the child receives the filled prompt, is labeled by the agent\'s id, and s
 });
 
 test('a role the file names is the model the child runs', async () => {
-  const { agents, child, ui } = await chat('MODEL-A', { ai: { models: { 'small-model': { contextWindow: 256_000 } }, roles: { fast: 'small-model' } } });
+  const { agents, child, ui } = await chat('MODEL-A', { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' }, 'small-model': { role: 'fast', contextWindow: 256_000 } } } } } });
   write(path.join(agents, 'job.md'), doc('model: fast\n', 'MODEL-A go'));
   child.script([{ text: 'ok' }]);
   await ask(ui, '/subagent @job');

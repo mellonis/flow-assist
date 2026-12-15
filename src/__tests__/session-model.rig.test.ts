@@ -10,9 +10,18 @@ import { ScriptedModel } from './helpers/scripted';
 
 afterEach(() => closeRigs());
 
+// The endpoint as a providers record: `default-model` carries `role: 'default'` — what
+// a session without a model of its own runs.
+const AI = {
+  providers: { default: {
+    default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN',
+    models: { 'default-model': { role: 'default' }, 'big-model': {} },
+  } },
+};
+
 test('a session records the model it runs, and opening it back brings it', async () => {
   const model = new ScriptedModel();
-  const rig = conversationRig(model, { ai: { model: 'default-model', models: { 'big-model': { contextWindow: 512000 } } } });
+  const rig = conversationRig(model, { ai: AI });
   rig.conv.model = 'big-model';
   await rig.conv.send('hello');
   // The conversation the session was in goes as the chat's does on a switch: saved and
@@ -27,12 +36,12 @@ test('a session records the model it runs, and opening it back brings it', async
   expect(model.requests.at(-1)?.model).toBe('big-model');
 });
 
-test('a session with no model of its own runs ai.model, and its file carries no model key', async () => {
+test('a session with no model of its own runs the model the config marks, and its file carries no model key', async () => {
   const model = new ScriptedModel();
-  const rig = conversationRig(model, { ai: { model: 'default-model' } });
+  const rig = conversationRig(model, { ai: AI });
   await rig.conv.send('hello');
   expect(rig.conv.model).toBeUndefined();
-  // The request carries ai.model — what a session without its own model runs.
+  // The request carries the model the config marks — what a session without its own runs.
   expect(model.requests.at(-1)?.model).toBe('default-model');
   rig.conv.save();
   const id = rig.conv.sessionId!;
@@ -43,7 +52,7 @@ test('a session with no model of its own runs ai.model, and its file carries no 
 
 test('the writer trims what a conversation holds as its model', async () => {
   const model = new ScriptedModel();
-  const rig = conversationRig(model, { ai: { model: 'default-model' } });
+  const rig = conversationRig(model, { ai: AI });
   rig.conv.model = '  big-model  ';
   await rig.conv.send('hello');
   rig.conv.save();
@@ -60,7 +69,7 @@ test('the writer trims what a conversation holds as its model', async () => {
 
 test('a model the catalogue does not name still runs, on the window ai.contextWindow stands for', async () => {
   const model = new ScriptedModel();
-  const rig = conversationRig(model, { ai: { model: 'default-model', contextWindow: 90000 } });
+  const rig = conversationRig(model, { ai: { ...AI, contextWindow: 90000 } });
   rig.conv.model = 'unlisted-model';
   await rig.conv.send('hello');
   expect(model.requests.at(-1)?.model).toBe('unlisted-model');
@@ -69,7 +78,7 @@ test('a model the catalogue does not name still runs, on the window ai.contextWi
 
 test('a model a file holds that the catalogue does not name opens from the file and runs it', async () => {
   const model = new ScriptedModel();
-  const rig = conversationRig(model, { ai: { model: 'default-model', contextWindow: 90000 } });
+  const rig = conversationRig(model, { ai: { ...AI, contextWindow: 90000 } });
   rig.conv.model = 'unlisted-model';
   await rig.conv.send('hello');
   const id = rig.conv.sessionId!;
@@ -88,7 +97,7 @@ test('a model a file holds that the catalogue does not name opens from the file 
 
 test('a model a file holds that is not a string reads as no model', async () => {
   const model = new ScriptedModel();
-  const rig = conversationRig(model, { ai: { model: 'default-model' } });
+  const rig = conversationRig(model, { ai: AI });
   await rig.conv.send('hello');
   rig.conv.save();
   const id = rig.conv.sessionId!;
@@ -104,13 +113,13 @@ test('a model a file holds that is not a string reads as no model', async () => 
 
 test('a model a file holds as whitespace reads as no model', async () => {
   const model = new ScriptedModel();
-  const rig = conversationRig(model, { ai: { model: 'default-model' } });
+  const rig = conversationRig(model, { ai: AI });
   await rig.conv.send('hello');
   rig.conv.save();
   const id = rig.conv.sessionId!;
   rig.conv.releaseLock();
   rig.conv.close('park');
-  // Whitespace names no model: the frame says none and the request runs ai.model, rather
+  // Whitespace names no model: the frame says none and the request runs the marked rather
   // than a blank name carried through the file and onto every request for good.
   const dir = homeIn(rig.sessionsDir!, id);
   saveSession(dir, { ...loadSession(dir, id)!, model: '  ' } as unknown as Session);

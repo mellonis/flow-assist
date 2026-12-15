@@ -180,7 +180,7 @@ function startDaemon(model: StubModel, reuse?: Daemon, extra: Record<string, unk
   fs.mkdirSync(root, { recursive: true });
   const sessions = path.join(dir, 'sessions');
   const base = {
-    ai: { baseUrl: model.url, model: 'scripted', toolLoading: 'all', models: { 'fast-model': { reasoning: 'effort' } } },
+    ai: { providers: { default: { default: true, wire: 'openai', baseUrl: model.url, tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' }, 'fast-model': { reasoning: 'effort' } } } }, toolLoading: 'all' },
     sessions: { dir: sessions },
     shell: { roots: [root] },
     memory: { file: path.join(dir, 'memory.json') },
@@ -3120,7 +3120,7 @@ test("the /context reading includes the client's uploaded screen — that is why
 // `serve --reload` is the brain's own: the settings files are read again, `ai.*` is laid
 // on the running config (the model loop reads it per request), and a structural key is
 // named for the restart the person chooses — a turn in flight is never touched.
-test('serve --reload applies ai.model live and names a structural key for a restart', async () => {
+test('serve --reload applies the model carrier live and names a structural key for a restart', async () => {
   const model = new StubModel().start();
   cleanups.push(() => model.stop());
   model.script([{ text: 'the new model answers.' }]);
@@ -3132,12 +3132,14 @@ test('serve --reload applies ai.model live and names a structural key for a rest
 
   const file = path.join(daemon.stateDir, 'config.json');
   const next = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, any>;
-  next.ai.model = 'fast-model';
+  // The model the daemon runs is the carrier mark: moved from `scripted` to `fast-model`.
+  next.ai.providers.default.models['fast-model'].role = 'default';
+  delete next.ai.providers.default.models.scripted.role;
   next.sessions.dir = path.join(daemon.dir, 'sessions-elsewhere');
   fs.writeFileSync(file, JSON.stringify(next));
 
   const report = await client.reload();
-  expect(report).toMatchObject({ ok: true, applied: expect.arrayContaining(['ai.model']), needsRestart: expect.arrayContaining(['sessions.dir']) });
+  expect(report).toMatchObject({ ok: true, applied: expect.arrayContaining(['ai.providers.default.models.fast-model.role']), needsRestart: expect.arrayContaining(['sessions.dir']) });
 
   // The next turn runs the model the reload applied, not the one the daemon started with.
   const { id } = await client.newSession();

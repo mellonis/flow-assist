@@ -123,7 +123,7 @@ test('a loop the guard caught before any text says nothing was kept', async () =
 test('the panel says so and offers continue', async () => {
   const model = new ScriptedModel();
   model.script([{ text: `ok ${LOOP}` }], [{ text: 'Picking up.' }]);
-  const ui = await bootApp(model, 140, 30, undefined, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all' } });
+  const ui = await bootApp(model, 140, 30, undefined, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all' } });
   await ui.press('F');
   await ui.type('go on');
   await ui.press('return');

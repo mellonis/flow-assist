@@ -37,7 +37,7 @@ async function chat(opts: { guests?: (make: any) => unknown[]; cols?: number } =
   made.push(root, dir);
   fs.mkdirSync(path.join(root, '.git'));
   const model = new ScriptedModel();
-  const extra = { sessions: { dir }, shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } };
+  const extra = { sessions: { dir }, shell: { roots: [root] }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false } };
   const ui = await bootApp(model, opts.cols ?? 200, 50, opts.guests as never, extra, { toastMs: 10_000, startDir: root });
   await ui.press('F');
   return { root, dir, model, ui, project: path.join(root, '.flow-assist', 'skills'), mine: path.join(hostStateDir(), 'skills') };

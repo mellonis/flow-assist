@@ -69,7 +69,7 @@ const ends = (dir: string) => listTree(dir).filter((n) => n.endsWith('.log.jsonl
   .filter((ev) => ev.t === 'end');
 
 async function boot(model: ScriptedModel, extra: Record<string, unknown> = {}, dir = dirOf()) {
-  const ui = await bootApp(model, 140, 34, undefined, { sessions: { dir }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false, ...extra } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 140, 34, undefined, { sessions: { dir }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false, ...extra } }, { toastMs: 10_000 });
   await ui.press('F');
   return ui;
 }

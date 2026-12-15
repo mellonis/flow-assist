@@ -42,7 +42,7 @@ async function chat(mark: string, ...turns: Parameters<ScriptedModel['script']>)
   const model = new ScriptedModel();
   const child = model.when((req) => firstUser(req).includes(mark));
   child.script(...turns);
-  const ui = await bootApp(model, 200, 34, undefined, { sessions: { dir }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false }, plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 80 } } } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 200, 34, undefined, { sessions: { dir }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false }, plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 80 } } } }, { toastMs: 10_000 });
   await ui.press('F');
   return { dir, model, child, ui };
 }
@@ -56,7 +56,7 @@ async function chatWith(marks: string[]) {
     child.script([{ hold: true }, { text: `${mark} said it` }]);
     return child;
   });
-  const ui = await bootApp(model, 200, 34, undefined, { sessions: { dir }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false }, plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 80 } } } }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 200, 34, undefined, { sessions: { dir }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false }, plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 80 } } } }, { toastMs: 10_000 });
   await ui.press('F');
   return { dir, model, children, ui };
 }

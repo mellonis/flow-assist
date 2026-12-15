@@ -13,14 +13,21 @@ afterEach(() => {
   fs.rmSync(agentTrustPath(), { force: true });
 });
 
+// A catalogue the roles live in as marks: `default-model` carries `role: 'default'`
+// (what the session runs), `small-model` and `big-model` carry `fast` and `deep`.
 const AI = {
-  model: 'default-model',
-  contextWindow: 300_000,
-  models: { 'default-model': { contextWindow: 262_000 }, 'small-model': { contextWindow: 256_000 }, 'big-model': { contextWindow: 512_000 } },
-  roles: { fast: 'small-model', deep: 'big-model' },
+  toolLoading: 'all',
+  providers: { default: {
+    default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN',
+    models: {
+      'default-model': { role: 'default', contextWindow: 262_000 },
+      'small-model': { role: 'fast', contextWindow: 256_000 },
+      'big-model': { role: 'deep', contextWindow: 512_000 },
+    },
+  } },
 };
 
-test('a conversation runs ai.model and measures against that model’s window', async () => {
+test('a conversation runs the model marked role: default and measures against that model’s window', async () => {
   const model = new ScriptedModel();
   const rig = conversationRig(model, { ai: AI });
   model.script([{ text: 'ok' }]);
@@ -32,7 +39,10 @@ test('a conversation runs ai.model and measures against that model’s window', 
 
 test('a model the catalogue does not name falls back to ai.contextWindow', async () => {
   const model = new ScriptedModel();
-  const rig = conversationRig(model, { ai: { model: 'other-model', contextWindow: 300_000 } });
+  const rig = conversationRig(model, { ai: { ...AI, contextWindow: 300_000 } });
+  // The session runs a ref the catalogue does not carry: the window climbs to the
+  // global `ai.contextWindow` rung.
+  rig.conv.model = 'other-model';
   expect(rig.conv.effectiveModel()).toBe('other-model');
   expect(rig.conv.contextWindow()).toBe(300_000);
 });
@@ -98,7 +108,7 @@ test('a role nothing defines is said once in the answer; the child runs the conv
   await rig.conv.send('go');
   await rig.idle();
   await rig.until(() => child.requests.length === 1);
-  expect(toolSaid(rig).match(/role "nope" is not defined/g)).toHaveLength(1);
+  expect(toolSaid(rig).match(/role "nope" is not held here/g)).toHaveLength(1);
   expect(child.requests[0]!.model).toBe('default-model');
   child.release();
   await over(rig);

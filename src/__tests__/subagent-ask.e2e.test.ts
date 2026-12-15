@@ -44,7 +44,7 @@ async function boot(marks: string[], opts: { cols?: number; rows?: number; mode?
     child.script(...((opts.hold ? [[{ hold: true }, ...touch(d.root, file)]] : [touch(d.root, file)]) as Turn[]), [{ text: `${mark} settled` }]);
     return { child, file: path.join(d.root, file) };
   });
-  const ui = await bootApp(model, opts.cols ?? 140, opts.rows ?? 34, opts.guest as never, { sessions: { dir: d.sessions }, shell: { roots: [d.root], ...(opts.autoRun ? { autoRun: true } : {}) }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: opts.toastMs ?? 10_000, ...(opts.mode ? { chatMode: opts.mode } : {}) });
+  const ui = await bootApp(model, opts.cols ?? 140, opts.rows ?? 34, opts.guest as never, { sessions: { dir: d.sessions }, shell: { roots: [d.root], ...(opts.autoRun ? { autoRun: true } : {}) }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false } }, { toastMs: opts.toastMs ?? 10_000, ...(opts.mode ? { chatMode: opts.mode } : {}) });
   await ui.press('F');
   return { ...d, model, children, ui };
 }

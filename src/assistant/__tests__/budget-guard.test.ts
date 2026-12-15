@@ -24,7 +24,7 @@ const cut = (thought: string): [{ thinking: string; signature: string }, { finis
 // The one model setup every test here shares: a toggle-shape model (`enable_thinking`)
 // whose level resolves to on — the nudge round is expected to force it off.
 const rigWith = (model: ScriptedModel) =>
-  conversationRig(model, { ai: { providers: { default: { default: true, models: { scripted: { role: 'default', reasoning: 'toggle', effort: 'on' } } } } } });
+  conversationRig(model, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default', reasoning: 'toggle', effort: 'on' } } } } } });
 
 test('a reasoning-only cut answers get one nudge and one retry', async () => {
   const model = new ScriptedModel();
@@ -112,7 +112,7 @@ test('the nudge round\'s ceiling never exceeds the window room left', async () =
   // Auto-compaction is off here: a reading that makes the clamp fire is by definition
   // past the fold's threshold, and a fold at the retry's round 0 is machinery of its
   // own — this fixture is about the ceiling.
-  const rig = conversationRig(model, { ai: { autoCompact: { enabled: false }, providers: { default: { default: true, models: { scripted: { role: 'default', reasoning: 'toggle', effort: 'on', contextWindow: 60_000 } } } } } });
+  const rig = conversationRig(model, { ai: { autoCompact: { enabled: false }, providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default', reasoning: 'toggle', effort: 'on', contextWindow: 60_000 } } } } } });
   await rig.conv.send('the question');
   await rig.idle();
   expect(model.requests).toHaveLength(2);
@@ -135,7 +135,7 @@ test("a retry that throws keeps the cut call's pairs and the nudge — failedTur
   const rig = conversationRig(model, {
     policy: { kind: 'allow-writes', say: () => {} },
     guests: (make) => [make('guest', { aiTools: [{ type: 'function', function: { name: 'mark_write', description: 'Mark.', parameters: { type: 'object', properties: {} } }, write: true, run: async () => 'made' }] }) as never],
-    ai: { models: { scripted: { reasoning: 'toggle', effort: 'on' } } },
+    ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default', reasoning: 'toggle', effort: 'on' } } } } },
   });
   let reloaded = 0;
   rig.services.afterWrite = async () => { reloaded++; };

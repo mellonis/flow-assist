@@ -31,7 +31,7 @@ test('the request carries the resolved ceiling', async () => {
   // A model with an entry of its own: the catalogue's ceiling, not the derived one.
   const other = new ScriptedModel();
   other.script([{ text: 'hi' }]);
-  const second = conversationRig(other, { ai: { models: { m: { contextWindow: 262_144, maxTokens: 12_345 } } } });
+  const second = conversationRig(other, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' }, m: { contextWindow: 262_144, maxTokens: 12_345 } } } } } });
   second.conv.model = 'm';
   await second.conv.send('hello');
   expect(body(second, 0).max_tokens).toBe(12_345);
@@ -42,7 +42,7 @@ test('a provider naming max_completion_tokens is retried once under that name â€
   model.script([{ text: 'the first answer' }], [{ text: 'the second answer' }]);
   // A host of its own: the fix is remembered per (base URL, model), and another
   // test's refusal must not decide this one.
-  const rig = conversationRig(model, { ai: { baseUrl: 'http://renames-ceiling.test' } });
+  const rig = conversationRig(model, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://renames-ceiling.test', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } } } });
   const scripted = globalThis.fetch;
   const sent: Body[] = [];
   globalThis.fetch = (async (url: unknown, init: RequestInit) => {
@@ -74,7 +74,7 @@ test('a provider naming max_completion_tokens is retried once under that name â€
 test('a provider refusing the ceiling by value is retried once at the capped fallback, and remembers it', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'the first answer' }], [{ text: 'the second answer' }]);
-  const rig = conversationRig(model, { ai: { baseUrl: 'http://refuses-large-ceiling.test' } });
+  const rig = conversationRig(model, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://refuses-large-ceiling.test', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } } } });
   const scripted = globalThis.fetch;
   const sent: Body[] = [];
   let refused = 0;
@@ -111,7 +111,7 @@ test('a provider refusing max_tokens by name is retried once without it', async 
   model.script([{ text: 'the first answer' }], [{ text: 'the second answer' }]);
   // A host of its own: the drop is remembered per (base URL, model), and another
   // test's refusal must not decide this one.
-  const rig = conversationRig(model, { ai: { baseUrl: 'http://refuses-max-tokens.test' } });
+  const rig = conversationRig(model, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://refuses-max-tokens.test', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } } } });
   const scripted = globalThis.fetch;
   const sent: Body[] = [];
   globalThis.fetch = (async (url: unknown, init: RequestInit) => {

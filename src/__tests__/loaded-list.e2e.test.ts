@@ -45,7 +45,7 @@ async function chat() {
   fs.symlinkSync(plug, path.join(enabled, 'painter'));
   const world = { down: false };
   const model = new ScriptedModel();
-  const extra = { sessions: { dir: sessions }, shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false } };
+  const extra = { sessions: { dir: sessions }, shell: { roots: [root] }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false } };
   const ui = await bootApp(model, 200, 50, undefined, extra, {
     dirs: { available, enabled }, toastMs: 10_000, startDir: root,
     brainClient: (local) => {

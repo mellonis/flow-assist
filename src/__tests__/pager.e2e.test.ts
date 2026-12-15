@@ -357,7 +357,7 @@ test('a turn of dozens of calls opens into one record per call, many at once', a
   ], [{ text: 'Done at last.' }]);
   // Automatic compaction is another mechanism, with its own tests: this turn's 36 calls
   // would pass the window and be folded into a handoff before its last answer.
-  const ui = await bootApp(model, 110, 34, undefined, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', autoCompact: { enabled: false } } });
+  const ui = await bootApp(model, 110, 34, undefined, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', autoCompact: { enabled: false } } });
   await ui.press('F');
   await ui.type('do a lot');
   await ui.press('return');

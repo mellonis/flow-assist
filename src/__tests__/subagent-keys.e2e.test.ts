@@ -49,7 +49,7 @@ async function boot(marksOf: { mark: string; turns: Turn }[] | ((root: string) =
     child.script(...turns);
     return child;
   });
-  const ui = await bootApp(model, 140, 34, undefined, { sessions: { dir: fs.mkdtempSync(path.join(os.tmpdir(), 'fa-keys-s-')) }, shell: { roots: [root] }, ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', backgroundFollowUp: false }, ...config }, { toastMs: 10_000 });
+  const ui = await bootApp(model, 140, 34, undefined, { sessions: { dir: fs.mkdtempSync(path.join(os.tmpdir(), 'fa-keys-s-')) }, shell: { roots: [root] }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false }, ...config }, { toastMs: 10_000 });
   await ui.press('F');
   return { root, model, children, ui };
 }

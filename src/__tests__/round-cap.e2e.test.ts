@@ -13,7 +13,7 @@ type Msg = { role: string; content: unknown };
 test('a turn stopped at ai.maxRounds says its last step, and ⏎ on the empty field sends continue', async () => {
   const model = new ScriptedModel();
   model.script(...Array.from({ length: 3 }, () => [{ tool: 'datetime', args: {} }]), [{ text: 'Done now.' }]);
-  const ui = await bootApp(model, 110, 30, undefined, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', maxRounds: 3 } });
+  const ui = await bootApp(model, 110, 30, undefined, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', maxRounds: 3 } });
   await ui.press('F');
   await ui.type('work for a while');
   await ui.press('return');
@@ -40,7 +40,7 @@ test('a turn past ai.maxTurnTokens closes the same way, and ⏎ continue carries
   // A cache figure of 0: every prompt token is new.
   model.usage = { prompt_tokens: 600, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 0 } };
   model.script(...Array.from({ length: 4 }, () => [{ tool: 'datetime', args: {} }]), [{ text: 'Done now.' }]);
-  const ui = await bootApp(model, 110, 30, undefined, { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all', maxTurnTokens: 1000 } });
+  const ui = await bootApp(model, 110, 30, undefined, { ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', maxTurnTokens: 1000 } });
   await ui.press('F');
   await ui.type('work for a while');
   await ui.press('return');

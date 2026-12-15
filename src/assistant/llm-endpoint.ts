@@ -4,13 +4,17 @@
 // resolution (`config/load.ts`), so a default (the base URL, the token variable) can
 // never hold in one of them and not in another. Pure: the environment is passed in.
 //
-// `provider` picks the wire: unset or anything but 'anthropic' is an OpenAI-compatible
-// chat-completions API (`{baseUrl}/chat/completions`, a bearer token), 'anthropic' is
-// Anthropic's own Messages API (./anthropic.ts). What the host keeps — the history, the
-// sessions — has one shape for both; only the request and the stream differ.
+// The endpoint a request takes is an `ai.providers.<id>` record (`wire`, `baseUrl`,
+// `tokenEnv`, `models`): a ref resolves to the entry it names, and the resolution
+// without a ref runs the entry carrying `role: 'default'` on the provider marked
+// `default: true`. A config whose providers resolve to nothing reads the flat keys
+// (`provider`, `baseUrl`, `model`, `tokenEnv`) instead. What the host keeps — the
+// history, the sessions — has one shape for both wires; only the request and the
+// stream differ: an OpenAI-compatible chat-completions API (`{baseUrl}/chat/completions`,
+// a bearer token) or Anthropic's own Messages API (./anthropic.ts).
 
 import { RETRIES_DEFAULT, RETRY_DELAY_DEFAULT, SILENCE_BETWEEN_DEFAULT, SILENCE_FIRST_DEFAULT, type SilenceOpts } from './llm-retry.js';
-import { baseModel, entryField, firstModel, markedDefaultId, modelWindow, providerEntry, resolveRef } from './model-roles.js';
+import { baseModel, entryField, firstModel, markedDefaultId, modelWindow, providerEntry, providersOf, resolveRef, roleModel } from './model-roles.js';
 
 // The named-provider resolvers live in ./model-roles.ts (the catalogue ladder reads
 // them there); they are re-exported from here because the endpoint is where a caller
@@ -64,10 +68,10 @@ export const CEILING_FALLBACK = 8_192;
 const wireOf = (v: unknown): Provider =>
   typeof v === 'string' && v.trim().toLowerCase() === 'anthropic' ? 'anthropic' : 'openai';
 
-// Read as written by a person: `Anthropic` and ` anthropic ` are anthropic.
-export function providerOf(ai: unknown): Provider {
-  return wireOf((ai as { provider?: unknown } | null | undefined)?.provider);
-}
+// A provider record as written: an object, or nothing — a hand-written `providers`
+// may say anything.
+const recordOf = (v: unknown): Record<string, unknown> | undefined =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined;
 
 // A count a person wrote: a whole number above zero. Anything else is absent, so a
 // hand-edited value never becomes a zero ceiling or a zero cap.
@@ -113,14 +117,14 @@ export function thinkingCapFor(ai: unknown, opts: { model?: string } = {}): numb
   return positiveInteger(entryField(ai, model, 'maxThinkingChars').value) ?? THINKING_CAP_DEFAULT;
 }
 
-// What the log says once at start about `config.ai` — never a refusal to start: the
-// schema has always taken any string as `ai.provider`, so an older config may hold a
-// value this host does not know, and it still works as the OpenAI-compatible API it
-// always meant. `thinkingParams` (./anthropic.ts) is the rule the budget note describes.
-// A model's `ai.models.<id>.reasoning` value this host does not know is said the same
-// way: the request goes out with no thinking field, never a guessed one (./thinking.ts).
-// `ai.language` and `ai.assistantLanguage` keep their schema place but steer nothing;
-// either one set is named once, so an upgrade never flips the reply language silently.
+// What the log says once at start about `config.ai` — never a refusal to start: a wire
+// this host does not know still works as the OpenAI-compatible API it was read as, and
+// a thinking budget the ceiling cannot hold is sent clipped (`thinkingParams`,
+// ./anthropic.ts). A model's `ai.models.<id>.reasoning` value this host does not know
+// is said the same way: the request goes out with no thinking field, never a guessed
+// one (./thinking.ts). `ai.language` and `ai.assistantLanguage` keep their schema place
+// but steer nothing; either one set is named once, so an upgrade never flips the reply
+// language silently.
 export function llmConfigNotes(ai: unknown): string[] {
   const notes: string[] = [];
   const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
@@ -143,44 +147,45 @@ export function llmConfigNotes(ai: unknown): string[] {
       notes.push(`ai.models.${id}.reasoning "${String(shape)}" is not one this host knows — the request goes out with no thinking field; the two are "effort" and "toggle"`);
     }
   }
-  const o = llmOpts(ai, {});
-  const budget = o.thinking?.budgetTokens;
-  if (o.provider === 'anthropic' && budget && budget > o.maxTokens - 1024) {
-    const ceiling = Math.max(o.maxTokens, ANSWER_CEILING_MIN * 2);
-    notes.push(`ai.thinking.budgetTokens ${budget} does not fit under the answer ceiling of ${o.maxTokens} with room for the answer — sent as ${ceiling - ANSWER_CEILING_MIN}${ceiling > o.maxTokens ? ` with max_tokens ${ceiling}` : ''}; raise ai.maxTokens to keep the budget`);
+  // Per provider record: an unknown wire is said naming its own entry.
+  for (const [id, raw] of Object.entries(providersOf(a))) {
+    const entry = recordOf(raw);
+    if (!entry) continue;
+    const w = typeof entry.wire === 'string' ? entry.wire.trim().toLowerCase() : '';
+    if (w && w !== 'anthropic' && w !== 'openai') {
+      notes.push(`ai.providers.${id}.wire "${String(entry.wire)}" is not one this host knows — read as an OpenAI-compatible API; the other one is "anthropic"`);
+    }
   }
+  // The Anthropic wire's thinking budget, checked against every ceiling the config can
+  // resolve it under: the resolution the callers run, then each anthropic-wire entry's
+  // own first model. Said once per ceiling.
+  const budgetNote = (o: LlmOpts): string | undefined => {
+    const budget = o.thinking?.budgetTokens;
+    if (o.provider !== 'anthropic' || !budget || budget <= o.maxTokens - 1024) return undefined;
+    const ceiling = Math.max(o.maxTokens, ANSWER_CEILING_MIN * 2);
+    return `ai.thinking.budgetTokens ${budget} does not fit under the answer ceiling of ${o.maxTokens} with room for the answer — sent as ${ceiling - ANSWER_CEILING_MIN}${ceiling > o.maxTokens ? ` with max_tokens ${ceiling}` : ''}; raise ai.maxTokens to keep the budget`;
+  };
+  const said = new Set<string>();
+  const resolved = budgetNote(llmOpts(ai, {}));
+  if (resolved) said.add(resolved);
+  for (const [id, raw] of Object.entries(providersOf(a))) {
+    const entry = recordOf(raw);
+    if (!entry || wireOf(entry.wire) !== 'anthropic') continue;
+    const mid = roleModel(a, 'default', id);
+    if (!mid) continue;
+    const note = budgetNote(llmOptsFor(a, {}, `${id}/${mid}`));
+    if (note) said.add(note);
+  }
+  notes.push(...said);
   return notes;
 }
 
+// The options one request to the model takes: the resolution without a ref — the first
+// model's carrier, or the flat keys when no provider resolves. The start-up gate
+// (`config/load.ts`), the model limits' discovery (`./model-discovery.ts`) and the
+// secrets set (`./secrets.ts`) read the same resolution.
 export function llmOpts(ai: unknown, env: Record<string, string | undefined> = process.env): LlmOpts {
-  const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
-  const provider = providerOf(a);
-  const tokenEnv = str(a.tokenEnv) ?? (provider === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'LLM_TOKEN');
-  const baseUrl = str(a.baseUrl) ?? (provider === 'anthropic' ? ANTHROPIC_BASE_URL : undefined);
-  const maxTokens = answerCeiling(a);
-  const maxThinkingChars = thinkingCapFor(a);
-  const t = a.thinking as { adaptive?: unknown; budgetTokens?: unknown } | undefined;
-  const thinking: ThinkingConfig | undefined = t && typeof t === 'object'
-    ? t.adaptive === true
-      ? { adaptive: true }
-      : typeof t.budgetTokens === 'number' && t.budgetTokens > 0 ? { budgetTokens: Math.floor(t.budgetTokens) } : undefined
-    : undefined;
-  return {
-    provider,
-    ...(baseUrl ? { baseUrl } : {}),
-    ...(str(a.model) ? { model: a.model as string } : {}),
-    ...(env[tokenEnv] ? { token: env[tokenEnv] } : {}),
-    tokenEnv,
-    maxTokens,
-    maxThinkingChars,
-    ...(thinking ? { thinking } : {}),
-    retries: typeof a.retries === 'number' && Number.isInteger(a.retries) && a.retries >= 0 ? a.retries : RETRIES_DEFAULT,
-    retryDelay: typeof a.retryDelay === 'number' && Number.isFinite(a.retryDelay) && a.retryDelay >= 0 ? a.retryDelay : RETRY_DELAY_DEFAULT,
-    silence: {
-      first: pauseSeconds((a.silence as { firstBytes?: unknown } | null | undefined)?.firstBytes, SILENCE_FIRST_DEFAULT),
-      between: pauseSeconds((a.silence as { betweenBytes?: unknown } | null | undefined)?.betweenBytes, SILENCE_BETWEEN_DEFAULT),
-    },
-  };
+  return llmOptsFor(ai, env, undefined);
 }
 
 // The same options on another model: a conversation that runs a ref of its own (a
@@ -261,7 +266,26 @@ export function llmOptsFor(ai: unknown, env: Record<string, string | undefined>,
     model = first?.id;
     ceilingRef = first && first.provider ? `${first.provider}/${first.id}` : first?.id;
   }
+  // A config whose providers resolve to nothing — none written at all, or no entry the
+  // resolution reaches — reads the endpoint from the flat keys: `provider` picks the
+  // wire (each with its own defaults), `tokenEnv` and `baseUrl` carry the endpoint.
+  if (!entry) {
+    entry = {
+      wire: wireOf(a.provider),
+      ...(str(a.tokenEnv) ? { tokenEnv: a.tokenEnv } : {}),
+      ...(str(a.baseUrl) ? { baseUrl: a.baseUrl } : {}),
+    };
+  }
+  // No carrier (or no entry to resolve one on) and a flat `ai.model`: that names the
+  // one model the config runs.
+  if (!model) model = str(a.model);
   const { provider: wire, tokenEnv, baseUrl } = endpointOf(entry);
+  const t = a.thinking as { adaptive?: unknown; budgetTokens?: unknown } | undefined;
+  const thinking: ThinkingConfig | undefined = t && typeof t === 'object'
+    ? t.adaptive === true
+      ? { adaptive: true }
+      : typeof t.budgetTokens === 'number' && t.budgetTokens > 0 ? { budgetTokens: Math.floor(t.budgetTokens) } : undefined
+    : undefined;
   return {
     provider: wire,
     ...(baseUrl ? { baseUrl } : {}),
@@ -270,6 +294,7 @@ export function llmOptsFor(ai: unknown, env: Record<string, string | undefined>,
     tokenEnv,
     maxTokens: answerCeiling(ai, { model: ceilingRef }),
     maxThinkingChars: thinkingCapFor(ai, { model: ceilingRef }),
+    ...(thinking ? { thinking } : {}),
     retries: typeof a.retries === 'number' && Number.isInteger(a.retries) && a.retries >= 0 ? a.retries : RETRIES_DEFAULT,
     retryDelay: typeof a.retryDelay === 'number' && Number.isFinite(a.retryDelay) && a.retryDelay >= 0 ? a.retryDelay : RETRY_DELAY_DEFAULT,
     silence: {
@@ -277,4 +302,19 @@ export function llmOptsFor(ai: unknown, env: Record<string, string | undefined>,
       between: pauseSeconds((a.silence as { betweenBytes?: unknown } | null | undefined)?.betweenBytes, SILENCE_BETWEEN_DEFAULT),
     },
   };
+}
+
+// Every token variable the config's LLM endpoints name: the resolution the callers run
+// (`llmOpts` — the first model's carrier, or the flat keys when no provider resolves)
+// and each provider record's own, each defaulted by its wire. Deduped, first-seen
+// first. The secrets set withholds and redacts every name here (./secrets.ts), so a
+// second endpoint's token never rides the model's commands or its output in clear.
+export function providerTokenEnvs(ai: unknown): string[] {
+  const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
+  const out = new Set<string>([llmOptsFor(a, {}, undefined).tokenEnv]);
+  for (const raw of Object.values(providersOf(a))) {
+    const entry = recordOf(raw);
+    if (entry) out.add(endpointOf(entry).tokenEnv);
+  }
+  return [...out];
 }
