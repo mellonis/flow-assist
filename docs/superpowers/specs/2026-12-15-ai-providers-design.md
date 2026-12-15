@@ -9,11 +9,12 @@ across the map, replacing `ai.model`) and the other roles are scoped to their
 PROVIDER (at most one holder per role per provider — many providers may each
 carry `deep`; a child resolves roles within the conversation's provider and
 can never change provider); a provider's and a model's record key is the
-machine id its refs use, an optional `name` is what the UI calls it (the
-person's refinements). Builder check done on the pre-role revision — its five
-questions are settled below; the role mechanism rides the same rails the
-check validated (resolution choke point, panel, migration pass). Approval
-pending.
+machine id its refs use, an optional `name` is what the UI calls it, and a
+provider's `base` fields are what its models inherit — entry → base → global
+`ai.*` → built-in (the person's refinements). Builder check done on the
+pre-role revision — its five questions are settled below; the role mechanism
+rides the same rails the check validated (resolution choke point, panel,
+migration pass). Approval pending.
 
 ## Intent and why
 
@@ -178,6 +179,7 @@ started by the model can never move itself to another provider.
         "name": "RWB LLM 2",
         "baseUrl": "https://llm-gateway.portal.wb.ru/v1",
         "tokenEnv": "WB_LLM_2_TOKEN",
+        "base": { "reasoning": "toggle", "maxThinkingChars": 32000 },
         "models": {
           "Qwen3.8":   { "role": "deep", "name": "Qwen 3.8", "contextWindow": 1010000, "maxTokens": 32000 },
           "ergo":      { "role": "fast", "contextWindow": 1048576 },
@@ -229,6 +231,17 @@ started by the model can never move itself to another provider.
   conversation's model`. `name` is the UI's name — the id when unset. What
   the person types is always the ref or the role word; a `name` never matches
   (`modelChoice` matches refs, role words and the reset word, never a label).
+- **A provider's `base` fields are what its models inherit.** Every catalogue
+  lookup climbs one ladder — the model entry's own field, else the provider's
+  `base` field, else the global `ai.*` key, else the built-in default — and
+  `modelWindow`, `answerCeiling`, `thinkingCapFor` and `thinking.ts`'s
+  reasoning/effort all read it. The global level already exists
+  (`ai.contextWindow`, `ai.maxTokens`), so the chain completes without a
+  global base. `role` and `name` never inherit — they are identity, not
+  metadata. The base is a SIBLING of `models`, never a member of it: a
+  `__base__`-style key inside the record would be a reserved name the refs,
+  the picker and the discovery all had to special-case — the one pattern this
+  design removed everywhere else.
 
 ### Migration — one time, at load
 
@@ -285,9 +298,10 @@ own writes, so a migrated file is not asked about.
 - One path: `llmOptsFor(ai, env, ref): LlmOpts`. A ref resolves against
   `ai.providers`: the ref's provider entry supplies wire→`provider`,
   `baseUrl`, `tokenEnv`, and the catalogue lookups read
-  `providers.<id>.models.<model>` — `modelWindow`, `answerCeiling`,
-  `thinkingCapFor` become ref-aware; `thinking.ts`'s reasoning/effort
-  resolution follows the same catalogue.
+  `providers.<id>.models.<model>` — through the inheritance ladder (entry →
+  the provider's `base` → the global `ai.*` → the built-in): `modelWindow`,
+  `answerCeiling`, `thinkingCapFor` become ref-aware; `thinking.ts`'s
+  reasoning/effort resolution follows the same catalogue and ladder.
 - A ref ABSENT means the FIRST MODEL — the model carrying the `default` role:
   `llmOptsFor(ai, env, undefined)` is `llmOptsFor(ai, env, thatRef)` —
   wherever it lives (it may live on a provider that is not marked default).
@@ -368,8 +382,9 @@ own writes, so a migrated file is not asked about.
   exported in cron or CI still starts on the default.
 - `model-discovery.ts` fetches `GET {baseUrl}/models` once per provider —
   each with that provider's token header — and fills that provider's catalogue
-  under the same rules (a person-set key is never filled over; the fill is
-  capped; failures logged once each, non-blocking).
+  under the same rules (a person-set key — in the entry or the provider's
+  `base` — is never filled over; the fill is capped; failures logged once
+  each, non-blocking).
 
 ### Secrets, schema, leash
 
@@ -379,6 +394,8 @@ own writes, so a migrated file is not asked about.
   keys are removed; `providers: z.record(z.string().regex(no-slash), z.object({
   default: z.boolean() — REQUIRED on the provider, name: z.string(), wire:
   z.enum(['openai','anthropic']), baseUrl: z.string(), tokenEnv: z.string(),
+  base: z.object({ contextWindow…, maxTokens…, maxThinkingChars…, reasoning…,
+  effort… }).partial(),
   models: z.record(z.string(), z.object({ role: z.enum(['default','fast','deep']),
   name: z.string(), contextWindow…, maxTokens…, maxThinkingChars…, reasoning…,
   effort… }).partial()) }).partial-with-default-required)
@@ -419,7 +436,9 @@ own writes, so a migrated file is not asked about.
   `/` as a model id), `llmOptsFor` (per-provider defaults and overrides; the
   first model as the ref-less resolution — a `default`-carrying model on a
   non-default provider included; the no-carrier and no-`providers` floors),
-  `modelWindow`/`answerCeiling`/`thinkingCapFor` on refs, `roleStart`/
+  `modelWindow`/`answerCeiling`/`thinkingCapFor` on refs, the inheritance
+  ladder (entry over `base` over global `ai.*` over the built-in; `role` and
+  `name` never inherited), `roleStart`/
   `roleModel` scoped to the conversation's provider (held → that provider's
   holder; unheld → the degrade note; the child's provider never changes),
   `modelRows`/`modelChoice` with the scope argument (grouped rows: provider
