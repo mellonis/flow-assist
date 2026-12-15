@@ -406,6 +406,30 @@ own writes, so a migrated file is not asked about.
   whole carries its marker invariants (each issue worded for the person: it
   names the ids and the role).
 - The leash needs no change: everything under `ai` is already the person's.
+- **`config set` / `unset` / `get` on the new shape.** The mechanics are the
+  existing ones — a dotted key is checked against its schema node before
+  anything is written, `setDeep` creates the intermediate records (so
+  `config set ai.providers.RWB2.baseUrl …` creates RWB2), `config get` says
+  where a value comes from — with three additions the shape demands:
+  - **The record's invariants are checked at set time.** The refinements live
+    on the `providers` record, a leaf write cannot see them: every set AND
+    unset under `ai.providers` re-runs the three invariants over the
+    post-write record and refuses with the issue (naming the ids and the
+    role) — a file that breaks exactly-one-default, at-most-one-first-model
+    or one-holder-per-role-per-provider is never written, by the CLI or by a
+    hand edit caught at the guard. Unsetting the only `default: true` is the
+    same refusal.
+  - **The `appliesOnRestart` mark reaches every leaf.** The node carries the
+    registration; `config set ai.providers.RWB2.models.ergo.role fast` must
+    be marked restart-bound like `ai.baseUrl` was (the `theme`/`keys` nodes
+    already behave this way — the builder verifies `configMarks`' ancestor
+    walk and pins it with a test). A session set of any provider key says it
+    waits for the next start.
+  - **`config get` names the ladder rung.** For a leaf under `models` or
+    `base`, the provenance is not just the layer: when the leaf is unset, the
+    line says what the ladder resolves to — `via ai.providers.RWB2.base`, `via
+    ai.contextWindow`, or `built-in` — read from the shared pure ladder,
+    never a second read. A set leaf names its layer as any key does.
 - `config_schema`'s key descriptions (`tools-core.ts`) are rewritten for the
   provider shape, the ref syntax and the role marks; the old
   `ai.provider`/`ai.model`/`ai.roles` descriptions go.
@@ -444,7 +468,10 @@ own writes, so a migrated file is not asked about.
   `modelRows`/`modelChoice` with the scope argument (grouped rows: provider
   headers, marks, bare ids in the scope and refs outside it), `llmConfigNotes`
   (unknown wire, anthropic thinking per provider), secrets with several token
-  variables.
+  variables, and the config-command surface: a set under `ai.providers` that
+  breaks an invariant is refused with the issue and writes nothing (set and
+  unset alike), the restart mark reads on a deep provider leaf, `config get`
+  names the ladder rung for an unset model leaf.
 - E2E: a conversation `/model` to a named ref served by a second scripted
   endpoint; a child started on a role whose holder lives on the conversation's
   (non-default) provider; a child on a provider that does not hold the role —
