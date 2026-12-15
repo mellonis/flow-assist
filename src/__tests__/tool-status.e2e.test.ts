@@ -138,7 +138,7 @@ test('the line times the running tool, not the turn, and the clock restarts with
   expect(round).toBeGreaterThan(1);
 
   model.release();
-  await settleUntil(() => ui.backend.lastFrame.includes('Confirm write: run_command'), { ms: 10_000 }, 'the first call reaches its y/n');
+  await settleUntil(() => ui.backend.lastFrame.includes('Confirm write: run_command'), 10_000, 'the first call reaches its y/n');
   await ui.press('y');
   // The command's clock is its own: well under a second in, where the round's had
   // passed two. The wait is for the line to carry the running tool — the row its
@@ -158,7 +158,7 @@ test('the line times the running tool, not the turn, and the clock restarts with
   // seconds and more — where the next call's own clock shows <1s.
   await settleUntil(
     () => statusRow(ui.backend.lastFrame).includes('echo second') && secondsOn(ui.backend.lastFrame) <= 1,
-    { ms: 15_000 },
+    15_000,
     "the next call's own clock takes the line",
   );
   const second = secondsOn(ui.backend.lastFrame);
