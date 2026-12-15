@@ -33,7 +33,8 @@ test('every direct renderApp mount in a test file passes through trackApp', () =
   const self = path.join(helpers, 'mount-law.test.ts');
   const offenders: string[] = [];
   for (const dir of TREES) for (const f of filesUnder(dir)) {
-    // This file names the rule, so it spells the call inside it.
+    // This file names the rule, so it spells the call TWICE (its doc line and the
+    // law's own test title) — the skip is the whole file, both lines with it.
     if (f === self) continue;
     const lines = fs.readFileSync(f, 'utf8').split('\n');
     lines.forEach((line, i) => {

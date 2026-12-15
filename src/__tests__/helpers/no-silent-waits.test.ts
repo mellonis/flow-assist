@@ -1,7 +1,8 @@
 // A fixture that waits by hopping and gives up quietly reads as success: the assertion
 // after it fails on a frame nobody can connect to the wait that actually gave up, or —
 // worse — passes on something the wait never reached. Every wait is the shared
-// `settleUntil` (helpers/scripted.ts), which throws and names itself. This test is the
+// `settleUntil` (helpers/settle-until.ts, re-exported by helpers/scripted.ts), which
+// throws and names itself. This test is the
 // tripwire: a hop loop anywhere in the trees the suite runs, or a local waiter under one
 // of the suite's names that does not delegate, fails it by file name.
 //
