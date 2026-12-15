@@ -1,9 +1,12 @@
 # Design: named model providers — `ai.providers` — 2026-12-15
 
 Status: DRAFT. Approach B picked by the person from A/B/C; the flat endpoint
-keys are DROPPED in the same release (migrate once, no dual-shape period); the
-default provider is a required `default: true` field, schema-enforced to
-exactly one; model entries carry ONE `role` field over a closed enum —
+keys are DROPPED in the same release and the upgrade is MANUAL — no migration
+code, the person rewrites their settings file once, the start says one line
+when it finds flat keys; the
+default provider is marked by an OPTIONAL, TRUE-ONLY `default: true` field
+(absence is "not the default"; an explicit false is refused), schema-enforced
+to exactly one; model entries carry ONE `role` field over a closed enum —
 `'default' | 'fast' | 'deep'` — where `default` names the FIRST MODEL (one
 across the map, replacing `ai.model`) and the other roles are scoped to their
 PROVIDER (at most one holder per role per provider — many providers may each
@@ -16,8 +19,8 @@ provider's `base` fields are what its models inherit — entry → base → glob
 global lever alone is wrong: one gateway takes images, the other does not)
 (the person's refinements). Builder check done on the
 pre-role revision — its five questions are settled below; the role mechanism
-rides the same rails the check validated (resolution choke point, panel,
-migration pass). Approval pending.
+rides the same rails the check validated (resolution choke point, panel).
+Approval pending.
 
 ## Intent and why
 
@@ -30,9 +33,10 @@ machine decides which endpoint serves it. OpenCode's provider map is the
 reference the person configured first and liked.
 
 The person also chose not to carry two shapes: the flat `ai.*` endpoint keys go
-away in the same release that adds `ai.providers`, and the host migrates an
-existing settings file once. One shape, one resolver, no "two ways to say the
-same thing". And a child of a conversation stays on its conversation's
+away in the same release that adds `ai.providers`, and the upgrade is the
+person's own hand — no migration code; the start says once what it found. One
+shape, one resolver, no "two ways to say the same thing". And a child of a
+conversation stays on its conversation's
 endpoint: roles pick models WITHIN the conversation's provider — a subagent
 started by the model can never move itself to another provider.
 
@@ -50,11 +54,12 @@ started by the model can never move itself to another provider.
   provider). A child inherits the conversation's provider and can never leave
   it: a role resolves WITHIN that provider, and absent a holder the child
   keeps the conversation's model.
-- **G3 · Existing setups migrate once, silently, and keep working.** The host
-  rewrites an old-shape settings file into `ai.providers.default` (marked
-  `default: true`) on first start (atomic, its own write, one line said);
-  sessions holding bare ids keep their meaning; `ai.model` becomes the
-  `default` role; `ai.roles` become role marks on the migrated provider.
+- **G3 · The upgrade is manual, and old sessions keep working.** The flat keys
+  are dropped; a settings file still holding them is named by ONE start line
+  (the stale-key pattern `ai.language` already follows) and otherwise reads as
+  the no-provider floor — the person moves their endpoint into
+  `ai.providers.default` by hand, once. Sessions holding bare ids keep their
+  meaning (bare = the marked-default provider).
 - **G4 · Per-provider machinery.** Start-time model autodiscovery asks each
   endpoint's `/models` and fills that provider's catalogue; the secret set
   names every provider's token variable; the start-up gate checks every
@@ -99,8 +104,8 @@ started by the model can never move itself to another provider.
   the model's config is read; a second resolver beside it would split the
   guarantee the start-up gate checks.
 - A dual-shape period: the flat keys are not deprecated-and-kept; they are
-  gone from the schema, and the one-time migration is the only reader they
-  ever get.
+  gone from the schema, and the one start line is the only code that knows
+  they existed.
 - A reserved provider or model name: `default` the WORD stays what it is today
   (the `/model` reset — and now the role that names the first model), but no
   provider id or model id is magic — the markers are the `default: true`
@@ -126,8 +131,8 @@ started by the model can never move itself to another provider.
 - **Docs in the same commit**: `docs/config.md`, the wire spec's `llmOpts`
   section (`docs/internal/agents/model-wire-spec.md`), the `config_schema`
   key descriptions in `src/loader/tools-core.ts`, a `CHANGELOG.md` entry
-  saying what a person must change (nothing — the host migrates; a
-  hand-written config may keep the flat keys, it migrates too).
+  saying what a person must change (move the endpoint keys into
+  `ai.providers.default` — the start names what it finds).
 
 ## Approaches
 
@@ -177,7 +182,6 @@ started by the model can never move itself to another provider.
         }
       },
       "RWB2": {
-        "default": false,
         "wire": "openai",
         "name": "RWB LLM 2",
         "baseUrl": "https://llm-gateway.portal.wb.ru/v1",
@@ -211,12 +215,13 @@ started by the model can never move itself to another provider.
   `/` (an OpenRouter-style id on the default provider) — the prefix is only
   read as a provider when one by that name exists.
 - **Provider entries.** Exactly one `default: true` across the map, enforced
-  by the schema: a refinement refuses zero or several with a readable issue
-  naming the ids (`ai.providers marks 2 defaults (RWB, RWB2) — exactly one` /
-  `… marks none — exactly one`). A refused file is not applied, as any
+  by the schema: the mark is OPTIONAL and TRUE-ONLY (`z.literal(true)` —
+  absence is "not the default"; an explicit `false` is refused with a readable
+  issue), and a refinement refuses zero or several marked entries with the
+  issue naming the ids (`ai.providers marks 2 defaults (RWB, RWB2) — exactly
+  one` / `… marks none — exactly one`). A refused file is not applied, as any
   schema-invalid settings file — the person fixes the mark and the guard asks
-  again; the migration always produces a valid file (it never writes beside an
-  existing record — below). A config with NO `providers` key at all (a fresh
+  again. A config with NO `providers` key at all (a fresh
   setup) stays valid — its bare ids are the pre-provider world and resolve
   with the no-provider defaults (the openai wire, `LLM_TOKEN`, no base URL).
 - **Model entries — one `role` field.** `role` (optional, over the closed
@@ -254,55 +259,24 @@ started by the model can never move itself to another provider.
   `/compact` precedent), never a 400 from the API, and one image-blind model
   never forces images off for the others.
 
-### Migration — one time, at load
+### Upgrade — manual, said once
 
-Precedent: the `memory.json` list that migrated once into the global
-workspace, claimed by an atomic rename. The settings guard accepts the host's
-own writes, so a migrated file is not asked about.
+No migration code. The person rewrites their settings file by hand, once:
 
-- Trigger: a settings layer (`config.json` or `config.local.json`) still holds
-  any flat key (`ai.provider`, `ai.baseUrl`, `ai.tokenEnv`, `ai.model`,
-  `ai.models`, `ai.roles`). Idempotent — a migrated file has none, so it never
-  fires twice.
-- **A `providers` record already present changes nothing the record holds**:
-  the flat keys are then leftovers (an older host wrote them; the newer shape
-  won), and the migration removes them from both layers, says the line, and
-  touches the record not at all — it never adds an entry beside an existing
-  one, so the exactly-one invariant cannot be broken by a migration. No
-  `providers` key: the merge below proceeds.
-- The flat values of BOTH layers merge into one `providers.default` entry —
-  written into the highest-priority layer that held any of them
-  (`config.local.json` over `config.json`) — with `default: true` (it WAS the
-  default) and no `name` (the UI reads `default`, which is what it was);
-  the flat keys are removed from both layers. `wire` comes from `ai.provider`
-  (any value but `anthropic` — including an unknown one — is `openai`, as
-  `providerOf` reads today); `baseUrl`, `tokenEnv` from theirs; `ai.models`
-  becomes the entry's catalogue. `ai.model` set: its id becomes — or joins —
-  an entry of that catalogue carrying `role: 'default'` (an entry the
-  catalogue never named is created bare, carrying only the role); `ai.model`
-  unset: nothing carries `default`, which the at-most-one rule allows.
-  `ai.roles.<name>`: the named model's entry (the value is an old-world bare
-  id, resolved on the migrated provider; an entry the catalogue never named is
-  created bare) carries `role: <name>` — over the enum's non-`default`
-  values; per-provider scoping makes the mark trivially right (one provider
-  exists). **Collisions, which the old shape allowed and the one field
-  cannot**: `ai.model` naming an entry that `ai.roles` also names — the
-  `default` role wins, the other is dropped (behavior-preserving: an agent
-  file asking the dropped role gets the conversation's model, which is that
-  very model); two role names on one entry — the first in `ai.roles` key
-  order wins, the other dropped; a role whose name is outside the enum, or
-  whose model cannot be resolved, is dropped. Every drop is named by the line,
-  with what to do (re-map onto an enum role or mark another model).
-- The write is atomic (temp file + rename, the workspace's own pattern), the
-  guard's accepted hash updates for the file the host wrote, and ONE line is
-  said (`ai.provider/ai.baseUrl/ai.tokenEnv/ai.models/ai.model/ai.roles moved
-  to ai.providers.default`) — on the log and the start screen's note channel.
-- A layer that cannot be written (read-only mount) does not block: the flat
-  keys resolve in memory for the run, the line says the file was left as it
-  is, and the next start tries again.
-- The schema drops the flat keys; a config file that gains them later (an
-  older host wrote it on another machine) is simply migrated on the next load
-  — the trigger is the keys' presence, not a stored flag.
+- The schema drops the flat keys (`ai.provider`, `ai.baseUrl`, `ai.tokenEnv`,
+  `ai.model`, `ai.models`, `ai.roles`); unknown keys are read as absent, so a
+  file that still holds them starts on the no-provider floor (the openai wire,
+  `LLM_TOKEN`, no base URL) — and the start says ONE line, the stale-key
+  pattern `ai.language` already follows: the keys it found and where they go
+  (`… are gone — move them to ai.providers.default`). The line is the only
+  code that knows the old shape existed.
+- The move is the person's edit: one `providers.default` entry (marked
+  `default: true`) holding wire, base URL, token variable and the catalogue;
+  `ai.model`'s id becomes that entry's model carrying `role: 'default'`; each
+  `ai.roles.<name>` becomes `role: <name>` on the entry it named. The guard
+  asks about the hand-made change once, as about any.
+- Nothing is rewritten by the host: no trigger, no merge, no collision rules,
+  no idempotence clause, no layer walk.
 
 ### Resolution — `src/assistant/llm-endpoint.ts`
 
@@ -403,7 +377,9 @@ own writes, so a migrated file is not asked about.
   (beside the `${VAR}` refs).
 - Schema: the flat `provider`/`baseUrl`/`tokenEnv`/`model`/`models`/`roles`
   keys are removed; `providers: z.record(z.string().regex(no-slash), z.object({
-  default: z.boolean() — REQUIRED on the provider, name: z.string(), wire:
+  default: z.literal(true) — OPTIONAL on the provider, true-only (absence is
+  "not the default"; an explicit false is refused),
+  name: z.string(), wire:
   z.enum(['openai','anthropic']), baseUrl: z.string(), tokenEnv: z.string(),
   base: z.object({ contextWindow…, maxTokens…, maxThinkingChars…, reasoning…,
   effort… }).partial(),
@@ -447,21 +423,15 @@ own writes, so a migrated file is not asked about.
 
 ## Tests
 
-- Migration (the new surface): a flat file migrates once and idempotently;
-  keys spanning both layers land merged in the higher-priority one; `ai.model`
-  set marks its model `default` (creating the entry when the catalogue never
-  named it), `ai.model` unset marks nothing; `ai.roles` become marks on the
-  migrated provider (an unknown-model or out-of-enum role dropped, the line
-  naming it); the three collision rules (default wins over a role, first key
-  order wins between two roles, out-of-enum or unresolvable dropped) each
-  named by the line; a file that already holds a `providers` record loses only
-  its flat keys — the record untouched, no second default created; the guard
-  accepts the host's write without asking; the one line is said; an
-  unwritable layer resolves in memory with its line; a migrated file never
-  fires the trigger again.
+- Upgrade (the one new surface): a file still holding flat keys starts on the
+  no-provider floor and says the one line, naming the keys it found; a
+  hand-moved config (`providers.default` marked `default: true`, `ai.model`'s
+  id as the entry's `role: 'default'`, `ai.roles` as marks) passes the
+  refinements; old sessions' bare ids resolve against the marked provider.
 - Schema tests: the exactly-one provider refinement — zero and two marked are
-  refused with the readable issue, one is accepted, `default` missing from a
-  provider entry is refused; the role refinements — two models carrying
+  refused with the readable issue, one is accepted, an explicit `default:
+  false` is refused (true-only), a provider without the key is fine; the role
+  refinements — two models carrying
   `default` across the map refused; two models of ONE provider carrying the
   same non-default role refused (the issue names the provider and the role);
   the same role held by one model in EACH of two providers accepted; a value
@@ -505,18 +475,17 @@ own writes, so a migrated file is not asked about.
 - Where a per-turn `AgentOpts` receives its `LlmOpts` (the conversation builds
   them) — follow the existing path, do not invent a second one; the child
   path passes the conversation's provider into `roleStart`.
-- The migration's layer walk (which file holds which key, the merge,
-  skip and collision rules above) against `loadConfig`'s real layer code.
 - The second-endpoint test fixture for discovery and the e2e rig; the suite's
   boots move to the new shape mechanically.
-- Wording of the note lines (migration drops, unknown provider, unheld role,
+- Wording of the note lines (the flat-keys line, unknown provider, unheld role,
   gate's secondary tier, discovery per provider) and of the schema issues, in
   the host's voice.
 
 ## Size
 
 A project, contained: one resolution module extended, one panel module
-extended, one migration pass, two per-provider loops (gate, discovery), one
+extended, one start line for the flat keys, two per-provider loops (gate,
+discovery), one
 schema rewrite (with its marker refinements), secrets' named set, docs and a
-changelog line. No HOST_API bump, no session-shape change; the one migration
-pass replaces what a deprecation period would have been.
+changelog line. No HOST_API bump, no session-shape change, no migration code —
+the manual upgrade replaces what a deprecation period would have been.
