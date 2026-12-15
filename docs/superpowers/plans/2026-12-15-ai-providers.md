@@ -42,7 +42,7 @@
 **Interfaces:**
 - Produces (Tasks 2, 4, 6, 7, 8 rely on these):
   - `export function markedDefaultId(ai: unknown): string | undefined` — the id of the provider carrying `default: true`; first in key order if several; `undefined` when none or no `providers`.
-  - `export function firstModel(ai: unknown): { provider: string | undefined; id: string } | undefined` — the entry carrying `role: 'default'` anywhere in the map, as `{provider, id}`.
+  - `export function firstModel(ai: unknown): { provider: string | undefined; id: string } | undefined` — the entry carrying `role: 'default'` anywhere in the map, as `{provider, id}`; `undefined` when no entry carries it (no fallback to a provider's first catalogue model — the design floor: no marked first model, no model id sent).
   - `export function resolveRef(ai: unknown, ref: string): { provider?: string; id: string }` — trim; contains `/` and the text before the FIRST `/` names a provider → `{provider, id: rest}`; otherwise `{id: ref}` (bare = the marked-default provider at resolution time).
   - `export function providerEntry(ai: unknown, id: string | undefined): Record<string, unknown> | undefined` — `ai.providers.<id>`.
   - `export function llmOptsFor(ai: unknown, env: Record<string, string | undefined>, ref: string | undefined): LlmOpts`
@@ -53,12 +53,14 @@
 ```ts
 const PROVIDERS = { providers: {
   RWB:  { default: true, wire: 'openai', baseUrl: 'https://rwb/v1', tokenEnv: 'T1',
-          models: { coder: { contextWindow: 512000 }, mini: { role: 'fast' } } },
+          models: { coder: { role: 'default', contextWindow: 512000 }, mini: { role: 'fast' } } },
   RWB2: { wire: 'openai', baseUrl: 'https://rwb2/v1', tokenEnv: 'T2',
           models: { big: { role: 'deep', contextWindow: 1048576 } } },
 } };
 // markedDefaultId(PROVIDERS) === 'RWB'; markedDefaultId({}) === undefined
 // firstModel(PROVIDERS) === { provider: 'RWB', id: 'coder' }; firstModel({}) === undefined
+// a map with NO role:'default' carrier (drop the mark from coder): firstModel undefined —
+// and llmOptsFor(that map, env, undefined) sends NO model id (model undefined), the design floor
 // resolveRef(PROVIDERS, 'RWB2/big') === { provider: 'RWB2', id: 'big' }
 // resolveRef(PROVIDERS, 'mini')     === { id: 'mini' }              (bare)
 // resolveRef(PROVIDERS, 'RWB/coder') === { provider: 'RWB', id: 'coder' }
