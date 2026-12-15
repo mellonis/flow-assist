@@ -1901,7 +1901,7 @@ export class Conversation {
       // budget — and the OpenAI round's resolved effort share one name; `btwAnswer`'s
       // parameter types that pair as one intersection and refuses a plain `LlmOpts`, so
       // the fields go across under the parameter's own type.
-      const { thinking: budget, ...fields } = withModel(llmOpts(ai), this.model);
+      const { thinking: budget, ...fields } = withModel(ai, llmOpts(ai), this.model);
       const options: Parameters<typeof btwAnswer>[1] = {
         ...fields,
         thinking: fields.provider === 'openai'

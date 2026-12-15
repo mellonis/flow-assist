@@ -10,7 +10,12 @@
 // sessions — has one shape for both; only the request and the stream differ.
 
 import { RETRIES_DEFAULT, RETRY_DELAY_DEFAULT, SILENCE_BETWEEN_DEFAULT, SILENCE_FIRST_DEFAULT, type SilenceOpts } from './llm-retry.js';
-import { baseModel, modelWindow } from './model-roles.js';
+import { baseModel, entryField, firstModel, markedDefaultId, modelWindow, providerEntry, resolveRef } from './model-roles.js';
+
+// The named-provider resolvers live in ./model-roles.ts (the catalogue ladder reads
+// them there); they are re-exported from here because the endpoint is where a caller
+// meets them.
+export { firstModel, markedDefaultId, providerEntry, resolveRef } from './model-roles.js';
 
 export type Provider = 'openai' | 'anthropic';
 
@@ -54,10 +59,14 @@ export const ANSWER_CEILING_MIN = 1_024;
 // this value stands, and both wires remember it for the process (`./wire-fields.ts`).
 export const CEILING_FALLBACK = 8_192;
 
+// A wire as written: `Anthropic` and ` anthropic ` are anthropic; anything else (an
+// unknown value included) is an OpenAI-compatible chat-completions API.
+const wireOf = (v: unknown): Provider =>
+  typeof v === 'string' && v.trim().toLowerCase() === 'anthropic' ? 'anthropic' : 'openai';
+
 // Read as written by a person: `Anthropic` and ` anthropic ` are anthropic.
 export function providerOf(ai: unknown): Provider {
-  const p = (ai as { provider?: unknown } | null | undefined)?.provider;
-  return typeof p === 'string' && p.trim().toLowerCase() === 'anthropic' ? 'anthropic' : 'openai';
+  return wireOf((ai as { provider?: unknown } | null | undefined)?.provider);
 }
 
 // A count a person wrote: a whole number above zero. Anything else is absent, so a
@@ -65,23 +74,26 @@ export function providerOf(ai: unknown): Provider {
 const positiveInteger = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : undefined;
 
+// A string as written: non-empty once trimmed, else absent.
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v : undefined);
+
 // A silence pause a person wrote, in seconds: a finite number at or above 0 is kept
 // (0 — that phase has no ceiling), anything else a hand left there takes the default.
 const pauseSeconds = (v: unknown, dflt: number): number =>
   (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : dflt);
 
 // The ceiling one answer may take, in tokens — what both wires send as `max_tokens`. The
-// person's `ai.maxTokens` is over everything; else the model's own entry in `ai.models`;
-// else the room its window leaves after what this conversation last sent, kept between
-// the floor and the cap. A model with no `inputTokens` said yet (a first request) gets
-// the whole window's room. Pure: `config.ai` in, a number out.
+// person's `ai.maxTokens` is over everything; else the model's own entry — climbed
+// through the catalogue ladder (`entryField`: the ref's entry, then the provider's
+// `base`); else the room its window leaves after what this conversation last sent, kept
+// between the floor and the cap. A model with no `inputTokens` said yet (a first
+// request) gets the whole window's room. Pure: `config.ai` in, a number out.
 export function answerCeiling(ai: unknown, opts: { model?: string; inputTokens?: number } = {}): number {
   const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
   const ceiling = positiveInteger(a.maxTokens);
   if (ceiling) return ceiling;
   const model = opts.model?.trim() || baseModel(a);
-  const models = (a.models && typeof a.models === 'object' ? a.models : {}) as Record<string, { maxTokens?: unknown } | undefined>;
-  const own = positiveInteger(model ? models[model]?.maxTokens : undefined);
+  const own = positiveInteger(entryField(ai, model, 'maxTokens').value);
   if (own) return own;
   const room = Math.floor(modelWindow(a, model) * 0.99) - Math.max(0, opts.inputTokens ?? 0) - ANSWER_CEILING_MIN;
   return Math.min(ANSWER_CEILING_MAX, Math.max(ANSWER_CEILING_MIN, room));
@@ -89,16 +101,16 @@ export function answerCeiling(ai: unknown, opts: { model?: string; inputTokens?:
 
 // The most thinking one round may keep, in characters — the run guard's length cap
 // (`ai.models.<id>.maxThinkingChars`, src/assistant/agent.ts). The model's own entry
-// wins; every other model and a junk value get the host's default. The guard watches
-// the live stream, where only characters are observable, so the unit is a text length,
-// never a token budget. Pure: `config.ai` in, a number out.
+// wins, then the provider's `base` field; every other model and a junk value get the
+// host's default. The guard watches the live stream, where only characters are
+// observable, so the unit is a text length, never a token budget. Pure: `config.ai` in,
+// a number out.
 export const THINKING_CAP_DEFAULT = 24_000;
 
 export function thinkingCapFor(ai: unknown, opts: { model?: string } = {}): number {
   const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
   const model = opts.model?.trim() || baseModel(a);
-  const models = (a.models && typeof a.models === 'object' ? a.models : {}) as Record<string, { maxThinkingChars?: unknown } | undefined>;
-  return positiveInteger(model ? models[model]?.maxThinkingChars : undefined) ?? THINKING_CAP_DEFAULT;
+  return positiveInteger(entryField(ai, model, 'maxThinkingChars').value) ?? THINKING_CAP_DEFAULT;
 }
 
 // What the log says once at start about `config.ai` — never a refusal to start: the
@@ -143,7 +155,6 @@ export function llmConfigNotes(ai: unknown): string[] {
 export function llmOpts(ai: unknown, env: Record<string, string | undefined> = process.env): LlmOpts {
   const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
   const provider = providerOf(a);
-  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
   const tokenEnv = str(a.tokenEnv) ?? (provider === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'LLM_TOKEN');
   const baseUrl = str(a.baseUrl) ?? (provider === 'anthropic' ? ANTHROPIC_BASE_URL : undefined);
   const maxTokens = answerCeiling(a);
@@ -172,79 +183,68 @@ export function llmOpts(ai: unknown, env: Record<string, string | undefined> = p
   };
 }
 
-// The same options on another model: a conversation that runs a model of its own (a
-// child's role) overrides what `ai.model` says, and everything else stays.
-export function withModel(opts: LlmOpts, model: string | undefined): LlmOpts {
-  const id = model?.trim();
-  return id ? { ...opts, model: id } : opts;
+// The same options on another model: a conversation that runs a ref of its own (a
+// session's model, a child's role) resolves it against `ai.providers` — the entry it
+// names supplies the wire, the base URL, the token variable and the token, the model
+// becomes the ref's id, and the ceilings climb the ladder at the ref's own catalogue.
+// A ref of `undefined` leaves the options as they are (they already are the first
+// model's resolution); a ref with no entry to resolve to keeps them and sets the model
+// id — the bare-id behavior a flat config runs on.
+export function withModel(ai: unknown, opts: LlmOpts, ref: string | undefined, env: Record<string, string | undefined> = process.env): LlmOpts {
+  const text = str(ref);
+  if (!text) return opts;
+  const r = resolveRef(ai, text);
+  const entry = providerEntry(ai, r.provider ?? markedDefaultId(ai));
+  if (!entry) return { ...opts, model: text };
+  const { provider, tokenEnv, baseUrl } = endpointOf(entry);
+  const token = env[tokenEnv];
+  const next: LlmOpts = {
+    ...opts,
+    provider,
+    model: r.id,
+    tokenEnv,
+    // The ceilings climb the ladder at the ref's own catalogue.
+    maxTokens: answerCeiling(ai, { model: text }),
+    maxThinkingChars: thinkingCapFor(ai, { model: text }),
+  };
+  // A field the entry does not carry is dropped, never kept from the options the
+  // conversation leaves: the old endpoint's base URL or token must not ride the new.
+  next.baseUrl = baseUrl;
+  next.token = token;
+  return next;
 }
 
 // --- The named-provider shape: `ai.providers.<id>` records -----------------------------
 //
 // Each record carries a `wire`, a `baseUrl`, a `tokenEnv` and a `models` map; one record
-// may carry `default: true`. A ref names what a conversation runs: `<provider>/<id>`, or
-// a bare id the marked-default provider carries. Pure: `config.ai` in, values out.
+// may carry `default: true`. The resolvers a ref climbs live in ./model-roles.ts, beside
+// the catalogue ladder. Pure: `config.ai` in, values out.
 
-const asRecord = (v: unknown): Record<string, unknown> | undefined =>
-  v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : undefined;
-
-const providersOf = (ai: unknown): Record<string, unknown> =>
-  asRecord(asRecord(ai)?.providers) ?? {};
-
-// The id of the provider carrying `default: true`; the first in key order when several
-// are marked. Undefined when none is marked or the config has no `providers`.
-export function markedDefaultId(ai: unknown): string | undefined {
-  for (const [id, raw] of Object.entries(providersOf(ai))) {
-    if (asRecord(raw)?.default === true) return id;
-  }
-  return undefined;
-}
-
-// The model a conversation without one of its own runs: the entry carrying
-// `role: 'default'` anywhere in the provider maps, first in key order. Nothing carrying
-// it means no first model — there is no fallback to a provider's first catalogue model:
-// no marked first model, no model id sent.
-export function firstModel(ai: unknown): { provider: string | undefined; id: string } | undefined {
-  for (const [pid, raw] of Object.entries(providersOf(ai))) {
-    for (const [mid, entry] of Object.entries(asRecord(asRecord(raw)?.models) ?? {})) {
-      if (asRecord(entry)?.role === 'default') return { provider: pid, id: mid };
-    }
-  }
-  return undefined;
-}
-
-// The entry `ai.providers.<id>`: undefined for an absent id, an entry that is not an
-// object, or a key the record does not own — a hand-written `providers` may say anything.
-export function providerEntry(ai: unknown, id: string | undefined): Record<string, unknown> | undefined {
-  if (!id) return undefined;
-  const providers = asRecord(asRecord(ai)?.providers);
-  if (!providers || !Object.prototype.hasOwnProperty.call(providers, id)) return undefined;
-  return asRecord(providers[id]);
-}
-
-// A ref as written: trimmed; `<provider>/<id>` when the text before the FIRST `/` names a
-// provider in `ai.providers`; otherwise the whole string is the bare id — the
-// marked-default provider carries it at resolution time.
-export function resolveRef(ai: unknown, ref: string): { provider?: string; id: string } {
-  const text = ref.trim();
-  const cut = text.indexOf('/');
-  if (cut > 0 && providerEntry(ai, text.slice(0, cut))) {
-    return { provider: text.slice(0, cut), id: text.slice(cut + 1) };
-  }
-  return { id: text };
+// The endpoint an entry names: its wire, its token variable and its base URL — each
+// the wire's own default when the record says nothing (an `anthropic` wire its own
+// token variable and base URL, anything else the OpenAI-compatible ones).
+function endpointOf(entry: Record<string, unknown> | undefined): { provider: Provider; tokenEnv: string; baseUrl: string | undefined } {
+  const wire = wireOf(entry?.wire);
+  return {
+    provider: wire,
+    tokenEnv: str(entry?.tokenEnv) ?? (wire === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'LLM_TOKEN'),
+    baseUrl: str(entry?.baseUrl) ?? (wire === 'anthropic' ? ANTHROPIC_BASE_URL : undefined),
+  };
 }
 
 // The options for a named provider: `ref` resolved against `ai.providers` — a bare id on
 // the marked-default provider, the first model's carrier when no ref is given — and
-// everything the entry does not carry falls to the wire's own default (an `anthropic`
-// wire its own token variable and base URL, anything else the OpenAI-compatible one).
-// The ceilings read the flat `ai.models` (`answerCeiling` / `thinkingCapFor`). Pure: the
-// environment is passed in.
+// everything the entry does not carry falls to the wire's own default (`endpointOf`).
+// The ceilings climb the ladder at the model's own ref (`answerCeiling` /
+// `thinkingCapFor`). Pure: the environment is passed in.
 export function llmOptsFor(ai: unknown, env: Record<string, string | undefined>, ref: string | undefined): LlmOpts {
   const a = (ai && typeof ai === 'object' ? ai : {}) as Record<string, unknown>;
-  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
   let entry: Record<string, unknown> | undefined;
   let model: string | undefined;
+  // The ceilings climb the ladder at the model's own ref: the ref as written, or the
+  // carrier's — qualified, so a carrier on a non-default provider is read from its own
+  // catalogue.
+  let ceilingRef: string | undefined;
   const text = str(ref);
   if (text) {
     const r = resolveRef(ai, text);
@@ -252,27 +252,24 @@ export function llmOptsFor(ai: unknown, env: Record<string, string | undefined>,
     // entry, with the ref kept as the model id.
     entry = providerEntry(ai, r.provider ?? markedDefaultId(ai));
     model = r.id;
+    ceilingRef = text;
   } else {
     // No ref: the carrier's provider and model when one is marked; with no carrier, no
     // model id at all, and the marked-default entry still supplies the endpoint.
     const first = firstModel(ai);
     entry = providerEntry(ai, first?.provider ?? markedDefaultId(ai));
     model = first?.id;
+    ceilingRef = first && first.provider ? `${first.provider}/${first.id}` : first?.id;
   }
-  // The entry's `wire`, read as `providerOf` reads `ai.provider`: 'anthropic' is
-  // Anthropic's own API, anything else (absent included) the OpenAI-compatible one.
-  const w = entry?.wire;
-  const wire: Provider = typeof w === 'string' && w.trim().toLowerCase() === 'anthropic' ? 'anthropic' : 'openai';
-  const tokenEnv = str(entry?.tokenEnv) ?? (wire === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'LLM_TOKEN');
-  const baseUrl = str(entry?.baseUrl) ?? (wire === 'anthropic' ? ANTHROPIC_BASE_URL : undefined);
+  const { provider: wire, tokenEnv, baseUrl } = endpointOf(entry);
   return {
     provider: wire,
     ...(baseUrl ? { baseUrl } : {}),
     ...(model ? { model } : {}),
     ...(env[tokenEnv] ? { token: env[tokenEnv] } : {}),
     tokenEnv,
-    maxTokens: answerCeiling(ai, { model }),
-    maxThinkingChars: thinkingCapFor(ai, { model }),
+    maxTokens: answerCeiling(ai, { model: ceilingRef }),
+    maxThinkingChars: thinkingCapFor(ai, { model: ceilingRef }),
     retries: typeof a.retries === 'number' && Number.isInteger(a.retries) && a.retries >= 0 ? a.retries : RETRIES_DEFAULT,
     retryDelay: typeof a.retryDelay === 'number' && Number.isFinite(a.retryDelay) && a.retryDelay >= 0 ? a.retryDelay : RETRY_DELAY_DEFAULT,
     silence: {

@@ -14,7 +14,7 @@ import { copyToClipboard as platformCopy } from '../assistant/copy.js';
 import { toolLoadingMode } from '../assistant/tool-loading.js';
 import { toolResultCapFromConfig } from '../assistant/tool-result-cap.js';
 import { imageLimits } from '../assistant/images.js';
-import { answerCeiling, llmOpts, thinkingCapFor } from '../assistant/llm-endpoint.js';
+import { answerCeiling, llmOpts, thinkingCapFor, withModel } from '../assistant/llm-endpoint.js';
 import type { AgentResult, AgentOpts, ChatMessage, ToolLogger } from '../assistant/agent.js';
 import type { AiToolDef, ToolRegistry } from '../loader/tools.js';
 import type { PluginRepo } from '../loader/repo.js';
@@ -318,12 +318,14 @@ export function createServices({ config, tools, repo, onExit, brainClient }: Cre
       // keeps it.
       maxRounds: maxRoundsOf(config.ai),
       maxTurnTokens: maxTurnTokensOf(config.ai),
-      ...llmOpts(config.ai),
-      // A caller that names a model gets that model's own ceiling (`answerCeiling`) and
-      // thinking cap (`thinkingCapFor`): its catalogue entry, else the room its window
-      // leaves for the ceiling, and its `maxThinkingChars`, else the host's default. The
-      // caller's own `maxTokens`/`maxThinkingChars`, when it has one, wins below — a turn
-      // knows what it has already sent.
+      // A caller that names a model runs THAT model's ref: the endpoint follows it
+      // (`withModel`: the provider, base URL, token of the entry the ref names) and
+      // the ceilings climb the ladder at it (`answerCeiling`: the catalogue entry,
+      // else the provider's `base`, else the room its window leaves for the ceiling;
+      // `thinkingCapFor`: the entry, else the base, else the host's default). The
+      // caller's own `maxTokens`/`maxThinkingChars`, when it has one, wins below — a
+      // turn knows what it has already sent.
+      ...withModel(config.ai, llmOpts(config.ai), typeof opts?.model === 'string' ? opts.model : undefined),
       maxTokens: answerCeiling(config.ai, { model: typeof opts?.model === 'string' ? opts.model : undefined }),
       maxThinkingChars: thinkingCapFor(config.ai, { model: typeof opts?.model === 'string' ? opts.model : undefined }),
       ...opts,

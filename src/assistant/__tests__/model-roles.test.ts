@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { baseModel, modelChoice, modelRows, modelWindow, roleModel, roleStart } from '../model-roles.ts';
+import { baseModel, entryField, modelChoice, modelRows, modelWindow, roleModel, roleStart } from '../model-roles.ts';
 import { withModel, llmOpts } from '../llm-endpoint.ts';
 import { DEFAULT_CONTEXT_WINDOW } from '../context-meter.ts';
 import { hostConfigSchema } from '../../config/schema.ts';
@@ -118,16 +118,85 @@ describe('the window', () => {
   });
 });
 
-describe('withModel', () => {
-  test('a conversation on its own model overrides ai.model, and nothing else', () => {
-    const base = llmOpts({ model: 'default-model', maxTokens: 4096 });
-    expect(withModel(base, 'small-model')).toMatchObject({ model: 'small-model', maxTokens: 4096 });
-    expect(withModel(base, 'small-model').provider).toBe(base.provider);
+// The ladder fixture: a marked-default provider carrying a `base` and a catalogue, a
+// second provider carrying neither, and the global keys beneath them all.
+const LADDER = {
+  contextWindow: 300_000,
+  providers: {
+    RWB: {
+      default: true,
+      base: { contextWindow: 100_000, maxThinkingChars: 32_000, reasoning: 'toggle', effort: 'medium' },
+      models: {
+        coder: { role: 'default', contextWindow: 512_000, maxTokens: 9_000, maxThinkingChars: 48_000, reasoning: 'effort', effort: 'high' },
+        mini: { role: 'fast' },
+      },
+    },
+    PLAIN: { wire: 'openai', models: { plain: {} } },
+  },
+};
+
+describe('the catalogue ladder', () => {
+  test('entryField climbs the entry over the base over the global, and says the rung', () => {
+    expect(entryField(LADDER, 'RWB/coder', 'contextWindow')).toEqual({ value: 512_000, rung: 'model' });
+    expect(entryField(LADDER, 'RWB/mini', 'contextWindow')).toEqual({ value: 100_000, rung: 'base' });
+    expect(entryField(LADDER, 'PLAIN/plain', 'contextWindow')).toEqual({ value: 300_000, rung: 'ai' });
+    expect(entryField(LADDER, 'PLAIN/plain', 'maxThinkingChars')).toEqual({ value: undefined, rung: 'built-in' });
   });
-  test('no model of its own leaves the options as they are', () => {
+  test('the reasoning shape and the effort level climb the same ladder', () => {
+    expect(entryField(LADDER, 'RWB/coder', 'reasoning')).toEqual({ value: 'effort', rung: 'model' });
+    expect(entryField(LADDER, 'RWB/mini', 'reasoning')).toEqual({ value: 'toggle', rung: 'base' });
+    expect(entryField(LADDER, 'RWB/coder', 'effort')).toEqual({ value: 'high', rung: 'model' });
+    expect(entryField(LADDER, 'RWB/mini', 'effort')).toEqual({ value: 'medium', rung: 'base' });
+  });
+  test('a ref resolves as resolveRef resolves it: a bare id rides the marked-default provider', () => {
+    expect(entryField(LADDER, 'mini', 'contextWindow')).toEqual({ value: 100_000, rung: 'base' });
+    // A name that names no provider stays a bare id.
+    expect(entryField(LADDER, 'GONE/x', 'contextWindow')).toEqual({ value: 100_000, rung: 'base' });
+  });
+  test('role, name and input are identity: the entry\'s own, never the base\'s', () => {
+    const junk = { providers: { P: { default: true, base: { role: 'deep', name: 'Bogus', input: ['image'] }, models: { m: {} } } } };
+    expect(entryField(junk, 'P/m', 'role')).toEqual({ value: undefined, rung: 'built-in' });
+    expect(entryField(junk, 'P/m', 'name')).toEqual({ value: undefined, rung: 'built-in' });
+    expect(entryField(junk, 'P/m', 'input')).toEqual({ value: undefined, rung: 'built-in' });
+    // The entry's own identity is readable.
+    expect(entryField(LADDER, 'RWB/coder', 'role')).toEqual({ value: 'default', rung: 'model' });
+  });
+  test('a value the host does not read is no value: the climb goes on', () => {
+    const junk = { contextWindow: 300_000, providers: { P: { default: true, models: { m: { contextWindow: 0 } } } } };
+    expect(entryField(junk, 'P/m', 'contextWindow')).toEqual({ value: 300_000, rung: 'ai' });
+    const shape = { providers: { P: { default: true, base: { reasoning: 'thimk' }, models: { m: {} } } } };
+    expect(entryField(shape, 'P/m', 'reasoning')).toEqual({ value: undefined, rung: 'built-in' });
+  });
+  test('with no provider to resolve to, the flat catalogue is the model rung', () => {
+    const flat = { contextWindow: 300_000, models: { m: { contextWindow: 512_000 } } };
+    expect(entryField(flat, 'm', 'contextWindow')).toEqual({ value: 512_000, rung: 'model' });
+    expect(entryField(flat, 'other', 'contextWindow')).toEqual({ value: 300_000, rung: 'ai' });
+  });
+});
+
+describe('the window of a ref', () => {
+  test('the entry, then the provider\'s base, then ai.contextWindow', () => {
+    expect(modelWindow(LADDER, 'RWB/coder')).toBe(512_000);
+    expect(modelWindow(LADDER, 'RWB/mini')).toBe(100_000);
+    expect(modelWindow(LADDER, 'PLAIN/plain')).toBe(300_000);
+  });
+  test('a ref no catalogue carries climbs to the base of the provider it resolves to', () => {
+    expect(modelWindow(LADDER, 'RWB/ghost')).toBe(100_000);
+    expect(modelWindow(LADDER, 'RWB2/ghost')).toBe(100_000);
+  });
+});
+
+describe('withModel', () => {
+  test('a ref with no entry to resolve to keeps the options and sets the model id', () => {
+    const cfg = { model: 'default-model', maxTokens: 4096 };
+    const base = llmOpts(cfg);
+    expect(withModel(cfg, base, 'small-model')).toMatchObject({ model: 'small-model', maxTokens: 4096 });
+    expect(withModel(cfg, base, 'small-model').provider).toBe(base.provider);
+  });
+  test('no ref leaves the options as they are', () => {
     const base = llmOpts({ model: 'default-model' });
-    expect(withModel(base, undefined)).toBe(base);
-    expect(withModel(base, '   ')).toBe(base);
+    expect(withModel({}, base, undefined)).toBe(base);
+    expect(withModel({}, base, '   ')).toBe(base);
   });
 });
 

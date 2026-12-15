@@ -2,7 +2,7 @@
 // ai.maxTokens over everything, else the model's own catalogue entry, else the room its
 // window leaves after what the conversation last sent. Pure: config in, a number out.
 import { describe, expect, test } from 'bun:test';
-import { ANTHROPIC_BASE_URL, answerCeiling, firstModel, llmConfigNotes, llmOptsFor, markedDefaultId, providerEntry, resolveRef } from '../llm-endpoint';
+import { ANTHROPIC_BASE_URL, answerCeiling, firstModel, llmConfigNotes, llmOpts, llmOptsFor, markedDefaultId, providerEntry, resolveRef, withModel } from '../llm-endpoint';
 
 test("answerCeiling prefers ai.maxTokens over the model's catalogue entry", () => {
   const ai = { maxTokens: 7000, models: { m: { contextWindow: 262_144, maxTokens: 9000 } } };
@@ -204,5 +204,45 @@ describe('named providers (ai.providers)', () => {
     expect(o.retries).toBe(2);
     expect(o.retryDelay).toBe(1);
     expect(o.silence).toEqual({ first: 30, between: 5 });
+  });
+
+  test('answerCeiling climbs the ladder under ai.maxTokens: entry over base over the room', () => {
+    const ai = { providers: {
+      P: { default: true, base: { contextWindow: 20_000, maxTokens: 4_000 }, models: { big: { contextWindow: 200_000, maxTokens: 9_000 } } },
+      Q: { base: { contextWindow: 20_000 }, models: { plain: {} } },
+    } };
+    expect(answerCeiling(ai, { model: 'P/big' })).toBe(9_000);
+    expect(answerCeiling(ai, { model: 'P/any' })).toBe(4_000);
+    // Nothing to read: the room the window leaves — Q's base window, floor(20000 · 0.99) − 1024.
+    expect(answerCeiling(ai, { model: 'Q/plain' })).toBe(18_776);
+    // The person's ai.maxTokens over everything, entry or not.
+    expect(answerCeiling({ ...ai, maxTokens: 7_000 }, { model: 'P/big' })).toBe(7_000);
+  });
+
+  test('withModel switches the endpoint, the token and the model to the ref', () => {
+    const o = withModel(PROVIDERS, llmOpts({}), 'RWB2/big', { T2: 'tok2' });
+    expect(o.provider).toBe('openai');
+    expect(o.baseUrl).toBe('https://rwb2/v1');
+    expect(o.tokenEnv).toBe('T2');
+    expect(o.token).toBe('tok2');
+    expect(o.model).toBe('big');
+  });
+
+  test('withModel recomputes the ceilings from the ref\'s catalogue', () => {
+    const ai = { providers: { P: { default: true, models: { big: { maxTokens: 12_000, maxThinkingChars: 48_000 } } } } };
+    const o = withModel(ai, llmOpts({}), 'P/big', {});
+    expect(o.maxTokens).toBe(12_000);
+    expect(o.maxThinkingChars).toBe(48_000);
+  });
+
+  test('withModel with no ref returns the options unchanged', () => {
+    const opts = llmOpts(PROVIDERS);
+    expect(withModel(PROVIDERS, opts, undefined)).toBe(opts);
+    expect(withModel(PROVIDERS, opts, '  ')).toBe(opts);
+  });
+
+  test('withModel with no entry to resolve keeps the options and sets the model id', () => {
+    const opts = llmOpts({});
+    expect(withModel({}, opts, 'GONE/x', { T9: 't9' })).toEqual({ ...opts, model: 'GONE/x' });
   });
 });
