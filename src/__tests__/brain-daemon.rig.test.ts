@@ -21,10 +21,12 @@ import { settleUntil as settleUntilShared } from './helpers/scripted';
 import { homeIn, listTree, sessionFiles, sessionIdOf } from './helpers/session-files';
 
 const settleUntil = (ok: () => boolean, ms = 20_000) => settleUntilShared(ok, { ms });
-// The daemon path is a real process, a real socket and a real HTTP stub: under a loaded
-// machine a round trip can need a minute. The bound still fails loudly at its end — it
-// just does not mistake load for the end.
-const REAL_PATH = 60_000;
+// The daemon path is a real process, a real socket and an HTTP stub. A round trip
+// measures ~0.1 s standalone and ~0.4 s under 8 loaders (this wave's measurement) — this
+// budget is NOT that number: it is the contention floor. One round trip exceeded 20 s on
+// a machine carrying two hands and a full gate (the testgate-1 record), so 30 s stands
+// above that observation; past it the wait fails loudly, naming itself.
+const REAL_PATH = 30_000;
 // The run row the assert reads — the row carrying the run's FINAL verdict for a dedupe
 // key. A run is recorded `stopped` before its hand-back completes, so the row's mere
 // existence is not the verdict; the wait polls what the assert reads (`handedBackRow`).
@@ -1612,7 +1614,11 @@ test('openSession and show: a saved session is opened on the brain, and the on-s
   // The opened session continues under the brain: the same file, the next turn.
   expect(await client.send(saved, 'go on')).toBe(true);
   await settleUntil(() => ends.length === 2, REAL_PATH);
-}, 90_000);
+  // The ceiling is the sum of this test's six waits (6 × REAL_PATH = 180 s) plus slack.
+  // The wire verbs under it carry their own 20 s bounds whose sum is NOT walling here —
+  // for those the ceiling is Bun's own named timeout for this test, and nothing claims
+  // it walls them.
+}, 200_000);
 
 test('compact and btw run where the brain runs: one compacts the history, the other answers aside', async () => {
   const model = new StubModel().start();
@@ -2498,7 +2504,11 @@ test('an answer to an already-answered ask is refused stale, and the answer that
   const third = await rawLine(daemon.socket, { n: 33, op: 'answerConfirm', id: 'work', ok: false });
   expect(third.ok).toBe(false);
   expect(String(third.error)).toContain('stale');
-}, 90_000);
+  // The ceiling is the sum of this test's three waits (3 × REAL_PATH = 90 s) plus slack.
+  // The wire verbs under it carry their own 20 s bounds whose sum is NOT walling here —
+  // for those the ceiling is Bun's own named timeout for this test, and nothing claims
+  // it walls them.
+}, 100_000);
 
 test('a host ask parks on the daemon and settles whoever holds the answer — the flow is told', async () => {
   const model = new StubModel().start();
