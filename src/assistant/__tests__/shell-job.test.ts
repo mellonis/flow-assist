@@ -93,7 +93,7 @@ test('the ring buffer keeps the last jobChars; a cursor behind it says how many 
 
 test('a reader\'s cursor sees only what is new, while the job prints on', async () => {
   const j = jobs().job('echo first; sleep 0.3; echo second');
-  await until(() => j.total > 0);
+  expect(await until(() => j.total > 0)).toBe(true);
   const r1 = j.read(0);
   expect(r1.text).toBe('first\n');
   await j.wait(3000);
@@ -130,7 +130,7 @@ test('a program that ignores SIGTERM is sent SIGKILL after two seconds', async (
   const dir = tmp();
   const pidFile = path.join(dir, 'pid');
   const j = jobs().job(`trap '' TERM; echo $$ > '${pidFile}'; sleep 30`);
-  await until(() => readPid(pidFile) !== null);
+  expect(await until(() => readPid(pidFile) !== null)).toBe(true);
   j.kill('model');
   await new Promise((r) => setTimeout(r, 600));
   expect(j.running).toBe(true);
@@ -144,7 +144,7 @@ test('a program the job left running with & does not end the job, nor get killed
   const dir = tmp();
   const pidFile = path.join(dir, 'pid');
   const j = jobs().job(`sleep 30 & echo $! > '${pidFile}'`);
-  await until(() => readPid(pidFile) !== null);
+  expect(await until(() => readPid(pidFile) !== null)).toBe(true);
   const sleeper = readPid(pidFile)!;
   await new Promise((r) => setTimeout(r, 700));
   expect(j.running).toBe(true);
@@ -366,7 +366,7 @@ test('grep returns at most GREP_LINES matches and says how many more; its cursor
 
 test('grep\'s cursor never consumes a line still being written, so a match split across two reads is found', async () => {
   const j = jobs().job(`printf 'abc ne'; sleep 0.4; printf 'edle\\nx\\n'`);
-  await until(() => j.total > 0);
+  expect(await until(() => j.total > 0)).toBe(true);
   const early = j.grep('needle');
   expect(early.lines).toEqual([]);
   expect(early.next).toBe(0);
@@ -434,7 +434,7 @@ test('a kill always ends the job: a process that left the group and holds the pi
   const dir = tmp();
   const pidFile = path.join(dir, 'pid');
   const j = direct(`perl -MPOSIX -e 'POSIX::setsid(); sleep 30' & echo $! > '${pidFile}'; echo ready; sleep 30`);
-  await until(() => readPid(pidFile) !== null && j.total > 0);
+  expect(await until(() => readPid(pidFile) !== null && j.total > 0)).toBe(true);
   const daemon = readPid(pidFile)!;
   // Held back until it has left the group (its group id is its own).
   const pgidOf = () => Number(execFileSync('ps', ['-o', 'pgid=', '-p', String(daemon)], { encoding: 'utf8' }).trim());
@@ -450,7 +450,7 @@ test('a kill always ends the job: a process that left the group and holds the pi
 
 test('the SIGKILL timer is cleared when the job ends first: no signal reaches the group later', async () => {
   const j = direct('sleep 30', 150);
-  await until(() => groupAlive(j.pid!));
+  expect(await until(() => groupAlive(j.pid!))).toBe(true);
   j.kill('person');
   await j.wait(3000);
   const calls: string[] = [];
