@@ -1,6 +1,6 @@
 # Design: named model providers — `ai.providers` — 2026-12-15
 
-Status: DRAFT. Approach B picked by the person from A/B/C; the flat endpoint
+Status: APPROVED by the person, 2026-12-15. Approach B picked by the person from A/B/C; the flat endpoint
 keys are DROPPED in the same release and the upgrade is MANUAL — no migration
 code, the person rewrites their settings file once, the start says one line
 when it finds flat keys; the
