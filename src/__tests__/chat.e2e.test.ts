@@ -400,9 +400,18 @@ test('the wheel scrolls the conversation', async () => {
   // flat, with the NEL gone.
   expect(ui.backend.lastFrame).toContain('❯ print forty lines');
 
-  // The title chip lands a draw later than the answer's rows: anchor on a frame only
-  // once every row that belongs to this turn has arrived.
-  await settleUntil(() => ui.backend.lastFrame.includes('"print forty lines"'), 400);
+  // The frame holds still once every row that belongs to this turn has arrived — the
+  // anchor the wheel reads against. The marker before this was the title chip's own
+  // arrival, and it rides the where-line, whose project path is the checkout's own: a
+  // deep worktree cut the quoted title out of the frame and the anchor never landed.
+  // The frame's stillness is the same fact, said path-independently.
+  let still = ui.backend.lastFrame;
+  await settleUntil(() => {
+    const now = ui.backend.lastFrame;
+    const stable = now === still;
+    still = now;
+    return stable;
+  }, 400);
 
   // The scroll box answers the wheel only while the pointer is over it — as any
   // scrolling pane does. (20, 8) is inside the conversation; (0, 0) is the app title.
