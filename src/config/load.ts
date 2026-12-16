@@ -728,6 +728,23 @@ function aiAfterUnset(config: Record<string, unknown>, key: string, scope: 'sess
   return getDeep(root, 'ai');
 }
 
+// The unset's half of the same law: what the un-set removes is the subtree whose mark
+// makes the removal wait for the next start — the local layer's value at the key for a
+// saved unset, the session's values at or under it for either scope. A value the layers
+// the un-set touches do not hold removes nothing and never defers. Read before anything
+// is removed: the layers and the session are the un-set's own to change.
+function removedRestarts(rootSchema: any, config: Record<string, unknown>, key: string, scope: 'session' | 'saved', pluginConfigs?: Record<string, unknown>): boolean {
+  if (scope === 'saved') {
+    const local = getDeep(layersOf(config).local, key);
+    if (local !== undefined && subtreeRestarts(rootSchema, key, local, pluginConfigs)) return true;
+  }
+  for (const [k, v] of SESSION) {
+    if (k !== key && !k.startsWith(`${key}.`)) continue;
+    if (v !== undefined && subtreeRestarts(rootSchema, k, v, pluginConfigs)) return true;
+  }
+  return false;
+}
+
 // `config unset`, the reverse of `setConfigValue`. `session` drops only the session's
 // value at or under the key — the saved one is back. `saved` also removes the key from
 // config.local.json. Either way the value the key falls back to (config.json's, or
@@ -744,6 +761,11 @@ export function unsetConfigValue(
     const refused = aiSubtreeCheck({ ai: aiAfterUnset(config, key, opts.scope) });
     if (refused) return { ok: false, error: refused };
   }
+  // The removal waits for the next start when the key itself or the subtree it removes
+  // carries the mark — a marked key is never laid on the running app, its removal
+  // included. Read before anything is removed.
+  const restart = configMarks(opts.rootSchema ?? hostConfigSchema, key, opts.pluginConfigs).restart
+    || removedRestarts(opts.rootSchema ?? hostConfigSchema, config, key, opts.scope, opts.pluginConfigs);
   if (opts.scope === 'saved') {
     if (!saveConfigUnset(key, opts.filePath)) {
       return { ok: false, error: `config: could not unset ${key} — check that the config directory is writable` };
@@ -752,7 +774,6 @@ export function unsetConfigValue(
   }
   for (const k of [...SESSION.keys()]) if (k === key || k.startsWith(`${key}.`)) SESSION.delete(k);
   const value = configValue(config, key);
-  const restart = configMarks(opts.rootSchema ?? hostConfigSchema, key, opts.pluginConfigs).restart;
   if (!restart) {
     if (value === undefined) unsetDeep(config, key);
     else setDeep(config, key, structuredClone(value));

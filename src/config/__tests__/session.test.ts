@@ -223,6 +223,29 @@ test('a whole-ai set carrying providers waits for a restart; one without a marke
   expect(getDeep(live, 'ai.maxTokens')).toBe(4096);
 });
 
+// Removal is a change to a marked key too: an unset whose removed subtree carries the
+// restart mark waits for the next start, exactly like the marked set does.
+test('an unset whose removed subtree carries the mark defers to restart; an unmarked one is live', () => {
+  // The saved scope: the file's ai holds the marked providers — the unset waits, and
+  // the running app keeps its endpoint while the file loses it.
+  const file = tempLocal({ ai: { providers: { one: markedProvider('one') } } });
+  const live = loadConfig({ localPath: file });
+  expect(unsetConfigValue(live, 'ai', { scope: 'saved', filePath: file })).toMatchObject({ ok: true, restart: true });
+  expect(getDeep(live, 'ai')).toEqual({ providers: { one: markedProvider('one') } });
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({});
+  // The session scope: the session's own whole-ai value is what the unset removes.
+  const sessionFile = tempLocal();
+  const sessionLive = loadConfig({ localPath: sessionFile });
+  setConfigValue(sessionLive, 'ai', { providers: { one: markedProvider('one') } }, { scope: 'session', filePath: sessionFile });
+  expect(unsetConfigValue(sessionLive, 'ai', { scope: 'session', filePath: sessionFile })).toMatchObject({ ok: true, restart: true });
+  expect(getDeep(sessionLive, 'ai')).toBeUndefined();
+  // A removed subtree without the mark is live as today.
+  const plainFile = tempLocal({ ai: { maxTokens: 4096 } });
+  const plain = loadConfig({ localPath: plainFile });
+  expect(unsetConfigValue(plain, 'ai', { scope: 'saved', filePath: plainFile })).toMatchObject({ ok: true, restart: false });
+  expect(getDeep(plain, 'ai')).toBeUndefined();
+});
+
 test('a value that names another variable brings its value into the secrets at once', async () => {
   const { activeSecrets, redactSecrets, setActiveSecrets, setSecretsEnv } = await import('../../assistant/secrets.ts');
   const { restoreSecretsEnv } = await import('../../__tests__/helpers/scripted.ts');
