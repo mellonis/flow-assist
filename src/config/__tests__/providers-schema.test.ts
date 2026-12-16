@@ -129,3 +129,11 @@ describe('the ladder provenance of an unset catalogue leaf', () => {
     expect(configSource(cfg, 'zz.nothing')).toBe('default');
   });
 });
+
+test('a base may carry `input` — the modality its models inherit (entry wins)', () => {
+  // The base rung for images (images.ts's `modelTakesImages`) was dead by schema: zod
+  // stripped the field before any ladder could read it. Now it survives the parse.
+  const res = providers({ P: { default: true, base: { input: ['text', 'image'] }, models: { m: {} } } });
+  expect(res.success).toBe(true);
+  expect(res.success ? res.data?.providers?.P?.base?.input : undefined).toEqual(['text', 'image']);
+});

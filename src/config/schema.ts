@@ -72,11 +72,11 @@ const META = z.object({
   maxThinkingChars: z.number().int().positive(),
   effort: z.string(),
   reasoning: z.enum(['effort', 'toggle']),
+  input: z.array(z.enum(['text', 'image'])),
 });
 const MODEL_ENTRY = META.extend({
   role: z.enum(['default', 'fast', 'deep']),
   name: z.string(),
-  input: z.array(z.enum(['text', 'image'])),
 });
 const PROVIDER_ENTRY = z.object({
   // The mark: absence is "not the default" — `false` says nothing and is refused.
