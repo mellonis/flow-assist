@@ -5,7 +5,7 @@
 // person whose secondary token is not exported still starts on the default. The model
 // id is no gate condition: the unset-first-model floor sends no model id.
 import { expect, test } from 'bun:test';
-import { configWarnings } from '../load';
+import { configDir, configWarnings, hostStateDir } from '../load';
 import { llmConfigNotes } from '../../assistant/llm-endpoint';
 
 // The gate resolves the token from the environment, exactly as every caller does —
@@ -94,4 +94,14 @@ test("the marked-default provider's missing endpoint is the gate's line, never a
     ]);
     expect(llmConfigNotes(ai, {})).toEqual([]);
   });
+});
+
+// The resolution seam a spawned daemon lives by (`bun src/cli.ts serve` runs with
+// NODE_ENV=production): its whole state — the accepted settings record with it — sits
+// inside the environment's XDG_CONFIG_HOME, never beside the person's own files. Under
+// bun test the state is the run's own temporary directory instead.
+test('a real child resolves its state inside the environment the spawner names', () => {
+  expect(hostStateDir({ NODE_ENV: 'production', XDG_CONFIG_HOME: '/x/state' })).toBe('/x/state/flow-assist');
+  expect(hostStateDir({ NODE_ENV: 'production', XDG_CONFIG_HOME: '/x/state' })).toBe(configDir({ NODE_ENV: 'production', XDG_CONFIG_HOME: '/x/state' }));
+  expect(hostStateDir()).not.toBe(configDir());
 });

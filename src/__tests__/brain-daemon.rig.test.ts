@@ -113,6 +113,11 @@ class StubModel {
   }
 
   private async serve(req: Request): Promise<Response> {
+    // The endpoint's /models discovery (a bodyless GET) is answered with an empty
+    // catalogue: the daemon keeps its configured values and the fill has nothing to add.
+    // Without this branch the handler's `req.json()` throws on the bodyless request and
+    // the unhandled error fails the test that is running when the daemon boots.
+    if (req.method === 'GET') return new Response(JSON.stringify({ data: [] }), { headers: { 'content-type': 'application/json' } });
     const body = (await req.json()) as { messages: Array<{ role: string; content?: unknown }>; stream?: boolean; model?: string };
     this.requests.push(body);
     const worker = body.messages.some((m) => m.role === 'system' && String(m.content).includes('You are a background worker'));
@@ -559,6 +564,10 @@ test('the daemon socket is the account\'s own: 0600', async () => {
   const daemon = startDaemon(model);
   await listening(daemon);
   expect(fs.statSync(daemon.socket).mode & 0o777).toBe(0o600);
+  // The child's whole state — its accepted settings record included — lives in this
+  // rig's temporary world (`XDG_CONFIG_HOME` names it): the guard's first start records
+  // its acceptance HERE, never beside the person's own files.
+  expect(fs.existsSync(path.join(daemon.stateDir, 'config.accepted.json'))).toBe(true);
 }, 30_000);
 
 test('serve: a client sends a message and sees rows stream back over the socket', async () => {  const model = new StubModel().start();
