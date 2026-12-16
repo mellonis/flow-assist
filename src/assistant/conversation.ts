@@ -1705,7 +1705,7 @@ export class Conversation {
       }
       // A stopped child's row is read with the person's next message: they have just
       // stopped the work and asked for no more.
-      home.deliver({ kind: 'result', from: { key: child.key, label: spec.label, what: spec.kind }, text: delivered, quiet: r.outcome === 'stopped' });
+      home.deliver({ kind: 'result', from: { key: child.key, label: spec.label, what: spec.kind }, text: delivered, quiet: r.outcome === 'stopped', childOutcome: r.outcome });
       const shown = home.deps.current?.();
       // A subagent is never on screen: its watch is opened by the person.
       return { delivered, landedIn: { title: home.parent ? home.label : home.title, onScreen: !home.parent && (!shown || shown === home) } };

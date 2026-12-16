@@ -372,9 +372,11 @@ export function childResultBody(r: ChildResult): string {
   return (r.text || '(no output)') + lim + looped;
 }
 // A child's result as its session reads it: `<label> finished:`, `<label> failed:` or
-// `<label> stopped:`, then the body.
+// `<label> stopped:`, then the body. A failed one names the way back: the child sleeps
+// with its history, and `tell` carries the work on from where it stopped.
 export function childResultText(label: string, r: ChildResult): string {
-  return `${label} ${r.outcome === 'failed' ? 'failed' : r.outcome === 'stopped' ? 'stopped' : 'finished'}:\n${childResultBody(r)}`;
+  const head = `${label} ${r.outcome === 'failed' ? 'failed' : r.outcome === 'stopped' ? 'stopped' : 'finished'}:\n${childResultBody(r)}`;
+  return r.outcome === 'failed' ? `${head}\ntell ${label} continue — the child sleeps with its history; close ${label} ends it` : head;
 }
 // Who wrote a message into a living session from another process: the person's own voice,
 // a plugin's (data, framed as such), or a process a model's command started — which never
@@ -399,6 +401,9 @@ export interface InboxItem {
   wake?: boolean;
   // A job's end carries its total line count: the chat row says it, the text holds only the tail.
   job?: { id: string; command: string; lines?: number };
+  // A child's result carries how the child's turn ended, as the tool that started it
+  // reports it: the delivery (`handTo`) sets it, and nothing else does.
+  childOutcome?: ChildResult['outcome'];
 }
 // Tool names a run a tool starts through the host's model service is never offered: a nested
 // run has no parent to ask, no child to answer, and no session of its own to declare an

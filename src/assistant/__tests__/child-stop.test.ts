@@ -16,7 +16,7 @@ test('a stopped result reads `<label> stopped:` and the text it had, or that it 
   expect(childResultText('w', { outcome: 'stopped', text: '' })).toBe(`w stopped:\n${STOPPED_EMPTY}`);
   expect(childResultBody({ outcome: 'stopped', text: '' })).toBe('nothing said yet');
   expect(childResultText('w', { outcome: 'answer', text: 'ok' })).toBe('w finished:\nok');
-  expect(childResultText('w', { outcome: 'failed', text: '', error: 'boom' })).toBe('w failed:\nboom');
+  expect(childResultText('w', { outcome: 'failed', text: '', error: 'boom' })).toBe('w failed:\nboom\ntell w continue — the child sleeps with its history; close w ends it');
 });
 
 test('a delivered result names the loop as it names a limit — one clause, only when the turn looped', () => {
