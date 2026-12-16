@@ -39,6 +39,7 @@ import { findSkills, type FoundSkills } from './skill-find.js';
 import { skillsBlock, withLoadedSkills } from './skill-model.js';
 import { SKILL_TOOL } from './skill-file.js';
 import { absentGroupsNote, agentAutoMode, agentRef, agentToolGroups, maxAutoOf } from './agent-start.js';
+import { listedChildren, restingLine } from './subagent-command.js';
 import { dismissConfigChange, RESTART_NOTE, type ConfigChange } from '../config/load.js';
 import { keyGlyph } from '../playback/keys.js';
 import { answerAt, frameItem, frameNonce, frameSteered, SIBLING_SEND_MAX, type ChatMsg, type ChildControl, type ChildSpec, type ConversationKind, type InboxItem, type OutcomeInput, type PendingConfirm, type Queued, type SendOptions } from './conversation-types.js';
@@ -120,12 +121,16 @@ export function childControlOf(c: Conversation): ChildControl {
   // A label reads as the listing draws it: whitespace flattened, so a label holding a
   // newline cannot speak as a second line anywhere.
   const at = (s: string): string => s.replace(/[\s\p{Cc}]+/gu, ' ');
-  // The listing: one line per live child (label · kind · state · node — the four fields
-  // the prompt's children block names), then the ended ones with their outcome.
+  // The listing: one line per live child the listing draws (label · kind · state · node —
+  // the four fields the prompt's children block names), the resting ones folded behind the
+  // count line, then the ended ones with their outcome.
   const rows = (): string => {
-    const live = c.runningChildren().map((r) => `${at(r.label)} · ${r.kind} · ${r.status === 'idle' ? 'sleeping' : r.status} · ${r.key}`);
+    const all = c.runningChildren();
+    const shown = listedChildren(all);
+    const live = shown.map((r) => `${at(r.label)} · ${r.kind} · ${r.status === 'idle' ? 'sleeping' : r.status} · ${r.key}`);
     const ended = c.endedChildren.map((e) => `ended: ${at(e.label)} · ${e.kind} · ${e.outcome}`);
-    const lines = [...live, ...ended];
+    const resting = all.length - shown.length;
+    const lines = [...live, ...(resting ? [restingLine(resting, true)] : []), ...ended];
     return lines.length ? lines.join('\n') : 'no live children';
   };
   // The direct children of `c` are whose chat this controls — G6's door, one vocabulary

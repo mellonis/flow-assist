@@ -8,7 +8,7 @@ import type { FoundAgents } from './agent-find.js';
 import { standingNow, type AgentStanding } from './agent-trust.js';
 
 export type SubagentLine =
-  | { kind: 'list' }
+  | { kind: 'list'; all?: boolean }
   | { kind: 'agents' }
   | { kind: 'agent'; name: string; args: string; withContext: boolean; auto: boolean }
   | { kind: 'stop'; target: string }
@@ -36,9 +36,10 @@ function takeFlags(text: string): { withContext: boolean; auto: boolean; rest: s
 // The rest of the line after `/subagent` as the person typed it: spacing and line breaks
 // inside the prompt are kept, since the prompt is the work. `--with-context` and `--auto`
 // count only as the first words; `stop`, `close` and `tell` as the very first word are
-// those commands (a prompt that starts with one of the words is written another way). A
-// first word that starts with `@` names an agent file: `@` alone lists them, `@name …`
-// starts one with the rest of the line as its arguments.
+// those commands (a prompt that starts with one of the words is written another way);
+// `list` alone and `list all` are the listing — a prompt that starts with `list` any other
+// way stays a prompt. A first word that starts with `@` names an agent file: `@` alone
+// lists them, `@name …` starts one with the rest of the line as its arguments.
 export function parseSubagentLine(raw: string): SubagentLine {
   let rest = raw.trim();
   if (!rest) return { kind: 'list' };
@@ -66,6 +67,8 @@ export function parseSubagentLine(raw: string): SubagentLine {
     const text = at < 0 ? '' : body.slice(at).trim();
     return target && text ? { kind: 'tell', target, text } : { kind: 'error', text: '/subagent tell takes a number from the list or a name, then the message — /subagent lists them' };
   }
+  const list = /^list(?:\s+(all))?$/i.exec(rest);
+  if (list) return list[1] ? { kind: 'list', all: true } : { kind: 'list' };
   const { withContext, auto, rest: prompt } = takeFlags(rest);
   rest = prompt;
   if (!rest) return { kind: 'error', text: '/subagent needs a prompt after its flags — what should it do?' };
@@ -138,17 +141,38 @@ export function tellTargetIndex(running: readonly RunningChild[], target: string
 
 const tokenText = (n: number): string => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
-// The listing: the live ones numbered (what `stop`, `close` and `tell` take), the sleeping
-// ones among them as `sleeping`, then the ended ones with the end they had.
-// A conversation with neither says so.
-export function subagentListing(running: readonly RunningChild[], ended: readonly EndedChild[], now = Date.now()): string {
+// The live children whose rows the listing draws: a resting one (idle with `answered`) is
+// folded behind the summary line, a failed one is never resting. The callers read their
+// number targets against these rows alone — a hidden child is reached by label, never by
+// number, until the listing shows it again.
+export function listedChildren(running: readonly RunningChild[]): readonly RunningChild[] {
+  return running.filter((c) => !(c.status === 'idle' && !!c.answered && !c.failed));
+}
+
+// The line the resting rows fold behind: the person's names the way back (`list all`), the
+// model's (`forModel`) names the reach that survives the fold — tell and close take a label.
+export function restingLine(n: number, forModel = false): string {
+  return forModel
+    ? `◦ ${n} children resting (tell and close still reach them by label)`
+    : `◦ ${n} children resting — list all to show them`;
+}
+
+// The listing: the live ones numbered (what `stop`, `close` and `tell` take — the numbers
+// count the LISTED rows, so a hidden child has none), the resting ones folded behind one
+// line unless `all` asks for every row, then the ended ones with the end they had. The
+// folded line's route hint follows the audience: the person's names `list all`, the
+// model's (`forModel`) names the label reach. A conversation with neither says so.
+export function subagentListing(running: readonly RunningChild[], ended: readonly EndedChild[], now = Date.now(), opts?: { all?: boolean; forModel?: boolean }): string {
   if (!running.length && !ended.length) return 'no subagents here';
+  const shown = opts?.all ? running : listedChildren(running);
+  const resting = running.length - shown.length;
   const lines: string[] = [];
-  running.forEach((c, i) => {
-    const state = c.status === 'delayed' ? `in ${formatDuration(Math.max(0, (c.until ?? now) - now))}` : c.status === 'idle' && c.answered ? 'answered' : c.status === 'idle' ? 'sleeping' : c.status;
+  shown.forEach((c, i) => {
+    const state = c.failed ? 'failed' : c.status === 'delayed' ? `in ${formatDuration(Math.max(0, (c.until ?? now) - now))}` : c.status === 'idle' && c.answered ? 'answered' : c.status === 'idle' ? 'sleeping' : c.status;
     const spent = c.status === 'working' && c.startedAt !== null ? ` · ${formatDuration(now - c.startedAt)}` : '';
     lines.push(`${i + 1} · ${c.label}${c.kind === 'task' ? ' (task)' : ''} · ${state}${spent}`);
   });
+  if (resting > 0) lines.push(restingLine(resting, !!opts?.forModel));
   for (const e of ended) {
     const verdict = e.outcome === 'answer' ? 'done' : e.outcome === 'failed' ? 'failed' : e.outcome === 'stopped' ? 'stopped' : e.outcome;
     // What its end reported is printed; where it reported nothing (a child stopped

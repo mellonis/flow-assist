@@ -83,8 +83,81 @@ test('the listing numbers a sleeping subagent with the rest, and says answered o
     { key: 'kworker', label: 'worker', kind: 'subagent', status: 'working', startedAt: 0, until: null },
     { key: 'krester', label: 'rester', kind: 'subagent', status: 'idle', startedAt: null, until: null },
     { key: 'ktalker', label: 'talker', kind: 'subagent', status: 'idle', startedAt: null, until: null, answered: true },
-  ], [], 5_000);
+  ], [], 5_000, { all: true });
   expect(text.split('\n')).toEqual(['1 · worker · working · 5s', '2 · rester · sleeping', '3 · talker · answered']);
+});
+
+test('the collapsed listing hides resting children behind one summary line', () => {
+  const rester = (label: string, kind: 'subagent' | 'task' = 'subagent') => ({ key: `k${label}`, label, kind, status: 'idle' as const, startedAt: null, until: null, answered: true });
+  const text = subagentListing(
+    [running('w1', { startedAt: 0 }), rester('r1'), running('w2', { startedAt: 0 }), rester('r2', 'task'), rester('r3')],
+    [{ label: 'x', kind: 'subagent', outcome: 'answer', ms: 1_000, tokens: 100 }],
+    5_000,
+  );
+  // The numbers count the LISTED rows only: the resting ones leave no gaps.
+  expect(text.split('\n')).toEqual([
+    '1 · w1 · working · 5s',
+    '2 · w2 · working · 5s',
+    '◦ 3 children resting — list all to show them',
+    'x · done · 1s · 100 tokens',
+  ]);
+});
+
+test('an unread answered child stays visible', () => {
+  const text = subagentListing(
+    [running('w', { startedAt: 0 }), { key: 'ks', label: 'sleeper', kind: 'subagent', status: 'idle', startedAt: null, until: null }],
+    [],
+    5_000,
+  );
+  expect(text.split('\n')).toEqual(['1 · w · working · 5s', '2 · sleeper · sleeping']);
+});
+
+test('list all shows every row and no summary line', () => {
+  const text = subagentListing(
+    [running('w', { startedAt: 0 }), { key: 'kr', label: 'rester', kind: 'subagent', status: 'idle', startedAt: null, until: null, answered: true }],
+    [],
+    5_000,
+    { all: true },
+  );
+  expect(text.split('\n')).toEqual(['1 · w · working · 5s', '2 · rester · answered']);
+});
+
+test('no resting children -> no summary line in either form', () => {
+  const children = [running('w', { startedAt: 0 }), { key: 'ks', label: 's', kind: 'subagent' as const, status: 'idle' as const, startedAt: null, until: null }];
+  const collapsed = subagentListing(children, [], 5_000);
+  expect(collapsed).toBe(subagentListing(children, [], 5_000, { all: true }));
+  expect(collapsed.split('\n')).toEqual(['1 · w · working · 5s', '2 · s · sleeping']);
+});
+
+test('parse: bare /subagent lists collapsed; /subagent list all sets all', () => {
+  expect(parseSubagentLine('')).toEqual({ kind: 'list' });
+  expect(parseSubagentLine('  list  ')).toEqual({ kind: 'list' });
+  expect(parseSubagentLine('list all')).toEqual({ kind: 'list', all: true });
+  expect(parseSubagentLine('LIST ALL')).toEqual({ kind: 'list', all: true });
+  // `all` alone is a prompt, not a verb; so is `list` with more words after it.
+  expect(parseSubagentLine('all')).toMatchObject({ kind: 'start', prompt: 'all' });
+  expect(parseSubagentLine('list the files')).toMatchObject({ kind: 'start', prompt: 'list the files' });
+});
+
+test('the collapsed line follows the audience: the person names list all, the model names label reach', () => {
+  const resting = (label: string) => ({ key: `k${label}`, label, kind: 'subagent' as const, status: 'idle' as const, startedAt: null, until: null, answered: true });
+  const children = [resting('a'), resting('b')];
+  expect(subagentListing(children, [], 5_000)).toBe('◦ 2 children resting — list all to show them');
+  expect(subagentListing(children, [], 5_000, { forModel: true })).toBe('◦ 2 children resting (tell and close still reach them by label)');
+});
+
+test('a hidden resting child stays reachable by label', () => {
+  const children = [running('w', { startedAt: 0 }), { key: 'kr', label: 'rester', kind: 'subagent' as const, status: 'idle' as const, startedAt: null, until: null, answered: true }];
+  const listed = ['w']; // the labels the collapsed listing printed
+  // A label resolves against the live children, the listing notwithstanding.
+  expect(tellTargetIndex(children, 'rester', listed)).toEqual({ at: 1 });
+  expect(stopTargetIndex(children, 'rester', listed)).toBe(1);
+  expect(closeTargetIndex(children, 'rester', listed)).toBe(1);
+  // A number names a listed row only: 2 was never printed.
+  expect(stopTargetIndex(children, '2', listed)).toBe(-1);
+  expect(tellTargetIndex(children, '2', listed)).toBeNull();
+  expect(closeTargetIndex(children, '2', listed)).toBe(-1);
+  expect(stopTargetIndex(children, '1', listed)).toBe(0);
 });
 
 test('`tell` as the first word is the tell command: a target, then the message with its spacing kept; either missing is the usage', () => {

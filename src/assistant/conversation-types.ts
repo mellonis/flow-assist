@@ -537,12 +537,16 @@ export interface EndedChild { node?: string; label: string; kind: ChildSpec['kin
 // `waiting`: a y/n parked; `asks`: a question to its parent waits for the answer.
 // `idle`: a subagent the person started, between its turns; `answered` (idle only): a later
 // answer of it the person has not read yet.
-export interface RunningChild { key: string; label: string; kind: ChildSpec['kind']; status: 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle'; startedAt: number | null; until: number | null; answered?: boolean }
+// `failed`: the child's last turn ended failed and it stays — the listings read `failed`
+// as its state word and never fold the child into the resting line.
+export interface RunningChild { key: string; label: string; kind: ChildSpec['kind']; status: 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle'; startedAt: number | null; until: number | null; answered?: boolean; failed?: boolean }
 // A live descendant of a conversation, as the agent tree draws it (`Conversation.tree`).
 // `key` is the descendant's conversation key; `depth` is 1 for a child of the conversation
 // asked; `latest` is the tool it runs, else the verb of its round while it works, else '';
 // `below` counts its live descendants; `model` is the model it runs, when it has one.
-export interface TreeNode { key: string; label: string; kind: ChildSpec['kind'] | 'shell'; depth: number; status: RunningChild['status']; latest: string; startedAt: number | null; until: number | null; below: number; answered?: boolean; asks?: boolean; model?: string; shell?: ShellNode }
+// `failed` is the child's mark that its last turn ended failed (the listings read it as
+// the state word, never resting).
+export interface TreeNode { key: string; label: string; kind: ChildSpec['kind'] | 'shell'; depth: number; status: RunningChild['status']; latest: string; startedAt: number | null; until: number | null; below: number; answered?: boolean; asks?: boolean; model?: string; shell?: ShellNode; failed?: boolean }
 // What a background shell adds to its tree node: the row says `<id> · <command> · <state> ·
 // <lines>`. The node is `working` while the job runs and `idle` + `answered` after it ended
 // until the person has opened it. `state` is the job's words (`running`, `exited 0`,

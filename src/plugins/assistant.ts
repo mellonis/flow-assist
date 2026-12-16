@@ -100,7 +100,7 @@ import type { HostServices } from '../runtime/services.js';
 import { DAEMON_ONLY_COMPLETION, daemonOnlyCommandNamed, daemonOnlyCommandRoute } from '../runtime/daemon-commands.js';
 import { commandClaims } from '../loader/command-claims.js';
 import { HOST_CHAT_COMMANDS } from '../config/commands.js';
-import { agentCompletions, agentListing, closeTargetIndex, parseSubagentLine, stopTargetIndex, subagentLabel, subagentListing, tellTargetIndex, uniqueLabel } from '../assistant/subagent-command.js';
+import { agentCompletions, agentListing, closeTargetIndex, listedChildren, parseSubagentLine, stopTargetIndex, subagentLabel, subagentListing, tellTargetIndex, uniqueLabel } from '../assistant/subagent-command.js';
 // The chat's own commands: one list for the dispatcher, completion, history and the names
 // a plugin command may not take.
 import { CHAT_COMMANDS, CHAT_COMMAND_DEFS } from '../assistant/chat-commands.js';
@@ -3828,8 +3828,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   setField('');
                   refreshChildren();
                   const now = running();
-                  listedRef.current = { id: convId(), labels: now.map((c) => c.label) };
-                  void target().note(subagentListing(now, endedChildRows()));
+                  // The numbers name the listed rows: the resting ones the listing folds
+                  // away leave the labels too, and are reached by label until shown.
+                  listedRef.current = { id: convId(), labels: listedChildren(now).map((c) => c.label) };
+                  void target().note(subagentListing(now, endedChildRows(), Date.now(), line.all ? { all: true } : undefined));
                   host.notify();
                   return;
                 }
