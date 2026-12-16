@@ -264,28 +264,34 @@
   of a missing memory record and spends no flag of the host's once-only note: nobody
   draws its rows.
 - **A conversation runs ONE model (models)** — its own (a session's, set by `/model` and
-  kept in its file as `model`, absent when it runs `ai.model`; a child's, resolved from a
-  role at its start), else `ai.model`, else the provider's default (`effectiveModel()`),
+  kept in its file as `model`, absent when it runs the model the config marks; a child's, resolved from a
+  role at its start), else the config's first model, else no id at all — the provider's
+  own default answers (`effectiveModel()`),
   and the frame's title names it after the chat's own name
   (`ƒ Flow Assist (big-model) · <subject>`, the bare name while no model is known). The
   requests its turn makes carry it (`withModel(llmOpts(ai), c.model)`, at the turn and at
-  `foldIntoHandoff`); a run a tool starts through `ctx.chatLLM` keeps `ai.model`, passing
+  `foldIntoHandoff`); a run a tool starts through `ctx.chatLLM` runs the config's first
+  model unless its caller names one, passing
   its own options to `services.chatLLM`, which merges them last. A child without a role of
   its own inherits its parent's model, materialised at the start
   (`child.model = spec.model ?? this.effectiveModel()`), so a task a subagent starts — and
   a subagent a session with a `/model` choice starts — runs what its parent runs. A
-  session's own model outlives the config: `config set ai.model` leaves it where it is,
-  and `/model default` is the absence of the field, so the session follows `ai.model`
-  again. The window is that model's:
-  `Conversation.contextWindow()` —
-  `ai.models.<id>.contextWindow` → `ai.contextWindow` → 200000 — is the ONE reader of the
-  window, so the meter, the automatic compaction's threshold and the recall threshold all
-  measure against it. An id whose own text holds a dot (`big-model.v2`) cannot be a key
-  path: every config key is a dot path, so `ai.models.<id>.contextWindow` reads as two
-  keys and is refused — the catalogue is set whole (`config set ai.models '{…}'`) or in
-  `config.json`. A role nothing defines is not a refusal: one note, `role "<key>" is
-  not defined (ai.roles) — using the conversation's model`, and the work starts on the
-  conversation's model — a model id given where a role belongs is exactly that case.
+  session's own model outlives the config: re-marking the config's first model (or
+  editing the records) leaves it where it is, and `/model default` is the absence of the
+  field, so the session runs the model the config marks again. The window is that
+  model's: `Conversation.contextWindow()` — the model's catalogue entry's own
+  `contextWindow` (`ai.providers.<p>.models.<m>`), else the record's `base`, else
+  `ai.contextWindow`, else 200000 — is the ONE reader of the window, so the meter, the
+  automatic compaction's threshold and the recall threshold all measure against it. An
+  id whose own text holds a dot (`big-model.v2`) cannot be a key path: every config key
+  is a dot path, so `ai.providers.<p>.models.<m>.contextWindow` reads as two keys and is
+  refused — a model id excludes no character by schema, so the record's `models` map is
+  set whole (`config set ai.providers.<p>.models '{…}'`) or in `config.json`; provider
+  ids exclude dots by schema. A role the provider does not hold is not a refusal: one
+  note, `role "<key>" is not held here (<p>) — using the conversation's model` (the id
+  dropped where no provider stands), and the
+  work starts on the conversation's model — a model id given where a role belongs is
+  exactly that case.
 - **A conversation starts a child of its own** (`startChild(spec, journalId)`, in
   `src/assistant/conversation.ts`; a turn hands it to its tools as `ctx.startChild`, with
   the host's slots as `ctx.childSlots`): a `task` or `subagent` conversation (`ChildSpec.kind`;
@@ -568,7 +574,7 @@
   `agent-args.ts`, `agent-start.ts`, `agent-trust.ts`, `agent-model.ts`; durable page
   docs/usage.md, "Agent files"). The file is a header of `key: value` lines between two
   `---` lines — `description` (required), `params` (names, a trailing `?` for an optional
-  one, the optional ones last), `tools` (tool group ids), `skills` (skill ids, comma-separated), `auto` (`ask`, `reads`, `all`), `model` (a role from `ai.roles` — a ROLE, never a model id, so the file travels between machines; see (models)), `writes` (allow | ask | deny (omitted: ask) — what a run of the agent may change: `ask` waits for the person's yes on each write and command, `deny` declines each one, `allow` runs each write the auto mode with `shell.autoRun` answers — not `config_set`, an unlisted `web_fetch` or a plugin's `run_command` — and is said in the log) —
+  one, the optional ones last), `tools` (tool group ids), `skills` (skill ids, comma-separated), `auto` (`ask`, `reads`, `all`), `model` (a role the config marks on a model — a ROLE, never a model id, so the file travels between machines; it resolves within the starting conversation's provider; see (models)), `writes` (allow | ask | deny (omitted: ask) — what a run of the agent may change: `ask` waits for the person's yes on each write and command, `deny` declines each one, `allow` runs each write the auto mode with `shell.autoRun` answers — not `config_set`, an unlisted `web_fetch` or a plugin's `run_command` — and is said in the log) —
   and a body; `{{name}}` in the body is replaced, single braces never. The reader is our
   own and total: every error carries the file and its 1-based line, an unknown or repeated
   key, an undeclared `{{name}}`, a declared parameter the body never spells, a `writes`

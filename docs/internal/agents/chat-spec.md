@@ -1035,24 +1035,31 @@ that the window is gone.
   exactly while writes were running unasked would be the wrong half of the screen to
   lose.
 - **`/model` is the model this conversation runs (models)** — the session's own, kept in
-  its file and outliving `ai.model`; the config names what may be chosen, and `/model`
-  never writes it (`ai` is the model's own leash). `/model <name>` takes a role of
-  `ai.roles`, an id of `ai.models` (an id a role maps to too), or `default` — the
-  absence of the field, so the session follows `ai.model` again; `/model` alone opens a
-  command panel over the conversation's place whose rows are `modelRows(ai)`
-  (`src/assistant/model-roles.ts`, pure): the reset `default (<ai.model>)`, then the
-  roles in `ai.roles`' order, then the ids of `ai.models` no role names, each with its
-  window (`512k`), and every row whose `model` is the choice made carries its window in
-  the `ok` tone — the `default` row while it runs `ai.model`, and each role's row for an
-  id roles map to, so two rows can be marked; a pinned id no role names and the
+  its file and outliving the config; the config names what may be chosen, and `/model`
+  never writes it (`ai` is the model's own leash). `/model <name>` takes a role word, a
+  bare id of the provider the conversation is scoped to, or `<provider>/<id>` — or
+  `default`, the reset: the absence of the field, so the session runs the model the
+  config marks again. The vocabulary is the conversation's own (`modelChoice`: a role
+  word and a bare id resolve within `providerOf()`); `/model` alone opens a command
+  panel over the conversation's place whose rows are `modelPanelRows(ai, providerOf(),
+  modelSet)` (`src/plugins/assistant.ts` over `src/assistant/model-roles.ts`, pure):
+  the reset `default` first, named with the first model's and its provider's names and
+  `ok`-toned while the session names no model of its own; then per provider — the
+  marked-default one first, the rest in `ai.providers` key order — a dim group header
+  (the provider's `name`, its mark said: `· default`) and under it that provider's
+  models, each row the typeable word (bare ids for the scope's own provider, refs for
+  the others) with the model's `name` and its role mark (`· fast`) and its window
+  (`512k`), the row the session's model names in the `ok` tone; a pinned id the
   catalogue no longer lists has no row at all. The cursor starts on the reset; ⏎ takes
   the row under it and closes the panel, Esc closes it and changes nothing. A name the
   config does not know is refused (`no model or role "nope" here (/model lists them)`),
   the line stays as typed for a fix and nothing changes; a switch is one `note` row
-  (`model: deep → big-model`), saved with the session (a switch made before anything is
-  said goes in with the first save), and the next turn's request carries it — the turn in
-  flight sent its own already. The value completes in the field from the same rows,
-  labelled as the panel draws them. While a command panel is up the frame's
+  naming the row the word landed on (`model: Coder · default`), saved with the session
+  (a switch made before anything is said goes in with the first save), and the next
+  turn's request carries it — the turn in flight sent its own already. The value
+  completes in the field from the same rows in the conversation's scope
+  (`modelRows(ai, providerOf())`), each labelled as `/model` says it — the completion
+  list has no group to draw. While a command panel is up the frame's
   heading is the panel's (`ƒ Flow Assist · Model`), with no model.
 - A **paste** is one key, `{ name: 'paste', text }` (flowtty's bracketed paste): it
   goes in at the caret with its line breaks kept. It is never decoded into keys, so

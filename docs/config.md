@@ -132,8 +132,11 @@ assistant may set or save".
   (`role`, `name`, `input`) climbs a ladder: the entry's own value, else the record's
   `base` field, else the global `ai.<field>` key (`ai.contextWindow`, `ai.maxTokens` —
   the only two that have one), else the built-in default. `config get
-  ai.providers.RWB2.models.Qwen3.8.maxTokens` names the rung an unset leaf resolves
-  from. One answer's ceiling resolves as `ai.maxTokens` over everything, else the
+  ai.providers.RWB2.models.qwen3.maxTokens` names the rung an unset leaf resolves
+  from. An id holding a dot cannot be reached through these key paths: a dotted
+  model id is set and read only with its record's `models` map whole
+  (`config set ai.providers.RWB2.models '{…}'`), and provider ids exclude dots
+  by schema. One answer's ceiling resolves as `ai.maxTokens` over everything, else the
   ladder's value, else the room the window leaves after what the conversation last
   sent — `min(32 000, max(1 024, floor(window × 0.99) − input − 1 024))`. A provider
   that refuses the field by name is asked once more without it (the OpenAI-compatible
@@ -147,10 +150,14 @@ assistant may set or save".
   and its thinking is not shown.
 
   **The upgrade is by hand, once.** The flat keys (`ai.provider`, `ai.baseUrl`,
-  `ai.tokenEnv`, `ai.model`, `ai.models`, `ai.roles`) are gone from the schema. A
-  config that still holds them reads as if it had no providers at all — the
-  OpenAI-compatible floor, the token from `LLM_TOKEN`, no model id sent — and the
-  start says one line, naming the keys and where they go:
+  `ai.tokenEnv`, `ai.model`, `ai.models`, `ai.roles`) are gone from the schema.
+  The resolution still reads them wherever no provider record resolves:
+  `ai.provider` picks the wire (each with its own defaults — the
+  OpenAI-compatible floor reads the token from `LLM_TOKEN` unless `ai.tokenEnv`
+  names another), `ai.baseUrl` carries the endpoint, and `ai.model` names the
+  model the config runs (it answers only where no record carries
+  `role: 'default'`). The start refuses on them, naming the keys and where they
+  go:
 
   ```sh
   config: ai.provider/ai.baseUrl/ai.tokenEnv/ai.model/ai.models/ai.roles are gone — move them to ai.providers.default (docs/config.md)

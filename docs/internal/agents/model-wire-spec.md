@@ -573,11 +573,14 @@ have one), else the built-in the caller owns (`modelWindow`, `answerCeiling`,
 conversation is scoped to — a child can never change provider — and a role that
 provider does not hold degrades to the conversation's model with one note. The flat
 floor: a config with no `providers` map — or one the resolution reaches nothing in —
-reads the removed flat keys (`provider`, `baseUrl`, `tokenEnv`, `model`, `ai.models`)
-exactly as it always has (`entryField` falls back to the flat `ai.models` rung, the
-endpoint builds from the flat keys); beside a record the resolution reaches, the flat
-endpoint keys are dead, and a flat `ai.model` answers only where no `role: 'default'`
-carrier stands. The start-up gate (`configWarnings`) checks the same resolution per
+builds its endpoint from the flat keys the schema does not carry (`provider`,
+`baseUrl`, `tokenEnv`, `model`); the ref-less resolution carries no ceiling ref, so
+its `maxTokens` and `maxThinkingChars` come from `ai.maxTokens` (and the window from
+`ai.contextWindow`) or the built-ins — the flat `ai.models` catalogue answers a ref a
+caller names (the conversation's own model), never the ref-less one. Beside a record
+the resolution reaches, the flat endpoint keys are dead, and a flat `ai.model` names
+the model id only where no `role: 'default'` carrier stands. The start-up gate
+(`configWarnings`) checks the same resolution per
 record: the marked-default record's missing base URL or token refuses to start,
 another record's failure is one note (`llmConfigNotes`). In `agent.ts` the provider is looked at in
 exactly two places, `roundFor` (the round `agentChat` runs; a caller's own `chatRound`, a

@@ -932,7 +932,8 @@ past incident may motivate a rule; keep the rule, drop the incident.
 > hold in code.
 
 - **The host knows the secret values** (`src/assistant/secrets.ts`,
-  `SecretSet`): every env var the config names (`${VAR}`, `ai.tokenEnv`), every
+  `SecretSet`): every env var the config names (`${VAR}` in any string value, a
+  provider record's `tokenEnv`), every
   variable whose name matches `SECRET_NAME_RE`
   (`TOKEN|SECRET|PASSWORD|PASSWD|COOKIE|API_?KEY|_KEY$` — a plugin's
   `requiredSettings` token is one these), and a literal at a secret-looking key
@@ -1000,19 +1001,21 @@ past incident may motivate a rule; keep the rule, drop the incident.
   `:config set --session` is this run only (the session map). Either is laid
   on the running app at once — except a key marked `appliesOnRestart`
   (`ui.mouse`, `ui.hover`, `keys`, `theme`, `sessions`, the chat's `mode`,
-  `keycaps.enabled`, and on the leash `ai.provider`, `ai.baseUrl`,
-  `ai.tokenEnv`, `ai.disabledTools`), whose value waits for the next start and
+  `keycaps.enabled`, and on the leash `ai.providers`, `ai.disabledTools`),
+  whose value waits for the next start and
   says so. A saved value takes over from a session value. The CLI refuses
   `--session` and names the `:` line. `config get` says where a value comes
   from (`session`/`local`/`config`/`default`) from the layers `loadConfig`
   kept — never a second read.
-- Environment: `LLM_TOKEN` (or `ai.tokenEnv`; `ANTHROPIC_API_KEY` with
-  `ai.provider: 'anthropic'`) and optional `FLOW_ASSIST_PLUGIN_REGISTRY_*`;
+- Environment: `LLM_TOKEN` (or the variable a provider record's `tokenEnv`
+  names — `ANTHROPIC_API_KEY` for a record whose `wire` is `anthropic` and
+  names none) and optional `FLOW_ASSIST_PLUGIN_REGISTRY_*`;
   host variables take the `FLOW_ASSIST_` prefix. A plugin owns its own
   variables and declares them in `requiredSettings`.
 - `agents.maxAuto` (`ask`|`reads`|`all`, default `reads`) — the highest auto
   mode an agent file may run in; `agents` is a root of the model's leash.
-- `ai.images`, `ai.recall`, `ai.models` / `ai.roles` / `ai.model`, `ai.thinking`
+- `ai.images`, `ai.recall`, `ai.providers` (the endpoint records, their
+  catalogues and role marks), `ai.thinking`
   and the derived `answerCeiling` behave as the model docs say (`docs/config.md`
   and `model-roles.ts`); all sit under `ai`, on the leash: no mark, only the
   person sets them. `config.user` (`name`, `login`) is the only source of the
