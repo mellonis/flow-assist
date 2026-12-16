@@ -96,6 +96,19 @@ test('with images off every image is dropped and the text says so in one line; a
   expect(acceptToolImages([], { declared: false, limits, dir, tool: 'get_issue' }).notes).toEqual([]); // no images, nothing to say
 });
 
+test('a model that takes no images is named per image and nothing is stored; the off switch still refuses first', () => {
+  const dir = store();
+  const r = acceptToolImages([{ bytes: png(1, 1, 1), name: 'a.png' }, { bytes: png(1, 1, 2) }], { declared: true, limits, dir, tool: 'get_issue', modelImages: false });
+  expect(r.refs).toEqual([]);
+  expect(r.urls.size).toBe(0);
+  expect(r.marks).toEqual([]);
+  expect(r.notes).toEqual(['[image not sent: a.png — the model takes no images]', '[image not sent: image 2 — the model takes no images]']);
+  expect(fs.readdirSync(dir)).toEqual([]); // nothing is stored for an image the model cannot take
+  // `ai.images.enabled false` still refuses first: its one line, never the model's.
+  const off = acceptToolImages([{ bytes: png(1, 1, 1), name: 'a.png' }], { declared: true, limits: { ...limits, enabled: false }, dir, tool: 'get_issue', modelImages: false });
+  expect(off.notes).toEqual(['[1 image not sent: images are off on this machine (ai.images.enabled is false)]']);
+});
+
 test('the store is bounded: past the keep count the oldest files go, and only image files are touched', () => {
   const dir = store();
   for (let i = 0; i < IMAGE_STORE_KEEP + 3; i++) {

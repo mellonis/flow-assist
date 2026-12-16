@@ -206,6 +206,36 @@ test('a model that takes no images (ai.images.enabled false) gets the text and a
   ui.app.unmount();
 });
 
+test('a tool returns images to a text-only model: the result names each image, no part rides the turn\'s own request, and the off switch still wins first', async () => {
+  const providers = { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default', input: ['text'] } } } };
+  const model = new ScriptedModel();
+  model.script([{ tool: 'get_shots', args: {} }], [{ text: 'Text only.' }]);
+  const ui = await boot(model, { providers });
+  await ask(ui, model, 'show me', 2);
+  // The turn's own request — the round right after the call — carries the name lines
+  // in the result's text and no image part anywhere.
+  const r1 = req(model, 1);
+  expect(r1.messages.find((m) => m.role === 'tool')!.content).toBe(
+    'OK: Issue #7 has 2 screenshots\n[image not sent: a.png — the model takes no images]\n[image not sent: b.png — the model takes no images]\n[call id: call_0]',
+  );
+  expect(imageUrls(r1)).toEqual([]);
+  expect(JSON.stringify(model.requests)).not.toContain('base64');
+  expect(ui.backend.lastFrame).toContain('Text only.');
+  ui.app.unmount();
+
+  // `ai.images.enabled false` still refuses FIRST, in the off wording — the new gate
+  // never shadows it.
+  const off = new ScriptedModel();
+  off.script([{ tool: 'get_shots', args: {} }], [{ text: 'Off.' }]);
+  const b = await boot(off, { providers, images: { enabled: false } });
+  await ask(b, off, 'show me', 2);
+  expect(req(off, 1).messages.find((m) => m.role === 'tool')!.content).toBe(
+    'OK: Issue #7 has 2 screenshots\n[2 images not sent: images are off on this machine (ai.images.enabled is false)]\n[call id: call_0]',
+  );
+  expect(imageUrls(req(off, 1))).toEqual([]);
+  b.app.unmount();
+});
+
 test('a model whose input is text only never receives an image: the attach is refused, the wire carries the name, and the off switch still refuses first', async () => {
   const providers = { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default', input: ['text'] } } } };
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-img-model-')));
@@ -230,7 +260,8 @@ test('a model whose input is text only never receives an image: the attach is re
   ui.app.unmount();
 
   // The wire gate: an image already in the conversation (a tool returned it a turn
-  // ago) goes as its name line, never as a part.
+  // ago) goes as its name line, never as a part — a turn later the same result goes
+  // again, names and all.
   const second = new ScriptedModel();
   second.usage = under;
   second.script([{ tool: 'get_shots', args: {} }], [{ text: 'Seen.' }], [{ text: 'Next.' }]);

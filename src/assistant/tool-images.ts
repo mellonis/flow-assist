@@ -7,7 +7,8 @@
 //
 // What the host does with them, in order: a tool that did not declare
 // `returnsImages` on its def has them dropped; with `ai.images.enabled` false they are
-// dropped; each is told by its bytes (`sniffImage` — the tool's `mime` is a claim and
+// dropped; a model whose catalogue `input` names no images has them dropped, each
+// named; each is told by its bytes (`sniffImage` — the tool's `mime` is a claim and
 // is not read), held under `ai.images.maxBytes` (refused, never shrunk) and counted
 // under `ai.images.maxPerMessage` per result. Every refusal is one line the model
 // reads at the end of the result's text (`notes`).
@@ -145,12 +146,21 @@ const bytesOf = (img: ToolImage): Uint8Array | null => {
 const base64Bytes = (s: string): number => Math.floor((s.replace(/[^A-Za-z0-9+/]/g, '').length * 3) / 4);
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-export function acceptToolImages(images: ToolImage[], opts: { declared: boolean; limits: ImageLimits; dir: string; tool: string }): AcceptedImages {
+export function acceptToolImages(images: ToolImage[], opts: { declared: boolean; limits: ImageLimits; dir: string; tool: string; modelImages?: boolean }): AcceptedImages {
   const out: AcceptedImages = { refs: [], urls: new Map(), marks: [], notes: [] };
   if (!images.length) return out;
   // The two whole-result refusals first, one line each: nothing is read or stored.
   if (!opts.declared) { out.notes.push(`[${plural(images.length, 'image')} not sent: ${opts.tool} does not declare returnsImages]`); return out; }
   if (!opts.limits.enabled) { out.notes.push(`[${plural(images.length, 'image')} not sent: images are off on this machine (ai.images.enabled is false)]`); return out; }
+  // The model's own modality: one whose `input` names no images takes the names, never
+  // the images — one line per image in the wire's own sentence, nothing read or stored.
+  if (opts.modelImages === false) {
+    images.forEach((img, i) => {
+      const named = img && typeof img === 'object' && typeof img.name === 'string' && img.name.trim() ? img.name.trim() : '';
+      out.notes.push(`[image not sent: ${named || `image ${i + 1}`} — the model takes no images]`);
+    });
+    return out;
+  }
   const refuse = (name: string, why: string) => out.notes.push(`[image ${name} not sent: ${why}]`);
   images.forEach((img, i) => {
     const fallback = `image ${i + 1}`;

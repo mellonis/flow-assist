@@ -290,6 +290,12 @@ export interface AgentOpts {
   // `maxPerMessage`, and none at all with `enabled` false. A caller that says nothing
   // gets the defaults.
   imageLimits?: ImageLimits;
+  // Whether the model this turn runs takes images — the catalogue entry's `input`
+  // (`modelTakesImages`, src/assistant/images.ts) at the conversation's effective
+  // model, the resolution the wire's own gate uses. `false` holds a tool's returned
+  // images to the name line in the result's text; `ai.images.enabled` false stays the
+  // first refusal. A caller that says nothing allows images.
+  modelImages?: boolean;
   // Every change to a view a call opened (`ctx.liveView`): its first state, each
   // update, and its final phase once the call ends. Display only — the chat draws it.
   onToolLive?: (rec: ViewRecord) => void;
@@ -894,6 +900,7 @@ export async function agentChat(
     toolSet = createToolSet(),
     toolResultMaxChars = TOOL_RESULT_MAX_CHARS_DEFAULT,
     imageLimits: limits = { ...IMAGE_DEFAULTS },
+    modelImages = true,
     requestTail,
     systemPrompt,
     withholdTools = [],
@@ -1565,7 +1572,7 @@ export async function agentChat(
           if (withImages) {
             const declared = def?.returnsImages === true;
             if (!declared && withImages.images.length) say(`[tools] ${tc.name}: ${withImages.images.length} image${withImages.images.length === 1 ? '' : 's'} dropped — returnsImages not declared`);
-            const accepted = acceptToolImages(withImages.images, { declared, limits, dir: imageStoreDir(), tool: tc.name });
+            const accepted = acceptToolImages(withImages.images, { declared, limits, modelImages, dir: imageStoreDir(), tool: tc.name });
             for (const ref of accepted.refs) { attached.push(ref); attachedUrls.set(ref.sha256, accepted.urls.get(ref.sha256)!); }
             detail = [withImages.text, ...accepted.notes].filter(Boolean).join('\n');
           }

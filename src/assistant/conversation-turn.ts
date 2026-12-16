@@ -11,7 +11,7 @@ import { CANNOT_ASK_DECLINE, READ_ONLY_TASK_DECLINE, confirmFor } from './confir
 import { estimateTokens, short as shortTokens } from './context-meter.js';
 import { splitNumbersOf, sumSplits } from './usage-ledger.js';
 import { recordUsage } from './usage-recorder.js';
-import { imagesInText, isImageRefusal, wireMessages, type ImageRef } from './images.js';
+import { imagesInText, isImageRefusal, modelTakesImages, wireMessages, type ImageRef } from './images.js';
 import { callEndEvent, callStartEvent, outputJournal } from './journal.js';
 import { journalReceipts } from './receipts.js';
 import { journalCallRaw } from './tool-results.js';
@@ -656,6 +656,10 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
       // How far this conversation's thinking may run before the run guard cuts it: its
       // own model's entry in `ai.models`, else the host's default.
       maxThinkingChars: thinkingCapFor(ai, { model: c.model }),
+      // The model's image modality at the conversation's own effective model — the
+      // resolution the resolveImage gate uses: a tool's returned images a text-only
+      // model cannot take are named in the result's text, never sent as parts.
+      modelImages: modelTakesImages(ai, c.effectiveModel()),
       signal: abort.signal,
       // A request that failed for a reason that passes waits to be made again: a log
       // line, and on a session's status line the countdown.
