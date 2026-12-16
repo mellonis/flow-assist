@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import os from 'node:os';
 import { Conversation, NO_FILE } from '../conversation.ts';
+import { ConversationRegistry, type RegistryInit } from '../registry.ts';
 import { settleUntil } from '../../__tests__/helpers/settle-until.ts';
 import { fakeDeps } from './conversation-deps.ts';
 
@@ -118,5 +119,219 @@ test('a stopped (person) result stays quiet, no resume line', async () => {
   release();
   await turn;
   started.child.close('exit');
+  c.close('exit');
+});
+
+// ── the turn-end exemption: a child's failure opens the follow-up ────────────
+// A child's result delivered while the owner's own turn runs waits in the inbox for
+// that turn's end. These tests run the whole boundary: the owner's turn (the request
+// whose last message is `go`) hangs until `release()`, then ends as the test says;
+// every other request is a child's turn, or the follow-up the boundary opens — and the
+// scripted model records every request, so a test reads what the follow-up carried.
+const boundaryOwner = (
+  end: 'failed' | 'stopped' | 'limit',
+  child: (text: string, o: Record<string, any> & { signal: AbortSignal }) => Promise<unknown>,
+): { c: Conversation; requests: Wire[]; release: () => void } => {
+  const requests: Wire[] = [];
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; });
+  const abortError = () => new DOMException('stopped', 'AbortError');
+  const c = new Conversation(fakeDeps({
+    chatLLM: (async (wire: Wire, o: Record<string, any> & { signal: AbortSignal }) => {
+      requests.push(wire.map((m) => ({ ...m })));
+      const last = Array.isArray(wire) ? wire.at(-1) : undefined;
+      const text = typeof last?.content === 'string' ? last.content : '';
+      if (text === 'go') {
+        // A stopped ending never gets a release: the hang IS the abort wait, so the
+        // person's stop reaches the request directly.
+        if (end === 'stopped') {
+          return await new Promise<never>((_r, reject) => {
+            if (o.signal.aborted) return reject(abortError());
+            o.signal.addEventListener('abort', () => reject(abortError()), { once: true });
+          });
+        }
+        await held;
+        if (end === 'failed') throw new Error('the provider refused');
+        return { content: '', transcript: [], roundLimit: 1, lastStep: 'datetime {}' };
+      }
+      // The follow-up turn the boundary opened reads the framed child result.
+      if (text.includes('<child-result')) {
+        o.onLiveCommit?.('woke up', true);
+        return { content: 'woke up', transcript: [{ role: 'assistant', content: 'woke up' }] };
+      }
+      return await child(text, o);
+    }) as never,
+  }));
+  return { c, requests, release: () => { release!(); } };
+};
+const startNamed = (c: Conversation, label: string, prompt: string, id: string) => {
+  const started = c.startChild({ kind: 'subagent', label, prompt, by: 'model' }, id);
+  if ('refused' in started) throw new Error(started.refused);
+  return started;
+};
+const bgRow = (c: Conversation, text: string): boolean =>
+  c.rows().some((m) => m.role === 'bg' && String(m.content).includes(text));
+
+test('a parent turn ending failed still opens the follow-up when a child result failed', async () => {
+  const { c, requests, release } = boundaryOwner('failed', async () => { throw new Error('the provider refused'); });
+  const turn = c.send('go');
+  const started = startScout(c);
+  const r = await started.run();
+  expect(r.outcome).toBe('failed');
+  expect(c.inbox).toHaveLength(1); // held: the owner's own turn runs
+  expect(requests).toHaveLength(2); // the owner's and the child's
+  release();
+  await turn;
+  expect(c.lastEnd?.outcome).toBe('failed');
+  // The exemption: the failed result opens the follow-up — the model's next request
+  // carries the framed child result, the resume route with it.
+  await settleUntil(() => requests.length >= 3, { ms: 2500 }, 'the follow-up request to go out');
+  const followUp = requests[2]!;
+  const message = String(followUp.at(-1)?.content ?? '');
+  expect(message).toContain('<child-result n=');
+  expect(message).toContain('scout failed:\nthe provider refused');
+  expect(message).toContain('tell scout continue — the child sleeps with its history; close scout ends it');
+  await settleUntil(() => !c.busy, { ms: 2500 }, 'the follow-up turn to end');
+  expect(requests).toHaveLength(3); // exactly one follow-up turn
+  started.child.close('exit');
+  c.close('exit');
+});
+
+test('a stopped parent turn keeps a waiting child failure rows-only', async () => {
+  const { c, requests } = boundaryOwner('stopped', async () => { throw new Error('the provider refused'); });
+  const turn = c.send('go');
+  await settleUntil(() => requests.length >= 1, { ms: 2500 }, 'the owner to reach its held request');
+  const started = startScout(c);
+  const r = await started.run();
+  expect(r.outcome).toBe('failed');
+  expect(c.inbox).toHaveLength(1);
+  expect(c.stop('esc')).toBe(true);
+  await turn;
+  expect(c.lastEnd?.outcome).toBe('stopped');
+  await settleUntil(() => bgRow(c, 'scout failed:'), { ms: 2500 }, 'the row to land');
+  await settleUntil(() => !c.busy, { ms: 2500 }, 'the conversation to settle');
+  expect(requests).toHaveLength(2); // rows only: the interrupt adds no follow-up
+  started.child.close('exit');
+  c.close('exit');
+});
+
+test('a turn ending at the limit keeps a waiting child failure rows-only', async () => {
+  const { c, requests, release } = boundaryOwner('limit', async () => { throw new Error('the provider refused'); });
+  const turn = c.send('go');
+  await settleUntil(() => requests.length >= 1, { ms: 2500 }, 'the owner to reach its held request');
+  const started = startScout(c);
+  const r = await started.run();
+  expect(r.outcome).toBe('failed');
+  expect(c.inbox).toHaveLength(1);
+  release();
+  await turn;
+  expect(c.lastEnd?.outcome).toBe('limit');
+  await settleUntil(() => bgRow(c, 'scout failed:'), { ms: 2500 }, 'the row to land');
+  await settleUntil(() => !c.busy, { ms: 2500 }, 'the conversation to settle');
+  expect(requests).toHaveLength(2); // the limit's ⏎ continue is the person's route
+  started.child.close('exit');
+  c.close('exit');
+});
+
+test('a quiet stopped row beside a failed one starts nothing by itself', async () => {
+  const { c, requests, release } = boundaryOwner('failed', async (text, o) => {
+    if (text === 'watch it') {
+      // The watcher commits its report, then hangs; the stop's abort ends its turn.
+      o.onLive?.('the report');
+      o.onLiveCommit?.('the report', true);
+      return await new Promise<never>((_r, reject) => {
+        const stopped = () => reject(new DOMException('stopped', 'AbortError'));
+        if (o.signal.aborted) return stopped();
+        o.signal.addEventListener('abort', stopped, { once: true });
+      });
+    }
+    throw new Error('the provider refused');
+  });
+  const turn = c.send('go');
+  await settleUntil(() => requests.length >= 1, { ms: 2500 }, 'the owner to reach its held request');
+  const watcher = startNamed(c, 'watcher', 'watch it', 'j2');
+  const done = watcher.run();
+  await settleUntil(() => watcher.child.busy && watcher.child.content.includes('the report'), { ms: 2500 }, 'the watcher to reach its held turn');
+  expect(watcher.child.stop('esc')).toBe(true);
+  expect((await done).outcome).toBe('stopped');
+  const scout = startNamed(c, 'scout', 'look around', 'j3');
+  expect((await scout.run()).outcome).toBe('failed');
+  expect(c.inbox.map((i) => i.childOutcome)).toEqual(['stopped', 'failed']);
+  release();
+  await turn;
+  expect(c.lastEnd?.outcome).toBe('failed');
+  await settleUntil(() => requests.length >= 4, { ms: 2500 }, 'the one follow-up request to go out');
+  const followUp = requests[3]!;
+  const message = String(followUp.at(-1)?.content ?? '');
+  expect(message).toContain('scout failed:'); // the FAILED item is the message
+  expect(message).not.toContain('watcher stopped:');
+  // The quiet row landed as a row just ahead of it, in the same request.
+  const ahead = followUp.slice(0, -1).map((m) => String(m.content ?? ''));
+  expect(ahead.some((t) => t.includes('watcher stopped:'))).toBe(true);
+  await settleUntil(() => !c.busy, { ms: 2500 }, 'the follow-up turn to end');
+  expect(requests).toHaveLength(4); // exactly one follow-up turn
+  watcher.child.close('exit');
+  scout.child.close('exit');
+  c.close('exit');
+});
+
+test('two failed results land as ONE follow-up turn, not two', async () => {
+  const { c, requests, release } = boundaryOwner('failed', async () => { throw new Error('the provider refused'); });
+  const turn = c.send('go');
+  const scout = startScout(c);
+  const mapper = startNamed(c, 'mapper', 'map it', 'j2');
+  expect((await scout.run()).outcome).toBe('failed');
+  expect((await mapper.run()).outcome).toBe('failed');
+  expect(c.inbox).toHaveLength(2);
+  release();
+  await turn;
+  await settleUntil(() => requests.length >= 4, { ms: 2500 }, 'the one follow-up request to go out');
+  const followUp = requests[3]!;
+  const frames = followUp.map((m) => String(m.content ?? '')).filter((t) => t.includes('<child-result n='));
+  expect(frames).toHaveLength(2); // both results ride the one request
+  expect(String(followUp.at(-1)?.content)).toContain('mapper failed:'); // the last item is the message
+  await settleUntil(() => !c.busy, { ms: 2500 }, 'the follow-up turn to end');
+  expect(requests).toHaveLength(4); // one follow-up turn, never two
+  scout.child.close('exit');
+  mapper.child.close('exit');
+  c.close('exit');
+});
+
+test('backgroundFollowUp: false keeps failures as rows', async () => {
+  const { c, requests, release } = boundaryOwner('failed', async () => { throw new Error('the provider refused'); });
+  (c.deps.config().ai as Record<string, unknown>).backgroundFollowUp = false;
+  const turn = c.send('go');
+  const started = startScout(c);
+  expect((await started.run()).outcome).toBe('failed');
+  release();
+  await turn;
+  await settleUntil(() => bgRow(c, 'scout failed:'), { ms: 2500 }, 'the row to land');
+  await settleUntil(() => !c.busy, { ms: 2500 }, 'the conversation to settle');
+  expect(requests).toHaveLength(2); // the knob holds the rows-only landing
+  started.child.close('exit');
+  c.close('exit');
+});
+
+test('a parked session lands a failed result rows-only', () => {
+  const registry = new ConversationRegistry({ canAsk: false, notify: () => {} } as unknown as RegistryInit);
+  const requests: Wire[] = [];
+  const c = new Conversation(fakeDeps({
+    chatLLM: (async (wire: Wire) => {
+      requests.push(wire.map((m) => ({ ...m })));
+      throw new Error('no model in this test');
+    }) as never,
+  }));
+  // A failed result delivered while the conversation's own work runs waits in the inbox —
+  // exactly what a left session carries when the park finds it.
+  c.busy = true;
+  c.deliver({ kind: 'result', from: { key: 'k1', label: 'scout', what: 'subagent' }, text: 'scout failed:\nthe provider refused', quiet: false, childOutcome: 'failed' });
+  c.busy = false;
+  expect(c.inbox).toHaveLength(1);
+  registry.park(c);
+  expect(c.inbox).toEqual([]); // landed
+  expect(bgRow(c, 'scout failed:')).toBe(true);
+  expect(c.api.some((m) => m.role === 'bg' && String(m.content).includes('<child-result n='))).toBe(true);
+  expect(requests).toEqual([]); // no turn, no crash
+  expect(c.closed).toBe(true);
   c.close('exit');
 });

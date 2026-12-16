@@ -2576,10 +2576,14 @@ export class Conversation {
     } else if (ok && !stopped && !failed && !atLimit) setTimeout(() => this.takeInbox(), 0);
     else {
       // A pipeline trigger is the work the run exists for: it wakes the run even after a
-      // turn that ended at a limit or failed. Every other item lands as rows (a limit's
-      // ⏎ continue and a failure's silence stay the person's own). The wake is deferred
-      // like every other, so the run's driver reads the trigger before it writes a verdict.
+      // turn that ended at a limit or failed. A child's failure wakes a FAILED turn's
+      // end too: the child sleeps with its history, its result carries the route back to
+      // it, and as a row alone the work would wait for a message that never comes. A
+      // limit's ⏎ continue and a stopped turn's silence stay the person's own. A waking
+      // take is deferred a macrotask, so the run that just ended unwinds before the next
+      // one starts.
       if (this.inbox.some((i) => !i.quiet && i.from.what === 'pipeline')) setTimeout(() => this.takeInbox(), 0);
+      else if (failed && this.inbox.some((i) => !i.quiet && i.childOutcome === 'failed')) setTimeout(() => this.takeInbox('turn'), 0);
       else this.takeInbox('rows');
     }
   }
