@@ -2534,6 +2534,41 @@ What each version of flow-assist brought, newest first. The version is the one i
   older answer's first row above it — the chat used to jump up to the block on every
   turn and stay there.
 
+- **A child's failure wakes the parent.** A failed child sleeps with its history, and
+  until now its result landed as rows when the parent's own turn had just failed — work
+  that only a message nobody owed would pick up. The failed result now opens the
+  follow-up turn a success would have: the parent reads it at once, and the result
+  carries the route back — `tell <label> continue — the child sleeps with its history;
+  close <label> ends it`. The holds keep their shape: `ai.backgroundFollowUp: false`
+  still lands rows only, a stopped turn and a turn at its limit land rows only too, and
+  a session the picker parks reads what landed when it is reopened.
+
+- **A subtree pause accounts for every descendant it stops.** A stop of a child that
+  started children of its own left one pause row for the whole subtree; the tree's
+  journal now carries one line per stopped descendant — `<label> stopped with <parent> —
+  partial kept: N chars`, the partial its aborted turn kept — so each paused node is
+  named where the tree's record lives. The pause itself is unchanged: everything sleeps,
+  stays addressable and keeps its queue.
+
+- **The listings fold the children that rest.** A child sitting idle after an answer
+  no longer holds a numbered row in `/subagent`'s listing or `/status`'s agents panel:
+  one line counts them — `◦ N children resting — list all to show them` (the panel's
+  line says `a shows them`, and `a` shows them and folds them back). `list all` draws
+  every row; the model's `op: 'list'` gets the collapsed form, its line naming what the
+  fold leaves (`tell and close still reach them by label`). The numbers `stop`, `close`
+  and `tell` take count the rows the listing drew, so a hidden child is reached by label
+  until the listing shows it again. A stop ends a rest: a child the person stops shows
+  again.
+
+- **A failed child is named, and its label refuses a duplicate start.** A child whose
+  last turn ended failed reads `failed` in the listings and never rests; starting another
+  child on its label is refused — `«<label>» holds a failed child — tell <target>
+  continue to resume, or close it first` — where the label would have been suffixed
+  `-2`. Closing it says what it last said: `«<label>» closed — last said: …`, one line
+  cut at 200 characters, in the toast and the model's `close` result alike (the daemon
+  carries it as the reply's `said`). The marks are the conversation's own: a session
+  saved and reopened shows the child unmarked again.
+
 ## 0.1.0 — 2026-09-22
 
 The first version: a terminal assistant host that knows no company and no system,

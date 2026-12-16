@@ -34,6 +34,14 @@ changed. The artifact feeds the web's vendored copy
 (`flow-assist-web/wire`): a re-vendor runs `bun run gen` in that tree's `wire/src/gen.ts` —
 there exactly as here, schema-generated and never hand-edited.
 
+The conversation tree's rows carry two optional marks the artifact does not name —
+`resting` (an idle child whose last run answered; the listings fold it behind their
+resting line) and `failed` (an idle child whose last turn end failed; it never rests) —
+and a `closeChild` answer may carry `said` beside `ok`: the failed child's last words, one
+line for the face's toast. Each is additive-optional inside this dialect — the daemon
+sends them when they are true, a client that does not read them loses nothing, and no
+frame changed.
+
 The answer verbs (`answerConfirm`, `answerAsk`, `setQuestion`, `answerQuestion`,
 `stepParentAsk`) carry the ask's fate under a reply's `outcome`: `applied`, `stale` (first
 submit wins) or `refused` in its own words. `markRead` moves a session's `done` to `idle`,

@@ -74,9 +74,10 @@ export function stopQuestion(node: Pick<TreeNode, 'label' | 'below'> & { kind?: 
 export interface EndedShell { id: string; command: string; state: string; ms: number; lines: number }
 
 // The resting nodes the collapsed rows hide: idle, and their last run ended with an
-// answer it delivered (the `resting` fact the run postludes set). A failed one is never
-// resting, and the node whose stop question is up never folds out from under its y/n.
-// The summary line says how many these are; the panel's `a` shows them.
+// answer it delivered (the `resting` fact the run postludes set and a pause clears —
+// the last turn end wins). A failed one is never resting, and the node whose stop
+// question is up never folds out from under its y/n. The summary line says how many
+// these are; the panel's `a` shows them.
 export function hiddenResting(nodes: readonly TreeNode[], asking: string | null = null): readonly TreeNode[] {
   return nodes.filter((n) => n.status === 'idle' && !!n.resting && !n.failed && n.key !== asking);
 }
