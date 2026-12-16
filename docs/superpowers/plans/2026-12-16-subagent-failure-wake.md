@@ -243,6 +243,7 @@ test('start on a sleeping-answered child\'s label still suffixes -2', () => { /*
 - Modify: `docs/internal/agents/ask-children-spec.md`
 - Modify: `src/plugins/assistant.ts` (the `subagent` tool's description block)
 - Modify: `CHANGELOG.md` (under `## Unreleased`)
+- Modify: `docs/internal/agents/plugins-runtime-spec.md` + `packages/wire` notes IF the wire carry needs its own clause (`TreeNodeData.resting`/`failed?` and `WireReply.said?` — additive-optional fields Task 4/6 added; the spec owns them here per Task 6's review)
 - Test: existing spec-citation tests (`plugin-skills.e2e.test.ts` is untouched; if a spec-section test exists for ask-children-spec, keep it green)
 
 **Interfaces:**
