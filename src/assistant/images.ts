@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ChatMessage } from './agent.js';
+import { entryField, markedDefaultId, providerEntry, resolveRef } from './model-roles.js';
 
 export interface ImageRef {
   n: number; // the token's number, `[Image #n]`
@@ -61,6 +62,24 @@ export function imageLimits(ai: unknown): ImageLimits {
     maxBytes: pos(c.maxBytes, IMAGE_DEFAULTS.maxBytes),
     maxPerMessage: pos(c.maxPerMessage, IMAGE_DEFAULTS.maxPerMessage),
   };
+}
+
+// ─── What the model takes ─────────────────────────────────────────────────────
+// Whether a model ref takes images: the catalogue entry's `input` names the
+// modalities it takes — images only when it names `image` among them. Unset (no ref,
+// no entry, no `input`) takes images — the default reading of a model that says
+// nothing about the field. `input` is a model's identity, so the ladder reads it
+// from the entry alone; the provider's `base` carries the field for its models, and
+// that rung is walked here. Pure: `config.ai` in, a word out.
+const takesImage = (input: unknown): boolean => !Array.isArray(input) || input.includes('image');
+export function modelTakesImages(ai: unknown, ref: string | undefined): boolean {
+  const fromEntry = entryField(ai, ref, 'input').value;
+  if (fromEntry !== undefined) return takesImage(fromEntry);
+  const text = typeof ref === 'string' && ref.trim() ? ref.trim() : undefined;
+  if (!text) return true;
+  const r = resolveRef(ai, text);
+  const base = providerEntry(ai, r.provider ?? markedDefaultId(ai))?.base as Record<string, unknown> | undefined;
+  return base?.input === undefined ? true : takesImage(base.input);
 }
 
 // ─── What a file is: magic bytes, not the extension ───────────────────────────
@@ -322,12 +341,13 @@ export function isImageRef(v: unknown): v is ImageRef {
 // OpenAI-compatible content parts: the text first, then each image as a `data:` URL.
 export type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 
-export type ResolvedImage = { ok: true; url: string } | { ok: false; why: 'missing' | 'changed' | 'off' };
+export type ResolvedImage = { ok: true; url: string } | { ok: false; why: 'missing' | 'changed' | 'off' | 'model' };
 
 // The model's history with every image ref turned into what the provider takes. A
 // message with images whose files all resolved goes as parts; one that could not be
-// read is named in the text instead (`[image unavailable: name]`), so the rest of the
-// message still goes. `images` never reaches the wire.
+// read is named in the text instead (`[image unavailable: name]`), one whose model
+// takes no images as `[image not sent: name — the model takes no images]`, so the
+// rest of the message still goes. `images` never reaches the wire.
 export function wireMessages(messages: ChatMessage[], resolve: (ref: ImageRef) => ResolvedImage): ChatMessage[] {
   return messages.map((m) => {
     const { images, ...rest } = m;
@@ -337,7 +357,9 @@ export function wireMessages(messages: ChatMessage[], resolve: (ref: ImageRef) =
     for (const ref of images) {
       const r = resolve(ref);
       if (r.ok) parts.push({ type: 'image_url', image_url: { url: r.url } });
-      else text += `\n${r.why === 'off' ? `[image not sent: ${ref.name}]` : `[image unavailable: ${ref.name}]`}`;
+      else text += `\n${r.why === 'off' ? `[image not sent: ${ref.name}]`
+        : r.why === 'model' ? `[image not sent: ${ref.name} — the model takes no images]`
+        : `[image unavailable: ${ref.name}]`}`;
     }
     return { ...rest, content: parts.length ? [{ type: 'text', text }, ...parts] : text };
   });

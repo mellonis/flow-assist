@@ -34,7 +34,7 @@ import { cleanCutApi, closeOpenTurn } from '../assistant/btw.js';
 import { backgroundCommand } from '../assistant/background-bang.js';
 import { abortInteractiveRun, landInteractiveRun, startBackgroundShell, startInteractiveRun } from '../assistant/conversation-shell.js';
 import { redactSecrets } from '../assistant/secrets.js';
-import { imageLimits, loadImageFile } from '../assistant/images.js';
+import { imageLimits, loadImageFile, modelTakesImages } from '../assistant/images.js';
 import { capItems, cleanItem, type ContextItem } from '../assistant/screen-context.js';
 import { scheduleChild } from '../assistant/child-schedule.js';
 import { acceptFact } from '../assistant/memory-trust.js';
@@ -1467,6 +1467,10 @@ export class LocalBrainClient implements BrainClient {
       const c = this.session('attachImage', id);
       const limits = imageLimits(c.deps.config().ai);
       if (!limits.enabled) return { refused: 'attachImage: images are off — config set ai.images.enabled true' };
+      // The session's model: one whose `input` names no images refuses the attach in
+      // its own words, before the file is read.
+      const model = c.effectiveModel();
+      if (!modelTakesImages(c.deps.config().ai, model)) return { refused: `attachImage: ${model} takes no images (input) — the image is not attached` };
       const loaded = loadImageFile(spelled, c.shell.cwd(), limits.maxBytes);
       if (!loaded.ok) return { refused: `attachImage: ${loaded.error}` };
       return { ok: true, n: c.attachImage(loaded) };

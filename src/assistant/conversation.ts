@@ -9,7 +9,7 @@ import { btwAnswer, btwCutHolds, btwCutMark, btwMode, btwTimeoutError, btwWrap, 
 import { sleepingCapRefusal } from './child-schedule.js';
 import { childPolicy, type ConfirmPolicy } from './confirm-policy.js';
 import { readContext, type ContextReading } from './context-meter.js';
-import { dataUrl, imageLimits, imagesInText, readImageData, type ImageRef, type LoadedOk, type ResolvedImage } from './images.js';
+import { dataUrl, imageLimits, imagesInText, modelTakesImages, readImageData, type ImageRef, type LoadedOk, type ResolvedImage } from './images.js';
 import { queueWait } from './queue-wait.js';
 import { outputJournal, type JournalEvent } from './journal.js';
 import { historyTurnStarts, shedHistory, shedViews } from './heavy-window.js';
@@ -2826,7 +2826,12 @@ export class Conversation {
   // gone or changed is said once, in a note (`notes`); the message then goes as its
   // text and `[image unavailable: name]`.
   resolveImage(ref: ImageRef, notes: string[]): ResolvedImage {
-    if (!imageLimits(this.deps.config().ai).enabled) return { ok: false, why: 'off' };
+    const ai = this.deps.config().ai;
+    if (!imageLimits(ai).enabled) return { ok: false, why: 'off' };
+    // A model that takes no images: the wire says so in the message's own text (the
+    // `off` path's pattern), never a note — the model's modalities are not a file's
+    // problem, and nothing here can fix them.
+    if (!modelTakesImages(ai, this.effectiveModel())) return { ok: false, why: 'model' };
     const key = imageKey(ref);
     const hit = this.imageData.get(key);
     if (hit) return { ok: true, url: hit };

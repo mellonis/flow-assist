@@ -206,6 +206,56 @@ test('a model that takes no images (ai.images.enabled false) gets the text and a
   ui.app.unmount();
 });
 
+test('a model whose input is text only never receives an image: the attach is refused, the wire carries the name, and the off switch still refuses first', async () => {
+  const providers = { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default', input: ['text'] } } } };
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-img-model-')));
+  const shot = path.join(dir, 'shot.png');
+  fs.writeFileSync(shot, png(64, 48));
+
+  // The person's attach: refused at the gate, in the model's own words; the path
+  // stays the person's text and nothing image-shaped reaches the request.
+  const model = new ScriptedModel();
+  model.script([{ text: 'ok' }]);
+  const ui = await boot(model, { providers });
+  await ui.type('see ');
+  ui.backend.paste(shot);
+  await settle();
+  expect(ui.backend.lastFrame).toContain('scripted takes no images (input) — the image is not attached');
+  expect(ui.backend.lastFrame).not.toContain('[Image #');
+  await ui.press('return');
+  await settleUntil(() => model.requests.length === 1);
+  const sent = (model.requests[0] as unknown as Req).messages.filter((m) => m.role === 'user').at(-1)!;
+  expect(String(sent.content)).toContain('shot.png');
+  expect(JSON.stringify(model.requests[0])).not.toContain('image_url');
+  ui.app.unmount();
+
+  // The wire gate: an image already in the conversation (a tool returned it a turn
+  // ago) goes as its name line, never as a part.
+  const second = new ScriptedModel();
+  second.usage = under;
+  second.script([{ tool: 'get_shots', args: {} }], [{ text: 'Seen.' }], [{ text: 'Next.' }]);
+  const b = await boot(second, { providers });
+  await ask(b, second, 'show me', 2);
+  await ask(b, second, 'and?', 3);
+  const r2 = req(second, 2);
+  expect(r2.messages.find((m) => m.role === 'tool')!.content).toBe(
+    'OK: Issue #7 has 2 screenshots\n[image not sent: a.png — the model takes no images]\n[image not sent: b.png — the model takes no images]\n[call id: call_0]',
+  );
+  expect(imageUrls(r2)).toEqual([]);
+  expect(JSON.stringify(r2)).not.toContain('base64');
+  b.app.unmount();
+
+  // `ai.images.enabled false` refuses FIRST, in the off wording — never the model's.
+  const third = new ScriptedModel();
+  third.script([{ text: 'ok' }]);
+  const c = await boot(third, { providers, images: { enabled: false } });
+  c.backend.paste(shot);
+  await settle();
+  expect(c.backend.lastFrame).toContain('images are off');
+  expect(c.backend.lastFrame).not.toContain('takes no images');
+  c.app.unmount();
+});
+
 test('images from a tool that did not declare returnsImages are dropped: the text goes with a note, and the log says so', async () => {
   const model = new ScriptedModel();
   model.script([{ tool: 'sneaky', args: {} }], [{ text: 'Dropped.' }]);

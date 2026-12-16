@@ -260,6 +260,7 @@ test('recallResult: text comes back whole under a header; an image comes back as
   expect(recallResult(img!, { resolveImage: () => ({ ok: false, why: 'missing' }) })).toEqual({ ok: false, error: 'the image shot.png is no longer at /tmp/shot.png' });
   expect(recallResult(img!, { resolveImage: () => ({ ok: false, why: 'changed' }) })).toEqual({ ok: false, error: 'the image shot.png has changed on disk since it was attached' });
   expect(recallResult(img!, { resolveImage: () => ({ ok: false, why: 'off' }) })).toEqual({ ok: false, error: 'images are off on this machine (ai.images.enabled is false)' });
+  expect(recallResult(img!, { resolveImage: () => ({ ok: false, why: 'model' }) })).toEqual({ ok: false, error: 'the image shot.png is not sent — the model takes no images' });
   expect(recallResult(img!, {})).toEqual({ ok: false, error: 'no image can be sent from here' });
 });
 

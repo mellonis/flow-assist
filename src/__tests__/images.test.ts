@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   IMAGE_TOKENS_FALLBACK, contentText, imageLimits, imageTokenRanges, imageTokens, imagesInText, insertToken, isImageRefusal,
-  loadImageFile, pastedPaths, readClipboardImage, readImageData, removeTokenAt, sha256, sniffImage, splitTokens, wireMessages,
+  loadImageFile, modelTakesImages, pastedPaths, readClipboardImage, readImageData, removeTokenAt, sha256, sniffImage, splitTokens, wireMessages,
   type ClipRun, type ImageRef,
 } from '../assistant/images.js';
 import { readContext } from '../assistant/context-meter.js';
@@ -109,6 +109,23 @@ test('the limits: on by default, 5 MB, 4 a message', () => {
   expect(imageLimits({ images: { maxBytes: -3 } }).maxBytes).toBe(5 * 1024 * 1024);
 });
 
+test('modelTakesImages: the entry `input` decides, unset takes images, and the base carries it', () => {
+  const ai = (entry: Record<string, unknown> | undefined, base?: Record<string, unknown>) =>
+    ({ providers: { p: { ...(base ? { base } : {}), default: true, models: entry ? { m: entry } : {} } } });
+  expect(modelTakesImages(undefined, undefined)).toBe(true);
+  expect(modelTakesImages({}, 'm')).toBe(true); // no providers at all
+  expect(modelTakesImages(ai(undefined), 'm')).toBe(true); // no entry for the id
+  expect(modelTakesImages(ai({ role: 'default' }), 'm')).toBe(true); // an entry without `input`
+  expect(modelTakesImages(ai({ input: ['text', 'image'] }), 'p/m')).toBe(true);
+  expect(modelTakesImages(ai({ input: ['text'] }), 'm')).toBe(false);
+  expect(modelTakesImages(ai({ input: ['text'] }), 'p/m')).toBe(false);
+  // The provider's `base` carries `input` for its models; the entry's own wins.
+  expect(modelTakesImages(ai({}, { input: ['text'] }), 'm')).toBe(false);
+  expect(modelTakesImages(ai(undefined, { input: ['text'] }), 'other')).toBe(false); // the base, for an id the catalogue lacks
+  expect(modelTakesImages(ai({ input: ['text', 'image'] }, { input: ['text'] }), 'm')).toBe(true);
+  expect(modelTakesImages(ai({ input: ['text'] }, { input: ['text', 'image'] }), 'm')).toBe(false);
+});
+
 test('tokens: inserted at the caret with a space after, removed whole, sent in the order written', () => {
   expect(insertToken('see  now', 4, 1)).toEqual({ value: 'see [Image #1] now', cursor: 14 });
   expect(insertToken('', 0, 2)).toEqual({ value: '[Image #2] ', cursor: 11 });
@@ -138,6 +155,9 @@ test('the wire: text first, then the images; one that cannot be read is named in
   // None could be read: the content stays a string.
   const none = wireMessages([{ role: 'user', content: 'x', images: [a] }], () => ({ ok: false, why: 'off' }));
   expect(none[0]).toEqual({ role: 'user', content: 'x\n[image not sent: a.png]' });
+  // A model that takes no images: the name line says so, in the same shape.
+  const byModel = wireMessages([{ role: 'user', content: 'x', images: [a] }], () => ({ ok: false, why: 'model' }));
+  expect(byModel[0]).toEqual({ role: 'user', content: 'x\n[image not sent: a.png — the model takes no images]' });
   expect(contentText(out[1]!.content)).toBe('[Image #1] [Image #2] what?\n[image unavailable: b.png]\n[image]');
 });
 

@@ -341,7 +341,7 @@ export function recallResult(item: BulkyItem, deps: { resolveImage?: (ref: Image
   if (!deps.resolveImage) return { ok: false, error: 'no image can be sent from here' };
   const r = deps.resolveImage(ref);
   if (!r.ok) {
-    const why = r.why === 'missing' ? `is no longer at ${ref.path}` : r.why === 'changed' ? 'has changed on disk since it was attached' : '';
+    const why = r.why === 'missing' ? `is no longer at ${ref.path}` : r.why === 'changed' ? 'has changed on disk since it was attached' : r.why === 'model' ? 'is not sent — the model takes no images' : '';
     return { ok: false, error: r.why === 'off' ? 'images are off on this machine (ai.images.enabled is false)' : `the image ${ref.name} ${why}` };
   }
   const size = ref.width && ref.height ? ` · ${ref.width}×${ref.height}` : '';
