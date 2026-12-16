@@ -276,6 +276,14 @@ export interface SnapData {
   modelSet?: string;
   effort?: string;
   effortSet?: string;
+  // The command panels the conversation's own vocabulary fills: `/model`'s catalogue
+  // rows (reset, the scoped provider first, window details, the running choice marked)
+  // and `/effort`'s levels (absent when the model declares no thinking shape — the
+  // client answers the host's own sentence). `modelPanelRows` (model-roles.ts) and
+  // `effortPanelRows` (thinking.ts) build them — the TUI's panel and the web's picker
+  // draw the same rows, one source of truth.
+  modelPanel?: import('@flow-assist/wire').PanelRow[];
+  effortPanel?: import('@flow-assist/wire').PanelRow[];
   summary?: string;
   usage?: import('@flow-assist/wire').TokenUsage | null;
   segmentStartedAt?: number;

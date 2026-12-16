@@ -244,6 +244,20 @@ const ImageBrief = z.looseObject({
   height: z.number().optional(),
 }).meta({ id: 'ImageBrief', description: 'What one [Image #N] token stands for: its file name and pixel size.' });
 
+// One row of a command panel — `/model`'s or `/effort`'s — as the TUI's panel draws it:
+// the pick's word (`id`), the label, the dim detail (a context window or a thinking
+// field's words), the `ok` mark on the running choice, and a group header's kind. The
+// daemon builds them where the TUI builds its own (`modelPanelRows`, `effortPanelRows`)
+// — the web's picker draws the same rows, one source of truth.
+export interface PanelRow { id: string; text: string; detail?: string; tone?: string; kind?: string }
+const PanelRowShape = z.looseObject({
+  id: z.string(),
+  text: z.string(),
+  detail: z.string().optional(),
+  tone: z.string().optional(),
+  kind: z.string().optional(),
+}).meta({ id: 'PanelRow', description: 'One row of a command panel — /model\u2019s or /effort\u2019s \u2014 as the TUI\u2019s panel draws it: the pick\u2019s word (id), the label, the dim detail (a context window or a thinking field\u2019s words), the ok mark on the running choice, and a group header\u2019s kind.' });
+
 const SnapData = z.looseObject({
   version: z.number(),
   busy: z.enum(['turn', 'shell', 'interactive', 'command']).nullable(),
@@ -284,6 +298,12 @@ const SnapData = z.looseObject({
   project: z.string().nullable().optional(),
   model: z.string().optional(),
   modelSet: z.string().optional(),
+  // The command panels the conversation's own vocabulary fills: `/model`'s catalogue
+  // rows and `/effort`'s levels — absent when the model declares no thinking shape
+  // (the client answers the host's own sentence). Optional: a client from before them
+  // parses, and an absent panel is an older brain, never one a screen invents.
+  modelPanel: z.array(PanelRowShape).optional(),
+  effortPanel: z.array(PanelRowShape).optional(),
   effort: z.string().optional(),
   effortSet: z.string().optional(),
   summary: z.string().optional(),

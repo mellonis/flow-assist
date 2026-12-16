@@ -3068,6 +3068,32 @@
       ],
       "type": "object"
     },
+    "PanelRow": {
+      "additionalProperties": {},
+      "description": "One row of a command panel — /model’s or /effort’s — as the TUI’s panel draws it: the pick’s word (id), the label, the dim detail (a context window or a thinking field’s words), the ok mark on the running choice, and a group header’s kind.",
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "tone": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
     "PendingConfirm": {
       "additionalProperties": {},
       "description": "A y/n waiting on a write, as its block draws it, with the ask's identity.",
@@ -5050,6 +5076,12 @@
         "effort": {
           "type": "string"
         },
+        "effortPanel": {
+          "items": {
+            "$ref": "#/$defs/PanelRow"
+          },
+          "type": "array"
+        },
         "effortSet": {
           "type": "string"
         },
@@ -5083,6 +5115,12 @@
         },
         "model": {
           "type": "string"
+        },
+        "modelPanel": {
+          "items": {
+            "$ref": "#/$defs/PanelRow"
+          },
+          "type": "array"
         },
         "modelSet": {
           "type": "string"
