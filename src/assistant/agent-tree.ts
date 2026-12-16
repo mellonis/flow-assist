@@ -72,13 +72,25 @@ export function stopQuestion(node: Pick<TreeNode, 'label' | 'below'> & { kind?: 
 // An ended shell as `/status` lists it: its words are the job's own (`exited 0`, `killed (person)`).
 export interface EndedShell { id: string; command: string; state: string; ms: number; lines: number }
 
+// The resting nodes the collapsed rows hide: idle, and their last run ended with an
+// answer it delivered (the `resting` fact the run postludes set). A failed one is never
+// resting, and the node whose stop question is up never folds out from under its y/n.
+// The summary line says how many these are; the panel's `a` shows them.
+export function hiddenResting(nodes: readonly TreeNode[], asking: string | null = null): readonly TreeNode[] {
+  return nodes.filter((n) => n.status === 'idle' && !!n.resting && !n.failed && n.key !== asking);
+}
+
 // `/status`: the whole tree in the panel's rows. The live nodes first in tree order, indented,
 // each with its state and the time it has spent; then the ended ones as the listing words
-// them. A live row's id is its node key, an ended row's `ended:<n>`. `asking`: the key of a
-// node whose stop question is up, drawn in place of that row's text. `chatModel`: the model
-// the conversation itself sends — a node running another names it in its detail.
-export function agentsPanelRows(nodes: readonly TreeNode[], ended: readonly EndedChild[], now = Date.now(), asking: string | null = null, endedShells: readonly EndedShell[] = [], chatModel?: string): PanelRow[] {
-  const rows: PanelRow[] = nodes.map((n): PanelRow => {
+// them. The resting ones (idle, their last run answered) fold behind one summary line —
+// the listing's collapse (`subagentListing`) — unless `opts.all` draws every row; the
+// panel's `a` toggles it. A live row's id is its node key, an ended row's `ended:<n>`.
+// `asking`: the key of a node whose stop question is up, drawn in place of that row's
+// text. `chatModel`: the model the conversation itself sends — a node running another
+// names it in its detail.
+export function agentsPanelRows(nodes: readonly TreeNode[], ended: readonly EndedChild[], now = Date.now(), asking: string | null = null, endedShells: readonly EndedShell[] = [], chatModel?: string, opts?: { all?: boolean }): PanelRow[] {
+  const hidden: readonly TreeNode[] = opts?.all === true ? [] : hiddenResting(nodes, asking);
+  const rows: PanelRow[] = nodes.filter((n) => !hidden.includes(n)).map((n): PanelRow => {
     if (n.key === asking) return { id: n.key, text: stopQuestion(n), tone: 'warn' };
     if (n.shell) {
       return {
@@ -98,6 +110,9 @@ export function agentsPanelRows(nodes: readonly TreeNode[], ended: readonly Ende
       ...(toneOf(n) === 'warn' ? { tone: 'warn' as const } : {}),
     };
   });
+  // The line the folded rows stand behind — the listing's (`restingLine`) with the
+  // panel's own route: `a` shows them. Nothing rests, no line.
+  if (hidden.length > 0) rows.push({ id: 'resting', text: `◦ ${hidden.length} children resting — a shows them` });
   ended.forEach((e, i) => {
     const verdict = endedVerdict(e.outcome);
     const tokens = e.tokens ? ` · ${e.tokens >= 1e6 ? `${(e.tokens / 1e6).toFixed(1)}M` : e.tokens >= 1000 ? `${Math.round(e.tokens / 1000)}k` : e.tokens} tokens` : '';

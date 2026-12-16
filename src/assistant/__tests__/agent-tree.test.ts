@@ -96,3 +96,52 @@ test('/status lists the ended shells after the ended children, with the job\'s w
     ['endedjob:sh-2', '○ sh-2 · make', 'exited 2 · 3s · 1 line'],
   ]);
 });
+
+const rester = (label: string, kind: 'subagent' | 'task' = 'subagent'): TreeNode =>
+  node(`k${label}`, { label, kind, status: 'idle', startedAt: null, resting: true });
+
+test('the collapsed panel folds resting children behind one summary line', () => {
+  const rows = agentsPanelRows(
+    [node('w1'), rester('r1'), node('w2'), rester('r2', 'task'), rester('r3')],
+    [{ label: 'x', kind: 'subagent', outcome: 'answer', ms: 1_000, tokens: 100 }],
+    5_000,
+  );
+  expect(rows.map((r) => [r.id, r.text])).toEqual([
+    ['w1', '⚙ w1'],
+    ['w2', '⚙ w2'],
+    ['resting', '◦ 3 children resting — a shows them'],
+    ['ended:0', 'x'],
+  ]);
+});
+
+test('an unread badge, a delayed arm and a failed mark never fold', () => {
+  // The `answered` badge is not the resting mark: an idle child with an unread later
+  // answer but a last run that did not answer stays drawn.
+  const badge = node('b', { status: 'idle', startedAt: null, answered: true });
+  expect(agentsPanelRows([node('w'), badge], [], 0).map((r) => r.id)).toEqual(['w', 'b']);
+  // A delayed node can carry the resting fact (the derive runs beside the delayed
+  // check): the status guard keeps it drawn.
+  const armed = node('d', { status: 'delayed', startedAt: null, until: 60_000, resting: true });
+  expect(agentsPanelRows([node('w'), armed], [], 0).map((r) => r.id)).toEqual(['w', 'd']);
+  // A failed child is never resting, the mark notwithstanding.
+  const broken = node('f', { status: 'idle', startedAt: null, resting: true, failed: true });
+  expect(agentsPanelRows([node('w'), broken], [], 0).map((r) => r.id)).toEqual(['w', 'f']);
+});
+
+test('all draws every row and no summary line', () => {
+  const nodes = [node('w'), node('r', { status: 'idle', startedAt: null, resting: true, answered: true })];
+  expect(agentsPanelRows(nodes, [], 5_000).map((r) => r.id)).toEqual(['w', 'resting']);
+  expect(agentsPanelRows(nodes, [], 5_000, null, [], undefined, { all: true }).map((r) => r.id)).toEqual(['w', 'r']);
+});
+
+test('no resting children: no summary line, all or not', () => {
+  const nodes = [node('w'), node('s', { status: 'idle', startedAt: null })];
+  expect(agentsPanelRows(nodes, [], 5_000)).toEqual(agentsPanelRows(nodes, [], 5_000, null, [], undefined, { all: true }));
+  expect(agentsPanelRows(nodes, [], 5_000).map((r) => r.id)).toEqual(['w', 's']);
+});
+
+test('the node whose stop question is up never folds, resting or not', () => {
+  const rows = agentsPanelRows([node('w'), rester('r')], [], 0, 'kr');
+  expect(rows.map((r) => r.id)).toEqual(['w', 'kr']);
+  expect(rows[1]).toEqual({ id: 'kr', text: 'stop r? y yes · n no', tone: 'warn' });
+});

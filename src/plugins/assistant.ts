@@ -41,7 +41,7 @@ import { editorReducer } from '@flowtty/core';
 import { z } from 'zod';
 import { appliesOnRestart, modelMaySave, modelMaySet } from '../config/schema.js';
 import { endedWord, watchPath, watchState } from '../assistant/watch.js';
-import { agentsPanelRows, stopQuestion } from '../assistant/agent-tree.js';
+import { agentsPanelRows, hiddenResting, stopQuestion } from '../assistant/agent-tree.js';
 import { anchorRow, askFieldWidth, blockRows, chatFieldWidth, chatRoom, chatRows, chatSplitWrap, chatWrapWidth, diffFileMove, diffFirstItem, diffHunkMove, diffLastItem, diffPanelItems, firstFoldRow, inputVisualRows, liveChatStatus, nextFoldLevel, pagerTitle, pendingChatRows, renderBtwDialog, renderDiffFull, type ConfirmAsk, type DiffBodyScroll, type DiffCursor, type DiffPanelView, type WatchView, renderChatStatus, renderChatStrip, rowAnchor, viewGroupFor, type RowOpts, type Viewport } from '../views/modals.js';
 import { CHAT_MODES, PLUGIN_MIN_ROWS, chatModeOf, inRect, type ChatMode, type PanelLayout, type Rect } from '../runtime/panel-layout.js';
 import { KEEP_VIEWS, emptyDiffView, recalledFolds, rememberView, type DiffViewState, type ViewMemory } from '../assistant/view-memory.js';
@@ -3739,7 +3739,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // The whole tree in the conversation's place (ask-children-spec.md (agent tree)): the
                 // live nodes, then the ended ones. `x` asks to stop the node under the cursor
                 // and `y` stops it, as the work strip's ctrl+d does; the question stands in
-                // place of that row's text. The cursor follows its node. The live rows are
+                // place of that row's text. The cursor follows its node. The resting rows
+                // fold behind one summary line until `a` shows them. The live rows are
                 // the push carrier's; the ended children and shells come from the `children`
                 // verb, read again as the tree moves.
                 setField('');
@@ -3747,6 +3748,9 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 refreshChildren();
                 const shells = () => workShells(asked.id);
                 let asking: string | null = null;
+                // The resting rows stay folded until `a` shows them; the toggle lives as
+                // long as this panel does — reopening folds again.
+                const showResting = { current: false };
                 // The question about a node that has ended is dropped where it is read, so the
                 // hint and `x` come back.
                 const pending = (): string | null => {
@@ -3756,7 +3760,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const stopKeys: PanelKeyDef[] = [{
                   key: 'x', label: 'stop',
                   run: (id) => {
-                    if (id === null) return undefined;
+                    // The summary row is no node: nothing to stop there.
+                    if (id === null || id === 'resting') return undefined;
                     if (id.startsWith('ended:') || id.startsWith('endedjob:')) return 'it has ended — nothing to stop';
                     if (id.startsWith('job:') && !shells().get(id.slice('job:'.length))?.running) return 'it has ended — nothing to stop';
                     asking = id;
@@ -3767,7 +3772,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 const watchKey: PanelKeyDef = {
                   key: 'return', label: 'watch',
                   run: (id) => {
-                    if (id === null) return undefined;
+                    // The summary row is no node: nothing to watch there.
+                    if (id === null || id === 'resting') return undefined;
                     if (id.startsWith('endedjob:')) { openJobView(id.slice('endedjob:'.length)); setPanel(null); return undefined; }
                     if (id.startsWith('job:')) { openJobView(id.slice('job:'.length)); setPanel(null); return undefined; }
                     if (id.startsWith('ended:')) return 'it has ended — nothing to watch';
@@ -3778,6 +3784,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                     setPanel(null);
                     return undefined;
                   },
+                };
+                // `a` shows the resting rows the summary line folds away, and folds them
+                // back; the key exists only while there are rows to fold (the keys getter).
+                const restingKey: PanelKeyDef = {
+                  key: 'a', label: 'resting',
+                  run: () => { showResting.current = !showResting.current; return undefined; },
                 };
                 const answerKeys: PanelKeyDef[] = [
                   { key: 'y', label: 'yes', run: (id) => {
@@ -3809,8 +3821,14 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   title: 'Agents',
                   follow: true,
                   empty: 'no subagents here',
-                  rows: () => agentsPanelRows(asked.tree, endedChildRows(), Date.now(), pending(), endedChildrenRef.current.endedShells, snap.model),
-                  get keys() { return pending() !== null ? answerKeys : [...stopKeys, watchKey]; },
+                  rows: () => agentsPanelRows(asked.tree, endedChildRows(), Date.now(), pending(), endedChildrenRef.current.endedShells, snap.model, { all: showResting.current }),
+                  get keys() {
+                    if (pending() !== null) return answerKeys;
+                    const keys = [...stopKeys, watchKey];
+                    // `a` only while the fold would hide something: a key on screen acts.
+                    if (hiddenResting(asked.tree, pending()).length > 0) keys.push(restingKey);
+                    return keys;
+                  },
                 });
                 return;
               }
