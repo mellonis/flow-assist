@@ -262,7 +262,7 @@ export function withModel(ai: unknown, opts: LlmOpts, ref: string | undefined, e
 // The endpoint an entry names: its wire, its token variable and its base URL — each
 // the wire's own default when the record says nothing (an `anthropic` wire its own
 // token variable and base URL, anything else the OpenAI-compatible ones).
-function endpointOf(entry: Record<string, unknown> | undefined): { provider: Provider; tokenEnv: string; baseUrl: string | undefined } {
+export function endpointOf(entry: Record<string, unknown> | undefined): { provider: Provider; tokenEnv: string; baseUrl: string | undefined } {
   const wire = wireOf(entry?.wire);
   return {
     provider: wire,
