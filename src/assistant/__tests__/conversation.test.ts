@@ -455,6 +455,28 @@ test('a pause neither sets nor clears the failed mark', async () => {
   c.close('exit');
 });
 
+test('a stop of a sleeping child ends its rest: the row is drawn again', async () => {
+  const { c, release } = heldOwner(async (o) => {
+    o.onLiveCommit?.('done', true);
+    return { content: 'done', transcript: [{ role: 'assistant', content: 'done' }] };
+  });
+  const turn = c.send('go');
+  const started = startScout(c);
+  expect((await started.run()).outcome).toBe('answer');
+  // The delivered child rests: the listing and the panel fold it behind the count.
+  expect(c.runningChildren()[0]).toMatchObject({ status: 'idle', resting: true });
+  // The person stops it where it sleeps — no run to abort, so no run postlude speaks for
+  // the pause. The pause is still the last turn end and it did not answer: the child does
+  // not rest as delivered, and its row shows again (a stopped node's watch opens from it).
+  started.child.stopSubtree('stop');
+  expect(c.runningChildren()[0]).toMatchObject({ status: 'idle' });
+  expect(c.runningChildren()[0]!.resting).toBeUndefined();
+  release();
+  await turn;
+  started.child.close('exit');
+  c.close('exit');
+});
+
 // ── a failed child's close hands over its last words ─────────────────────────
 test('a failed child\'s close hands over its last words, one line', async () => {
   const { c } = markOwner(async (text, o) => {

@@ -993,6 +993,10 @@ export class Conversation {
     // A node with no turn to abort sleeps here and its schedule settles at once; one
     // mid-turn sleeps when its aborted run reaches its end (`run`/`again`).
     if (!this.stop(glyph)) {
+      // The pause is the last turn end and it did not answer: the node does not rest as
+      // delivered — the same ruling the aborted run's postlude applies — so its row shows
+      // again and its watch opens from it.
+      this.lastRunAnswered = false;
       this.rest();
       const before = this.pausedBy;
       this.pausedBy = by;
