@@ -1079,6 +1079,46 @@ test("the model and the effort are the session's own, set by their verbs and pus
   expect(await client.setEffort('', 'high')).toEqual({ refused: 'setEffort: an id is required' });
 });
 
+test('a role word is set and the note names the row it resolved to', async () => {
+  const model = new ScriptedModel();
+  const { client, conv, id } = clientOn(model, {
+    ai: {
+      providers: {
+        default: {
+          default: true,
+          models: {
+            fast: { contextWindow: 100_000 },
+            'small-model': { role: 'fast', contextWindow: 256_000 },
+            'big-model': { role: 'deep', contextWindow: 512_000 },
+          },
+        },
+      },
+    },
+  });
+  expect(await client.setModel(id, 'fast')).toEqual({ ok: true });
+  expect(conv.model).toBe('small-model');
+  // The word the person typed names no row — rows are catalogue ids — so the note names
+  // the row the word landed on, the same label the panel draws for it.
+  expect(client.draw(id).messages.some((r) => r.content === 'model: small-model · fast')).toBe(true);
+  // A direct id pick whose entry carries a role: the row's own label — role mark
+  // included — is the note, the same one the row's word would get.
+  expect(await client.setModel(id, 'big-model')).toEqual({ ok: true });
+  expect(conv.model).toBe('big-model');
+  expect(client.draw(id).messages.some((r) => r.content === 'model: big-model · deep')).toBe(true);
+});
+
+test('a role the scope holds none of is refused in the list\'s words, and an id a role maps to notes its label', async () => {
+  const model = new ScriptedModel();
+  const { client, conv, id } = clientOn(model, {
+    ai: { providers: { default: { default: true, models: { 'small-model': { role: 'fast', contextWindow: 256_000 }, 'big-model': { contextWindow: 512_000 } } } } },
+  });
+  expect(await client.setModel(id, 'deep')).toEqual({ refused: 'no model or role "deep" here (/model lists them)' });
+  expect(conv.model).toBeUndefined();
+  expect(client.draw(id).messages.some((r) => r.content?.startsWith('model: '))).toBe(false);
+  expect(await client.setModel(id, 'big-model')).toEqual({ ok: true });
+  expect(client.draw(id).messages.some((r) => r.content === 'model: big-model')).toBe(true);
+});
+
 test('a run whose abort has not been noticed holds no keys: canStop is false while it goes on', async () => {
   const model = new ScriptedModel();
   const { client, conv, id } = clientOn(model);

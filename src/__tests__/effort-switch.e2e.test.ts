@@ -19,17 +19,23 @@ import { nativeFetch } from './helpers/test-setup.ts';
 const realFetch = nativeFetch;
 afterEach(() => { globalThis.fetch = realFetch; resetSessionConfig(); });
 
-// A config with one toggle model — the shape that speaks
-// `chat_template_kwargs.enable_thinking` — and one catalogue model that declares no
-// shape at all.
+// A config in the providers shape: one provider whose catalogue holds a first model with
+// the toggle shape — the one that speaks `chat_template_kwargs.enable_thinking` — and one
+// catalogue model that declares no shape at all.
 const AI = {
-  baseUrl: 'http://scripted.model',
   toolLoading: 'all',
-  model: 'toggle-model',
   contextWindow: 300_000,
-  models: {
-    'toggle-model': { reasoning: 'toggle', effort: 'high', contextWindow: 300_000 },
-    'plain-model': { contextWindow: 128_000 },
+  providers: {
+    default: {
+      default: true,
+      wire: 'openai',
+      baseUrl: 'http://scripted.model',
+      tokenEnv: 'LLM_TOKEN',
+      models: {
+        'toggle-model': { role: 'default', reasoning: 'toggle', effort: 'high', contextWindow: 300_000 },
+        'plain-model': { contextWindow: 128_000 },
+      },
+    },
   },
 };
 
@@ -61,7 +67,7 @@ const stateFile = async (dir: string) => {
 };
 const boot = async (model: ScriptedModel, opts: { sessions?: string; ai?: Record<string, unknown> } = {}) => {
   // A fresh copy per boot: a shared object would leak one test's values into the next.
-  const ai = opts.ai ?? { ...AI, models: { ...AI.models } };
+  const ai = opts.ai ?? { ...AI, providers: { default: { ...AI.providers.default, models: { ...AI.providers.default.models } } } };
   const ui = await bootApp(model, 110, 30, undefined, { ai, ...(opts.sessions ? { sessions: { dir: opts.sessions } } : {}) });
   await ui.press('F');
   return ui;
@@ -114,8 +120,10 @@ test("bare `/effort` opens a panel whose rows are `off`, `on` — and on a model
   expect(model.requests).toHaveLength(0);
   ui.app.unmount();
   // A model that declares no shape carries no thinking field — nothing to pick: one
-  // note instead of a panel.
-  const plain = await boot(new ScriptedModel(), { ai: { ...AI, model: 'plain-model', models: { ...AI.models } } });
+  // note instead of a panel. The conversation boots on plain-model: the first model's
+  // mark is on it, as the flat `ai.model` key once named it.
+  const plainFirst = { ...AI, providers: { default: { ...AI.providers.default, models: { 'toggle-model': { reasoning: 'toggle', effort: 'high', contextWindow: 300_000 }, 'plain-model': { role: 'default', contextWindow: 128_000 } } } } };
+  const plain = await boot(new ScriptedModel(), { ai: plainFirst });
   await command(plain, '/effort');
   await settle();
   expect(plain.backend.lastFrame).not.toContain('Flow Assist · Effort');
@@ -149,7 +157,9 @@ test("the session file keeps `effort`, and `default` clears it to the model's ow
 test('an effort-shape model names low/medium/high, and a level of them goes out as reasoning_effort', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'one' }]);
-  const ai = { ...AI, model: 'effort-model', models: { ...AI.models, 'effort-model': { reasoning: 'effort', effort: 'high', contextWindow: 300_000 } } };
+  // The conversation boots on effort-model: the first model's mark is on it, and the
+  // toggle model keeps its shape beside it.
+  const ai = { ...AI, providers: { default: { ...AI.providers.default, models: { 'effort-model': { role: 'default', reasoning: 'effort', effort: 'high', contextWindow: 300_000 }, 'toggle-model': { reasoning: 'toggle', effort: 'high', contextWindow: 300_000 }, 'plain-model': { contextWindow: 128_000 } } } } };
   const ui = await boot(model, { ai });
   await command(ui, '/effort sideways');
   expect(ui.backend.lastFrame).toContain('/effort takes low, medium, high or default');
@@ -180,7 +190,8 @@ test("the title names the level beside the model, and a shapeless model names no
   await noteOnce(ui, 'effort: default');
   expect(ui.backend.lastFrame).toContain('ƒ Flow Assist (toggle-model · on)');
   ui.app.unmount();
-  const plain = await boot(new ScriptedModel(), { ai: { ...AI, model: 'plain-model', models: { ...AI.models } } });
+  const plainFirst = { ...AI, providers: { default: { ...AI.providers.default, models: { 'toggle-model': { reasoning: 'toggle', effort: 'high', contextWindow: 300_000 }, 'plain-model': { role: 'default', contextWindow: 128_000 } } } } };
+  const plain = await boot(new ScriptedModel(), { ai: plainFirst });
   const titled = plain.backend.lastFrame.split('\n').filter((l) => l.includes('ƒ Flow Assist'));
   expect(titled).toHaveLength(1);
   expect(titled[0]).toContain('ƒ Flow Assist (plain-model)');
@@ -196,7 +207,9 @@ test("a /model switch drops the session's own effort to the new model's own", as
   const model = new ScriptedModel();
   model.script([{ text: 'one' }], [{ text: 'two' }]);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-effort-e2e-'));
-  const ai = { ...AI, models: { ...AI.models, 'effort-model': { reasoning: 'effort', effort: 'high', contextWindow: 300_000 } } };
+  // The session boots on the first model (toggle-model) and names effort-model — a
+  // catalogue id of the same provider — by hand.
+  const ai = { ...AI, providers: { default: { ...AI.providers.default, models: { ...AI.providers.default.models, 'effort-model': { reasoning: 'effort', effort: 'high', contextWindow: 300_000 } } } } };
   const ui = await boot(model, { sessions: dir, ai });
   await ask(model, ui, 'first'); // a session is saved once somebody has spoken
   await command(ui, '/effort off');
@@ -243,8 +256,8 @@ test("an old session file without the `effort` key loads and sends no thinking f
   const model = new ScriptedModel();
   model.script([{ text: 'first' }], [{ text: 'second' }]);
   // A toggle model that names NO level of its own: the session's key is the only one
-  // that could ever name one.
-  const ai = { ...AI, models: { 'toggle-model': { reasoning: 'toggle', contextWindow: 300_000 } } };
+  // that could ever name one. It is the catalogue's only model, and the first model.
+  const ai = { ...AI, providers: { default: { ...AI.providers.default, models: { 'toggle-model': { role: 'default', reasoning: 'toggle', contextWindow: 300_000 } } } } };
   const ui = await boot(model, { sessions: dir, ai });
   await ask(model, ui, 'first');
   await command(ui, '/effort off');

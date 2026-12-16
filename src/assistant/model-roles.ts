@@ -87,8 +87,9 @@ const RESET = 'default';
 const displayNameOf = (ai: unknown, provider: string, id: string): string =>
   name(asRecord(catalogueOf(ai, provider)[id])?.name) ?? id;
 
-// The provider's display name: its own `name`, the id when unset.
-const providerNameOf = (ai: unknown, provider: string): string =>
+// The provider's display name: its own `name`, the id when unset. The `/model` panel's
+// group headers read it — an empty catalogue has no rows to read a name from.
+export const providerNameOf = (ai: unknown, provider: string): string =>
   name(providerEntry(ai, provider)?.name) ?? provider;
 
 // One catalogue entry as a row: the scope's rows are typed as the bare id and run the

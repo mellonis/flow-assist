@@ -1149,33 +1149,39 @@ up.
 ## The model this conversation runs: `/model`
 
 `/model` with no argument opens a panel over the conversation, listing what your config
-can name: `default (default-model)` first — `ai.model` and the window it holds — then the
-roles your config defines (`fast → small-model`, `deep → big-model`), then every id of
-`ai.models` that no role names, each with its window (`512k`). The row this conversation
-runs has its window in green, the others' dim; the cursor opens on the first row, so ⏎
-there is the way back to `ai.model`. ↑/↓ move, ⏎ takes the row under the cursor and
-closes the panel, Esc closes it and changes nothing.
+can name: `default` first — the first model, the one your config marks
+`role: 'default'`, with its window — then your models grouped by provider, the provider
+marked `default: true` first: a dim header with the provider's name (its mark said —
+`RWB LLM · default`), then that provider's models, each with its window (`512k`) and the
+role that names it (`small-model · fast`). A model of another provider shows as its ref
+(`RWB2/big`). The row this conversation runs has its window in green, the others' dim;
+the cursor opens on the reset row, so ⏎ there is the way back to the config's first
+model. ↑/↓ move, ⏎ takes the row under the cursor and closes the panel, Esc closes it
+and changes nothing.
 
-`/model <name>` sets it in one line: a role (`/model deep`), an id of `ai.models`
-(`/model other-model` — the id a role maps to works too), or `default`, which is the same
-reset. The chat says the switch in one row (`model: deep → big-model`), and the next
-thing you send runs on it: a turn already under way keeps the model it started with, so
-a switch never lands in the middle of an answer.
+`/model <name>` sets it in one line: a role your provider holds (`/model deep`), a model
+id of this conversation's provider (`/model other-model` — the id a role maps to works
+too), a ref for another provider's (`/model RWB2/big`), or `default`, which is the same
+reset. The chat says the switch in one row that names the model it landed on
+(`model: big-model · deep`), and the next thing you send runs on it: a turn already under
+way keeps the model it started with, so a switch never lands in the middle of an answer.
 
 The choice is the session's. It is saved with the session — and comes back with
 `/resume` and from the sessions picker — and
 it is never written to your config. A session that chose its own model stays on it
-whatever `ai.model` says later; `/model default` leaves it with no model of its own, and
-it follows `ai.model` again. A new session (`/clear`, `/new`) starts on `ai.model` too — a
+whatever the config says later; `/model default` leaves it with no model of its own, and
+it runs the config's first model again. A new session (`/clear`, `/new`) starts there
+too — a
 switch is that session's, not a setting. A subagent or task you start runs this
 conversation's model too, unless its role — an agent file's `model:` line, or the
 `subagent` call's `model` — names another. The frame's title says which model the chat is
 on, after its name: `ƒ Flow Assist (big-model)`.
 
-A name your config does not know — a model id not in `ai.models`, a role nothing defines
-— is refused with `no model or role "nope" here (/model lists them)`, the line stays as
-you typed it for a fix, and nothing changes. A session already on an id that left
-`ai.models` after you chose it keeps running it: the catalogue is what you can pick from,
+A name your config does not know — a model id not in this conversation's provider's
+catalogue, a role nothing defines — is refused with `no model or role "nope" here
+(/model lists them)`, the line stays as
+you typed it for a fix, and nothing changes. A session already on an id that left the
+config after you chose it keeps running it: the catalogue is what you can pick from,
 not what the session is bound by.
 
 **The one edge: a big history on a smaller model.** Compaction runs on the conversation's

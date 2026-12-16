@@ -85,7 +85,7 @@ import { resolveAgent, type FoundAgent } from '../assistant/agent-find.js';
 import { parseAgentArgs } from '../assistant/agent-args.js';
 import { absentGroupsNote, agentAutoMode, askBlockedBy, agentRef, agentToolGroups, maxAutoOf } from '../assistant/agent-start.js';
 import { fillPrompt } from '../assistant/agent-file.js';
-import { baseModel, modelChoice, modelRows, roleStart } from '../assistant/model-roles.js';
+import { baseModel, markedDefaultId, modelChoice, modelRows, providerNameOf, providersOf, roleStart } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, thinkingBody, thinkingOf } from '../assistant/thinking.js';
 import { preloadNote, preloadSkills, withPreload } from '../assistant/agent-skills.js';
 import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted, type AgentStanding } from '../assistant/agent-trust.js';
@@ -137,6 +137,40 @@ function effortField(ai: unknown, model: string | undefined, level: string | und
   if ('reasoning_effort' in body) return `reasoning_effort: ${String(body.reasoning_effort)}`;
   const kwargs = body.chat_template_kwargs as { enable_thinking?: unknown } | undefined;
   return kwargs && 'enable_thinking' in kwargs ? `enable_thinking: ${String(kwargs.enable_thinking)}` : undefined;
+}
+
+// The bare `/model` panel's rows: the reset first, then per provider — the marked-default
+// one first, the rest in key order — a dim group header followed by that provider's
+// models as `modelRows` types them for the scope (the scope's own as bare ids, the other
+// providers' as refs). The mark is the choice the session names (`modelSet`): the reset
+// row while it names no model of its own. A provider with an empty catalogue still shows
+// its header. Pure: `config.ai` in, panel rows out.
+export function modelPanelRows(ai: unknown, scope: string | undefined, modelSet: string | null | undefined): PanelRow[] {
+  const set = modelSet ?? null;
+  const rows = modelRows(ai, scope);
+  const reset = rows[0];
+  if (!reset) return [];
+  const panel: PanelRow[] = [{
+    id: reset.name,
+    text: reset.label,
+    ...(reset.window ? { detail: short(reset.window) } : {}),
+    ...(reset.model === set ? { tone: 'ok' as const } : {}),
+  }];
+  const ids = Object.keys(providersOf(ai));
+  const defaultId = markedDefaultId(ai);
+  for (const pid of defaultId ? [defaultId, ...ids.filter((id) => id !== defaultId)] : ids) {
+    const provider = providerNameOf(ai, pid);
+    panel.push({ id: `group:${pid}`, text: pid === defaultId ? `${provider} · default` : provider, kind: 'group' });
+    for (const r of rows.filter((row) => row.provider === pid)) {
+      panel.push({
+        id: r.name,
+        text: r.label,
+        ...(r.window ? { detail: short(r.window) } : {}),
+        ...(r.model === set ? { tone: 'ok' as const } : {}),
+      });
+    }
+  }
+  return panel;
 }
 
 // What ⏎ on the empty field sends after a turn stopped at a turn limit
@@ -1493,8 +1527,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             ...CHAT_COMMAND_DEFS.map((c) => (c.name === 'resume'
               ? { ...c, values: () => resumeList().slice(0, 15).map((s, i) => ({ value: String(i + 1), label: s.title || '(untitled)' })) }
               : c.name === 'model'
-                // What the config knows, read when the field is drawn: the reset, the
-                // roles, then the catalogue's ids — each labelled as `/model` says it.
+                // What the config knows, read when the field is drawn: a FLAT list in
+                // `modelRows` order, each labelled as `/model` says it. The bare
+                // command's panel groups these rows by provider; the completion list has
+                // no group to draw.
                 ? { ...c, values: () => modelRows(host.config.ai).map((r) => ({ value: r.name, label: r.label })) }
                 : c.name === 'subagent' || c.name === 'sub'
                 // Only the first word completes, and only an agent: `@` and its names.
@@ -3348,10 +3384,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   // A typo leaves the line as typed, as /auto, /notes and /mode do.
                   if ('error' in got) { setError(got.error); return false; }
                   setField('');
-                  // The brain is told the CHOICE the person named — its row's own name —
-                  // not what it resolves to: its note names that row (`model: deep →
-                  // big-model`), and the model itself is the brain's own to resolve, keep
-                  // and save. `null` is the reset — the config's own.
+                  // The brain is told the CHOICE the person named — the word as typed —
+                  // and the model itself is the brain's own to resolve (the same
+                  // `modelChoice`), keep and save; its note names the row the word landed
+                  // on. `null` is the reset — the config's own.
                   void target().setModel(got.model === null ? null : key).then((fate) => {
                     if (fate && 'refused' in fate) setError(redactSecrets(fate.refused));
                     host.notify();
@@ -3386,26 +3422,16 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 };
                 const name = arg.trim();
                 if (!name) {
-                  // The panel over the conversation's place (`/status`, `/mcp`): what the
-                  // config knows — the reset, the roles and the catalogue's ids — with the
-                  // row the session runs marked. The mark is the CHOICE the session names:
-                  // `default` while it runs ai.model, a role's row for an id that role maps
-                  // to. `return` takes the row under the cursor and closes.
+                  // The panel over the conversation's place (`/status`, `/mcp`): the
+                  // reset first, then per provider — the marked-default one first — a
+                  // dim group header and that provider's models (`modelPanelRows`). The
+                  // mark is the choice the session names (`modelSet`): the reset row
+                  // while it names no model of its own. `return` takes the row under the
+                  // cursor and closes.
                   setField('');
                   openPanel({
                     title: 'Model',
-                    // The vocabulary of these rows (and the effort question's) is the
-                    // config's; the rows name what the config knows, and the brain's own model and
-                    // set mark say which one the session runs.
-                    rows: () => modelRows(ai, target().providerOf()).map((r) => ({
-                      id: r.name,
-                      text: r.label,
-                      detail: r.window ? short(r.window) : undefined,
-                      // The mark is the choice the SESSION names (`modelSet`) — the
-                      // default row while it names no model of its own; body text may
-                      // show the effective model.
-                      tone: r.model === (snap.modelSet ?? null) ? 'ok' : undefined,
-                    })),
+                    rows: () => modelPanelRows(ai, target().providerOf(), snap.modelSet),
                     keys: [{ key: 'return', label: 'use', run: (id) => {
                       if (id === null || !set(id)) return undefined;
                       // The picker asks for the effort next — over this panel, Esc back

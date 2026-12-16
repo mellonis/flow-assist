@@ -1644,7 +1644,13 @@ export class LocalBrainClient implements BrainClient {
       if ('error' in got) return { refused: got.error };
       c.model = got.model ?? undefined;
       c.effort = undefined;
-      const row = modelRows(c.deps.config().ai, c.providerOf()).find((r) => r.name === asked.trim());
+      // The note names the row the word landed on, the label the panel draws for it: the
+      // row named as typed, or — a role word, which no row is named by — the row its
+      // model is. A word that is both resolves as the role, so the name alone never
+      // settles it: the model must match too.
+      const rows = modelRows(c.deps.config().ai, c.providerOf());
+      const row = rows.find((r) => r.name === asked.trim() && r.model === got.model)
+        ?? rows.find((r) => r.model !== null && r.model === got.model);
       c.pushNote(`model: ${row?.label ?? asked.trim()}`);
       c.save();
       // Every state-changing verb calls noticeStateChange() itself: the note beside it is

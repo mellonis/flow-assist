@@ -121,9 +121,9 @@ test('/model deep names a role, says it once, and the next request carries its m
   model.script([{ text: 'one' }], [{ text: 'two' }]);
   const ui = await boot(model);
   await command(ui, '/model deep');
-  // The note names the choice as typed — the role word; the rows are named by catalogue
-  // id, so the role word has no row of its own to label it.
-  await noteOnce(ui, 'model: deep');
+  // The note names the row the word landed on — the role word names no row, rows are
+  // catalogue ids — the same label the panel draws for that row.
+  await noteOnce(ui, 'model: big-model · deep');
   expect(ui.backend.lastFrame).not.toContain('small-model');
   await ask(model, ui, 'which model is this?');
   expect(model.requests.at(-1)?.model).toBe('big-model');
@@ -138,7 +138,7 @@ test('/models rides with /model: the same set path and the same panel', async ()
   model.script([{ text: 'one' }]);
   const ui = await boot(model);
   await command(ui, '/models deep');
-  await noteOnce(ui, 'model: deep');
+  await noteOnce(ui, 'model: big-model · deep');
   // The bare `/models` opens the panel the bare `/model` does.
   await command(ui, '/models');
   await settleUntil(() => ui.backend.lastFrame.includes('Flow Assist · Model'));
@@ -191,6 +191,9 @@ test('/model opens the panel: default, the roles and the ids, each with its wind
   expect(at('default (default-model · default)')).toBeLessThan(at('small-model · fast'));
   expect(at('small-model · fast')).toBeLessThan(at('big-model · deep'));
   expect(at('big-model · deep')).toBeLessThan(at('other-model')); // an id no role names
+  // The panel groups by provider: the marked-default one's header sits between the
+  // reset and its first model, a row of its own.
+  expect(panelRows(ui)[at('default (default-model · default)') + 1]).toContain('default · default');
   expect(panelRows(ui)[at('default (default-model · default)')]).toContain('262k');
   expect(panelRows(ui)[at('small-model · fast')]).toContain('256k');
   expect(panelRows(ui)[at('big-model · deep')]).toContain('512k');
@@ -215,11 +218,13 @@ test('return on a row sets it as /model <name> does, and closes the panel', asyn
   const ui = await boot(model, dir);
   await ask(model, ui, 'first');
   await openModelPanel(ui);
+  await press(ui, { name: 'down' }); // the group header — a row no key runs on
   await press(ui, { name: 'down' }); // small-model · fast
   await press(ui, { name: 'down' }); // big-model · deep
   await ui.press('return');
-  // The panel's return takes the row's own name — the catalogue id — so the note names it.
-  await noteOnce(ui, 'model: big-model');
+  // The panel's return takes the row's own name — the catalogue id — and the note names
+  // the row the choice landed on, label and role mark and all.
+  await noteOnce(ui, 'model: big-model · deep');
   expect(ui.backend.lastFrame).not.toContain('Flow Assist · Model');
   expect((await stateFile(dir)).read().model).toBe('big-model');
   await ask(model, ui, 'second');
@@ -268,7 +273,7 @@ test('the frame\'s title names the model the conversation runs, cut to one row',
   const ui = await boot(model);
   expect(ui.backend.lastFrame).toContain('ƒ Flow Assist (default-model)');
   await command(ui, '/model deep');
-  await noteOnce(ui, 'model: deep');
+  await noteOnce(ui, 'model: big-model · deep');
   expect(ui.backend.lastFrame).toContain('ƒ Flow Assist (big-model)');
   ui.app.unmount();
   // A name too long for the frame is cut on the border, never wrapped onto a row of its own.
@@ -348,7 +353,7 @@ test('a switch while an answer streams leaves the running turn on its model, the
   await settleUntil(() => model.held && ui.backend.lastFrame.includes('Started'));
   expect(model.requests).toHaveLength(1);
   await command(ui, '/model deep');
-  await noteOnce(ui, 'model: deep');
+  await noteOnce(ui, 'model: big-model · deep');
   expect(model.requests[0]?.model).toBe('default-model');
   model.release();
   await settleUntil(() => ui.backend.lastFrame.includes('Started and finished.'));
@@ -367,6 +372,7 @@ test('the model picker follows the model pick with the effort panel, and both no
   model.script([{ text: 'one' }]);
   const ui = await boot(model);
   await openModelPanel(ui);
+  await press(ui, { name: 'down' }); // the group header
   await press(ui, { name: 'down' }); // small-model · fast
   await press(ui, { name: 'down' }); // big-model · deep
   await press(ui, { name: 'down' }); // default-model (the first model)
@@ -422,7 +428,7 @@ test('a shape model with no default level is asked for its effort too', async ()
   await settle();
   await command(ui, '/model');
   await settleUntil(() => ui.backend.lastFrame.includes('Flow Assist · Model'));
-  for (let i = 0; i < 6; i++) await press(ui, { name: 'down' }); // …down to shape-model
+  for (let i = 0; i < 7; i++) await press(ui, { name: 'down' }); // past the group header, …down to shape-model
   await ui.press('return');
   await settleUntil(() => ui.backend.lastFrame.includes('Flow Assist · Effort'));
   expect(panelPairs(ui)).toEqual([
