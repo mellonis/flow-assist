@@ -89,7 +89,7 @@ assistant may set or save".
           "name": "RWB LLM",                   // what the UI calls it — the id when unset
           "baseUrl": "https://llm.example.com/api/v1",
           "tokenEnv": "RWB_LLM_TOKEN",
-          "base": { "reasoning": "toggle", "maxThinkingChars": 32000 },
+          "base": { "reasoning": "toggle", "maxThinkingChars": 32000, "input": ["text", "image"] },
           "models": {
             "coder":      { "role": "default", "name": "Coder", "contextWindow": 512000 },
             "coder-mini": { "role": "fast", "contextWindow": 262144 }

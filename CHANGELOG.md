@@ -34,6 +34,11 @@ What each version of flow-assist brought, newest first. The version is the one i
   from everything it reads, so a second endpoint's token never rides an output in
   clear.
 
+- **A provider's `base` carries `input` too.** The images ladder already read it
+  (the model entry's own `input` winning); the schema now keeps the field instead of
+  stripping it, so a catalogue that shares its modalities writes them once —
+  `base: { "input": ["text", "image"] }` — and the exception overrides per model.
+
 - **The daemon answers which keys its running face acts on.** The socket wire's `hello`
   reply now carries `keys` beside its flip mark: every action the host and its plugins
   bind, to the binding ids your config resolves it to — the map this run resolved at

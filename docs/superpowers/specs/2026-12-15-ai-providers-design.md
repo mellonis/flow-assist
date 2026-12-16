@@ -242,16 +242,17 @@ started by the model can never move itself to another provider.
 - **A provider's `base` fields are what its models inherit.** Every catalogue
   lookup climbs one ladder — the model entry's own field, else the provider's
   `base` field, else the global `ai.*` key, else the built-in default — and
-  `modelWindow`, `answerCeiling`, `thinkingCapFor` and `thinking.ts`'s
-  reasoning/effort all read it. The global level already exists
-  (`ai.contextWindow`, `ai.maxTokens`), so the chain completes without a
-  global base. `role` and `name` never inherit — they are identity, not
-  metadata. The base is a SIBLING of `models`, never a member of it: a
-  `__base__`-style key inside the record would be a reserved name the refs,
-  the picker and the discovery all had to special-case — the one pattern this
-  design removed everywhere else.
-- **`input` gates images per model.** An entry may name its modalities
-  (`input: ["text", "image"]`); unset reads as both — today's behavior, where
+  `modelWindow`, `answerCeiling`, `thinkingCapFor`, `thinking.ts`'s
+  reasoning/effort and `images.ts`'s `modelTakesImages` all read it. The global
+  level already exists (`ai.contextWindow`, `ai.maxTokens`), so the chain
+  completes without a global base. `role` and `name` never inherit — they are
+  identity, not metadata. The base is a SIBLING of `models`, never a member of
+  it: a `__base__`-style key inside the record would be a reserved name the
+  refs, the picker and the discovery all had to special-case — the one pattern
+  this design removed everywhere else.
+- **`input` gates images per model, through the ladder.** An entry or the
+  provider's `base` may name the modalities (`input: ["text", "image"]`) — the
+  entry's own winning; unset reads as both — today's behavior, where
   the API cannot be asked and images are on (`ai.images.enabled` stays the
   master off). The gate lives where the conversion already is
   (`images.ts`'s per-request ref → parts) and at the attach: a model without
