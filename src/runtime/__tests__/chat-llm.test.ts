@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ScriptedModel } from '../../__tests__/helpers/scripted';
+import { png } from '../../__tests__/helpers/image-fixtures';
 import { makeFactory } from '../../loader/plugin';
 import { assembleToolRegistry } from '../../loader/tools';
 import { createServices } from '../services';
@@ -51,6 +52,38 @@ test('a plugin that can ask passes its own confirmWrite, and a yes runs the writ
   await services.chatLLM([{ role: 'user', content: 'save it' }], { confirmWrite: (name) => { asked.push(name); return true; } });
   expect(asked).toEqual(['t:save']);
   expect(ran).toEqual(['save', 'read']);
+});
+
+// A nested run — the shape a plugin tool's `ctx.chatLLM` and a remote `host.chatLLM`
+// take — is held to the model it runs like the chat's own turn is: a tool's returned
+// images a text-only model cannot take are named in the result's text, never sent as
+// parts (no 400 from the provider).
+test('a nested run on a text-only model names the tool\'s images instead of sending them', async () => {
+  process.env.LLM_TOKEN = 'scripted';
+  const memory = { file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-chatllm-')), 'memory.json') };
+  const config: Record<string, unknown> = {
+    ai: {
+      providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default', input: ['text'] } } } },
+      toolLoading: 'all',
+    },
+    memory,
+  };
+  const plugins = [makeFactory({})('t', { aiTools: [
+    { type: 'function', function: { name: 't:shots', description: 'shots', parameters: { type: 'object', properties: {} } }, returnsImages: true,
+      run: async () => ({ text: 'Two shots', images: [{ bytes: png(8, 8, 1), name: 'a.png' }, { bytes: png(8, 8, 2), name: 'b.png' }] }) },
+  ] })];
+  const tools = assembleToolRegistry({ plugins, config, repo: { list: async () => [] } as never });
+  const services = createServices({ config, tools, onExit: () => {} });
+  const model = new ScriptedModel();
+  model.install();
+  model.script([{ tool: 't:shots', args: {} }], [{ text: 'Text only.' }]);
+  await services.chatLLM([{ role: 'user', content: 'show me' }], { model: 'scripted' });
+  const sent = model.requests[1] as unknown as { messages: { role: string; content: unknown }[] };
+  expect(sent.messages.find((m) => m.role === 'tool')!.content).toBe(
+    'OK: Two shots\n[image not sent: a.png — the model takes no images]\n[image not sent: b.png — the model takes no images]\n[call id: call_0]',
+  );
+  expect(JSON.stringify(model.requests)).not.toContain('image_url');
+  expect(JSON.stringify(model.requests)).not.toContain('base64');
 });
 
 // A caller that names a model (`opts.model`) runs that model's thinking cap, not the base
