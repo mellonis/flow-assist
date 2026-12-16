@@ -76,7 +76,7 @@ Expected: FAIL — `childOutcome` missing on the item, no resume line in the tex
 
 **Interfaces:**
 - Consumes: `InboxItem.childOutcome` (Task 1), `takeInbox(mode)` semantics.
-- Produces: the exemption rule — the else branch calls `this.takeInbox('turn')` instead of `'rows'` when `this.inbox.some((i) => !i.quiet && i.childOutcome === 'failed')` is true. No other branch changes.
+- Produces: the exemption rule — the else branch calls `this.takeInbox('turn')` instead of `'rows'` when the turn's own end is `failed` AND `this.inbox.some((i) => !i.quiet && i.childOutcome === 'failed')`. NOTHING else changes: the stopped-turn route (`:2569`, `stopped ? 'rows' : 'turn'`) stays; an `atLimit` end stays rows-only; a child's own `afterAnswer` (`ok ? 'turn' : 'rows'`) stays; `registry.park` stays rows-only.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -86,6 +86,11 @@ test('a parent turn ending failed still opens the follow-up when a child result 
   // at the parent's turn end the inbox lands AND a follow-up turn opens: the model's
   // next request (recorded by the scripted model) carries the framed child result.
 });
+test('a stopped parent turn keeps a waiting child failure rows-only', () => {
+  // the parent's turn is stopped (person) while a failed child result waits: rows land,
+  // no follow-up turn opens.
+});
+test('a turn ending at the limit keeps a waiting child failure rows-only', () => { /* atLimit route untouched */ });
 test('a quiet stopped row beside a failed one starts nothing by itself', () => {
   // person-stopped child row + failed child row in one landing: the follow-up message
   // is the FAILED item; the quiet row landed before it; exactly one follow-up turn.
@@ -106,30 +111,30 @@ test('a parked session lands a failed result rows-only', () => {
 
 - [ ] **Step 5: Commit** — `feat(children): a child's failure opens the parent's follow-up turn`
 
-### Task 3: A subtree pause journals every descendant and keeps them addressable
+### Task 3: A subtree pause journals every descendant (they stay live-asleep)
 
 **Files:**
 - Modify: `src/assistant/conversation.ts` (`stopSubtree` :960 and the paused unwind in `run`/`again`)
 - Test: `src/assistant/__tests__/child-stop.test.ts`
 
 **Interfaces:**
-- Consumes: `about()` journal routing, `release(EndedChild)`, `pausedBy`/`owed` bookkeeping.
-- Produces: every descendant that held a run state (working OR delayed/skipped) leaves, on the OWNER conversation's journal, one line `<grandchild> stopped with <parent> — partial kept: N chars` (no partial clause when none), and an `EndedChild` with `outcome: 'stopped'` in the owner's `endedChildren`.
+- Consumes: `about()` journal routing, `pausedBy`/`owed` bookkeeping.
+- Produces: every descendant that held a run state (working OR delayed/skipped) leaves, on the OWNER conversation's journal, one line `<grandchild> stopped with <parent> — partial kept: N chars` (no partial clause when none). NO `release`: descendants keep today's pause semantics — live, sleeping, addressable by label, in the saved session. (Design ruling: the issue's `endedChildren` clause is superseded by the core rule «stop pauses… every node sleeps… addressable».)
 
 - [ ] **Step 1: Write the failing test**
 
 ```ts
-test('stopping a parent journals each descendant and keeps them addressable', () => {
+test('stopping a parent journals each descendant; they stay addressable', () => {
   // parent -> child A (working, mid-turn) -> grandchildren A1 (working), A2 (delayed).
   // stop the parent by glyph: the owner journal gains one line per descendant naming it
-  // and its partial; endedChildren lists A, A1, A2 with outcome 'stopped'; a fresh
-  // /subagent list (Task 4's form) shows them as ended rows.
+  // and its partial; A, A1, A2 are STILL live sleeping children (tell/close by label
+  // resolve; the saved session keeps them); their own sub-journals carry their end rows.
 });
 ```
 
 - [ ] **Step 2: Run to verify it fails** — `bun test src/assistant/__tests__/child-stop.test.ts` — FAIL (one tree-wide line; grandchildren missing).
 
-- [ ] **Step 3: Implement** — route the per-descendant stop line through the owner's journal (`about` with the owner as the route, or the `journalLine` path `startChild` already uses); ensure `release` fires for every descendant that aborts (working, delayed, skipped), not only those whose run unwound on its own.
+- [ ] **Step 3: Implement** — route the per-descendant stop line through the owner's journal (`about` with the owner as the route, or the `journalLine` path `startChild` already uses); make sure EVERY descendant that aborts (working, delayed, skipped) writes its own line — the `skipped` unwind included. Do not call `release` on any paused descendant.
 
 - [ ] **Step 4: Run to verify it passes** — PASS; `bun test src/assistant/__tests__/child-stop.test.ts src/assistant/__tests__/conversation.test.ts` all green.
 
@@ -144,7 +149,7 @@ test('stopping a parent journals each descendant and keeps them addressable', ()
 
 **Interfaces:**
 - Consumes: `RunningChild` (`status`, `answered`, `failed?`), `EndedChild`.
-- Produces: `subagentListing(running, ended, now?, opts?: { all?: boolean }): string` — default collapsed; `ListLine` gains `all?: boolean` for `{ kind: 'list', all?: true }`; `RunningChild.failed?`/`TreeNode.failed?` declared (Task 6 sets them). A child with `failed` reads `failed` as its state word and is never resting.
+- Produces: `subagentListing(running, ended, now?, opts?: { all?: boolean; forModel?: boolean }): string` — default collapsed; the collapsed line's route hint follows the audience: the person's reads `◦ N children resting — list all to show them`, the model's (`forModel: true`, set by the op) reads `◦ N children resting (tell and close still reach them by label)` — it never names a route the model cannot take. `ListLine` gains `all?: boolean` for `{ kind: 'list', all?: true }`; `RunningChild.failed?`/`TreeNode.failed?` declared (Task 6 sets them). A child with `failed` reads `failed` as its state word and is never resting.
 
 - [ ] **Step 1: Write the failing tests** (pure functions, no rig)
 
@@ -157,6 +162,10 @@ test('an unread answered child stays visible', () => { /* idle + answered:false 
 test('list all shows every row and no summary line', () => { /* opts { all: true } */ });
 test('no resting children -> no summary line in either form', () => { /* empty-set guard, both forms */ });
 test('parse: bare /subagent lists collapsed; /subagent list all sets all', () => { /* parseSubagentLine */ });
+test('the collapsed line follows the audience: the person names list all, the model names label reach', () => {
+  // forModel: true -> `◦ N children resting (tell and close still reach them by label)`;
+  // default -> `◦ N children resting — list all to show them`.
+});
 test('a hidden resting child stays reachable by label', () => {
   // tellTargetIndex resolves a LABEL hit against `running` regardless of the collapsed
   // listing's rows; a number resolves only among the listed rows (nthWithLabel).
@@ -203,7 +212,7 @@ test('a hidden resting child stays reachable by label', () => {
 
 **Interfaces:**
 - Consumes: the `run` postlude (`goesOn && !paused`), `TreeNode` → panel/listing rows.
-- Produces: `RunningChild.failed?: true` set when a child's run ends `failed` and the child stays; `TreeNode.failed?` carries it; both listings show `failed` as the state word; `start` with a label matching a live failed child refuses: `«<label>» holds a failed child — tell <target> continue to resume, or close it first` (target as the listing shows it). `uniqueLabel` suffixing stays for every other collision. Failed children are never resting (Task 4) — this mark is why.
+- Produces: `RunningChild.failed?: true` set when a child's run ends `failed` and the child stays (cleared when a later turn answers — the label frees; set again by a later failure); `TreeNode.failed?` carries it; both listings show `failed` as the state word; `start` with a label matching a live failed child refuses: `«<label>» holds a failed child — tell <target> continue to resume, or close it first` (target as the listing shows it). `uniqueLabel` suffixing stays for every other collision. Failed children are never resting (Task 4) — this mark is why.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -222,7 +231,7 @@ test('start on a sleeping-answered child\'s label still suffixes -2', () => { /*
 
 - [ ] **Step 3: Implement** — the mark in the postlude; carry through `TreeNode` (tree building in `conversation.ts`'s `tree()`); the refusal at `begin` before `subagentLabel` is consulted (check the live tree's failed children first); the state word in both row builders.
 
-- [ ] **Step 4: A failed child's close hands over its last words** — the `close` verb's end line for a failed child appends `lastAnswerOf(child)` when the child ever said anything (the failure text itself was already delivered at the failed end). Test: closing a failed child that produced a partial says the partial; closing one that never said anything stays one line.
+- [ ] **Step 4: A failed child's close hands over its last words** — the close verb's RESULT TEXT carries one line `«<label>» closed — last said: <lastAnswerOf, one line>` for a failed child that ever said anything (in the op's return to the model and in the person's toast alike); a failed child that never said anything closes with today's one line. Test: both shapes.
 
 - [ ] **Step 5: Run to verify they pass** — PASS.
 

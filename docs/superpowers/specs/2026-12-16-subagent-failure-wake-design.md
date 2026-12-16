@@ -81,13 +81,18 @@ Today a child's result reaches the parent through `handTo` (`conversation.ts`) �
 `deliver({ kind: 'result', quiet: outcome === 'stopped' })` → `takeInbox()`. The gap:
 the turn-end else branch (`:2578`) lands the inbox rows-only after a failed/stopped/
 limit turn — a rule written for the parent's own failure, which eats a child's failure
-arriving at the same boundary. `registry.ts:460` lands parked sessions rows-only the
-same way.
+arriving at the same boundary.
 
-- The turn-end else branch reads the inbox before choosing: if a non-quiet
-  `kind: 'result'` item with `outcome: 'failed'` waits, it takes `'turn'` instead of
-  `'rows'`. The exemption is the ITEM's, not the turn's: the parent's own failure still
-  adds nothing, and a quiet stopped row beside the failure still starts nothing.
+- **Scope of the exemption (ruling):** the turn-end else branch takes `'turn'` over
+  `'rows'` ONLY when the parent's own turn ended `failed` (not stopped, not
+  `atLimit`) and a non-quiet `kind: 'result'` item with `outcome: 'failed'` waits.
+  A stopped turn keeps rows-only — the person just stopped the work and asked for no
+  more; an `atLimit` turn keeps rows-only — the limit's `⏎ continue` is the person's
+  route and the bound stays theirs; a child's own turn end (`afterAnswer`,
+  `ok ? 'turn' : 'rows'`) keeps today's shape — a child never self-resumes on its
+  own failure, and a grandchild's failure surfaces when its parent is woken (the
+  parent's own failure already reached the session model, which can `tell` it);
+  `registry.park` stays rows-only (a parked conversation wakes for nothing).
 - `handTo` marks the delivered item with the child's `outcome` (an optional field on
   the existing `InboxItem` — the only shape change, host-internal). The mark rides with
   the item so `takeInbox` never re-derives it from the text.
@@ -101,18 +106,26 @@ same way.
 
 ### 2. Subtree pause reports every child it stops (issue ask 4)
 
-`stopSubtree` (`conversation.ts:960`) recurses; each descendant whose run unwinds
-produces the paused row already. The gaps are the descendants whose run never unwinds
-into a row (waiting on a slot or a delay, `skipped` paths) and the single tree-wide
-line. The wave gives every descendant that held a run state its own journal row —
-`<grandchild> stopped with <parent> — partial kept: N chars` where a partial exists —
-and lands each in `endedChildren` via `release({ outcome: 'stopped' })`, so the parent
-model's next `list` sees them and can restart them by name.
+**Ruling (from the core rule «stop pauses… every node sleeps with what it had said,
+addressable»):** a paused descendant keeps today's pause semantics — it stays a live
+sleeping node of its own parent, addressable by label, its queue kept for the next
+wake. It is NOT released into `endedChildren` (a release would unaddress it, drop it
+from the saved session and orphan the object). The wave's addition is the
+ACCOUNTING: every descendant that held a run state (working OR delayed/skipped)
+leaves, on the OWNER conversation's journal, one line —
+`<grandchild> stopped with <parent> — partial kept: N chars` (no partial clause when
+none) — and its own sub-journal end row as today. The model reaches a lost
+grandchild through its parent (`tell <parent-label> continue`), whose wake resumes
+the subtree's work; a grandchild whose parent closed is `stopChildren`'s today
+behavior, unchanged (a close is an end, not a pause).
 
 ### 3. The listing hides resting children (issue ask 1)
 
-Resting = `status === 'idle'` AND its answer read (`answered`). An unread `answered`
-child is news and stays visible.
+Resting = `status === 'idle'` AND its answer read. **Ruling on "read":** a first-turn
+result never sets an answer-pending mark, so "read" is not implementable as stated;
+the collapsed set is `idle` children whose LAST turn end was an answer. A failed
+child (last turn end failed — see §4) is never resting. An unread `answered` child
+is news and stays visible today's way.
 
 - `subagentListing(running, ended, now, opts?: { all?: boolean })`: default collapses
   resting rows into one line — `◦ N children resting — list all to show them` — and
@@ -120,23 +133,39 @@ child is news and stays visible.
   `all: true` draws every row.
 - `/subagent list all` — `parseSubagentLine` gains the `all` argument for `list`; bare
   `/subagent` (the common glance) collapses.
-- The model's `op: 'list'` sends the collapsed default plus the count; the failed
-  not-closed child is never resting (its answer was never read) — it always shows.
+- The model's `op: 'list'` sends the collapsed default plus the count. **Ruling:** the
+  model gets NO expand argument — the collapsed line never names a route the model
+  cannot take; it states the reach that survives: `◦ N children resting (tell and
+  close still reach them by label)`. The PERSON's line names `list all`.
 - The work panel (J) maps `TreeNode`s into `WorkSub` rows: same collapse, an `a` key
   toggles show-resting within the panel (keyActions vocabulary; the hint row names it).
+  `agentsPanelRows` serves the J panel and `/status` alike — one collapse for both
+  surfaces, the toggle among the panel's keys. **Ruling:** a hidden resting row's
+  row-anchored acts (stop, watch) wait until shown — the hide is deliberate; the
+  label routes of `/subagent` still reach it.
 - Numbering counts LISTED rows only: a hidden resting child is reachable by label, not
   by number, until shown.
 
 ### 4. Wake-first, restart-second (issue ask 3)
 
+**Ruling on the failed predicate:** `failed` = the child's LAST turn end was failed —
+a flag set when a run ends `failed` and the child stays, cleared when a later turn
+answers (the resume answered; the label frees), set again by a later failure. The
+first-turn case is covered (a failed first run sets it). A `close` removes the child;
+nothing sticky survives it.
+
 - `start` with a label held by a live failed-not-closed child refuses instead of
   suffixing: `«<label>» holds a failed child — tell <target> continue to resume, or
   close it first`. The refusal names the target the way the listing shows it. The
   `uniqueLabel` suffixing stays for every other collision (a sleeping-but-answered or
-  working child of the same label keeps today's behavior).
-- `close` on a failed child ends it as today; its end line hands the parent what the
-  child last said (`lastAnswerOf`) when anything exists — the failure text itself was
-  already delivered at the failed end.
+  working child of the same label keeps today's behavior), and the refusal LIFTS once
+  a resume answers.
+- `close` on a failed child ends it as today; **Ruling:** the close's own result text
+  carries what the child last said — one line (`<label> closed — last said: …`) in the
+  op's return to the model and in the person's toast alike, failed children only, only
+  when anything exists; the journal end line and the inbox stay as today. A subtree
+  CLOSE's descendants are cleared by `stopChildren` as today — a close is an end, not
+  a pause; goal 2's accounting covers pauses.
 
 ### 5. Spec, docs, tool description
 
