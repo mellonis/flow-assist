@@ -52,8 +52,8 @@ import { readJournal, type JournalEvent } from '../assistant/journal.js';
 import { journalPath, subJournalPath } from '../assistant/session-paths.js';
 import type { ViewRenderers } from '../assistant/views.js';
 import { jobConsoleData } from '../assistant/console-view.js';
-import { modelChoice, modelRows } from '../assistant/model-roles.js';
-import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortLevel } from '../assistant/thinking.js';
+import { modelChoice, modelPanelRows, modelRows } from '../assistant/model-roles.js';
+import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortLevel, effortPanelRows } from '../assistant/thinking.js';
 import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedSkill, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PluginListOutcome, PluginRemoveOutcome, PluginTrustOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import type { FactRow } from '../assistant/memory-store.js';
 import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
@@ -2220,6 +2220,12 @@ export class LocalBrainClient implements BrainClient {
       ...(c.model !== undefined ? { modelSet: c.model } : {}),
       ...(() => { const level = effortLevel(c.deps.config().ai, c.effectiveModel(), c.effort); return level !== undefined ? { effort: level } : {}; })(),
       ...(c.effort !== undefined ? { effortSet: c.effort } : {}),
+      // The command panels the conversation's own vocabulary fills — the same rows the
+      // TUI's panels draw (`modelPanelRows`/`effortPanelRows`), the web's pickers with
+      // them. The effort panel is ABSENT for a model that declares no thinking shape:
+      // the client answers the host's own sentence instead of drawing an empty list.
+      modelPanel: modelPanelRows(c.deps.config().ai, c.providerOf(), c.model),
+      ...(() => { const rows = effortPanelRows(c.deps.config().ai, c.effectiveModel(), c.effort); return rows ? { effortPanel: rows } : {}; })(),
       summary: c.summary,
       usage: c.usage,
       segmentStartedAt: c.segmentStartedAt,

@@ -5,7 +5,8 @@
 // tool ask for a ROLE, so a file that travels between machines names `fast` and the
 // machine says what that runs on WITHIN the provider the conversation is scoped to
 // (ask-children-spec.md (models)). Pure: `config.ai` in, values out.
-import { DEFAULT_CONTEXT_WINDOW } from './context-meter.js';
+import { DEFAULT_CONTEXT_WINDOW, short } from './context-meter.js';
+import type { PanelRow } from './command-panel.js';
 
 const name = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 // A window as configured: a whole positive number, or no value at all. A fraction, a
@@ -281,4 +282,39 @@ export function entryField(ai: unknown, ref: string | undefined, field: string):
 // catalogue leaf. Pure: `config.ai` in, a rung out.
 export function ladderSource(ai: unknown, ref: string | undefined, field: string): CatalogRung {
   return entryField(ai, ref, field).rung;
+}
+
+// The bare `/model` panel's rows: the reset first, then per provider — the marked-default
+// one first, the rest in key order — a dim group header followed by that provider's
+// models as `modelRows` types them for the scope (the scope's own as bare ids, the other
+// providers' as refs). The mark is the choice the session names (`modelSet`): the reset
+// row while it names no model of its own. A provider with an empty catalogue still shows
+// its header. Pure: `config.ai` in, panel rows out. The TUI's panel and the daemon's
+// wire draw (`modelPanel`) share this one builder.
+export function modelPanelRows(ai: unknown, scope: string | undefined, modelSet: string | null | undefined): PanelRow[] {
+  const set = modelSet ?? null;
+  const rows = modelRows(ai, scope);
+  const reset = rows[0];
+  if (!reset) return [];
+  const panel: PanelRow[] = [{
+    id: reset.name,
+    text: reset.label,
+    ...(reset.window ? { detail: short(reset.window) } : {}),
+    ...(reset.model === set ? { tone: 'ok' as const } : {}),
+  }];
+  const ids = Object.keys(providersOf(ai));
+  const defaultId = markedDefaultId(ai);
+  for (const pid of defaultId ? [defaultId, ...ids.filter((id) => id !== defaultId)] : ids) {
+    const provider = providerNameOf(ai, pid);
+    panel.push({ id: `group:${pid}`, text: pid === defaultId ? `${provider} · default` : provider, kind: 'group' });
+    for (const r of rows.filter((row) => row.provider === pid)) {
+      panel.push({
+        id: r.name,
+        text: r.label,
+        ...(r.window ? { detail: short(r.window) } : {}),
+        ...(r.model === set ? { tone: 'ok' as const } : {}),
+      });
+    }
+  }
+  return panel;
 }

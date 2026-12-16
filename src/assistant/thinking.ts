@@ -17,6 +17,7 @@
 // the provider's own default speaks.
 
 import { entryField } from './model-roles.js';
+import type { PanelRow } from './command-panel.js';
 
 export type ThinkingShape = 'effort' | 'toggle';
 
@@ -78,4 +79,31 @@ export function effortLevel(ai: unknown, model: string | undefined, override: st
 export function thinkingBody(t: Thinking): Record<string, unknown> {
   if (!t) return {};
   return t.shape === 'effort' ? { reasoning_effort: t.level } : { chat_template_kwargs: { enable_thinking: t.on } };
+}
+
+// The request field a thinking level sends, said beside the row that names it (the one
+// field per shape). `level` none is the model's own default; a level named nowhere sends
+// no field, and says no detail.
+export function effortField(ai: unknown, model: string | undefined, level: string | undefined): string | undefined {
+  const body = thinkingBody(thinkingOf(ai, model, level));
+  if ('reasoning_effort' in body) return `reasoning_effort: ${String(body.reasoning_effort)}`;
+  const kwargs = body.chat_template_kwargs as { enable_thinking?: unknown } | undefined;
+  return kwargs && 'enable_thinking' in kwargs ? `enable_thinking: ${String(kwargs.enable_thinking)}` : undefined;
+}
+
+// The bare `/effort` panel's rows — the reset (the model's own) first, then the shape's
+// levels, the session's choice marked (`effortSet`). A model that declares no thinking
+// shape names no rows: null — the client answers the host's own sentence instead of
+// drawing an empty list. Pure: `config.ai` in, panel rows out. The TUI's panel and the
+// daemon's wire draw (`effortPanel`) share this one builder.
+export function effortPanelRows(ai: unknown, model: string | undefined, effortSet: string | null | undefined): PanelRow[] | null {
+  const levels = effortChoices(ai, model);
+  if (!levels) return null;
+  const at = effortSet ?? EFFORT_RESET;
+  return [
+    // A default on a model that names no level sends no thinking field at all — the row
+    // says so, and keeps the mark visible.
+    { id: EFFORT_RESET, text: `${EFFORT_RESET} (the model's own)`, detail: effortField(ai, model, undefined) ?? 'no thinking field', tone: at === EFFORT_RESET ? 'ok' : undefined },
+    ...levels.map((level): PanelRow => ({ id: level, text: level, detail: effortField(ai, model, level), tone: at === level ? 'ok' : undefined })),
+  ];
 }

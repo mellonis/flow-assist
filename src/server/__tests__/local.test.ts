@@ -1649,3 +1649,37 @@ test('a held plugin note follows a /clear carry across the closed conversation',
   const made = await client.newSession({ carryFrom: id });
   expect(client.draw(made.id).messages.map((r) => String(r.content ?? ''))).toContain('[mcp] the server is back');
 });
+
+test('the draw carries the model and effort panels — the TUI\u2019s rows, both providers', async () => {
+  const model = new ScriptedModel();
+  const { client, id } = clientOn(model, { ai: { providers: {
+    RWB: {
+      default: true,
+      models: {
+        'coder-medium': { role: 'default', contextWindow: 512_000 },
+        'coder-mini': { role: 'fast', contextWindow: 262_144, reasoning: 'toggle', effort: 'on' },
+      },
+    },
+    RWB2: { wire: 'openai', models: { 'glm5.3': { contextWindow: 1_048_576 } } },
+  } } });
+  // The model panel: the reset first, then per provider — the scoped (default) one
+  // first with its catalogue as bare ids, the other's as refs — a group header before
+  // each, the cells the TUI's panel draws.
+  expect(client.draw(id).modelPanel?.map((r) => r.id)).toEqual([
+    'default', 'group:RWB', 'coder-medium', 'coder-mini', 'group:RWB2', 'RWB2/glm5.3',
+  ]);
+  expect(client.draw(id).modelPanel?.[0]).toMatchObject({ text: 'default (coder-medium · RWB)', detail: '512k', tone: 'ok' });
+  expect(client.draw(id).modelPanel?.find((r) => r.id === 'coder-medium')?.detail).toBe('512k');
+  expect(client.draw(id).modelPanel?.find((r) => r.id === 'group:RWB2')).toMatchObject({ text: 'RWB2', kind: 'group' });
+  // The conversation runs the first model — no thinking shape, so no effort panel:
+  // the client answers the host's own sentence instead of drawing an empty list.
+  expect(client.draw(id).effortPanel).toBeUndefined();
+  // A shaped model's panel: the reset (the model's own) and its shape's levels, the
+  // session's choice marked.
+  expect(await client.setModel(id, 'coder-mini')).toEqual({ ok: true });
+  expect(client.draw(id).effortPanel?.map((r) => r.id)).toEqual(['default', 'off', 'on']);
+  expect(client.draw(id).effortPanel?.[0]).toMatchObject({ text: "default (the model's own)" });
+  expect(client.draw(id).effortPanel?.find((r) => r.id === 'on')).toMatchObject({ tone: undefined });
+  expect(await client.setEffort(id, 'on')).toEqual({ ok: true });
+  expect(client.draw(id).effortPanel?.find((r) => r.id === 'on')?.tone).toBe('ok');
+});

@@ -85,8 +85,8 @@ import { resolveAgent, type FoundAgent } from '../assistant/agent-find.js';
 import { parseAgentArgs } from '../assistant/agent-args.js';
 import { absentGroupsNote, agentAutoMode, askBlockedBy, agentRef, agentToolGroups, maxAutoOf } from '../assistant/agent-start.js';
 import { fillPrompt } from '../assistant/agent-file.js';
-import { baseModel, markedDefaultId, modelChoice, modelRows, providerNameOf, providersOf, roleStart } from '../assistant/model-roles.js';
-import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, thinkingBody, thinkingOf } from '../assistant/thinking.js';
+import { baseModel, markedDefaultId, modelChoice, modelPanelRows, modelRows, providerNameOf, providersOf, roleStart } from '../assistant/model-roles.js';
+import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortField, effortPanelRows, thinkingBody, thinkingOf } from '../assistant/thinking.js';
 import { preloadNote, preloadSkills, withPreload } from '../assistant/agent-skills.js';
 import { agentChanged, agentTrusted, agentTrustRequest, recordAgentStart, recordRefusedNote, recordSkillLoad, skillChanged, skillTrusted, type AgentStanding } from '../assistant/agent-trust.js';
 import { resolveSkill, type FoundSkill } from '../assistant/skill-find.js';
@@ -129,49 +129,11 @@ function modelMark(ai: unknown, model: string | undefined, effort: string | unde
   return model ? (word ? `${model} · ${word}` : model) : model;
 }
 
-// The request field a thinking level sends, said beside the row that names it
-// (src/assistant/thinking.ts's one field per shape). `level` none is the model's own
-// default; a level named nowhere sends no field, and says no detail.
-function effortField(ai: unknown, model: string | undefined, level: string | undefined): string | undefined {
-  const body = thinkingBody(thinkingOf(ai, model, level));
-  if ('reasoning_effort' in body) return `reasoning_effort: ${String(body.reasoning_effort)}`;
-  const kwargs = body.chat_template_kwargs as { enable_thinking?: unknown } | undefined;
-  return kwargs && 'enable_thinking' in kwargs ? `enable_thinking: ${String(kwargs.enable_thinking)}` : undefined;
-}
+// The request field a thinking level sends lives with the thinking vocabulary
+// (`thinking.ts`'s `effortField`) — the daemon's wire draw shares it.
 
-// The bare `/model` panel's rows: the reset first, then per provider — the marked-default
-// one first, the rest in key order — a dim group header followed by that provider's
-// models as `modelRows` types them for the scope (the scope's own as bare ids, the other
-// providers' as refs). The mark is the choice the session names (`modelSet`): the reset
-// row while it names no model of its own. A provider with an empty catalogue still shows
-// its header. Pure: `config.ai` in, panel rows out.
-export function modelPanelRows(ai: unknown, scope: string | undefined, modelSet: string | null | undefined): PanelRow[] {
-  const set = modelSet ?? null;
-  const rows = modelRows(ai, scope);
-  const reset = rows[0];
-  if (!reset) return [];
-  const panel: PanelRow[] = [{
-    id: reset.name,
-    text: reset.label,
-    ...(reset.window ? { detail: short(reset.window) } : {}),
-    ...(reset.model === set ? { tone: 'ok' as const } : {}),
-  }];
-  const ids = Object.keys(providersOf(ai));
-  const defaultId = markedDefaultId(ai);
-  for (const pid of defaultId ? [defaultId, ...ids.filter((id) => id !== defaultId)] : ids) {
-    const provider = providerNameOf(ai, pid);
-    panel.push({ id: `group:${pid}`, text: pid === defaultId ? `${provider} · default` : provider, kind: 'group' });
-    for (const r of rows.filter((row) => row.provider === pid)) {
-      panel.push({
-        id: r.name,
-        text: r.label,
-        ...(r.window ? { detail: short(r.window) } : {}),
-        ...(r.model === set ? { tone: 'ok' as const } : {}),
-      });
-    }
-  }
-  return panel;
-}
+// The bare `/model` panel's rows live with the model vocabulary they draw
+// (`model-roles.ts`'s `modelPanelRows`) — the daemon's wire draw shares the builder.
 
 // What ⏎ on the empty field sends after a turn stopped at a turn limit
 // (`ai.maxRounds`, `ai.maxTurnTokens`).
@@ -3402,21 +3364,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // level being named: a shape model that names no level is exactly when
                 // the question matters.
                 const question = (model = snap.model): PanelSpec | null => {
-                  const levels = effortChoices(ai, model);
-                  if (!levels) return null;
+                  const rows = effortPanelRows(ai, model, snap.effortSet ?? null);
+                  if (!rows) return null;
                   return {
                     title: 'Effort',
-                    rows: (): PanelRow[] => {
-                      // The mark is the choice the SESSION names (`effortSet`) — absent is
-                      // the model's own; body text may show the effective level.
-                      const at = snap.effortSet ?? EFFORT_RESET;
-                      return [
-                        // A default on a model that names no level sends no thinking
-                        // field at all — the row says so, and keeps the mark visible.
-                        { id: EFFORT_RESET, text: `${EFFORT_RESET} (the model's own)`, detail: effortField(ai, model, undefined) ?? 'no thinking field', tone: at === EFFORT_RESET ? 'ok' : undefined },
-                        ...levels.map((level): PanelRow => ({ id: level, text: level, detail: effortField(ai, model, level), tone: at === level ? 'ok' : undefined })),
-                      ];
-                    },
+                    rows: (): PanelRow[] => rows,
                     keys: [{ key: 'return', label: 'use', run: (id) => { if (id !== null && setEffort(id)) setPanel(null); return undefined; } }],
                   };
                 };

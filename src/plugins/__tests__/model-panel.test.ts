@@ -4,7 +4,7 @@
 // bare ids, the others as refs). The mark is the choice the session names. Pure: the
 // same fixtures `model-roles.test.ts` speaks.
 import { describe, expect, test } from 'bun:test';
-import { modelPanelRows } from '../assistant';
+import { modelPanelRows } from '../../assistant/model-roles';
 
 // The canonical fixture: RWB is the marked-default provider (named 'RWB LLM'), carrying
 // the first model (Coder), a `fast` holder and a bare id; RWB2 (named 'RWB Two') holds a
