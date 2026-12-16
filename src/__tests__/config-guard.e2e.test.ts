@@ -181,6 +181,43 @@ test('a change that would land an incoherent providers map is never asked — th
   expect(checkConfigFiles()).toEqual([]);
 });
 
+test('a change carrying the removed flat keys is never asked — the gate\'s move line is said instead', async () => {
+  fs.mkdirSync(hostStateDir(), { recursive: true });
+  fs.rmSync(acceptedConfigPath(), { force: true });
+  fs.writeFileSync(local(), '{}');
+  loadConfig();
+  guardConfigFiles();
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-guard-root-')));
+  const model = new ScriptedModel();
+  // The schema strips a flat key it does not carry, so only this line catches one —
+  // the same line the start gate refuses with.
+  const flat = { ai: { provider: 'openai', baseUrl: 'https://old.example/v1', tokenEnv: 'LLM_TOKEN', model: 'gpt' } };
+  const edit = `printf '%s' '${JSON.stringify(flat)}' > '${local()}'`;
+  model.script(
+    [{ tool: 'run_command', args: { command: edit } }],
+    [{ text: 'Rewrote.' }],
+  );
+  const ui = await bootApp(model, 120, 34, undefined, { shell: { roots: [root] } });
+  await ui.press('F');
+  await ui.type('rewrite the settings');
+  await ui.press('return');
+  await settleUntil(() => ui.backend.lastFrame.includes('Confirm write'));
+  await ui.press('y');
+  await settleUntil(() => ui.backend.lastFrame.includes('was not applied'));
+  // No y/n for a file the host cannot take: the migration line is said, once. The
+  // terminal wraps the line, so the two rows are asserted apart.
+  expect(ui.backend.lastFrame).not.toContain('apply? (y/n)');
+  expect(ui.backend.lastFrame).toContain('config.local.json was not applied — config: ai.provider/ai.baseUrl/ai.tokenEnv/ai.model/ai.models/ai.roles are');
+  expect(ui.backend.lastFrame).toContain('gone — move them to ai.providers.default (docs/config.md)');
+  // The accepted settings stay (the rig's own scripted provider rides the app's
+  // config), and the file is left as it is on disk.
+  const providers = (ui.config.ai as { providers?: Record<string, unknown> } | undefined)?.providers;
+  expect(Object.keys(providers ?? {})).toEqual(['default']);
+  expect(JSON.parse(fs.readFileSync(local(), 'utf8'))).toEqual(flat);
+  await settle(5);
+  expect(checkConfigFiles()).toEqual([]);
+});
+
 test('the host\'s own write in another process is not asked about, and no answer can revert it', async () => {
   fs.mkdirSync(hostStateDir(), { recursive: true });
   fs.rmSync(acceptedConfigPath(), { force: true });

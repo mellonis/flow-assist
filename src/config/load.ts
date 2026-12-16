@@ -623,11 +623,15 @@ function aiSubtreeRefusal(issue: { path: PropertyKey[]; message: string; code: s
 // the write. A single-key write is checked against its own node first; this is the part
 // that single key cannot see — the invariants over `ai.providers` as a whole (one
 // `default: true`, one role carrier each), which a set or an unset of one leaf completes
-// or breaks. Returns the first issue's refusal, or null when the subtree holds.
+// or breaks. The removed flat keys are checked here too: the schema STRIPS a key it does
+// not carry, so a parse reads one as absent, and the gate's move line is the whole
+// migration message wherever the subtree is checked — the start gate and this check alike.
+// Returns the first issue's refusal, or null when the subtree holds.
 export function aiSubtreeCheck(post: Record<string, unknown>): string | null {
-  const res = hostConfigSchema.shape.ai.safeParse(getDeep(post, 'ai'));
-  if (res.success) return null;
-  return aiSubtreeRefusal(res.error.issues[0]!);
+  const ai = getDeep(post, 'ai');
+  const res = hostConfigSchema.shape.ai.safeParse(ai);
+  if (!res.success) return aiSubtreeRefusal(res.error.issues[0]!);
+  return flatAiKeysLine(ai);
 }
 
 // What the files and the session would hold once `content` landed in `file`: the merged
@@ -1103,6 +1107,17 @@ export function saveConfigUnset(key: string, filePath: string = configLocalWrite
   }
 }
 
+// The flat keys the providers shape replaced, and the one line that names them wherever
+// a whole `ai` subtree is checked — the start gate (`configWarnings`) and the settings
+// guard's subtree check (`aiSubtreeCheck`) alike. The schema strips a key it does not
+// carry, so the line is its own check, never the parse's.
+const AI_FLAT_KEYS = ['provider', 'baseUrl', 'tokenEnv', 'model', 'models', 'roles'];
+
+function flatAiKeysLine(ai: unknown): string | null {
+  if (!isPlain(ai) || !AI_FLAT_KEYS.some((k) => k in ai)) return null;
+  return `config: ${AI_FLAT_KEYS.map((k) => `ai.${k}`).join('/')} are gone — move them to ai.providers.default (docs/config.md)`;
+}
+
 // The start gate: refusal lines only — what keeps chat/prompt from starting (`main`'s
 // `gateLlmConfig`). Three layers, in the order they are said: (1) the loaded config
 // fails the host schema — all base fields are optional, so this catches a malformed
@@ -1133,12 +1148,11 @@ export function configWarnings(config: Record<string, unknown>): string[] {
   // the schema carries, and a parse reads it as absent: a file that holds one starts on
   // the no-provider floor, and this line is the whole migration message — the keys, and
   // where they go (`ai.model`'s id becomes the `role: 'default'` entry of
-  // `ai.providers.default`).
-  const FLAT_KEYS = ['provider', 'baseUrl', 'tokenEnv', 'model', 'models', 'roles'];
+  // `ai.providers.default`). The settings guard's subtree check refuses with the same
+  // line (`aiSubtreeCheck`): one refusal per shape violation, everywhere.
   const ai = isPlain(config.ai) ? config.ai : {};
-  if (FLAT_KEYS.some((k) => k in ai)) {
-    out.push('config: ai.provider/ai.baseUrl/ai.tokenEnv/ai.model/ai.models/ai.roles are gone — move them to ai.providers.default (docs/config.md)');
-  }
+  const flat = flatAiKeysLine(ai);
+  if (flat) out.push(flat);
   // The default tier: resolved as every caller resolves it (`llmOpts` — with an
   // `anthropic` wire the base URL and the token variable have defaults of their own).
   // No providers at all resolves to the same line, naming ai.providers.default.

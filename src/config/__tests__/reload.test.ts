@@ -49,22 +49,22 @@ test('a file that parses to something other than an object refuses the reload to
 
 test('a reload that applies is recorded as accepted only after the apply succeeds', () => {
   arm();
-  const running: Record<string, unknown> = { ai: { model: 'old' } };
-  external(local(), JSON.stringify({ ai: { model: 'new' } }));
+  const running: Record<string, unknown> = { ai: { maxTokens: 1 } };
+  external(local(), JSON.stringify({ ai: { maxTokens: 2 } }));
   const report = reloadConfig(running);
-  expect(report).toEqual({ applied: ['ai.model'], needsRestart: [] });
-  expect((running.ai as { model?: string }).model).toBe('new');
+  expect(report).toEqual({ applied: ['ai.maxTokens'], needsRestart: [] });
+  expect((running.ai as { maxTokens?: number }).maxTokens).toBe(2);
   expect(checkConfigFiles()).toEqual([]);
 });
 
 test('a rebuild that fails puts every touched key back and refuses in its own words', () => {
-  const running: Record<string, unknown> = { ai: { model: 'old', disabledTools: ['a'] } };
+  const running: Record<string, unknown> = { ai: { maxTokens: 1000, disabledTools: ['a'] } };
   const report = reloadConfig(running, {
-    load: () => ({ ai: { model: 'new', disabledTools: ['a', 'b'] } }),
+    load: () => ({ ai: { maxTokens: 2000, disabledTools: ['a', 'b'] } }),
     rebuildTools: () => { throw new Error('the registry refused b'); },
   });
   expect(report).toEqual({ refused: 'reload: the registry refused b — nothing was applied' });
-  expect(running.ai).toEqual({ model: 'old', disabledTools: ['a'] });
+  expect(running.ai).toEqual({ maxTokens: 1000, disabledTools: ['a'] });
 });
 
 // The providers invariants a `config set` is refused with hold for the files a reload
@@ -77,6 +77,20 @@ test('a reload that would leave the providers map incoherent is refused, and not
   const report = reloadConfig(running);
   expect(report).toEqual({ refused: 'reload: config: ai.providers marks 2 defaults (one, two) — exactly one — nothing was applied' });
   expect(running.ai).toEqual({ providers: { one: { default: true } } });
+  // Not accepted: the guard still asks about the file.
+  expect(checkConfigFiles()).toHaveLength(1);
+});
+
+// The flat keys the start gate refuses with the move line refuse a reload too: the
+// schema strips a key it does not carry, so the line is its own check over the files
+// a reload reads — one refusal per shape violation, wherever the subtree is checked.
+test('a reload whose files hold the removed flat keys is refused, and nothing is applied or accepted', () => {
+  arm();
+  const running: Record<string, unknown> = { ai: { providers: { one: { default: true, models: { m: { role: 'default' } } } } } };
+  external(local(), JSON.stringify({ ai: { provider: 'openai', baseUrl: 'https://old.example/v1', model: 'gpt' } }));
+  const report = reloadConfig(running);
+  expect(report).toEqual({ refused: 'reload: config: ai.provider/ai.baseUrl/ai.tokenEnv/ai.model/ai.models/ai.roles are gone — move them to ai.providers.default (docs/config.md) — nothing was applied' });
+  expect(Object.keys((running.ai as { providers?: Record<string, unknown> }).providers ?? {})).toEqual(['one']);
   // Not accepted: the guard still asks about the file.
   expect(checkConfigFiles()).toHaveLength(1);
 });
