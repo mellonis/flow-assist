@@ -294,6 +294,11 @@ class ScriptedModel {
   }
 
   private async answer(request: Request): Promise<Response> {
+    // The endpoint's /models discovery (a bodyless GET) is answered with an empty
+    // catalogue: the daemon keeps its configured values and the fill has nothing to add.
+    if (request.method === 'GET') {
+      return new Response(JSON.stringify({ data: [] }), { headers: { 'content-type': 'application/json' } });
+    }
     const body = (await request.json()) as { stream?: boolean };
     const turn = this.turns.shift() ?? [{ text: '(the script has no more turns)' }];
     const text = turn.map((step) => ('text' in step ? step.text : '')).join('');
@@ -362,7 +367,10 @@ function startDaemon(model: ScriptedModel): Daemon {
   const root = path.join(dir, 'root');
   fs.mkdirSync(root, { recursive: true });
   fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({
-    ai: { baseUrl: model.url, model: 'scripted', toolLoading: 'all' },
+    ai: {
+      providers: { default: { default: true, wire: 'openai', baseUrl: model.url, tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } },
+      toolLoading: 'all',
+    },
     sessions: { dir: path.join(dir, 'sessions') },
     shell: { roots: [root] },
     memory: { file: path.join(dir, 'memory.json') },
