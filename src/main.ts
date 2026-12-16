@@ -295,7 +295,7 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
       gateLlmConfig(config);
       // The endpoint's /models fills what the person left unset (model-discovery.ts) —
       // bounded and best-effort: a failed fetch logs one line and never stops the start.
-      await discoverModelLimits(config);
+      await discoverModelLimits(config.ai);
       process.exitCode = await runPrompt(parsed.args, config, repo, parsed.allowWrites ? { allowWrites: true } : {});
       return;
     case 'interactive':
@@ -305,7 +305,7 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
       gateLlmConfig(config);
       // The screen must draw now; the fill lands when the endpoint answers — the brain
       // it attaches to runs the catalog question itself (./assistant/model-discovery.ts).
-      void discoverModelLimits(config);
+      void discoverModelLimits(config.ai);
       await runDaemonTui(hostStateDir(), io, (client) => runInteractive(config, repo, client));
       return;
     case 'serve': {
@@ -333,7 +333,7 @@ export async function main(argv: string[], io: ConfigIo = consoleIo): Promise<vo
       if (action.kind !== 'serve') { printUsage(io.err); process.exitCode = 2; return; }
       // Its config and the plugin repository are the ones this process just read.
       gateLlmConfig(config);
-      await discoverModelLimits(config);
+      await discoverModelLimits(config.ai);
       await serve(hostStateDir(), { config, repo });
       return;
     }
