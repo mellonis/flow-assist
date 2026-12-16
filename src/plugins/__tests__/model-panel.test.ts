@@ -53,6 +53,25 @@ describe('modelPanelRows', () => {
       'group:RWB2', 'RWB2/big', 'RWB2/fast2', 'RWB2/wide',
     ]);
   });
+  test('the marked-default provider leads even when key order lists it last', () => {
+    // The order above cannot tell marked-default-first from plain key order: RWB is
+    // both. Here the marked one is LAST in the map, and its group still leads — the
+    // panel's one deliberate departure from key order.
+    const ai = {
+      providers: {
+        Zed: { name: 'Zed', models: { z1: { role: 'deep' } } },
+        Default: { default: true, name: 'The Default', models: { d1: { role: 'default' } } },
+      },
+    };
+    // Scoped to Zed: its rows are the bare ids, the marked provider's are refs — and
+    // its group still comes first.
+    expect(modelPanelRows(ai, 'Zed', undefined).map((r) => r.id)).toEqual([
+      'default',
+      'group:Default', 'Default/d1',
+      'group:Zed', 'z1',
+    ]);
+    expect(modelPanelRows(ai, 'Zed', undefined).find((r) => r.id === 'group:Default')).toEqual({ id: 'group:Default', text: 'The Default · default', kind: 'group' });
+  });
   test('a group header is a group row: the provider\'s name, the mark said, nothing else on it', () => {
     const rows = modelPanelRows(PROVIDERS, 'RWB', undefined);
     expect(rows.find((r) => r.id === 'group:RWB')).toEqual({ id: 'group:RWB', text: 'RWB LLM · default', kind: 'group' });
