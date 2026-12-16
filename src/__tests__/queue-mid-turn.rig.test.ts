@@ -426,7 +426,7 @@ test('an abort during the automatic compaction keeps the drained message in the 
   // first — with the queued message counted into that check. The fill is the story's own
   // budget: it shares the window with the prompt and tool surface that every request
   // carries.
-  model.script([{ text: longText(Math.ceil(WINDOW * 0.29 * 4)) }]);
+  model.script([{ text: longText(Math.ceil(WINDOW * 0.28 * 4)) }]);
   const rig = conversationRig(model, { ai: { contextWindow: WINDOW, autoCompact: { enabled: true, threshold: 0.8 } } });
   // The compaction's one-shot request — the window this test aborts in — hangs on its
   // signal like a summarizer that takes its time and hears Esc. The first one only:
