@@ -400,17 +400,17 @@ test('the wheel scrolls the conversation', async () => {
   // flat, with the NEL gone.
   expect(ui.backend.lastFrame).toContain('❯ print forty lines');
 
-  // The frame holds still once every row that belongs to this turn has arrived — the
-  // anchor the wheel reads against. The marker before this was the title chip's own
-  // arrival, and it rides the where-line, whose project path is the checkout's own: a
-  // deep worktree cut the quoted title out of the frame and the anchor never landed.
-  // The frame's stillness is the same fact, said path-independently.
+  // The frame holds still WITH the title chip in it once every row that belongs to
+  // this turn has arrived — the anchor the wheel reads against. The chip rides the
+  // where-line, whose project path is the checkout's own: a deep worktree cut the
+  // quoted title mid-word, so the marker is the quote's OPENING (`· "` — the title
+  // named), not its full form, and the stillness says nothing else is arriving.
   let still = ui.backend.lastFrame;
   await settleUntil(() => {
     const now = ui.backend.lastFrame;
-    const stable = now === still;
+    const arrived = now.includes('· "') && now === still;
     still = now;
-    return stable;
+    return arrived;
   }, 400);
 
   // The scroll box answers the wheel only while the pointer is over it — as any

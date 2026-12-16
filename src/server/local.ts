@@ -2224,8 +2224,8 @@ export class LocalBrainClient implements BrainClient {
       // TUI's panels draw (`modelPanelRows`/`effortPanelRows`), the web's pickers with
       // them. The effort panel is ABSENT for a model that declares no thinking shape:
       // the client answers the host's own sentence instead of drawing an empty list.
-      // modelPanel disabled for the bisect
-      // effortPanel disabled for the bisect
+      modelPanel: modelPanelRows(c.deps.config().ai, c.providerOf(), c.model),
+      ...(() => { const rows = effortPanelRows(c.deps.config().ai, c.effectiveModel(), c.effort); return rows ? { effortPanel: rows } : {}; })(),
       summary: c.summary,
       usage: c.usage,
       segmentStartedAt: c.segmentStartedAt,
