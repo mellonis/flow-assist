@@ -267,6 +267,9 @@ export class Conversation {
   // and whether the provider's refusal of an image has been explained.
   imageNoted = new Set<string>();
   imageRefusalSaid = false;
+  // The model refs whose unknown provider has been said (`provider "X" is not
+  // defined`, the turn's request assembly): one note per ref, never per turn.
+  unknownProviderNoted = new Set<string>();
 
   // ── the running thing
   private busyNow = false;

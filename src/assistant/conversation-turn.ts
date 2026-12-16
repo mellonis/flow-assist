@@ -16,7 +16,7 @@ import { callEndEvent, callStartEvent, outputJournal } from './journal.js';
 import { journalReceipts } from './receipts.js';
 import { journalCallRaw } from './tool-results.js';
 import { historyTurnStarts } from './heavy-window.js';
-import { answerCeiling, llmOpts, thinkingCapFor, withModel } from './llm-endpoint.js';
+import { answerCeiling, llmOpts, thinkingCapFor, unknownProviderNote, withModel } from './llm-endpoint.js';
 import { thinkingOf } from './thinking.js';
 import { baseModel, modelWindow, roleStart } from './model-roles.js';
 import { retryClock, retryLabel, type RetryInfo } from './llm-retry.js';
@@ -491,6 +491,14 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
   const wire = wireMessages(apiMsgs, (ref) => c.resolveImage(ref, notes));
   const wireHasImages = wire.some((m) => Array.isArray(m.content));
   for (const note of notes) added.push({ role: 'note', content: note });
+  // A session model naming a provider the config does not carry: the request still
+  // resolves — the marked-default record, the ref kept as the model id — and the
+  // person is said so once, per ref, per conversation (./llm-endpoint.ts).
+  const providerNote = unknownProviderNote(cfg.ai, c.model);
+  if (providerNote && !c.unknownProviderNoted.has(providerNote)) {
+    c.unknownProviderNoted.add(providerNote);
+    added.push({ role: 'note', content: providerNote });
+  }
   // On screen the message is its text, with the numbers of the images sent, so
   // their tokens are drawn as attachments.
   added.push({ role: opts.fromInbox ? 'bg' : 'user', content: q, ...(opts.origin ? { origin: opts.origin } : {}), ...(opts.from ? { from: opts.from } : {}), ...(images.length ? { images: images.map((r) => r.n) } : {}), ...(opts.hostAsk ? { hostAsk: true } : {}), ...(opts.fromInbox && opts.jobLines != null ? { jobLines: opts.jobLines } : {}) });

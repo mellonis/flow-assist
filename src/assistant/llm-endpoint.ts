@@ -253,6 +253,21 @@ export function withModel(ai: unknown, opts: LlmOpts, ref: string | undefined, e
   return next;
 }
 
+// The line a caller says when the ref it resolves names a provider no record carries:
+// the resolution rides the marked-default record with the whole ref as the model id
+// (`withModel`), and the person is said so once. A bare id names no provider and a
+// config with no marked-default record has nothing to fall back to — neither is this
+// note's case. Pure: `config.ai` in, a line out.
+export function unknownProviderNote(ai: unknown, ref: string | undefined): string | undefined {
+  const text = str(ref);
+  if (!text) return undefined;
+  const cut = text.indexOf('/');
+  if (cut <= 0) return undefined;
+  const pid = text.slice(0, cut);
+  if (providerEntry(ai, pid) || !providerEntry(ai, markedDefaultId(ai))) return undefined;
+  return `provider "${pid}" is not defined (ai.providers) — using the default provider`;
+}
+
 // --- The named-provider shape: `ai.providers.<id>` records -----------------------------
 //
 // Each record carries a `wire`, a `baseUrl`, a `tokenEnv` and a `models` map; one record

@@ -557,9 +557,13 @@ person's `/model`. `llmOpts(ai)` is `llmOptsFor(ai, env, undefined)` — the FIR
 model's resolution: the catalogue entry carrying `role: 'default'` (one across the
 whole map; with no carrier, no model id is sent and the endpoint's own default
 answers), else the marked-default record with no model id, else the removed flat keys.
-`llmOptsFor(ai, env, ref)` resolves the ref against the records — a bare id rides the
-marked-default record; an unknown provider or an id its catalogue does not carry keeps
-that record with the ref as the model id, one note from the caller — and every
+`llmOptsFor(ai, env, ref)` resolves the ref against the records. A bare id rides the
+marked-default record with the id as the model id. `<provider>/<id>` whose record's
+catalogue does not carry the id keeps the record it names with the id as the model id —
+what the endpoint answers is its own report. `<provider>/<id>` naming a provider no
+record carries rides the marked-default record with the whole ref as the model id, and
+the turn's request assembly says one note, `provider "<pid>" is not defined
+(ai.providers) — using the default provider`, once per the ref, per conversation. Every
 catalogue lookup climbs the ladder: the entry's own field, the record's `base` field,
 the global `ai.<field>` key (`contextWindow` and `maxTokens` are the only two that
 have one), else the built-in the caller owns (`modelWindow`, `answerCeiling`,
