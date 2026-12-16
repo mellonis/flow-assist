@@ -250,7 +250,7 @@ test('in /status the question about a task that goes idle stands: y pauses it, a
   ui.app.unmount();
 });
 
-test("a child that sleeps after its run draws its /status row and its /subagent line with its state", async () => {
+test("a child that sleeps after its run rests: the listings fold it, a and list all reach it, a stop draws it again", async () => {
   const { children: [t], ui } = await boot(
     [{ mark: 'TSKB', usage: { prompt_tokens: 40, completion_tokens: 2 }, script: [[{ hold: true as const }, { text: 'tskb settled' }]] }],
     { main: [[{ tool: 'subagent', args: { task: 'TSKB go', label: 'tskb-go' } }], [{ text: 'started' }]] },
@@ -261,20 +261,45 @@ test("a child that sleeps after its run draws its /status row and its /subagent 
   await new Promise((r) => setTimeout(r, 1_200));
   t!.release();
   await settleUntil(() => !t!.held);
+  // The delivered child rests: the /status panel folds it behind the summary line.
   await ask(ui, '/status');
-  await settleUntil(() => panelOpen(ui) && rowsOf(ui).some((r) => /tskb-go \(task\)/.test(r)));
+  await settleUntil(() => panelOpen(ui) && frameOf(ui).includes('◦ 1 children resting — a shows them'));
+  expect(rowsOf(ui).some((r) => /tskb-go \(task\)/.test(r))).toBe(false);
+  // `a` shows them: the row's detail is its state and nothing invented — the duration and
+  // the tokens an END reports draw on an ended row, and the ended ones come with the close
+  // lifecycle.
+  await ui.press('a');
+  await settleUntil(() => rowsOf(ui).some((r) => /tskb-go \(task\)/.test(r)));
   const row = rowsOf(ui).find((r) => /tskb-go \(task\)/.test(r))!;
-  // The task sleeps with its answer and stays a live row: its detail is its state and
-  // nothing invented — the duration and the tokens an END reports draw on an ended row,
-  // and the ended ones come with the close lifecycle.
   expect(row).toMatch(/(sleeping|answered)/);
   expect(row).not.toContain('done ·');
   expect(row).not.toContain('<1s');
   expect(row).not.toContain('tokens');
+  // A stop question armed on the row keeps it visible: folding again draws the question,
+  // never the summary line over it.
+  await ui.press('x');
+  await settleUntil(() => frameOf(ui).includes('stop tskb-go? y yes · n no'));
+  await ui.press('a');
+  await settle(4);
+  expect(frameOf(ui)).toContain('stop tskb-go? y yes · n no');
+  expect(frameOf(ui)).not.toContain('children resting');
+  await ui.press('n');
   await ui.press('escape');
+  await settle(4);
+  // The listing folds the same way: bare /subagent says the resting line, `list all`
+  // draws the row with its state.
   await ask(ui, '/subagent');
-  await settleUntil(() => frameOf(ui).includes('tskb-go (task) ·'));
-  expect(frameOf(ui).split('\n').join(' ')).toMatch(/tskb-go \(task\) · (sleeping|answered)/);
+  await settleUntil(() => frameOf(ui).includes('◦ 1 children resting — list all to show them'));
+  expect(frameOf(ui)).not.toContain('tskb-go (task) ·');
+  await ask(ui, '/subagent list all');
+  await settleUntil(() => !!frameOf(ui).split('\n').join(' ').match(/tskb-go \(task\) · (sleeping|answered)/));
+  // The person's stop ends the rest — a pause is the last turn end and it did not answer —
+  // so the row shows again behind no key and no flag.
+  await ask(ui, '/subagent stop tskb-go');
+  await settle(4);
+  await ask(ui, '/status');
+  await settleUntil(() => panelOpen(ui) && rowsOf(ui).some((r) => /tskb-go \(task\)/.test(r)));
+  expect(rowsOf(ui).find((r) => /tskb-go \(task\)/.test(r))).toMatch(/sleeping/);
   ui.app.unmount();
 });
 
