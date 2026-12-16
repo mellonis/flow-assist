@@ -274,6 +274,34 @@ test('/notes and /mode complete their argument: `/notes ` offers step, `/notes o
   ui.app.unmount();
 });
 
+test('/model completes within the conversation\'s provider: the other provider\'s ids are offered as refs, never as bare ids', async () => {
+  // Two records: the marked-default one and `second`. The session is switched to
+  // `second/big`, so its scope is `second` — the setter refuses a bare id of another
+  // provider's catalogue, and the list must not offer one.
+  const ai = {
+    providers: {
+      default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' }, coder: {} } },
+      second: { wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { big: {} } },
+    },
+    toolLoading: 'all',
+  };
+  const ui = await bootApp(new ScriptedModel(), 100, 24, undefined, { ai });
+  await ui.press('F');
+  const field = () => fieldRow(ui);
+  await ui.type('/model second/big');
+  await ui.press('return');
+  await settle(4);
+  // The scope's own row completes as the bare id.
+  await ui.type('/model b');
+  expect(field()).toContain('❯ /model big');
+  // The first Esc closes the held offer, the second clears the field.
+  await ui.press('escape', 'escape');
+  // A bare id of the other provider's catalogue is no candidate: the row is the ref.
+  await ui.type('/model c');
+  expect(field()).toContain('❯ /model c');
+  ui.app.unmount();
+}, 15_000);
+
 test('/resume completes to the saved sessions, their titles said beside the number', async () => {
   const model = new ScriptedModel();
   model.script([{ text: 'hi back' }], [{ text: 'sure' }]);

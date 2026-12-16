@@ -1531,7 +1531,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // `modelRows` order, each labelled as `/model` says it. The bare
                 // command's panel groups these rows by provider; the completion list has
                 // no group to draw.
-                ? { ...c, values: () => modelRows(host.config.ai).map((r) => ({ value: r.name, label: r.label })) }
+                ? { ...c, values: () => modelRows(host.config.ai, target().providerOf()).map((r) => ({ value: r.name, label: r.label })) }
                 : c.name === 'subagent' || c.name === 'sub'
                 // Only the first word completes, and only an agent: `@` and its names.
                 ? { ...c, complete: (before: string[]): Array<{ value: string; label: string }> => {
