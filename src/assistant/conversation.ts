@@ -953,10 +953,13 @@ export class Conversation {
 
   // This child and everything it started pause where they stand: every running turn of the
   // subtree is aborted and its run reports once — its partial, as `<label> stopped: …` —
-  // and every node sleeps with what it had said; nothing closes. A node already asleep is
-  // left as it is, and what waits in its queue rides its next wake. `glyph` names the key
-  // (`stop`), `by` who made the stop: the actor the pause's stop lines name. false only
-  // for a conversation that has closed.
+  // and every node sleeps with what it had said; nothing closes. Every descendant whose
+  // parent is itself someone's child also leaves, on the journal at the root of the tree,
+  // one accounting line — `<label> stopped with <parent> — partial kept: N chars` — so
+  // the tree's journal tells each paused node, not one line for the whole subtree. A node
+  // already asleep is left as it is, and what waits in its queue rides its next wake.
+  // `glyph` names the key (`stop`), `by` who made the stop: the actor the pause's stop
+  // lines name. false only for a conversation that has closed.
   stopSubtree(glyph: string, by: StoppedBy = 'person'): boolean {
     if (this.closed) return false;
     // Only a node that actually has a turn to abort or a schedule to leave records who
@@ -1626,6 +1629,19 @@ export class Conversation {
     } else {
       child.journalRoute = Object.assign((ev: JournalEvent) => { if (keeps(ev)) this.journalTo(journalId, tag(ev)); }, { raw: about, about });
     }
+    // The tree's accounting line, owed with a pause row: a descendant whose parent is
+    // itself someone's child leaves, on the journal at the root of the tree, one line
+    // naming it, the parent it stopped with and the partial its aborted turn kept. Its
+    // pause row lands in its parent's own file — without this line the tree's journal
+    // tells one line for the whole subtree and no per-child accounting. A direct child's
+    // pause row is already its owner's record; it leaves none.
+    const subtreeStopLine = (partial: string): void => {
+      if (!this.parent) return;
+      let root: Conversation = child;
+      while (root.parent) root = root.parent;
+      const flat = (s: string): string => s.replace(/[\s\p{Cc}]+/gu, ' ');
+      root.journal({ t: 'row', role: 'note', text: `${flat(child.label)} stopped with ${flat(this.label)}${partial ? ` — partial kept: ${partial.length} chars` : ''}` });
+    };
     child.shell.setCwd(this.shell.cwd());
     this.children.add(child);
     this.emit({ type: 'children', count: this.children.size });
@@ -1737,6 +1753,9 @@ export class Conversation {
         const asleep = goesOn ? { asleep: true } : {};
         if (spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'end', outcome: 'stopped', ...(fileId ? { id: fileId } : {}), stoppedBy, ...asleep });
         else about({ t: 'task-end', task: spec.label, outcome: 'stopped', by: stoppedBy, ...asleep });
+        // The tree's accounting: the pause was recorded, so this child's line rides the
+        // pause row whenever its parent is itself someone's child.
+        if (owed) subtreeStopLine(r.text);
       } else if (goesOn && spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'answered', outcome: r.outcome, ...(fileId ? { id: fileId } : {}) });
       else if (!goesOn && !stopped && spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'end', outcome: r.outcome, ...(fileId ? { id: fileId } : {}) });
       // Its save and inbox timers go with it; its own live children move to its parent.
@@ -1787,6 +1806,8 @@ export class Conversation {
         const asleep = !stopped && !child.closed ? { asleep: true } : {};
         if (spec.kind === 'subagent') about({ t: 'subagent', label: spec.label, by: spec.by, event: 'end', outcome: 'stopped', ...(fileId ? { id: fileId } : {}), stoppedBy, ...asleep });
         else about({ t: 'task-end', task: spec.label, outcome: 'stopped', by: stoppedBy, ...asleep });
+        // The tree's accounting, as in `run`: the pause was recorded, so the line rides.
+        if (owed) subtreeStopLine(r.text);
         let delivered = '';
         let landedIn: ChildResult['landedIn'];
         if (home) ({ delivered, landedIn } = handTo(home, r));
