@@ -39,6 +39,13 @@ What each version of flow-assist brought, newest first. The version is the one i
   stripping it, so a catalogue that shares its modalities writes them once —
   `base: { "input": ["text", "image"] }` — and the exception overrides per model.
 
+- **The model and effort panels ride the wire.** The conversation's draw carries
+  `modelPanel`/`effortPanel` — the same rows the TUI's panels draw
+  (`modelPanelRows`, the extracted `effortPanelRows`), reset first, the scoped
+  provider first, the running choice marked. A web client's bare `/model` and
+  `/effort` open the same pickers; a model that declares no thinking shape draws no
+  effort panel (the client answers the host's own sentence).
+
 - **The daemon answers which keys its running face acts on.** The socket wire's `hello`
   reply now carries `keys` beside its flip mark: every action the host and its plugins
   bind, to the binding ids your config resolves it to — the map this run resolved at
