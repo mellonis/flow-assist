@@ -27,7 +27,7 @@ test('a body that is not JSON is its own text, collapsed and cut', () => {
 
 test('the line: status, model, the message, a short request id, and a hint for a refusal of access', () => {
   expect(llmErrorMessage(403, '{ "message":"model_access_denied", "request_id":"2395f0a1-77aa" }', { model: 'big-model' }))
-    .toBe('LLM 403 · big-model: model_access_denied (request 2395f0a1) — the token or the model is not allowed; config set ai.model <model> or check the token');
+    .toBe('LLM 403 · big-model: model_access_denied (request 2395f0a1) — the token or the model is not allowed; /model picks another model (the config marks the first one with role: \'default\' on its ai.providers.<pid>.models.<mid> entry) or check the token');
   expect(llmErrorMessage(500, 'upstream is down')).toBe('LLM 500: upstream is down');
   // An empty body says what the status line said, or that there was nothing.
   expect(llmErrorMessage(502, '', { statusText: 'Bad Gateway' })).toBe('LLM 502: Bad Gateway');

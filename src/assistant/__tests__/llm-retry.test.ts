@@ -335,7 +335,7 @@ test('one repeat reads "1 retry"; ai.retries 0 makes exactly one request and kee
 
 test('a failure that does not pass after some repeats keeps its own text', async () => {
   serve(failing(503), failing(401));
-  expect((await fails(chat())).message).toBe('LLM 401 · m: status 401 — the token or the model is not allowed; config set ai.model <model> or check the token');
+  expect((await fails(chat())).message).toBe('LLM 401 · m: status 401 — the token or the model is not allowed; /model picks another model (the config marks the first one with role: \'default\' on its ai.providers.<pid>.models.<mid> entry) or check the token');
   expect(calls).toHaveLength(2);
 });
 

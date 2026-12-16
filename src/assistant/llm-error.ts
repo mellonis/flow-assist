@@ -49,15 +49,17 @@ export function llmErrorMessage(status: number, body: string, opts: { model?: st
   const id = read.requestId || String(opts.requestId ?? '');
   const head = `LLM ${status}${opts.model ? ` · ${opts.model}` : ''}`;
   const request = id ? ` (request ${id.slice(0, 8)})` : '';
-  const hint = status === 401 || status === 403 ? ' — the token or the model is not allowed; config set ai.model <model> or check the token' : '';
+  const hint = status === 401 || status === 403
+    ? ' — the token or the model is not allowed; /model picks another model (the config marks the first one with role: \'default\' on its ai.providers.<pid>.models.<mid> entry) or check the token'
+    : '';
   return `${head}: ${message}${request}${hint}`;
 }
 
 // A stream that stopped giving bytes: a hung stream named as a hung stream
 // (`LLM: hung stream — no bytes for 60 s (ai.silence.betweenBytes)`) — never an
 // "unknown error". The knob whose phase expired is named beside the seconds, as a
-// refusal names `config set ai.model`: the person reads where to give the wire more
-// room. Head like `LLM: no response body`, since a silence carries no status.
+// 401/403 names `/model` and the token: the person reads where to give the wire
+// more room. Head like `LLM: no response body`, since a silence carries no status.
 export function llmHangMessage(silenceMs: number, key: 'firstBytes' | 'betweenBytes'): string {
   return `LLM: hung stream — no bytes for ${Math.round(silenceMs / 1000)} s (ai.silence.${key})`;
 }

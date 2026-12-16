@@ -480,8 +480,9 @@ read for the provider's own words in the shapes providers answer with (OpenAI's
 `{error:{message,code,type}}`, a flat `{message}`, `{detail}` as text or a list of
 `{msg}`, else the text collapsed and cut to 200) and the line is `LLM 403 · <model>:
 model_access_denied (request 2395f0a1)` — the request id cut to 8 characters, from the
-body or the `x-request-id` header; a 401/403 adds a generic hint about the token and
-`config set ai.model`. It starts `LLM <status>` so `isImageRefusal` still reads it.
+body or the `x-request-id` header; a 401/403 adds a generic hint about the token,
+`/model` and the catalogue entry the config marks `role: 'default'`
+(`ai.providers.<pid>.models.<mid>`). It starts `LLM <status>` so `isImageRefusal` still reads it.
 The streamed round and `/compact`'s one-shot both use it.
 
 **A request that fails for a reason that passes is made again** (`src/assistant/llm-retry.ts`).
