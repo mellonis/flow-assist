@@ -29,7 +29,8 @@
   `src/assistant/conversation-turn.ts`), not only the turn's last one — a long turn shows it climb
   rather than jump once at the answer. The split between parts is always an estimate,
   scaled to the total.
-  The window is the one the conversation's model has — `ai.models.<id>.contextWindow`,
+  The window is the one the conversation's model has — its catalogue leaf
+  `ai.providers.<id>.models.<m>.contextWindow` (or the record's `base.contextWindow`),
   else `ai.contextWindow`, else 200000 (see (models)) — the API cannot be asked for it.
   `/compact`, `/clear` and a change of conversation drop the measurement. `/compact`
   shrinks what the MODEL sees (the conversation's `api` → a summary in the system context) and leaves
@@ -73,7 +74,7 @@
   `<｜DSML｜…>`, `<tool_call>`, `<function_calls>`, `<invoke …>`, closed or cut off) is
   stripped from the answer, from the previous summary it is shown, and from a summary
   read back from a saved session. Compaction runs on the conversation's model
-  (`foldIntoHandoff` sends `withModel(llmOpts(ai), c.model)`): the summary request sends
+  (`foldIntoHandoff` sends `withModel(ai, llmOpts(ai), c.model)`): the summary request sends
   the WHOLE history above, so a model with a smaller window cannot compact a larger
   conversation. That gap is recorded for its return in docs/internal/plans/_followups.md
   ("Compaction on a role of its own").
@@ -536,14 +537,45 @@ at the seams. Time goes through `silenceClock` (`after(ms, fn)` handing back its
 cancel), which tests move instead of waiting.
 
 **Two wires, one history** (`src/assistant/llm-endpoint.ts`, `src/assistant/anthropic.ts`).
-`ai.provider` picks how the model is reached: unset (or anything but `anthropic`, read
-case-blind) an OpenAI-compatible chat-completions API, `anthropic` Anthropic's own
-Messages API; a value that is neither `openai` nor `anthropic` is said once in the log
-(`llmConfigNotes`), never refused — the schema has always taken any string. Every
+An endpoint is an `ai.providers.<id>` record (`wire`, `baseUrl`, `tokenEnv`, an optional
+`base`, a `models` catalogue), and what a conversation runs is a model REF:
+`<provider>/<model>`, or a bare id on the one record marked `default: true` — exactly
+one, the mark true-only (`z.literal(true)`, absence is "not the default"), the
+invariants schema-enforced, record ids plain words with no `.` or `/`. The ref's record
+picks how the model is reached: `wire` `openai` — an OpenAI-compatible chat-completions
+API (a record whose `wire` is neither it nor `anthropic` is said once in the log,
+`llmConfigNotes`, and read as the OpenAI-compatible API it was read as) — or
+`anthropic`, Anthropic's own Messages API, whose record defaults to the base URL
+`https://api.anthropic.com/v1` and the token variable `ANTHROPIC_API_KEY`. Every
 caller — the chat's send and `/compact`, a background task, and `services.chatLLM`
 itself, which is the one-shot prompt's path and serves a plugin that passes less —
-spreads `llmOpts(config.ai)` into its call, and the start-up gate (`configWarnings`) checks the same resolution: with `anthropic` the base URL defaults to `https://api.anthropic.com/v1`
-and the token variable to `ANTHROPIC_API_KEY`. In `agent.ts` the provider is looked at in
+spreads `llmOpts(config.ai)` into its call, and one that runs another model of the SAME
+conversation resolves it with `withModel(ai, llmOpts(ai), ref)` — a session's model ref,
+a child's role both arrive that way; `withModel` swaps the model id inside one record
+and never the record, so the wire, the base URL and the token change only through the
+person's `/model`. `llmOpts(ai)` is `llmOptsFor(ai, env, undefined)` — the FIRST
+model's resolution: the catalogue entry carrying `role: 'default'` (one across the
+whole map; with no carrier, no model id is sent and the endpoint's own default
+answers), else the marked-default record with no model id, else the removed flat keys.
+`llmOptsFor(ai, env, ref)` resolves the ref against the records — a bare id rides the
+marked-default record; an unknown provider or an id its catalogue does not carry keeps
+that record with the ref as the model id, one note from the caller — and every
+catalogue lookup climbs the ladder: the entry's own field, the record's `base` field,
+the global `ai.<field>` key (`contextWindow` and `maxTokens` are the only two that
+have one), else the built-in the caller owns (`modelWindow`, `answerCeiling`,
+`thinkingCapFor` and `thinking.ts`'s reasoning/effort read it; `role`, `name` and
+`input` never inherit). Roles are marks on catalogue entries, read within ONE record:
+`roleStart(ai, role, provider)` returns the holder's ref inside the provider the
+conversation is scoped to — a child can never change provider — and a role that
+provider does not hold degrades to the conversation's model with one note. The flat
+floor: a config with no `providers` map — or one the resolution reaches nothing in —
+reads the removed flat keys (`provider`, `baseUrl`, `tokenEnv`, `model`, `ai.models`)
+exactly as it always has (`entryField` falls back to the flat `ai.models` rung, the
+endpoint builds from the flat keys); beside a record the resolution reaches, the flat
+endpoint keys are dead, and a flat `ai.model` answers only where no `role: 'default'`
+carrier stands. The start-up gate (`configWarnings`) checks the same resolution per
+record: the marked-default record's missing base URL or token refuses to start,
+another record's failure is one note (`llmConfigNotes`). In `agent.ts` the provider is looked at in
 exactly two places, `roundFor` (the round `agentChat` runs; a caller's own `chatRound`, a
 test's stub, wins) and `compactConversation`. On the OpenAI wire a round's thinking
 arrives under `delta.reasoning_content` (vLLM, SGLang) or `delta.reasoning` (DeepSeek,

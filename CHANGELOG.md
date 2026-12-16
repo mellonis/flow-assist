@@ -5,6 +5,35 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- **Model endpoints are named providers: `ai.providers`.** An endpoint is now a record
+  under `ai.providers.<id>` — its `wire` (`openai` or `anthropic`), `baseUrl`, the
+  `tokenEnv` its token is read from, a `base` its models inherit from, and a `models`
+  catalogue — and a conversation names its model by a **ref**: `<provider>/<model>`,
+  or a bare model id on the one record marked `default: true` (true-only; zero or two
+  marks are refused by the schema, which also holds one `role: 'default'` carrier —
+  the first model — and one holder of `fast`/`deep` per provider). The flat
+  `ai.provider`, `ai.baseUrl`, `ai.tokenEnv`, `ai.model`, `ai.models` and `ai.roles`
+  keys are gone, and **the upgrade is your hand, once**: move them into an
+  `ai.providers.default` record marked `default: true` — `ai.model`'s id becomes that
+  record's model carrying `role: 'default'`, each `ai.roles.<name>` becomes
+  `role: <name>` on the entry it named. A config still holding the flat keys reads as
+  the no-provider floor and the start names them once: `… are gone — move them to
+  ai.providers.default` (docs/config.md, "The model"). What else moved: a role an
+  agent file or the `subagent` tool asks for resolves within the conversation's
+  provider — a child can never change provider — and `/model` groups the providers,
+  the marked-default one first; every catalogue field climbs a ladder (the entry, the
+  record's `base`, the global `ai.*` key, the built-in) and `config get` names the
+  rung; an entry's `input` names the modalities the model takes, so a model without
+  `image` gets your attached images as their names with a note instead of the API's
+  400 (`ai.images.enabled false` still wins); each endpoint's `/models` is asked at
+  start per record and fills the limits you have not set; the gate checks every
+  record — the marked-default one's missing base URL or token still refuses to start,
+  any other record's failure is one note; and `config set`, the settings guard and
+  `serve --reload` re-check the map's invariants before anything is written. Security:
+  every provider's token variable is withheld from the model's commands and redacted
+  from everything it reads, so a second endpoint's token never rides an output in
+  clear.
+
 - **The daemon answers which keys its running face acts on.** The socket wire's `hello`
   reply now carries `keys` beside its flip mark: every action the host and its plugins
   bind, to the binding ids your config resolves it to — the map this run resolved at

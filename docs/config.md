@@ -21,15 +21,18 @@ assistant may set or save".
   `cache.*`, `debug.*`, and a plugin's `roots` — with `plugins` and `plugins.<name>`,
   which hold them) is refused there with the way out:
   `flow-assist config set <key> <value>` from a shell, then `flow-assist serve --reload`.
-  A key the daemon reads only at its start (`ai.provider`,
-  `ai.baseUrl`, `ai.tokenEnv`, `ai.disabledTools`, the plugin set) waits for a daemon
+  A key the daemon reads only at its start (`ai.providers`,
+  `ai.disabledTools`, the plugin set) waits for a daemon
   restart — `flow-assist serve --stop`, then `flow-assist serve` — and the reload names it.
   Tab completes a key from the whole schema, set or not (`agents.maxAuto`, `ai.taskRounds`), and
   the values of an enum or a boolean key. A key that holds a map (`keys`, `theme`) completes as
   itself, not by the names inside it.
   `config unset <key>` removes a saved value (`:config unset --session <key>` only the
   one for this run). `config get <key>` says where the value comes from: `session`,
-  `local` (`config.local.json`), `config` (`config.json`) or `default`.
+  `local` (`config.local.json`), `config` (`config.json`) or `default`. A catalogue
+  leaf of `ai.providers` that is unset also names the rung its value resolves from:
+  `via ai.providers.<id>.base`, `via ai.<field>` or `built-in` (see "The model",
+  below).
 - **The look**: `ui.theme` is `system` (the default), `light` or `dark`. `system` follows
   the terminal's own light/dark scheme as it changes (macOS switches it by itself and
   the terminal follows); `light` and `dark` pin one whatever the terminal says. It is
@@ -72,42 +75,116 @@ assistant may set or save".
   answer to a `/btw` question is presented, as a row pair in the conversation or in a
   modal over it. Read live: `:config set ui.btw dialog` changes the next ask in the
   running app. The key is the person's — the assistant has no mark for it.
-- **The model**: by default an OpenAI-compatible chat-completions API —
-  `config set ai.baseUrl <url>`, `config set ai.model <id>`, the token in
-  `LLM_TOKEN`. For Anthropic's own Messages API:
+- **The model**: an endpoint is one record under `ai.providers`, and a conversation
+  runs one model of it, named by a **ref** — `<provider>/<model>`, or a bare model id
+  on the record marked `default: true`:
 
-  ```sh
-  flow-assist config set ai.provider anthropic
-  flow-assist config set ai.model <model-id-your-endpoint-serves>
-  export ANTHROPIC_API_KEY=…                           # or ai.tokenEnv names another variable
+  ```jsonc
+  {
+    "ai": {
+      "providers": {
+        "RWB": {
+          "default": true,                     // what a bare model id means
+          "wire": "openai",                    // 'openai' (the default) | 'anthropic'
+          "name": "RWB LLM",                   // what the UI calls it — the id when unset
+          "baseUrl": "https://llm.example.com/api/v1",
+          "tokenEnv": "RWB_LLM_TOKEN",
+          "base": { "reasoning": "toggle", "maxThinkingChars": 32000 },
+          "models": {
+            "coder":      { "role": "default", "name": "Coder", "contextWindow": 512000 },
+            "coder-mini": { "role": "fast", "contextWindow": 262144 }
+          }
+        },
+        "RWB2": {
+          "wire": "openai",
+          "name": "RWB LLM 2",
+          "baseUrl": "https://gateway.example.com/v1",
+          "tokenEnv": "RWB_LLM_2_TOKEN",
+          "models": {
+            "Qwen3.8": { "role": "deep", "contextWindow": 1010000, "maxTokens": 32000 }
+          }
+        }
+      }
+    }
+  }
   ```
 
-  `ai.baseUrl` then defaults to `https://api.anthropic.com/v1`; a base URL of your own
-  (a proxy) includes the `/v1` too — requests go to `<ai.baseUrl>/messages`. The
-  tools, the system prompt and the turn so far are cached between requests, the
-  context meter counts the cached part, and the model's thinking shows in the chat as one
-  `▸ thought` fold per round, where the model thought it (`^o` opens them all).
-  `ai.maxTokens` caps one answer, and the ceiling is sent to the provider as
-  `max_tokens` on this wire, on the OpenAI-compatible one, and on the compaction
-  request. It resolves as `ai.maxTokens`, else the model's own
-  `ai.models.<id>.maxTokens`, else the room its window leaves after what the
-  conversation last sent —
-  `min(32 000, max(1 024, floor(window × 0.99) − input − 1 024))`.
-  A provider that refuses the field by name is asked once more without it (the
-  OpenAI-compatible wire) or at 8 192 (this one), and the refusal is remembered for
-  the run. Thinking counts against the ceiling:
-  `config set ai.thinking '{"adaptive":true}'` asks the model to think as much as it
-  sees fit and shows a summary of it; a fixed `'{"budgetTokens":4096}'` is for older
-  models only (the current ones refuse it), and a budget that leaves the answer less
-  than 1024 tokens under the ceiling is lowered (the log says so at start; a ceiling
-  that shrinks with the window lowers it silently later in the conversation).
-  Unset, the model thinks as it does by default and its thinking is not shown.
+  The record's key is the machine id its refs use — a plain word, no `.` and no `/` in
+  it (the schema refuses one); the optional `name` is what the panel, the notes and the
+  start screen call it. `wire` is `openai` — an OpenAI-compatible chat-completions API —
+  or `anthropic`, Anthropic's own Messages API: a record that names no `baseUrl` and no
+  `tokenEnv` takes that wire's own defaults (`https://api.anthropic.com/v1`,
+  `ANTHROPIC_API_KEY`). A base URL of your own includes the `/v1` — requests go to
+  `<baseUrl>/messages` on the Anthropic wire. Exactly one record carries
+  `default: true`, the mark is true-only (an explicit `false` is refused), and the
+  schema refuses the whole map when the marks are missing or doubled — the issue names
+  the ids. The tools, the system prompt and the turn so far are cached between
+  requests, the context meter counts the cached part, and the model's thinking shows
+  in the chat as one `▸ thought` fold per round, where the model thought it (`^o`
+  opens them all).
+
+  **The catalogue and the ladder.** `models` is the record's catalogue, keyed by model
+  id; an entry says what one model can hold — `contextWindow`, `maxTokens` (that
+  model's own answer ceiling, sent to the provider as `max_tokens` on this wire, on
+  the OpenAI-compatible one, and on the compaction request), `maxThinkingChars` (the
+  run guard's length cap for one round's thinking), `reasoning` (`effort` or `toggle`)
+  with `effort`, `role`, `name` and `input`. Every field but the identity ones
+  (`role`, `name`, `input`) climbs a ladder: the entry's own value, else the record's
+  `base` field, else the global `ai.<field>` key (`ai.contextWindow`, `ai.maxTokens` —
+  the only two that have one), else the built-in default. `config get
+  ai.providers.RWB2.models.Qwen3.8.maxTokens` names the rung an unset leaf resolves
+  from. One answer's ceiling resolves as `ai.maxTokens` over everything, else the
+  ladder's value, else the room the window leaves after what the conversation last
+  sent — `min(32 000, max(1 024, floor(window × 0.99) − input − 1 024))`. A provider
+  that refuses the field by name is asked once more without it (the OpenAI-compatible
+  wire) or at 8 192 (this one), and the refusal is remembered for the run. Thinking
+  counts against the ceiling: `config set ai.thinking '{"adaptive":true}'` asks a model
+  on an `anthropic` record to think as much as it sees fit and shows a summary of it;
+  a fixed `'{"budgetTokens":4096}'` is for older models only (the current ones refuse
+  it), and a budget that leaves the answer less than 1024 tokens under the ceiling is
+  lowered (the log says so at start; a ceiling that shrinks with the window lowers it
+  silently later in the conversation). Unset, the model thinks as it does by default
+  and its thinking is not shown.
+
+  **The upgrade is by hand, once.** The flat keys (`ai.provider`, `ai.baseUrl`,
+  `ai.tokenEnv`, `ai.model`, `ai.models`, `ai.roles`) are gone from the schema. A
+  config that still holds them reads as if it had no providers at all — the
+  OpenAI-compatible floor, the token from `LLM_TOKEN`, no model id sent — and the
+  start says one line, naming the keys and where they go:
+
+  ```sh
+  config: ai.provider/ai.baseUrl/ai.tokenEnv/ai.model/ai.models/ai.roles are gone — move them to ai.providers.default (docs/config.md)
+  ```
+
+  The move is your edit: one `ai.providers.default` record marked `default: true`,
+  holding wire, base URL, token variable and the catalogue; `ai.model`'s id becomes
+  that record's model carrying `role: 'default'`; each `ai.roles.<name>` becomes
+  `role: <name>` on the entry it named. The host rewrites nothing — the guard asks
+  about your hand-made change once, as about any.
+
+  **The gate is two-tier.** At a start, every record's resolution is checked. The
+  marked-default record's missing base URL or token refuses to start:
+
+  ```sh
+  config: the default provider (ai.providers.default) is not fully configured — set its baseUrl and the token env (tokenEnv, default LLM_TOKEN); chat/prompt need both
+  ```
+
+  Any other record's failure is one note on the start screen and in the log
+  (`ai.providers.RWB2 is not fully configured — set its baseUrl and the token env
+  (tokenEnv, default RWB_LLM_2_TOKEN); a conversation that names it needs both`), so a
+  secondary endpoint whose token is not exported yet never keeps the app from starting.
+  The model id is not a gate condition: with no entry marked `role: 'default'`, no
+  model id is sent and the endpoint's own default answers. Discovery runs per record
+  too: each endpoint's own `/models` is asked once at start (the marked-default one
+  first) and fills in the limits you have not set yourself — in an entry or the
+  record's `base`; a record that fails logs once and never blocks the others.
 - **The assistant's language** (`ai.language`, `ai.assistantLanguage`) steers nothing:
   the reply is English unless you explicitly ask for another language in the chat, and
   what it writes or persists follows the reply language. Both keys stay in the schema so
   an older config still loads, and the log says once at start that they steer nothing.
-- **Environment**: the host reads `LLM_TOKEN` (or the variable named by
-  `ai.tokenEnv`; `ANTHROPIC_API_KEY` with `ai.provider anthropic`) and the optional `FLOW_ASSIST_PLUGIN_REGISTRY_URL` /
+- **Environment**: the host reads `LLM_TOKEN` (or the variable each provider's
+  `tokenEnv` names — `ANTHROPIC_API_KEY` for a record whose `wire` is `anthropic` and
+  names none) and the optional `FLOW_ASSIST_PLUGIN_REGISTRY_URL` /
   `FLOW_ASSIST_PLUGIN_REGISTRY_PROJECT` / `FLOW_ASSIST_PLUGIN_REGISTRY_TOKEN` — see `.env.example`.
   A plugin documents its own variables and declares them in its manifest's
   `requiredSettings`. Secrets belong in env, not in the config file.
@@ -150,77 +227,104 @@ assistant may set or save".
 
 ## Models and roles
 
-Work asks for a model by **role**, and each machine says what a role runs on: an agent
-file or a background job names `fast` or `deep`, and your config maps the name to a model
-id here. The model ids an endpoint serves are yours; a name travels, an id does not.
+Work asks for a model by **role**, and a role is a mark on a catalogue entry: an agent
+file's `model:` line or the `subagent` tool's `model` argument names `fast` or `deep`,
+and the model whose entry carries the mark serves it — within the provider the
+conversation runs on. A role is a word that travels between machines; the model ids
+are each config's own.
 
 ```sh
-flow-assist config set ai.model default-model        # what the chat runs
-flow-assist config set ai.roles.fast small-model     # model: fast in an agent file
-flow-assist config set ai.roles.deep big-model       # model: deep — a big context
-flow-assist config set ai.models.small-model '{"contextWindow":64000}'
-flow-assist config set ai.models.default-model '{"contextWindow":200000}'
-flow-assist config set ai.models.big-model '{"contextWindow":512000}'
+flow-assist config set ai.providers '{"RWB":{"default":true,"wire":"openai","baseUrl":"https://llm.example.com/api/v1","tokenEnv":"RWB_LLM_TOKEN","models":{"coder":{"role":"default","contextWindow":512000}}}}'
+flow-assist config set ai.providers.RWB.models.coder-mini '{"role":"fast","contextWindow":262144}'
+flow-assist config set ai.providers.RWB.models.big-model '{"contextWindow":512000,"maxTokens":16000}'
+flow-assist config set ai.providers.RWB2.models.thinker '{"reasoning":"effort","effort":"high"}'
 ```
 
-- **`ai.model`** is a model id — the one the chat runs when nothing else says. It is
-  never read as a role.
-- **`ai.roles`** maps a role (`fast`, `deep` — a name you choose) to a model id on this
-  machine. An agent file's `model:` line and the `subagent` tool's `model` argument name
-  a role, never a model id (see [usage.md](usage.md), "Which model it runs").
-- **`ai.models.<id>.contextWindow`**, in tokens, is what one model can hold — the API
-  cannot be asked for it. A model not named there uses `ai.contextWindow` (200 000
-  otherwise). The window is what the context meter (`ctx N%`), the automatic compaction
-  and the recall measure against: the window of the model the work runs, so a subagent on
-  `deep` counts against its 512 000, not the chat's 200 000.
-- **`ai.models.<id>.maxTokens`**, in tokens, is that model's own answer ceiling: the
-  longest answer one request on it may get. `ai.maxTokens`, when set, is over everything;
-  with neither set, the ceiling is the room the model's window leaves. Name it for a
-  model whose output cap is smaller than the derived ceiling, and the provider is not
-  asked for more than it takes. Set both in one call:
-  `flow-assist config set ai.models.big-model '{"contextWindow":512000,"maxTokens":16000}'`.
-- **`ai.models.<id>.maxThinkingChars`**, in characters, is the most thinking one round
-  on that model may keep. The run guard watches the live stream and cuts a round past it;
-  a round that had written no answer yet ends the turn as
-  `stopped (the thinking ran away (N chars) before any answer was written)`. 24 000 when
-  unset, for every model. The unit is characters, never tokens — only the text is
-  observable while the stream runs. Name it for a model that thinks longer than the
-  default: `flow-assist config set ai.models.coder '{"maxThinkingChars":48000}'`.
-- **`ai.models.<id>.reasoning`** says how that model is asked to think — the shape of the
-  one field the wire carries. The shape is declared because a gateway ignores a field it
-  does not know without a word, and a guessed key would be silence itself: `effort` sends
-  one `reasoning_effort` field with a level of `low`, `medium` or `high`; `toggle` sends
-  `chat_template_kwargs.enable_thinking` — on for any level but `off` — for the
-  vLLM/Qwen3 family where thinking is switched. Unset — and on a value this host does not
-  know, said once in the log — the request carries no thinking field at all:
-  `flow-assist config set ai.models.thinker '{"reasoning":"effort","effort":"high"}'`.
-- **`ai.models.<id>.effort`** is the level that model runs unless the session carries one
-  of its own. An `effort` model sends the level as written; a `toggle` model turns
-  thinking on for every level but `off`, which turns it off. No level named anywhere — no
-  default here and no session level — and the request carries no thinking field at all,
-  whatever the shape: the provider's own default speaks. The levels a picker offers are
-  what the shape can say — `off`/`on` for `toggle`, `low`/`medium`/`high` for `effort`.
-- **A model id with a dot** cannot be a key path — every config key is a dot path, so
-  `config set ai.models.big-model.v2.contextWindow 512000` reads `big-model` and `v2` as
-  two keys and is refused (`unknown key`). Set the whole catalogue in one call instead:
-  `flow-assist config set ai.models '{"big-model.v2":{"contextWindow":512000}}'`, or write
-  it in `config.json`.
+A set of one leaf (`ai.providers.RWB2.baseUrl …`) re-checks the map's invariants over
+what the files would hold after the write — on a map that does not yet carry its one
+`default: true` mark, the set is refused (`ai.providers marks none — exactly one
+provider must carry default: true`): write the whole record first, or set
+`ai.providers` whole, as above. Any set under `ai.providers` waits for the next start
+and says so.
+
+- **`role: 'default'`** is the first model — at most one in the whole map (a second is
+  refused with the issue naming both refs). A conversation without a model of its own
+  starts there, and `/model default` returns to it. No entry carries it: no model id
+  is sent anywhere, and each endpoint's own default answers.
+- **`fast` and `deep`** are held per provider — at most one model per role within one
+  record (a second is refused with the issue naming the provider and the role), and as
+  many records as want may each carry the role. A role the conversation's provider
+  does not hold is not an error: the work runs on the conversation's model and one
+  note says so (`role "deep" is not held here (RWB) — using the conversation's
+  model`).
+- **Refs** name a model across providers: `<provider>/<model>` for another record's
+  model, a bare model id for the marked-default record's. The text before the first
+  `/` is read as a provider only when one by that name exists, so a bare id may still
+  name a model whose own id contains a `/` (an OpenRouter-style id on the marked-default
+  record). What you type is always a ref or a role word — an entry's `name` is what
+  the UI calls it, never what matches (see [usage.md](usage.md), "The model this
+  conversation runs").
+- **A child stays on its provider.** A subagent or task inherits the conversation's
+  provider and can never leave it: a role resolves within that provider's catalogue —
+  same provider, different model. The `subagent` tool's `model` argument is a ROLE the
+  person marked on a model of this conversation's provider, never a way to another
+  endpoint; switching provider is your act, `/model` with a ref.
+- **`input`** on a catalogue entry names the modalities the model takes
+  (`["text", "image"]`); unset reads as both. A model without `image` in its entry
+  gets an attached image's name as text with a one-line note instead of the bytes —
+  never the API's 400 — and a tool's images are dropped with a note the same way;
+  `ai.images.enabled false` still turns images off for every model first.
+- **`reasoning` and `effort`** on a catalogue entry say how that model is asked to
+  think — the shape of the one field the wire carries. The shape is declared because a
+  gateway ignores a field it does not know without a word, and a guessed key would be
+  silence itself: `effort` sends one `reasoning_effort` field with the level the entry
+  names (`low`, `medium`, `high`); `toggle` sends `chat_template_kwargs.enable_thinking`
+  — on for any level but `off` — for the vLLM/Qwen3 family where thinking is switched.
+  An `effort` model sends the level as written; a `toggle` model turns thinking on for
+  every level but `off`, which turns it off. Unset — and on a value this host does not
+  know, said once in the log — the request carries no thinking field at all, whatever
+  the shape: the provider's own default speaks. The levels a picker offers are what
+  the shape can say — `off`/`on` for `toggle`, `low`/`medium`/`high` for `effort`.
+- **`maxThinkingChars`** on a catalogue entry (or the record's `base`), in characters,
+  is the most thinking one round on that model may keep. The run guard watches the
+  live stream and cuts a round past it; a round that had written no answer yet ends
+  the turn as `stopped (the thinking ran away (N chars) before any answer was
+  written)`. 24 000 when unset, for every model. The unit is characters, never tokens
+  — only the text is observable while the stream runs. Name it for a model that thinks
+  longer than the default: `flow-assist config set ai.providers.RWB.models.coder
+  '{"maxThinkingChars":48000}'`.
+- **`ai.contextWindow`** (200 000 otherwise) is a ladder rung: the window of a model
+  the catalogue does not name. The window of a named model is its entry's
+  `contextWindow`, or the record's `base.contextWindow`; the context meter (`ctx N%`),
+  the automatic compaction and the recall measure against the window of the model the
+  work runs — so a subagent on a `deep` model with a big window counts against that,
+  not the chat's.
+- **A provider id is a plain word; a model id may carry a dot.** A `.` or a `/` in a
+  record's key is refused by the schema. A model id may carry either, but every
+  config key is a dot path, so `config set
+  ai.providers.RWB.models.big-model.v2.contextWindow 512000` reads `big-model` and
+  `v2` as two keys and is refused (`unknown key`). Set the whole entry in one call
+  instead: `flow-assist config set ai.providers.RWB.models.big-model.v2
+  '{"contextWindow":512000}'`, or write it in `config.json`.
 
 Each conversation runs one model: the session's own if you chose one in the chat with
 `/model` (it lives in that session's file, not here), what its role resolved to when it
 started (a subagent or task with no role runs the model of the conversation that started
-it), else `ai.model`, else whatever the endpoint serves by default. `/model` names a role
-or an id of `ai.models` — or `default` to go back to `ai.model` — and writes nothing to
-the config: a session that chose its own model keeps it while `ai.model` changes under it
-(see [usage.md](usage.md), "The model this conversation runs"). A role this machine does
-not define is not an error: the work runs on the conversation's model and one note says so
-(`role "deep" is not defined (ai.roles) — using the conversation's model`). A model id
-your endpoint does not serve is its own error at the first request — the host cannot know
-which ids an endpoint runs.
+it), else the first model. `/model` takes a role word, an id of this conversation's
+provider, a ref for another provider's model, or `default` — the reset to the first
+model — and writes nothing to the config: a session that chose its own model keeps it
+while the config changes under it (see [usage.md](usage.md), "The model this
+conversation runs"). A name it does not know is refused with `no model or role "nope"
+here (/model lists them)`.
 
-All three keys sit under `ai`, the model's own leash: only you can set them (see
-[safety.md](safety.md), "What the assistant may set or save"), and `config get` /
-`config set` treat them like any other key under `ai`.
+The whole `ai.providers` map sits under `ai`, the model's own leash: only you can set
+it (see [safety.md](safety.md), "What the assistant may set or save"), and it waits
+for the next start — a set under it, by you or by `flow-assist config set`, takes
+effect at the next start and says so. The map's invariants (exactly one
+`default: true`, one first model, one holder per role per provider) are re-checked
+over the whole subtree before anything is written — by `config set`, by the settings
+guard, and at `serve --reload`; a change that would land an incoherent map is refused
+with the schema's issue, naming the ids and the role.
 
 ## Plugins
 
