@@ -175,7 +175,7 @@ test('skills: a malformed or repeated name is an error on the key\'s line, and t
   expect(at('skill: a')[0]!.message).toContain('skills');
 });
 
-test('model: a role name from ai.roles, trimmed; an omitted key leaves it out', () => {
+test('model: a role name, trimmed; an omitted key leaves it out', () => {
   const at = (header: string) => parseAgentFile('/a/b.md', `---\ndescription: d\n${header}\n---\nbody`);
   const fast = at('model: fast');
   expect(fast.ok && fast.agent.model).toBe('fast');

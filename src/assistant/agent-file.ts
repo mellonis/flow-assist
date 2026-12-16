@@ -9,8 +9,8 @@
 //   tools:       comma-separated tool group ids
 //   skills:      comma-separated skill names, loaded into the agent's first message when it starts
 //   auto:        ask | reads | all (omitted: ask)
-//   model:       a role from ai.roles — never a model id, so the file travels
-//                between machines unchanged
+//   model:       a role the config marks on a model — never a model id, so the
+//                file travels between machines unchanged
 //   writes:      allow | ask | deny (omitted: ask) — what a run of the agent may change
 //   on-ask:      a JSON list of reaction rules for y/n and question asks (./agent-rules.ts)
 //
@@ -32,7 +32,7 @@ export interface Agent {
   tools: string[] | null; // null — the key is omitted
   skills: string[]; // the skills preloaded at the start, in order; [] — the key is omitted
   auto: AgentAuto;
-  model?: string; // a role from ai.roles, as written; absent — the key is omitted
+  model?: string; // a role name, as written; absent — the key is omitted
   writes: TaskWrites | null; // what a run may change; null — the key is omitted (the start reads `ask`)
   onAsk: OnAsk[]; // the reaction rules the header states; [] — the key is omitted
   body: string;
@@ -143,12 +143,13 @@ export function parseAgentFile(file: string, content: string | Uint8Array, sourc
     else err(autoAt.line, `auto is «${autoAt.value}» — ask, reads or all`);
   }
 
-  // A role, not a model id: the file stays portable, and `ai.roles` says what it runs on.
+  // A role, not a model id: the file stays portable, and a role resolves within the
+  // conversation's provider (the model the config marks with it runs the work).
   let model: string | undefined;
   const modelAt = seen.get('model');
   if (modelAt) {
     const value = modelAt.value.trim();
-    if (value) model = value; else err(modelAt.line, 'model is empty — a role name from ai.roles');
+    if (value) model = value; else err(modelAt.line, 'model is empty — a role name the config marks on a model');
   }
 
   // What a run of the agent may change: one of three; the key omitted is the worker

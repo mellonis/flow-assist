@@ -116,7 +116,7 @@ test('the start plan carries the writes of its file', () => {
 });
 
 test('the trust question names the role the file gives the work, and nothing when it names none', () => {
-  expect(agentTrustRequest(agent('a', 'd', 'project', 'fast'), 'a', 'reads', false).line).toContain('model: fast (a role from ai.roles)');
+  expect(agentTrustRequest(agent('a', 'd', 'project', 'fast'), 'a', 'reads', false).line).toContain('model: fast (a role your config marks on a model)');
   expect(agentTrustRequest(agent('b', 'd', 'project'), 'b', 'reads', false).line).not.toContain('model: ');
 });
 

@@ -133,7 +133,7 @@ export function agentTrustRequest(agent: Pick<Agent, 'description' | 'path' | 't
       `tool groups: ${agent.tools ? ['core', ...agent.tools.filter((g) => g !== 'core')].join(', ') : 'every group'}`,
       `auto mode: ${mode}`,
       `writes: ${writes}${agent.writes ? '' : ' (the key is omitted)'} (${writesGloss})`,
-      ...(agent.model ? [`model: ${agent.model} (a role from ai.roles)`] : []),
+      ...(agent.model ? [`model: ${agent.model} (a role your config marks on a model)`] : []),
       ...(agent.skills?.length ? [`skills: ${agent.skills.join(', ')} (loaded into its first message)`] : []),
       `parameters: ${agent.params.length ? paramsText(agent.params) : 'none'}`,
       `prompt: ${plural(agent.body.split('\n').length, 'line')}, ${plural(agent.body.length, 'character')}`,

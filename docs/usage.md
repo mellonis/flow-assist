@@ -576,8 +576,8 @@ Read the diff, then answer with the findings, worst first. In a code block, brac
 - `tools` narrows the tool groups the agent may use (see What it may do).
 - `skills` names skills loaded into the agent's first message (see Skills, below).
 - `auto` is `ask`, `reads` or `all`; without it the agent asks.
-- `model` names the role the agent runs on, from your `ai.roles` (see Which model it
-  runs).
+- `model` names the ROLE the agent runs on — a role your config marks on a model (see
+  Which model it runs).
 - `writes` is `allow`, `ask` or `deny`; without it each write and command waits for your
   y/n (see What it may do).
 - `on-ask` is a JSON list of reaction rules for the run's y/n and question pauses (see
@@ -660,16 +660,18 @@ read far from its chat still carries what led to it.
 ### Which model it runs
 
 `model:` names a **role** — `fast`, `deep`, a name you choose — never a model id: the file
-is yours to carry between machines, and the model ids are each machine's own.
-`config set ai.roles.fast small-model` says what a role runs on here (docs/config.md,
-"Models and roles"). Without a `model:` line — and for a subagent or task that names no
-role — the work runs the model of the conversation that started it: the chat's (what
-`/model` chose for that session, or `ai.model`; see The model this conversation runs),
-or for a task a subagent starts, that subagent's.
+is yours to carry between machines, and the model ids are each config's own. A role is a
+mark your config puts on a model of a provider (`ai.providers.<id>.models.<model>.role`;
+docs/config.md, "Models and roles"): the model carrying it, within the provider the
+conversation runs on, is what serves the work. Without a `model:` line — and for a
+subagent or task that names no role — the work runs the model of the conversation that
+started it: the chat's (what `/model` chose for that session, else the config's first
+model; see The model this conversation runs), or for a task a subagent starts, that
+subagent's.
 
-A role your machine does not define is not an error: the work runs on that same model and
-one note says so (`role "deep" is not defined (ai.roles) — using the conversation's
-model`).
+A role the conversation's provider holds no model for is not an error: the work runs on
+that same model and one note says so (`role "deep" is not held here (RWB) — using the
+conversation's model`).
 
 A model is what you pay for on every request the work makes, so ask for a role only when
 the job needs it: a cheap one for a read, `deep` for one with a big context to hold.
@@ -681,8 +683,8 @@ the assistant's word.
 
 - A **project file** asks at its first start, and again after its content changes: a y/n shows
   the file's path, its description, the tool groups, the auto mode after the cap, the
-  `writes` it states with what each means (see What it may do), the role
-  it runs on when the file names one (`model: deep (a role from ai.roles)`), the
+  `writes` it states with what each means (see What it may do), the role it runs on
+  when the file names one (`model: deep (a role your config marks on a model)`), the
   parameters and the size of the prompt. `y` starts the agent and remembers this content; `n` starts nothing.
 - **Your own file** is recorded at your start and asks nothing.
 - A **plugin's file** follows the plugin: a plugin that is installed, trusted and enabled
@@ -698,10 +700,12 @@ assistant runs records nothing.
 The system prompt lists the agents the assistant may start, up to twenty: those of the
 project and your own that you have started with their current content, and the plugins'. The
 `subagent` tool takes `agent` and `args` (an object of the parameters); its `task` is then
-only extra instructions, added after the prompt. Its `model` takes a role from your
-`ai.roles` too, as the file's own `model:` line does — and the call's role wins over the
-file's; a plain task may name one the same way. A role your machine does not define runs
-the work on the conversation's model, with one note (see Which model it runs). The agent runs as a background
+only extra instructions, added after the prompt. Its `model` takes a role your config
+marks on a model too, as the file's own `model:` line does — and the call's role wins
+over the file's; a plain task may name one the same way. A child runs on this
+conversation's provider either way — a role resolves within it, never across — and a
+role it holds no model for runs the work on the conversation's model, with one note
+(see Which model it runs). The agent runs as a background
 task whose `writes` says what it may change (see What it may do): `ask` (the default) waits for your y/n on
 every write and command, `deny` is a read-only run, `allow` runs each write unasked and says each one in
 the log. Its result comes back to the assistant as any task's does. A call that names an agent you have not started, an unknown parameter or a missing
