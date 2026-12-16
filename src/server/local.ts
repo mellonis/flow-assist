@@ -1325,13 +1325,17 @@ export class LocalBrainClient implements BrainClient {
 
   // Ends a child's subtree — the person's `close`: refused while anything in it works, in
   // the words the close itself uses. The close is the person's, so its end lines say so.
+  // A failed child's close hands over its last words: the outcome carries the one line
+  // (`Conversation.closeWords`) the toast reads.
   async closeChild(id: string, node: string): Promise<WriteOutcome> {
     return this.write(() => {
       const c = this.session('closeChild', id);
       const child = c.nodeByKey(node);
       if (!child) return { refused: `closeChild: no child ${node}` };
       const done = child.closeSubtree('person');
-      return 'refused' in done ? { refused: done.refused } : { ok: true };
+      if ('refused' in done) return { refused: done.refused };
+      const said = child.closeWords();
+      return said ? { ok: true, said } : { ok: true };
     });
   }
 

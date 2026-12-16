@@ -199,7 +199,9 @@ export function childControlOf(c: Conversation): ChildControl {
     },
     close: (target) => own(target, (n) => {
       const done = n.closeSubtree('model');
-      return 'refused' in done ? done.refused : 'closed';
+      // A failed child hands over its last words — the one line the person's toast reads
+      // too (`closeWords`); every other close keeps today's word.
+      return 'refused' in done ? done.refused : n.closeWords() || 'closed';
     }, 'act on its parent'),
   };
 }

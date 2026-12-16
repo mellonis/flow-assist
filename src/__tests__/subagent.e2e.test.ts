@@ -61,6 +61,21 @@ async function chatWith(marks: string[]) {
   return { dir, model, children, ui };
 }
 
+// As `chat`, on the ANTHROPIC wire — the wire a scripted child's turn fails on: the
+// provider's error event ends the stream and the child's run reports `failed`. The
+// wire's token variable is the test's to set around its whole body (a child's turn
+// builds its request long after the boot).
+async function anthroChat(mark: string, ...turns: Parameters<ScriptedModel['script']>) {
+  const dir = dirOf();
+  const model = new ScriptedModel();
+  model.wire = 'anthropic';
+  const child = model.when((req) => firstUser(req).includes(mark));
+  child.script(...turns);
+  const ui = await bootApp(model, 200, 34, undefined, { sessions: { dir }, ai: { providers: { default: { default: true, wire: 'anthropic', models: { 'default-model': { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false }, plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 80 } } } }, { toastMs: 10_000 });
+  await ui.press('F');
+  return { dir, model, child, ui };
+}
+
 test('a held subagent runs while the person sends a message and gets its answer; the hint row counts it; its answer is a row', async () => {
   const { model, child, ui } = await chat('FIND-ME', [{ hold: true }, { text: 'It is in the third file.' }]);
   model.script([{ text: 'Hi there.' }]);
@@ -323,6 +338,29 @@ test('two live subagents from the same prompt get distinct labels', async () => 
   expect(frameOf(ui)).toMatch(/2 · same-mark-go-2 · working/);
   ui.app.unmount();
 });
+
+test('a start whose label a failed child holds refuses and names the resume route', async () => {
+  const realKey = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'sk-ant-scripted';
+  try {
+    // An invalid_request error is a 400: the turn fails at once, never retried.
+    const { child, ui } = await anthroChat('REFUSED-MARK', [{ error: { type: 'invalid_request_error', message: 'the provider refused' } }]);
+    await ask(ui, '/subagent REFUSED-MARK the work');
+    await settleUntil(() => frameOf(ui).includes('◆ refused-mark-the failed:'));
+    // The listing reads the failed state word, never `sleeping`.
+    await ask(ui, '/subagent');
+    await settleUntil(() => /1 · refused-mark-the · failed/.test(frameOf(ui)));
+    // The same words again: refused — no suffix, no second child, the resume route named.
+    await ask(ui, '/subagent REFUSED-MARK the work');
+    await settleUntil(() => frameOf(ui).includes('holds a failed child'));
+    expect(frameOf(ui)).toContain('«refused-mark-the» holds a failed child');
+    expect(frameOf(ui)).toContain('tell refused-mark-the continue to resume');
+    expect(child.requests).toHaveLength(1); // the failed turn only: nothing started again
+    ui.app.unmount();
+  } finally {
+    if (realKey === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = realKey;
+  }
+}, 30_000);
 
 test('it is not refused while a turn runs', async () => {
   const { model, child, ui } = await chat('BESIDE-IT', [{ hold: true }, { text: 'beside answer' }]);

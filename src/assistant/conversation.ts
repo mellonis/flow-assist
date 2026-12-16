@@ -74,6 +74,9 @@ export { LIVE_REDRAW_MS };
 export const MAX_ENDED = 20;
 // How long a change of a child's latest step is held before the tree is told again.
 const TREE_HOLD_MS = 200;
+// How many characters of a failed child's last words a close's line carries (`closeWords`):
+// one line for the toast and the model's result, an ellipsis where it was cut.
+const LAST_SAID_MAX = 200;
 // What a child is told when the conversation it asked does not take its question.
 export const NO_ANSWER = 'no answer — proceed on your best assumption and name it in your result';
 // Distinguishes the questions of one process.
@@ -169,6 +172,12 @@ export class Conversation {
   // end's fact, a mid-turn pause clears it — the last turn end wins. An idle child whose
   // last run answered rests, and the listing folds it behind the resting line.
   private lastRunAnswered = false;
+  // Whether the child's last run ENDED failed (the failed mark): `afterAnswer` records it
+  // beside `lastRunAnswered` — set by a failed end, cleared when a later turn answers
+  // (the label frees), set again by a later failure. A pause is neither: it touches
+  // neither the mark nor the label. An idle child carrying it reads `failed` in the
+  // listings, never rests, and its label refuses a duplicate start (`failedLabelRefusal`).
+  private lastRunFailed = false;
   // How many later answers it has given: one more each time `answerPending` is set, so a
   // watcher can tell a new answer from one it has said already.
   answerCount = 0;
@@ -839,7 +848,7 @@ export class Conversation {
     });
   }
   // What a child of this conversation is doing: the one rule the listing and the tree share.
-  private childState(c: Conversation): Pick<RunningChild, 'status' | 'startedAt' | 'until' | 'answered' | 'resting'> {
+  private childState(c: Conversation): Pick<RunningChild, 'status' | 'startedAt' | 'until' | 'answered' | 'resting' | 'failed'> {
     const delayed = this.childTimers.has(c);
     return {
       status: delayed ? 'delayed' : c.confirm ? 'waiting' : c.parentAsk ? 'asks' : c.busy ? 'working' : c.idle ? 'idle' : 'queued',
@@ -847,6 +856,7 @@ export class Conversation {
       until: delayed ? c.delayedUntil : null,
       ...(c.idle && c.answerPending ? { answered: true } : {}),
       ...(c.idle && c.lastRunAnswered ? { resting: true } : {}),
+      ...(c.idle && c.lastRunFailed ? { failed: true } : {}),
     };
   }
   // The live descendants, depth first, the children of each in the order they started.
@@ -861,6 +871,7 @@ export class Conversation {
           latest: s.status === 'working' ? child.toolLabel || child.verb : '', startedAt: s.startedAt, until: s.until, below: 0,
           ...(s.answered ? { answered: true } : {}),
           ...(s.resting ? { resting: true } : {}),
+          ...(s.failed ? { failed: true } : {}),
           // The flag the work strip reads: a request the PERSON can answer, in this node
           // or below it, even when the watch's draw budget leaves the node out.
           ...(this.offeredWithin(child) ? { asks: true } : {}),
@@ -1012,6 +1023,18 @@ export class Conversation {
     this.close('parent', by, 'closed');
     this.release({ node: this.key, label: this.label, kind: this.kind as ChildSpec['kind'], outcome: 'closed' });
     return { closed: true };
+  }
+
+  // What a close of this child says beyond the bare end: a FAILED child hands over its
+  // last words — the last answer it gave, one line — so the person's toast and the
+  // model's close result alike carry what ended with it. '' when this child is not
+  // failed-marked or never said anything: the close's own one word stands alone.
+  closeWords(): string {
+    if (!this.lastRunFailed) return '';
+    const said = lastAnswerOf(this.messages).replace(/[\s\p{Cc}]+/gu, ' ').trim();
+    if (!said) return '';
+    const cut = said.length > LAST_SAID_MAX ? `${said.slice(0, LAST_SAID_MAX - 1).trimEnd()}…` : said;
+    return `«${this.label.replace(/[\s\p{Cc}]+/gu, ' ')}» closed — last said: ${redactSecrets(cut)}`;
   }
   // The live descendants of this conversation, depth first, the children of each in the
   // order they started.
@@ -1693,9 +1716,11 @@ export class Conversation {
     // for it starts a turn through the schedule, else it rests.
     // The inbox is part of that: the person's message starts the turn with the items that
     // waited landed as rows just ahead of it; with no message, a follow-up on the inbox.
-    const afterAnswer = (ok: boolean): void => {
-      // The turn end's own fact, whatever came before: the last run wins.
-      child.lastRunAnswered = ok;
+    const afterAnswer = (outcome: ChildResult['outcome']): void => {
+      // The turn end's own fact, whatever came before: the last run wins. An answering
+      // end clears the failed mark (the label frees); a failed one sets it.
+      child.lastRunAnswered = outcome === 'answer';
+      child.lastRunFailed = outcome === 'failed';
       const next = child.takeQueued();
       // A message that sat in its queue reaches it framed as written while the turn that just
       // ended ran (`frameSteered`, previous-turn variant) — in its author's words; rows and
@@ -1707,7 +1732,7 @@ export class Conversation {
         const who = typeof next.by === 'object' && next.by !== null ? { from: next.by } : next.by === 'model' ? { origin: 'model' as const } : {};
         child.resume?.(next.text, { options: { steered: true, ...who } });
       }
-      else if (!child.takeInbox(ok ? 'turn' : 'rows', true)) child.rest();
+      else if (!child.takeInbox(outcome === 'answer' ? 'turn' : 'rows', true)) child.rest();
     };
     // The answer of a turn goes to `home` as this child's result: the first answer, and a
     // later one that read a child's result.
@@ -1786,7 +1811,7 @@ export class Conversation {
       }
       // A pause stops here: the run has reported once and the child sleeps, with what
       // waited in its queue kept for its next wake — it never wakes one of its own.
-      if (goesOn) { if (paused) { child.lastRunAnswered = false; child.rest(); } else afterAnswer(r.outcome === 'answer'); }
+      if (goesOn) { if (paused) { child.lastRunAnswered = false; child.rest(); } else afterAnswer(r.outcome); }
       return { ...r, delivered, ...(landedIn ? { landedIn } : {}), ...(stopped && !owed ? { stoppedWithParent: true as const } : {}) };
     };
     // A later turn of a child that stays, on a message from the person or its parent
@@ -1830,7 +1855,7 @@ export class Conversation {
       let landedIn: ChildResult['landedIn'];
       if (home) ({ delivered, landedIn } = handTo(home, r));
       child.markAnswered();
-      afterAnswer(r.outcome === 'answer');
+      afterAnswer(r.outcome);
       return { ...r, delivered, ...(landedIn ? { landedIn } : {}) };
     };
     child.resume = (text, turn) => { void again(text, turn); };

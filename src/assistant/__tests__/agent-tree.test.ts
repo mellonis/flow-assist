@@ -128,6 +128,16 @@ test('an unread badge, a delayed arm and a failed mark never fold', () => {
   expect(agentsPanelRows([node('w'), broken], [], 0).map((r) => r.id)).toEqual(['w', 'f']);
 });
 
+test('a failed child reads `failed` as its state word, never `sleeping`', () => {
+  // The panel's word matches `/subagent`'s listing: what a person learns on one screen
+  // holds on the next. A marked node that also carries the answered badge still reads
+  // the failed word — the failure is the newer fact.
+  const broken = node('f', { status: 'idle', startedAt: null, failed: true });
+  expect(agentsPanelRows([broken], [], 5_000)[0]!.detail).toBe('failed');
+  const marked = node('m', { status: 'idle', startedAt: null, failed: true, answered: true });
+  expect(agentsPanelRows([marked], [], 5_000)[0]!.detail).toBe('failed');
+});
+
 test('all draws every row and no summary line', () => {
   const nodes = [node('w'), node('r', { status: 'idle', startedAt: null, resting: true, answered: true })];
   expect(agentsPanelRows(nodes, [], 5_000).map((r) => r.id)).toEqual(['w', 'resting']);

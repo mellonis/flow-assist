@@ -3,6 +3,9 @@ import os from 'node:os';
 import { Conversation, NO_FILE } from '../conversation.ts';
 import { ConversationRegistry, type RegistryInit } from '../registry.ts';
 import { settleUntil } from '../../__tests__/helpers/settle-until.ts';
+import { childControlOf } from '../conversation-turn.ts';
+import { agentsPanelRows } from '../agent-tree.ts';
+import { subagentListing } from '../subagent-command.ts';
 import { fakeDeps } from './conversation-deps.ts';
 
 test('a fresh conversation holds nothing and asks', () => {
@@ -333,5 +336,180 @@ test('a parked session lands a failed result rows-only', () => {
   expect(c.api.some((m) => m.role === 'bg' && String(m.content).includes('<child-result n='))).toBe(true);
   expect(requests).toEqual([]); // no turn, no crash
   expect(c.closed).toBe(true);
+  c.close('exit');
+});
+
+// ── the failed mark: the label a failed child holds ──────────────────────────
+// R6's ruling (the design, §4): `failed` is the fact of the child's LAST turn end —
+// set when a run ends `failed` and the child stays, cleared when a later turn answers
+// (the label frees), set again by a later failure. A pause is neither: it touches
+// neither the mark nor the label. The child routes its turns by their last user
+// message; the owner's `go` hangs until `release()`, and the rows-only setting keeps
+// every landing a row, so no follow-up turn reads the child's results here.
+const markOwner = (child: (text: string, o: Record<string, any> & { signal: AbortSignal }) => Promise<unknown>): { c: Conversation; release: () => void } => {
+  let release!: () => void;
+  const c = new Conversation(fakeDeps({
+    chatLLM: (async (wire: Wire, o: Record<string, any> & { signal: AbortSignal }) => {
+      const last = Array.isArray(wire) ? wire.at(-1) : undefined;
+      const text = typeof last?.content === 'string' ? last.content : '';
+      if (text === 'go') {
+        await new Promise<void>((r) => { release = r; });
+        o.onLiveCommit?.('parent done', true);
+        return { content: 'parent done', transcript: [{ role: 'assistant', content: 'parent done' }] };
+      }
+      return await child(text, o);
+    }) as never,
+  }));
+  (c.deps.config().ai as Record<string, unknown>).backgroundFollowUp = false;
+  return { c, release: () => { release!(); } };
+};
+
+test('a child that failed and stayed is marked failed in the tree and listings', async () => {
+  const { c } = markOwner(async () => { throw new Error('the provider refused'); });
+  const started = startScout(c);
+  expect((await started.run()).outcome).toBe('failed');
+  // The mark rides the running children and the tree; the child never rests.
+  const row = c.runningChildren()[0]!;
+  expect(row).toMatchObject({ label: 'scout', status: 'idle', failed: true });
+  expect(row.resting).toBeUndefined();
+  expect(c.tree()).toMatchObject([{ label: 'scout', failed: true }]);
+  // Both listings read `failed` — never `sleeping` — and no resting line folds it.
+  expect(subagentListing(c.runningChildren(), [], 5_000)).toBe('1 · scout · failed');
+  const rows = agentsPanelRows(c.tree(), [], 5_000);
+  expect(rows).toHaveLength(1); // drawn, never folded behind a resting line
+  expect(rows[0]!.detail).toBe('failed');
+  started.child.close('exit');
+  c.close('exit');
+});
+
+test('a resume that answers frees the label; a later failure marks it again', async () => {
+  const { c } = markOwner(async (text, o) => {
+    if (text === 'try again') {
+      o.onLiveCommit?.('resumed', true);
+      return { content: 'resumed', transcript: [{ role: 'assistant', content: 'resumed' }] };
+    }
+    throw new Error('the provider refused');
+  });
+  const started = startScout(c);
+  expect((await started.run()).outcome).toBe('failed');
+  expect(c.runningChildren()[0]!.failed).toBe(true);
+  // The resume answers: the mark clears — the label frees — and the child rests.
+  expect(started.child.receive('try again')).toEqual({ sent: 'started' });
+  await settleUntil(() => started.child.idle && started.child.lastAnswer() === 'resumed', { ms: 2500 }, 'the resume to answer');
+  const freed = c.runningChildren()[0]!;
+  expect(freed.failed).toBeUndefined();
+  expect(freed.resting).toBe(true);
+  // A later failure marks the label again.
+  expect(started.child.receive('once more')).toEqual({ sent: 'started' });
+  await settleUntil(() => started.child.idle, { ms: 2500 }, 'the later turn to end');
+  expect(c.runningChildren()[0]!.failed).toBe(true);
+  started.child.close('exit');
+  c.close('exit');
+});
+
+test('a limit or empty end never marks the label — the mark is a failed end only', async () => {
+  // Pinned choice: the refusal's route (`tell <target> continue to resume`) is the
+  // route a FAILED result's delivery names (`childResultText`); a limit end reads
+  // `finished:` there and keeps the person's `⏎ continue` route, so it is not the
+  // mark — and an empty end is a finished turn that said nothing. `outcomeOf` can
+  // hand both to the postlude (`goesOn && !paused`), and neither marks the child.
+  const { c } = markOwner(async (text) => {
+    if (text === 'map it') return { content: '', transcript: [] };
+    return { content: '', transcript: [], roundLimit: 1, lastStep: 'datetime {}' };
+  });
+  const scout = startScout(c);
+  expect((await scout.run()).outcome).toBe('limit');
+  const mapper = startNamed(c, 'mapper', 'map it', 'j2');
+  expect((await mapper.run()).outcome).toBe('empty');
+  expect(c.runningChildren().map((r) => r.failed)).toEqual([undefined, undefined]);
+  mapper.child.close('exit');
+  scout.child.close('exit');
+  c.close('exit');
+});
+
+test('a pause neither sets nor clears the failed mark', async () => {
+  const { c } = markOwner(async (text, o) => {
+    if (text === 'try again') {
+      // The resume commits its partial, then hangs; the stop's abort ends its turn.
+      o.onLive?.('halfway');
+      o.onLiveCommit?.('halfway', true);
+      return new Promise((_r, reject) => {
+        const stopped = () => reject(new DOMException('stopped', 'AbortError'));
+        if (o.signal.aborted) return stopped();
+        o.signal.addEventListener('abort', stopped, { once: true });
+      });
+    }
+    throw new Error('the provider refused');
+  });
+  const started = startScout(c);
+  expect((await started.run()).outcome).toBe('failed');
+  expect(started.child.receive('try again')).toEqual({ sent: 'started' });
+  await settleUntil(() => started.child.busy && started.child.content.includes('halfway'), { ms: 2500 }, 'the resume to reach its held turn');
+  expect(started.child.stop('esc')).toBe(true);
+  await settleUntil(() => started.child.idle, { ms: 2500 }, 'the paused resume to settle');
+  // The pause is not a turn end that answers or fails: the mark stands, never resting.
+  const row = c.runningChildren()[0]!;
+  expect(row).toMatchObject({ status: 'idle', failed: true });
+  expect(row.resting).toBeUndefined();
+  started.child.close('exit');
+  c.close('exit');
+});
+
+// ── a failed child's close hands over its last words ─────────────────────────
+test('a failed child\'s close hands over its last words, one line', async () => {
+  const { c } = markOwner(async (text, o) => {
+    if (text === 'look around') {
+      o.onLiveCommit?.('the report', true);
+      return { content: 'the report', transcript: [{ role: 'assistant', content: 'the report' }] };
+    }
+    throw new Error('the provider refused');
+  });
+  const started = startScout(c);
+  expect((await started.run()).outcome).toBe('answer');
+  expect(started.child.receive('go on')).toEqual({ sent: 'started' });
+  await settleUntil(() => started.child.idle, { ms: 2500 }, 'the failed resume to end');
+  expect(c.runningChildren()[0]!.failed).toBe(true);
+  // The op's return to the model: the close names what the child ended with.
+  expect(childControlOf(c).close('scout')).toBe('«scout» closed — last said: the report');
+  c.close('exit');
+});
+
+test('a failed child that never said anything closes with today\'s one word', async () => {
+  const { c } = markOwner(async () => { throw new Error('the provider refused'); });
+  const started = startScout(c);
+  expect((await started.run()).outcome).toBe('failed');
+  expect(childControlOf(c).close('scout')).toBe('closed');
+  c.close('exit');
+});
+
+test('an answered child\'s close carries no last words — failed children only', async () => {
+  const { c } = markOwner(async (_text, o) => {
+    o.onLiveCommit?.('the report', true);
+    return { content: 'the report', transcript: [{ role: 'assistant', content: 'the report' }] };
+  });
+  const started = startScout(c);
+  expect((await started.run()).outcome).toBe('answer');
+  expect(childControlOf(c).close('scout')).toBe('closed');
+  c.close('exit');
+});
+
+test('the last words are one line: flattened, and cut when long', async () => {
+  const answer = `first line\n${'word '.repeat(60)}`; // multi-line, 300+ characters
+  const { c } = markOwner(async (text, o) => {
+    if (text === 'look around') {
+      o.onLiveCommit?.(answer, true);
+      return { content: answer, transcript: [{ role: 'assistant', content: answer }] };
+    }
+    throw new Error('the provider refused');
+  });
+  const started = startScout(c);
+  expect((await started.run()).outcome).toBe('answer');
+  expect(started.child.receive('go on')).toEqual({ sent: 'started' });
+  await settleUntil(() => started.child.idle, { ms: 2500 }, 'the failed resume to end');
+  const said = childControlOf(c).close('scout')!;
+  expect(said.startsWith('«scout» closed — last said: first line word')).toBe(true);
+  expect(said).not.toContain('\n');
+  expect(said.endsWith('…')).toBe(true);
+  expect(said.length).toBeLessThanOrEqual('«scout» closed — last said: '.length + 200);
   c.close('exit');
 });

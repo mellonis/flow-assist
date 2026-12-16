@@ -1290,7 +1290,7 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             if (typeof req.node !== 'string' || !req.node) { refuse(peer, n, 'closeChild: a child is required'); return; }
             const closed = await hub!.closeChild(id, req.node);
             if ('refused' in closed) refuse(peer, n, redactSecrets(closed.refused));
-            else answer(peer, n);
+            else answer(peer, n, closed.said ? { said: closed.said } : {});
             return;
           }
           case 'memory': {

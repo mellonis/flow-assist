@@ -137,6 +137,10 @@ export interface TreeNodeData {
   // The idle child whose last run ended with an answer it delivered: the `/subagent`
   // listing folds it behind the resting line (`list all` draws the row again).
   resting?: boolean;
+  // The idle child whose last turn end was failed (conversation.ts's `lastRunFailed`):
+  // the listings read `failed` as its state word, the child never rests, and a start
+  // with its label refuses (`failedLabelRefusal`).
+  failed?: boolean;
   // Whether a request reaching the PERSON is parked in this node or below it: the tree
   // carries the flag even where the watch's `WATCH_CHILDREN_MAX` leaves the node's own
   // draw behind, so the work strip can still say `? waiting for you`.
@@ -521,7 +525,10 @@ export type { WriteOrigin } from '../assistant/conversation-types.js';
 
 // What a verb that writes into a living session did: taken up under the voice its verb
 // carries, or refused in the failing verb's own words.
-export type WriteOutcome = { ok: true } | { refused: string };
+// A write verb's outcome. A close that ended a failed child carries `said` — the one
+// line naming what the child last said (`Conversation.closeWords`) — for the toast
+// that names the end; every other verb answers the bare `ok`.
+export type WriteOutcome = { ok: true; said?: string } | { refused: string };
 
 // What a fork made: the branch, under the id this client knows it by, or a refusal in the
 // verb's own words. The branch is a session of its own from the first row — it begins with
@@ -1325,6 +1332,8 @@ export interface WireReply {
   outcome?: AnswerOutcome;
   // `pluginCall`'s answer: what the call returned.
   value?: unknown;
+  // `closeChild`'s answer for a failed child: the close's last-words line.
+  said?: string;
   [k: string]: unknown;
 }
 

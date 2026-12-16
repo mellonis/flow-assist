@@ -7,7 +7,7 @@ import { afterEach, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ScriptedModel, bootApp, firstUser, settle, settleUntil } from './helpers/scripted';
+import { ScriptedModel, bootApp, firstUser, settle, settleUntil, type Turn } from './helpers/scripted';
 import { parseSubagentLine } from '../assistant/subagent-command.ts';
 import { unguardConfigFiles, resetSessionConfig } from '../config/load.ts';
 
@@ -45,6 +45,25 @@ async function chatWith(marks: string[]) {
     return child;
   });
   const ui = await bootApp(model, 200, 34, undefined, { sessions: { dir: sessions }, ai: { providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false }, plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 80 } } } }, { toastMs: 10_000 });
+  await ui.press('F');
+  return { children, ui, sessions };
+}
+
+// As `chatWith`, on the ANTHROPIC wire — the wire a scripted child's turn fails on:
+// the provider's error event ends the stream and the child's run reports `failed`. The
+// wire's token variable is the test's to set around its whole body (a child's turn
+// builds its request long after the boot).
+// The turns of child i are `turns[i]` — a LIST of that child's turns, each a step list.
+async function anthroChatWith(marks: string[], turns: Turn[][] = []) {
+  const sessions = fs.mkdtempSync(path.join(os.tmpdir(), 'fa-close-f-'));
+  const model = new ScriptedModel();
+  model.wire = 'anthropic';
+  const children = marks.map((mark, i) => {
+    const child = model.when((req) => firstUser(req).includes(mark));
+    child.script(...(turns[i] ?? [{ error: { type: 'invalid_request_error', message: 'the provider refused' } }]));
+    return child;
+  });
+  const ui = await bootApp(model, 200, 34, undefined, { sessions: { dir: sessions }, ai: { providers: { default: { default: true, wire: 'anthropic', models: { 'default-model': { role: 'default' } } } }, toolLoading: 'all', backgroundFollowUp: false }, plugins: { assistant: { mode: 'panel', panel: { side: 'right', size: 80 } } } }, { toastMs: 10_000 });
   await ui.press('F');
   return { children, ui, sessions };
 }
@@ -142,3 +161,37 @@ test('/subagent close on a working one prints «label» is working — stop it f
   expect(frameOf(ui)).not.toMatch(/clod-do-it · closed/);
   ui.app.unmount();
 }, 20_000);
+
+// A failed child's close hands over its last words — the one line the person's toast
+// and the model's op result both read. One that never said anything closes as today.
+test('a failed child\'s close says what it last said; one that never spoke closes bare', async () => {
+  const realKey = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'sk-ant-scripted';
+  try {
+    // CLOF answers its first turn, then fails the resume the person tells it; CLOG fails
+    // its only turn, having said nothing. Each child's entry is the list of its turns.
+    // An invalid_request error is a 400: it fails the turn at once, never retried.
+    const refused = { error: { type: 'invalid_request_error', message: 'the provider refused' } };
+    const { ui } = await anthroChatWith(['CLOF', 'CLOG'], [
+      [[{ text: 'the report' }], [refused]],
+      [[refused]],
+    ]);    await ask(ui, '/subagent CLOF do it');
+    await settleUntil(() => frameOf(ui).includes('◆ clof-do-it finished:'));
+    await ask(ui, '/subagent tell clof-do-it again');
+    await settleUntil(() => frameOf(ui).includes('◆ clof-do-it failed:'));
+    await settleUntil(() => frameOf(ui).includes('◆ clof-do-it failed:'));
+    await ask(ui, '/subagent CLOG fail');
+    await settleUntil(() => frameOf(ui).includes('◆ clog-fail failed:'));
+    // The failed child that spoke hands over its last words in the close's own toast.
+    await ask(ui, '/subagent close clof-do-it');
+    await settleUntil(() => frameOf(ui).includes('«clof-do-it» closed — last said: the report'));
+    // The one that never spoke closes with today's one line.
+    await ask(ui, '/subagent close clog-fail');
+    await settleUntil(() => frameOf(ui).includes('«clog-fail» closed'));
+    expect(frameOf(ui)).toContain('«clog-fail» closed');
+    expect(frameOf(ui)).not.toContain('«clog-fail» closed — last said:');
+    ui.app.unmount();
+  } finally {
+    if (realKey === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = realKey;
+  }
+}, 30_000);

@@ -100,7 +100,7 @@ import type { HostServices } from '../runtime/services.js';
 import { DAEMON_ONLY_COMPLETION, daemonOnlyCommandNamed, daemonOnlyCommandRoute } from '../runtime/daemon-commands.js';
 import { commandClaims } from '../loader/command-claims.js';
 import { HOST_CHAT_COMMANDS } from '../config/commands.js';
-import { agentCompletions, agentListing, closeTargetIndex, listedChildren, parseSubagentLine, stopTargetIndex, subagentLabel, subagentListing, tellTargetIndex, uniqueLabel } from '../assistant/subagent-command.js';
+import { agentCompletions, agentListing, baseSubagentLabel, closeTargetIndex, failedLabelRefusal, listedChildren, parseSubagentLine, stopTargetIndex, subagentLabel, subagentListing, tellTargetIndex, uniqueLabel } from '../assistant/subagent-command.js';
 // The chat's own commands: one list for the dispatcher, completion, history and the names
 // a plugin command may not take.
 import { CHAT_COMMANDS, CHAT_COMMAND_DEFS } from '../assistant/chat-commands.js';
@@ -2964,10 +2964,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // its row's place (`stopQuestion`, the strip's own words and its own stop route).
           // The live tree's subagent rows, in the tree's own order: the listing, the work
           // strip and the agents panel all count the same nodes by the same node key.
-          const runningNodes = (tree: readonly import('../server/protocol.js').TreeNodeData[]): Array<{ key: string; node: string; label: string; kind: 'task' | 'subagent'; status: 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle'; startedAt: number | null; until: number | null; answered?: boolean; resting?: boolean }> =>
+          const runningNodes = (tree: readonly import('../server/protocol.js').TreeNodeData[]): Array<{ key: string; node: string; label: string; kind: 'task' | 'subagent'; status: 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle'; startedAt: number | null; until: number | null; answered?: boolean; resting?: boolean; failed?: boolean }> =>
             tree.filter((n) => n.kind !== 'shell').map((n) => ({
               key: n.key, node: n.key, label: n.label, kind: n.kind as 'task' | 'subagent', status: n.status,
-              startedAt: n.startedAt, until: n.until, ...(n.answered ? { answered: true } : {}), ...(n.resting ? { resting: true } : {}),
+              startedAt: n.startedAt, until: n.until, ...(n.answered ? { answered: true } : {}), ...(n.resting ? { resting: true } : {}), ...(n.failed ? { failed: true } : {}),
             }));
           // The labels from the session down to one tree node (the watch's breadcrumb).
           const treePathOf = (tree: readonly import('../server/protocol.js').TreeNodeData[], key: string): string[] => {
@@ -3889,9 +3889,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   void target().closeChild(child.node).then((fate) => {
                     if (fate === null) { host.notify(); return; }
                     // The close's own refusal (a subtree that works) is printed as it words
-                    // it; the end names the child it ended.
+                    // it; the end names the child it ended — a failed one hands over its
+                    // last words (`said`, the brain's one line).
                     if ('refused' in fate) setError(redactSecrets(fate.refused));
-                    else say(`«${child.label}» closed`);
+                    else say(redactSecrets(fate.said ?? `«${child.label}» closed`));
                     host.notify();
                   }, (e) => { setError(redactSecrets((e as Error).message)); host.notify(); });
                   host.notify();
@@ -3994,6 +3995,8 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                       if (!loaded.ok) { setError(`/subagent: ${loaded.message}`); host.notify(); return; }
                       // The file is recorded once the start took place: a refused start trusts nothing,
                       // and the record covers THIS object's bytes — one read pair, the law line at `recordAgentStart`.
+                      const refusedByFailed = failedLabelRefusal(running(), id);
+                      if (refusedByFailed) { setError(refusedByFailed); host.notify(); return; }
                       begin({ label: uniqueLabel(id, running().map((c) => c.label)), prompt: withPreload(fillPrompt(agent, values), loaded.text), ...(loaded.skills.length ? { head: fillPrompt(agent, values) } : {}), agent: agentRef(agent, id), ...(groups.groups ? { toolGroups: groups.groups } : {}), ...(loaded.skills.length ? { skills: loaded.skills } : {}), ...(started.model ? { model: started.model } : {}), writes: agent.writes ?? 'ask' }, mode, [absentGroupsNote(id, groups.absent), preloadNote(id, loaded.skills), started.note ?? ''].filter(Boolean).join('\n'), () => { recordAgentStart(agent); loadedDrop(); });
                     };
                     if (!parsed.missing.length) { void launch(parsed.values); return; }
@@ -4017,6 +4020,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   })();
                   return;
                 }
+                // A live failed child holding the label this line would take refuses the
+                // start: the same brief re-run as a duplicate is what `tell` resumes
+                // instead. The check is the base cut, before `subagentLabel` suffixes;
+                // every other collision keeps today's suffixing.
+                const refusedByFailed = failedLabelRefusal(running(), baseSubagentLabel(line.prompt));
+                if (refusedByFailed) { setError(refusedByFailed); return; }
                 const label = subagentLabel(line.prompt, running().map((c) => c.label));
                 begin({ label, prompt: line.prompt }, line.auto ? 'all' : null, '');
                 return;

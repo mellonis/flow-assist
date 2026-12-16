@@ -78,11 +78,17 @@ export function parseSubagentLine(raw: string): SubagentLine {
 const LABEL_WORDS = 3;
 const LABEL_MAX = 24;
 
+// The label a start line would take, before `uniqueLabel` suffixes it: the cut the
+// start refusal checks a live failed child's label against.
+export function baseSubagentLabel(prompt: string): string {
+  const words = prompt.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  return words.slice(0, LABEL_WORDS).join('-').slice(0, LABEL_MAX).replace(/-+$/, '') || 'subagent';
+}
+
 // A short one-line name cut from the prompt's first words, unique among `taken` (the
 // conversation's live children): `-2`, `-3` after it.
 export function subagentLabel(prompt: string, taken: readonly string[]): string {
-  const words = prompt.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  return uniqueLabel(words.slice(0, LABEL_WORDS).join('-').slice(0, LABEL_MAX).replace(/-+$/, '') || 'subagent', taken);
+  return uniqueLabel(baseSubagentLabel(prompt), taken);
 }
 
 // `base`, or `base-2`, `base-3` … when a live label has it.
@@ -91,6 +97,20 @@ export function uniqueLabel(base: string, taken: readonly string[]): string {
   let n = 2;
   while (taken.includes(`${base}-${n}`)) n++;
   return `${base}-${n}`;
+}
+
+// The refusal a start gets when a live failed child holds the label it would take: the
+// same brief re-run as a duplicate is what `tell` resumes instead. null when none does —
+// every other collision keeps `uniqueLabel`'s suffixing. The target names the child the
+// way the listing does: its label when that answers to one listed row, the row's number
+// when more than one live child carries it (a label `tell` cannot resolve alone).
+export function failedLabelRefusal(running: readonly RunningChild[], base: string): string | null {
+  const child = running.find((c) => !!c.failed && c.label === base);
+  if (!child) return null;
+  const listed = listedChildren(running);
+  const same = listed.filter((c) => c.label.toLowerCase() === child.label.toLowerCase());
+  const target = same.length === 1 ? child.label : String(Math.max(1, listed.indexOf(child) + 1));
+  return `«${base}» holds a failed child — tell ${target} continue to resume, or close it first`;
 }
 
 // The running children that carry a label, in listing order, and which of them a listed

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { agentCompletions, agentListing, closeTargetIndex, parseSubagentLine, stopTargetIndex, subagentLabel, subagentListing, tellTargetIndex } from '../subagent-command.ts';
+import { agentCompletions, agentListing, baseSubagentLabel, closeTargetIndex, failedLabelRefusal, parseSubagentLine, stopTargetIndex, subagentLabel, subagentListing, tellTargetIndex } from '../subagent-command.ts';
 
 test('a bare line lists; stop as the first word is the stop command', () => {
   expect(parseSubagentLine('  ')).toEqual({ kind: 'list' });
@@ -125,6 +125,39 @@ test('a delivered (last-run-answer) idle child folds; a child whose last run did
   const broken = { key: 'kf', label: 'broken', kind: 'subagent' as const, status: 'idle' as const, startedAt: null, until: null, resting: true, failed: true };
   expect(subagentListing([broken], [], 5_000)).toBe('1 · broken · failed');
   expect(subagentListing([broken], [], 5_000, { all: true })).toBe('1 · broken · failed');
+});
+
+// ── the failed mark: a start whose label a live failed child holds is refused ──
+test('the base label is the cut a start would take, before uniqueLabel suffixes', () => {
+  expect(baseSubagentLabel('Find the failing test in src')).toBe('find-the-failing');
+  expect(baseSubagentLabel('Find the failing test')).toBe('find-the-failing');
+  expect(baseSubagentLabel('   ??? ')).toBe('subagent');
+  // The suffixing itself is unchanged: every collision but a failed child's keeps it.
+  expect(subagentLabel('Find the failing test', ['find-the-failing'])).toBe('find-the-failing-2');
+});
+
+test('a start whose base label a live failed child holds is refused with the resume route', () => {
+  const failed = running('review-the-diff', { status: 'idle' as const, startedAt: null, failed: true });
+  expect(failedLabelRefusal([failed], 'review-the-diff'))
+    .toBe('«review-the-diff» holds a failed child — tell review-the-diff continue to resume, or close it first');
+  // No failed child holds the label: no refusal — today's suffixing takes it.
+  expect(failedLabelRefusal([running('review-the-diff')], 'review-the-diff')).toBeNull();
+  expect(failedLabelRefusal([failed], 'other-work')).toBeNull();
+  // A sleeping-answered child of the same label is today's collision, never a refusal.
+  expect(failedLabelRefusal([running('review-the-diff', { status: 'idle' as const, startedAt: null, resting: true })], 'review-the-diff')).toBeNull();
+});
+
+test('the refusal names the target the listing shows: the label, or the row\'s number when the label is not one row', () => {
+  // One live child answers to the label: the label itself is the target.
+  const one = running('review', { status: 'idle' as const, startedAt: null, failed: true });
+  expect(failedLabelRefusal([one], 'review')).toContain('tell review continue');
+  // Two live children carry it (the model's own starts never suffix): a label `tell`
+  // cannot resolve alone, so the refusal names the failed one's row instead.
+  const other = running('review', { key: 'k2', status: 'idle' as const, startedAt: null });
+  expect(failedLabelRefusal([one, other], 'review')).toContain('tell 1 continue');
+  // The number counts the LISTED rows: a working child ahead of it takes row 1.
+  const worker = running('scout', { key: 'k3' });
+  expect(failedLabelRefusal([worker, one, other], 'review')).toContain('tell 2 continue');
 });
 
 test('list all shows every row and no summary line', () => {

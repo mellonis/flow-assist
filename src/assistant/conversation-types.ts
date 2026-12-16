@@ -539,8 +539,10 @@ export interface EndedChild { node?: string; label: string; kind: ChildSpec['kin
 // answer of it the person has not read yet.
 // `resting` (idle only): the child's last run ended with an answer it delivered — the
 // listing folds such a child behind the resting line (a `failed` one is never resting).
-// `failed`: the child's last turn ended failed and it stays — the listings read `failed`
-// as its state word and never fold the child into the resting line.
+// `failed` (idle only): set when a run ends `failed` and the child stays, cleared when a
+// later turn answers (the label frees), untouched by a pause — the listings read `failed`
+// as the state word, never fold the child into the resting line, and a start with its
+// label refuses (`failedLabelRefusal`).
 export interface RunningChild { key: string; label: string; kind: ChildSpec['kind']; status: 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle'; startedAt: number | null; until: number | null; answered?: boolean; resting?: boolean; failed?: boolean }
 // A live descendant of a conversation, as the agent tree draws it (`Conversation.tree`).
 // `key` is the descendant's conversation key; `depth` is 1 for a child of the conversation
