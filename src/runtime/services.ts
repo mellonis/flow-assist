@@ -15,6 +15,7 @@ import { toolLoadingMode } from '../assistant/tool-loading.js';
 import { toolResultCapFromConfig } from '../assistant/tool-result-cap.js';
 import { imageLimits, modelTakesImages } from '../assistant/images.js';
 import { answerCeiling, llmOpts, thinkingCapFor, withModel } from '../assistant/llm-endpoint.js';
+import { baseModel } from '../assistant/model-roles.js';
 import type { AgentResult, AgentOpts, ChatMessage, ToolLogger } from '../assistant/agent.js';
 import type { AiToolDef, ToolRegistry } from '../loader/tools.js';
 import type { PluginRepo } from '../loader/repo.js';
@@ -314,10 +315,13 @@ export function createServices({ config, tools, repo, onExit, brainClient }: Cre
       toolResultMaxChars: toolResultCapFromConfig(config.ai),
       // `ai.images` holds a tool's returned images to the same limits as an attachment.
       imageLimits: imageLimits(config.ai),
-      // The model gate for a nested run's returned images: the ref the caller names —
-      // the same one the endpoint resolves below. A caller that supplies its own
-      // `modelImages` (a conversation's turn, at its effective model) wins below.
-      modelImages: modelTakesImages(config.ai, typeof opts?.model === 'string' ? opts.model : undefined),
+      // The model gate for a nested run's returned images: the ref the request will
+      // carry — the caller's when it names one, else the config's resolved default
+      // (`baseModel`, the `role: 'default'` carrier). Nothing resolvable reads
+      // permissive: the provider picks its own model and its modalities are unknowable.
+      // A caller that supplies its own `modelImages` (a conversation's turn, at its
+      // effective model) wins below.
+      modelImages: modelTakesImages(config.ai, typeof opts?.model === 'string' ? opts.model : baseModel(config.ai)),
       // `ai.maxRounds` and `ai.maxTurnTokens` bound a turn; a caller that names its own
       // keeps it.
       maxRounds: maxRoundsOf(config.ai),

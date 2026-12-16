@@ -86,6 +86,59 @@ test('a nested run on a text-only model names the tool\'s images instead of send
   expect(JSON.stringify(model.requests)).not.toContain('base64');
 });
 
+// The unnamed variant: the request a nested run makes carries the config's resolved
+// default (the `role: 'default'` carrier), so the gate reads THAT model's modality —
+// a text-only default names the tool's images instead of sending them.
+test('an unnamed nested run is gated against the config\'s default model', async () => {
+  process.env.LLM_TOKEN = 'scripted';
+  const memory = { file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-chatllm-')), 'memory.json') };
+  const config: Record<string, unknown> = {
+    ai: {
+      providers: { default: { default: true, wire: 'openai', baseUrl: 'http://scripted.model', tokenEnv: 'LLM_TOKEN', models: { scripted: { role: 'default', input: ['text'] } } } },
+      toolLoading: 'all',
+    },
+    memory,
+  };
+  const plugins = [makeFactory({})('t', { aiTools: [
+    { type: 'function', function: { name: 't:shots', description: 'shots', parameters: { type: 'object', properties: {} } }, returnsImages: true,
+      run: async () => ({ text: 'Two shots', images: [{ bytes: png(8, 8, 1), name: 'a.png' }, { bytes: png(8, 8, 2), name: 'b.png' }] }) },
+  ] })];
+  const tools = assembleToolRegistry({ plugins, config, repo: { list: async () => [] } as never });
+  const services = createServices({ config, tools, onExit: () => {} });
+  const model = new ScriptedModel();
+  model.install();
+  model.script([{ tool: 't:shots', args: {} }], [{ text: 'Text only.' }]);
+  await services.chatLLM([{ role: 'user', content: 'show me' }], {});
+  const sent = model.requests[1] as unknown as { messages: { role: string; content: unknown }[] };
+  expect(sent.messages.find((m) => m.role === 'tool')!.content).toBe(
+    'OK: Two shots\n[image not sent: a.png — the model takes no images]\n[image not sent: b.png — the model takes no images]\n[call id: call_0]',
+  );
+  expect(JSON.stringify(model.requests)).not.toContain('image_url');
+  expect(JSON.stringify(model.requests)).not.toContain('base64');
+});
+
+// No first model to resolve (`baseModel` reads the `role: 'default'` carrier, and a
+// legacy flat config carries no providers): the modalities are unknowable — the gate
+// stays permissive and the tool's images ride.
+test('a nested run on a config with no resolvable model stays permissive', async () => {
+  process.env.LLM_TOKEN = 'scripted';
+  const memory = { file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-chatllm-')), 'memory.json') };
+  const config: Record<string, unknown> = { ai: { baseUrl: 'http://scripted.model', model: 'scripted', toolLoading: 'all' }, memory };
+  const plugins = [makeFactory({})('t', { aiTools: [
+    { type: 'function', function: { name: 't:shots', description: 'shots', parameters: { type: 'object', properties: {} } }, returnsImages: true,
+      run: async () => ({ text: 'Two shots', images: [{ bytes: png(8, 8, 1), name: 'a.png' }, { bytes: png(8, 8, 2), name: 'b.png' }] }) },
+  ] })];
+  const tools = assembleToolRegistry({ plugins, config, repo: { list: async () => [] } as never });
+  const services = createServices({ config, tools, onExit: () => {} });
+  const model = new ScriptedModel();
+  model.install();
+  model.script([{ tool: 't:shots', args: {} }], [{ text: 'Sent.' }]);
+  await services.chatLLM([{ role: 'user', content: 'show me' }], {});
+  const sent = model.requests[1] as unknown as { messages: { role: string; content: unknown }[] };
+  expect(sent.messages.find((m) => m.role === 'tool')!.content).toBe('OK: Two shots\n[call id: call_0]');
+  expect(JSON.stringify(model.requests)).toContain('image_url');
+});
+
 // A caller that names a model (`opts.model`) runs that model's thinking cap, not the base
 // model's: 1 200 non-repeating characters never trip the 24 000 default and are cut at
 // the 400 named for `other`.
