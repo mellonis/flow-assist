@@ -104,7 +104,7 @@ test('the prompt reaches the model as written: its spacing and line breaks are k
   ui.app.unmount();
 });
 
-test('the listing shows the job running, then sleeping with its number; nothing is listed before, and a name that is not there is a line', async () => {
+test('the listing shows the job running; a delivered one rests folded until list all shows it; nothing is listed before, and a name that is not there is a line', async () => {
   const { child, ui } = await chat('LIST-ME', [{ hold: true }, { text: 'listed' }]);
   await ask(ui, '/subagent');
   await settleUntil(() => frameOf(ui).includes('no subagents here'));
@@ -118,14 +118,17 @@ test('the listing shows the job running, then sleeping with its number; nothing 
   await settleUntil(() => frameOf(ui).includes('◆ list-me-now finished:'));
   await settle(6);
   await ask(ui, '/subagent');
-  // The subagent stays after its answer: it is listed with its number, sleeping.
+  // The subagent stays after its answer: its last run delivered, so the default listing
+  // folds it behind the resting line, and `list all` draws the row with its number.
+  await settleUntil(() => frameOf(ui).includes('◦ 1 children resting'));
+  await ask(ui, '/subagent list all');
   await settleUntil(() => /1 · list-me-now · sleeping/.test(frameOf(ui)));
   expect(frameOf(ui)).toMatch(/1 · list-me-now · sleeping/);
-  // Stopping an idle one pauses it where it stands: it sleeps, still listed with its
-  // number, and the listing's `stopped` word is for a node that ended — none did.
+  // Stopping an idle one pauses it where it stands: no run ended, so it rests folded on,
+  // and the label route reaches it — the drawn row says sleeping, never `stopped`.
   await ask(ui, '/subagent stop 1');
   await settle(6);
-  await ask(ui, '/subagent');
+  await ask(ui, '/subagent list all');
   await settleUntil(() => /1 · list-me-now · sleeping/.test(frameOf(ui)));
   expect(frameOf(ui)).toMatch(/1 · list-me-now · sleeping/);
   expect(frameOf(ui)).not.toMatch(/list-me-now · stopped/);

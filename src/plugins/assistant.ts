@@ -2964,10 +2964,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // its row's place (`stopQuestion`, the strip's own words and its own stop route).
           // The live tree's subagent rows, in the tree's own order: the listing, the work
           // strip and the agents panel all count the same nodes by the same node key.
-          const runningNodes = (tree: readonly import('../server/protocol.js').TreeNodeData[]): Array<{ key: string; node: string; label: string; kind: 'task' | 'subagent'; status: 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle'; startedAt: number | null; until: number | null; answered?: boolean }> =>
+          const runningNodes = (tree: readonly import('../server/protocol.js').TreeNodeData[]): Array<{ key: string; node: string; label: string; kind: 'task' | 'subagent'; status: 'working' | 'waiting' | 'asks' | 'queued' | 'delayed' | 'idle'; startedAt: number | null; until: number | null; answered?: boolean; resting?: boolean }> =>
             tree.filter((n) => n.kind !== 'shell').map((n) => ({
               key: n.key, node: n.key, label: n.label, kind: n.kind as 'task' | 'subagent', status: n.status,
-              startedAt: n.startedAt, until: n.until, ...(n.answered ? { answered: true } : {}),
+              startedAt: n.startedAt, until: n.until, ...(n.answered ? { answered: true } : {}), ...(n.resting ? { resting: true } : {}),
             }));
           // The labels from the session down to one tree node (the watch's breadcrumb).
           const treePathOf = (tree: readonly import('../server/protocol.js').TreeNodeData[], key: string): string[] => {
@@ -3828,9 +3828,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   setField('');
                   refreshChildren();
                   const now = running();
-                  // The numbers name the listed rows: the resting ones the listing folds
-                  // away leave the labels too, and are reached by label until shown.
-                  listedRef.current = { id: convId(), labels: listedChildren(now).map((c) => c.label) };
+                  // The numbers name the rows the listing drew: the resting ones it folds
+                  // away leave the labels too (unless `list all` drew every row), and are
+                  // reached by label until shown.
+                  listedRef.current = { id: convId(), labels: listedChildren(now, line.all === true).map((c) => c.label) };
                   void target().note(subagentListing(now, endedChildRows(), Date.now(), line.all ? { all: true } : undefined));
                   host.notify();
                   return;

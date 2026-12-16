@@ -42,12 +42,16 @@ async function chat(marks: { mark: string; turns: Parameters<ScriptedModel['scri
   return { model, children, ui };
 }
 
-test('a message to an idle subagent runs a turn of it: the answer is another row of the session, and the listing folds the resting child until the watch has read it', async () => {
+test('a message to an idle subagent runs a turn of it: the answer is another row of the session, and the resting child folds until list all shows it', async () => {
   const { children: [child], ui } = await chat([{ mark: 'TALK-ONE', turns: [[{ text: 'the first reply' }], [{ text: 'the second reply' }]] }]);
   await ask(ui, '/subagent TALK-ONE go');
   await settleUntil(() => chatText(ui).includes('◆ talk-one-go finished:'));
   await ask(ui, '/subagent');
-  await settleUntil(() => /1 · talk-one-go · sleeping/.test(frameOf(ui)));
+  // The child's first run delivered an answer: it rests folded behind the summary line,
+  // and `list all` draws the row with its number.
+  await settleUntil(() => chatText(ui).includes('◦ 1 children resting'));
+  await ask(ui, '/subagent list all');
+  await settleUntil(() => lastListing(ui, 'talk-one-go').includes('sleeping'));
   await ask(ui, '/subagent tell 1 and once more?');
   await settleUntil(() => child!.requests.length === 2);
   // Its second answer rides up like the first: another `◆` row of the session, and the
@@ -55,20 +59,19 @@ test('a message to an idle subagent runs a turn of it: the answer is another row
   await settleUntil(() => chatText(ui).includes('◆ talk-one-go finished: the second reply'));
   expect(frameOf(ui).match(/◆ talk-one-go finished:/g)).toHaveLength(2);
   await ask(ui, '/subagent');
-  // The resting child folds behind the summary line: the count names it, the row is gone
-  // (the note is markdown, so the assertion stops before the line's wrap point).
+  // The second run delivered too: the child rests folded on.
   await settleUntil(() => chatText(ui).includes('◦ 1 children resting'));
   // The task is the original one in both requests; the message is a turn of the person's.
   expect(firstUser(child!.requests[1]!)).toBe('TALK-ONE go');
-  // ⏎ on its row in the strip opens the watch: the answer is read there, and the listing
-  // draws the row again, sleeping.
+  // ⏎ on its row in the strip opens the watch: the answer is read there.
   await ui.press('down');
   await ui.press('return');
   await settleUntil(() => chatText(ui).includes('the second reply'));
   expect(chatText(ui)).toContain('and once more?');
   await ui.press('escape');
   await settle(4);
-  await ask(ui, '/subagent');
+  await ask(ui, '/subagent list all');
+  // The read cleared the `answered` badge, never the fold: the drawn row says sleeping.
   await settleUntil(() => lastListing(ui, 'talk-one-go').includes('sleeping'));
   expect(lastListing(ui, 'talk-one-go')).toContain('sleeping');
   ui.app.unmount();
@@ -90,6 +93,10 @@ test('an answer that lands while its subagent is watched is read there: the list
   await ui.press('escape');
   await settle(4);
   await ask(ui, '/subagent');
+  // Its last run delivered an answer: the child rests folded. The landing was read on
+  // screen, so the row `list all` draws says sleeping, never answered.
+  await settleUntil(() => chatText(ui).includes('◦ 1 children resting'));
+  await ask(ui, '/subagent list all');
   await settleUntil(() => lastListing(ui, 'seen-one-go').includes('sleeping'));
   expect(lastListing(ui, 'seen-one-go')).toContain('sleeping');
   ui.app.unmount();

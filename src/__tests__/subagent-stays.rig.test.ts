@@ -126,6 +126,10 @@ test('a later answer rides up to the session: the row says answered until it is 
   await quiet(rig);
   // The first answer is delivered and is not marked: it is in the session already.
   expect(rig.conv.tree()[0]!.answered).toBeUndefined();
+  // Its run is the child's last run and it ended with an answer: the child rests, and the
+  // listing folds it — the first-turn case, with no `answered` badge at all.
+  expect(rig.conv.runningChildren()[0]).toMatchObject({ status: 'idle', resting: true });
+  expect(rig.conv.tree()[0]!.resting).toBe(true);
   expect(child.receive('again please')).toEqual({ sent: 'started' });
   await rig.until(() => child.idle && child.lastAnswer() === 'second');
   await quiet(rig);
@@ -134,9 +138,12 @@ test('a later answer rides up to the session: the row says answered until it is 
   expect(bgRows(rig.conv)).toEqual(['talker finished:\nfirst', 'talker finished:\nsecond']);
   expect(rig.conv.inbox).toEqual([]);
   expect(rig.conv.tree()).toMatchObject([{ label: 'talker', status: 'idle', answered: true }]);
-  expect(rig.conv.runningChildren()[0]).toMatchObject({ status: 'idle', answered: true });
+  expect(rig.conv.runningChildren()[0]).toMatchObject({ status: 'idle', answered: true, resting: true });
   child.seeAnswer();
   expect(rig.conv.tree()[0]!.answered).toBeUndefined();
+  // The read clears the badge only: the last run still ended with an answer, so the
+  // child rests on.
+  expect(rig.conv.runningChildren()[0]).toMatchObject({ resting: true });
   expect(lines(rig).map((e) => e.event)).toEqual(['start', 'answered', 'answered']);
   expect(child.closed).toBe(false);
 });

@@ -79,16 +79,18 @@ test('the listing numbers the running ones, then the ended ones with duration an
 });
 
 test('the listing numbers a sleeping subagent with the rest, and says answered once a later answer is unread', () => {
+  // The `answered` badge is not the resting mark: a child with an unread later answer but
+  // a last run that did not answer stays listed, in the default listing too.
   const text = subagentListing([
     { key: 'kworker', label: 'worker', kind: 'subagent', status: 'working', startedAt: 0, until: null },
     { key: 'krester', label: 'rester', kind: 'subagent', status: 'idle', startedAt: null, until: null },
     { key: 'ktalker', label: 'talker', kind: 'subagent', status: 'idle', startedAt: null, until: null, answered: true },
-  ], [], 5_000, { all: true });
+  ], [], 5_000);
   expect(text.split('\n')).toEqual(['1 · worker · working · 5s', '2 · rester · sleeping', '3 · talker · answered']);
 });
 
 test('the collapsed listing hides resting children behind one summary line', () => {
-  const rester = (label: string, kind: 'subagent' | 'task' = 'subagent') => ({ key: `k${label}`, label, kind, status: 'idle' as const, startedAt: null, until: null, answered: true });
+  const rester = (label: string, kind: 'subagent' | 'task' = 'subagent') => ({ key: `k${label}`, label, kind, status: 'idle' as const, startedAt: null, until: null, resting: true });
   const text = subagentListing(
     [running('w1', { startedAt: 0 }), rester('r1'), running('w2', { startedAt: 0 }), rester('r2', 'task'), rester('r3')],
     [{ label: 'x', kind: 'subagent', outcome: 'answer', ms: 1_000, tokens: 100 }],
@@ -103,18 +105,31 @@ test('the collapsed listing hides resting children behind one summary line', () 
   ]);
 });
 
-test('an unread answered child stays visible', () => {
-  const text = subagentListing(
-    [running('w', { startedAt: 0 }), { key: 'ks', label: 'sleeper', kind: 'subagent', status: 'idle', startedAt: null, until: null }],
+test('a delivered (last-run-answer) idle child folds; a child whose last run did not answer does not fold', () => {
+  // A plain tell-conversation sleeper: idle, its last run did not end with an answer.
+  const sleeper = subagentListing(
+    [running('w', { startedAt: 0 }), { key: 'ks', label: 'sleeper', kind: 'subagent' as const, status: 'idle' as const, startedAt: null, until: null }],
     [],
     5_000,
   );
-  expect(text.split('\n')).toEqual(['1 · w · working · 5s', '2 · sleeper · sleeping']);
+  expect(sleeper.split('\n')).toEqual(['1 · w · working · 5s', '2 · sleeper · sleeping']);
+  // The child whose last run ended with an answer folds behind the line, whatever the
+  // `answered` badge says — a first-turn answer never sets one.
+  const delivered = subagentListing(
+    [running('w2', { startedAt: 0 }), { key: 'kd', label: 'delivered', kind: 'subagent' as const, status: 'idle' as const, startedAt: null, until: null, resting: true }],
+    [],
+    5_000,
+  );
+  expect(delivered.split('\n')).toEqual(['1 · w2 · working · 5s', '◦ 1 children resting — list all to show them']);
+  // A failed child is never resting, the mark notwithstanding, and reads `failed`.
+  const broken = { key: 'kf', label: 'broken', kind: 'subagent' as const, status: 'idle' as const, startedAt: null, until: null, resting: true, failed: true };
+  expect(subagentListing([broken], [], 5_000)).toBe('1 · broken · failed');
+  expect(subagentListing([broken], [], 5_000, { all: true })).toBe('1 · broken · failed');
 });
 
 test('list all shows every row and no summary line', () => {
   const text = subagentListing(
-    [running('w', { startedAt: 0 }), { key: 'kr', label: 'rester', kind: 'subagent', status: 'idle', startedAt: null, until: null, answered: true }],
+    [running('w', { startedAt: 0 }), { key: 'kr', label: 'rester', kind: 'subagent' as const, status: 'idle' as const, startedAt: null, until: null, resting: true, answered: true }],
     [],
     5_000,
     { all: true },
@@ -140,14 +155,14 @@ test('parse: bare /subagent lists collapsed; /subagent list all sets all', () =>
 });
 
 test('the collapsed line follows the audience: the person names list all, the model names label reach', () => {
-  const resting = (label: string) => ({ key: `k${label}`, label, kind: 'subagent' as const, status: 'idle' as const, startedAt: null, until: null, answered: true });
+  const resting = (label: string) => ({ key: `k${label}`, label, kind: 'subagent' as const, status: 'idle' as const, startedAt: null, until: null, resting: true });
   const children = [resting('a'), resting('b')];
   expect(subagentListing(children, [], 5_000)).toBe('◦ 2 children resting — list all to show them');
   expect(subagentListing(children, [], 5_000, { forModel: true })).toBe('◦ 2 children resting (tell and close still reach them by label)');
 });
 
 test('a hidden resting child stays reachable by label', () => {
-  const children = [running('w', { startedAt: 0 }), { key: 'kr', label: 'rester', kind: 'subagent' as const, status: 'idle' as const, startedAt: null, until: null, answered: true }];
+  const children = [running('w', { startedAt: 0 }), { key: 'kr', label: 'rester', kind: 'subagent' as const, status: 'idle' as const, startedAt: null, until: null, resting: true }];
   const listed = ['w']; // the labels the collapsed listing printed
   // A label resolves against the live children, the listing notwithstanding.
   expect(tellTargetIndex(children, 'rester', listed)).toEqual({ at: 1 });
@@ -158,6 +173,9 @@ test('a hidden resting child stays reachable by label', () => {
   expect(tellTargetIndex(children, '2', listed)).toBeNull();
   expect(closeTargetIndex(children, '2', listed)).toBe(-1);
   expect(stopTargetIndex(children, '1', listed)).toBe(0);
+  // After `list all` drew every row, its numbers reach the resting child too.
+  expect(stopTargetIndex(children, '2', ['w', 'rester'])).toBe(1);
+  expect(tellTargetIndex(children, '2', ['w', 'rester'])).toEqual({ at: 1 });
 });
 
 test('`tell` as the first word is the tell command: a target, then the message with its spacing kept; either missing is the usage', () => {

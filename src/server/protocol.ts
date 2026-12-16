@@ -134,6 +134,9 @@ export interface TreeNodeData {
   until: number | null;
   below: number;
   answered?: boolean;
+  // The idle child whose last run ended with an answer it delivered: the `/subagent`
+  // listing folds it behind the resting line (`list all` draws the row again).
+  resting?: boolean;
   // Whether a request reaching the PERSON is parked in this node or below it: the tree
   // carries the flag even where the watch's `WATCH_CHILDREN_MAX` leaves the node's own
   // draw behind, so the work strip can still say `? waiting for you`.

@@ -121,11 +121,12 @@ behavior, unchanged (a close is an end, not a pause).
 
 ### 3. The listing hides resting children (issue ask 1)
 
-Resting = `status === 'idle'` AND its answer read. **Ruling on "read":** a first-turn
-result never sets an answer-pending mark, so "read" is not implementable as stated;
-the collapsed set is `idle` children whose LAST turn end was an answer. A failed
-child (last turn end failed — see §4) is never resting. An unread `answered` child
-is news and stays visible today's way.
+Resting = an idle child whose LAST run ended `answer` — the delivery of the result to
+the owner's chat IS the news channel (the incident's "four had already delivered their
+reports" names exactly this fact), so a pending-read badge is not the predicate. The
+code's `answered` field (`answerPending`, later-turns only) keeps its badge meaning
+wherever shown; the listing reads a dedicated `resting` fact recorded by the run
+postludes. A failed child (last turn end failed — see §4) is never resting.
 
 - `subagentListing(running, ended, now, opts?: { all?: boolean })`: default collapses
   resting rows into one line — `◦ N children resting — list all to show them` — and

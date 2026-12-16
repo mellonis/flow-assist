@@ -188,8 +188,8 @@ test('a hidden resting child stays reachable by label', () => {
 - Test: `src/assistant/__tests__/agent-tree.test.ts`
 
 **Interfaces:**
-- Consumes: `agentsPanelRows(nodes, ended, now, asking, endedShells, chatModel)`; `TreeNode` (`status`, `answered`).
-- Produces: `agentsPanelRows(..., opts?: { all?: boolean })` — same collapse as Task 4, one `PanelRow` with id `resting` and text `◦ N children resting — a shows them` (only when N > 0). The panel's `keys` getter gains `{ key: 'a', label: 'resting', run: ... }` toggling a `showResting` ref (present only when resting rows exist).
+- Consumes: `agentsPanelRows(nodes, ended, now, asking, endedShells, chatModel)`; `TreeNode` (`status`, `resting?` — Task 4's R6 fact: last run ended `answer`).
+- Produces: `agentsPanelRows(..., opts?: { all?: boolean })` — same collapse as Task 4, one `PanelRow` with id `resting` and text `◦ N children resting — a shows them` (only when N > 0). The panel's `keys` getter gains `{ key: 'a', label: 'resting', run: ... }` toggling a `showResting` ref (present only when resting rows exist). The resting predicate mirrors Task 4's R6 ruling: `TreeNode.resting` (idle + last run answered), NOT the `answered` pending-read badge; the failed mark (Task 6) never rests.
 
 - [ ] **Step 1: Write the failing tests** — same four shapes as Task 4 against `agentsPanelRows` (collapsed default, unread visible, `all` full, empty-set guard).
 

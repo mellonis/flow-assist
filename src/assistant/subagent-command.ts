@@ -141,12 +141,13 @@ export function tellTargetIndex(running: readonly RunningChild[], target: string
 
 const tokenText = (n: number): string => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
-// The live children whose rows the listing draws: a resting one (idle with `answered`) is
-// folded behind the summary line, a failed one is never resting. The callers read their
-// number targets against these rows alone — a hidden child is reached by label, never by
-// number, until the listing shows it again.
-export function listedChildren(running: readonly RunningChild[]): readonly RunningChild[] {
-  return running.filter((c) => !(c.status === 'idle' && !!c.answered && !c.failed));
+// The live children whose rows the listing draws: a resting one (idle, its last run ended
+// with an answer) is folded behind the summary line unless `all` asks for every row, and a
+// failed one is never resting. The callers read their number targets against these rows
+// alone — a hidden child is reached by label, never by number, until the listing shows it.
+export function listedChildren(running: readonly RunningChild[], all = false): readonly RunningChild[] {
+  if (all) return running;
+  return running.filter((c) => !(c.status === 'idle' && !!c.resting && !c.failed));
 }
 
 // The line the resting rows fold behind: the person's names the way back (`list all`), the
@@ -164,7 +165,7 @@ export function restingLine(n: number, forModel = false): string {
 // model's (`forModel`) names the label reach. A conversation with neither says so.
 export function subagentListing(running: readonly RunningChild[], ended: readonly EndedChild[], now = Date.now(), opts?: { all?: boolean; forModel?: boolean }): string {
   if (!running.length && !ended.length) return 'no subagents here';
-  const shown = opts?.all ? running : listedChildren(running);
+  const shown = listedChildren(running, opts?.all === true);
   const resting = running.length - shown.length;
   const lines: string[] = [];
   shown.forEach((c, i) => {

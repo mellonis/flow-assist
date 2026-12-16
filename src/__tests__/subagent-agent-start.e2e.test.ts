@@ -186,13 +186,18 @@ test('the child receives the filled prompt, is labeled by the agent\'s id, and s
   expect(firstUser(child.requests[0]!)).toBe('START-A T-1');
   expect(String((child.requests[0]!.messages as Array<{ role: string; content: string }>)[0]!.content)).toContain("The person's task: START-A T-1");
   await ask(ui, '/subagent');
+  // The child stays after its answer: its last run delivered, so the default listing
+  // folds it, and `list all` draws the row with its number.
+  await settleUntil(() => frameOf(ui).includes('◦ 1 children resting'));
+  await ask(ui, '/subagent list all');
   await settleUntil(() => /1 · job · sleeping/.test(frameOf(ui)));
   expect(frameOf(ui)).toMatch(/1 · job · sleeping/);
   await ask(ui, '/subagent @job T-2');
   await settleUntil(() => child.requests.length === 2);
   await ask(ui, '/subagent');
   await settleUntil(() => /job-2 · working/.test(frameOf(ui)));
-  expect(frameOf(ui)).toMatch(/2 · job-2 · working/);
+  expect(frameOf(ui)).toMatch(/1 · job-2 · working/);
+  expect(frameOf(ui)).toContain('◦ 1 children resting');
   ui.app.unmount();
 });
 
