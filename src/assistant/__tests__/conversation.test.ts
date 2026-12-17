@@ -4,6 +4,7 @@ import { Conversation, NO_FILE } from '../conversation.ts';
 import { ConversationRegistry, type RegistryInit } from '../registry.ts';
 import { settleUntil } from '../../__tests__/helpers/settle-until.ts';
 import { childControlOf } from '../conversation-turn.ts';
+import { childrenBlock } from '../system-prompt.ts';
 import { agentsPanelRows } from '../agent-tree.ts';
 import { subagentListing } from '../subagent-command.ts';
 import { fakeDeps } from './conversation-deps.ts';
@@ -378,6 +379,10 @@ test('a child that failed and stayed is marked failed in the tree and listings',
   const rows = agentsPanelRows(c.tree(), [], 5_000);
   expect(rows).toHaveLength(1); // drawn, never folded behind a resting line
   expect(rows[0]!.detail).toBe('failed');
+  // The model's own views read the word too: the prompt's children block and the
+  // `subagent` tool's `list` op, both of which an idle row would spell `sleeping`.
+  expect(childrenBlock(c).split('\n')).toEqual([`## Your live children (label · kind · state · node)`, `scout · subagent · failed · ${started.child.key}`]);
+  expect(childControlOf(c).list().split('\n')).toEqual([`scout · subagent · failed · ${started.child.key}`]);
   started.child.close('exit');
   c.close('exit');
 });

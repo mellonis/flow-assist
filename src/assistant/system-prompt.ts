@@ -132,14 +132,15 @@ export function planBlock(plan: readonly TodoItem[], promises: readonly PromiseI
 
 // The conversation's LIVE children, one line each: `label · kind · state · node`, the
 // node the key `nodeByKey` resolves. The state is the like-named one, with an idle child —
-// one that has answered and waits — read as `sleeping`. A label is written where a child
-// task is named and may carry anything: it is flattened to spaces before the row is
-// formatted, so a label with a newline never renders a second line — a second line would
-// claim a child that is not there. No live child → '' (no block).
+// one that has answered and waits — read as `sleeping`, and a failed-marked child read as
+// `failed` whatever its status (the same word the listings spell). A label is written
+// where a child task is named and may carry anything: it is flattened to spaces before the
+// row is formatted, so a label with a newline never renders a second line — a second line
+// would claim a child that is not there. No live child → '' (no block).
 export function childrenBlock(c: Conversation): string {
   const rows = c.runningChildren();
   if (!rows.length) return '';
-  return ['## Your live children (label · kind · state · node)', ...rows.map((r) => `${r.label.replace(/[\s\p{Cc}]+/gu, ' ')} · ${r.kind} · ${r.status === 'idle' ? 'sleeping' : r.status} · ${r.key}`)].join('\n');
+  return ['## Your live children (label · kind · state · node)', ...rows.map((r) => `${r.label.replace(/[\s\p{Cc}]+/gu, ' ')} · ${r.kind} · ${r.failed ? 'failed' : r.status === 'idle' ? 'sleeping' : r.status} · ${r.key}`)].join('\n');
 }
 
 // The compacted part of the conversation, as the system context carries it —

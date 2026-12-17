@@ -127,7 +127,7 @@ export function childControlOf(c: Conversation): ChildControl {
   const rows = (): string => {
     const all = c.runningChildren();
     const shown = listedChildren(all);
-    const live = shown.map((r) => `${at(r.label)} · ${r.kind} · ${r.status === 'idle' ? 'sleeping' : r.status} · ${r.key}`);
+    const live = shown.map((r) => `${at(r.label)} · ${r.kind} · ${r.failed ? 'failed' : r.status === 'idle' ? 'sleeping' : r.status} · ${r.key}`);
     const ended = c.endedChildren.map((e) => `ended: ${at(e.label)} · ${e.kind} · ${e.outcome}`);
     const resting = all.length - shown.length;
     const lines = [...live, ...(resting ? [restingLine(resting, true)] : []), ...ended];
