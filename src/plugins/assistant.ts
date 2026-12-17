@@ -1236,7 +1236,7 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // answers drive the reducer; the cancel's answer settles nothing — the key
           // already released the span, and the door's own words would only repeat it.
           const dictAsk = (action: 'start' | 'stop' | 'cancel'): void => {
-            const door = client.dictate;
+            const door = client.dictate?.bind(client);
             if (!door) return;
             const thrown = (): void => {
               // A door that throws is a client's own bug, but the run must not hang on

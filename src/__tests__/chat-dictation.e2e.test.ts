@@ -94,6 +94,90 @@ test('ctrl+l on a draft starts nothing and leaves the draft whole', async () => 
   ui.app.unmount();
 });
 
+// ── The daemon client's own door. The in-process brain's refusal above rides a client
+// whose `dictate` answers in its own words; the daemon's client (`SocketBrainClient`)
+// is another shape: `dictate` is a method — never an arrow — whose first statement is
+// the wire's `++this.seq` (src/server/client.ts). A call detached from its client
+// throws on exactly that line, and a throw inside a promise executor is a rejected
+// answer, not a synchronous throw — the component's `thrown` reads it as the door's
+// own failure, and the person reads a generic note where the broker's words belong.
+// The fixture below is that shape: an unbound method touching `this` first, `seq`
+// riding the client as the real class's instance field does, so the component's
+// extraction (`const door = client.dictate`) must carry the receiver for the method
+// to work at all.
+
+// The broker's refusal for a start with no menubar app connected, verbatim — the
+// words the field must show.
+const DAEMON_REFUSAL = 'flow-assist-menubar is not connected — dictation runs on the menu bar app.';
+
+// The daemon's door over the seam: the verb's answers are scripted — a start takes
+// `startAnswers` in order, the last repeating — the op trail records what went out
+// with the wire's own sequence number, and `dictatePartial` events are pushed the
+// way the daemon's broker fans them. Everything else rides the real client untouched.
+const daemonDoor = (ops: string[], startAnswers: DictateAnswer[] = [{ ok: false, error: DAEMON_REFUSAL }], shove: { push: ((text: string) => void) | null } = { push: null }) => (local: BrainClient): BrainClient => {
+  const listeners = new Set<(ev: BrainEvent) => void>();
+  const fake = Object.create(local) as BrainClient;
+  (fake as unknown as Record<string, unknown>).events = (fn: (ev: BrainEvent) => void) => {
+    listeners.add(fn);
+    const off = local.events(fn);
+    return () => { listeners.delete(fn); off(); };
+  };
+  let nth = 0;
+  const self = fake as unknown as { seq: number };
+  self.seq = 0;
+  (fake as unknown as Record<string, unknown>).dictate = function dictate(this: { seq: number }, action: 'start' | 'stop' | 'cancel'): Promise<DictateAnswer> {
+    const n = ++this.seq; // the wire's own bookkeeping — the line a detached call throws on
+    ops.push(`${action}#${n}`);
+    if (action === 'start') return Promise.resolve(startAnswers[Math.min(nth++, startAnswers.length - 1)]!);
+    return Promise.resolve(action === 'stop' ? { ok: true, text: 'spoken words' } : { ok: true });
+  };
+  shove.push = (text: string) => { for (const fn of [...listeners]) fn({ type: 'dictatePartial', request: 'r1', text }); };
+  return fake;
+};
+
+test('ctrl+l on the daemon\'s client says the broker\'s refusal, not the door\'s own failure', async () => {
+  const ops: string[] = [];
+  const ui = await bootApp(new ScriptedModel(), 110, 30, undefined, {}, { brainClient: daemonDoor(ops) });
+  await ui.press('F');
+  await ui.backend.press({ name: 'l', ctrl: true });
+  await settle();
+  // The broker's own words stand in the field's place — never the door's generic
+  // `the dictation door failed.`, which a call detached from its client produces.
+  expect(frame(ui)).toContain(DAEMON_REFUSAL);
+  expect(frame(ui)).not.toContain('the dictation door failed.');
+  // The key inserted nothing, and the field still takes keys: typing works as it did.
+  await ui.type('hi');
+  expect(frame(ui)).toContain('❯ hi');
+  expect(frame(ui)).toContain(DAEMON_REFUSAL);
+  // One start went out, and the wire's sequence moved through the client: the call
+  // carried its receiver.
+  expect(ops).toEqual(['start#1']);
+  ui.app.unmount();
+});
+
+test('a stop on the daemon\'s client rides the client too — the final snaps, the door never says its own failure', async () => {
+  const ops: string[] = [];
+  const shove: { push: ((text: string) => void) | null } = { push: null };
+  const ui = await bootApp(new ScriptedModel(), 110, 30, undefined, {}, { brainClient: daemonDoor(ops, [{ ok: true }], shove) });
+  await ui.press('F');
+  await ui.type('say: ');
+  await ui.backend.press({ name: 'l', ctrl: true });
+  await settle();
+  expect(frame(ui)).toContain('● rec 0:0');
+  shove.push!('spoken');
+  await settle();
+  expect(frame(ui)).toContain('❯ say: spoken');
+  // The dictate key again, recording: the stop ask. The final snaps the span, the
+  // run is over, and the door's own failure line never appears.
+  await ui.backend.press({ name: 'l', ctrl: true });
+  await settle();
+  expect(frame(ui)).toContain('❯ say: spoken words');
+  expect(frame(ui)).not.toContain('● rec');
+  expect(frame(ui)).not.toContain('the dictation door failed.');
+  expect(ops).toEqual(['start#1', 'stop#2']);
+  ui.app.unmount();
+});
+
 test('a cold model says preparing in the field\'s place, and the key retries', async () => {
   const shove: { push: ((text: string) => void) | null } = { push: null };
   const ui = await bootApp(new ScriptedModel(), 110, 30, undefined, {}, {
