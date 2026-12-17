@@ -24,6 +24,9 @@ the machine, and it works offline.
 
 - One key in the TUI starts and stops dictation; a visible recording state;
   Esc cancels.
+- **Live partials**: the transcript refines in the field *while* the person
+  speaks, and the final pass replaces the last partial on stop — the local
+  model's 20–30× realtime on Apple Silicon pays for the latency.
 - The transcript is inserted at the cursor as a paste — editable, never
   auto-sent.
 - Transcription runs in flow-assist-menubar with a local model (WhisperKit,
@@ -118,16 +121,20 @@ the machine, and it works offline.
 5. Asking client: enters the recording state — the TUI draws `● rec 0:07`
    ticking on the status line; the dictation keys are captured; a question
    that arrives keeps waiting (the person is mid-utterance — the same
-   courtesy the field's typing gets).
+   courtesy the field's typing gets). As the person speaks, the menubar
+   streams **partial** transcripts through the daemon; the asking client
+   renders the live partial **in the field as a span that refreshes in
+   place** — the partial replaces only its own span, never the text around
+   it.
 6. The person stops (the dictation key or Enter in the TUI) → asking client →
-   daemon `{ action: "stop" }` → the menubar stops and transcribes → the
-   daemon relays `{ text }` back → the client exits the recording state and
-   inserts the text at the cursor as a paste. While the menubar transcribes
-   the client shows `… transcribing` — the mic is OFF, the indicator must not
-   say rec — and the stop leg is bounded (60 s): past it the note replaces
-   the transcript. Esc during transcribing discards. Esc →
-   `{ action: "cancel" }` → the menubar discards the samples; the client
-   discards the state.
+   daemon `{ action: "stop" }` → the menubar stops the stream and runs the
+   final pass on the last buffer → the daemon relays `{ text }` back → the
+   client replaces the span with the **final** text and the span becomes
+   ordinary editable text at the cursor. The final is the truth: it may
+   differ from the last partial by a word, and the snap to it is visible.
+   The final leg is bounded (60 s — generous for a pass that streaming has
+   already mostly done). Esc → `{ action: "cancel" }` → the menubar discards
+   the samples; the client removes the span.
 7. Caps and guards, enforced by the menubar: 2 minutes (auto-stop, transcript
    returned, `capped` noted); under ~0.3 s of speech → the "nothing recorded"
    error. WhisperKit buffers in memory — no temp files anywhere.
@@ -141,18 +148,23 @@ the machine, and it works offline.
   never a hand-written glyph in a hint. While recording, the same key stops,
   Enter stops and transcribes, Esc cancels.
 - **Wire (additive, both sides in one change-set):** a new `dictate` op
-  (`start`/`stop`/`cancel`, the fields above) and its response shapes
-  (`accepted`, `{ text, capped? }`, `{ error }`); the hello's declared
-  capabilities grow a dictation mark following whatever mechanism the screen
-  broker uses to recognise the drawing client.
+  (`start`/`stop`/`cancel`, the fields above) with its responses
+  (`accepted`, the final `{ text, capped? }`, `{ error }`); between them the
+  menubar pushes **partial** events — `{ text }` each, relayed by the daemon
+  to the asking client as they arrive. The hello's declared capabilities
+  grow a dictation mark following whatever mechanism the screen broker uses
+  to recognise its client — per the settled call below, a real registry, not
+  a broadcast.
 - **Daemon:** a relay in the screen broker's image — find the dictation
   client, forward, await, answer the requesting TUI; a connection that drops
   mid-request fails the pending TUI request with a readable note.
 - **TUI (the first asking client):** a small recording state beside the
   field's key handling — it claims keys only after the exit keys and only
-  while recording, draws `● rec m:ss` on the status strip, and inserts
-  through the one paste path (`{ name: 'paste', text }`) so a multi-line
-  transcript cannot send and cannot fire a binding.
+  while recording, draws `● rec m:ss` on the status strip, renders the live
+  partial as a field span refreshed in place, and on the final replaces the
+  span with ordinary text. The insertion path is the one paste path
+  (`{ name: 'paste', text }`), so a multi-line transcript cannot send and
+  cannot fire a binding.
 - **Web (the second, right behind):** the Composer gains the trigger — a mic
   button beside it and a key — and inserts the transcript into the Composer
   as text; the verb is mirrored in `@flow-assist-web/wire`, and the bridge
@@ -161,14 +173,17 @@ the machine, and it works offline.
   Its work lands on the web repo's own `dictation-mb`-style branch once the
   host and menubar sides hold.
 - **Menubar:** a `DictationService` behind a protocol — WhisperKit kept warm
-  after its first use, `large-v3-turbo`, model bundle downloaded on first use
+  after its first use, `large-v3-turbo`, **streaming**: partials as the
+  buffer grows (WhisperKit's realtime decoding, or chunked re-transcription
+  of the growing buffer as the fallback — both sub-second on this
+  hardware), the final pass on stop. Model bundle downloaded on first use
   into the app's Application Support; the icon shows `●` while the mic is
   hot; `NSMicrophoneUsageDescription` in Info.plist. The app is **signed with
   a stable self-signed identity** — the cert is created once, and
   `build-app.sh` gains the codesign step — so the macOS microphone grant
   survives rebuilds instead of evaporating with every unsigned binary.
-  Transcription runs on the request stream, off the main thread, and the
-  service answers the wire request whatever the outcome.
+  Transcription runs off the main thread, and the service answers the wire
+  request whatever the outcome.
 - **Language:** the request's `language` is passed to WhisperKit when present;
   absent means the model's auto-detect.
 
@@ -200,10 +215,11 @@ them.
   request to exactly one declaring client — the first connected holds, later
   declarers are noted and stay idle. Two menubar copies can never both
   record.
-- **Three visible states, one bound.** Recording (`● rec m:ss`, mic hot) →
-  transcribing (`… transcribing`, mic OFF — the indicator must not say rec) →
-  text in the field or a note. The stop leg is bounded at 60 s; past it the
-  note replaces the transcript. Esc during transcribing discards.
+- **Three visible states, one bound.** Recording (`● rec m:ss`, mic hot,
+  the live partial refreshing in the field) → the brief final pass
+  (`… transcribing`, mic OFF — the indicator must not say rec) → text in the
+  field or a note. The stop leg is bounded at 60 s; past it the note
+  replaces the transcript. Esc during the final pass discards.
 - **A dropped connection cancels.** The menubar cancels a hot recording the
   moment its daemon link drops (the reconnect ladder makes this rare; a
   one-second hiccup loses one utterance and never leaves a zombie
@@ -227,5 +243,8 @@ them.
 - The mic-hot state is visible in both apps while recording.
 - The menubar owns the microphone for every client; a client never captures
   audio itself.
+- A partial is display only: only the **final** text lands in the field as
+  editable text, and only the final pass replaces the span. A partial is
+  never sent, never kept.
 - Every path ends in text in the field, a note in the field's place, or
   nothing — never a silent stop, never a send.
