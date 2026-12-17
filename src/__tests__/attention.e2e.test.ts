@@ -115,6 +115,9 @@ test('while the session on screen streams, the badge stays on the hint row', asy
   await settle(4);
   await ask(ui, 'session C question');
   await settleUntil(() => cSub.held);
+  // The settled shape the asserts read is the badge on the hint row: the turn's
+  // request arriving (`cSub.held`) does not prove the row drew it yet.
+  await settleUntil(() => hintRow(frameOf(ui), 'Esc stops').includes('● 1'));
   const row = hintRow(frameOf(ui), 'Esc stops');
   expect(row).toContain('Esc stops');
   expect(row).toContain('● 1');
