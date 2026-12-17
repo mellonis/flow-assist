@@ -466,6 +466,40 @@ test("the shapes the daemon already speaks are declared: closeChild, the loadedL
   expect(document.$defs.EngineState!.properties).toHaveProperty('recentCwd');
 });
 
+test("the tree node's rest marks and the close's last words are declared", () => {
+  // The daemon passes the host's trees verbatim (`TreeNodeData`), and the host's own
+  // reading carries the two rest marks the listings act on: `resting` — the idle child
+  // whose last run ended with an answer it delivered, whom the listings fold — and
+  // `failed` — the child whose last turn end was failed, whom they never fold. Both ride
+  // optional: a tree from a brain that marks neither parses as it always did.
+  const tree = {
+    key: 'n1', label: 'review', kind: 'subagent', depth: 0, status: 'idle', latest: '',
+    startedAt: null, until: null, below: 0, resting: true,
+  };
+  expect(WireRequest.safeParse({ op: 'snapshot', n: 1 }).success).toBe(true);
+  const marked = { ...tree, failed: true };
+  expect(WirePush.safeParse({ push: 'snapshot', snapshot: { conversations: [{ ...conversation, tree: [marked] }] } }).success).toBe(true);
+  const document = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as {
+    $defs: { TreeNodeData: { required?: string[]; properties?: Record<string, unknown> } };
+  };
+  expect(document.$defs.TreeNodeData!.properties).toHaveProperty('resting');
+  expect(document.$defs.TreeNodeData!.properties).toHaveProperty('failed');
+  for (const key of ['resting', 'failed']) {
+    expect(document.$defs.TreeNodeData!.properties![key]).toMatchObject({ type: 'boolean' });
+    expect(document.$defs.TreeNodeData!.required ?? []).not.toContain(key);
+  }
+  // `closeChild`'s answer for a failed child carries `said` — the close's last-words line
+  // the host's own reply type holds — optional beside the plain `ok`, so a reply from a
+  // brain that says nothing keeps parsing.
+  expect(WireReply.safeParse({ n: 1, ok: true, said: '«review» closed — last said: the report' }).success).toBe(true);
+  const reply = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as {
+    $defs: { OkReply: { required?: string[]; properties?: Record<string, unknown> } };
+  };
+  expect(reply.$defs.OkReply!.properties).toHaveProperty('said');
+  expect(reply.$defs.OkReply!.properties!.said).toMatchObject({ type: 'string' });
+  expect(reply.$defs.OkReply!.required).toEqual(['n', 'ok']);
+});
+
 test("the listing verb's request and the completer's words on the reply are declared", () => {
   // `completePath` is the read-only seam the `/cd` and shell-mode completers read a
   // directory through: the request carries the conversation (its shell cwd is the

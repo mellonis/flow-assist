@@ -2927,6 +2927,9 @@
           },
           "type": "array"
         },
+        "said": {
+          "type": "string"
+        },
         "schedules": {
           "items": {
             "$ref": "#/$defs/ScheduleRow"
@@ -5687,6 +5690,9 @@
         "depth": {
           "type": "number"
         },
+        "failed": {
+          "type": "boolean"
+        },
         "key": {
           "type": "string"
         },
@@ -5706,6 +5712,9 @@
         },
         "model": {
           "type": "string"
+        },
+        "resting": {
+          "type": "boolean"
         },
         "shell": {
           "$ref": "#/$defs/ShellData"

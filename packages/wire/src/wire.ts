@@ -42,6 +42,12 @@ const TreeNodeData = z.looseObject({
   until: z.number().nullable(),
   below: z.number(),
   answered: z.boolean().optional(),
+  // The idle child whose last run ended with an answer it delivered: the `/subagent`
+  // listings fold it behind the resting line (`list all` draws the row again).
+  resting: z.boolean().optional(),
+  // The idle child whose last turn end was failed: the listings read `failed` as its
+  // state word, the child never rests, and a start with its label refuses.
+  failed: z.boolean().optional(),
   asks: z.boolean().optional(),
   model: z.string().optional(),
   shell: ShellData.optional(),
@@ -1178,6 +1184,10 @@ const OkReply = z.looseObject({
   // `pluginCall`'s answer: what the call returned — and `/usage`'s body whole beside its
   // `lines`, the same text the chat's note holds.
   value: z.unknown().optional(),
+  // `closeChild`'s answer for a failed child: the close's last-words line
+  // (`closeWords`) — what the child last said, one line, for the toast. A close of a
+  // child that is not failed-marked, or that never said anything, carries none.
+  said: z.string().optional(),
   outcome: AnswerOutcome.optional(),
 }).meta({ id: 'OkReply' });
 
