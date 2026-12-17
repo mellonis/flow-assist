@@ -134,10 +134,11 @@ the machine, and it works offline.
 
 ## The decided how
 
-- **Key and binding:** one action, `keys.dictate`, default `alt+s` (⌥S),
-  rebindable through the host's normal keys config and drawn with the host's
-  key-cap machinery — never a hand-written glyph in a hint. While recording,
-  the same key stops, Enter stops and transcribes, Esc cancels.
+- **Key and binding:** one action, `keys.dictate`, default `alt+shift+s`
+  (⌥⇧S) — collides with nothing in the host's defaults, and stays rebindable
+  through the normal keys config and drawn with the host's key-cap machinery
+  — never a hand-written glyph in a hint. While recording, the same key
+  stops, Enter stops and transcribes, Esc cancels.
 - **Wire (additive, both sides in one change-set):** a new `dictate` op
   (`start`/`stop`/`cancel`, the fields above) and its response shapes
   (`accepted`, `{ text, capped? }`, `{ error }`); the hello's declared
@@ -161,9 +162,12 @@ the machine, and it works offline.
 - **Menubar:** a `DictationService` behind a protocol — WhisperKit kept warm
   after its first use, `large-v3-turbo`, model bundle downloaded on first use
   into the app's Application Support; the icon shows `●` while the mic is
-  hot; `NSMicrophoneUsageDescription` in Info.plist. Transcription runs on
-  the request stream, off the main thread, and the service answers the wire
-  request whatever the outcome.
+  hot; `NSMicrophoneUsageDescription` in Info.plist. The app is **signed with
+  a stable self-signed identity** — the cert is created once, and
+  `build-app.sh` gains the codesign step — so the macOS microphone grant
+  survives rebuilds instead of evaporating with every unsigned binary.
+  Transcription runs on the request stream, off the main thread, and the
+  service answers the wire request whatever the outcome.
 - **Language:** the request's `language` is passed to WhisperKit when present;
   absent means the model's auto-detect.
 
