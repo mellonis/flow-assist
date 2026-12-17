@@ -134,11 +134,12 @@ the machine, and it works offline.
 
 ## The decided how
 
-- **Key and binding:** one action, `keys.dictate`, default `alt+shift+s`
-  (⌥⇧S) — collides with nothing in the host's defaults, and stays rebindable
-  through the normal keys config and drawn with the host's key-cap machinery
-  — never a hand-written glyph in a hint. While recording, the same key
-  stops, Enter stops and transcribes, Esc cancels.
+- **Key and binding:** one action, `keys.dictate`, default `ctrl+l` — free
+  in the host's defaults, the editor, and the exit-key set; verified
+  deliverable in Apple Terminal with no setup. It stays rebindable through
+  the normal keys config and is drawn with the host's key-cap machinery —
+  never a hand-written glyph in a hint. While recording, the same key stops,
+  Enter stops and transcribes, Esc cancels.
 - **Wire (additive, both sides in one change-set):** a new `dictate` op
   (`start`/`stop`/`cancel`, the fields above) and its response shapes
   (`accepted`, `{ text, capped? }`, `{ error }`); the hello's declared
