@@ -178,6 +178,8 @@ const bgRow = (c: Conversation, text: string): boolean =>
 
 test('a parent turn ending failed still opens the follow-up when a child result failed', async () => {
   const { c, requests, release } = boundaryOwner('failed', async () => { throw new Error('the provider refused'); });
+  // The exemption is the SESSION's own (R2): this test's owner is a session by kind.
+  expect(c.kind).toBe('session');
   const turn = c.send('go');
   const started = startScout(c);
   const r = await started.run();
@@ -337,6 +339,32 @@ test('a parked session lands a failed result rows-only', () => {
   expect(c.api.some((m) => m.role === 'bg' && String(m.content).includes('<child-result n='))).toBe(true);
   expect(requests).toEqual([]); // no turn, no crash
   expect(c.closed).toBe(true);
+  c.close('exit');
+});
+
+test('a child conversation ending failed keeps a waiting grandchild failure rows-only', () => {
+  // R2, in code: the failure wake at a turn's failed end is the SESSION's own. A child
+  // conversation whose own turn ends while a grandchild's failed result waits in its
+  // inbox lands the result as rows and opens no turn — the grandchild's failure surfaces
+  // when the child is next woken (a message addressed to it, a result of its own).
+  const requests: Wire[] = [];
+  const c = new Conversation(fakeDeps({
+    chatLLM: (async (wire: Wire) => {
+      requests.push(wire.map((m) => ({ ...m })));
+      throw new Error('no model in this test');
+    }) as never,
+  }), { kind: 'subagent', policy: { kind: 'none' } });
+  c.busy = true;
+  c.deliver({ kind: 'result', from: { key: 'g1', label: 'inner', what: 'subagent' }, text: 'inner failed:\nthe provider refused', quiet: false, childOutcome: 'failed' });
+  c.busy = false;
+  expect(c.inbox).toHaveLength(1);
+  // The child's own turn ends failed — the end the exemption used to answer.
+  c.lastEnd = { kind: 'turn', outcome: 'failed', ms: 1, error: 'the provider refused' };
+  c.afterTurn(false);
+  expect(bgRow(c, 'inner failed:')).toBe(true); // landed, as rows
+  expect(c.api.some((m) => m.role === 'bg' && String(m.content).includes('<child-result n='))).toBe(true);
+  expect(requests).toEqual([]); // no turn for the grandchild's failure
+  expect(c.busy).toBe(false);
   c.close('exit');
 });
 

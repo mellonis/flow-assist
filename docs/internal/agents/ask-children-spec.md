@@ -748,7 +748,10 @@
     result whose `childOutcome` is `failed` — the stamp the delivery (`handTo`) sets on
     every child's result, and only a failed end carries — the rows-only rule above gives
     way, and the landing starts the ONE follow-up turn an answering end would have
-    started (`takeInbox('turn')`). The child sleeps with its history and its result
+    started (`takeInbox('turn')`). The wake is a session's own: a child conversation
+    whose own turn ends with a grandchild's failed result waiting lands it as rows and
+    reads it at its next wake — a child does not answer for its own grandchildren at a
+    failed end. The child sleeps with its history and its result
     carries the route back to it — `tell <label> continue — the child sleeps with its
     history; close <label> ends it` — and as a row alone the work would wait for a
     message that never comes. The holds above still apply: `ai.backgroundFollowUp: false`
