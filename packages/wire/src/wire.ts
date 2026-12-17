@@ -499,7 +499,28 @@ const PluginEventPush = z.looseObject({
   at: z.number(),
 }).meta({ id: 'PluginEventPush', description: 'A plugin\'s event, pushed to its other half.' });
 
-const BrainEvent = z.discriminatedUnion('type', [RowsEvent, TurnEndEvent, AskEvent, AskDoneEvent, ToastEvent, InboxEvent, OpenScreenEvent, WriteAppliedEvent, UpEvent, DownEvent, RefusedEvent, PluginEventPush])
+// The dictation pushes, daemon to peer: the run moves only for the peer whose `dictate`
+// the daemon holds, and the transcript grows only for the peer that asked for it.
+// `dictateControl` names the run and the action taken, with the language the daemon holds
+// for the engine beside it when one is set; `dictatePartial` carries the transcript so
+// far — whole on every push, never a diff, so the asker's field replaces its span.
+const DictateAction = z.enum(['start', 'stop', 'cancel'])
+  .meta({ id: 'DictateAction', description: 'What a dictation run is asked to do: take up the microphone, hand it back, or drop the run.' });
+const DictateControlEvent = z.looseObject({
+  type: z.literal('dictateControl'),
+  request: z.string(),
+  action: DictateAction,
+  language: z.string().optional(),
+}).meta({ id: 'DictateControlEvent', description: "The daemon tells the one peer whose dictation run it holds that the run moved: the action taken, and the language to listen for when one is set." });
+const DictatePartialEvent = z.looseObject({
+  type: z.literal('dictatePartial'),
+  request: z.string(),
+  text: z.string(),
+}).meta({ id: 'DictatePartialEvent', description: 'The dictation transcript so far, to the one peer that asked for the run — whole on every push, never a diff.' });
+export type DictateControlEvent = z.infer<typeof DictateControlEvent>;
+export type DictatePartialEvent = z.infer<typeof DictatePartialEvent>;
+
+const BrainEvent = z.discriminatedUnion('type', [RowsEvent, TurnEndEvent, AskEvent, AskDoneEvent, ToastEvent, InboxEvent, OpenScreenEvent, WriteAppliedEvent, UpEvent, DownEvent, RefusedEvent, PluginEventPush, DictateControlEvent, DictatePartialEvent])
   .meta({ id: 'BrainEvent', description: 'What a client hears as the brain works.' });
 
 // ─── the write side: one request per verb ───────────────────────────────────
@@ -1067,10 +1088,38 @@ const RetireRequest = request({ op: z.literal('retire'), id: z.string() }).meta(
 const AnswerSeenRequest = request({ op: z.literal('answerSeen'), id: z.string(), node: z.string() }).meta({ id: 'AnswerSeenRequest', description: "A child's later answer was read on screen: its row stops saying answered." });
 const SetDraftRequest = request({ op: z.literal('setDraft'), id: z.string(), text: z.string() }).meta({ id: 'SetDraftRequest', description: "The chat's field as the session keeps it." });
 const AttachImageRequest = request({ op: z.literal('attachImage'), id: z.string(), path: z.string() }).meta({ id: 'AttachImageRequest', description: 'An image the person attached, by the path they chose; the brain reads the file.' });
+// The dictation verbs: a dictation-capable peer runs the engine, and the daemon relays.
+// `dictate` asks the daemon to start, stop or cancel the run — the language is never asked
+// here, the daemon adds the one its settings hold when the run starts and the control
+// event carries it. `dictateResult` is the engine's report on the run `request` names,
+// `kind` closing it — `accepted` the run was taken, `partial` the transcript so far,
+// `final` the settled line the field takes, `error` the engine's refusal in `error`'s own
+// words. A `partial` or a `final` carries its `text`: the schema's own check refuses a
+// wordless transcript (the rendered artifact drops that pairing, so the broker holds it
+// too), and `capped` marks a `text` the engine cut from a longer one.
+const DictateRequest = request({ op: z.literal('dictate'), action: DictateAction })
+  .meta({ id: 'DictateRequest', description: 'The client asks the daemon to start, stop or cancel its dictation run.' });
+const DictateResultRequest = request({
+  op: z.literal('dictateResult'),
+  request: z.string(),
+  kind: z.enum(['accepted', 'partial', 'final', 'error']),
+  text: z.string().optional(),
+  capped: z.boolean().optional(),
+  error: z.string().optional(),
+})
+  .check((ctx) => {
+    if ((ctx.value.kind === 'partial' || ctx.value.kind === 'final') && ctx.value.text === undefined) {
+      ctx.issues.push({ code: 'custom', input: ctx.value, message: 'a partial or final transcript carries its text' });
+    }
+  })
+  .meta({ id: 'DictateResultRequest', description: "What the dictation engine heard on the run `request` names, or how it failed: `accepted` the run was taken, `partial` the transcript so far, `final` the settled line, `error` the refusal in `error`'s own words. A `partial` or a `final` carries its `text`; `capped` marks a text cut from a longer transcript." });
 // The flip's greeting: asked once when a client attaches, before a screen is built. A
 // daemon from before the flip answers an unknown verb by name; a daemon of the flip says
-// `flip: 1`. The dialect number stays 1 — this is an additive verb.
-const HelloRequest = request({ op: z.literal('hello') }).meta({ id: 'HelloRequest', description: 'Is this daemon the flip\'s brain — one that carries the client\'s verbs?' });
+// `flip: 1`. `dictation` marks a dictation-capable client — the machine holds one
+// dictation run, and the first declarer takes it. The dialect number stays 1 — this is an
+// additive verb.
+const HelloRequest = request({ op: z.literal('hello'), dictation: z.boolean().optional() })
+  .meta({ id: 'HelloRequest', description: 'Is this daemon the flip\'s brain — one that carries the client\'s verbs? `dictation` marks a client that can run the dictation engine.' });
 // `serve --reload`: the daemon re-reads its settings and answers what took effect now and
 // what waits for a new process. The reload is the person's command; `origin` is optional
 // (absent is a wagon-1 client), and a declared model-shell voice is refused.
@@ -1096,7 +1145,7 @@ export const WireRequest = z.discriminatedUnion('op', [
   ShellRequest, JobsRequest, JobOutputRequest, KillJobRequest, ShellEnvRequest, InteractiveStartRequest, RecordInteractiveRequest, InteractiveAbortRequest,
   OpenSessionRequest, ShowRequest, CompactRequest, BtwRequest, SetCwdRequest, CompletePathRequest, StartChildRequest, ChildrenRequest, TellChildRequest, StopChildRequest, CloseChildRequest,
   MemoryRequest, ForgetMemoryRequest, AcceptMemoryRequest, NoteRequest, PluginNoteRequest, RetireRequest, AnswerSeenRequest, SetDraftRequest, AttachImageRequest,
-  HelloRequest, ReloadRequest, PluginCallRequest,
+  DictateRequest, DictateResultRequest, HelloRequest, ReloadRequest, PluginCallRequest,
 ]).meta({ id: 'WireRequest', description: 'One request: a verb and its arguments, matched to its reply by `n`.' });
 
 // ─── the answer ─────────────────────────────────────────────────────────────
@@ -1220,4 +1269,4 @@ export const WireFrame = z.union([WireRequest, WireReply, WirePush]).meta({ id: 
 /** The frame schemas, under the names a consumer asks for them. */
 export const wireSchemas = { frame: WireFrame, request: WireRequest, reply: WireReply, push: WirePush } as const;
 
-export { Attached, BrainEvent, BrainSnapshot, ConversationInfo, EndData, Outcome, PipelineFact, PipelineLaunchSpec, PipelineLiveRow, PipelineSource, PipelineTriggerSpec, RowData, RunRow, ScheduleRow, ScheduleSpec, SessionRow, TodoItem };
+export { Attached, BrainEvent, BrainSnapshot, ConversationInfo, DictateRequest, DictateResultRequest, EndData, HelloRequest, Outcome, PipelineFact, PipelineLaunchSpec, PipelineLiveRow, PipelineSource, PipelineTriggerSpec, RowData, RunRow, ScheduleRow, ScheduleSpec, SessionRow, TodoItem };

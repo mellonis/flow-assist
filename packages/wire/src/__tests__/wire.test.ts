@@ -4,7 +4,7 @@ import { z } from 'zod';
 import pkg from '../../package.json';
 import { renderSchema } from '../../scripts/gen';
 import { breakingDiff } from '../compat';
-import { WIRE_V, WirePush, WireReply, WireRequest, wireSchemas } from '../wire';
+import { BrainEvent, DictateRequest, DictateResultRequest, HelloRequest, WIRE_V, WirePush, WireReply, WireRequest, wireSchemas } from '../wire';
 
 // One AskState as the chat writes it: the wizard state a setQuestion/answerQuestion frame
 // carries, and the snapshot's `ask.state` / `pendingQuestion` draw.
@@ -179,7 +179,12 @@ const requests: Record<string, Record<string, unknown>> = {
   retire: { n: 85, op: 'retire', id: 's1' },
   answerSeen: { n: 86, op: 'answerSeen', id: 's1', node: 'n1' },
   attachImage: { n: 77, op: 'attachImage', id: 's1', path: '/project/shot.png' },
+  // The dictation verbs: the client's start/stop/cancel for the run it holds, and the
+  // engine's report — `kind` closes it, a `partial`/`final` carries its `text`.
+  dictate: { n: 114, op: 'dictate', action: 'start' },
+  dictateResult: { n: 115, op: 'dictateResult', request: 'dictate-1', kind: 'final', text: 'the settled line' },
   hello: { n: 88, op: 'hello' },
+  'hello/dictation': { n: 88, op: 'hello', dictation: true },
   reload: { n: 89, op: 'reload' },
 };
 
@@ -336,6 +341,9 @@ test("the wire source describes today's frames 1:1: every op name and frame key 
     up: { push: 'event', event: { type: 'up' } },
     down: { push: 'event', event: { type: 'down' } },
     refused: { push: 'event', event: { type: 'refused', dialect: '2' } },
+    dictateControl: { push: 'event', event: { type: 'dictateControl', request: 'dictate-1', action: 'stop' } },
+    'dictateControl/language': { push: 'event', event: { type: 'dictateControl', request: 'dictate-1', action: 'start', language: 'en' } },
+    dictatePartial: { push: 'event', event: { type: 'dictatePartial', request: 'dictate-1', text: 'hi' } },
   };
   for (const [name, frame] of Object.entries(pushes)) {
     const parsed = WirePush.safeParse(frame);
@@ -365,6 +373,48 @@ test('a pluginCall round trip and a pluginEvent push parse on the wire', () => {
   expect(parsedPush.success).toBe(true);
   if (parsedPush.success) expect(parsedPush.data as unknown).toEqual(pushed);
   expect(WirePush.safeParse({ push: 'event', event: { type: 'pluginEvent', plugin: 'canvas', kind: 'presence', at: 1700000000000 } }).success).toBe(true);
+});
+
+test('dictate round-trips: action required, language rides control only', () => {
+  expect(DictateRequest.parse({ op: 'dictate', action: 'start' })).toEqual({ op: 'dictate', action: 'start' });
+  expect(() => DictateRequest.parse({ op: 'dictate' })).toThrow();          // no action
+  expect(() => DictateRequest.parse({ op: 'dictate', action: 'rewind' })).toThrow(); // closed enum
+});
+
+test('hello carries the dictation mark, absent stays wagon-1', () => {
+  expect(HelloRequest.parse({ op: 'hello' })).toEqual({ op: 'hello' });
+  expect(HelloRequest.parse({ op: 'hello', dictation: true }).dictation).toBe(true);
+  // The mark rides optional beside the plain greeting: the artifact's required set stays
+  // the op alone, so a client from before it keeps parsing a hello either way.
+  const document = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as {
+    $defs: { HelloRequest: { required: string[]; properties: Record<string, unknown> } };
+  };
+  expect(document.$defs.HelloRequest.required).toEqual(['op']);
+  expect(document.$defs.HelloRequest.properties).toHaveProperty('dictation');
+});
+
+test('dictateResult closes kind; partial needs text', () => {
+  expect(DictateResultRequest.parse({ op: 'dictateResult', request: 'dictate-1', kind: 'partial', text: 'hi' })).toBeTruthy();
+  expect(() => DictateResultRequest.parse({ op: 'dictateResult', request: 'd', kind: 'partial' })).toThrow(); // text required on partial/final
+  expect(() => DictateResultRequest.parse({ op: 'dictateResult', request: 'd', kind: 'final' })).toThrow();
+  // The two kinds that say nothing was heard carry no text: the run was taken, or the
+  // engine says why it could not run.
+  expect(DictateResultRequest.parse({ op: 'dictateResult', request: 'd', kind: 'accepted' })).toBeTruthy();
+  expect(DictateResultRequest.parse({ op: 'dictateResult', request: 'd', kind: 'error', error: 'no engine' })).toBeTruthy();
+});
+
+test('the two brain events parse and are additive', () => {
+  expect(BrainEvent.parse({ type: 'dictateControl', request: 'dictate-1', action: 'stop' })).toBeTruthy();
+  expect(BrainEvent.parse({ type: 'dictatePartial', request: 'dictate-1', text: 'hi' })).toBeTruthy();
+  // The artifact names both as members of the event union, each required set its own;
+  // the language the daemon injects rides the control event alone.
+  const document = JSON.parse(readFileSync(new URL('../../schema.json', import.meta.url), 'utf8')) as {
+    $defs: Record<string, { required?: string[]; properties?: Record<string, unknown> }>;
+  };
+  expect(document.$defs.DictateControlEvent!.required!.slice().sort()).toEqual(['action', 'request', 'type']);
+  expect(document.$defs.DictateControlEvent!.properties).toHaveProperty('language');
+  expect(document.$defs.DictatePartialEvent!.required!.slice().sort()).toEqual(['request', 'text', 'type']);
+  expect(document.$defs.DictateRequest!.properties).not.toHaveProperty('language');
 });
 
 test('an inbox event keeps the landing shape and grows its notification kinds additively', () => {

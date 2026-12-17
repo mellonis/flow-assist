@@ -746,6 +746,12 @@
         },
         {
           "$ref": "#/$defs/PluginEventPush"
+        },
+        {
+          "$ref": "#/$defs/DictateControlEvent"
+        },
+        {
+          "$ref": "#/$defs/DictatePartialEvent"
         }
       ]
     },
@@ -1305,6 +1311,131 @@
       ],
       "type": "object"
     },
+    "DictateAction": {
+      "description": "What a dictation run is asked to do: take up the microphone, hand it back, or drop the run.",
+      "enum": [
+        "start",
+        "stop",
+        "cancel"
+      ],
+      "type": "string"
+    },
+    "DictateControlEvent": {
+      "additionalProperties": {},
+      "description": "The daemon tells the one peer whose dictation run it holds that the run moved: the action taken, and the language to listen for when one is set.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/DictateAction"
+        },
+        "language": {
+          "type": "string"
+        },
+        "request": {
+          "type": "string"
+        },
+        "type": {
+          "const": "dictateControl",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "request",
+        "action"
+      ],
+      "type": "object"
+    },
+    "DictatePartialEvent": {
+      "additionalProperties": {},
+      "description": "The dictation transcript so far, to the one peer that asked for the run — whole on every push, never a diff.",
+      "properties": {
+        "request": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "const": "dictatePartial",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "request",
+        "text"
+      ],
+      "type": "object"
+    },
+    "DictateRequest": {
+      "additionalProperties": {},
+      "description": "The client asks the daemon to start, stop or cancel its dictation run.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/DictateAction"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "dictate",
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "action"
+      ],
+      "type": "object"
+    },
+    "DictateResultRequest": {
+      "additionalProperties": {},
+      "description": "What the dictation engine heard on the run `request` names, or how it failed: `accepted` the run was taken, `partial` the transcript so far, `final` the settled line, `error` the refusal in `error`'s own words. A `partial` or a `final` carries its `text`; `capped` marks a text cut from a longer transcript.",
+      "properties": {
+        "capped": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "accepted",
+            "partial",
+            "final",
+            "error"
+          ],
+          "type": "string"
+        },
+        "n": {
+          "type": "number"
+        },
+        "op": {
+          "const": "dictateResult",
+          "type": "string"
+        },
+        "request": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "v": {
+          "description": "The wire dialect, on the connection's first frame only; absent means 1 (a wagon-1 client). Another value is refused by name and the connection ends.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "request",
+        "kind"
+      ],
+      "type": "object"
+    },
     "DownEvent": {
       "additionalProperties": {},
       "properties": {
@@ -1718,8 +1849,11 @@
     },
     "HelloRequest": {
       "additionalProperties": {},
-      "description": "Is this daemon the flip's brain — one that carries the client's verbs?",
+      "description": "Is this daemon the flip's brain — one that carries the client's verbs? `dictation` marks a client that can run the dictation engine.",
       "properties": {
+        "dictation": {
+          "type": "boolean"
+        },
         "n": {
           "type": "number"
         },
@@ -6193,6 +6327,12 @@
         },
         {
           "$ref": "#/$defs/AttachImageRequest"
+        },
+        {
+          "$ref": "#/$defs/DictateRequest"
+        },
+        {
+          "$ref": "#/$defs/DictateResultRequest"
         },
         {
           "$ref": "#/$defs/HelloRequest"
