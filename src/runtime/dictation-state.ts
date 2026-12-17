@@ -4,8 +4,9 @@
 // dictation answers around; this module turns those answers into field-text
 // edits. A partial owns a span of the field and refreshes it in place, never
 // touching the text around it; the final snaps the span to the answer's text;
-// the person's cancel removes the span; a failure releases the span and says
-// why in a note. The module is not the network: a `key` emits nothing, and the
+// the person's cancel removes the span, and so does every failure — a partial
+// is display only and is never kept once its span is gone, and the note says
+// why. The module is not the network: a `key` emits nothing, and the
 // component decides which `client.dictate` action to call.
 
 export type DictationPhase = 'idle' | 'recording' | 'final';
@@ -24,8 +25,8 @@ export type DictationEvent =
   | { t: 'startRefused'; error: string }
   | { t: 'partial'; text: string; input: string; cursor: number }
   | { t: 'final'; text: string; capped?: boolean; input: string; cursor: number }
-  | { t: 'failed'; error: string }
-  | { t: 'down' }; // the client's connection dropped
+  | { t: 'failed'; error: string; input: string }
+  | { t: 'down'; input: string }; // the client's connection dropped
 
 export interface DictationStep {
   state: DictationState;
@@ -34,14 +35,14 @@ export interface DictationStep {
 }
 
 // The module's own wordings — the only notes whose text no event carries.
-const DOWN_NOTE = 'the dictation connection dropped — the transcribed text stays in the field.';
+const DOWN_NOTE = 'the dictation connection dropped — nothing was kept.';
 const CAPPED_NOTE = 'the transcript was cut at the recording cap.';
 
 const clamp = (n: number, lo: number, hi: number): number => Math.min(Math.max(n, lo), hi);
 
 // The run is over whatever the phase held: idle, no clock, no span. The note
-// survives only where the caller hands one in; the field never moves here —
-// a failure releases the span and leaves the transcribed text as ordinary text.
+// survives only where the caller hands one in. The field moves only where a
+// caller splices — `releaseStep` below — never inside `settled` itself.
 const settled = (note: string | undefined): DictationStep => ({
   state: { phase: 'idle', startedAt: undefined, span: undefined, note },
 });
@@ -99,10 +100,12 @@ const finalStep = (
   };
 };
 
-// The person rejected the transcription: the span's text leaves the field, the
-// text around it closes up, and the cursor takes the span's start.
-const cancelStep = (s: DictationState, input: string): DictationStep => {
-  const done = settled(undefined);
+// The span's text leaves the field, the text around it closes up, and the
+// cursor takes the span's start: the person's cancel and every failure release
+// the span this way. A partial is display only — once the span is gone its
+// text is never left behind as editable field text.
+const releaseStep = (s: DictationState, input: string, note: string | undefined): DictationStep => {
+  const done = settled(note);
   if (s.span === undefined) return done;
   const start = clamp(s.span.start, 0, input.length);
   const end = clamp(s.span.end, start, input.length);
@@ -120,8 +123,9 @@ export function reduceDictation(s: DictationState, ev: DictationEvent): Dictatio
       case 'started':
         return { state: { phase: 'recording', startedAt: s.startedAt, span: undefined, note: undefined } };
       case 'startRefused':
-      case 'failed':
         return settled(ev.error);
+      case 'failed':
+        return releaseStep(s, ev.input, ev.error);
       default:
         // A late partial or final settles nothing: the run the event belonged
         // to is already over, and the state returns as it is.
@@ -139,11 +143,11 @@ export function reduceDictation(s: DictationState, ev: DictationEvent): Dictatio
       case 'final':
         return finalStep(s, ev, ev.capped === true);
       case 'cancelKey':
-        return cancelStep(s, ev.input);
+        return releaseStep(s, ev.input, undefined);
       case 'failed':
-        return settled(ev.error);
+        return releaseStep(s, ev.input, ev.error);
       case 'down':
-        return settled(DOWN_NOTE);
+        return releaseStep(s, ev.input, DOWN_NOTE);
       default:
         // A start's answer belongs to a start ask; none is live here.
         return { state: s };
@@ -154,11 +158,11 @@ export function reduceDictation(s: DictationState, ev: DictationEvent): Dictatio
     case 'final':
       return finalStep(s, ev, ev.capped === true);
     case 'cancelKey':
-      return cancelStep(s, ev.input);
+      return releaseStep(s, ev.input, undefined);
     case 'failed':
-      return settled(ev.error);
+      return releaseStep(s, ev.input, ev.error);
     case 'down':
-      return settled(DOWN_NOTE);
+      return releaseStep(s, ev.input, DOWN_NOTE);
     default:
       // A straggler partial and a second key press settle nothing.
       return { state: s };

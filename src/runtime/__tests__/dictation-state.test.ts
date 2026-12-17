@@ -177,14 +177,16 @@ test('cancelKey with no span moves nothing but still settles the run', () => {
   expect(step.state.span).toBeUndefined();
 });
 
-test('failed tears the run down, keeps the transcribed text, and says why', () => {
+test('failed tears the run down, discards the transcribed span, and says why', () => {
   const step = reduceDictation(rec({ start: 7, end: 12 }), {
     t: 'failed',
     error: 'the menubar lost the microphone.',
+    input: 'before hello after',
   });
-  // The partial's text stays in the field as ordinary text — no field move.
-  expect(step.input).toBeUndefined();
-  expect(step.cursor).toBeUndefined();
+  // A partial is display only: the span's text leaves the field and the text
+  // around it closes up — the same splice the person's cancel uses.
+  expect(step.input).toBe('before  after');
+  expect(step.cursor).toBe(7);
   expect(step.state.phase).toBe('idle');
   expect(step.state.span).toBeUndefined();
   expect(step.state.note).toBe('the menubar lost the microphone.');
@@ -203,13 +205,13 @@ test('startRefused in idle notes the refusal and clears the armed clock', () => 
   expect(step.cursor).toBeUndefined();
 });
 
-test('a dropped connection tears the run down and notes itself', () => {
-  const step = reduceDictation(rec({ start: 7, end: 12 }), { t: 'down' });
+test('a dropped connection tears the run down, discards the span, and notes itself', () => {
+  const step = reduceDictation(rec({ start: 7, end: 12 }), { t: 'down', input: 'before hello after' });
+  expect(step.input).toBe('before  after');
+  expect(step.cursor).toBe(7);
   expect(step.state.phase).toBe('idle');
   expect(step.state.span).toBeUndefined();
   expect(step.state.note).toBeTruthy();
-  expect(step.input).toBeUndefined();
-  expect(step.cursor).toBeUndefined();
 });
 
 test('a late partial or final settles nothing — idle events but the four act none', () => {
@@ -219,7 +221,7 @@ test('a late partial or final settles nothing — idle events but the four act n
     { t: 'partial', text: 'late', input: 'before after', cursor: 7 },
     { t: 'final', text: 'late', input: 'before after', cursor: 7 },
     { t: 'cancelKey', input: 'before after' },
-    { t: 'down' },
+    { t: 'down', input: 'before after' },
   ] as const) {
     const step = reduceDictation(idle, ev);
     expect(step.state).toBe(idle);
