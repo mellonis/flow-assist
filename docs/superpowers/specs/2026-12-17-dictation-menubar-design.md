@@ -29,7 +29,10 @@ the machine, and it works offline.
 - Transcription runs in flow-assist-menubar with a local model (WhisperKit,
   `large-v3-turbo`).
 - The round-trip rides the existing `flow-assist.sock` client protocol; the
-  daemon relays between the TUI's client and the menubar's client.
+  daemon relays between the asking client and the menubar's client, and the
+  relay is **client-agnostic** — the TUI is the first client, and
+  flow-assist-web (bridge → page) is the second: its Composer triggers the
+  same `dictate` op and receives the text the same way.
 - Every failure is a readable note: menubar not running, mic denied, model
   not ready, nothing said (too short), the duration cap hit, the connection
   lost mid-recording.
@@ -58,9 +61,14 @@ the machine, and it works offline.
   mouse release events only) — true hold-and-release push-to-talk is not
   expressible. The shape is #35's toggle.
 - Space is the field's most-used character and is never taken over.
+- One microphone: a `start` while the menubar is already recording — from the
+  same client or another — is refused by name ("already recording"), and the
+  recording belongs to the client that started it until it stops or cancels.
 - The wire only grows within a dialect: new verbs are additive, no dialect
   bump; a wagon-1 client (an older menubar) must keep working — dictation is
-  simply absent for it.
+  simply absent for it. The page side mirrors the verb in its own wire
+  package (`@flow-assist-web/wire`); the bridge learns it too if it
+  validates frames rather than relaying blind.
 - The wire is the shared contract: zod schemas in `packages/wire`, Swift
   generated via the menubar's `scripts/gen-wire` into `WireGenerated.swift`.
   Both sides change in the same change-set.
@@ -93,26 +101,29 @@ the machine, and it works offline.
 
 ## The flow
 
-1. The person presses the dictation key while the chat field owns the keys
-   (not while a modal, the picker, a y/n block, or the `:` line holds them).
-2. TUI → daemon: a `dictate` request `{ action: "start", language? }` —
-   `language` carries the host's `ai.language` when set.
+1. The person triggers dictation from a client that owns a field — the TUI's
+   dictation key while the chat field owns the keys (not while a modal, the
+   picker, a y/n block, or the `:` line holds them), or the web Composer's
+   trigger.
+2. Asking client → daemon: a `dictate` request `{ action: "start", language?
+   }` — `language` carries the host's `ai.language` when set.
 3. Daemon: finds the connected client that declared the dictation capability
    at `hello`. None → the response is the readable note ("flow-assist-menubar
-   is not connected") and the TUI shows it — no state change. Found → it
-   forwards the request and awaits the answer, the way the screen broker
+   is not connected") and the asking client shows it — no state change. Found
+   → it forwards the request and awaits the answer, the way the screen broker
    does.
 4. Menubar: starts recording (WhisperKit's audioProcessor). Accepted (or an
    error: mic denied in macOS's own words, model not ready, already
-   recording).
-5. TUI: enters the recording state — `● rec 0:07` ticks on the status line;
-   the dictation keys are captured; a question that arrives keeps waiting
-   (the person is mid-utterance — the same courtesy the field's typing gets).
-6. The person presses the dictation key or Enter → TUI → daemon
-   `{ action: "stop" }` → the menubar stops and transcribes → the daemon
-   relays `{ text }` back → the TUI exits the recording state and inserts the
-   text at the cursor as a paste. Esc → `{ action: "cancel" }` → the menubar
-   discards the samples; the TUI discards the state.
+   recording — whoever holds the mic is named).
+5. Asking client: enters the recording state — the TUI draws `● rec 0:07`
+   ticking on the status line; the dictation keys are captured; a question
+   that arrives keeps waiting (the person is mid-utterance — the same
+   courtesy the field's typing gets).
+6. The person stops (the dictation key or Enter in the TUI) → asking client →
+   daemon `{ action: "stop" }` → the menubar stops and transcribes → the
+   daemon relays `{ text }` back → the client exits the recording state and
+   inserts the text at the cursor as a paste. Esc → `{ action: "cancel" }` →
+   the menubar discards the samples; the client discards the state.
 7. Caps and guards, enforced by the menubar: 2 minutes (auto-stop, transcript
    returned, `capped` noted); under ~0.3 s of speech → the "nothing recorded"
    error. WhisperKit buffers in memory — no temp files anywhere.
@@ -131,11 +142,18 @@ the machine, and it works offline.
 - **Daemon:** a relay in the screen broker's image — find the dictation
   client, forward, await, answer the requesting TUI; a connection that drops
   mid-request fails the pending TUI request with a readable note.
-- **TUI:** a small recording state beside the field's key handling — it
-  claims keys only after the exit keys and only while recording, draws
-  `● rec m:ss` on the status strip, and inserts through the one paste path
-  (`{ name: 'paste', text }`) so a multi-line transcript cannot send and
-  cannot fire a binding.
+- **TUI (the first asking client):** a small recording state beside the
+  field's key handling — it claims keys only after the exit keys and only
+  while recording, draws `● rec m:ss` on the status strip, and inserts
+  through the one paste path (`{ name: 'paste', text }`) so a multi-line
+  transcript cannot send and cannot fire a binding.
+- **Web (the second, right behind):** the Composer gains the trigger — a mic
+  button beside it and a key — and inserts the transcript into the Composer
+  as text; the verb is mirrored in `@flow-assist-web/wire`, and the bridge
+  changes only if it validates frames rather than relaying blind. The page
+  never captures audio: the menubar owns the microphone for every client.
+  Its work lands on the web repo's own `dictation-mb`-style branch once the
+  host and menubar sides hold.
 - **Menubar:** a `DictationService` behind a protocol — WhisperKit kept warm
   after its first use, `large-v3-turbo`, model bundle downloaded on first use
   into the app's Application Support; the icon shows `●` while the mic is
@@ -164,5 +182,7 @@ the machine, and it works offline.
 
 - Audio never leaves the machine; no temp files; samples live in memory only.
 - The mic-hot state is visible in both apps while recording.
+- The menubar owns the microphone for every client; a client never captures
+  audio itself.
 - Every path ends in text in the field, a note in the field's place, or
   nothing — never a silent stop, never a send.
