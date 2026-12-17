@@ -44,6 +44,7 @@ import { daemonAnswers, INTERACTIVE_LEAVE_GRACE_MS } from './client.js';
 import { createServices, type StampedPluginEvent } from '../runtime/services.js';
 import { BUILTIN_PLUGINS, createRemoteScreens, type ScreenResult } from '../runtime/screens.js';
 import { createScreenBroker, skippedCoach, type DaemonSkips } from './screen-broker.js';
+import { createDictateBroker } from './dictate-broker.js';
 import { binaryChangedSince, buildLoadReport } from './load-report.js';
 import { busyFacts, workInFlight } from './busy-work.js';
 import { buildKeys } from '../loader/registry.js';
@@ -350,6 +351,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       leaveReleases.set(id, timer);
     };
     const peerLeft = (peer: Peer): void => {
+      // The dictation door first: a holder's leaving ends the recording for everyone and
+      // frees the seat; an asker's leaving cancels its run upstream and drops its waits.
+      dictateBroker.release(peer);
       const owned = interactiveOwners.get(peer);
       interactiveOwners.delete(peer);
       for (const id of owned ?? []) {
@@ -390,6 +394,27 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       push: (event) => broadcast(screenPush(event)),
       skips,
     });
+    // The dictation door (src/server/dictate-broker.ts): one dictation-capable peer holds
+    // the seat (declared at `hello`), and every ask round-trips through it. The pushes
+    // leave through here as the targeted lines they are — one peer each, redacted at the
+    // boundary like every event (R17). A control push that throws is the BROKER's to
+    // catch — its ask answers "could not be reached" in the door's own words — so this
+    // door throws; a partial that cannot be delivered is dropped here, so a dead socket
+    // never throws out of `dictateResult`.
+    const dictateBroker = createDictateBroker({
+      control: (peer, ev) => peer.send(JSON.stringify({ push: 'event', event: redactDeep(ev) } satisfies WirePush)),
+      partial: (peer, ev) => {
+        try { peer.send(JSON.stringify({ push: 'event', event: redactDeep(ev) } satisfies WirePush)); }
+        catch { /* the transcript so far is dropped whole — the next partial carries the text again */ }
+      },
+    });
+    // The language the daemon injects at a start (`dictate.language` — the schema key
+    // lands with the chat surface; read defensively off the settings record until then):
+    // `undefined` leaves the key off the control event whole, never present-and-undefined.
+    const dictateLanguage = (): string | undefined => {
+      const held = (config as { dictate?: { language?: unknown } } | undefined)?.dictate?.language;
+      return typeof held === 'string' ? held : undefined;
+    };
     // What this running host resolved at boot: every action the host and its plugins bind,
     // to the binding ids the person's config resolves it to. `keys` is `appliesOnRestart`,
     // so this map — and never the settings files' possibly newer one — is what the host
@@ -560,6 +585,26 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
       }
       if (typeof r.refused === 'string' && r.refused.trim()) return { refused: r.refused };
       return 'screenOpened: the result must say ok or refused';
+    };
+    // The engine's report on a dictation run: the request id it answers, the kind that
+    // closes it, and the words a partial, final or error carries. A shape the broker
+    // cannot match is refused by name — never handed over as half a report.
+    const dictateReport = (raw: unknown): { request: string; kind: 'accepted' | 'partial' | 'final' | 'error'; text?: string; capped?: boolean; error?: string } | string => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'dictateResult: the report is required';
+      const r = raw as { request?: unknown; kind?: unknown; text?: unknown; capped?: unknown; error?: unknown };
+      if (typeof r.request !== 'string' || !r.request) return 'dictateResult: the request id is required';
+      if (r.kind !== 'accepted' && r.kind !== 'partial' && r.kind !== 'final' && r.kind !== 'error') return 'dictateResult: kind must be accepted, partial, final or error';
+      if ((r.kind === 'partial' || r.kind === 'final') && typeof r.text !== 'string') return 'dictateResult: a partial or final carries its text';
+      if (r.text !== undefined && typeof r.text !== 'string') return 'dictateResult: text must be a string';
+      if (r.capped !== undefined && typeof r.capped !== 'boolean') return 'dictateResult: capped must be true or false';
+      if (r.error !== undefined && typeof r.error !== 'string') return 'dictateResult: error must be a string';
+      return {
+        request: r.request,
+        kind: r.kind,
+        ...(r.text !== undefined ? { text: r.text } : {}),
+        ...(r.capped !== undefined ? { capped: r.capped } : {}),
+        ...(r.error !== undefined ? { error: r.error } : {}),
+      };
     };
     // Where `/cd` sends the brain's shell: the default, the previous directory, or one the
     // client resolved. A shape the brain cannot read is refused by name.
@@ -807,6 +852,11 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             // and beside it the map its own face must stencil (the reply's `keys`): what
             // THIS host resolved at boot, never the settings files' newer state. Redacted
             // like every line that leaves this process.
+            // A dictation-capable client marks its greeting: the first one connected takes
+            // the dictation seat and a later one is idle until the seat frees. The mark is
+            // honoured on every hello, so a client greeting again after the holder left
+            // claims the seat then.
+            if (req.dictation === true) dictateBroker.declare(peer);
             answer(peer, n, redactDeep({ flip: 1, keys: effectiveKeys }));
             return;
           case 'reload': {
@@ -1685,6 +1735,34 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             } catch (e) {
               refuse(peer, n, redactSecrets(`«${name}» call failed: ${e instanceof Error ? e.message : String(e)}`));
             }
+            return;
+          }
+          case 'dictate': {
+            // The dictation verb, relayed to the broker: start and stop wait for the
+            // engine's report or the bound, cancel answers at once. An action the wire
+            // does not carry is refused by name, never handed over as half an ask. The
+            // language is never the client's: the daemon injects the one its settings
+            // hold, and the broker rides it on a start's control event only.
+            if (req.action !== 'start' && req.action !== 'stop' && req.action !== 'cancel') {
+              refuse(peer, n, 'dictate: action must be start, stop or cancel');
+              return;
+            }
+            const said = await dictateBroker.dictate(peer, req.action, dictateLanguage());
+            if (!said.ok) { refuse(peer, n, redactSecrets(said.error)); return; }
+            if ('text' in said) answer(peer, n, { text: redactSecrets(said.text), ...(said.capped !== undefined ? { capped: said.capped } : {}) });
+            else answer(peer, n);
+            return;
+          }
+          case 'dictateResult': {
+            // The engine's report on the run its `request` names, whole to the broker: a
+            // report that belongs to no live request (a late answer, a stray) is dropped
+            // there, and the verb still answers — the engine's own state is the truth it
+            // reported on, and a refusal would not bring a gone request back. A shape the
+            // broker cannot match is refused by name before it is handed over.
+            const report = dictateReport(req);
+            if (typeof report === 'string') { refuse(peer, n, report); return; }
+            dictateBroker.result(peer, report);
+            answer(peer, n);
             return;
           }
           default:

@@ -12,6 +12,7 @@
 import type { LoadedOutcome } from '../assistant/loaded-list.js';
 import type { PluginListRow } from '../loader/plugin-words.js';
 import type { SessionRow } from '../assistant/sessions.js';
+import type { DictateControlEvent, DictatePartialEvent } from '@flow-assist/wire';
 
 // The session row's shape, as a client draws the brain's list (each field in
 // `sessions.ts`): exported here so a screen reads the type from the wire module it
@@ -483,6 +484,11 @@ export type BrainEvent =
   // `changed`/`presence`), `payload` its own body, and `at` the instant the daemon pushed
   // it. The daemon drops one in silence when no app is listening and never queues it.
   | { type: 'pluginEvent'; plugin: string; kind: string; payload?: unknown; at: number }
+  // The dictation pushes (`@flow-assist/wire`'s own shapes): the run moves only for the
+  // peer whose `dictate` ask it belongs to — the daemon sends them targeted, one peer
+  // each, never through the broadcast.
+  | DictateControlEvent
+  | DictatePartialEvent
   | { type: 'up' }
   | { type: 'down' }
   | { type: 'refused'; dialect: string };
