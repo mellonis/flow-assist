@@ -339,6 +339,78 @@ test('an auto-stop final with no pending stop ends the run, and the next stop sa
   expect(await next).toEqual({ ok: true });
 });
 
+test('a stop from a client that owns no run is refused, and the owner\'s recording goes on', async () => {
+  const { broker, controls, partials, holder } = withHolder();
+  const owner = fakePeer();
+  const bystander = fakePeer();
+
+  const started = broker.dictate(owner, 'start');
+  const runRequest = controls[0]!.ev.request;
+  expect(broker.result(holder, { request: runRequest, kind: 'accepted' })).toBe(true);
+  expect(await started).toEqual({ ok: true });
+
+  // The stranger's stop ends nothing and learns nothing: the machine's own words name
+  // no run, no owner, no recording — and no stop push reaches the holder.
+  expect(await broker.dictate(bystander, 'stop')).toEqual({ ok: false, error: 'no dictation run of yours is active.' });
+  expect(controls).toHaveLength(1);
+
+  // The owner's recording is untouched: its partial still fans to it alone.
+  expect(broker.result(holder, { request: runRequest, kind: 'partial', text: 'still going ' })).toBe(true);
+  expect(partials).toHaveLength(1);
+  expect(partials[0]!.peer).toBe(owner);
+
+  // The owner's own stop still settles with the transcript.
+  const stopped = broker.dictate(owner, 'stop');
+  expect(controls[1]!.ev).toMatchObject({ type: 'dictateControl', action: 'stop' });
+  expect(broker.result(holder, { request: controls[1]!.ev.request, kind: 'final', text: 'the owner\'s line' })).toBe(true);
+  expect(await stopped).toEqual({ ok: true, text: 'the owner\'s line' });
+});
+
+test('an auto-stop final echoing the run\'s own id settles the owner\'s waiting stop', async () => {
+  const { broker, controls, holder } = withHolder();
+  const asker = fakePeer();
+
+  const started = broker.dictate(asker, 'start');
+  const runRequest = controls[0]!.ev.request;
+  expect(broker.result(holder, { request: runRequest, kind: 'accepted' })).toBe(true);
+  expect(await started).toEqual({ ok: true });
+
+  // The owner's stop waits; the engine auto-stops and answers the RUN's id, not the
+  // stop's — the fallback settles the owner's own wait with the transcript, and the
+  // run ends so the next start is not refused for a recording that is over.
+  const stopped = broker.dictate(asker, 'stop');
+  expect(broker.result(holder, { request: runRequest, kind: 'final', text: 'auto transcript' })).toBe(true);
+  expect(await stopped).toEqual({ ok: true, text: 'auto transcript' });
+
+  const next = broker.dictate(asker, 'start');
+  // The pushes so far: the first start, the owner's stop, and the fresh start.
+  expect(controls).toHaveLength(3);
+  expect(broker.result(holder, { request: controls[2]!.ev.request, kind: 'accepted' })).toBe(true);
+  expect(await next).toEqual({ ok: true });
+});
+
+test('the holder leaving clears the uncollected note — a stop after the swap says the plain refusal', async () => {
+  const { broker, controls, holder } = withHolder();
+  const asker = fakePeer();
+
+  const started = broker.dictate(asker, 'start');
+  const runRequest = controls[0]!.ev.request;
+  expect(broker.result(holder, { request: runRequest, kind: 'accepted' })).toBe(true);
+  expect(await started).toEqual({ ok: true });
+
+  // The engine auto-stops with nobody waiting: the run ends uncollected, and the next
+  // stop for the gone run says where the transcript went.
+  expect(broker.result(holder, { request: runRequest, kind: 'final', text: 'auto transcript' })).toBe(true);
+  expect(await broker.dictate(asker, 'stop')).toEqual({ ok: false, error: 'nothing is recording — the engine already ended the run, and its final transcript went uncollected.' });
+
+  // The holder leaves and a new declarer takes the seat: the gone run's note is not
+  // the new holder's, and a stop now says the plain refusal — no uncollected note.
+  broker.release(holder);
+  const next = fakePeer();
+  expect(broker.declare(next)).toBe('held');
+  expect(await broker.dictate(asker, 'stop')).toEqual({ ok: false, error: 'nothing is recording.' });
+});
+
 test('a throwing door unwinds the start it was about to serve and leaves the machine usable', async () => {
   const { broker, controls, setBroken, holder } = withBreakableDoor();
   const asker = fakePeer();

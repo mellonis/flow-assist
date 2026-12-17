@@ -1260,12 +1260,12 @@ keyboard.
 A run that cannot go on says so, dim, in the field's place, and the next press of the
 key starts fresh: the microphone was refused; nothing worth transcribing was said; the
 recording ran past two minutes — the menubar stops itself there and the transcript still
-comes back, with the note that it was cut; the connection to the menubar dropped
-(`the dictation connection dropped — nothing was kept.`). A stop the menubar never
-answers is given up on after a minute and named instead of waiting forever. And the very
-first dictation on a fresh install finds the model bundle still downloading: the start
-answers `◌ preparing model…`, records nothing, and the note stands until you press the
-key again — which starts the run that was waiting for.
+comes back (`the transcript was cut at the recording cap.`); the connection to the
+menubar dropped (`the dictation connection dropped — nothing was kept.`). A stop the
+menubar never answers is given up on after a minute and named instead of waiting forever.
+And the very first dictation on a fresh install finds the model bundle still downloading:
+the start answers `◌ preparing model…`, records nothing, and the note stands until you
+press the key again — the retry it was waiting for.
 
 The language it listens for is auto-detected; `dictate.language` (`en`, `ru`, …) pins one
 (docs/config.md). It is the daemon's key — set it with `flow-assist config set

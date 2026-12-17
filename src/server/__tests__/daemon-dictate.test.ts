@@ -157,11 +157,18 @@ async function connect(socket: string, first?: unknown): Promise<Client> {
       if (got !== undefined) { resolve(got); return; }
       if (closedSeen) { resolve('closed'); return; }
       const timer = setTimeout(() => { wake = null; resolve('timeout'); }, ms);
-      wake = () => {
-        clearTimeout(timer);
+      // A wake answers only with what the arrival brought: the waited-for line, or the
+      // connection's end. Anything else re-arms the wake and leaves the timer running —
+      // the timer is the sole timeout resolver, so an absence probe (`quiet`) waits its
+      // whole window whatever unrelated lines land inside it.
+      const onWake = (): void => {
         const item = take(want);
-        resolve(item !== undefined ? item : closedSeen ? 'closed' : 'timeout');
+        if (item === undefined && !closedSeen) { wake = onWake; return; }
+        clearTimeout(timer);
+        wake = null;
+        resolve(item !== undefined ? item : 'closed');
       };
+      wake = onWake;
     });
   return {
     write: (frame) => { conn.write(Buffer.from(`${JSON.stringify(frame)}\n`)); },
@@ -282,12 +289,39 @@ test('a partial fans out to the asking peer alone, on its events stream', async 
   const request = await acceptStart(menubar, 7);
   await tui.expect(isReply(6));
 
-  menubar.write({ n: 8, op: 'dictateResult', request, kind: 'partial', text: 'hello ' });
+  menubar.write({ n: 8, op: 'dictateResult', request, kind: 'partial', text: 'sk-dictate-stub-secret-1234 said' });
   const partial = await tui.expect(isPartialEvent);
-  expect(partial.event).toEqual({ type: 'dictatePartial', request, text: 'hello ' });
+  // The transcript crosses the daemon's door like every event: the machine's own
+  // secrets are redacted on the way out, and the stub token rides to the TUI as its
+  // mark, never in clear.
+  expect(partial.event).toEqual({ type: 'dictatePartial', request, text: '‹secret LLM_TOKEN› said' });
   // The transcript so far belongs to the run's asker: the bystander hears nothing.
   expect(await bystander.quiet(isPartialEvent)).toBe(true);
   expect(await menubar.expect(isReply(8))).toEqual({ n: 8, ok: true });
+}, 30_000);
+
+test('a preparing report settles the start reply with the preparing mark, and the seat is free again', async () => {
+  const daemon = startDaemon();
+  await listening(daemon);
+  const menubar = await connect(daemon.socket, menubarHello(1));
+  await menubar.expect(isReply(1));
+  const tui = await connect(daemon.socket, tuiHello(2));
+  await tui.expect(isReply(2));
+
+  tui.write({ n: 3, op: 'dictate', action: 'start' });
+  const pushed = await menubar.expect(isDictateEvent);
+  const request = requestOf(eventOf(pushed));
+  menubar.write({ n: 4, op: 'dictateResult', request, kind: 'preparing' });
+  // The cold model's answer rides the reply the client reads — `preparing` beside ok,
+  // never a bare ok that reads as an accepted start.
+  expect(await tui.expect(isReply(3))).toEqual({ n: 3, ok: true, preparing: true });
+
+  // Nothing was recorded: the next start reaches the holder under a fresh request id.
+  tui.write({ n: 5, op: 'dictate', action: 'start' });
+  const again = await menubar.expect(isDictateEvent);
+  expect(requestOf(eventOf(again))).not.toBe(request);
+  menubar.write({ n: 6, op: 'dictateResult', request: requestOf(eventOf(again)), kind: 'accepted' });
+  await tui.expect(isReply(5));
 }, 30_000);
 
 test('a final settles the waiting stop with its text, capped forwarded and the report answered {}', async () => {

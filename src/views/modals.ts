@@ -2777,7 +2777,8 @@ export function renderChatModal({
   // turn's status too, the recording being what happens now. Null — no run.
   dictate?: { phase: 'recording' | 'final'; seconds?: number } | null;
   // The note a refused start or a failed run left (the reducer's): dim, where the
-  // field's refusal stands, until the next key clears it (the reducer's own rule).
+  // field's refusal stands, until the next dictate keypress clears it (the reducer's
+  // own rule — every other key, typing included, leaves the note standing).
   dictateNote?: string | null;
   // The field's bang level (assistant.ts owns the state machine): 0 normal, 1 shell
   // mode (prompt `! `, Enter runs the text as a command), 2 interactive mode (prompt
@@ -3080,7 +3081,8 @@ export function renderChatModal({
       // refusal would stand.
       standing ? h(Text, { dim: true, wrap: 'truncate' }, standing) : null,
       // The dictation note (a refused start, a failed run): dim, in the same place,
-      // until the next key clears it — the reducer's rule, the view only draws it.
+      // until the next dictate keypress clears it — the reducer's rule, the view only
+      // draws it.
       dictateNote ? h(Text, { dim: true, wrap: 'truncate', selectable: false }, dictateNote) : null,
       // The task plan sits ABOVE the input (not above the messages) — the newest
       // answer stays pinned just above it, so a growing plan never hides it. In a chat

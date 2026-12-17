@@ -80,6 +80,9 @@ const NOTHING_RECORDING = 'nothing is recording.';
 // The stop for a run the engine already ended on its own, whose transcript no stop
 // claimed: the base refusal plus where the transcript went.
 const NOTHING_RECORDING_UNCOLLECTED = 'nothing is recording — the engine already ended the run, and its final transcript went uncollected.';
+// The stop from a peer that started no run: it learns only that it has none of its own —
+// never that another client's recording is live, nor who owns it.
+const NO_RUN_OF_YOURS = 'no dictation run of yours is active.';
 const WORDLESS_ERROR = 'the dictation engine reported an error.';
 
 export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
@@ -88,7 +91,8 @@ export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
   let run: Run | null = null;
   // The last run ended by the engine's own final with nobody waiting for its
   // transcript; it makes the next stop for the gone run say so. Cleared when a fresh
-  // run starts.
+  // run starts, and when the seat's holder leaves — the note names no run a new
+  // holder never saw.
   let endedUncollected = false;
   let seq = 0;
   const bound = deps.waitMs ?? DICTATE_FINAL_MS;
@@ -160,6 +164,9 @@ export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
         waits.clear();
         run = null;
         holder = null;
+        // The uncollected note went with the seat's old holder: a stop after a holder
+        // swap names no run the new holder never saw.
+        endedUncollected = false;
         return;
       }
       // An asking peer left: its own asks are dropped (their caller would be talking
@@ -212,6 +219,10 @@ export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
         const h = holder;
         if (!h) return Promise.resolve({ ok: false, error: NO_HOLDER });
         if (!run) return Promise.resolve({ ok: false, error: endedUncollected ? NOTHING_RECORDING_UNCOLLECTED : NOTHING_RECORDING });
+        // The recording belongs to the client that started it until it stops or
+        // cancels: a stranger's stop ends nothing and learns only that it has none of
+        // its own — the machine names no run, no owner, no recording.
+        if (run.owner !== peer) return Promise.resolve({ ok: false, error: NO_RUN_OF_YOURS });
         const { request, promise } = wait(peer, 'stop');
         try {
           deps.control(h, { type: 'dictateControl', request, action: 'stop' });
@@ -305,6 +316,10 @@ export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
       if (!done && run && run.request === body.request) {
         for (const [request, pending] of waits) {
           if (pending.action !== 'stop') continue;
+          // The run's final settles its OWNER's stop alone; a stranger's pending stop,
+          // if one somehow stands, is not settled by someone else's recording — it
+          // takes its own bound.
+          if (pending.peer !== run.owner) continue;
           clearTimeout(pending.timer);
           waits.delete(request);
           pending.resolve(finalAnswer(body.text, body.capped));

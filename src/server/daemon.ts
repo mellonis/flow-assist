@@ -1750,7 +1750,9 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
             const said = await dictateBroker.dictate(peer, req.action, dictateLanguage());
             if (!said.ok) { refuse(peer, n, redactSecrets(said.error)); return; }
             if ('text' in said) answer(peer, n, { text: redactSecrets(said.text), ...(said.capped !== undefined ? { capped: said.capped } : {}) });
-            else answer(peer, n);
+            // A cold model's start: the preparing mark rides the reply — a bare ok would
+            // read as an accepted start, and the chat would wait for a run that never was.
+            else answer(peer, n, said.preparing === true ? { preparing: true } : {});
             return;
           }
           case 'dictateResult': {

@@ -190,6 +190,12 @@ const requests: Record<string, Record<string, unknown>> = {
 
 // Every reply the daemon writes today (src/server/daemon.ts): one per answer shape.
 const replies: Record<string, Record<string, unknown>> = {
+  // The dictate verbs' answers: an accepted start is the bare ok the `accepted` entry
+  // carries; the stop's final rides the transcript, `capped` standing when the engine cut
+  // it at the recording cap; a cold model's start answers `preparing` — the bundle was
+  // still downloading and nothing was recorded.
+  'dictate/final': { n: 116, ok: true, text: 'the settled line', capped: true },
+  'dictate/preparing': { n: 117, ok: true, preparing: true },
   accepted: { n: 1, ok: true },
   snapshot: { n: 2, ok: true, snapshot: { conversations: [conversation] } },
   attach: { n: 3, ok: true, conversations: [conversation], rows: [{ id: 's1', rows: [row] }] },

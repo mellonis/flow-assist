@@ -2928,6 +2928,9 @@
           },
           "type": "array"
         },
+        "capped": {
+          "type": "boolean"
+        },
         "children": {
           "$ref": "#/$defs/ChildrenData"
         },
@@ -3040,6 +3043,9 @@
             "$ref": "#/$defs/PluginListRow"
           },
           "type": "array"
+        },
+        "preparing": {
+          "type": "boolean"
         },
         "pruned": {
           "type": "number"

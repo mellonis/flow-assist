@@ -1185,6 +1185,11 @@ const OkReply = z.looseObject({
   // failed run handed to the field.
   text: z.string().nullable().optional(),
   texts: z.array(z.string()).optional(),
+  // The dictate verbs' answers: a stop rides its transcript on `text`, `capped` standing
+  // when the engine cut it at the recording cap; `preparing` marks a start the cold model
+  // answered — the bundle was still downloading and nothing was recorded.
+  capped: z.boolean().optional(),
+  preparing: z.boolean().optional(),
   // A child the person started: the node its later messages and stop name.
   node: z.string().optional(),
   // Where `/cd` left the shell — and the directory a `completePath` word is resolved in.

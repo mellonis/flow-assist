@@ -32,7 +32,7 @@ What each version of flow-assist brought, newest first. The version is the one i
 - **A cold model says so, and the key retries.** The first dictation on a fresh install,
   while the menubar is still downloading its model bundle, answers `◌ preparing model…`
   and records nothing; the note stands in the field's place until the next press of the
-  key — which starts the run that was waiting for.
+  key — the retry it was waiting for.
 
 ## 0.2.0 — 2026-12-17
 
