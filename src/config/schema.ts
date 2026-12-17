@@ -46,7 +46,7 @@ export function isLeashKey(key: string): boolean {
 // chat's own plugin settings — is the client's and stays live.
 const DAEMON_ROOTS = [
   'ai', 'shell', 'web', 'fs', 'agents', 'sessions', 'memory', 'project',
-  'workspace', 'user', 'cache', 'debug', 'pipelines',
+  'workspace', 'user', 'cache', 'debug', 'pipelines', 'dictate',
 ];
 export function isDaemonKey(key: string): boolean {
   const parts = key.split('.');
@@ -244,6 +244,11 @@ export const hostConfigSchema = z.object({
     autoCompact: z.object({ enabled: z.boolean(), threshold: z.number().min(0.5).max(0.95) }).partial().optional(),
   }).optional(),
   user: z.object({ name: z.string().optional(), login: z.string().optional() }).optional(),
+  // Dictation (src/server/dictate-broker.ts): `language` is what the daemon injects at
+  // a start, so the menubar's engine listens in it. The daemon's door is the key's only
+  // consumer — the chat reads none of it — so it is a daemon key: the client's
+  // `:config set` refuses it and names the CLI. The person's own: no mark for the model.
+  dictate: z.object({ language: z.string().optional() }).optional(),
   // `mouse` reports the mouse to the app: the wheel scrolls the conversation, and a drag
   // selects text inside one pane and copies it on release (flowtty's copy-on-select —
   // the terminal's clipboard sequence, else pbcopy / wl-copy / xclip / xsel). On by

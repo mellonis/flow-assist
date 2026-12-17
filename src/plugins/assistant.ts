@@ -73,7 +73,7 @@ import { isPanelSpec, panelAnswer, panelCursor, panelDrop, panelKey as commandPa
 import { workRows, type WorkJob, type WorkRow, type WorkSub } from '../assistant/work-panel.js';
 import type { Command as PluginCommand } from '../loader/plugin.js';
 import { type ChildQuestion, type ChatMsg, type PendingConfirm, type SendOptions } from '../assistant/conversation-types.js';
-import type { AnswerOutcome, AskData, BrainClient, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, JobOutput, JobRow, RowData, SessionRow, WriteOutcome } from '../server/protocol.js';
+import type { AnswerOutcome, AskData, BrainClient, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, DictateAnswer, JobOutput, JobRow, RowData, SessionRow, WriteOutcome } from '../server/protocol.js';
 import type { PromiseItem, TodoItem } from '../assistant/plan.js';
 import { queueWait } from '../assistant/queue-wait.js';
 import { brainLostLine, interruptedRows } from '../assistant/brain-lost.js';
@@ -104,6 +104,13 @@ import { agentCompletions, agentListing, baseSubagentLabel, closeTargetIndex, fa
 // The chat's own commands: one list for the dispatcher, completion, history and the names
 // a plugin command may not take.
 import { CHAT_COMMANDS, CHAT_COMMAND_DEFS } from '../assistant/chat-commands.js';
+// Dictation (ctrl+l): the run's state machine is pure (src/runtime/dictation-state.ts)
+// and this component wires it — the key, the status line, the live partial as a field
+// span, the note a failure leaves. The stop leg's bound is the broker's own, plus slack:
+// a stop whose answer never comes is failed by the chat's clock a breath after the
+// broker's own wait would have said so.
+import { reduceDictation, type DictationEvent, type DictationState, type DictationStep } from '../runtime/dictation-state.js';
+import { DICTATE_FINAL_MS } from '../server/dictate-broker.js';
 
 // `/log [N]`: the person shares the tail of the host log with the model, as their
 // own message. The model has no log tool — what it sees of the log is what the
@@ -236,6 +243,9 @@ type BuildAssistantParams = {
 
 // The pager of a background shell: the one block of the synthetic list its output stands in.
 const JOB_PAGER_ID = '0:view:0';
+// The dictation machine's rest: no run, no clock, no span, no note. Read-only — the
+// reducer never mutates the state it is handed — so one object serves every mount.
+const IDLE_DICTATION: DictationState = { phase: 'idle', startedAt: undefined, span: undefined, note: undefined };
 // A draw of the chat slower than this says in the log what its work cost
 // (`[perf] chat draw: …`), so a lagging chat is measured and not guessed at.
 const DRAW_SLOW_MS = 50;
@@ -335,11 +345,15 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
     // which is what its fork hint names.
     // `btwCopy` (c) copies the answer of the `/btw` dialog to the clipboard. It is the
     // dialog's own action: with no dialog up it is nobody's key.
+    // `dictate` (Ctrl+L) takes up the microphone: idle, it starts a run; recording, it
+    // (or ⏎) hands the run back for the final pass. While a run is live the chat holds
+    // every key — Esc cancels — and the status line says what the microphone does. A
+    // bound action, so `config.keys.dictate` moves it as `details` does.
     // `escape` is no action of its own: it stops a running turn first and closes the
     // panel from an idle chat.
     keys: {
       chat: 'F', sessions: 'ctrl+s', work: 'J', details: ['ctrl+o', 'ctrl+r'], toEnd: 'end', attachPanel: 'ctrl+t', chatFocus: 'ctrl+]', chatCollapse: 'ctrl+\\',
-      btwFork: 'ctrl+f', btwCopy: 'c',
+      btwFork: 'ctrl+f', btwCopy: 'c', dictate: 'ctrl+l',
       diffNextHunk: ']', diffPrevHunk: '[', diffNextFile: 'down', diffPrevFile: 'up',
       diffScrollDown: 'j', diffScrollUp: 'k', diffPageDown: 'pagedown', diffPageUp: 'pageup',
       diffHalfPageDown: 'ctrl+d', diffHalfPageUp: 'ctrl+u', diffFirst: 'home', diffLast: 'end',
@@ -1029,6 +1043,10 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 host.notify();
               } else if (ev.type === 'down') {
                 setConnection('down');
+                // The connection's drop ends any dictation run this screen held: the
+                // span's text leaves the field and the note is the module's own wording
+                // — no event carries it. Idle, the reducer settles nothing.
+                dictEvent({ t: 'down', input: inputRef.current });
                 host.notify();
               } else if (ev.type === 'refused') {
                 setConnection(`refused(${ev.dialect})`);
@@ -1069,6 +1087,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // what it shows, once. A write of a session this screen does not draw
                 // changes nothing on it.
                 if (owned(ev.id)) void (host.services as { afterWrite?: () => Promise<void> }).afterWrite?.();
+              } else if (ev.type === 'dictatePartial') {
+                // The transcript so far, whole on every push: the span it owns refreshes
+                // in place and the text around it — the person's — never moves. The
+                // daemon fans the partials to the peer that asked for the run; a
+                // straggler past the run's end settles nothing (the reducer's rule).
+                dictEvent({ t: 'partial', text: ev.text, input: inputRef.current, cursor: cursorRef.current });
               }
             });
           }, [client]);
@@ -1155,6 +1179,90 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // handler reads a fresh value.
           const [cursor, setCursor] = ui.useState(0);
           const cursorRef = ui.useRef(cursor); cursorRef.current = cursor;
+          // ── Dictation (ctrl+l). The run's state is the pure machine's
+          // (src/runtime/dictation-state.ts): the phase, the note a refusal or a failure
+          // left, the span of the field the live partial owns. The reducer is driven from
+          // three places — the key handler, the client's event stream and the stop leg's
+          // clock — all through `dictEvent`, which reads the ref (always current, whoever
+          // calls) and applies the step. A step that moves the field text writes it back
+          // through the paste path's own setters: text replaced whole, the caret set, the
+          // tab walk and the history recall ended — a transcript is field TEXT, never
+          // keys, so a multi-line one can neither send nor fire a binding.
+          const dictRef = ui.useRef<DictationState>(IDLE_DICTATION);
+          const [dictState, setDictState] = ui.useState<DictationState>(IDLE_DICTATION);
+          const [, setDictTick] = ui.useState(0);
+          const applyDict = (step: DictationStep): void => {
+            dictRef.current = step.state;
+            setDictState(step.state);
+            if (step.input !== undefined) {
+              setInput(step.input); inputRef.current = step.input;
+              setCursor(step.cursor ?? step.input.length); cursorRef.current = step.cursor ?? step.input.length;
+              tabRef.current = null;
+              listRef.current.fromHistory = false;
+            }
+            host.notify();
+          };
+          const dictEvent = (ev: DictationEvent): void => { applyDict(reduceDictation(dictRef.current, ev)); };
+          // The stop leg's clock: a stop whose answer never comes is failed by the chat
+          // a breath past the broker's own bound (DICTATE_FINAL_MS) — the module's idle
+          // rule settles the late arrival nothing. Cleared the moment the answer lands.
+          const dictStopLeg = ui.useRef<ReturnType<typeof setTimeout> | null>(null);
+          const dictClearStopLeg = (): void => {
+            if (dictStopLeg.current === null) return;
+            clearTimeout(dictStopLeg.current);
+            dictStopLeg.current = null;
+          };
+          const dictArmStopLeg = (): void => {
+            dictClearStopLeg();
+            dictStopLeg.current = setTimeout(() => {
+              dictStopLeg.current = null;
+              dictEvent({ t: 'failed', error: 'the transcription did not finish in time', input: inputRef.current });
+            }, DICTATE_FINAL_MS + 2_000);
+            (dictStopLeg.current as unknown as { unref?: () => void }).unref?.();
+          };
+          ui.useEffect(() => () => dictClearStopLeg(), []);
+          // The client's dictation door: present on a daemon's client (the menubar holds
+          // the microphone), absent where no dictation-capable brain is reachable. The
+          // answers drive the reducer; the cancel's answer settles nothing — the key
+          // already released the span, and the door's own words would only repeat it.
+          const dictAsk = (action: 'start' | 'stop' | 'cancel'): void => {
+            const door = client.dictate;
+            if (!door) return;
+            const thrown = (): void => {
+              // A door that throws is a client's own bug, but the run must not hang on
+              // it: the start and the stop say their failure; a cancel is done on this
+              // side either way — the key already released the span.
+              if (action === 'start') dictEvent({ t: 'startRefused', error: 'the dictation door failed.' });
+              else if (action === 'stop') {
+                dictClearStopLeg();
+                dictEvent({ t: 'failed', error: 'the dictation door failed.', input: inputRef.current });
+              }
+            };
+            void door(action).then((answer: DictateAnswer) => {
+              if (action === 'cancel') return;
+              if (action === 'start') {
+                if (answer.ok) dictEvent({ t: 'started' });
+                else dictEvent({ t: 'startRefused', error: answer.error });
+                return;
+              }
+              dictClearStopLeg();
+              if (answer.ok && 'text' in answer) {
+                dictEvent({ t: 'final', text: answer.text, capped: answer.capped === true, input: inputRef.current, cursor: cursorRef.current });
+              } else {
+                dictEvent({ t: 'failed', error: answer.ok ? 'the dictation answer carried no transcript' : answer.error, input: inputRef.current });
+              }
+            }, thrown);
+          };
+          // The seconds the status line says (`● rec m:ss`) move while a run is live,
+          // whoever holds the keyboard — one tick a second, unref'd, the panel tick's
+          // pattern: the state tick re-renders the chat, the notify re-lays the strip.
+          const dictLive = dictState.phase !== 'idle';
+          ui.useEffect(() => {
+            if (!dictLive) return;
+            const t = setInterval(() => { setDictTick((n: number) => n + 1); host.notify(); }, 1000);
+            (t as unknown as { unref?: () => void }).unref?.();
+            return () => clearInterval(t);
+          }, [dictLive]);
           // Messages sent while an answer was coming. During a turn each reaches the
           // model at the turn's next request boundary — after the current tool results —
           // as the person's message (`beforeRequest` in `send`); one HELD (⇥ on the empty
@@ -4340,15 +4448,23 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // there, and the question must not be forgotten behind it).
           const focusCap = bindingGlyph(host.keys.chatFocus);
           const waiting = !open && !!snap.ask;
+          // What the status lines say of a live dictation run — the open chat's status
+          // row and the collapsed strip's alike: `● rec m:ss` from the recording's own
+          // clock, `… transcribing` while the final pass waits. `startedAt` is the
+          // recording's clock and is read for the recording alone; a run outlives the
+          // chat's collapse and stays said either way.
+          const dictStrip = dictState.phase === 'recording'
+            ? { phase: 'recording' as const, seconds: dictState.startedAt === undefined ? 0 : Math.max(0, Math.floor((Date.now() - dictState.startedAt) / 1000)) }
+            : dictState.phase === 'final' ? { phase: 'final' as const } : null;
           const statusRow = !open && (layout === 'panel' || waiting)
-            ? renderChatStatus({ theme: host.config.theme as never, streaming, toolLabel, phase, verb, elapsed: elapsedMs, keyHint: focusCap ? `${focusCap} chat` : '', waiting, question: questionHeld() })
+            ? renderChatStatus({ theme: host.config.theme as never, streaming, toolLabel, phase, verb, elapsed: elapsedMs, keyHint: focusCap ? `${focusCap} chat` : '', waiting, question: questionHeld(), dictate: dictStrip })
             : null;
           // The App draws that status on the plugin's footer row as a component that ticks
           // by itself (`liveChatStatus`), reading what this render built — so the seconds
           // move without the whole App, the plugin's surface with it, being redrawn for
           // them. The App is asked to redraw only when the status comes or goes: a turn
           // starts or ends collapsed, or starts or stops waiting on the person.
-          const collapsedBusy = layout === 'panel' && !open && !waiting && (streaming || !!toolLabel);
+          const collapsedBusy = layout === 'panel' && !open && !waiting && (streaming || !!toolLabel || dictStrip !== null);
           const statusRef = ui.useRef<unknown>(null);
           statusRef.current = statusRow;
           ui.useEffect(() => { host.notify(); }, [collapsedBusy, waiting]);
@@ -4915,6 +5031,60 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                   if (diffFullRef.current && key.name !== 'escape') return true;
                 }
               }
+              // ── Dictation (ctrl+l). Idle, the key takes up the microphone: the ask
+              // rides to the daemon, whose dictation holder — the menubar app — answers,
+              // and the refusal of a missing one is the note in the field's place. While
+              // a run is live the chat holds EVERY key: recording, the dictate key (or
+              // ⏎) hands the run back for the final pass and the partial span stays
+              // owned until the answer snaps it; transcribing, the answer is the only
+              // thing that acts; every other key is swallowed — nothing typed, nothing
+              // sent, nothing fired — but Esc, which cancels the run and takes the
+              // span's text back out. The exit keys (Ctrl+C, Ctrl+D, Ctrl+Z) never
+              // reach this handler: the host takes them before it. A y/n or a question
+              // that arrived over a live run took its keys above, where they belong.
+              const dictPhase = dictRef.current.phase;
+              if (dictPhase !== 'idle' || isKey(host.keys.dictate ?? [], key)) {
+                if (dictPhase !== 'idle') {
+                  // The exit arm is stale from here on: while a run is live Esc cancels,
+                  // so an arm taken before the run started would name a key Esc is not.
+                  if (escArmRef.current > 0) disarmEsc();
+                  if (key.name === 'escape') {
+                    // The person's cancel: the span's text leaves the field at once —
+                    // the partials were display only — and the holder is told to drop
+                    // the run. The cancel's answer settles nothing.
+                    dictEvent({ t: 'cancelKey', input: inputRef.current });
+                    dictAsk('cancel');
+                    return true;
+                  }
+                  if (dictPhase === 'recording'
+                    && (isKey(host.keys.dictate ?? [], key) || (key.name === 'return' && !key.ctrl && !key.meta))) {
+                    // The stop ask: the span stays owned through the transcription wait
+                    // — the answer's final snaps it, and the chat's own clock fails a
+                    // stop whose answer never comes.
+                    dictEvent({ t: 'key', now: Date.now() });
+                    dictArmStopLeg();
+                    dictAsk('stop');
+                    return true;
+                  }
+                  // Recording or transcribing, a key that is none of the run's own:
+                  // swallowed — the microphone holds the keyboard, and nothing here
+                  // reaches the editor or the conversation.
+                  return true;
+                }
+                // Idle and the dictate key: no door on this client — an in-process
+                // brain, an older daemon — refuses at once, in a note of its own, and
+                // nothing waits for an answer that cannot come. With a door, the clock
+                // arms (the status line's `● rec` once the run is confirmed) and the
+                // last note — the field's place until now — clears.
+                if (!client.dictate) {
+                  dictEvent({ t: 'startRefused', error: 'dictation is not available here — it runs with the daemon and its menu bar app.' });
+                  return true;
+                }
+                dictEvent({ t: 'key', now: Date.now() });
+                disarmEsc();
+                dictAsk('start');
+                return true;
+              }
               if (isKey(host.keys.sessions ?? [], key)) { openPicker(); return true; }
               // ↓ on an empty field with no history entry shown opens the work panel, when
               // the session's subtree has work to show. A handoff to another holder, not
@@ -5372,6 +5542,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // key can never disagree. And not while a docked chat has given the keyboard
             // to the plugin: Esc is its then.
             stoppable: snap.canStop && focused,
+            // The dictation run (src/runtime/dictation-state.ts): the status line says
+            // what the microphone does while a run is live, and the note a refusal or a
+            // failure left stands where the field's refusal would, until the next key.
+            dictate: dictStrip,
+            dictateNote: dictState.note ?? null,
             // What is open and what is folded, the cap of the key that changes it, and
             // the two channels a click needs: where the conversation is on the screen,
             // and which row to put at the top once a fold has changed the rows.

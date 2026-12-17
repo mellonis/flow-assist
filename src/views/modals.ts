@@ -2663,6 +2663,8 @@ export function renderChatModal({
   escArmed = false,
   armedHint = '',
   stoppable = true,
+  dictate = null,
+  dictateNote = null,
   bangLevel = 0,
   shellCwd = '',
   autoMode = 'ask',
@@ -2769,6 +2771,14 @@ export function renderChatModal({
   // Whether Esc has something to stop — not once the run was stopped and still has
   // not let go (a tool that ignores its signal): the status line then drops `Esc stops`.
   stoppable?: boolean;
+  // The dictation run the chat holds (src/runtime/dictation-state.ts): while a run is
+  // live the status line says what the microphone does — `● rec m:ss` from the
+  // recording's own clock, `… transcribing` while the final pass waits — over a running
+  // turn's status too, the recording being what happens now. Null — no run.
+  dictate?: { phase: 'recording' | 'final'; seconds?: number } | null;
+  // The note a refused start or a failed run left (the reducer's): dim, where the
+  // field's refusal stands, until the next key clears it (the reducer's own rule).
+  dictateNote?: string | null;
   // The field's bang level (assistant.ts owns the state machine): 0 normal, 1 shell
   // mode (prompt `! `, Enter runs the text as a command), 2 interactive mode (prompt
   // `‼ `, Enter hands the terminal over) — both non-zero levels in the shell colour.
@@ -3069,6 +3079,9 @@ export function renderChatModal({
       // The lost brain's standing line: the person's wording, quiet, where the field's
       // refusal would stand.
       standing ? h(Text, { dim: true, wrap: 'truncate' }, standing) : null,
+      // The dictation note (a refused start, a failed run): dim, in the same place,
+      // until the next key clears it — the reducer's rule, the view only draws it.
+      dictateNote ? h(Text, { dim: true, wrap: 'truncate', selectable: false }, dictateNote) : null,
       // The task plan sits ABOVE the input (not above the messages) — the newest
       // answer stays pinned just above it, so a growing plan never hides it. In a chat
       // with too few rows for it (a small docked panel) it gives way first: ONE row,
@@ -3224,7 +3237,17 @@ export function renderChatModal({
             h(Text, { dim: true, wrap: 'truncate' }, `  ${watch.ended || watch.asked ? '' : 'x stop · '}${CAP.esc} ${watch.question ? 'dismiss' : 'back'}`))) :
         h(Box, { flexDirection: 'row', width: '100%', flexShrink: 0, selectable: false },
         h(Box, { flexGrow: 1, flexShrink: 1, overflow: 'hidden' },
-        (!escArmed && !armedHint && (streaming || toolLabel))
+        (!escArmed && !armedHint && dictate)
+          // Dictation: what the microphone does NOW is the bright part, over a running
+          // turn's status too — the person is speaking, and the keys the row names are
+          // the run's own (the chat holds every other while a run is live). The dot is
+          // the recording's red; the seconds are the recording's own clock.
+          ? (dictate.phase === 'recording'
+            ? h(Box, { flexDirection: 'row', overflow: 'hidden' },
+                h(Text, { color: m.danger }, `● rec ${dictClock(dictate.seconds ?? 0)}`),
+                h(Text, { dim: true, wrap: 'truncate' }, ` · ${CAP.enter} stop · ${CAP.esc} cancel`))
+            : h(Text, { dim: true, wrap: 'truncate' }, `… transcribing · ${CAP.esc} cancel`))
+          : (!escArmed && !armedHint && (streaming || toolLabel))
           // Working: what is happening NOW is the bright part. A tool that is running
           // pulses through the accent colours; with none running the model is either
           // thinking (waiting for its first token, reasoning, working out the next tool
@@ -3618,13 +3641,17 @@ export function renderCommandPanel({ width, height, theme, panel, error = null, 
 }
 
 // ─── The chat, collapsed ──────────────────────────────────────────────────────
+// The dictation clock (m:ss): the seconds the status line says a recording has —
+// whole seconds, the minute unbounded (`12:05`), never a spinner's tenths.
+export const dictClock = (seconds: number): string =>
+  `${Math.floor(seconds / 60)}:${String(Math.floor(seconds) % 60).padStart(2, '0')}`;
 // A docked chat folded away still says what its turn is doing: on the plugin's bottom
 // row when the panel was on the right, on the one row a bottom panel keeps. The same
 // facts as the chat's own status line — the spinner, the seconds of what runs now, the
 // tool or the request's word with the same shimmer — and the key that brings it back.
 // Null when nothing runs. A y/n or a question the turn is waiting on wins over all of
 // it: folding the chat away is not an answer, and the person is the one holding it up.
-export function renderChatStatus({ theme, streaming, toolLabel = '', phase = 'writing', verb = '', elapsed = 0, keyHint = '', waiting = false, question = false }: {
+export function renderChatStatus({ theme, streaming, toolLabel = '', phase = 'writing', verb = '', elapsed = 0, keyHint = '', waiting = false, question = false, dictate = null }: {
   theme: Theme | undefined;
   streaming: boolean;
   toolLabel?: string;
@@ -3638,10 +3665,21 @@ export function renderChatStatus({ theme, streaming, toolLabel = '', phase = 'wr
   // The question that waits is still held by the person's typing: it has not taken the
   // field's place yet, and the strip says which of the two it waits on.
   question?: boolean;
+  // The dictation run the chat holds (src/runtime/dictation-state.ts): said the same
+  // way the open chat's status line says it — a recording outlives the chat's collapse
+  // and must stay said. Null — no run.
+  dictate?: { phase: 'recording' | 'final'; seconds?: number } | null;
 }) {
   const m = theme?.chat ?? {};
   if (waiting) {
     return h(Text, { key: 'chat-status', color: m.warn, wrap: 'truncate', selectable: false }, `? ${question ? 'a question is waiting' : 'waiting for you'}${keyHint ? ` · ${keyHint}` : ''}`);
+  }
+  if (dictate) {
+    return h(Box, { key: 'chat-status', flexDirection: 'row', flexShrink: 0, selectable: false },
+      dictate.phase === 'recording'
+        ? [h(Text, { key: 'd', color: m.danger }, `● rec ${dictClock(dictate.seconds ?? 0)}`),
+           ...(keyHint ? [h(Text, { key: 'k', dim: true }, ` · ${keyHint}`)] : [])]
+        : h(Text, { key: 'd', dim: true, wrap: 'truncate', selectable: false }, `… transcribing${keyHint ? ` · ${keyHint}` : ''}`));
   }
   if (!streaming && !toolLabel) return null;
   return h(Box, { key: 'chat-status', flexDirection: 'row', flexShrink: 0, selectable: false },
