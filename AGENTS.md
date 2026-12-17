@@ -1130,7 +1130,10 @@ past incident may motivate a rule; keep the rule, drop the incident.
 
 - **Never** append a `Co-Authored-By: Claude` trailer (or any Claude
   `Co-Authored-By`) to a commit message.
-- Branch from `master`; the default branch here is `master`.
+- **Branches: unreleased work lands on `next`.** Feature branches cut from
+  `next`; `master` takes periodic `--no-ff` merges (`merge: <topic>`) and
+  release cuts only — the gate runs on `next` before a merge rides. The
+  default branch stays `master`.
 - **Versions**: semver, `0.x` while the plugin contract may still change. The
   version lives in `package.json` and `src/version.ts` (a test keeps them
   equal); each release gets a `CHANGELOG.md` entry and a `vX.Y.Z` tag. A
@@ -1145,6 +1148,12 @@ past incident may motivate a rule; keep the rule, drop the incident.
   `packages/remote` pins the vocabulary package by its exact version, so the
   vocabulary must be on the registry before the package that names it. The
   order belongs in that release's `CHANGELOG.md` entry.
+- **A release is cut from `master`**: a `release: cut X.Y.Z` commit (the
+  CHANGELOG's `## Unreleased` becomes the version's section), the `vX.Y.Z` tag,
+  a GitHub release carrying the cross-compiled binaries
+  (`flow-assist-{darwin,linux}-{arm64,x64}`, `bun build --compile --target=…`)
+  and the bundled plugins' tarballs (`packPlugin`), and the package publishes
+  above. The local binary installs by rename into `~/flow-assist/`.
 
 ---
 
