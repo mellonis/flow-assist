@@ -122,8 +122,12 @@ the machine, and it works offline.
 6. The person stops (the dictation key or Enter in the TUI) → asking client →
    daemon `{ action: "stop" }` → the menubar stops and transcribes → the
    daemon relays `{ text }` back → the client exits the recording state and
-   inserts the text at the cursor as a paste. Esc → `{ action: "cancel" }` →
-   the menubar discards the samples; the client discards the state.
+   inserts the text at the cursor as a paste. While the menubar transcribes
+   the client shows `… transcribing` — the mic is OFF, the indicator must not
+   say rec — and the stop leg is bounded (60 s): past it the note replaces
+   the transcript. Esc during transcribing discards. Esc →
+   `{ action: "cancel" }` → the menubar discards the samples; the client
+   discards the state.
 7. Caps and guards, enforced by the menubar: 2 minutes (auto-stop, transcript
    returned, `capped` noted); under ~0.3 s of speech → the "nothing recorded"
    error. WhisperKit buffers in memory — no temp files anywhere.
@@ -177,6 +181,40 @@ the machine, and it works offline.
   change.
 - Where the model bundle lives and its re-download story are the menubar's
   own; document, don't engineer.
+
+## Settled in the builder check (2026-12-17)
+
+The builder check read the design against the wire, the daemon, and the
+menubar. These six were settled as calls; the document above already carries
+them.
+
+- **One dictation client, by a new registry.** The screen broker *broadcasts*
+  and matches answers — it recognises no client, so it is not the precedent
+  for addressing. The daemon grows a per-connection capability registry:
+  `hello` may declare the dictation mark; the daemon forwards a dictate
+  request to exactly one declaring client — the first connected holds, later
+  declarers are noted and stay idle. Two menubar copies can never both
+  record.
+- **Three visible states, one bound.** Recording (`● rec m:ss`, mic hot) →
+  transcribing (`… transcribing`, mic OFF — the indicator must not say rec) →
+  text in the field or a note. The stop leg is bounded at 60 s; past it the
+  note replaces the transcript. Esc during transcribing discards.
+- **A dropped connection cancels.** The menubar cancels a hot recording the
+  moment its daemon link drops (the reconnect ladder makes this rare; a
+  one-second hiccup loses one utterance and never leaves a zombie
+  recording). The daemon cancels a client's recording when that client
+  disconnects. No state reads on reconnect.
+- **Language is a new key.** `ai.language` is retired — the host prints its
+  retirement note at every start — so dictation reads a new
+  `dictate.language` (short codes: `en`, `ru`; absent = the model's
+  auto-detect). The retired key's note and semantics stay untouched.
+- **The first start with a cold model prepares.** `start` while the model
+  bundle is absent answers `preparing` (the download begins, nothing is
+  recorded); the client shows `◌ preparing model…`; the key retries. The
+  refusal window is only the first minutes after a fresh install.
+- **Recording claims the keyboard.** While recording, only the dictate key,
+  Enter, and Esc act; every other key is swallowed, so nothing can open a
+  panel or the `:` line mid-utterance and type into the stop key.
 
 ## Stated properties
 
