@@ -8,11 +8,12 @@ What each version of flow-assist brought, newest first. The version is the one i
 - **Ctrl+L dictates into the field.** The key takes up the microphone, and the words you
   speak land in the field as you go — the live partial refreshes a span of your text in
   place, never touching what you had typed around it. `● rec 0:07` on the status strip
-  turns to `… transcribing` while the final pass runs; the same key, or ⏎, stops the
+  turns to `… transcribing` while the final pass runs; the same key, ⏎, or Esc stops the
   recording and snaps the span to the transcript — editable field text, never sent by
-  itself. Esc cancels and takes the partial's text back out; every other key is swallowed
-  while the microphone holds the keyboard. A conversation switch that lands under a live
-  run ends it: the microphone is told to drop the recording, and the session you land on
+  itself. Esc during the final pass discards instead: the partial's text leaves the
+  field and nothing was kept; every other key is swallowed while the microphone holds
+  the keyboard. A conversation switch that lands under a live run ends it: the
+  microphone is told to drop the recording, and the session you land on
   opens on its own draft byte for byte — the span belonged to the field the run spoke
   into, never to the draft that followed.
 

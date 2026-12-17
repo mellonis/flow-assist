@@ -23,10 +23,11 @@ the machine, and it works offline.
 ## Goals
 
 - One key in the TUI starts and stops dictation; a visible recording state;
-  Esc cancels.
+  Esc in recording stops and keeps the take, Esc in the final wait discards.
 - **Live partials**: the transcript refines in the field *while* the person
-  speaks, and the final pass replaces the last partial on stop — the local
-  model's 20–30× realtime on Apple Silicon pays for the latency.
+  speaks, and the final pass replaces the last partial on stop — marginal
+  decode runs ~4× realtime on Apple Silicon (measured: about 1 s of decode
+  per 3–4 s of speech), which pays for the latency.
 - The transcript is inserted at the cursor as a paste — editable, never
   auto-sent.
 - Transcription runs in flow-assist-menubar with a local model (WhisperKit,
@@ -126,15 +127,18 @@ the machine, and it works offline.
    renders the live partial **in the field as a span that refreshes in
    place** — the partial replaces only its own span, never the text around
    it.
-6. The person stops (the dictation key or Enter in the TUI) → asking client →
+6. The person stops (the dictation key, Enter, or Esc in the TUI — Esc in
+   recording stops and keeps, never a discard) → asking client →
    daemon `{ action: "stop" }` → the menubar stops the stream and runs the
    final pass on the last buffer → the daemon relays `{ text }` back → the
    client replaces the span with the **final** text and the span becomes
    ordinary editable text at the cursor. The final is the truth: it may
    differ from the last partial by a word, and the snap to it is visible.
-   The final leg is bounded (60 s — generous for a pass that streaming has
-   already mostly done). Esc → `{ action: "cancel" }` → the menubar discards
-   the samples; the client removes the span.
+   The final leg is bounded (60 s — the pass re-transcribes the whole buffer
+   from scratch, and the bound holds because decode is fast, not because the
+   streaming primed it: the whole-buffer final measured 28.5 s on 120 s of
+   real speech). Esc in the wait → `{ action: "cancel" }` → the menubar
+   discards the samples; the client removes the span.
 7. Caps and guards, enforced by the menubar: 2 minutes (auto-stop, transcript
    returned, `capped` noted); under ~0.3 s of speech → the "nothing recorded"
    error. WhisperKit buffers in memory — no temp files anywhere.
@@ -146,7 +150,8 @@ the machine, and it works offline.
   deliverable in Apple Terminal with no setup. It stays rebindable through
   the normal keys config and is drawn with the host's key-cap machinery —
   never a hand-written glyph in a hint. While recording, the same key stops,
-  Enter stops and transcribes, Esc cancels.
+  Enter stops and transcribes, Esc stops and keeps; only the final wait's
+  Esc discards.
 - **Wire (additive, both sides in one change-set):** a new `dictate` op
   (`start`/`stop`/`cancel`, the fields above) with its responses
   (`accepted`, the final `{ text, capped? }`, `{ error }`); between them the

@@ -1247,17 +1247,18 @@ says so in the field's place: `flow-assist-menubar is not connected — dictatio
 the menu bar app.`
 
 While a run is live the chat holds every key, and the status strip above the field says
-what the microphone does: `● rec 0:07 · ⏎ stop · esc cancel` while the recording runs,
-`… transcribing · esc cancel` during the final pass. What you say lands in the field as
-you go — the live partial refreshes a span of the text in place and never touches what
-you had typed around it. The dictate key again, or ⏎ (it sends nothing while a run is
-live), stops the recording and hands it to its final pass; the transcript then snaps the
-span to the whole answer — field text like any you typed, yours to edit and to send.
-Nothing reaches the assistant by itself. Esc cancels: the partial's text leaves the field
-and nothing was kept. Every other key is swallowed while the microphone holds the
-keyboard. A switch that lands under a live run — one asked for while the field was still
-free — ends the run: the microphone is told to drop the recording, the session you left
-keeps the words it had, and the session you land on opens on its own draft, untouched.
+what the microphone does: `● rec 0:07` while the recording runs, `… transcribing` during
+the final pass. What you say lands in the field as you go — the live partial refreshes a
+span of the text in place and never touches what you had typed around it. The dictate
+key again, ⏎ (it sends nothing while a run is live), or Esc stops the recording and
+hands it to its final pass — Esc stops and keeps, the transcript still lands; the
+transcript then snaps the span to the whole answer — field text like any you typed,
+yours to edit and to send. Nothing reaches the assistant by itself. Esc during the final
+pass discards instead: the partial's text leaves the field and nothing was kept. Every
+other key is swallowed while the microphone holds the keyboard. A switch that lands
+under a live run — one asked for while the field was still free — ends the run: the
+microphone is told to drop the recording, the session you left keeps the words it had,
+and the session you land on opens on its own draft, untouched.
 
 A run that cannot go on says so, dim, in the field's place, and the next press of the
 key starts fresh: the microphone was refused; nothing worth transcribing was said; the

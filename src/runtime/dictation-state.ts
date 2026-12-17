@@ -4,14 +4,16 @@
 // dictation answers around; this module turns those answers into field-text
 // edits. A partial owns a span of the field and refreshes it in place, never
 // touching the text around it; the final snaps the span to the answer's text;
-// the person's cancel removes the span, and so does every failure — a partial
-// is display only and is never kept once its span is gone, and the note says
-// why. A conversation switch abandons the run instead: the phase settles to
-// idle and the field is left alone, every byte where it lies — the span
-// belonged to the field the run spoke into, and by the time the switch lands
-// that field may already be another conversation's draft, so no splice here
-// can be trusted. The module is not the network: a `key` emits nothing, and the
-// component decides which `client.dictate` action to call.
+// the person's Esc discards the span in the wait, and so does every failure —
+// a partial is display only and is never kept once its span is gone, and the
+// note says why. In recording, Esc is the stop ask: the run moves to the wait
+// and the final pass lands the take — never a discard. A conversation switch
+// abandons the run instead: the phase settles to idle and the field is left
+// alone, every byte where it lies — the span belonged to the field the run
+// spoke into, and by the time the switch lands that field may already be
+// another conversation's draft, so no splice here can be trusted. The module
+// is not the network: a `key` emits nothing, and the component decides which
+// `client.dictate` action to call.
 
 export type DictationPhase = 'idle' | 'recording' | 'final';
 
@@ -24,7 +26,7 @@ export interface DictationState {
 
 export type DictationEvent =
   | { t: 'key'; now: number } // the dictate key or Enter while recording
-  | { t: 'cancelKey'; input: string } // Esc — the field's text rides along for the removal
+  | { t: 'cancelKey'; input: string } // Esc — the field's text rides along for the wait's removal; in recording the stop ask, and the input is not read
   | { t: 'abandon' } // the conversation switched — the run ends, the field is left alone
   | { t: 'started' }
   | { t: 'startRefused'; error: string }
@@ -106,9 +108,9 @@ const finalStep = (
 };
 
 // The span's text leaves the field, the text around it closes up, and the
-// cursor takes the span's start: the person's cancel and every failure release
-// the span this way. A partial is display only — once the span is gone its
-// text is never left behind as editable field text.
+// cursor takes the span's start: the wait's Esc and every failure release the
+// span this way. A partial is display only — once the span is gone its text is
+// never left behind as editable field text.
 const releaseStep = (s: DictationState, input: string, note: string | undefined): DictationStep => {
   const done = settled(note);
   if (s.span === undefined) return done;
@@ -144,8 +146,12 @@ export function reduceDictation(s: DictationState, ev: DictationEvent): Dictatio
   if (s.phase === 'recording') {
     switch (ev.t) {
       case 'key':
-        // The stop ask: the component calls client.dictate('stop') and the
-        // final pass waits — the span stays owned until the answer snaps it.
+      case 'cancelKey':
+        // The stop ask — the dictate key, ⏎, or Esc: the component calls
+        // client.dictate('stop') and the final pass waits — the span stays
+        // owned until the answer snaps it. Esc here is stop-and-keep, never
+        // a discard: the person's reflex keeps the take, and discarding one
+        // is the wait's own Esc.
         return { state: { phase: 'final', startedAt: undefined, span: s.span, note: s.note } };
       case 'abandon':
         // The conversation switch: the run ends and the field is not touched —
@@ -156,8 +162,6 @@ export function reduceDictation(s: DictationState, ev: DictationEvent): Dictatio
         return partialStep(s, ev);
       case 'final':
         return finalStep(s, ev, ev.capped === true);
-      case 'cancelKey':
-        return releaseStep(s, ev.input, undefined);
       case 'failed':
         return releaseStep(s, ev.input, ev.error);
       case 'down':
@@ -167,7 +171,8 @@ export function reduceDictation(s: DictationState, ev: DictationEvent): Dictatio
         return { state: s };
     }
   }
-  // The transcribing wait: the final answer is the only text that acts.
+  // The transcribing wait: the final answer and the wait's own Esc (the
+  // discard) are the only things that act.
   switch (ev.t) {
     case 'final':
       return finalStep(s, ev, ev.capped === true);
@@ -176,6 +181,8 @@ export function reduceDictation(s: DictationState, ev: DictationEvent): Dictatio
       // the same field-less settle the recording phase gives it.
       return settled(undefined);
     case 'cancelKey':
+      // The wait's Esc is the discard: the span's text leaves the field, no
+      // note stands. Recording's Esc never reaches here — it is the stop ask.
       return releaseStep(s, ev.input, undefined);
     case 'failed':
       return releaseStep(s, ev.input, ev.error);

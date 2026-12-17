@@ -5071,33 +5071,41 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               // ── Dictation (ctrl+l). Idle, the key takes up the microphone: the ask
               // rides to the daemon, whose dictation holder — the menubar app — answers,
               // and the refusal of a missing one is the note in the field's place. While
-              // a run is live the chat holds EVERY key: recording, the dictate key (or
-              // ⏎) hands the run back for the final pass and the partial span stays
-              // owned until the answer snaps it; transcribing, the answer is the only
-              // thing that acts; every other key is swallowed — nothing typed, nothing
-              // sent, nothing fired — but Esc, which cancels the run and takes the
-              // span's text back out. The exit keys (Ctrl+C, Ctrl+D, Ctrl+Z) never
-              // reach this handler: the host takes them before it. A y/n or a question
-              // that arrived over a live run took its keys above, where they belong.
+              // a run is live the chat holds EVERY key: recording, the dictate key, ⏎,
+              // or Esc hands the run back for the final pass — stop-and-keep, the
+              // transcript lands editable — and the partial span stays owned until the
+              // answer snaps it; transcribing, the answer and the wait's own Esc (the
+              // discard: the span's text leaves the field) are the only things that
+              // act; every other key is swallowed — nothing typed, nothing sent,
+              // nothing fired. The exit keys (Ctrl+C, Ctrl+D, Ctrl+Z) never reach this
+              // handler: the host takes them before it. A y/n or a question that
+              // arrived over a live run took its keys above, where they belong.
               const dictPhase = dictRef.current.phase;
               if (dictPhase !== 'idle' || isKey(host.keys.dictate ?? [], key)) {
                 if (dictPhase !== 'idle') {
-                  // The exit arm is stale from here on: while a run is live Esc cancels,
-                  // so an arm taken before the run started would name a key Esc is not.
+                  // The exit arm is stale from here on: while a run is live the run's
+                  // own keys hold Esc, so an arm taken before the run started would
+                  // name a key Esc is not.
                   if (escArmRef.current > 0) disarmEsc();
-                  if (key.name === 'escape') {
-                    // The person's cancel: the span's text leaves the field at once —
+                  if (key.name === 'escape' && dictPhase === 'final') {
+                    // The wait's discard: the span's text leaves the field at once —
                     // the partials were display only — and the holder is told to drop
-                    // the run. The cancel's answer settles nothing.
+                    // the run. The wait's own clock goes with it, so a stop answer
+                    // that never comes cannot leave a note behind. The cancel's
+                    // answer settles nothing.
+                    dictClearStopLeg();
                     dictEvent({ t: 'cancelKey', input: inputRef.current });
                     dictAsk('cancel');
                     return true;
                   }
                   if (dictPhase === 'recording'
-                    && (isKey(host.keys.dictate ?? [], key) || (key.name === 'return' && !key.ctrl && !key.meta))) {
-                    // The stop ask: the span stays owned through the transcription wait
-                    // — the answer's final snaps it, and the chat's own clock fails a
-                    // stop whose answer never comes.
+                    && (key.name === 'escape'
+                      || isKey(host.keys.dictate ?? [], key)
+                      || (key.name === 'return' && !key.ctrl && !key.meta))) {
+                    // The stop ask — the dictate key, ⏎, or Esc: stop-and-keep, the
+                    // person's stop reflex honored. The span stays owned through the
+                    // transcription wait — the answer's final snaps it, and the
+                    // chat's own clock fails a stop whose answer never comes.
                     dictEvent({ t: 'key', now: Date.now() });
                     dictArmStopLeg();
                     dictAsk('stop');

@@ -258,9 +258,10 @@ test('a multi-line partial is field text, never keys', async () => {
   ui.app.unmount();
 });
 
-test('while the microphone holds the keyboard every other key is swallowed, and esc takes the span back out', async () => {
+test('while the microphone holds the keyboard every other key is swallowed, and esc stops and keeps', async () => {
   const shove: { push: ((text: string) => void) | null } = { push: null };
-  const ui = await bootApp(new ScriptedModel(), 110, 30, undefined, {}, { brainClient: dictationDoor(shove) });
+  const ops: string[] = [];
+  const ui = await bootApp(new ScriptedModel(), 110, 30, undefined, {}, { brainClient: dictationDoor(shove, [{ ok: true }], ops) });
   await ui.press('F');
   await ui.type('say: ');
   await ui.backend.press({ name: 'l', ctrl: true });
@@ -271,14 +272,76 @@ test('while the microphone holds the keyboard every other key is swallowed, and 
   await ui.type('x');
   expect(frame(ui)).toContain('❯ say: spoken');
   expect(frame(ui)).not.toContain('spokenx');
-  // Esc cancels: the span's text leaves the field, the text around it closes up, and
-  // the run is over.
+  // Esc stops the run and KEEPS the take — the person's stop reflex: the stop
+  // flow runs, the final pass answers, and its transcript lands editable. Never
+  // a discard.
+  await ui.press('escape');
+  await settle();
+  expect(frame(ui)).toContain('❯ say: spoken words');
+  expect(frame(ui)).not.toContain('● rec');
+  expect(ops).toEqual(['start', 'stop']);
+  // The field keeps its keys after the landing: the transcript is editable text.
+  await ui.type(' done');
+  expect(frame(ui)).toContain('❯ say: spoken words done');
+  ui.app.unmount();
+});
+
+// A door whose stop answer waits for the test: the run starts, the partials
+// land, and the stop's final is held — the transcribing wait the wait-Esc pin
+// needs. The cancel answers at once.
+const heldStopDoor = (shove: { push: ((text: string) => void) | null }, ops: string[], held: { release: () => void }) => (local: BrainClient): BrainClient => {
+  const listeners = new Set<(ev: BrainEvent) => void>();
+  const fake = Object.create(local) as BrainClient;
+  (fake as unknown as Record<string, unknown>).events = (fn: (ev: BrainEvent) => void) => {
+    listeners.add(fn);
+    const off = local.events(fn);
+    return () => { listeners.delete(fn); off(); };
+  };
+  (fake as unknown as Record<string, unknown>).dictate = async (action: 'start' | 'stop' | 'cancel'): Promise<DictateAnswer> => {
+    ops.push(action);
+    if (action === 'start') return { ok: true };
+    if (action === 'stop') {
+      await new Promise<void>((r) => { held.release = r; });
+      return { ok: true, text: 'spoken words' };
+    }
+    return { ok: true };
+  };
+  shove.push = (text: string) => { for (const fn of [...listeners]) fn({ type: 'dictatePartial', request: 'r1', text }); };
+  return fake;
+};
+
+test('esc during the transcribing wait discards: the span leaves, the cancel goes out, the late final lands nowhere', async () => {
+  const shove: { push: ((text: string) => void) | null } = { push: null };
+  const ops: string[] = [];
+  const held: { release: () => void } = { release: () => {} };
+  const ui = await bootApp(new ScriptedModel(), 110, 30, undefined, {}, { brainClient: heldStopDoor(shove, ops, held) });
+  await ui.press('F');
+  await ui.type('say: ');
+  await ui.backend.press({ name: 'l', ctrl: true });
+  await settle();
+  shove.push!('spoken');
+  await settle();
+  expect(frame(ui)).toContain('❯ say: spoken');
+  // The stop ask: the transcribing wait, the span still owned.
+  await ui.backend.press({ name: 'l', ctrl: true });
+  await settle();
+  expect(frame(ui)).toContain('transcribing');
+  // Esc in the wait is the discard: the span's text leaves the field, the
+  // cancel op goes out, and nothing else moves — no note stands.
   await ui.press('escape');
   await settle();
   expect(frame(ui)).toContain('❯ say: ');
   expect(frame(ui)).not.toContain('say: spoken');
   expect(frame(ui)).not.toContain('● rec');
-  // The field keeps its keys after the cancel.
+  expect(frame(ui)).not.toContain('transcribing');
+  expect(ops).toEqual(['start', 'stop', 'cancel']);
+  // The held stop answer lands after the cancel: a late final settles nothing,
+  // and the field it would have spoken into keeps the person's text.
+  held.release();
+  await settle();
+  expect(frame(ui)).toContain('❯ say: ');
+  expect(frame(ui)).not.toContain('spoken words');
+  // The field keeps its keys after the discard.
   await ui.type('done');
   expect(frame(ui)).toContain('❯ say: done');
   ui.app.unmount();

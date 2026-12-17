@@ -148,19 +148,35 @@ test('a capped final snaps all the same and notes the cut', () => {
   expect(step.state.note).toBeTruthy();
 });
 
-test('cancelKey in recording removes the span from the input and the text around closes up', () => {
+test('cancelKey in recording is stop-and-keep — the wait it enters snaps the final all the same', () => {
+  // Esc in recording is the stop ask, never a discard: the run moves to the
+  // transcribing wait with the span carried and the field untouched — the
+  // input rides along for the wait's own Esc and is not read here.
   const step = reduceDictation(rec({ start: 7, end: 12 }), {
     t: 'cancelKey',
     input: 'before hello after',
   });
-  expect(step.input).toBe('before  after');
-  expect(step.cursor).toBe(7);
-  expect(step.state.phase).toBe('idle');
-  expect(step.state.span).toBeUndefined();
+  expect(step.state.phase).toBe('final');
   expect(step.state.startedAt).toBeUndefined();
+  expect(step.state.span).toEqual({ start: 7, end: 12 });
+  expect(step.input).toBeUndefined();
+  expect(step.cursor).toBeUndefined();
+  // The take is kept: the final the wait answers snaps the carried span the
+  // way any stop's final does.
+  const snapped = reduceDictation(step.state, {
+    t: 'final',
+    text: 'hello world, recorded',
+    input: 'before hello after',
+    cursor: 12,
+  });
+  expect(snapped.input).toBe('before hello world, recorded after');
+  expect(snapped.cursor).toBe(28);
+  expect(snapped.state.phase).toBe('idle');
 });
 
-test('cancelKey during the transcribing wait discards the last partial too', () => {
+test('cancelKey during the transcribing wait is the discard — recording\'s Esc never takes one', () => {
+  // The wait is the only phase whose Esc discards: the span's text leaves the
+  // field, the text around it closes up, and no note stands.
   const waiting = reduceDictation(rec({ start: 7, end: 12 }), { t: 'key', now: 2_000 }).state;
   const step = reduceDictation(waiting, { t: 'cancelKey', input: 'before hello after' });
   expect(step.input).toBe('before  after');
@@ -169,12 +185,21 @@ test('cancelKey during the transcribing wait discards the last partial too', () 
   expect(step.state.span).toBeUndefined();
 });
 
-test('cancelKey with no span moves nothing but still settles the run', () => {
+test('cancelKey with no span moves nothing — recording waits, the wait settles', () => {
+  // Recording's Esc is the stop ask: with no span yet the run still moves to
+  // the wait, and no text moves.
   const step = reduceDictation(rec(), { t: 'cancelKey', input: 'before after' });
   expect(step.input).toBeUndefined();
   expect(step.cursor).toBeUndefined();
-  expect(step.state.phase).toBe('idle');
+  expect(step.state.phase).toBe('final');
   expect(step.state.span).toBeUndefined();
+  // The wait's Esc with no span still settles the run — nothing to remove.
+  const waiting = reduceDictation(rec(), { t: 'key', now: 2_000 }).state;
+  const discard = reduceDictation(waiting, { t: 'cancelKey', input: 'before after' });
+  expect(discard.input).toBeUndefined();
+  expect(discard.cursor).toBeUndefined();
+  expect(discard.state.phase).toBe('idle');
+  expect(discard.state.span).toBeUndefined();
 });
 
 test('abandon settles a live run to idle and moves no text — recording and the wait alike', () => {
