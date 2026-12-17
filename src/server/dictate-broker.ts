@@ -77,9 +77,6 @@ const NO_ANSWER = 'flow-assist-menubar did not answer in time.';
 const CANCELLED = 'dictation cancelled.';
 const ASKER_LEFT = 'dictation cancelled — the client that asked left.';
 const NOTHING_RECORDING = 'nothing is recording.';
-// The stop for a run the engine already ended on its own, whose transcript no stop
-// claimed: the base refusal plus where the transcript went.
-const NOTHING_RECORDING_UNCOLLECTED = 'nothing is recording — the engine already ended the run, and its final transcript went uncollected.';
 // The stop from a peer that started no run: it learns only that it has none of its own —
 // never that another client's recording is live, nor who owns it.
 const NO_RUN_OF_YOURS = 'no dictation run of yours is active.';
@@ -89,11 +86,14 @@ export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
   const waits = new Map<string, Waiting>();
   let holder: DictatePeer | null = null;
   let run: Run | null = null;
-  // The last run ended by the engine's own final with nobody waiting for its
-  // transcript; it makes the next stop for the gone run say so. Cleared when a fresh
-  // run starts, and when the seat's holder leaves — the note names no run a new
-  // holder never saw.
-  let endedUncollected = false;
+  // The transcript a run ended by the engine's own final leaves behind — the 2-minute
+  // cap's auto-stop, which answers no stop anyone asked. Kept on the run's take-back,
+  // it is paid to the run OWNER's next stop, once: `dictate` settles it with the
+  // transcript though no run is live. The owner's cancel discards it (the person said
+  // cancel — the text never landed), a fresh run leaves it behind, and a leaving peer
+  // drops it — a payout settles for its owner alone, and the seat's new holder never
+  // saw the run.
+  let payout: { owner: DictatePeer; answer: DictateAnswer } | null = null;
   let seq = 0;
   const bound = deps.waitMs ?? DICTATE_FINAL_MS;
 
@@ -164,15 +164,18 @@ export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
         waits.clear();
         run = null;
         holder = null;
-        // The uncollected note went with the seat's old holder: a stop after a holder
-        // swap names no run the new holder never saw.
-        endedUncollected = false;
+        // The kept transcript went with the seat's old holder: the new holder never
+        // saw the run, so the owner's stop reads the plain refusal after a swap.
+        payout = null;
         return;
       }
       // An asking peer left: its own asks are dropped (their caller would be talking
       // to a dead socket), and its run is cancelled upstream so the mic is not left
       // hot with nobody owning it.
       dropWaitsOf(peer, { ok: false, error: ASKER_LEFT });
+      // A kept transcript whose owner left can never be paid — the peer is gone — and
+      // goes with the asks.
+      if (payout && payout.owner === peer) payout = null;
       const h = holder;
       if (run && run.owner === peer && h) {
         const request = run.request;
@@ -211,14 +214,27 @@ export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
           run = null;
           return promise;
         }
-        // A fresh run leaves the last engine-ended run's uncollected note behind.
-        endedUncollected = false;
+        // A fresh run leaves the last engine-ended run's kept transcript behind: the
+        // machine holds one loose end at most.
+        payout = null;
         return promise;
       }
       if (action === 'stop') {
         const h = holder;
         if (!h) return Promise.resolve({ ok: false, error: NO_HOLDER });
-        if (!run) return Promise.resolve({ ok: false, error: endedUncollected ? NOTHING_RECORDING_UNCOLLECTED : NOTHING_RECORDING });
+        if (!run) {
+          // The engine ended this peer's run on its own — the cap's auto-stop — and
+          // its transcript waits here: the payout settles once, though no run is live.
+          if (payout && payout.owner === peer) {
+            const answer = payout.answer;
+            payout = null;
+            return Promise.resolve(answer);
+          }
+          // A bystander's stop never settles a payout that is not theirs, and reads
+          // the same words a stranger's stop reads while a run is live.
+          if (payout) return Promise.resolve({ ok: false, error: NO_RUN_OF_YOURS });
+          return Promise.resolve({ ok: false, error: NOTHING_RECORDING });
+        }
         // The recording belongs to the client that started it until it stops or
         // cancels: a stranger's stop ends nothing and learns only that it has none of
         // its own — the machine names no run, no owner, no recording.
@@ -243,6 +259,9 @@ export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
       // cancel: the asker's own discard. Its pending asks settle at once (nothing
       // succeeded), the holder is told to drop the run, and the answer is immediate.
       dropWaitsOf(peer, { ok: false, error: CANCELLED });
+      // The payout owner's cancel discards it: the person said cancel, and the kept
+      // transcript was never theirs to keep.
+      if (payout && payout.owner === peer) payout = null;
       const h = holder;
       if (run && run.owner === peer && h) {
         const request = run.request;
@@ -308,11 +327,12 @@ export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
         done = settle(body.request, finalAnswer(body.text, body.capped));
       }
       // With no stop to settle — the engine auto-stopped and echoed the run's own id —
-      // the transcript has no taker, but the report still belongs to the live run it
-      // names: it is consumed (`true`), and the run still ends, so a later start is not
-      // refused for a recording that is over. The next stop for the gone run says where
-      // the transcript went instead of a bare "nothing is recording".
-      let uncollected = false;
+      // the report still belongs to the live run it names: it is consumed (`true`), and
+      // the run still ends, so a later start is not refused for a recording that is
+      // over. The transcript is the person's speech either way: when nobody's stop
+      // waited for it, it is KEPT as the run owner's payout, and their next stop
+      // settles it instead of reading a bare "nothing is recording".
+      let kept = false;
       if (!done && run && run.request === body.request) {
         for (const [request, pending] of waits) {
           if (pending.action !== 'stop') continue;
@@ -326,14 +346,15 @@ export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
           done = true;
           break;
         }
-        uncollected = !done;
+        // Nobody's stop waited: the transcript rides on the run's take-back.
+        if (!done) {
+          payout = { owner: run.owner, answer: finalAnswer(body.text, body.capped) };
+          kept = true;
+        }
       }
       // The transcript is the end of the recording, whoever asked for the stop.
-      if (done || uncollected) {
-        run = null;
-        endedUncollected = uncollected;
-      }
-      return done || uncollected;
+      if (done || kept) run = null;
+      return done || kept;
     },
   };
 }

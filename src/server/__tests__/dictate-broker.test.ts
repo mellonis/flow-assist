@@ -314,7 +314,7 @@ const withBreakableDoor = () => {
   return { broker, controls, partials, holder, setBroken: (v: boolean) => { broken = v; } };
 };
 
-test('an auto-stop final with no pending stop ends the run, and the next stop says where the transcript went', async () => {
+test('the cap\'s auto-stop final with no pending stop keeps the transcript, and the owner\'s next stop settles it', async () => {
   const { broker, controls, partials, holder } = withHolder();
   const asker = fakePeer();
 
@@ -323,20 +323,70 @@ test('an auto-stop final with no pending stop ends the run, and the next stop sa
   expect(broker.result(holder, { request: runRequest, kind: 'accepted' })).toBe(true);
   expect(await started).toEqual({ ok: true });
 
-  // The engine auto-stops and echoes the run's own id; no stop was ever asked. The
-  // report belongs to the live run: consumed, not a stray.
-  expect(broker.result(holder, { request: runRequest, kind: 'final', text: 'auto transcript' })).toBe(true);
+  // The engine hits the 2-minute cap and auto-stops, echoing the run's own id; no
+  // stop was ever asked. The report belongs to the live run: consumed, not a stray —
+  // and the transcript is kept for the run's owner, never dropped.
+  expect(broker.result(holder, { request: runRequest, kind: 'final', text: 'capped transcript', capped: true })).toBe(true);
   expect(partials).toHaveLength(0);
 
-  // The transcript's fate is said, not silent: a stop for the gone run carries the note.
-  expect(await broker.dictate(asker, 'stop')).toEqual({ ok: false, error: 'nothing is recording — the engine already ended the run, and its final transcript went uncollected.' });
+  // The owner's next stop settles the kept transcript, though no run is live: the
+  // TUI's stop ask ends with the words the cap cut off, `capped` noted.
+  expect(await broker.dictate(asker, 'stop')).toEqual({ ok: true, text: 'capped transcript', capped: true });
 
-  // The run is gone: a fresh start reaches the holder under a new request id.
+  // Paid once: the second stop reads the plain refusal — no run, no payout.
+  expect(await broker.dictate(asker, 'stop')).toEqual({ ok: false, error: 'nothing is recording.' });
+
+  // The seat is fresh: a start reaches the holder under a new request id, and the
+  // fresh run's stop takes its own path — no payout answers for it.
   const next = broker.dictate(asker, 'start');
   expect(controls).toHaveLength(2);
   expect(controls[1]!.ev.request).not.toBe(runRequest);
   expect(broker.result(holder, { request: controls[1]!.ev.request, kind: 'accepted' })).toBe(true);
   expect(await next).toEqual({ ok: true });
+
+  const stopped = broker.dictate(asker, 'stop');
+  expect(controls[2]!.ev).toMatchObject({ type: 'dictateControl', action: 'stop' });
+  expect(broker.result(holder, { request: controls[2]!.ev.request, kind: 'final', text: 'fresh words' })).toBe(true);
+  expect(await stopped).toEqual({ ok: true, text: 'fresh words' });
+});
+
+test('a bystander\'s stop never settles the kept transcript — the payout waits for its owner', async () => {
+  const { broker, controls, holder } = withHolder();
+  const owner = fakePeer();
+  const bystander = fakePeer();
+
+  const started = broker.dictate(owner, 'start');
+  const runRequest = controls[0]!.ev.request;
+  expect(broker.result(holder, { request: runRequest, kind: 'accepted' })).toBe(true);
+  expect(await started).toEqual({ ok: true });
+
+  // The cap's auto-stop keeps the transcript for the run's owner.
+  expect(broker.result(holder, { request: runRequest, kind: 'final', text: 'the owner\'s words', capped: true })).toBe(true);
+
+  // The bystander's stop ends nothing and learns only that it has no run of its own —
+  // the kept transcript is not handed to a stranger, and the payout stands.
+  expect(await broker.dictate(bystander, 'stop')).toEqual({ ok: false, error: 'no dictation run of yours is active.' });
+
+  // The owner's stop settles it whole, exactly once.
+  expect(await broker.dictate(owner, 'stop')).toEqual({ ok: true, text: 'the owner\'s words', capped: true });
+  expect(await broker.dictate(owner, 'stop')).toEqual({ ok: false, error: 'nothing is recording.' });
+});
+
+test('the owner\'s cancel discards the kept transcript — the person said cancel', async () => {
+  const { broker, controls, holder } = withHolder();
+  const asker = fakePeer();
+
+  const started = broker.dictate(asker, 'start');
+  const runRequest = controls[0]!.ev.request;
+  expect(broker.result(holder, { request: runRequest, kind: 'accepted' })).toBe(true);
+  expect(await started).toEqual({ ok: true });
+
+  expect(broker.result(holder, { request: runRequest, kind: 'final', text: 'never kept', capped: true })).toBe(true);
+
+  // The cancel answers at once (the run is already over at the engine — no push), and
+  // the payout goes with it: the person's next stop reads the plain refusal.
+  expect(await broker.dictate(asker, 'cancel')).toEqual({ ok: true });
+  expect(await broker.dictate(asker, 'stop')).toEqual({ ok: false, error: 'nothing is recording.' });
 });
 
 test('a stop from a client that owns no run is refused, and the owner\'s recording goes on', async () => {
@@ -389,7 +439,7 @@ test('an auto-stop final echoing the run\'s own id settles the owner\'s waiting 
   expect(await next).toEqual({ ok: true });
 });
 
-test('the holder leaving clears the uncollected note — a stop after the swap says the plain refusal', async () => {
+test('a holder swap clears the kept transcript — the new holder\'s seat owes nothing to the gone run', async () => {
   const { broker, controls, holder } = withHolder();
   const asker = fakePeer();
 
@@ -398,16 +448,42 @@ test('the holder leaving clears the uncollected note — a stop after the swap s
   expect(broker.result(holder, { request: runRequest, kind: 'accepted' })).toBe(true);
   expect(await started).toEqual({ ok: true });
 
-  // The engine auto-stops with nobody waiting: the run ends uncollected, and the next
-  // stop for the gone run says where the transcript went.
-  expect(broker.result(holder, { request: runRequest, kind: 'final', text: 'auto transcript' })).toBe(true);
-  expect(await broker.dictate(asker, 'stop')).toEqual({ ok: false, error: 'nothing is recording — the engine already ended the run, and its final transcript went uncollected.' });
+  // The cap's auto-stop keeps the transcript for the owner's next stop.
+  expect(broker.result(holder, { request: runRequest, kind: 'final', text: 'auto transcript', capped: true })).toBe(true);
 
-  // The holder leaves and a new declarer takes the seat: the gone run's note is not
-  // the new holder's, and a stop now says the plain refusal — no uncollected note.
+  // The holder leaves and a new declarer takes the seat: the kept transcript went
+  // with the old holder — the new one never saw the run — and the owner's stop reads
+  // the plain refusal.
   broker.release(holder);
   const next = fakePeer();
   expect(broker.declare(next)).toBe('held');
+  expect(await broker.dictate(asker, 'stop')).toEqual({ ok: false, error: 'nothing is recording.' });
+});
+
+test('a fresh start leaves the kept transcript behind — the machine holds one loose end at most', async () => {
+  const { broker, controls, holder } = withHolder();
+  const asker = fakePeer();
+
+  const started = broker.dictate(asker, 'start');
+  const runRequest = controls[0]!.ev.request;
+  expect(broker.result(holder, { request: runRequest, kind: 'accepted' })).toBe(true);
+  expect(await started).toEqual({ ok: true });
+
+  // The cap keeps the transcript, and the person starts over instead of stopping:
+  // the fresh run takes the seat, and the kept transcript goes with it.
+  expect(broker.result(holder, { request: runRequest, kind: 'final', text: 'left behind', capped: true })).toBe(true);
+  const next = broker.dictate(asker, 'start');
+  expect(controls).toHaveLength(2);
+  expect(controls[1]!.ev.request).not.toBe(runRequest);
+  expect(broker.result(holder, { request: controls[1]!.ev.request, kind: 'accepted' })).toBe(true);
+  expect(await next).toEqual({ ok: true });
+
+  // The fresh run stops through its own path and settles with its own words — the
+  // kept transcript answers for no later stop.
+  const stopped = broker.dictate(asker, 'stop');
+  expect(controls[2]!.ev).toMatchObject({ type: 'dictateControl', action: 'stop' });
+  expect(broker.result(holder, { request: controls[2]!.ev.request, kind: 'final', text: 'fresh words' })).toBe(true);
+  expect(await stopped).toEqual({ ok: true, text: 'fresh words' });
   expect(await broker.dictate(asker, 'stop')).toEqual({ ok: false, error: 'nothing is recording.' });
 });
 
