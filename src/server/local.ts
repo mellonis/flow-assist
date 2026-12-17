@@ -54,7 +54,7 @@ import type { ViewRenderers } from '../assistant/views.js';
 import { jobConsoleData } from '../assistant/console-view.js';
 import { modelChoice, modelPanelRows, modelRows } from '../assistant/model-roles.js';
 import { EFFORT_RESET, NO_THINKING_SHAPE, effortChoices, effortLevel, effortPanelRows } from '../assistant/thinking.js';
-import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedSkill, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PluginListOutcome, PluginRemoveOutcome, PluginTrustOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
+import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, AskData, CdOutcome, CdTarget, ChildDraw, ChildrenData, ChildRow, ConnectionState, ContextData, ConversationInfo, ConversationStatus, ConvDraw, DaemonReport, DictateAnswer, EngineState, ExportSessionOutcome, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedSkill, MaintenanceOutcome, MarkReadOutcome, MemoryData, MemoryRow, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PluginListOutcome, PluginRemoveOutcome, PluginTrustOutcome, QueuedData, RestoreQueueOutcome, RowData, ScreenItem, ScreenOpenedResult, ShellData, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, SnapData, TakeBackOutcome, WriteOrigin, WriteOutcome } from './protocol.js';
 import type { FactRow } from '../assistant/memory-store.js';
 import { IMAGE_TOKENS_MAX, WATCH_CHILDREN_MAX, WATCH_ROWS_MAX, emptyDraw } from './protocol.js';
 import { reloadConfig } from '../config/reload.js';
@@ -368,6 +368,13 @@ export class LocalBrainClient implements BrainClient {
   // that draws its own toasts hears it here.
   toast(text: string): void {
     this.fire({ type: 'toast', text });
+  }
+
+  // The dictation verb: the in-process door has no daemon behind it, and no menubar
+  // peer to hold the seat, so the ask is refused where the caller stands — in words
+  // that say where dictation runs. Nothing is started, nothing is touched.
+  dictate(_action: 'start' | 'stop' | 'cancel'): Promise<DictateAnswer> {
+    return Promise.resolve({ ok: false, error: 'dictation runs with the daemon — no menubar is reachable from an in-process brain.' });
   }
 
   // ── the write side

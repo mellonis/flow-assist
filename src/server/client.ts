@@ -16,6 +16,8 @@ import { WIRE_V } from '@flow-assist/wire';
 import { inModelShell } from '../config/load.js';
 import { AUTO_CYCLE } from '../assistant/auto.js';
 import { leakBytes, leakCountsOn, leakRegister } from '../assistant/leak-counts.js';
+import { DICTATE_FINAL_MS } from './dictate-broker.js';
+import type { DictateAnswer } from './protocol.js';
 import type { AskQuestion, AskState } from '../assistant/ask.js';
 import type { SessionRow } from '../assistant/sessions.js';
 import type { AgentTrustOutcome, AnswerOutcome, AttachImageOutcome, Attached, BrainClient, BrainEvent, BrainSnapshot, BusyWorkAnswer, CdOutcome, CdTarget, ChildrenData, ConnectionState, ContextData, ConvDraw, ConversationInfo, DaemonReport, EngineState, ExportSessionOutcome, ForkOutcome, InteractiveRecord, JobOutput, JobRow, LoadedOutcome, LoadedList, MaintenanceOutcome, MarkReadOutcome, MemoryData, NewSessionCarry, OpenOutcome, PathCompleteOutcome, PipelineLaunchOutcome, PipelineLaunchSpec, PipelineLiveRow, PipelineRecoverOutcome, PipelineRunsReply, PipelineTriggerOutcome, PipelineTriggerSpec, PluginCallOutcome, PluginListOutcome, PluginListRow, PluginRemoveOutcome, PluginTrustOutcome, ReloadOutcome, RestoreQueueOutcome, RowData, RunRow, ScheduleRow, ScheduleSpec, ScreenItem, ScreenOpenedResult, ShellWorld, SkillLoadOutcome, StartChildOutcome, StartChildSpec, TakeBackOutcome, WriteOutcome } from './protocol.js';
@@ -47,6 +49,12 @@ export const INTERACTIVE_LEAVE_GRACE_MS = 10_000;
 // forever. A test's shorter bound is handed to the client itself (`waitMs`, the seam
 // `./screen-broker.ts` names the same way).
 export const PLUGIN_CALL_MS = 30_000;
+
+// How long a `dictate` verb waits for the daemon's answer. The daemon's broker bounds
+// every ask at `DICTATE_FINAL_MS` and answers by it, so the client's wait outlives the
+// broker's own by the wire's slack — the caller reads the broker's verdict, never this
+// client's impatience.
+export const DICTATE_MS = DICTATE_FINAL_MS + 5_000;
 
 // What a connection gives the client, and the callbacks it is handed. The seam a test
 // replaces with a scripted connection (`SocketBrainClient`'s second argument).
@@ -360,7 +368,7 @@ export class SocketBrainClient implements BrainClient {
   private readonly splitter = new LineSplitter((line) => this.heard(line));
   private readonly decoder = new TextDecoder();
 
-  constructor(private readonly socketPath: string, private readonly connect: ConnectFn = bunConnect, private readonly waitMs: number = PLUGIN_CALL_MS) {
+  constructor(private readonly socketPath: string, private readonly connect: ConnectFn = bunConnect, private readonly waitMs: number = PLUGIN_CALL_MS, private readonly dictateMs: number = DICTATE_MS) {
     if (leakCountsOn()) this.installLeakReading();
     this.open();
   }
@@ -436,6 +444,40 @@ export class SocketBrainClient implements BrainClient {
         refused: (got) => settled({ ok: false, error: typeof got.error === 'string' ? got.error : 'pluginCall: the daemon refused the request' }),
         fail: (e) => settled({ ok: false, error: `pluginCall: ${e.message}` }),
         lost: () => settled({ ok: false, error: 'pluginCall: the request was lost with the connection' }),
+      });
+      this.push(body);
+    });
+  }
+
+  // The dictation verb (`DictateAnswer`): the ask rides to the daemon, whose broker holds
+  // it against the menubar's report, and the reply settles the caller with the broker's
+  // own answer — `{ ok: true }` for an accepted start or a cancel, the transcript for a
+  // stop (the cap named only when the reply carries it), the refusal in the broker's
+  // words. Like `pluginCall`, an ask goes out once: a drop settles it as lost, never as
+  // something to ask again (a dictate asked twice is a microphone taken twice), and one
+  // that never answers is given up on at `dictateMs` — a bound that outlives the broker's
+  // own, so the caller reads the broker's verdict rather than this client's impatience.
+  dictate(action: 'start' | 'stop' | 'cancel'): Promise<DictateAnswer> {
+    return new Promise<DictateAnswer>((resolve) => {
+      const n = ++this.seq;
+      const body: Record<string, unknown> = { n, op: 'dictate', action };
+      const timer = setTimeout(() => {
+        this.pending.delete(n);
+        resolve({ ok: false, error: 'dictate: no answer in time' });
+      }, this.dictateMs);
+      (timer as unknown as { unref?(): void }).unref?.();
+      const settled = (answer: DictateAnswer): void => {
+        clearTimeout(timer);
+        resolve(answer);
+      };
+      this.pending.set(n, {
+        body,
+        take: (got) => settled(typeof got.text === 'string'
+          ? { ok: true, text: got.text, ...(typeof got.capped === 'boolean' ? { capped: got.capped } : {}) }
+          : { ok: true }),
+        refused: (got) => settled({ ok: false, error: typeof got.error === 'string' ? got.error : 'dictate: the daemon refused the request' }),
+        fail: (e) => settled({ ok: false, error: `dictate: ${e.message}` }),
+        lost: () => settled({ ok: false, error: 'dictate: the request was lost with the connection' }),
       });
       this.push(body);
     });

@@ -13,6 +13,7 @@ import type { LoadedOutcome } from '../assistant/loaded-list.js';
 import type { PluginListRow } from '../loader/plugin-words.js';
 import type { SessionRow } from '../assistant/sessions.js';
 import type { DictateControlEvent, DictatePartialEvent } from '@flow-assist/wire';
+import type { DictateAnswer } from './dictate-broker.js';
 
 // The session row's shape, as a client draws the brain's list (each field in
 // `sessions.ts`): exported here so a screen reads the type from the wire module it
@@ -26,6 +27,9 @@ export type { LoadedAgent, LoadedAgents, LoadedOutcome, LoadedSkill, LoadedSkill
 // client's modules import their serializable shapes from ONE door and the client's graph
 // stays free of the assistant tree.
 export type { TokenUsage } from '@flow-assist/wire';
+// The dictation verb's answer, defined with the daemon's broker (`./dictate-broker.ts`),
+// re-exported here so the chat imports its serializable shapes from ONE door.
+export type { DictateAnswer };
 
 // ─── what the chat draws ────────────────────────────────────────────────────
 
@@ -950,6 +954,14 @@ export interface BrainClient {
   // (`LocalBrainClient`, a rig's in-process door) carries no member, and a plugin checks
   // it is there before it calls, as it checks `pipelines`.
   pluginCall?(plugin: string, call: string, args?: unknown): Promise<PluginCallOutcome>;
+  // The dictation verb: `start` takes the microphone up, `stop` ends the run and brings
+  // the transcript back, `cancel` drops it. The answer is the daemon broker's own —
+  // `{ ok: true }` for an accepted start or a cancel, the transcript for a stop, the
+  // refusal in the broker's words otherwise — and the run's partials arrive as
+  // `dictatePartial` events while it lives. Optional as `pluginCall` is: the two shipped
+  // clients carry it (the socket one over the wire, the local one as a refusal that says
+  // where dictation runs), and a caller checks presence before it dictates.
+  dictate?(action: 'start' | 'stop' | 'cancel'): Promise<DictateAnswer>;
   // The write side: the verbs of a conversation. `send` answers when the turn is
   // ACCEPTED, never when it ends — `true` when the message was taken up, `false` with
   // nothing to send or something already running. The turn's end arrives as an event.
