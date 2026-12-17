@@ -838,7 +838,12 @@ test('a declared outcome rides the mirror a menubar reads, within a tick of the 
   // runs (its `status` reads `working`) is not the settled one. Contract v1 grows by an
   // optional field only: the version and every old field keep their shape.
   let found: { file: string; state: Record<string, unknown> } | undefined;
-  await settleUntil(() => !!(found = mirrors(daemon).find((m) => m.state.outcome !== undefined && m.state.status === 'done')), 10_000);
+  // The settled mirror, whole: the outcome declared, a status that is no longer the
+  // turn's, and the title the first save stamps. A tick that runs between the turn's end
+  // and that save writes `done` with the title still empty — a transitional snapshot the
+  // reads below must not stand on.
+  await settleUntil(() => !!(found = mirrors(daemon).find((m) =>
+    m.state.outcome !== undefined && m.state.status === 'done' && m.state.title === 'finish the job')), 10_000);
   expect(found!.state.outcome).toMatchObject({ status: 'done', artifact: '!123', summary: 'shipped it' });
   const at = (found!.state.outcome as { at: unknown }).at;
   expect(String(at)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
@@ -890,9 +895,12 @@ test('a pipeline left working with no outcome is resumed over the socket and fin
   await settleUntil(() => ends.length === 2, 20_000);
 
   // Step 4: the mirror the menubar reads carries the SETTLED outcome within its tick —
-  // both halves together: the outcome, and a status that is not the `working` tick.
+  // the whole settled shape: the outcome, a status that is not the `working` tick, and
+  // the title the first save stamps (a tick between the turn's end and that save writes
+  // `done` with the title still empty).
   let settled: { file: string; state: Record<string, unknown> } | undefined;
-  await settleUntil(() => !!(settled = mirrors(daemon).find((m) => m.state.outcome !== undefined && m.state.status === 'done')), 10_000);
+  await settleUntil(() => !!(settled = mirrors(daemon).find((m) =>
+    m.state.outcome !== undefined && m.state.status === 'done' && m.state.title === 'begin the boiler pipeline')), 10_000);
   await settleUntil(() => sessionFiles(daemon.sessions).length > 0, 10_000);
   const id = sessionIdNow(daemon);
   expect(settled!.state.outcome).toMatchObject({ status: 'done', artifact: 'draft MR !123', summary: 'resumed and finished' });
@@ -2229,8 +2237,10 @@ test('a y/n from a client that died stays pending: a reopened client sees it and
   model.script([{ tool: 'run_command', args: { command: 'echo after-the-death' } }], [{ text: 'the command ran' }]);
   const daemon = startDaemon(model);
   const child = spawnClient(daemon, 'run it');
-  // The y/n is parked on the daemon, waiting for whoever holds the ask.
-  await settleUntil(() => !!mirrorOf(daemon, 'waiting'), 10_000);
+  // The y/n is parked on the daemon, waiting for whoever holds the ask. The wait spans
+  // two real process boots (the daemon and the client child) and the stub's first round,
+  // so its bound is the file's real-path floor, not the bare default.
+  await settleUntil(() => !!mirrorOf(daemon, 'waiting'), REAL_PATH);
   expect(model.requests.length).toBe(1);
 
   child.kill('SIGKILL');
@@ -2247,11 +2257,21 @@ test('a y/n from a client that died stays pending: a reopened client sees it and
   expect(waiting.ask!.body).toContain('echo after-the-death');
 
   reopened.answerConfirm('desk', true);
-  await settleUntil(() => model.requests.length === 2, 20_000);
+  // The settled shape the reads below stand on, polled as ONE condition over the attach
+  // itself: the answer's row among the reopened client's rows, and the ask gone. The
+  // stub's request count alone settles at the second request's ARRIVAL — the turn is
+  // still drawing then, and an attach here reads the mid-turn rows (`working`, no
+  // answer row yet).
+  let settled: Awaited<ReturnType<SocketBrainClient['attach']>> | undefined;
+  await until(async () => {
+    settled = await reopened.attach();
+    const conv = settled.conversations.find((c) => c.id === 'desk');
+    return !!conv && conv.ask === null
+      && (settled.rows.find((r) => r.id === 'desk')?.rows.map((r) => String(r.content ?? '')).join('\n').includes('the command ran') ?? false);
+  }, REAL_PATH);
   expect(JSON.stringify(model.requests[1]!.messages)).toContain('after-the-death');
-  const settled = await reopened.attach();
-  expect(settled.conversations.find((c) => c.id === 'desk')!.ask).toBeNull();
-  expect(settled.rows.find((r) => r.id === 'desk')!.rows.map((r) => String(r.content ?? '')).join('\n'))
+  expect(settled!.conversations.find((c) => c.id === 'desk')!.ask).toBeNull();
+  expect(settled!.rows.find((r) => r.id === 'desk')!.rows.map((r) => String(r.content ?? '')).join('\n'))
     .toContain('the command ran');
 }, 30_000);
 
