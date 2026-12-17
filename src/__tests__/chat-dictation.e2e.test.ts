@@ -21,10 +21,11 @@ const frame = (ui: Ui) => ui.backend.lastFrame;
 const REFUSAL = 'dictation runs with the daemon — no menubar is reachable from an in-process brain.';
 
 // A dictation door a test answers itself, over the in-process client: the verb's
-// answers are scripted and `dictatePartial` events are pushed the way the daemon's
-// broker fans them — to the peer that asked, whole on every push. Everything else
-// (draws, snapshots, the App's toasts) rides the real client untouched.
-const dictationDoor = (shove: { push: ((text: string) => void) | null }) => (local: BrainClient): BrainClient => {
+// answers are scripted — a start takes `startAnswers` in order, the last repeating —
+// and `dictatePartial` events are pushed the way the daemon's broker fans them — to
+// the peer that asked, whole on every push. Everything else (draws, snapshots, the
+// App's toasts) rides the real client untouched.
+const dictationDoor = (shove: { push: ((text: string) => void) | null }, startAnswers: DictateAnswer[] = [{ ok: true }]) => (local: BrainClient): BrainClient => {
   const listeners = new Set<(ev: BrainEvent) => void>();
   const fake = Object.create(local) as BrainClient;
   (fake as unknown as Record<string, unknown>).events = (fn: (ev: BrainEvent) => void) => {
@@ -32,8 +33,11 @@ const dictationDoor = (shove: { push: ((text: string) => void) | null }) => (loc
     const off = local.events(fn);
     return () => { listeners.delete(fn); off(); };
   };
-  (fake as unknown as Record<string, unknown>).dictate = async (action: 'start' | 'stop' | 'cancel'): Promise<DictateAnswer> =>
-    action === 'start' ? { ok: true } : action === 'stop' ? { ok: true, text: 'spoken words' } : { ok: true };
+  let nth = 0;
+  (fake as unknown as Record<string, unknown>).dictate = async (action: 'start' | 'stop' | 'cancel'): Promise<DictateAnswer> => {
+    if (action === 'start') return startAnswers[Math.min(nth++, startAnswers.length - 1)]!;
+    return action === 'stop' ? { ok: true, text: 'spoken words' } : { ok: true };
+  };
   shove.push = (text: string) => { for (const fn of [...listeners]) fn({ type: 'dictatePartial', request: 'r1', text }); };
   return fake;
 };
@@ -62,6 +66,30 @@ test('ctrl+l on a draft starts nothing and leaves the draft whole', async () => 
   const f = frame(ui);
   expect(f).toContain('❯ draft text');
   expect(f).toContain(REFUSAL);
+  ui.app.unmount();
+});
+
+test('a cold model says preparing in the field\'s place, and the key retries', async () => {
+  const shove: { push: ((text: string) => void) | null } = { push: null };
+  const ui = await bootApp(new ScriptedModel(), 110, 30, undefined, {}, {
+    brainClient: dictationDoor(shove, [{ ok: true, preparing: true }, { ok: true }]),
+  });
+  await ui.press('F');
+  await ui.type('draft');
+  await ui.backend.press({ name: 'l', ctrl: true });
+  await settle();
+  // The download says itself where the field's notes stand: nothing is recording —
+  // no run, no clock — and the draft stands untouched.
+  expect(frame(ui)).toContain('◌ preparing model…');
+  expect(frame(ui)).not.toContain('● rec');
+  expect(frame(ui)).toContain('❯ draft');
+  // The key retries: the second press asks again — the bundle is there this time,
+  // the run starts, and the preparing line is gone.
+  await ui.backend.press({ name: 'l', ctrl: true });
+  await settle();
+  expect(frame(ui)).toContain('● rec 0:0');
+  expect(frame(ui)).not.toContain('preparing model');
+  expect(frame(ui)).toContain('❯ draft');
   ui.app.unmount();
 });
 

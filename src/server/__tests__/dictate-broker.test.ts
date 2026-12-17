@@ -167,6 +167,43 @@ test('a late partial after the final settles nothing — no throw, no fan-out', 
   expect(partials).toHaveLength(0);
 });
 
+test('a preparing report settles the waiting start and records nothing — the seat stays free', async () => {
+  const { broker, controls, holder } = withHolder();
+  const asker = fakePeer();
+
+  // The model bundle is downloading: the start answers with the preparing shape —
+  // an ok that is not an accepted start — and no run exists behind it.
+  const waiting = broker.dictate(asker, 'start');
+  expect(broker.result(holder, { request: controls[0]!.ev.request, kind: 'preparing' })).toBe(true);
+  expect(await waiting).toEqual({ ok: true, preparing: true });
+
+  // Nothing is recorded: the person's next start reaches the holder with a fresh
+  // request id, never the already-recording refusal.
+  const next = broker.dictate(asker, 'start');
+  expect(controls).toHaveLength(2);
+  expect(controls[1]!.ev.request).not.toBe(controls[0]!.ev.request);
+  expect(broker.result(holder, { request: controls[1]!.ev.request, kind: 'accepted' })).toBe(true);
+  expect(await next).toEqual({ ok: true });
+});
+
+test('a preparing report with no waiting start, or answering a stop, is a stray', async () => {
+  const { broker, controls, holder } = withHolder();
+  const asker = fakePeer();
+
+  // Nobody waits: the report belongs to no request the machine holds.
+  expect(broker.result(holder, { request: 'dictate-404', kind: 'preparing' })).toBe(false);
+
+  // A stop waits while a run lives; the bundle is already there, and a preparing
+  // answering it settles nothing.
+  const started = broker.dictate(asker, 'start');
+  expect(broker.result(holder, { request: controls[0]!.ev.request, kind: 'accepted' })).toBe(true);
+  await started;
+  const stopped = broker.dictate(asker, 'stop');
+  expect(broker.result(holder, { request: controls[1]!.ev.request, kind: 'preparing' })).toBe(false);
+  expect(broker.result(holder, { request: controls[1]!.ev.request, kind: 'final', text: 'done' })).toBe(true);
+  expect(await stopped).toEqual({ ok: true, text: 'done' });
+});
+
 test('the holder leaving fails the pending stop and frees the seat for a new declarer', async () => {
   const { broker, controls, holder } = withHolder();
   const asker = fakePeer();

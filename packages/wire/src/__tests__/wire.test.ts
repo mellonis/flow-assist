@@ -397,9 +397,10 @@ test('dictateResult closes kind; partial needs text', () => {
   expect(DictateResultRequest.parse({ op: 'dictateResult', request: 'dictate-1', kind: 'partial', text: 'hi' })).toBeTruthy();
   expect(() => DictateResultRequest.parse({ op: 'dictateResult', request: 'd', kind: 'partial' })).toThrow(); // text required on partial/final
   expect(() => DictateResultRequest.parse({ op: 'dictateResult', request: 'd', kind: 'final' })).toThrow();
-  // The two kinds that say nothing was heard carry no text: the run was taken, or the
-  // engine says why it could not run.
+  // The kinds that say nothing was heard carry no text: the run was taken, the model
+  // bundle is still downloading, or the engine says why it could not run.
   expect(DictateResultRequest.parse({ op: 'dictateResult', request: 'd', kind: 'accepted' })).toBeTruthy();
+  expect(DictateResultRequest.parse({ op: 'dictateResult', request: 'd', kind: 'preparing' })).toBeTruthy();
   expect(DictateResultRequest.parse({ op: 'dictateResult', request: 'd', kind: 'error', error: 'no engine' })).toBeTruthy();
 });
 

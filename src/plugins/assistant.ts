@@ -246,6 +246,10 @@ const JOB_PAGER_ID = '0:view:0';
 // The dictation machine's rest: no run, no clock, no span, no note. Read-only — the
 // reducer never mutates the state it is handed — so one object serves every mount.
 const IDLE_DICTATION: DictationState = { phase: 'idle', startedAt: undefined, span: undefined, note: undefined };
+// The cold model's word, in the field's place: the menubar is downloading its model
+// bundle, so the start recorded nothing — the line stands until the next dictate
+// keypress, whose fresh start is the retry.
+const DICTATE_PREPARING_NOTE = '◌ preparing model…';
 // A draw of the chat slower than this says in the log what its work cost
 // (`[perf] chat draw: …`), so a lagging chat is measured and not guessed at.
 const DRAW_SLOW_MS = 50;
@@ -1190,6 +1194,12 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // keys, so a multi-line one can neither send nor fire a binding.
           const dictRef = ui.useRef<DictationState>(IDLE_DICTATION);
           const [dictState, setDictState] = ui.useState<DictationState>(IDLE_DICTATION);
+          // A cold model's word, the chat's own rendering of the answer (the reducer is
+          // untouched by it): the start answered `preparing` — the model bundle is
+          // downloading and nothing was recorded — so no run exists and no recording
+          // state is entered. The line stands where the field's notes stand until the
+          // next dictate keypress, whose fresh start is the retry.
+          const [dictPreparing, setDictPreparing] = ui.useState(false);
           const [, setDictTick] = ui.useState(0);
           const applyDict = (step: DictationStep): void => {
             dictRef.current = step.state;
@@ -1241,7 +1251,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             void door(action).then((answer: DictateAnswer) => {
               if (action === 'cancel') return;
               if (action === 'start') {
-                if (answer.ok) dictEvent({ t: 'started' });
+                if (answer.ok && 'preparing' in answer) {
+                  // The model bundle is downloading: no run was recorded, so no
+                  // recording state — the field's place says what is happening, and
+                  // the next keypress's fresh start is the retry.
+                  setDictPreparing(true);
+                  host.notify();
+                } else if (answer.ok) dictEvent({ t: 'started' });
                 else dictEvent({ t: 'startRefused', error: answer.error });
                 return;
               }
@@ -5075,11 +5091,13 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
                 // brain, an older daemon — refuses at once, in a note of its own, and
                 // nothing waits for an answer that cannot come. With a door, the clock
                 // arms (the status line's `● rec` once the run is confirmed) and the
-                // last note — the field's place until now — clears.
+                // last note — the field's place until now — clears. A preparing line
+                // clears with it: this press is the retry it was waiting for.
                 if (!client.dictate) {
                   dictEvent({ t: 'startRefused', error: 'dictation is not available here — it runs with the daemon and its menu bar app.' });
                   return true;
                 }
+                setDictPreparing(false);
                 dictEvent({ t: 'key', now: Date.now() });
                 disarmEsc();
                 dictAsk('start');
@@ -5543,10 +5561,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
             // to the plugin: Esc is its then.
             stoppable: snap.canStop && focused,
             // The dictation run (src/runtime/dictation-state.ts): the status line says
-            // what the microphone does while a run is live, and the note a refusal or a
-            // failure left stands where the field's refusal would, until the next key.
+            // what the microphone does while a run is live, and the note a refusal, a
+            // failure or a cold model left stands where the field's refusal would,
+            // until the next key.
             dictate: dictStrip,
-            dictateNote: dictState.note ?? null,
+            dictateNote: dictState.note ?? (dictPreparing ? DICTATE_PREPARING_NOTE : null),
             // What is open and what is folded, the cap of the key that changes it, and
             // the two channels a click needs: where the conversation is on the screen,
             // and which row to put at the top once a fold has changed the rows.

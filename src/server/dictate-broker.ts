@@ -18,7 +18,7 @@ export interface DictatePeer {
 }
 
 export type DictateAnswer =
-  | { ok: true }
+  | { ok: true; preparing?: true }
   | { ok: true; text: string; capped?: boolean }
   | { ok: false; error: string };
 
@@ -46,7 +46,7 @@ export interface DictateBroker {
   // it belongs to no live request — a late answer, a stray, or a wordless transcript.
   result(peer: DictatePeer, body: {
     request: string;
-    kind: 'accepted' | 'partial' | 'final' | 'error';
+    kind: 'accepted' | 'partial' | 'final' | 'preparing' | 'error';
     text?: string;
     capped?: boolean;
     error?: string;
@@ -264,6 +264,18 @@ export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
       }
       if (body.kind === 'accepted') {
         return settle(body.request, { ok: true });
+      }
+      if (body.kind === 'preparing') {
+        // The model bundle is downloading and nothing was recorded: the start the
+        // report answers is settled with the preparing shape, and the run — created
+        // when the ask went out — is taken back, so the seat stays free and the
+        // person's next start reaches the holder with a fresh request id. A
+        // preparing with no waiting start, or one answering a stop, is a stray.
+        const waiting = waits.get(body.request);
+        if (!waiting || waiting.action !== 'start') return false;
+        settle(body.request, { ok: true, preparing: true });
+        if (run && run.request === body.request) run = null;
+        return true;
       }
       if (body.kind === 'error') {
         const waiting = waits.get(body.request);

@@ -956,11 +956,13 @@ export interface BrainClient {
   pluginCall?(plugin: string, call: string, args?: unknown): Promise<PluginCallOutcome>;
   // The dictation verb: `start` takes the microphone up, `stop` ends the run and brings
   // the transcript back, `cancel` drops it. The answer is the daemon broker's own —
-  // `{ ok: true }` for an accepted start or a cancel, the transcript for a stop, the
-  // refusal in the broker's words otherwise — and the run's partials arrive as
-  // `dictatePartial` events while it lives. Optional as `pluginCall` is: the two shipped
-  // clients carry it (the socket one over the wire, the local one as a refusal that says
-  // where dictation runs), and a caller checks presence before it dictates.
+  // `{ ok: true }` for an accepted start or a cancel, `{ ok: true, preparing: true }`
+  // when the model bundle is downloading and nothing was recorded, the transcript for
+  // a stop, the refusal in the broker's words otherwise — and the run's partials
+  // arrive as `dictatePartial` events while it lives. Optional as `pluginCall` is: the
+  // two shipped clients carry it (the socket one over the wire, the local one as a
+  // refusal that says where dictation runs), and a caller checks presence before it
+  // dictates.
   dictate?(action: 'start' | 'stop' | 'cancel'): Promise<DictateAnswer>;
   // The write side: the verbs of a conversation. `send` answers when the turn is
   // ACCEPTED, never when it ends — `true` when the message was taken up, `false` with

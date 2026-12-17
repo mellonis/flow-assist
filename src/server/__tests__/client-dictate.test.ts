@@ -86,6 +86,26 @@ test('a start rides the wire as one frame and resolves `{ ok: true }` from its o
   expect(await start).toEqual({ ok: true });
 });
 
+test('a reply that carries `preparing` resolves the verb with that shape', async () => {
+  const { conns, client } = await connected();
+
+  const start = client.dictate('start');
+  await waitUntil(() => conns[0]!.lines().some((l) => (JSON.parse(l) as DictateFrame).op === 'dictate'), 2_000, 'the start frame');
+  // The broker's preparing shape, carried whole: an ok that is not an accepted start.
+  conns[0]!.say({ n: dictateFrame(conns).n, ok: true, preparing: true });
+  expect(await start).toEqual({ ok: true, preparing: true });
+
+  // A bare ok stays the accepted shape it was — preparing rides beside it, it does not
+  // replace it.
+  const accepted = client.dictate('start');
+  await waitUntil(() => conns[0]!.lines().filter((l) => (JSON.parse(l) as DictateFrame).op === 'dictate').length === 2, 2_000, 'the second start');
+  const lines = conns[0]!.lines().map((l) => JSON.parse(l) as DictateFrame).filter((f) => f.op === 'dictate');
+  conns[0]!.say({ n: lines.at(-1)!.n, ok: true });
+  const said = await accepted;
+  expect(said).toEqual({ ok: true });
+  expect('preparing' in said).toBe(false);
+});
+
 test('the daemon\'s refusal resolves in the caller\'s words', async () => {
   const { conns, client } = await connected();
 

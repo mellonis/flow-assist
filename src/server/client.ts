@@ -452,8 +452,9 @@ export class SocketBrainClient implements BrainClient {
   // The dictation verb (`DictateAnswer`): the ask rides to the daemon, whose broker holds
   // it against the menubar's report, and the reply settles the caller with the broker's
   // own answer — `{ ok: true }` for an accepted start or a cancel, the transcript for a
-  // stop (the cap named only when the reply carries it), the refusal in the broker's
-  // words. Like `pluginCall`, an ask goes out once: a drop settles it as lost, never as
+  // stop (the cap named only when the reply carries it), `preparing` when the model
+  // bundle is downloading and nothing was recorded, the refusal in the broker's words.
+  // Like `pluginCall`, an ask goes out once: a drop settles it as lost, never as
   // something to ask again (a dictate asked twice is a microphone taken twice), and one
   // that never answers is given up on at `dictateMs` — a bound that outlives the broker's
   // own, so the caller reads the broker's verdict rather than this client's impatience.
@@ -474,7 +475,9 @@ export class SocketBrainClient implements BrainClient {
         body,
         take: (got) => settled(typeof got.text === 'string'
           ? { ok: true, text: got.text, ...(typeof got.capped === 'boolean' ? { capped: got.capped } : {}) }
-          : { ok: true }),
+          : got.preparing === true
+            ? { ok: true, preparing: true }
+            : { ok: true }),
         refused: (got) => settled({ ok: false, error: typeof got.error === 'string' ? got.error : 'dictate: the daemon refused the request' }),
         fail: (e) => settled({ ok: false, error: `dictate: ${e.message}` }),
         lost: () => settled({ ok: false, error: 'dictate: the request was lost with the connection' }),

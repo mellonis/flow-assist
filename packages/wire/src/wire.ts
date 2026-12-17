@@ -1093,16 +1093,17 @@ const AttachImageRequest = request({ op: z.literal('attachImage'), id: z.string(
 // here, the daemon adds the one its settings hold when the run starts and the control
 // event carries it. `dictateResult` is the engine's report on the run `request` names,
 // `kind` closing it — `accepted` the run was taken, `partial` the transcript so far,
-// `final` the settled line the field takes, `error` the engine's refusal in `error`'s own
-// words. A `partial` or a `final` carries its `text`: the schema's own check refuses a
-// wordless transcript (the rendered artifact drops that pairing, so the broker holds it
-// too), and `capped` marks a `text` the engine cut from a longer one.
+// `final` the settled line the field takes, `preparing` the model bundle is downloading
+// and nothing was recorded, `error` the engine's refusal in `error`'s own words. A
+// `partial` or a `final` carries its `text`: the schema's own check refuses a wordless
+// transcript (the rendered artifact drops that pairing, so the broker holds it too), and
+// `capped` marks a `text` the engine cut from a longer one.
 const DictateRequest = request({ op: z.literal('dictate'), action: DictateAction })
   .meta({ id: 'DictateRequest', description: 'The client asks the daemon to start, stop or cancel its dictation run.' });
 const DictateResultRequest = request({
   op: z.literal('dictateResult'),
   request: z.string(),
-  kind: z.enum(['accepted', 'partial', 'final', 'error']),
+  kind: z.enum(['accepted', 'partial', 'final', 'preparing', 'error']),
   text: z.string().optional(),
   capped: z.boolean().optional(),
   error: z.string().optional(),
@@ -1112,7 +1113,7 @@ const DictateResultRequest = request({
       ctx.issues.push({ code: 'custom', input: ctx.value, message: 'a partial or final transcript carries its text' });
     }
   })
-  .meta({ id: 'DictateResultRequest', description: "What the dictation engine heard on the run `request` names, or how it failed: `accepted` the run was taken, `partial` the transcript so far, `final` the settled line, `error` the refusal in `error`'s own words. A `partial` or a `final` carries its `text`; `capped` marks a text cut from a longer transcript." });
+  .meta({ id: 'DictateResultRequest', description: "What the dictation engine heard on the run `request` names, or how it failed: `accepted` the run was taken, `partial` the transcript so far, `final` the settled line, `preparing` the model bundle is downloading and nothing was recorded, `error` the refusal in `error`'s own words. A `partial` or a `final` carries its `text`; `capped` marks a text cut from a longer transcript." });
 // The flip's greeting: asked once when a client attaches, before a screen is built. A
 // daemon from before the flip answers an unknown verb by name; a daemon of the flip says
 // `flip: 1`. `dictation` marks a dictation-capable client — the machine holds one

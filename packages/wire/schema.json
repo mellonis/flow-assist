@@ -1394,7 +1394,7 @@
     },
     "DictateResultRequest": {
       "additionalProperties": {},
-      "description": "What the dictation engine heard on the run `request` names, or how it failed: `accepted` the run was taken, `partial` the transcript so far, `final` the settled line, `error` the refusal in `error`'s own words. A `partial` or a `final` carries its `text`; `capped` marks a text cut from a longer transcript.",
+      "description": "What the dictation engine heard on the run `request` names, or how it failed: `accepted` the run was taken, `partial` the transcript so far, `final` the settled line, `preparing` the model bundle is downloading and nothing was recorded, `error` the refusal in `error`'s own words. A `partial` or a `final` carries its `text`; `capped` marks a text cut from a longer transcript.",
       "properties": {
         "capped": {
           "type": "boolean"
@@ -1407,6 +1407,7 @@
             "accepted",
             "partial",
             "final",
+            "preparing",
             "error"
           ],
           "type": "string"

@@ -414,5 +414,5 @@ test('a malformed ask or report is refused by name before the broker sees it', a
   menubar.write({ n: 4, op: 'dictateResult', request: 'dictate-1', kind: 'final' });
   expect((await menubar.expect(isRefusal(4))).error).toBe('dictateResult: a partial or final carries its text');
   menubar.write({ n: 5, op: 'dictateResult', request: 'dictate-1', kind: 'sideways' });
-  expect((await menubar.expect(isRefusal(5))).error).toBe('dictateResult: kind must be accepted, partial, final or error');
+  expect((await menubar.expect(isRefusal(5))).error).toBe('dictateResult: kind must be accepted, partial, final, preparing or error');
 }, 30_000);

@@ -589,11 +589,11 @@ export async function serve(stateDir: string, deps: ServeDeps = {}): Promise<voi
     // The engine's report on a dictation run: the request id it answers, the kind that
     // closes it, and the words a partial, final or error carries. A shape the broker
     // cannot match is refused by name — never handed over as half a report.
-    const dictateReport = (raw: unknown): { request: string; kind: 'accepted' | 'partial' | 'final' | 'error'; text?: string; capped?: boolean; error?: string } | string => {
+    const dictateReport = (raw: unknown): { request: string; kind: 'accepted' | 'partial' | 'final' | 'preparing' | 'error'; text?: string; capped?: boolean; error?: string } | string => {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'dictateResult: the report is required';
       const r = raw as { request?: unknown; kind?: unknown; text?: unknown; capped?: unknown; error?: unknown };
       if (typeof r.request !== 'string' || !r.request) return 'dictateResult: the request id is required';
-      if (r.kind !== 'accepted' && r.kind !== 'partial' && r.kind !== 'final' && r.kind !== 'error') return 'dictateResult: kind must be accepted, partial, final or error';
+      if (r.kind !== 'accepted' && r.kind !== 'partial' && r.kind !== 'final' && r.kind !== 'preparing' && r.kind !== 'error') return 'dictateResult: kind must be accepted, partial, final, preparing or error';
       if ((r.kind === 'partial' || r.kind === 'final') && typeof r.text !== 'string') return 'dictateResult: a partial or final carries its text';
       if (r.text !== undefined && typeof r.text !== 'string') return 'dictateResult: text must be a string';
       if (r.capped !== undefined && typeof r.capped !== 'boolean') return 'dictateResult: capped must be true or false';
