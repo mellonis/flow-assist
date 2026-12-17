@@ -257,3 +257,121 @@ test('a wordless partial or final settles nothing — the wire check the artifac
   expect(broker.result(holder, { request, kind: 'accepted' })).toBe(true);
   expect(started).resolves.toEqual({ ok: true });
 });
+
+// A door the test can break and heal, for the pushes: a throw from deps.control is the
+// daemon's send failing under the broker's feet. The seat is declared, like withHolder.
+const withBreakableDoor = () => {
+  let broken = false;
+  const controls: Array<{ peer: FakePeer; ev: DictateControlEvent }> = [];
+  const partials: Array<{ peer: FakePeer; ev: DictatePartialEvent }> = [];
+  const broker = createDictateBroker({
+    control: (peer, ev) => {
+      if (broken) throw new Error('socket closed');
+      controls.push({ peer: peer as FakePeer, ev });
+    },
+    partial: (peer, ev) => partials.push({ peer: peer as FakePeer, ev }),
+    waitMs: 20,
+  });
+  const holder = fakePeer();
+  expect(broker.declare(holder)).toBe('held');
+  return { broker, controls, partials, holder, setBroken: (v: boolean) => { broken = v; } };
+};
+
+test('an auto-stop final with no pending stop ends the run, and the next stop says where the transcript went', async () => {
+  const { broker, controls, partials, holder } = withHolder();
+  const asker = fakePeer();
+
+  const started = broker.dictate(asker, 'start');
+  const runRequest = controls[0]!.ev.request;
+  expect(broker.result(holder, { request: runRequest, kind: 'accepted' })).toBe(true);
+  expect(await started).toEqual({ ok: true });
+
+  // The engine auto-stops and echoes the run's own id; no stop was ever asked. The
+  // report belongs to the live run: consumed, not a stray.
+  expect(broker.result(holder, { request: runRequest, kind: 'final', text: 'auto transcript' })).toBe(true);
+  expect(partials).toHaveLength(0);
+
+  // The transcript's fate is said, not silent: a stop for the gone run carries the note.
+  expect(await broker.dictate(asker, 'stop')).toEqual({ ok: false, error: 'nothing is recording — the engine already ended the run, and its final transcript went uncollected.' });
+
+  // The run is gone: a fresh start reaches the holder under a new request id.
+  const next = broker.dictate(asker, 'start');
+  expect(controls).toHaveLength(2);
+  expect(controls[1]!.ev.request).not.toBe(runRequest);
+  expect(broker.result(holder, { request: controls[1]!.ev.request, kind: 'accepted' })).toBe(true);
+  expect(await next).toEqual({ ok: true });
+});
+
+test('a throwing door unwinds the start it was about to serve and leaves the machine usable', async () => {
+  const { broker, controls, setBroken, holder } = withBreakableDoor();
+  const asker = fakePeer();
+
+  setBroken(true);
+  expect(await broker.dictate(asker, 'start')).toEqual({ ok: false, error: 'flow-assist-menubar could not be reached — socket closed.' });
+
+  // No stranded wait, no zombie run: the healed door carries the next start whole.
+  setBroken(false);
+  const next = broker.dictate(asker, 'start');
+  expect(controls).toHaveLength(1);
+  expect(broker.result(holder, { request: controls[0]!.ev.request, kind: 'accepted' })).toBe(true);
+  expect(await next).toEqual({ ok: true });
+});
+
+test('a throwing door unwinds the stop it was about to serve, and the run stays for a later cancel', async () => {
+  const { broker, controls, setBroken, holder } = withBreakableDoor();
+  const asker = fakePeer();
+
+  const started = broker.dictate(asker, 'start');
+  expect(broker.result(holder, { request: controls[0]!.ev.request, kind: 'accepted' })).toBe(true);
+  expect(await started).toEqual({ ok: true });
+
+  setBroken(true);
+  expect(await broker.dictate(asker, 'stop')).toEqual({ ok: false, error: 'flow-assist-menubar could not be reached — socket closed.' });
+
+  // The holder never heard the stop, so the run stands: the healed door carries the
+  // cancel that ends it.
+  setBroken(false);
+  expect(await broker.dictate(asker, 'cancel')).toEqual({ ok: true });
+  expect(controls[1]!.ev).toMatchObject({ type: 'dictateControl', action: 'cancel' });
+});
+
+test('a throwing door turns the cancel\'s own answer into the readable refusal, run discarded', async () => {
+  const { broker, controls, setBroken, holder } = withBreakableDoor();
+  const asker = fakePeer();
+
+  const started = broker.dictate(asker, 'start');
+  expect(broker.result(holder, { request: controls[0]!.ev.request, kind: 'accepted' })).toBe(true);
+  expect(await started).toEqual({ ok: true });
+
+  setBroken(true);
+  expect(await broker.dictate(asker, 'cancel')).toEqual({ ok: false, error: 'flow-assist-menubar could not be reached — socket closed.' });
+
+  // The run went with the discard either way: the healed door carries a fresh start.
+  setBroken(false);
+  const next = broker.dictate(asker, 'start');
+  expect(controls).toHaveLength(2);
+  expect(broker.result(holder, { request: controls[1]!.ev.request, kind: 'accepted' })).toBe(true);
+  expect(await next).toEqual({ ok: true });
+});
+
+test('a throwing door under release lets no escape out, ends the run, and drops the pending stop', async () => {
+  const { broker, controls, setBroken, holder } = withBreakableDoor();
+  const asker = fakePeer();
+
+  const started = broker.dictate(asker, 'start');
+  expect(broker.result(holder, { request: controls[0]!.ev.request, kind: 'accepted' })).toBe(true);
+  const stopped = broker.dictate(asker, 'stop');
+
+  setBroken(true);
+  expect(() => broker.release(asker)).not.toThrow();
+  expect(await stopped).toEqual({ ok: false, error: 'dictation cancelled — the client that asked left.' });
+
+  // The run went with the asker whatever the door did: the healed door carries a
+  // fresh start. (The landed pushes are start, stop, and the fresh start — the
+  // release's cancel push is the one that never made it out.)
+  setBroken(false);
+  const next = broker.dictate(asker, 'start');
+  expect(controls).toHaveLength(3);
+  expect(broker.result(holder, { request: controls[2]!.ev.request, kind: 'accepted' })).toBe(true);
+  expect(await next).toEqual({ ok: true });
+});

@@ -77,12 +77,19 @@ const NO_ANSWER = 'flow-assist-menubar did not answer in time.';
 const CANCELLED = 'dictation cancelled.';
 const ASKER_LEFT = 'dictation cancelled — the client that asked left.';
 const NOTHING_RECORDING = 'nothing is recording.';
+// The stop for a run the engine already ended on its own, whose transcript no stop
+// claimed: the base refusal plus where the transcript went.
+const NOTHING_RECORDING_UNCOLLECTED = 'nothing is recording — the engine already ended the run, and its final transcript went uncollected.';
 const WORDLESS_ERROR = 'the dictation engine reported an error.';
 
 export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
   const waits = new Map<string, Waiting>();
   let holder: DictatePeer | null = null;
   let run: Run | null = null;
+  // The last run ended by the engine's own final with nobody waiting for its
+  // transcript; it makes the next stop for the gone run say so. Cleared when a fresh
+  // run starts.
+  let endedUncollected = false;
   let seq = 0;
   const bound = deps.waitMs ?? DICTATE_FINAL_MS;
 
@@ -129,6 +136,10 @@ export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
   const finalAnswer = (text: string, capped?: boolean): DictateAnswer =>
     capped === undefined ? { ok: true, text } : { ok: true, text, capped };
 
+  // The words for a push the daemon's door refused to carry, in the screen-broker's
+  // manner: the reason is the throw's own.
+  const notReached = (e: unknown) => `flow-assist-menubar could not be reached — ${e instanceof Error ? e.message : String(e)}.`;
+
   return {
     declare: (peer) => {
       if (holder === null || peer === holder) {
@@ -157,8 +168,13 @@ export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
       dropWaitsOf(peer, { ok: false, error: ASKER_LEFT });
       const h = holder;
       if (run && run.owner === peer && h) {
-        deps.control(h, { type: 'dictateControl', request: run.request, action: 'cancel' });
+        const request = run.request;
+        // The run ends with its owner whatever the push does; nothing waits under
+        // this push, so a broken door strands nothing.
         run = null;
+        try {
+          deps.control(h, { type: 'dictateControl', request, action: 'cancel' });
+        } catch { /* the holder could not be told — the run is over regardless */ }
       }
     },
 
@@ -171,17 +187,46 @@ export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
         run = { request, owner: peer };
         // The language rides the control event only when the daemon holds one; the key
         // is left out whole, never present-and-undefined.
-        deps.control(h, language === undefined
-          ? { type: 'dictateControl', request, action: 'start' }
-          : { type: 'dictateControl', request, action: 'start', language });
+        try {
+          deps.control(h, language === undefined
+            ? { type: 'dictateControl', request, action: 'start' }
+            : { type: 'dictateControl', request, action: 'start', language });
+        } catch (e) {
+          // A broken door unwinds the ask it was about to serve — the wait, the run,
+          // and the caller's promise, which reads a refusal instead of hanging.
+          const answer: DictateAnswer = { ok: false, error: notReached(e) };
+          const stranded = waits.get(request);
+          if (stranded) {
+            clearTimeout(stranded.timer);
+            waits.delete(request);
+            stranded.resolve(answer);
+          }
+          run = null;
+          return promise;
+        }
+        // A fresh run leaves the last engine-ended run's uncollected note behind.
+        endedUncollected = false;
         return promise;
       }
       if (action === 'stop') {
         const h = holder;
         if (!h) return Promise.resolve({ ok: false, error: NO_HOLDER });
-        if (!run) return Promise.resolve({ ok: false, error: NOTHING_RECORDING });
+        if (!run) return Promise.resolve({ ok: false, error: endedUncollected ? NOTHING_RECORDING_UNCOLLECTED : NOTHING_RECORDING });
         const { request, promise } = wait(peer, 'stop');
-        deps.control(h, { type: 'dictateControl', request, action: 'stop' });
+        try {
+          deps.control(h, { type: 'dictateControl', request, action: 'stop' });
+        } catch (e) {
+          // A broken door unwinds the wait and answers the caller; the run stays —
+          // the holder never heard the stop, so it may still be recording.
+          const answer: DictateAnswer = { ok: false, error: notReached(e) };
+          const stranded = waits.get(request);
+          if (stranded) {
+            clearTimeout(stranded.timer);
+            waits.delete(request);
+            stranded.resolve(answer);
+          }
+          return promise;
+        }
         return promise;
       }
       // cancel: the asker's own discard. Its pending asks settle at once (nothing
@@ -189,8 +234,16 @@ export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
       dropWaitsOf(peer, { ok: false, error: CANCELLED });
       const h = holder;
       if (run && run.owner === peer && h) {
-        deps.control(h, { type: 'dictateControl', request: run.request, action: 'cancel' });
+        const request = run.request;
         run = null;
+        try {
+          deps.control(h, { type: 'dictateControl', request, action: 'cancel' });
+          return Promise.resolve({ ok: true });
+        } catch (e) {
+          // The run is discarded on this side either way; the caller still reads why
+          // the holder may not have heard it.
+          return Promise.resolve({ ok: false, error: notReached(e) });
+        }
       }
       return Promise.resolve({ ok: true });
     },
@@ -231,6 +284,12 @@ export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
       if (waiting && waiting.action === 'stop') {
         done = settle(body.request, finalAnswer(body.text, body.capped));
       }
+      // With no stop to settle — the engine auto-stopped and echoed the run's own id —
+      // the transcript has no taker, but the report still belongs to the live run it
+      // names: it is consumed (`true`), and the run still ends, so a later start is not
+      // refused for a recording that is over. The next stop for the gone run says where
+      // the transcript went instead of a bare "nothing is recording".
+      let uncollected = false;
       if (!done && run && run.request === body.request) {
         for (const [request, pending] of waits) {
           if (pending.action !== 'stop') continue;
@@ -240,10 +299,14 @@ export function createDictateBroker(deps: DictateBrokerDeps): DictateBroker {
           done = true;
           break;
         }
+        uncollected = !done;
       }
       // The transcript is the end of the recording, whoever asked for the stop.
-      if (done) run = null;
-      return done;
+      if (done || uncollected) {
+        run = null;
+        endedUncollected = uncollected;
+      }
+      return done || uncollected;
     },
   };
 }
