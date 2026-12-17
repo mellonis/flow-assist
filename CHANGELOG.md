@@ -5,6 +5,10 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
+- Nothing yet.
+
+## 0.2.0 — 2026-12-17
+
 - **Model endpoints are named providers: `ai.providers`.** An endpoint is now a record
   under `ai.providers.<id>` — its `wire` (`openai` or `anthropic`), `baseUrl`, the
   `tokenEnv` its token is read from, a `base` its models inherit from, and a `models`
@@ -2568,6 +2572,12 @@ What each version of flow-assist brought, newest first. The version is the one i
   cut at 200 characters, in the toast and the model's `close` result alike (the daemon
   carries it as the reply's `said`). The marks are the conversation's own: a session
   saved and reopened shows the child unmarked again.
+
+- **The packages ride the registry in order.** `@flow-assist/plugin-ui@0.2.0`
+  publishes first, `@flow-assist/remote@0.2.0` second — remote pins the
+  vocabulary package by its exact version, so the vocabulary is on npm before
+  the package that names it. The GitHub release carries the four
+  cross-compiled binaries and the bundled plugins' tarballs.
 
 ## 0.1.0 — 2026-09-22
 
