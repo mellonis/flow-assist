@@ -107,7 +107,7 @@ export function uniqueLabel(base: string, taken: readonly string[]): string {
 // listing prints, when a number read the way `tell` reads one names this child and no
 // other, else the node key — the one target that is never ambiguous.
 export function failedLabelRefusal(running: readonly RunningChild[], base: string): string | null {
-  const child = running.find((c) => !!c.failed && c.label === base);
+  const child = running.find((c) => !!c.failed && labelOverBase(c.label, base));
   if (!child) return null;
   const refusal = (target: string): string =>
     `«${base}» holds a failed child — tell ${target} continue to resume, or close it first`;
@@ -127,6 +127,12 @@ export function failedLabelRefusal(running: readonly RunningChild[], base: strin
   }
   return refusal(child.key);
 }
+
+// Whether a failed child's label is one a start's base cut covers: the base itself, or
+// the base with `uniqueLabel`'s `-N` suffix — the label an earlier collision left, whose
+// base a fresh brief still cuts to.
+const labelOverBase = (label: string, base: string): boolean =>
+  label === base || (label.startsWith(`${base}-`) && /^-\d+$/.test(label.slice(base.length)));
 
 // The running children that carry a label, in listing order, and which of them a listed
 // number means: the k-th one, where k counts how many rows before it in `listed` carry the

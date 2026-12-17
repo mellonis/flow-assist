@@ -553,11 +553,15 @@
   session its id, its lock and a journal with a start line, and the save timer writes the
   state file beside it, so the journal is never one the sweep finds with no state file. The
   label is cut from the prompt's first three words, lower-case and hyphenated, and made
-  unique among the live children (`-2`, `-3`) — except that a live failed child holding
-  the label this start would take refuses the start instead of suffixing
-  (`failedLabelRefusal`, on both start paths, the prompt form and `@<agent>`:
-  `«<label>» holds a failed child — tell <target> continue to resume, or close it
-  first` — the same brief re-run is what `tell` resumes, and `<target>` is one `tell`
+  unique among the live children (`-2`, `-3`) — except that a live failed child whose
+  label the base cut covers refuses the start instead of suffixing (`failedLabelRefusal`,
+  on both start paths, the prompt form and `@<agent>`: the base itself, or the base with
+  `uniqueLabel`'s `-N` suffix on the failed child's label — the label an earlier
+  collision left, whose base a fresh brief still cuts to — the first failed child in
+  listing order answering): `«<base>» holds a failed child — tell <target> continue to
+  resume, or close it first`, the first clause quoting the base the person's brief cut
+  to and `<target>` naming the child's actual label. The same brief re-run is what `tell`
+  resumes, and `<target>` is one `tell`
   resolves: the failed child's label when exactly one live child carries it (a hidden
   resting twin counts — `tell` reads a label against the live children), else the row
   number the current listing prints, when a number read the way `tell` reads one names

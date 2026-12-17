@@ -178,6 +178,24 @@ test('the refusal\'s target is one `tell` resolves: a hidden resting twin counts
   expect(tellTargetIndex([hidden, failed], '1', ['review'])).toEqual({ at: 0 }); // the resting twin, not the failed one
 });
 
+test('the refusal reads the base cut with its unique suffix: a failed x-2 refuses a start cutting to x', () => {
+  // The label an earlier collision left (x-2) is one a fresh brief's base still cuts to:
+  // the start would take x and suffix -3 over the failed child's head.
+  const suffixed = running('x-2', { key: 'k1', status: 'idle' as const, startedAt: null, failed: true });
+  const refusal = failedLabelRefusal([suffixed], 'x');
+  expect(refusal).toContain('«x» holds a failed child');
+  expect(refusal).toContain('tell x-2 continue'); // the child's ACTUAL label
+  // A start whose base is another word suffixes normally: no failed child holds y or y-2.
+  expect(failedLabelRefusal([suffixed], 'y')).toBeNull();
+  // A label that only shares the prefix is its own label, never the base's.
+  expect(failedLabelRefusal([running('x-2-extra', { key: 'k2', status: 'idle' as const, startedAt: null, failed: true })], 'x')).toBeNull();
+  // Several failed children over the base: the first in listing order answers.
+  const second = running('x-3', { key: 'k3', status: 'idle' as const, startedAt: null, failed: true });
+  expect(failedLabelRefusal([second, suffixed], 'x')).toContain('tell x-3 continue');
+  // A non-failed child of a suffixed label keeps the suffixing: no refusal.
+  expect(failedLabelRefusal([running('x-2', { key: 'k4', status: 'idle' as const, startedAt: null, resting: true })], 'x')).toBeNull();
+});
+
 test('list all shows every row and no summary line', () => {
   const text = subagentListing(
     [running('w', { startedAt: 0 }), { key: 'kr', label: 'rester', kind: 'subagent' as const, status: 'idle' as const, startedAt: null, until: null, resting: true, answered: true }],
