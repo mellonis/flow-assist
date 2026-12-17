@@ -231,6 +231,12 @@ assistant may set or save".
   it as `instructions`.
 - **Reading the web** (`web_fetch`): `web.allowlist`, `web.maxBytes` and
   `web.timeoutMs` — see [safety.md](safety.md), "Reading the web".
+- **Dictation** (`ctrl+l` in the chat — see [usage.md](usage.md), "Dictation"):
+  `dictate.language` (`en`, `ru`, …) is the language the menubar's engine listens in —
+  unset, it auto-detects. The daemon injects it at each start, so the key is the
+  daemon's: `flow-assist config set dictate.language en` from a shell (the `:` line
+  refuses it). The dictate key is a binding, `keys.dictate` — `config set
+  keys.dictate <key>` moves it.
 
 ## Models and roles
 

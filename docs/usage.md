@@ -1236,6 +1236,41 @@ same limits; the chat shows one `▣ shot.png · 400×300` row per image under t
 never the image, and nothing the assistant reads can make the host open a file or a
 URL as an image. A model that cannot take images: `config set ai.images.enabled false`.
 
+## Dictation
+
+**Speak into the field.** Ctrl+L (`config set keys.dictate <key>` moves it) takes up the
+microphone. The transcription is not the chat's own work: it runs on flow-assist-menubar,
+the macOS menu-bar app that connects to the daemon — it owns the microphone and
+transcribes locally (WhisperKit), so the audio never leaves the machine, and the
+menubar's icon shows `●` while the mic is hot. Without the menubar connected, the key
+says so in the field's place: `flow-assist-menubar is not connected — dictation runs on
+the menu bar app.`
+
+While a run is live the chat holds every key, and the status strip above the field says
+what the microphone does: `● rec 0:07 · ⏎ stop · esc cancel` while the recording runs,
+`… transcribing · esc cancel` during the final pass. What you say lands in the field as
+you go — the live partial refreshes a span of the text in place and never touches what
+you had typed around it. The dictate key again, or ⏎ (it sends nothing while a run is
+live), stops the recording and hands it to its final pass; the transcript then snaps the
+span to the whole answer — field text like any you typed, yours to edit and to send.
+Nothing reaches the assistant by itself. Esc cancels: the partial's text leaves the field
+and nothing was kept. Every other key is swallowed while the microphone holds the
+keyboard.
+
+A run that cannot go on says so, dim, in the field's place, and the next press of the
+key starts fresh: the microphone was refused; nothing worth transcribing was said; the
+recording ran past two minutes — the menubar stops itself there and the transcript still
+comes back, with the note that it was cut; the connection to the menubar dropped
+(`the dictation connection dropped — nothing was kept.`). A stop the menubar never
+answers is given up on after a minute and named instead of waiting forever. And the very
+first dictation on a fresh install finds the model bundle still downloading: the start
+answers `◌ preparing model…`, records nothing, and the note stands until you press the
+key again — which starts the run that was waiting for.
+
+The language it listens for is auto-detected; `dictate.language` (`en`, `ru`, …) pins one
+(docs/config.md). It is the daemon's key — set it with `flow-assist config set
+dictate.language en`.
+
 ## Bulky content
 
 Bulky things — an image, a `!command`'s output, a large tool result — are sent to the

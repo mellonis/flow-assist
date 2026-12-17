@@ -5,7 +5,34 @@ What each version of flow-assist brought, newest first. The version is the one i
 
 ## Unreleased
 
-- Nothing yet.
+- **Ctrl+L dictates into the field.** The key takes up the microphone, and the words you
+  speak land in the field as you go — the live partial refreshes a span of your text in
+  place, never touching what you had typed around it. `● rec 0:07` on the status strip
+  turns to `… transcribing` while the final pass runs; the same key, or ⏎, stops the
+  recording and snaps the span to the transcript — editable field text, never sent by
+  itself. Esc cancels and takes the partial's text back out; every other key is swallowed
+  while the microphone holds the keyboard.
+
+- **The transcription engine is flow-assist-menubar, and it stays on the machine.** The
+  menu-bar app holds the microphone and transcribes locally (WhisperKit); its icon shows
+  `●` while the mic is hot. Without the menubar connected, the key answers in the field's
+  place: `flow-assist-menubar is not connected — dictation runs on the menu bar app.`
+  Every failure names itself there, dim — a refused microphone, nothing said, a
+  transcript cut at the two-minute cap (the menubar stops itself there and the transcript
+  still comes back), a connection that dropped — and a stop the menubar never answers is
+  given up on after a minute and named instead of waiting forever.
+
+- **`dictate.language` pins the language dictation listens in.** Auto-detected when
+  unset (`en`, `ru`, …); the daemon injects it at each start. The key is the daemon's —
+  set it with `flow-assist config set dictate.language en`, never `:config set`.
+
+- **`keys.dictate` moves the dictate key.** `config set keys.dictate <key>`, and every
+  hint that names it follows the binding.
+
+- **A cold model says so, and the key retries.** The first dictation on a fresh install,
+  while the menubar is still downloading its model bundle, answers `◌ preparing model…`
+  and records nothing; the note stands in the field's place until the next press of the
+  key — which starts the run that was waiting for.
 
 ## 0.2.0 — 2026-12-17
 
