@@ -557,9 +557,11 @@
   the label this start would take refuses the start instead of suffixing
   (`failedLabelRefusal`, on both start paths, the prompt form and `@<agent>`:
   `«<label>» holds a failed child — tell <target> continue to resume, or close it
-  first` — the same brief re-run is what `tell` resumes, and the target names the child
-  the way the listing does, its label when that answers to one listed row, the row's
-  number when more than one live child carries it). `--with-context` hands `conv.summary` and
+  first` — the same brief re-run is what `tell` resumes, and `<target>` is one `tell`
+  resolves: the failed child's label when exactly one live child carries it (a hidden
+  resting twin counts — `tell` reads a label against the live children), else the row
+  number the current listing prints, when a number read the way `tell` reads one names
+  that child, else the node key). `--with-context` hands `conv.summary` and
   nothing else — with none, nothing starts and the line says a `/compact` makes one;
   `--auto` sets the child's own auto mode to `all` (`setAutoMode`) on the child
   `scheduleChild` returns, before the schedule's timer lets its first turn go —

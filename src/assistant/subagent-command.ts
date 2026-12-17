@@ -101,16 +101,31 @@ export function uniqueLabel(base: string, taken: readonly string[]): string {
 
 // The refusal a start gets when a live failed child holds the label it would take: the
 // same brief re-run as a duplicate is what `tell` resumes instead. null when none does —
-// every other collision keeps `uniqueLabel`'s suffixing. The target names the child the
-// way the listing does: its label when that answers to one listed row, the row's number
-// when more than one live child carries it (a label `tell` cannot resolve alone).
+// every other collision keeps `uniqueLabel`'s suffixing. The target is one `tell`
+// resolves: the label when exactly one LIVE child carries it (a hidden resting twin
+// counts — `tell` reads a label against the live children), else the number the current
+// listing prints, when a number read the way `tell` reads one names this child and no
+// other, else the node key — the one target that is never ambiguous.
 export function failedLabelRefusal(running: readonly RunningChild[], base: string): string | null {
   const child = running.find((c) => !!c.failed && c.label === base);
   if (!child) return null;
+  const refusal = (target: string): string =>
+    `«${base}» holds a failed child — tell ${target} continue to resume, or close it first`;
+  const lower = child.label.toLowerCase();
+  const same = (c: RunningChild): boolean => c.label.toLowerCase() === lower;
+  if (running.filter(same).length === 1) return refusal(child.label);
+  // The failed child is always a listed row (a failed one never rests), and its row's
+  // number names it only when the k-th live child of the label — k the same-labelled
+  // rows the listing prints ahead of it — is this one: how `tellTargetIndex` reads a
+  // number.
   const listed = listedChildren(running);
-  const same = listed.filter((c) => c.label.toLowerCase() === child.label.toLowerCase());
-  const target = same.length === 1 ? child.label : String(Math.max(1, listed.indexOf(child) + 1));
-  return `«${base}» holds a failed child — tell ${target} continue to resume, or close it first`;
+  const at = listed.indexOf(child);
+  if (at >= 0) {
+    const k = listed.slice(0, at).filter(same).length;
+    const hits = running.flatMap((c, i) => (same(c) ? [i] : []));
+    if (hits[k] === running.indexOf(child)) return refusal(String(at + 1));
+  }
+  return refusal(child.key);
 }
 
 // The running children that carry a label, in listing order, and which of them a listed

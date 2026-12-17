@@ -160,6 +160,24 @@ test('the refusal names the target the listing shows: the label, or the row\'s n
   expect(failedLabelRefusal([worker, one, other], 'review')).toContain('tell 2 continue');
 });
 
+test('the refusal\'s target is one `tell` resolves: a hidden resting twin counts in the ambiguity', () => {
+  // A hidden resting child carries the failed child's label: `tell` reads a label against
+  // the LIVE children (a resting one included), so the label would name two and the
+  // refusal must not say it — the number the current listing prints does name the child.
+  const failed = running('review', { key: 'k1', status: 'idle' as const, startedAt: null, failed: true });
+  const hidden = running('review', { key: 'k2', status: 'idle' as const, startedAt: null, resting: true });
+  const refusal = failedLabelRefusal([failed, hidden], 'review');
+  expect(refusal).toContain('tell 1 continue');
+  // The target the refusal names is one `tell` resolves, to the FAILED child.
+  expect(tellTargetIndex([failed, hidden], '1', ['review'])).toEqual({ at: 0 });
+  // A hidden twin AHEAD of the failed child takes the number's row: neither the label nor
+  // a number names the failed child, so the refusal names the node key — the one target
+  // that is never ambiguous.
+  const keyed = failedLabelRefusal([hidden, failed], 'review');
+  expect(keyed).toContain('tell k1 continue');
+  expect(tellTargetIndex([hidden, failed], '1', ['review'])).toEqual({ at: 0 }); // the resting twin, not the failed one
+});
+
 test('list all shows every row and no summary line', () => {
   const text = subagentListing(
     [running('w', { startedAt: 0 }), { key: 'kr', label: 'rester', kind: 'subagent' as const, status: 'idle' as const, startedAt: null, until: null, resting: true, answered: true }],
