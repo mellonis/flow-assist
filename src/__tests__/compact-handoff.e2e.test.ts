@@ -221,7 +221,14 @@ test('an open promise survives the fold', async () => {
   await back.press('F');
   await back.type('/resume 1');
   await back.press('return');
-  await settle(6);
+  // The resumed session's own last row is the settled shape the asserts read: a
+  // fixed settle is a sleep a slow load could outrun (the same rule the save waits by).
+  const backFrame = (): string => (back as { backend: { lastFrame?: string } }).backend.lastFrame ?? '';
+  await settleUntil(
+    () => backFrame().includes('The next answer.'),
+    { ms: 3000 },
+    'the resumed session draws its transcript',
+  );
   await ask(back, 'after the restart');
   const restored = system(after, 0);
   expect(restored).toContain('Unassigned promises — each needs a task or a decision:');
