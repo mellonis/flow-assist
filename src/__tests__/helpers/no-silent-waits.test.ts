@@ -279,6 +279,7 @@ const SLEEP_DEBT: Record<string, { sleeps: number; why: string }> = {
   'src/runtime/__tests__/screens.test.ts': { sleeps: 3, why: 'the screen settles — asserts after' },
   'src/runtime/__tests__/work-owner.test.ts': { sleeps: 4, why: 'the owner settles — asserts after' },
   'src/server/__tests__/client.test.ts': { sleeps: 2, why: 'the client settle — asserts after' },
+  'src/server/__tests__/client-dictate.test.ts': { sleeps: 1, why: 'the client settle — asserts after' },
   'src/server/__tests__/local.test.ts': { sleeps: 1, why: "the watch draw-budget's yield poll — gives up into its own held! assert, never green" },
   'src/server/__tests__/pipeline-live.test.ts': { sleeps: 2, why: "the daemon's runs poll (a verb per read) and one settle — the asserts after are the ends" },
   'src/views/__tests__/modals.test.ts': { sleeps: 4, why: 'the box-measure redraw yield polls ("let that render run first") — the asserts after are the ends' },
