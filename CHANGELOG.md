@@ -11,7 +11,10 @@ What each version of flow-assist brought, newest first. The version is the one i
   turns to `… transcribing` while the final pass runs; the same key, or ⏎, stops the
   recording and snaps the span to the transcript — editable field text, never sent by
   itself. Esc cancels and takes the partial's text back out; every other key is swallowed
-  while the microphone holds the keyboard.
+  while the microphone holds the keyboard. A conversation switch that lands under a live
+  run ends it: the microphone is told to drop the recording, and the session you land on
+  opens on its own draft byte for byte — the span belonged to the field the run spoke
+  into, never to the draft that followed.
 
 - **The transcription engine is flow-assist-menubar, and it stays on the machine.** The
   menu-bar app holds the microphone and transcribes locally (WhisperKit); its icon shows

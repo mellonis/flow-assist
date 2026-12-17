@@ -6,7 +6,11 @@
 // touching the text around it; the final snaps the span to the answer's text;
 // the person's cancel removes the span, and so does every failure — a partial
 // is display only and is never kept once its span is gone, and the note says
-// why. The module is not the network: a `key` emits nothing, and the
+// why. A conversation switch abandons the run instead: the phase settles to
+// idle and the field is left alone, every byte where it lies — the span
+// belonged to the field the run spoke into, and by the time the switch lands
+// that field may already be another conversation's draft, so no splice here
+// can be trusted. The module is not the network: a `key` emits nothing, and the
 // component decides which `client.dictate` action to call.
 
 export type DictationPhase = 'idle' | 'recording' | 'final';
@@ -21,6 +25,7 @@ export interface DictationState {
 export type DictationEvent =
   | { t: 'key'; now: number } // the dictate key or Enter while recording
   | { t: 'cancelKey'; input: string } // Esc — the field's text rides along for the removal
+  | { t: 'abandon' } // the conversation switched — the run ends, the field is left alone
   | { t: 'started' }
   | { t: 'startRefused'; error: string }
   | { t: 'partial'; text: string; input: string; cursor: number }
@@ -120,6 +125,10 @@ export function reduceDictation(s: DictationState, ev: DictationEvent): Dictatio
         // only arms the status line's clock and clears the last note — it
         // renders in the field's place until the next key.
         return { state: { phase: 'idle', startedAt: ev.now, span: undefined, note: undefined } };
+      case 'abandon':
+        // Identity: there is no run to end, and a note a refusal left standing
+        // is not a switch's to clear.
+        return { state: s };
       case 'started':
         return { state: { phase: 'recording', startedAt: s.startedAt, span: undefined, note: undefined } };
       case 'startRefused':
@@ -138,6 +147,11 @@ export function reduceDictation(s: DictationState, ev: DictationEvent): Dictatio
         // The stop ask: the component calls client.dictate('stop') and the
         // final pass waits — the span stays owned until the answer snaps it.
         return { state: { phase: 'final', startedAt: undefined, span: s.span, note: s.note } };
+      case 'abandon':
+        // The conversation switch: the run ends and the field is not touched —
+        // no splice, no cursor move, the span's bytes stay where the field has
+        // them.
+        return settled(undefined);
       case 'partial':
         return partialStep(s, ev);
       case 'final':
@@ -157,6 +171,10 @@ export function reduceDictation(s: DictationState, ev: DictationEvent): Dictatio
   switch (ev.t) {
     case 'final':
       return finalStep(s, ev, ev.capped === true);
+    case 'abandon':
+      // The conversation switch: the run ends and the field is not touched —
+      // the same field-less settle the recording phase gives it.
+      return settled(undefined);
     case 'cancelKey':
       return releaseStep(s, ev.input, undefined);
     case 'failed':

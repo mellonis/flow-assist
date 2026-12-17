@@ -177,6 +177,33 @@ test('cancelKey with no span moves nothing but still settles the run', () => {
   expect(step.state.span).toBeUndefined();
 });
 
+test('abandon settles a live run to idle and moves no text — recording and the wait alike', () => {
+  // The conversation switch's event: the run is over and the field is left
+  // alone — no splice, no cursor. The span's bytes stay wherever the field has
+  // them, whoever's draft that now is.
+  const waiting = reduceDictation(rec({ start: 7, end: 12 }), { t: 'key', now: 2_000 }).state;
+  for (const s of [rec({ start: 7, end: 12 }), waiting]) {
+    const step = reduceDictation(s, { t: 'abandon' });
+    expect(step.state.phase).toBe('idle');
+    expect(step.state.span).toBeUndefined();
+    expect(step.state.startedAt).toBeUndefined();
+    expect(step.state.note).toBeUndefined();
+    expect(step.input).toBeUndefined();
+    expect(step.cursor).toBeUndefined();
+  }
+});
+
+test('abandon in idle is identity — a standing note is not a switch\'s to clear', () => {
+  const noted: DictationState = {
+    ...idle,
+    note: 'flow-assist-menubar is not connected — dictation runs on the menu bar app.',
+  };
+  const step = reduceDictation(noted, { t: 'abandon' });
+  expect(step.state).toBe(noted);
+  expect(step.input).toBeUndefined();
+  expect(step.cursor).toBeUndefined();
+});
+
 test('failed tears the run down, discards the transcribed span, and says why', () => {
   const step = reduceDictation(rec({ start: 7, end: 12 }), {
     t: 'failed',

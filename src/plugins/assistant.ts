@@ -1269,6 +1269,22 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
               }
             }, thrown);
           };
+          // A conversation switch under a live run ends the run: the reducer's
+          // `abandon` settles the phase to idle and touches no field text. The
+          // event carries no field text on purpose — the span belonged to the
+          // field the run spoke into, and by the time the switch lands that
+          // field may already be another conversation's draft, so a release
+          // splice here could only cut bytes out of a draft the run never
+          // dictated into. The holder is asked to drop the recording (the
+          // cancel's answer settles nothing), and the stop leg — the run's own
+          // wait — goes with the run, so a final that never comes cannot speak
+          // over the conversation that followed.
+          const dictAbandon = (): void => {
+            if (dictRef.current.phase === 'idle') return;
+            dictClearStopLeg();
+            dictEvent({ t: 'abandon' });
+            dictAsk('cancel');
+          };
           // The seconds the status line says (`● rec m:ss`) move while a run is live,
           // whoever holds the keyboard — one tick a second, unref'd, the panel tick's
           // pattern: the state tick re-renders the chat, the notify re-lays the strip.
@@ -2827,6 +2843,11 @@ export function buildAssistantPlugin({ renders, config, make }: BuildAssistantPa
           // once), and the brain's on-screen pointer follows.
           const adopt = (id: string) => {
             endWatch();
+            // A run that is still live spoke into the conversation left: it ends
+            // here, before the handle below puts another conversation's field in
+            // its place (`dictAbandon`; a straggling partial settles nothing in
+            // idle).
+            dictAbandon();
             convRef.current?.dispose();
             const next = new ChatTarget(client, id);
             convRef.current = next;

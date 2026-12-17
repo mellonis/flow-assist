@@ -1,6 +1,7 @@
 // Dictation in the chat: the key that takes the microphone up, the note a refused start
 // leaves in the field's place, and the run path — the live partial as a field span, the
-// status line's recording clock, the swallowed keyboard, the final snap, the cancel.
+// status line's recording clock, the swallowed keyboard, the final snap, the cancel,
+// and the conversation switch that abandons a run without touching the new draft.
 // The note path is pinned on the in-process brain, whose dictation door refuses at once
 // (`LocalBrainClient.dictate`) — the note the person reads on a machine with no menubar
 // app. The run path rides `bootApp`'s `brainClient` seam: a door the test answers, so
@@ -8,7 +9,7 @@
 // module-level pins the wire, the broker, the daemon, the client and the reducer hold
 // in their own tests.
 import { afterEach, expect, test } from 'bun:test';
-import { ScriptedModel, bootApp, settle } from './helpers/scripted';
+import { ScriptedModel, bootApp, settle, settleUntil } from './helpers/scripted';
 import type { BrainClient, BrainEvent, DictateAnswer } from '../server/protocol';
 
 import { nativeFetch } from './helpers/test-setup.ts';
@@ -17,6 +18,9 @@ afterEach(() => { globalThis.fetch = realFetch; });
 
 type Ui = Awaited<ReturnType<typeof bootApp>>;
 const frame = (ui: Ui) => ui.backend.lastFrame;
+// The field's own row: the last `❯ ` row the frame draws (queue-mid-turn's helper) —
+// the transcript's person rows stand above it.
+const fieldRow = (f: string) => f.split('\n').filter((r) => r.includes('❯ ')).at(-1) ?? '';
 // The in-process door's refusal, verbatim (src/server/local.ts) — the note's text.
 const REFUSAL = 'dictation runs with the daemon — no menubar is reachable from an in-process brain.';
 
@@ -25,7 +29,7 @@ const REFUSAL = 'dictation runs with the daemon — no menubar is reachable from
 // and `dictatePartial` events are pushed the way the daemon's broker fans them — to
 // the peer that asked, whole on every push. Everything else (draws, snapshots, the
 // App's toasts) rides the real client untouched.
-const dictationDoor = (shove: { push: ((text: string) => void) | null }, startAnswers: DictateAnswer[] = [{ ok: true }]) => (local: BrainClient): BrainClient => {
+const dictationDoor = (shove: { push: ((text: string) => void) | null }, startAnswers: DictateAnswer[] = [{ ok: true }], ops?: string[]) => (local: BrainClient): BrainClient => {
   const listeners = new Set<(ev: BrainEvent) => void>();
   const fake = Object.create(local) as BrainClient;
   (fake as unknown as Record<string, unknown>).events = (fn: (ev: BrainEvent) => void) => {
@@ -35,12 +39,33 @@ const dictationDoor = (shove: { push: ((text: string) => void) | null }, startAn
   };
   let nth = 0;
   (fake as unknown as Record<string, unknown>).dictate = async (action: 'start' | 'stop' | 'cancel'): Promise<DictateAnswer> => {
+    ops?.push(action);
     if (action === 'start') return startAnswers[Math.min(nth++, startAnswers.length - 1)]!;
     return action === 'stop' ? { ok: true, text: 'spoken words' } : { ok: true };
   };
   shove.push = (text: string) => { for (const fn of [...listeners]) fn({ type: 'dictatePartial', request: 'r1', text }); };
   return fake;
 };
+
+// A door whose answer to `openSession` waits for the test: the request is made the
+// moment it is asked (the switch is in flight) and the brain's real reply lands only
+// when the gate resolves — the window a dictation run can go live in. Everything else
+// passes through untouched (queue-mid-turn.e2e's gatedVerb, shaped for this file's
+// wrapped door).
+const gatedOpenSession = (gate: Promise<void>) => (local: BrainClient): BrainClient =>
+  new Proxy(local, {
+    get(target, prop) {
+      if (prop === 'openSession') {
+        return async (...args: unknown[]) => {
+          await gate;
+          const call = target[prop as keyof BrainClient] as unknown as (...a: unknown[]) => Promise<unknown>;
+          return Reflect.apply(call, target, args);
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
 
 test('ctrl+l with no menubar says why in the field\'s place and leaves the field its keys', async () => {
   const ui = await bootApp(new ScriptedModel(), 110, 30);
@@ -172,5 +197,76 @@ test('while the microphone holds the keyboard every other key is swallowed, and 
   // The field keeps its keys after the cancel.
   await ui.type('done');
   expect(frame(ui)).toContain('❯ say: done');
+  ui.app.unmount();
+});
+
+// ── The conversation switch under a live run. The chat holds every key while the
+// microphone has it, but a switch can already be in flight when the run starts (the
+// ask rides to the brain while the field is back on screen) — and the switch then
+// lands under a live run. The run ends there: the phase settles to idle, the cancel
+// op goes out, and the new conversation's field is byte-identical to what the person
+// had — the span belonged to the field the run spoke into, never to the new draft.
+
+test('a switch landing under a live run abandons it: the cancel goes out, the other draft stands byte-identical', async () => {
+  const shove: { push: ((text: string) => void) | null } = { push: null };
+  const ops: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  // The picker lists written sessions: one turn gives the first session its id and
+  // its file, so the switch below has a row to ⏎.
+  const model = new ScriptedModel();
+  model.script([{ text: 'first answer.' }]);
+  const ui = await bootApp(model, 110, 30, undefined, {}, {
+    brainClient: (local) => gatedOpenSession(gate)(dictationDoor(shove, [{ ok: true }], ops)(local)),
+  });
+  await ui.press('F');
+  await ui.type('first question');
+  await ui.press('return');
+  await settleUntil(() => frame(ui).includes('first answer.'));
+  await settle(10);
+  // The draft is long on purpose: the live span below is born at the fresh
+  // conversation's cursor 0, inside this draft's range, so a release splice against
+  // it would cut bytes out of its head.
+  await ui.type('the other conversation draft');
+  // The picker's Ctrl+N starts a fresh conversation and parks this one with its
+  // draft — no typing into a field that holds it.
+  await ui.backend.press({ name: 's', ctrl: true });
+  await settle();
+  await ui.backend.press({ name: 'n', ctrl: true });
+  await settle(6);
+  expect(frame(ui)).not.toContain('the other conversation draft');
+  // Then the picker ⏎s the parked session: the door holds that answer — the switch
+  // is in flight while the fresh conversation's empty field is back on screen.
+  await ui.backend.press({ name: 's', ctrl: true });
+  await settle();
+  await ui.press('return');
+  await settle(4);
+  // The run starts inside the switch's window, on the empty field.
+  await ui.backend.press({ name: 'l', ctrl: true });
+  await settle();
+  expect(frame(ui)).toContain('● rec 0:0');
+  shove.push!('spoken');
+  await settle();
+  expect(frame(ui)).toContain('❯ spoken');
+  // The switch lands: the run ends, the mic is told to drop, and the parked
+  // session's own draft fills the field untouched.
+  release();
+  await settle();
+  expect(ops).toContain('cancel');
+  expect(ops).not.toContain('stop');
+  const f = frame(ui);
+  // The hole a field-carrying cancel would cut: the span [0, 6) of the new draft —
+  // its head gone, the field row reading `❯ her conversation draft`. The field's own
+  // row carries the draft whole, byte for byte.
+  expect(fieldRow(f)).toContain('❯ the other conversation draft');
+  expect(fieldRow(f)).not.toContain('spoken');
+  // No partial text rode the switch, and the run's clock is gone.
+  expect(f).not.toContain('spoken');
+  expect(f).not.toContain('● rec');
+  // A straggling partial settles nothing: the draft stands as it stood.
+  shove.push!('more words');
+  await settle();
+  expect(fieldRow(frame(ui))).toContain('❯ the other conversation draft');
+  expect(frame(ui)).not.toContain('more words');
   ui.app.unmount();
 });

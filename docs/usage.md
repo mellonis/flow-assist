@@ -1255,7 +1255,9 @@ live), stops the recording and hands it to its final pass; the transcript then s
 span to the whole answer — field text like any you typed, yours to edit and to send.
 Nothing reaches the assistant by itself. Esc cancels: the partial's text leaves the field
 and nothing was kept. Every other key is swallowed while the microphone holds the
-keyboard.
+keyboard. A switch that lands under a live run — one asked for while the field was still
+free — ends the run: the microphone is told to drop the recording, the session you left
+keeps the words it had, and the session you land on opens on its own draft, untouched.
 
 A run that cannot go on says so, dim, in the field's place, and the next press of the
 key starts fresh: the microphone was refused; nothing worth transcribing was said; the
