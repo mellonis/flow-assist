@@ -6,9 +6,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { acceptedConfigPath, applyConfigChange, checkConfigFiles, configStartupNotes, declineConfigChange, guardConfigFiles, hostStateDir, inConfigJson, loadConfig, resetSessionConfig, saveConfigSetting, setConfigValue, unguardConfigFiles } from '../load';
 
-// A runner marked as a model shell writes none of the trust records these tests read.
-delete process.env.FLOW_ASSIST_MODEL_SHELL;
-
 const local = () => path.join(hostStateDir(), 'config.local.json');
 const base = () => path.join(hostStateDir(), 'config.json');
 // Written by "someone else": a later mtime, so a stat tells it apart even within a tick.

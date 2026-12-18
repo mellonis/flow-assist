@@ -49,9 +49,8 @@ function timed<T>(p: Promise<T>, ms: number): Promise<T | 'timeout'> {
     void p.then((v) => { clearTimeout(t); resolve(v); });
   });
 }
-// A shell this suite is run from may carry the model-run marker; a daemon it spawns must
-// answer as the person's own client process.
-delete process.env.FLOW_ASSIST_MODEL_SHELL;
+// The suite's preload (helpers/preload-hooks.ts) strips the model-run marker; the
+// deliberate model-shell test below sets it itself.
 const ROOT = process.cwd();
 const SOCKET_NAME = 'flow-assist.sock';
 

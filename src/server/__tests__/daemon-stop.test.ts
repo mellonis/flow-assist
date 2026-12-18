@@ -16,10 +16,6 @@ import { settleUntil as settleUntilShared } from '../../__tests__/helpers/settle
 
 const dirs: string[] = [];
 const children: ChildProcess[] = [];
-
-// A shell this suite runs from may carry the model-run marker; the stop/refuse paths
-// under test speak as the person unless a test sets the marker itself.
-delete process.env.FLOW_ASSIST_MODEL_SHELL;
 const realKill = process.kill;
 let signals: Array<{ pid: number; sig?: string | number }> = [];
 

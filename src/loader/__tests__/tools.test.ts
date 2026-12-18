@@ -8,10 +8,6 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { assembleToolRegistry, execChatTool } from '../tools.ts';
 import { hostConfigSchema } from '../../config/schema.ts';
-
-// A runner marked as a model shell changes what the registry trusts and records; these
-// tests assemble as a host start does.
-delete process.env.FLOW_ASSIST_MODEL_SHELL;
 import { makeFactory } from '../plugin.ts';
 import { identityToken } from '../../runtime/plugin-identity.ts';
 import { addFact, readFacts } from '../../assistant/memory-store.ts';

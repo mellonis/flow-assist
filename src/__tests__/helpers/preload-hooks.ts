@@ -27,6 +27,10 @@ import { nativeFetch } from './test-setup.ts';
 retryClock.sleep = async () => {};
 
 beforeEach(() => {
+  // The runner may carry the model-run marker (an agent shell does); a test speaks as the
+  // person's host unless it sets the marker itself, and a spawn inherits this environment.
+  // A deliberate set inside one test cannot leak into the next.
+  delete process.env.FLOW_ASSIST_MODEL_SHELL;
   fs.rmSync(pluginTrustPath(), { force: true });
   fs.rmSync(memoryTrustPath(), { force: true });
   // A test starts knowing no secrets. The set an app's boot leaves active

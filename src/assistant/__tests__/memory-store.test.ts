@@ -4,10 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { addFact, MEMORY_PROMPT_LINES, memoryPromptBlock, migrateMemoryJson, parseFact, readFacts, removeFact, saveFact } from '../memory-store.js';
 
-// A runner marked as a model shell makes the trust layer record nothing and the index
-// accept nothing; these tests write as the host does.
-delete process.env.FLOW_ASSIST_MODEL_SHELL;
-
 const ws = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fa-memws-')));
 const index = (dir: string) => fs.readFileSync(path.join(dir, 'memory', 'MEMORY.md'), 'utf8');
 
