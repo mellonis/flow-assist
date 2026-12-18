@@ -782,7 +782,9 @@
   - **The model is told this contract, not a kinder one.** `subagent`'s description
     (`src/loader/tools-core.ts`) says a result comes back to the conversation that started
     the task — for a subagent, itself, as a framed message that starts its next turn — as
-    `<label> finished:` (or `failed:`) when the current turn ends, never in the middle of it;
+    `<label> finished:` (or `failed:`) at the NEXT ROUND BOUNDARY of a turn the reader is
+    running (after its current tool results, framed as data), or when that turn ends,
+    never in the middle of a round;
     that one turn then follows for all the results that landed (or the person's queued
     message carries them); that `ai.backgroundFollowUp: false` turns that off, so the
     model must not promise to act on results when they arrive, only say they will come
@@ -796,7 +798,8 @@
     mode answers), and `writes: 'deny'` narrows it to a read-only task, and that a named
     agent's own `writes:` line is what its work gets. The
     call's own answer says the same (`the result appears in the chat when it ends, and
-    you see it on your next turn`), and so does `config_schema`'s note for
+    you see it on your next turn — while one of your turns runs, its frame arrives at
+    that turn's next round boundary`), and so does `config_schema`'s note for
     `ai.backgroundFollowUp` (`KEY_DEFAULTS`, the key is in `hostConfigSchema`'s `ai`).
     A description that promises a reaction the default does not make is what the
     model repeats to the person as its own promise.

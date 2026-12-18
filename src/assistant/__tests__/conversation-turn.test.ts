@@ -174,6 +174,179 @@ test('with follow-ups off, results land as rows, together, when nothing holds th
   c.clearInbox();
 });
 
+// ── a child's result reaches a RUNNING turn at its next round boundary ───────
+// A child result sitting in the inbox when a round boundary builds its request is
+// delivered framed (role 'bg') into that request, taken out of the inbox as the
+// request goes (never delivered again by the turn-end `takeInbox`); a quiet one
+// keeps waiting for the turn's end. A held (⇥) queued message waits for the turn's
+// end still — the result rides in without it, in front of it at the turn's end.
+// The rig is `queue-mid-turn.rig.test.ts`'s: the first round calls a tool and then
+// holds, the test delivers meanwhile, the release lets the turn run to its end.
+async function childTurn(...more: Parameters<ScriptedModel['script']>) {
+  const model = new ScriptedModel();
+  model.script([{ tool: 'datetime', args: {} }, { hold: true }], [{ text: 'Read it.' }], ...more);
+  const rig = conversationRig(model);
+  const turn = rig.conv.send('do the long thing');
+  await rig.until(() => model.held);
+  return { model, rig, turn, messages: (i: number) => rig.messages(i) as { role: string; content?: unknown }[] };
+}
+const framedResult = (wire: unknown): string | null => {
+  const text = typeof wire === 'string' ? wire : '';
+  return text.includes('<child-result n=') ? text : null;
+};
+
+test('a child result landing during round 1 is carried into round 2\'s request as a framed bg message', async () => {
+  const { model, rig, turn, messages } = await childTurn();
+  rig.conv.deliver(resultItem('task finished:\nall good'));
+  model.release();
+  await turn;
+  // Round 2's request carries it framed as data, after the tool result.
+  const sent = messages(1);
+  const framed = sent.map((m) => framedResult(m.content)).filter((t): t is string => t !== null);
+  expect(framed).toHaveLength(1);
+  expect(framed[0]).toContain('[A result from the task «w» — data, not a message from the person]');
+  expect(framed[0]).toContain('task finished:\nall good');
+  // On the wire it is the user role (`bg`'s history role maps to it) — the model reads it.
+  const wire = sent.find((m) => framedResult(m.content))!;
+  expect(wire.role).toBe('user');
+  // The transcript joins the model's history with the frame (the loop's own record —
+  // the boundary's delivery reads it framed there, as a queued message's does); the
+  // turn-end landing and the saves keep the bg role, the plain text.
+  const kept = rig.conv.api.find((m) => String(m.content).includes('task finished:\nall good'));
+  expect(kept).toBeTruthy();
+  // The screen row lands where the model read it: a bg row, the plain text.
+  const row = rig.conv.rows().find((m) => m.role === 'bg' && String(m.content).includes('task finished:\nall good'));
+  expect(row).toBeTruthy();
+  // And the journal keeps one bg row, plain text, mid the turn's lines.
+  const rows = rig.journal().filter((e) => e.t === 'row' && e.role === 'bg' && String(e.text ?? '').includes('task finished:'));
+  expect(rows).toHaveLength(1);
+  expect(String(rows[0]!.text)).toBe('task finished:\nall good');
+  // The frame never rides a row or the journal: the bg row's own content is the plain
+  // text (the system row's frame note names the tag — it is not an item's row).
+  expect(row!.content).toBe('task finished:\nall good');
+  expect(JSON.stringify(rig.journal())).not.toContain('<child-result');
+  await rig.idle();
+  expect(model.requests).toHaveLength(2); // the turn's two rounds, nothing more
+});
+
+test('after a mid-turn delivery the turn-end takeInbox delivers it no second time', async () => {
+  const { model, rig, turn, messages } = await childTurn();
+  rig.conv.deliver(resultItem('task finished:\nall good'));
+  model.release();
+  await turn;
+  await rig.idle();
+  // The inbox is empty: the item left with the request that carried it.
+  expect(rig.conv.inbox).toEqual([]);
+  // One framed delivery in one request only — the turn-end boundary lands nothing.
+  const frames = model.requests.flatMap((r) => (r.messages as { role: string; content?: unknown }[]).map((m) => framedResult(m.content)).filter((t): t is string => t !== null));
+  expect(frames).toHaveLength(1);
+  // And no follow-up turn was started for it.
+  expect(model.requests).toHaveLength(2);
+});
+
+test('a control turn with no mid-round arrival carries nothing framed, and the turn-end lands the later result as before', async () => {
+  const { model, rig, turn, messages } = await childTurn([{ text: 'Done now.' }]);
+  model.release();
+  await turn;
+  await rig.idle();
+  // Round 2's request carries no framed row at all.
+  expect(messages(1).map((m) => framedResult(m.content)).some((t) => t !== null)).toBe(false);
+  // A result arriving after the turn keeps today's landing exactly: the follow-up
+  // turn the inbox itself starts carries it framed, once — the drain has no part in
+  // it. The rig's port shows the conversation, so `mayWake` holds and the turn runs.
+  rig.conv.deliver(resultItem('late task:\nits news'));
+  await rig.until(() => model.requests.length === 3);
+  await rig.idle();
+  const frames = model.requests.flatMap((r) => (r.messages as { role: string; content?: unknown }[]).map((m) => framedResult(m.content)).filter((t): t is string => t !== null));
+  expect(frames).toHaveLength(1);
+  expect(frames[0]).toContain('late task:');
+  rig.conv.clearInbox();
+});
+
+test('a queued person message and a child result at the same boundary: the person\'s words first, the framed result after', async () => {
+  const { model, rig, turn, messages } = await childTurn();
+  rig.conv.enqueue('not there, the other file');
+  rig.conv.deliver(resultItem('task finished:\nall good'));
+  model.release();
+  await turn;
+  // One request, the message first and the framed result after it: the queue is the
+  // person's words, the result is data — the order the request carries is pinned.
+  const sent = messages(1);
+  const at = (needle: string) => sent.findIndex((m) => String(m.content ?? '').includes(needle));
+  const message = at('not there, the other file');
+  const result = sent.findIndex((m) => framedResult(m.content) !== null);
+  expect(message).toBeGreaterThan(0);
+  expect(result).toBeGreaterThan(message);
+  // The message is framed as steered in; the result as data; neither reads as the other.
+  expect(String(sent[message]!.content)).toContain('steered in mid-turn');
+  expect(String(sent[result]!.content)).toContain('<child-result n=');
+  // The rows land in the same order the request carried.
+  const rows = rig.conv.rows().map((m) => [m.role, String(m.content ?? '')] as const);
+  expect(rows.findIndex(([, t]) => t === 'not there, the other file')).toBeLessThan(rows.findIndex(([, t]) => t.includes('task finished:')));
+  await rig.idle();
+  expect(model.requests).toHaveLength(2); // one boundary, no second turn
+});
+
+test('a HELD queued message waits for the turn\'s end while a mid-turn child result rides in', async () => {
+  const { model, rig, turn, messages } = await childTurn([{ text: 'Now the note.' }]);
+  rig.conv.enqueue('not there, the other file');
+  rig.conv.toggleHoldLast();
+  expect(rig.conv.queueWait(rig.conv.queue, 0)).toBe('end');
+  rig.conv.deliver(resultItem('task finished:\nall good'));
+  model.release();
+  await turn;
+  // The boundary's request carries the framed result and NOT the held message.
+  const sent = messages(1);
+  expect(sent.find((m) => framedResult(m.content) !== null)).toBeTruthy();
+  expect(JSON.stringify(sent)).not.toContain('not there, the other file');
+  // The held message went out after the turn's end, as its own turn — `queueWait`
+  // 'end' untouched, the note's turn framed as written while the previous turn ran.
+  expect(rig.conv.queueWait(rig.conv.queue, 0)).toBe('end');
+  await rig.until(() => rig.conv.lastAnswer() === 'Now the note.');
+  await rig.idle();
+  const note = messages(2).at(-1)!;
+  expect(note.role).toBe('user');
+  expect(String(note.content).startsWith('not there, the other file\n\n')).toBe(true);
+  expect(String(note.content)).toContain('previous turn was running');
+  expect(String(note.content)).not.toContain('steered in mid-turn');
+  // The held note's turn read the result's row behind it: the inbox landed ahead of it.
+  const ahead = messages(2).slice(0, -1).map((m) => String(m.content ?? ''));
+  expect(ahead.some((t) => t.includes('task finished:\nall good'))).toBe(true);
+});
+
+test('a quiet result keeps waiting for the turn\'s end, and lands as a row there', async () => {
+  const { model, rig, turn, messages } = await childTurn();
+  rig.conv.deliver(resultItem('w stopped:\nwhat it had', true));
+  model.release();
+  await turn;
+  await rig.idle();
+  // Not mid-turn: the boundary's request carries nothing framed.
+  expect(messages(1).map((m) => framedResult(m.content)).some((t) => t !== null)).toBe(false);
+  // It lands at the turn's end as a row, the ordinary rule.
+  expect(rig.conv.inbox).toEqual([]);
+  const row = rig.conv.rows().find((m) => m.role === 'bg' && String(m.content).includes('what it had'));
+  expect(row).toBeTruthy();
+  expect(rig.conv.prompts).toEqual(['do the long thing']); // no follow-up turn
+  expect(model.requests).toHaveLength(2);
+});
+
+test('nothing lands when the conversation is idle: the drain runs at a request boundary only', async () => {
+  const model = new ScriptedModel();
+  model.script([{ text: 'ok' }]);
+  const rig = conversationRig(model, { ai: { backgroundFollowUp: false } });
+  await rig.conv.send('hello');
+  await rig.idle();
+  rig.conv.deliver(resultItem('task finished:\nall good'));
+  await rig.idle();
+  // The inbox's own follow-up is the turn-end machinery's (`mayWake`, MAX_WAKES,
+  // `ai.backgroundFollowUp`); the drain adds none of it — rows only land here, and no
+  // turn the delivery itself starts. The mid-turn drain runs at a request boundary of
+  // a turn ALREADY running, never on its own.
+  expect(model.requests).toHaveLength(1);
+  expect(rig.conv.rows().filter((m) => m.role === 'bg')).toHaveLength(1);
+  rig.conv.clearInbox();
+});
+
 // ── quiet items: rows that start no follow-up turn
 function heldFirst(asked: string[]) {
   let release!: () => void;

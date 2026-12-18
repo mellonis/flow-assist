@@ -2432,6 +2432,24 @@ export class Conversation {
     if (read) this.treeChanged(this);
     return ready;
   }
+  // Another part of the inbox a running turn takes: a child's result (a task's, or a
+  // subagent's — `what: 'task' | 'subagent'`), for the run's next request, in the order
+  // they landed. `readyChildResults` is what waits; `takeChildResults` takes exactly the
+  // list the request carried — a result that arrived after it was built waits for the
+  // next one. A quiet result (a stopped child) stays out: the person asked for no more,
+  // and it lands as a row at the turn's end, the ordinary rule. What is taken leaves the
+  // inbox when the request goes out, so the turn-end `takeInbox` delivers it no second
+  // time; no separate flag is kept — removal IS the delivery. Idle wakening is untouched:
+  // this only meets a result with a turn that is ALREADY running.
+  readyChildResults(): Array<InboxItem & { nonce: string }> {
+    return this.inbox.filter((i) => i.kind === 'result' && (i.from.what === 'task' || i.from.what === 'subagent') && !i.quiet);
+  }
+  takeChildResults(ready = this.readyChildResults()): Array<InboxItem & { nonce: string }> {
+    if (!ready.length) return [];
+    this.inbox = this.inbox.filter((i) => !ready.includes(i));
+    if (!this.inbox.length) this.clearInbox();
+    return ready;
+  }
   // Another part of the inbox a running turn takes: a pipeline trigger, for the run's
   // next request. A trigger is outside data like a shell's end, so it never becomes the
   // person's queue and never a turn of its own while one runs; `takePipelineTriggers`

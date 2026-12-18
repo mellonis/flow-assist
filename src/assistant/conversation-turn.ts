@@ -766,6 +766,7 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
         const now: Queued[] = [];
         let ends: Array<InboxItem & { nonce: string }> = [];
         let triggers: Array<InboxItem & { nonce: string }> = [];
+        let children: Array<InboxItem & { nonce: string }> = [];
         if (round > 0 && !abort.signal.aborted) {
           // Every message whose wait is the next step (`queueWait`): not one
           // held with ⇥, nothing from a message naming an image on.
@@ -788,6 +789,12 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
           // framed as data, never the person's words.
           triggers = c.readyPipelineTriggers();
           if (triggers.length) delivered.push(...triggers.map((it): ChatMessage => ({ role: 'user', content: frameItem(it, it.nonce) })));
+          // Then a child's result that landed since the last request: the same `◆` row,
+          // framed as data, after the person's queued words and the shell ends — the
+          // person's words first, then the outside data in the order it landed. A quiet
+          // result is not here: it waits for the turn's end.
+          children = c.readyChildResults();
+          if (children.length) delivered.push(...children.map((it): ChatMessage => ({ role: 'user', content: frameItem(it, it.nonce) })));
         }
         const append = delivered.length ? { append: delivered } : undefined;
         // The request goes out and the messages land: the rows where the model read
@@ -817,6 +824,14 @@ export async function runTurn(c: Conversation, text: string, opts: SendOptions =
             for (const it of triggers) c.journalTo(journalId, { t: 'row', role: 'bg', text: it.text });
             if (!c.closed) {
               c.setRows((cur) => [...cur, ...triggers.map((it): ChatMsg => ({ role: 'bg', content: it.text }))]);
+              c.deps.notify();
+            }
+          }
+          if (children.length) {
+            c.takeChildResults(children);
+            for (const it of children) c.journalTo(journalId, { t: 'row', role: 'bg', text: it.text });
+            if (!c.closed) {
+              c.setRows((cur) => [...cur, ...children.map((it): ChatMsg => ({ role: 'bg', content: it.text }))]);
               c.deps.notify();
             }
           }
