@@ -20,11 +20,10 @@ import { SESSION_VERSION, acquireLock, lockPath, newSessionId, releaseLock, save
 import { settleUntil as settleUntilShared } from './helpers/scripted';
 import { homeIn, listTree, sessionFiles, sessionIdOf } from './helpers/session-files';
 
-// Poll cap: an ordinary poll fails fast at 5 s; a real-path wait (above the old 20 s
-// default) keeps its own number — a daemon round trip under full-gate load once
-// exceeded 20 s, so those do not wear the cap.
-const wait = (ms: number) => (ms > 20_000 ? ms : 5_000);
-const settleUntil = (ok: () => boolean, ms = 5_000) => settleUntilShared(ok, { ms: wait(ms) });
+// An ordinary poll with no stated budget fails fast at 5 s. A caller naming its own
+// budget keeps it: REAL_PATH below and the interactive-leave grace budget are the file's
+// documented contention numbers, not slow defaults.
+const settleUntil = (ok: () => boolean, ms?: number) => settleUntilShared(ok, { ms: ms ?? 5_000 });
 // The daemon path is a real process, a real socket and an HTTP stub. A round trip
 // measures ~0.1 s standalone and ~0.4 s under 8 loaders (this wave's measurement) — this
 // budget is NOT that number: it is the contention floor. One round trip exceeded 20 s on
@@ -37,9 +36,10 @@ const REAL_PATH = 30_000;
 const handedBackRow = (rows: Array<Record<string, unknown>>, key: string): Record<string, unknown> | undefined =>
   rows.find((r) => r.dedupeKey === key && r.verdict === 'outcome' && r.outcomeStatus === 'done' && r.handedBack === true);
 // A condition that may need a verb answered between reads (a job list, the daemon's own
-// disk): polled on a real timer, bounded, and failing with its own name.
-async function until(ok: () => boolean | Promise<boolean>, ms = 5_000): Promise<void> {
-  await settleUntilShared(ok, { ms: wait(ms) }, 'the daemon path’s condition');
+// disk): polled on a real timer, bounded, and failing with its own name. A caller naming
+// its own budget keeps it; 5 s is only the default.
+async function until(ok: () => boolean | Promise<boolean>, ms?: number): Promise<void> {
+  await settleUntilShared(ok, { ms: ms ?? 5_000 }, 'the daemon path’s condition');
 }
 // `p` bounded by `ms`: the timer is cleared when `p` settles first, so a race leaves
 // nothing holding the loop and no retry timer lingers behind the answer.
@@ -49,6 +49,9 @@ function timed<T>(p: Promise<T>, ms: number): Promise<T | 'timeout'> {
     void p.then((v) => { clearTimeout(t); resolve(v); });
   });
 }
+// A shell this suite is run from may carry the model-run marker; a daemon it spawns must
+// answer as the person's own client process.
+delete process.env.FLOW_ASSIST_MODEL_SHELL;
 const ROOT = process.cwd();
 const SOCKET_NAME = 'flow-assist.sock';
 

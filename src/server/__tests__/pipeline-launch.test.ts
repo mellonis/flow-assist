@@ -15,6 +15,10 @@ import { hostStateDir } from '../../config/load.ts';
 import { LocalBrainClient } from '../local.ts';
 import type { BrainEvent, PipelineLaunchSpec, RowData } from '../protocol.ts';
 
+// A shell this suite runs from may carry the model-run marker; these launches speak as
+// the person unless a test sets the marker itself.
+delete process.env.FLOW_ASSIST_MODEL_SHELL;
+
 const brains: Brain[] = [];
 // The agent files a test writes live under the process's host state: the next test in
 // this process would list them in every prompt, so each is removed when its test ends.

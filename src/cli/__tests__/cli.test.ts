@@ -6,6 +6,10 @@ import { appendRun } from '../../assistant/runs-ledger';
 import type { DetachOutcome } from '../../server/daemon';
 import type { PipelineLaunchSpec } from '../../server/protocol';
 
+// A shell this suite runs from may carry the model-run marker; these clis speak as the
+// person unless a test sets the marker itself.
+delete process.env.FLOW_ASSIST_MODEL_SHELL;
+
 test('the wheel is reported unless ui.mouse is explicitly false, and the key can be set', () => {
   expect(mouseEnabled({})).toBe(true);
   expect(mouseEnabled({ ui: {} })).toBe(true);
