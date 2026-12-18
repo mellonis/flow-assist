@@ -251,12 +251,15 @@ test('a click on a row of a panel that does not follow moves the cursor without 
   await settle(4);
   expect(frame(ui)).toContain('Plain');
   const rowY = (t: string) => frame(ui).split('\n').findIndex((r) => r.includes(t));
-  // The cursor is on the first row: a click there changes nothing and reads no rows.
-  const before = calls;
+  // The cursor is on the first row: a click there moves nothing (the cursor stays, `r`
+  // still runs the first row). The rows() CALL COUNT over a settle window is not the
+  // contract here — a panel's rows are read at every draw and on a one-second tick
+  // (src/runtime/plugins-panel.ts), so a count pins a race, not the panel.
   ui.backend.mouse('down', 14, rowY('alpha'));
   ui.backend.mouse('up', 14, rowY('alpha'));
   await settle(6);
-  expect(calls).toBe(before);
+  await ui.press('r');
+  expect(frame(ui)).toContain('went alpha');
   // A click on the second moves the cursor there.
   ui.backend.mouse('down', 14, rowY('beta'));
   ui.backend.mouse('up', 14, rowY('beta'));

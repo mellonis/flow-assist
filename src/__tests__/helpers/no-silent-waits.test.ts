@@ -282,6 +282,7 @@ const SLEEP_DEBT: Record<string, { sleeps: number; why: string }> = {
   'src/server/__tests__/local.test.ts': { sleeps: 1, why: "the watch draw-budget's yield poll — gives up into its own held! assert, never green" },
   'src/server/__tests__/pipeline-live.test.ts': { sleeps: 2, why: "the daemon's runs poll (a verb per read) and one settle — the asserts after are the ends" },
   'src/views/__tests__/modals.test.ts': { sleeps: 4, why: 'the box-measure redraw yield polls ("let that render run first") — the asserts after are the ends' },
+  'src/assistant/__tests__/agent-parallel-runs.test.ts': { sleeps: 6, why: 'event-loop yields after a turn starts and abort timers — the asserts after are the ends' },
 };
 
 test('every blind sleep is named in the ledger', () => {
