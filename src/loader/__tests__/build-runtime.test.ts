@@ -6,6 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOST_API } from '../../version';
 
+// A runner marked as a model shell changes what the loader trusts and records; these
+// tests load as a host start does.
+delete process.env.FLOW_ASSIST_MODEL_SHELL;
+
 test('loads an enabled runtime plugin; skips broken/missing-deps plugin with a warn', async () => {
   const root = mkdtempSync(join(tmpdir(), 'fa-buildrt-'));
   const avail = join(root, 'plugins-available');
