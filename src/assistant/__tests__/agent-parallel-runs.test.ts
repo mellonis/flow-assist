@@ -14,7 +14,8 @@ import { agentChat } from '../agent.ts';
 import { makeFactory } from '../../loader/plugin.ts';
 import { assembleToolRegistry, type ToolDef } from '../../loader/tools.ts';
 import { createToolSet } from '../../assistant/tool-loading.ts';
-import { createShellState } from '../shell.ts';import { createPlan } from '../plan.ts';
+import { createShellState } from '../shell.ts';
+import { createPlan } from '../plan.ts';
 
 type Opts = Record<string, unknown>;
 
@@ -62,17 +63,6 @@ const toolIds = (ms: Array<{ role: string; tool_call_id?: unknown }>) =>
 // needs a write flag or a resultInput def (the maker takes no such fields).
 function readPlugin(defs: ToolDef[]): PluginLike[] {
   return [makeFactory({})('t', { aiTools: defs }) as unknown as PluginLike];
-}
-
-// A slow read whose promise the test controls: it records its start and holds until released.
-function jointSlow(started: string[], name: string) {
-  const releases: ((v: string) => void)[] = [];
-  const run = async () => {
-    started.push(name);
-    if (started.length >= 2) for (const rel of releases.splice(0)) rel(`${name} done`);
-    return await new Promise<string>((resolve) => releases.push(resolve));
-  };
-  return { run, releaseAll: () => { for (const rel of releases.splice(0)) rel('released'); } };
 }
 
 // (a) Two slow reads with the default (parallelRuns on) OVERLAP: both run bodies start

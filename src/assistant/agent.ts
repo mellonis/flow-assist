@@ -1382,8 +1382,6 @@ export async function agentChat(
       if (r.usage) usageAt = current.length;
       // The round's last result of work that ran (ok or applied, any tool but `todo`):
       // where the plan reminder goes, if it is due.
-      // The round's last result of work that ran (ok or applied, any tool but `todo`):
-      // where the plan reminder goes, if it is due.
       let workAt = -1;
       // The per-call checks, from the walk's own constants through the pre-execution
       // refusals, in the order the sequential loop ran them. Shared by the batching
@@ -1426,13 +1424,13 @@ export async function agentChat(
         };
       };
       // One call of the round, from the y/n through the trail's `onToolRun`: the
-      // executing path only — every refusal branch has been settled by the walk before
-      // this runs, so the caller learns the call RAN. Returns the pieces the walk
+      // executing path only — the walk has checked the call and settled every refusal
+      // branch before this runs, so the caller learns the call RAN. Takes the walk's
+      // own `check` (the walk stays the single decider); returns the pieces the walk
       // pushes in the round's own order, so the history is the sequential one whatever
       // ran together.
-      const runOne = async (idx: number): Promise<{ message: ChatMessage; run: ToolRun; work: boolean }> => {
-        const check = checkCall(idx);
-        const { callParse, tc, def, notLoaded, input, write } = check;
+      const runOne = async (check: ReturnType<typeof checkCall>): Promise<{ message: ChatMessage; run: ToolRun; work: boolean }> => {
+        const { callParse, tc, def, input, write } = check;
         // The walk settles every refusal before this runs: the call parses.
         const parsed = callParse.ok ? callParse.args : {};
         // Another call between two commands is what separates them — counted here,
@@ -1448,9 +1446,9 @@ export async function agentChat(
         // `toolReturn`): a string, `null` for none, `undefined` — the result is the data.
         let whole: string | null | undefined;
         let confirmedByPerson = false;
-        try { opts.onToolStart?.({ id: tc.id, name: tc.name, args: parsed, confirm: !notLoaded && write }); } catch { /* the caller's trouble, not the call's */ }
+        try { opts.onToolStart?.({ id: tc.id, name: tc.name, args: parsed, confirm: write }); } catch { /* the caller's trouble, not the call's */ }
         const confirm = typeof opts.confirmWrite === 'function' ? opts.confirmWrite : null;
-        if (!notLoaded && write && confirm) {
+        if (write && confirm) {
           const ok = await confirm(tc.name, tc.arguments, { ...(input ? { input: input.tool, inputId: input.id } : {}), ...(isHostShellTool(def) ? { hostShell: true } : {}), id: tc.id });
           if (!ok) {
             outcome = 'declined';
@@ -1545,7 +1543,6 @@ export async function agentChat(
           // (its plugin disabled or dropping it) is not run: the registry answers why
           // the tool is gone. `tools_load` is the loop's own: it changes what the next
           // round sends.
-          if (notLoaded) throw new Error(notLoadedError(tc.name));
           const runsItself = !!def?.run && chatToolLive(def);
           detail = onDemand && tc.name === TOOLS_LOAD
             ? runToolsLoad(parsed, catalog, toolSet, daemonSkips)
@@ -1618,7 +1615,7 @@ export async function agentChat(
       // walk order. Each wraps the one ToolRun shape the trail and the log share, and
       // takes the call's place in the counter (`onTool`, `callSeq`) the views key on.
       const refuse = (check: ReturnType<typeof checkCall>, run: ToolRun, content: string, logArgs: Record<string, unknown>, write: boolean): void => {
-        const callSeq = seq++;
+        seq++;
         onTool(check.tc.name, check.tc.arguments);
         current.push({ role: 'tool', tool_call_id: check.tc.id, content });
         logRun({ name: check.tc.name, write, outcome: run.outcome, detail: run.detail, args: logArgs });
@@ -1662,9 +1659,9 @@ export async function agentChat(
       // consecutive runs of batchable read-only calls execute together under Promise.all,
       // and their results are pushed in the round's call order once the batch settles —
       // the history is the sequential one whatever ran together. Anything else — a write,
-      // a refusal branch, a same-round `stdinFrom` dependency, a `serial: true` tool, a
-      // host shell tool, a bookkeeping tool — FLUSHES what is pending and settles alone,
-      // in walk order, exactly where the sequential loop did.
+      // a refusal branch, a call that takes an earlier call's result, a `serial: true`
+      // tool, a host shell tool, a bookkeeping tool — FLUSHES what is pending and
+      // settles alone, in walk order, exactly where the sequential loop did.
       const batchable = (check: ReturnType<typeof checkCall>): boolean => {
         if (!check.callParse.ok) return false; // malformed args: settled in place
         const { tc, def, notLoaded, argsError, write } = check;
@@ -1675,15 +1672,14 @@ export async function agentChat(
         if (NEVER_BATCH.has(tc.name)) return false; // tools_load / todo / set_outcome
         if (isHostShellTool(def)) return false; // one shared shell cwd, never raced
         if (def?.serial) return false; // the plugin's own opt-out
-        if (def?.resultInput != null) return false; // takes an earlier call's result
+        if (def?.resultInput != null) return false; // any call of such a def takes an earlier call's result
         return true;
       };
-      let pending: number[] = [];
+      const pending: { check: ReturnType<typeof checkCall> }[] = [];
       const flush = async () => {
         if (!pending.length) return;
-        const picks = pending;
-        pending = [];
-        const done = await Promise.all(picks.map((idx) => runOne(idx)));
+        const picks = pending.splice(0);
+        const done = await Promise.all(picks.map(({ check }) => runOne(check)));
         for (const out of done) {
           current.push(out.message);
           if (out.work) workAt = current.length - 1;
@@ -1694,22 +1690,23 @@ export async function agentChat(
       for (let idx = 0; idx < r.toolCalls.length; idx++) {
         const check = checkCall(idx);
         // A call that takes an earlier call's result as its input (`def.resultInput`)
-        // never joins a batch: it flushes what is pending first, so the source it names
-        // is in the history by the time its own check resolves the input. A source
-        // named by a call of THIS round lands there only through this flush — that is
-        // the dependency break; a bogus id stays a refusal, as the sequential loop
-        // refused it.
+        // never joins a batch: the flush comes first, so the source it names is in the
+        // history by the time the walk re-resolves the input below. A source named by
+        // a call of THIS round lands there only through that flush — the dependency
+        // break; a bogus id keeps the refusal the check produced, as the sequential
+        // loop refused it.
         const inputRef = check.callParse.ok && check.def?.resultInput ? check.callParse.args[check.def.resultInput] : null;
         const takesInput = check.callParse.ok && check.def?.resultInput != null && inputRef != null;
         if (parallelRuns && !takesInput && batchable(check)) {
-          pending.push(idx);
+          pending.push({ check });
           continue;
         }
         await flush();
         // The check ran before the flush, so an input it examined then was looked for
         // in a history without the batch's results: resolve it again — it names a call
         // of this round, whose result the flush has just pushed. An id that names
-        // nothing at all keeps the refusal the check produced.
+        // nothing at all keeps the refusal the check produced. The walk stays the
+        // single decider: `runOne` reads the check, it never re-runs it.
         if (takesInput && check.argsError != null && inputRef != null) {
           const found = findToolResult(resultHistory(), inputRef, { items: recallItems(), kept: keptItems(), nameOf: (w) => realName.get(w) ?? w, journalRaw });
           if (found.ok) { check.input = found; check.argsError = null; }
@@ -1729,7 +1726,7 @@ export async function agentChat(
         }
         if (check.write && typeof opts.confirmWrite !== 'function') { noConfirmDecline(check); continue; }
         // The executing path: the y/n (if any), the tool, the result.
-        const out = await runOne(idx);
+        const out = await runOne(check);
         current.push(out.message);
         if (out.work) workAt = current.length - 1;
         toolRuns.push(out.run);
