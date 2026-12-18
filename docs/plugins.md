@@ -387,6 +387,11 @@ What the host does with it, and what it expects back:
   decide — they can turn the confirmations off for a stretch of work — so the pause is
   not a guard your tool may lean on. Check the arguments yourself, and refuse what the
   plugin must not do whether or not anyone was asked.
+- **`serial: true`** — a tool with hidden serial assumptions (an MCP server that
+  cannot take concurrent requests, for example) declares it and never joins the
+  parallel batch a round's independent read-only calls may run in
+  (`ai.parallelRuns`): it always runs alone, in the round's order. Absent, the
+  tool is batchable like any other read-only one.
 - **A write refuses by throwing.** Whatever a write tool *returns* counts as done — the
   chat marks the call's trail line with ✎ (and the folded line of the work it is in,
   when the write reported no diff). A refusal or a failed call must throw, in words the

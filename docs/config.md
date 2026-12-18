@@ -189,6 +189,19 @@ assistant may set or save".
   the reply is English unless you explicitly ask for another language in the chat, and
   what it writes or persists follows the reply language. Both keys stay in the schema so
   an older config still loads, and the log says once at start that they steer nothing.
+- **Steering the model's tool calls** (`ai.parallelToolCalls`): `true` asks the model to
+  emit several tool calls in one message, `false` asks it to keep to one. The steering
+  rides as `parallel_tool_calls` on the OpenAI-compatible wire, only while tools are
+  active; on the Anthropic wire it is a no-op. Unset — nothing is sent and the
+  provider's own default holds (usually parallel calls, for models that allow them).
+  The key is the person's — the assistant has no mark for it.
+- **Concurrent tool execution** (`ai.parallelRuns`, on by default): the host may run a
+  round's independent read-only tool calls together, keeping their results in the order
+  the model wrote the calls. `config set ai.parallelRuns false` returns the sequential
+  behaviour, one call after another. Writes and the host's own shell tools
+  (`run_command`, `cd` — they share one working directory) are always sequential, each
+  write with its own y/n; a plugin tool may declare `serial: true` to never join a
+  batch. The key is the person's — the assistant has no mark for it.
 - **Environment**: the host reads `LLM_TOKEN` (or the variable each provider's
   `tokenEnv` names — `ANTHROPIC_API_KEY` for a record whose `wire` is `anthropic` and
   names none) and the optional `FLOW_ASSIST_PLUGIN_REGISTRY_URL` /
