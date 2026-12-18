@@ -3,8 +3,21 @@
 What each version of flow-assist brought, newest first. The version is the one in
 `package.json` (and `hostVersion()`, which a test keeps equal to it).
 
-## Unreleased
+## 0.2.1 — 2026-12-19
 
+- **A round's read-only calls run together: `ai.parallelRuns`.** Unset (the default)
+  lets the host run a round's independent read-only tool calls concurrently — writes
+  and the host's own shell tools stay sequential, each write with its own y/n, every
+  refusal settles in place. `false` returns the one-after-another round.
+- **The wire can steer the model to batch: `ai.parallelToolCalls`.** Unset sends no
+  `parallel_tool_calls` field and the provider's own default holds; `true` steers the
+  model to emit several tool calls in one message on the OpenAI-compatible wire (sent
+  only while tools are active; a no-op on the Anthropic wire); `false` asks for one
+  call per message.
+- **A child's result reaches a running turn.** A task or subagent that finishes while
+  an answer runs delivers at the next round boundary — after a message you queued,
+  before the turn ends — instead of always waiting for the turn's end; a quiet child
+  (stopped by you) still waits. The waiting item is drawn as soon as it arrives.
 - **The chat's queue strip speaks in two glyphs, and ⇥ holds the whole queue.** A
   message queued while an answer runs draws on its own `⏎` line (warn), and under them
   one dim `◆` line each for everything that is not your own words — a queued line
@@ -19,8 +32,11 @@ What each version of flow-assist brought, newest first. The version is the one i
   wrote it. The wire carries the hold as the snapshot's `held` flag (no per-line
   `hold` any more), the waiting items as `inboxDrawn`, and answers ↑'s new
   `takeBackAllOwn` verb.
-
-- Nothing yet.
+- **Tests hold the timings they name.** The polling waits stop at 5 s by default and
+  a named budget still wins (a grace or REAL_PATH test waits out the real constant);
+  the model-shell marker the test runner leaks is stripped once in the preload, not
+  per suite; the leak-counts snapshot test names Bun's empty `writeHeapSnapshot`
+  write instead of failing on it.
 
 ## 0.2.0 — 2026-12-17
 
